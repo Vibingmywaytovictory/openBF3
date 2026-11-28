@@ -297,6 +297,24 @@ struct Area final : SquadArea {
 	}
 };
 
+struct PatrolArea final : SquadArea {
+	int index() const override { return 4; }
+	int status(int) const override { return 0; }
+	bool is_takeable() const override { return true; }
+	bool control_point(Vec3 &r_position, float &r_radius) const override {
+		r_position = { 50.0f, 0.0f, 50.0f };
+		r_radius = 10.0f;
+		return true;
+	}
+	Vec3 order_position(int) const override { return { 50.0f, 0.0f, 50.0f }; }
+	float size(int) const override { return 8.0f; }
+	bool randomize_position(int, float p_scale, AIRandom &r_random, Vec3 &r_position) const override {
+		r_position = { 40.0f + 20.0f * p_scale * r_random.next_float(), 0.0f,
+			40.0f + 20.0f * p_scale * r_random.next_float() };
+		return true;
+	}
+};
+
 void join_bots(World &r_world, SquadCoordinator &r_squad, std::initializer_list<int> p_ids, Vec3 p_where) {
 	for (const int id : p_ids) {
 		Player &player = r_world.add(id, true, p_where);
@@ -639,6 +657,40 @@ TEST_SUITE("ai-squad") {
 		CHECK(near->is_close_to_non_owned_target());
 		area.owner_status = 0;
 		CHECK_FALSE(near->is_close_to_non_owned_target());
+	}
+
+	TEST_CASE("SquadMember: a squad defending an owned area goes to a random valid spot in it and draws the next "
+			  "once within a quarter of the area size plus its diameter, as orderNormalBot orders a defender") {
+		World world;
+		AIRandom random(AIRandom::seed_for(7, 1));
+		random.init();
+		SquadServices services = world.services();
+		services.random = &random;
+		SquadCoordinator squad(services, 0, 0);
+		join_bots(world, squad, { 1 }, { 0.0f, 0.0f, 0.0f });
+		PatrolArea area;
+		squad.assign_squad(&area, { 50.0f, 0.0f, 50.0f }, SquadOrder::Defend, SquadMissionStatus::Accepted);
+		squad.update(++world.tick);
+		const FakeBot &bot = *world.bots.at(1);
+		REQUIRE(bot.goal.kind == SquadGoalKind::SquadTarget);
+		const Vec3 first = bot.goal.position;
+		CHECK(first.x >= 40.0f);
+		CHECK(first.x <= 56.0f);
+		CHECK(first.z >= 40.0f);
+		CHECK(first.z <= 56.0f);
+		CHECK(distance_sq(first, { 50.0f, 0.0f, 50.0f }) > 0.0f);
+		squad.update(++world.tick);
+		CHECK(distance_sq(bot.goal.position, first) == 0.0f);
+		world.players[1]->body.where = { first.x + 1.0f, 0.0f, first.z };
+		squad.update(++world.tick);
+		CHECK(distance_sq(bot.goal.position, first) > 0.0f);
+
+		World plain;
+		SquadCoordinator held(plain.services(), 0, 0);
+		join_bots(plain, held, { 1 }, { 0.0f, 0.0f, 0.0f });
+		held.assign_squad(&area, { 50.0f, 0.0f, 50.0f }, SquadOrder::Defend, SquadMissionStatus::Accepted);
+		held.update(++plain.tick);
+		CHECK(distance_sq(plain.bots.at(1)->goal.position, { 50.0f, 0.0f, 50.0f }) == 0.0f);
 	}
 
 	TEST_CASE("SquadMember::isTakingFlag: a live member on its squad's non-owned area's control point, within the "

@@ -11,7 +11,11 @@ namespace {
 
 constexpr sim::Tick kPathCheckTicks = sim::seconds_to_ticks(9.0f);
 constexpr float kGoalDisplacedSq = 0.01f;
-
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicArea.cpp @c47317b (findOrderPosition's 0.8
+// spread and twenty tries, orderNormalBot's goal radius of a quarter of the area size plus the unit's diameter).
+constexpr float kOrderSpread = 0.8f;
+constexpr int kOrderTries = 20;
+constexpr float kOrderRadiusShare = 0.25f;
 }
 
 SquadMember::SquadMember(SquadCoordinator &r_squad, SquadPlayer &r_player, SquadBot *p_bot, int p_squad_index,
@@ -145,7 +149,7 @@ void SquadMember::move_with_formation() {
 	if (formation.squad_member_index_at_slot(0) == member_index_) {
 		if (squad_->mission_status() == SquadMissionStatus::Accepted) {
 			goal.kind = SquadGoalKind::SquadTarget;
-			goal.position = squad_->squad_goto_position();
+			goal.position = defend_position(squad_->squad_goto_position());
 		}
 		goal.max_speed = formation.formation_max_speed();
 		goal.wait_for_members = !formation.should_squad_move_out();
@@ -162,9 +166,38 @@ void SquadMember::move_without_formation() {
 	SquadGoal goal;
 	if (squad_->mission_status() == SquadMissionStatus::Accepted) {
 		goal.kind = SquadGoalKind::SquadTarget;
-		goal.position = squad_->squad_goto_position();
+		goal.position = defend_position(squad_->squad_goto_position());
 	}
 	hand_goal(goal);
+}
+
+// STAND-IN: orderNormalBot's owned-area arm as a goal, a valid random spot in the area drawn again within its goal
+// radius, where the pin orders a fresh WPMoveTo. Settle: port moveToGoalPos with the waypoint lists @c47317b.
+Vec3 SquadMember::defend_position(const Vec3 &p_goto) {
+	const SquadArea *const area = squad_->squad_strategic_area_assignment();
+	AIRandom *const random = squad_->services().random;
+	const int side = side_ + 1;
+	if (area == nullptr || random == nullptr || area->status(side) != 0) {
+		patrol_.reset();
+		return p_goto;
+	}
+	const float reach = area->size(side) * kOrderRadiusShare + 2.0f * vehicle_radius();
+	const bool arrived = patrol_ && position_valid_ && distance_sq(position_, *patrol_) < reach * reach;
+	if (patrol_ && patrol_area_ == area->index() && !arrived) {
+		return *patrol_;
+	}
+	const SquadWorld *const world = squad_->services().world;
+	Vec3 drawn{};
+	if (!area->randomize_position(side, kOrderSpread, *random, drawn)) {
+		patrol_.reset();
+		return p_goto;
+	}
+	patrol_area_ = area->index();
+	for (int tries = 1; world != nullptr && !world->is_valid_position(drawn) && tries < kOrderTries; ++tries) {
+		area->randomize_position(side, kOrderSpread, *random, drawn);
+	}
+	patrol_ = world == nullptr || world->is_valid_position(drawn) ? drawn : area->order_position(0);
+	return *patrol_;
 }
 
 float SquadMember::vehicle_radius() const {

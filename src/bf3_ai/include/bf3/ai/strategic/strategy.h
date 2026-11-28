@@ -136,6 +136,11 @@ public:
 	// Settle: BF2's area type flags for a Conquest flag area.
 	bool is_control_point() const override { return area_->from_control_point(); }
 	Vec3 order_position(int p_map) const override { return area_->order_position(p_map); }
+	float size(int p_side) const override { return area_->size(p_side); }
+	bool randomize_position(int p_side, float p_scale, AIRandom &r_random, Vec3 &r_position) const override {
+		area_->randomize_pos(p_side, p_scale, r_random, r_position);
+		return true;
+	}
 	const AIStrategicArea &area() const { return *area_; }
 
 private:

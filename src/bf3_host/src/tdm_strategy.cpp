@@ -87,8 +87,13 @@ core::Result<std::unique_ptr<TdmStrategy>> TdmStrategy::create(GameServer &r_ser
 	}
 	s->world_ = std::move(*world);
 	s->service_ = std::make_unique<RulesSquadService>(*rules);
+	// STAND-IN: the squads' order positions draw from their own stream, where the pin has one AIRandom for the AI.
+	// Settle: share the spawner's stream once every AIRandom draw of the pin is ported in its order.
+	s->squad_random_ = std::make_unique<ai::AIRandom>(ai::AIRandom::seed_for(r_shared.host.match_seed, 0x5351u));
+	s->squad_random_->init();
 	ai::SquadServices squad_services;
 	squad_services.world = s->world_.get();
+	squad_services.random = s->squad_random_.get();
 	squad_services.squads = s->service_.get();
 	squad_services.strategy = s.get();
 	squad_services.information = &s->world_->information();

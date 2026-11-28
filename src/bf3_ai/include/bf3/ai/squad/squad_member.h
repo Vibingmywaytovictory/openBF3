@@ -4,6 +4,8 @@
 
 #include "bf3/ai/squad/squad_world.h"
 
+#include <optional>
+
 namespace bf3::ai {
 
 class SquadCoordinator;
@@ -49,6 +51,7 @@ public:
 
 private:
 	void hand_goal(const SquadGoal &p_goal);
+	Vec3 defend_position(const Vec3 &p_goto);
 
 	int squad_index_ = 0;
 	int member_index_ = 0;
@@ -67,6 +70,8 @@ private:
 	bool moved_ = false;
 	Vec3 path_goal_{};
 	SquadGoal goal_;
+	std::optional<Vec3> patrol_;
+	int patrol_area_ = -1;
 };
 
 }

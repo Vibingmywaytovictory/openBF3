@@ -211,6 +211,7 @@ public:
 	int category() const { return category_; }
 	float height() const { return height_; }
 	float basic_temperature() const { return size_[0]; }
+	float size(int p_side) const { return size_[size_t(p_side)]; }
 	bool distances_dirty(int p_side) const { return distances_dirty_[size_t(p_side - 1)]; }
 	float temperature(int p_side) const { return temperature_[size_t(p_side - 1)]; }
 	void set_temperature(int p_side, float p_temperature) { temperature_[size_t(p_side - 1)] = p_temperature; }

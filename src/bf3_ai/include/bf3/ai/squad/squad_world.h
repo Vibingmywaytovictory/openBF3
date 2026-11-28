@@ -9,6 +9,7 @@
 
 namespace bf3::ai {
 
+class AIRandom;
 class InformationManager;
 class SquadMember;
 
@@ -71,6 +72,8 @@ public:
 	virtual bool control_point(Vec3 &r_position, float &r_radius) const = 0;
 	virtual bool is_control_point() const { return false; }
 	virtual Vec3 order_position(int) const { return {}; }
+	virtual float size(int) const { return 0.0f; }
+	virtual bool randomize_position(int, float, AIRandom &, Vec3 &) const { return false; }
 };
 
 class SquadStrategy {
@@ -108,6 +111,7 @@ struct SquadServices {
 	SquadService *squads = nullptr;
 	const SquadStrategy *strategy = nullptr;
 	const InformationManager *information = nullptr;
+	AIRandom *random = nullptr;
 	FormationTuning formation;
 };
 
