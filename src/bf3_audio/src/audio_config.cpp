@@ -11,8 +11,6 @@ namespace bf3::audio {
 namespace {
 
 constexpr AudioTuningKey kKeys[] = {
-	{ "distance", "curve_x_metres", &AudioTuning::curve_x_metres, 0.01f, 100.0f, "[inferred] Cone curve X reads as metres (M16A3: -67 dB at 179)" },
-	{ "distance", "min_distance_clamp", &AudioTuning::min_distance_clamp, 0.0f, 1.0f, "[inferred] 1 = evaluate the curve at MinDistance below it" },
 	{ "filters", "lpb0_full_damping_hz", &AudioTuning::lpb0_full_damping_hz, 100.0f, 20000.0f, "[inferred] LPB0 cutoff at full HF damping; A3 measures" },
 	{ "filters", "lpb0_open_hz", &AudioTuning::lpb0_open_hz, 1000.0f, 24000.0f, "[inferred] LPB0 cutoff with no damping" },
 	{ "filters", "hf_damping_db_per_metre", &AudioTuning::hf_damping_db_per_metre, 0.0f, 1.0f, "[inferred] off in A2" },

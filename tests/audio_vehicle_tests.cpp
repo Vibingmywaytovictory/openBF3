@@ -664,26 +664,21 @@ TEST_SUITE("audio-vehicles-drive") {
 }
 
 TEST_SUITE("audio-vehicles-drive") {
-	TEST_CASE("the M1A2 and the T-90 at idle heard from their hull centres: the interior camera of their own driver "
-			  "cuts the engine's high band") {
+	TEST_CASE("the M1A2 and the T-90 at idle heard from their hull centres: the engine sets the HDR top, and the own "
+			  "driver's interior camera brings in the interior chain") {
 		VehicleFixture *f = need_install();
 		if (f == nullptr) {
 			return;
 		}
-		struct Tank {
-			const char *blueprint;
-			double interior_drop_db;
-		};
-		for (const Tank &tank : { Tank{ "vehicles/m1a2/m1abrams", 6.0 }, Tank{ "vehicles/t90/t90", 4.0 } }) {
-			const char *blueprint = tank.blueprint;
+		for (const char *blueprint : { "vehicles/m1a2/m1abrams", "vehicles/t90/t90" }) {
 			CAPTURE(blueprint);
 			const std::optional<uint16_t> kind = kind_of(*f->level, blueprint);
 			REQUIRE(kind.has_value());
 			const std::optional<uint16_t> spawner = spawner_of(*f->level, *kind);
 			REQUIRE(spawner.has_value());
 			const sim::VehicleModel &model = *f->level->kinds[*kind].model;
-			// WHY: the interior layer is the graph's, heard on the fixed window; on the HDR window the first-person
-			// flag also drops the Headroom on outputs it wires to BypassHeadroom (notes R5-VS2 5, R-D3).
+			// WHY: the chains are compared on the fixed window; the HDR window shows where the engine puts the top
+			// (notes R9-VS-vectors C and D).
 			DriveRig rig(*f, false);
 			DriveRig hdr(*f, true);
 			host::PresentedVehicle v = parked(*f->level, *spawner);
@@ -699,45 +694,29 @@ TEST_SUITE("audio-vehicles-drive") {
 				rig.frame(*f, v, view);
 				hdr.frame(*f, v, view);
 			}
-			const double exterior_high = rig.band(1.0, 2.0, 4000.0f, 12000.0f);
 			const double exterior_db = rig.rms(1.0, 2.0);
-			const double exterior_hdr_db = hdr.rms(1.0, 2.0);
-			CHECK(hdr.mixer->stats().window_top_db.load() == hdr.window_min_top());
+			const float exterior_top = hdr.mixer->stats().window_top_db.load();
 			v.occupants[0] = 7;
 			for (int i = 0; i < 120; ++i) {
 				rig.frame(*f, v, view);
 				hdr.frame(*f, v, view);
 			}
-			const double interior_high = rig.band(3.0, 4.0, 4000.0f, 12000.0f);
 			const double interior_db = rig.rms(3.0, 4.0);
-			const double interior_hdr_db = hdr.rms(3.0, 4.0);
-			CHECK(hdr.mixer->stats().window_top_db.load() == hdr.window_min_top());
-			const double lift = (interior_hdr_db - interior_db) - (exterior_hdr_db - exterior_db);
-			std::printf(
-					"%s on the HDR window: another driver %.1f dB, the own soldier driving %.1f dB; the first-person "
-					"flag lifts the engine by %.2f dB of the %.1f dB Headroom\n",
-					blueprint, exterior_hdr_db, interior_hdr_db, lift, double(hdr.headroom()));
-			CHECK(lift > 0.0);
-			CHECK(lift <= double(hdr.headroom()) + 1e-3);
-			std::printf(
-					"%s idle at the hull centre: another driver %.1f dB (4-12 kHz %.1f dB), the own soldier driving "
-					"%.1f dB (4-12 kHz %.1f dB)\n",
-					blueprint, exterior_db, exterior_high, interior_db, interior_high);
-			CHECK(rig.audio->stats().starts == 1);
-			CHECK(rig.audio->stats().interior_frames >= 119);
-			CHECK(interior_db < exterior_db - tank.interior_drop_db);
-			CHECK(interior_high < exterior_high - 6.0);
+			const float interior_top = hdr.mixer->stats().window_top_db.load();
 			rig.interior_cam = 0.0f;
 			for (int i = 0; i < 120; ++i) {
 				rig.frame(*f, v, view);
 			}
-			const double camera_off_high = rig.band(5.0, 6.0, 4000.0f, 12000.0f);
 			const double camera_off_db = rig.rms(5.0, 6.0);
-			std::printf(
-					"%s idle at the hull centre, the own soldier driving, InteriorCam alone set to 0: %.1f dB (4-12 "
-					"kHz %.1f dB)\n",
-					blueprint, camera_off_db, camera_off_high);
-			CHECK(camera_off_high > interior_high + 6.0);
+			std::printf("%s idle at the hull centre: another driver %.1f dB (HDR top %.1f dB), the own soldier driving "
+						"%.1f dB (HDR top %.1f dB), InteriorCam alone set to 0 %.1f dB\n",
+					blueprint, exterior_db, double(exterior_top), interior_db, double(interior_top), camera_off_db);
+			CHECK(rig.audio->stats().starts == 1);
+			CHECK(rig.audio->stats().interior_frames >= 119);
+			CHECK(exterior_top > hdr.window_min_top());
+			CHECK(interior_top > hdr.window_min_top());
+			CHECK(interior_db > exterior_db);
+			CHECK(camera_off_db < interior_db);
 		}
 		check_unchanged(*f);
 	}
@@ -2845,6 +2824,17 @@ void check_bypass(const EngineRig &p_rig, ca::OutputKind p_kind, float p_min_dis
 	CHECK(r.bypass_headroom == p_bypass);
 }
 
+float shelf_hz(const EngineRig &p_rig) {
+	const ca::SoundProgram &p = *p_rig.program;
+	for (const ca::SoundPluginLink &l : p.links) {
+		if (l.node < p.nodes.size() && p.nodes[l.node].type == ca::SoundNodeType::HighShelfIir2) {
+			return p_rig.inst->plugin_attribute(l.plugin, 0);
+		}
+	}
+	FAIL("no HighShelfIir2 in ", p.name);
+	return 0.0f;
+}
+
 void check_layer(const EngineRig &p_rig, std::string_view p_wave, float p_gain, float p_pitch) {
 	CAPTURE(p_wave);
 	const auto [gain, pitch] = p_rig.layer(p_wave);
@@ -2967,6 +2957,9 @@ TEST_SUITE("audio-vehicles-sound") {
 			check_bypass(rig, ca::OutputKind::Cone, 15.0f, true);
 			check_bypass(rig, ca::OutputKind::Cone, 12.0f, false);
 			check_bypass(rig, ca::OutputKind::Flat, 10.0f, true);
+			// SOURCE: the M1A2 patch m1a2_abrams (bf3dump): InteriorCam through a ScaleClamp 0..1 -> 24000..3800 sets
+			// the Frequency of its HighShelfIir2.
+			CHECK(shelf_hz(rig) == doctest::Approx(3800.0f));
 			view.own_camera = seat_camera(*f, *tank, 0, false);
 			for (int i = 0; i < 30; ++i) {
 				rig.frame(*f, v, view);
@@ -2975,6 +2968,7 @@ TEST_SUITE("audio-vehicles-sound") {
 			check_bypass(rig, ca::OutputKind::Cone, 15.0f, false);
 			check_bypass(rig, ca::OutputKind::Cone, 12.0f, false);
 			check_bypass(rig, ca::OutputKind::Flat, 10.0f, false);
+			CHECK(shelf_hz(rig) == doctest::Approx(24000.0f));
 			view.own_camera = sound_view_camera(*f, *tank, 0);
 			drive(v, model, 11.03f, 1.0f);
 			view.listener.velocity = v.linear_velocity;
@@ -3044,6 +3038,64 @@ TEST_SUITE("audio-vehicles-sound") {
 			}
 			std::printf("Growler B3, full-lock turn at 0.8 rad/s and 4 m/s, throttle 0.3, own driver in 1P:\n");
 			check_layer(rig, "wheel_strain_wave", 0.112f, -1.0f);
+		}
+		check_unchanged(*f);
+	}
+
+	TEST_CASE("R9-VS-vectors data and R2-D5: each engine output's distance gain is its curve at max(0, d - "
+			  "MinDistance)") {
+		VehicleFixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
+		constexpr float kNone = -1000.0f;
+		struct Output {
+			ca::OutputKind kind;
+			float min_distance;
+			std::array<float, 7> db;
+		};
+		struct Vehicle {
+			const char *blueprint;
+			std::vector<Output> outputs;
+		};
+		const float distances[7] = { 1.0f, 5.0f, 10.0f, 20.0f, 30.0f, 50.0f, 100.0f };
+		const Vehicle vehicles[] = {
+			{ "vehicles/m1a2/m1abrams",
+					{ { ca::OutputKind::Cone, 15.0f, { 0.0f, 0.0f, 0.0f, -6.90f, -19.06f, -32.94f, -45.74f } },
+							{ ca::OutputKind::Cone, 12.0f, { 0.0f, 0.0f, 0.0f, -20.95f, -35.26f, -46.19f, -58.65f } },
+							{ ca::OutputKind::Flat, 10.0f, { 8.43f, 8.43f, 8.43f, -79.06f, kNone, kNone, kNone } } } },
+			{ "vehicles/growleritv/growleritv",
+					{ { ca::OutputKind::Cone, 8.0f, { 0.0f, 0.0f, -1.54f, -11.13f, -24.35f, -43.33f, -59.06f } },
+							{ ca::OutputKind::Flat, 4.0f, { 8.43f, -0.32f, -44.1f, kNone, kNone, kNone, kNone } } } },
+		};
+		for (const Vehicle &veh : vehicles) {
+			CAPTURE(veh.blueprint);
+			const std::optional<uint16_t> kind = kind_of(*f->level, veh.blueprint);
+			REQUIRE(kind.has_value());
+			host::PresentedVehicle v = parked(*f->level, *spawner_of(*f->level, *kind));
+			v.occupants[0] = 3;
+			for (size_t d = 0; d < 7; ++d) {
+				ba::VehicleListenerView view = driver_view(*f, *kind, v);
+				view.own_slot = 9;
+				view.listener.position.z += distances[d] - 1.0f;
+				EngineRig rig(*f, *kind);
+				rig.frame(*f, v, view);
+				const ca::SoundProgram &p = *rig.program;
+				for (const Output &o : veh.outputs) {
+					if (o.db[d] == kNone) {
+						continue;
+					}
+					const auto at = std::find_if(p.outputs.begin(), p.outputs.end(), [&](const ca::SoundOutput &s) {
+						return s.kind == o.kind && s.min_distance == o.min_distance;
+					});
+					REQUIRE(at != p.outputs.end());
+					const float got = rig.inst->output_distance_gain_db(uint32_t(at - p.outputs.begin()));
+					std::printf("%s output %td (MinDistance %.0f, Gain %.0f) at %.0f m: %.2f dB (notes %.2f)\n",
+							veh.blueprint, at - p.outputs.begin(), double(o.min_distance), double(at->gain_db),
+							double(distances[d]), double(got), double(o.db[d]));
+					CHECK(got == doctest::Approx(o.db[d]).epsilon(0.002).scale(1.0));
+				}
+			}
 		}
 		check_unchanged(*f);
 	}

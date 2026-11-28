@@ -608,7 +608,7 @@ TEST_SUITE("audio-oracles") {
 		check_unchanged(*f);
 	}
 
-	TEST_CASE("G5.5 the Cone curve: Y + Gain at its points, monotonic between") {
+	TEST_CASE("G5.5 the Cone curve: Y + Gain at MinDistance plus its X (R2-D5), monotonic between") {
 		Fixture *f = need_install();
 		if (f == nullptr) {
 			return;
@@ -623,8 +623,9 @@ TEST_SUITE("audio-oracles") {
 		const std::pair<float, float> pts[] = { { 19.766f, -17.917f }, { 54.614f, -34.566f }, { 91.156f, -41.149f }, { 120.438f, -46.957f },
 			{ 179.002f, -67.091f } };
 		for (auto [x, y] : pts) {
-			at(*inst, x);
-			CHECK_MESSAGE(std::fabs(inst->output_gain_db(4) - (y + cone.gain_db)) <= 0.01f, "at ", x, " m: ", inst->output_gain_db(4));
+			at(*inst, x + cone.min_distance);
+			CHECK_MESSAGE(std::fabs(inst->output_gain_db(4) - (y + cone.gain_db)) <= 0.01f, "at ", x,
+					" m past MinDistance: ", inst->output_gain_db(4));
 		}
 		float prev = 1e9f;
 		bool monotonic = true;

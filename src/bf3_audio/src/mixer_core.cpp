@@ -72,6 +72,12 @@ struct InstanceSlot {
 	uint16_t scope = core::audio::kNoScope;
 	bool has_rendered = false;
 	bool suspended_seen = false;
+	// SOURCE: notes R4-D3 start request (inaudible, inaudible timer 0, blocked timer 3 s; suspend timer sentinel -1).
+	bool inaudible = true;
+	float inaudible_s = 0.0f;
+	float blocked_s = 3.0f;
+	float suspend_s = -1.0f;
+	bool paused = false;
 	uint64_t abrupt_seen = 0;
 	uint8_t fade_mode = 0;
 	MixerCutKind fade_kind = MixerCutKind::Drop;
@@ -81,6 +87,46 @@ struct InstanceSlot {
 };
 constexpr uint8_t kFadeRelease = 1;
 constexpr uint8_t kFadePark = 2;
+
+// SOURCE: notes R4-D3 steps 3-5 (2 s inaudible grace, 3 s blocked grace, 4 s suspend limit; L and F of R-D3).
+// INFERRED: every sound is suspendable (R4-D3 does not find the flag's source). Settle: the suspendable flag's source.
+bool hdr_timers(InstanceSlot &r_slot, const CullVoice &p_voice, const HdrWindow &p_window, float p_dt) {
+	const bool level = !p_window.suspended(std::max(p_voice.loudness_db, p_voice.direct_audible_db));
+	const bool flagged = p_voice.flagged_db > p_window.bottom_db();
+	InstanceSlot &s = r_slot;
+	if (s.paused) {
+		if (level) {
+			s.paused = false;
+		} else if (!flagged && s.suspend_s >= 0.0f) {
+			s.suspend_s -= p_dt;
+		}
+	}
+	bool check = !s.inaudible && s.inaudible_s <= 0.0f;
+	if (!check) {
+		if (flagged) {
+			s.inaudible_s = 2.0f;
+			s.inaudible = false;
+		} else if (!s.paused && !s.stop_requested) {
+			s.inaudible_s -= p_dt;
+			if (s.inaudible && s.blocked_s < 0.0f) {
+				s.inaudible = false;
+				check = true;
+			} else if (s.inaudible) {
+				s.blocked_s -= p_dt;
+			}
+		}
+	}
+	// STAND-IN: a sound past its 4 s suspend limit stays paused, where R4-D3 3 releases its voices and restarts it when
+	// level-audible. Settle: build R4-D3's zombie release and restart.
+	if (check && !flagged && !level) {
+		s.inaudible = true;
+		if (!s.paused) {
+			s.paused = true;
+			s.suspend_s = 4.0f;
+		}
+	}
+	return s.paused;
+}
 
 void atomic_max(std::atomic<uint64_t> &r_value, uint64_t p_candidate) {
 	uint64_t cur = r_value.load(std::memory_order_relaxed);
@@ -799,6 +845,8 @@ void MixerCore::Impl::a3_block(MixerStats &stats, uint64_t p_first) {
 		v = CullVoice{};
 		v.handle = s.handle;
 		v.loudness_db = info.loudness_db;
+		v.direct_audible_db = hdr_on ? info.direct_db + window.top_db() : v.direct_audible_db;
+		v.flagged_db = info.flagged_db;
 		// SOURCE: notes R2-D4 (a voice slot's priority starts at 1.0 and BF3 never reads it back).
 		v.priority = 1.0f;
 		v.scope = s.scope;
@@ -888,7 +936,8 @@ void MixerCore::Impl::a3_block(MixerStats &stats, uint64_t p_first) {
 			w.headroom_db = h.headroom_db;
 			w.overshoot_db = h.allowed_overshoot_db;
 			w.compress_factor = h.compress_factor;
-			w.suspended = w.active && window.suspended(cull_voices[k].loudness_db);
+			w.suspended =
+					w.active && hdr_timers(s, cull_voices[k], window, float(kBlockFrames) / float(config.mix_rate));
 			suspended += w.suspended ? 1 : 0;
 			if (w.suspended != s.suspended_seen) {
 				if (s.has_rendered) {

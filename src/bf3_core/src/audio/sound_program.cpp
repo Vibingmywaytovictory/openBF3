@@ -967,35 +967,38 @@ struct Compiler {
 
 }
 
-// STAND-IN: clamps to the end points' Y and makes a two-point curve a Hermite segment, where notes R2-D1 extrapolate with
-// the end slopes and use only P0 for two points (Hermite inside, as R2-D1). Settle: build R2-D1's rule.
+// SOURCE: notes R2-D1 (0 points 0, 1 point Y0, 2 points the line through P0 with slope K0; 3 or more extrapolate with
+// the end slopes and are the cubic Hermite in between; no clamp; double maths, float result).
 float AudioCurve::evaluate(float p_x) const {
-	if (points.empty()) {
+	const size_t n = points.size();
+	if (n == 0) {
 		return 0.0f;
 	}
-	if (!(p_x > points.front().x)) {
-		return points.front().y;
+	const double x = p_x;
+	const AudioCurvePoint &first = points.front();
+	if (n == 1) {
+		return first.y;
 	}
-	if (!(p_x < points.back().x)) {
-		return points.back().y;
+	if (n == 2 || x <= double(first.x)) {
+		return float(double(first.y) + double(first.k) * (x - double(first.x)));
 	}
-	size_t i = 0;
-	while (i + 1 < points.size() && !(p_x < points[i + 1].x)) {
-		++i;
+	const AudioCurvePoint &last = points.back();
+	if (x >= double(last.x)) {
+		return float(double(last.y) + double(last.k) * (x - double(last.x)));
 	}
-	const AudioCurvePoint &a = points[i];
-	const AudioCurvePoint &b = points[i + 1];
-	const float h = b.x - a.x;
-	if (!(h > 0.0f)) {
-		return b.y;
+	for (size_t i = 0; i + 1 < n; ++i) {
+		const AudioCurvePoint &a = points[i];
+		const AudioCurvePoint &b = points[i + 1];
+		if (!(double(b.x) > x)) {
+			continue;
+		}
+		const double h = double(b.x) - double(a.x);
+		const double t = (x - double(a.x)) / h;
+		const double dy = double(b.y) - double(a.y);
+		return float(double(a.y) + t * dy + (double(a.k) * h - dy) * t * (1.0 - t) +
+				(2.0 * dy - (double(a.k) + double(b.k)) * h) * t * t * (1.0 - t));
 	}
-	const float t = (p_x - a.x) / h;
-	const float t2 = t * t, t3 = t2 * t;
-	const float h00 = 2.0f * t3 - 3.0f * t2 + 1.0f;
-	const float h10 = t3 - 2.0f * t2 + t;
-	const float h01 = -2.0f * t3 + 3.0f * t2;
-	const float h11 = t3 - t2;
-	return h00 * a.y + h10 * h * a.k + h01 * b.y + h11 * h * b.k;
+	return 0.0f;
 }
 
 std::optional<uint16_t> SoundProgram::input_register(uint32_t p_name_hash) const {

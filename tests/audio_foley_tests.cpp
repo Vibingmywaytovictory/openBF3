@@ -558,8 +558,8 @@ TEST_SUITE("audio-foley") {
 				if (!out.enable_hdr) {
 					continue;
 				}
-				const float dist = std::max(0.0f, out.min_distance) * f->tuning.min_distance_clamp;
-				const float at = p.loudness_db + out.attenuation.evaluate(dist * f->tuning.curve_x_metres) + out.gain_db;
+				const float near = out.attenuation.points.size() < 2 ? 0.0f : out.attenuation.evaluate(0.0f);
+				const float at = p.loudness_db + near + out.gain_db;
 				const bool handling = std::find(fo.reload.outputs.begin(), fo.reload.outputs.end(), uint16_t(o)) != fo.reload.outputs.end();
 				reload_out_db = handling ? std::max(reload_out_db, at) : reload_out_db;
 				char b[96];

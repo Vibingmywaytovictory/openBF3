@@ -561,6 +561,25 @@ TEST_SUITE("audio-xas") {
 }
 
 TEST_SUITE("audio-patch") {
+	TEST_CASE(
+			"R2-D1 test vectors: an AudioCurve extrapolates with its end slopes, a two-point curve is the line through "
+			"its first point, one point is its Y") {
+		const AudioCurve three{ { { 0.0f, 0.0f, -1.0f }, { 10.0f, -10.0f, -0.5f }, { 30.0f, -20.0f, 0.0f } } };
+		const std::pair<float, float> at[] = { { -5.0f, 5.0f }, { 0.0f, 0.0f }, { 5.0f, -5.625f }, { 10.0f, -10.0f },
+			{ 20.0f, -16.25f }, { 30.0f, -20.0f }, { 40.0f, -20.0f } };
+		for (const auto &[x, y] : at) {
+			CAPTURE(x);
+			CHECK(three.evaluate(x) == doctest::Approx(y).epsilon(1e-5));
+		}
+		const AudioCurve two{ { { 0.0f, 0.0f, -2.0f }, { 50.0f, -60.0f, 0.0f } } };
+		CHECK(two.evaluate(10.0f) == doctest::Approx(-20.0f));
+		CHECK(two.evaluate(50.0f) == doctest::Approx(-100.0f));
+		CHECK(two.evaluate(100.0f) == doctest::Approx(-200.0f));
+		const AudioCurve one{ { { 0.0f, -6.0f, 0.0f } } };
+		CHECK(one.evaluate(123.0f) == -6.0f);
+		CHECK(AudioCurve{}.evaluate(5.0f) == 0.0f);
+	}
+
 	TEST_CASE("ScaleClamp, SimpleTransform, Crossfader2 at edge values") {
 		Builder b;
 		const uint16_t x = b.input(1, false), y = b.input(2, false);

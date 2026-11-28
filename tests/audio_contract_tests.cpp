@@ -91,7 +91,7 @@ TEST_CASE("seam hashes are ebx_name_hash of their names") {
 }
 
 TEST_CASE("tuning: defaults parse, bad input fails with the line") {
-	CHECK(ba::audio_tuning_keys().size() == 16);
+	CHECK(ba::audio_tuning_keys().size() == 14);
 	auto empty = ba::parse_audio_tuning("");
 	REQUIRE(empty.ok());
 	CHECK(empty->window_top_db == 115.0f);

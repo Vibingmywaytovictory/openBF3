@@ -45,6 +45,9 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr uint32_t kStartHash = 1;
 constexpr uint32_t kStopHash = 2;
 constexpr double kBlockSeconds = double(ba::kBlockFrames) / double(ba::kMixRate);
+// SOURCE: notes R4-D3 (a new sound never flagged audible keeps the 3 s blocked grace, then is suspended on the next
+// update).
+const int kBlockedGraceBlocks = int(std::ceil(3.0 / kBlockSeconds)) + 2;
 constexpr int16_t kTonePeak = 16000;
 constexpr size_t kToneFrames = 4800;
 
@@ -501,6 +504,10 @@ TEST_SUITE("audio-hdr") {
 
 		const ba::InstanceHandle quiet = rig.start(Source{ 57.0f, true, true, 3 });
 		rig.step(3);
+		CHECK(rig.mixer->stats().suspended.load() == 0);
+		rig.step(kBlockedGraceBlocks - 5);
+		CHECK(rig.mixer->stats().suspended.load() == 0);
+		rig.step(2);
 		CHECK(rig.mixer->stats().suspended.load() == 1);
 		CHECK_FALSE(rig.was_finished(quiet));
 		CHECK(rig.mixer->stats().active_instances.load() == 3);
@@ -545,19 +552,20 @@ TEST_SUITE("audio-hdr") {
 		CHECK(rig.mixer->stats().active_instances.load() == 0);
 	}
 
-	TEST_CASE(
-			"R-D3 gain: a suspended source is silent; the shot sits CompressFactor x min(P - top, AllowedOvershoot) - "
-			"Headroom from the footstep; the overshoot clamps the first block") {
+	TEST_CASE("R-D3 gain: a source suspended after R4-D3's blocked grace is silent; the shot sits CompressFactor x "
+			  "min(P - "
+			  "top, AllowedOvershoot) - Headroom from the footstep; the overshoot clamps the first block") {
 		const HdrSetting retail = retail_hdr_setting();
 		Rig alone(hdr_config());
 		alone.start(Source{ 110.0f, true, true, 2 });
-		alone.step(10);
+		alone.step(16 + kBlockedGraceBlocks);
 		Rig both(hdr_config());
 		both.start(Source{ 110.0f, true, true, 2 });
 		both.step(8);
 		both.start(Source{ 57.0f, true, true, 3 });
-		both.step(2);
+		both.step(8 + kBlockedGraceBlocks);
 		REQUIRE(alone.frames() == both.frames());
+		CHECK(both.mixer->stats().suspended.load() == 1);
 		double diff = 0.0;
 		for (size_t i = alone.frames() - ba::kBlockFrames; i < alone.frames(); ++i) {
 			diff = std::max(diff, double(std::fabs(alone.rec.left[i] - both.rec.left[i])));
@@ -566,7 +574,7 @@ TEST_SUITE("audio-hdr") {
 
 		Rig foot(hdr_config());
 		foot.start(Source{ 71.0f, true, true, 1 });
-		foot.step(10);
+		foot.step(16 + kBlockedGraceBlocks);
 		const size_t last = alone.frames() - ba::kBlockFrames;
 		const double shot_db = alone.rec.rms_db(last, last + 480);
 		const double foot_db = foot.rec.rms_db(last, last + 480);

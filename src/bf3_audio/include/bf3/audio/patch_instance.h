@@ -153,6 +153,8 @@ struct OutputReading {
 
 struct VoiceCullInfo {
 	float loudness_db = 0.0f;
+	float direct_db = -std::numeric_limits<float>::infinity();
+	float flagged_db = -std::numeric_limits<float>::infinity();
 	bool hdr = false;
 	double hdr_power = 0.0;
 	float distance_m = 0.0f;
@@ -196,6 +198,7 @@ public:
 	std::span<const SamplerSlotState> sampler_slots(uint32_t p_node) const;
 
 	float output_gain_db(uint32_t p_output) const;
+	float output_distance_gain_db(uint32_t p_output) const;
 	OutputReading output_reading(uint32_t p_output) const;
 	PatchHaptics haptics() const;
 

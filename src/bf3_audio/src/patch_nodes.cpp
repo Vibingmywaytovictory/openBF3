@@ -51,6 +51,17 @@ float band_t(float p_control, float p_begin, float p_end) {
 
 namespace detail {
 
+// SOURCE: notes R2-D5 1 and 2 (the curve at max(0, d - MinDistance), d 0 for a Listener-sourced output, 0 dB for a
+// curve of fewer than 2 points).
+// STAND-IN: an Output-sourced output is measured from the sound, without its own transform. Settle: output transforms.
+float distance_gain_db(const ca::SoundOutput &p_output, float p_metres) {
+	if (p_output.attenuation.points.size() < 2) {
+		return 0.0f;
+	}
+	const float d = p_output.transform == ca::OutputTransformSource::Listener ? 0.0f : p_metres;
+	return p_output.attenuation.evaluate(std::max(0.0f, d - p_output.min_distance));
+}
+
 // SOURCE: notes R5-AU2 B (Less X < Y, Greater X > Y, LessOrEqual, GreaterOrEqual, Equal X = Y).
 bool condition(ca::ConditionOp p_op, float x, float y) {
 	switch (p_op) {
@@ -492,14 +503,10 @@ void PatchInstance::State::evaluate_program(uint64_t p_frame, bool p_timed) {
 
 	for (size_t o = 0; o < p.outputs.size(); ++o) {
 		const ca::SoundOutput &out = p.outputs[o];
-		const float metres = geometry.distance;
-		float d = metres;
-		// STAND-IN: the curve is read at max(d, MinDistance), where notes R2-D5 2 read it at max(0, d - MinDistance) and
-		// ignore a curve of fewer than 2 points. Settle: follow R2-D5.
-		if (metres < out.min_distance) {
-			d = metres + (out.min_distance - metres) * tuning.min_distance_clamp;
-		}
-		outputs[o].curve_gain_db = out.attenuation.evaluate(d * tuning.curve_x_metres) + out.gain_db;
+		outputs[o].distance_gain_db = distance_gain_db(out, geometry.distance);
+		// INFERRED: OutputNodeData.Gain enters the level L, as notes R2-D5 4 sum Gain with the loudness terms
+		// (R9-VS-hdr Rule 2: the HDR gain routine reads none). Settle: R9-VS-hdr's writer of L.
+		outputs[o].curve_gain_db = outputs[o].distance_gain_db + out.gain_db;
 		float cone = 0.0f;
 		float inside = 1.0f;
 		// SOURCE: notes R-D5 cone (full angles clamped to 0..360; OutsideGain x (1 - cone), linear between Inner and Outer).

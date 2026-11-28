@@ -37,8 +37,8 @@ struct Culler {
 
 	bool kept(size_t i) const { return out[i] == CullVerdict::Keep; }
 
-	// STAND-IN: a culled loop parks and a culled one-shot is dropped at once, where notes R4-D3 pause an inaudible sound
-	// and release it after 4 s. Settle: build R4-D3's suspend timers.
+	// STAND-IN: a culled loop parks and a culled one-shot is dropped at once, where notes R4-D3 2 leave a sound that is
+	// not level-audible unstarted. Settle: build R4-D3 2's deferred start.
 	void cull(size_t i, CullVerdict p_drop) {
 		if (v[i].looping) {
 			if (i < park.size()) {
@@ -143,7 +143,7 @@ void cull_voices(std::span<const CullVoice> p_voices, const ScopeTable *p_scopes
 
 	for (size_t i = 0; i < n; ++i) {
 		const CullVoice &v = p_voices[i];
-		if (v.starting && v.hdr && !(v.loudness_db >= p_precull_db)) {
+		if (v.starting && v.hdr && !(std::max(v.loudness_db, v.direct_audible_db) >= p_precull_db)) {
 			c.cull(i, CullVerdict::Precull);
 		}
 	}

@@ -2691,6 +2691,7 @@ TEST_SUITE("audio-game") {
 		const PathGuard guard = install_guard(*f);
 		check.set_guard(guard);
 		GameRig rig(*f, &check);
+		use_game_mixer(rig, &check);
 		rig.router->set_observer(&check);
 		constexpr uint8_t kOwn = 0, kShooter = 1;
 		check.set_shooter(kShooter);
@@ -2848,6 +2849,7 @@ TEST_SUITE("audio-game") {
 			void on_trigger_up(uint8_t, uint64_t, uint64_t) override {}
 		} starts;
 		GameRig rig(*f, &tap);
+		use_game_mixer(rig, &tap);
 		rig.router->set_observer(&starts);
 		rig.listener.position = { 0.0f, 1.6f, 0.0f };
 		rig.listener.forward = { 0.0f, 0.0f, 1.0f };

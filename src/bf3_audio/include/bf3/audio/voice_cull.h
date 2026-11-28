@@ -7,6 +7,7 @@
 #include "bf3/core/result.h"
 
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -19,6 +20,8 @@ inline constexpr uint32_t kMaxCullVoices = 1024;
 struct CullVoice {
 	InstanceHandle handle = kNoInstance;
 	float loudness_db = 0.0f;
+	float direct_audible_db = -std::numeric_limits<float>::infinity();
+	float flagged_db = -std::numeric_limits<float>::infinity();
 	float priority = 1.0f;
 	uint16_t scope = core::audio::kNoScope;
 	float position[3] = { 0, 0, 0 };

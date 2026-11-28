@@ -947,6 +947,10 @@ float PatchInstance::output_gain_db(uint32_t p_output) const {
 	return p_output < state_->outputs.size() ? state_->outputs[p_output].curve_gain_db : 0.0f;
 }
 
+float PatchInstance::output_distance_gain_db(uint32_t p_output) const {
+	return p_output < state_->outputs.size() ? state_->outputs[p_output].distance_gain_db : 0.0f;
+}
+
 OutputReading PatchInstance::output_reading(uint32_t p_output) const {
 	const State &st = *state_;
 	OutputReading r;
@@ -1091,8 +1095,8 @@ VoiceCullInfo PatchInstance::cull_info() const {
 	if (live == 0) {
 		live = st.loudness_hint != 0 ? st.loudness_hint : ~uint64_t(0);
 	}
-	// STAND-IN: the cull loudness is Loudness plus the loudest live output's curve, Gain and cone, with no VU term
-	// (notes R-D3 1) and the curve at max(d, MinDistance) (R2-D5 2 differs). Settle: R-D3's P with R2-D5's distance.
+	// STAND-IN: the cull loudness is Loudness plus the loudest live output's distance gain, Gain and cone, with no VU
+	// term (notes R-D3 1, R2-D5 4). Settle: R-D3's P with the measured VU term.
 	const auto loudest_of = [&](uint64_t p_mask) {
 		float loudest = -std::numeric_limits<float>::infinity();
 		for (size_t o = 0; o < p.outputs.size(); ++o) {
@@ -1100,12 +1104,8 @@ VoiceCullInfo PatchInstance::cull_info() const {
 			if ((any_hdr && !out.enable_hdr) || (o < 64 && (p_mask & (uint64_t(1) << o)) == 0)) {
 				continue;
 			}
-			float d = metres;
-			if (metres < out.min_distance) {
-				d = metres + (out.min_distance - metres) * st.tuning.min_distance_clamp;
-			}
 			const float cone = o < st.outputs.size() ? st.outputs[o].cone_db : 0.0f;
-			const float at = out.attenuation.evaluate(d * st.tuning.curve_x_metres) + out.gain_db + cone;
+			const float at = distance_gain_db(out, metres) + out.gain_db + cone;
 			if (std::isfinite(at)) {
 				loudest = std::max(loudest, at);
 			}
@@ -1118,6 +1118,16 @@ VoiceCullInfo PatchInstance::cull_info() const {
 	}
 	info.hdr = any_hdr;
 	info.loudness_db = p.loudness_db + (std::isfinite(loudest) ? loudest : 0.0f);
+	// SOURCE: notes R-D3 culling (a non-HDR output is audible when its distance gain + Teff + cone gain >= Th).
+	// INFERRED: every non-HDR output counts, playing or not (R4-D3's L asks only that some output pass).
+	// Settle: whether R4-D3's L skips an output with no voice.
+	for (size_t o = 0; any_hdr && o < p.outputs.size() && o < st.outputs.size(); ++o) {
+		const ca::SoundOutput &out = p.outputs[o];
+		if (out.enable_hdr) {
+			continue;
+		}
+		info.direct_db = std::max(info.direct_db, distance_gain_db(out, metres) + st.outputs[o].cone_db);
+	}
 	// SOURCE: notes R-D3 1 (P = Loudness + distance gain + cone gain + 20 log10(VU peak) floored at -640 dB, summed
 	// only for an output with a VU reading).
 	// INFERRED: OutputNodeData.Gain counts in P, as if folded into L upstream (R9-VS-hdr Rule 2: the gain routine
@@ -1128,7 +1138,9 @@ VoiceCullInfo PatchInstance::cull_info() const {
 			continue;
 		}
 		const float measured = os.vu_peak > 0.0f ? std::max(kVuFloorDb, gain_to_db(os.vu_peak)) : kVuFloorDb;
-		info.hdr_power += hdr_output_power(p.loudness_db + os.curve_gain_db + os.cone_db + measured);
+		const float level = p.loudness_db + os.curve_gain_db + os.cone_db + measured;
+		info.hdr_power += hdr_output_power(level);
+		info.flagged_db = std::max(info.flagged_db, std::max(0.0f, level));
 	}
 	return info;
 }

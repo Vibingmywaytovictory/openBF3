@@ -99,8 +99,9 @@ float HdrWindow::gain_db(float p_level_db, bool p_bypass_headroom) const {
 			setting_.allowed_overshoot_db, setting_.headroom_db, p_bypass_headroom);
 }
 
-// STAND-IN: a voice under the window bottom is muted at once, where notes R-D3 7 test against max(bottom, the
-// MaxAudibleSoundCount cutoff) and R4-D3 suspends after the 2 s and 3 s grace timers. Settle: build R4-D3's timers.
+// SOURCE: notes R-D3 culling and R4-D3's L (a sound under the threshold fails the sound-level test).
+// STAND-IN: the threshold is the window bottom, where R-D3 7 take max(bottom, the MaxAudibleSoundCount cutoff).
+// Settle: build R-D3's count cutoff.
 bool HdrWindow::suspended(float p_loudness_db) const {
 	return !(p_loudness_db >= bottom_db_);
 }

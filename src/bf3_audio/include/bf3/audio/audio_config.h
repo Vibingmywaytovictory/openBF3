@@ -10,13 +10,6 @@ namespace bf3::audio {
 
 struct AudioTuning {
 
-	// SOURCE: notes R2-D5 3 (the attenuation curve's X is metres).
-	float curve_x_metres = 1.0f;
-
-	// STAND-IN: below MinDistance the curve is read at MinDistance, where notes R2-D5 2 read it at max(0, d - MinDistance).
-	// Settle: follow R2-D5.
-	float min_distance_clamp = 1.0f;
-
 	// STAND-IN: the three filter values below are hand-picked and not read; no output low-pass is built (notes R-D5 and
 	// R3-D5 C give the 24000 / 500 Hz cutoff chain). Settle: build that chain.
 	float lpb0_full_damping_hz = 2000.0f;
