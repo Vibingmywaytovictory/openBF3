@@ -170,6 +170,7 @@ struct Bf3GameAudio::Impl {
 	std::vector<ba::ImpactSoundRequest> impact_requests;
 	ba::GameAudioDriver driver;
 	ba::ListenerState listener;
+	float peak_occlusion = 0.0f;
 	uint64_t auditions_started = 0;
 	int64_t lead_frames = 2 * int64_t(ba::kBlockFrames);
 	std::unique_ptr<AudioCapture, void (*)(AudioCapture *)> capture{ nullptr, &delete_capture };
@@ -400,6 +401,7 @@ void Bf3GameAudio::step(const GameFrame &p_frame, std::span<const fx::ImpactSoun
 						std::min<size_t>(p_frame.frame->vehicle_count, p_frame.frame->vehicles.size())),
 				m.level_vehicles.get(), p_frame.own_slot, p_frame.own_vehicle_camera);
 	}
+	m.peak_occlusion = std::max(m.peak_occlusion, in.listener.occlusion);
 	in.sound_variants = m.kits.variants;
 	in.vehicles = m.level_vehicles.get();
 	in.vehicle_weapon_base = m.kits.vehicle_base;
@@ -1108,6 +1110,17 @@ void capture_end(Impl &r_m) {
 				" create failures, peak " + std::to_string(vs.peak_velocity) + " m/s, throttle " +
 				std::to_string(vs.peak_throttle))
 						.c_str()));
+	}
+	if (r_m.a3.hdr) {
+		const ba::MixerStats &ms = r_m.mixer->stats();
+		char hdr[300];
+		std::snprintf(hdr, sizeof(hdr),
+				"[audio] HDR window at the end: level %.2f dB, top %.2f dB, %.2f dB over WindowMinTop, bottom %.2f dB, "
+				"energy %.2f, listener occlusion %.2f, peak occlusion %.2f",
+				double(ms.window_level_db.load()), double(ms.window_top_db.load()),
+				double(ms.window_top_db.load() - r_m.a3.hdr->window_min_top_db), double(ms.window_bottom_db.load()),
+				double(ms.window_energy.load()), double(ms.listener_occlusion.load()), double(r_m.peak_occlusion));
+		UtilityFunctions::print(hdr);
 	}
 	if (r_m.own_hit) {
 		const ba::OwnHitStats &hs = r_m.own_hit->stats();

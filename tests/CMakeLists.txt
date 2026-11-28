@@ -1414,15 +1414,18 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
         -DPROGRAM_MATERIALS=287 -DLOOK_MATERIALS=11)
     openbf3_godot_row(godot.vehicle_drive.audio godot_vehicle_drive.cmake WINDOW TIMEOUT 180 ARGS -DAUDIO=1
         -DPROGRAM_MATERIALS=287 -DLOOK_MATERIALS=11)
+    openbf3_godot_row(godot.vehicle_drive.audio_window godot_vehicle_drive.cmake WINDOW TIMEOUT 180 ARGS -DAUDIO=1
+        -DAUDIO_WINDOW=1 -DPROGRAM_MATERIALS=287 -DLOOK_MATERIALS=11)
     openbf3_godot_row(godot.vehicle_drive.ifv godot_vehicle_drive.cmake WINDOW TIMEOUT 240 ARGS -DIFV=1
         -DPROGRAM_MATERIALS=476 -DLOOK_MATERIALS=27)
     set_tests_properties(godot.gadgets_draw godot.vault_run godot.vehicle_drive godot.vehicle_drive.lag godot.vehicle_drive.audio
-        godot.vehicle_drive.ifv PROPERTIES RUN_SERIAL TRUE)
+        godot.vehicle_drive.audio_window godot.vehicle_drive.ifv PROPERTIES RUN_SERIAL TRUE)
     openbf3_cost(godot.gadgets_draw 1 30)
     openbf3_cost(godot.vault_run 1 17)
     openbf3_cost(godot.vehicle_drive 1 48)
     openbf3_cost(godot.vehicle_drive.lag 1 34)
     openbf3_cost(godot.vehicle_drive.audio 1 33)
+    openbf3_cost(godot.vehicle_drive.audio_window 1 33)
     openbf3_cost(godot.vehicle_drive.ifv 1 24)
     set_tests_properties(godot.m2b.play godot.m2b_load godot.native_hud godot.native_screens godot.crosshair_walk PROPERTIES RUN_SERIAL TRUE)
     openbf3_cost(godot.m2b.play 1 67)

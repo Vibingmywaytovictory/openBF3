@@ -61,6 +61,19 @@ else()
     godot_require_pass("VEHICLE DRIVE ROW growler_driver_hud PASS")
     godot_require_pass("VEHICLE DRIVE ROW exit_switch PASS")
 endif()
+if(AUDIO_WINDOW)
+    # SOURCE: notes R-D3 3 (the top falls back to WindowMinTop once the sum is under it) and R3-D5 E (occlusion follows
+    # the active camera, so it is 0 out of the vehicle).
+    if(NOT out MATCHES "\\[audio\\] HDR window at the end: [^\n]*, ([0-9.]+) dB over WindowMinTop, [^\n]*listener occlusion ([0-9.]+)")
+        message(FATAL_ERROR "${ROW}: no HDR window line at the end of the drive")
+    endif()
+    message("${ROW}: the HDR top ends ${CMAKE_MATCH_1} dB over WindowMinTop, the listener occlusion at ${CMAKE_MATCH_2}")
+    # STAND-IN: 0.5 dB over WindowMinTop leaves room for the rifle shots fired after leaving. Settle: end the run 2 s
+    # after them.
+    if(CMAKE_MATCH_1 GREATER 0.5 OR NOT CMAKE_MATCH_2 EQUAL 0)
+        message(FATAL_ERROR "${ROW}: after leaving the Growler the top is not back on WindowMinTop or the occlusion is set")
+    endif()
+endif()
 if(AUDIO)
     godot_require_pass("\\[audio\\] vehicle engines: [1-9][0-9]* patches, [1-9][0-9]* starts, [0-9]+ stops, [0-9]+ ended, [1-9][0-9]* updates, peak [1-9][0-9]* live, [1-9][0-9]* interior frames, 0 push failures, 0 create failures")
 endif()
