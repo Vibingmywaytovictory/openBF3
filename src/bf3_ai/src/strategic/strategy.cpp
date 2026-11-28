@@ -411,7 +411,10 @@ bool StrategyDecisions::free_for_mission(const SquadCoordinator &p_squad) const 
 			p_squad.mission_status() == SquadMissionStatus::None;
 }
 
+// WHY: at the pin an area validates its distances when it collects squads, before ordering one; here the decisions
+// order the squads, and a member's route (getRouteList) reads those distances.
 void StrategyDecisions::send(Sai &r_sai, SquadCoordinator &r_squad, size_t p_area, SquadOrder p_order) {
+	objects_[p_area]->validate_distances(r_sai.side());
 	const Vec3 at = areas_[p_area].area().order_position(0);
 	Commander *const commander = r_sai.services().commander;
 	const uint16_t target = uint16_t(p_area + 1u);

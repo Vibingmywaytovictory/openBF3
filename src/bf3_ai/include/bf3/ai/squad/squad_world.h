@@ -132,6 +132,7 @@ struct FormationTuning {
 struct SquadPatrolCounts {
 	uint64_t spots = 0;
 	uint64_t redraws = 0;
+	uint64_t routed = 0;
 };
 
 struct SquadServices {

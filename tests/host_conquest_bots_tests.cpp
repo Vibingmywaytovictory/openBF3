@@ -83,6 +83,8 @@ struct ConquestRun {
 	uint64_t runtime_faults = 0;
 	uint64_t seat_fire_ticks = 0, seat_shots = 0, seat_hits = 0;
 	uint64_t patrol_spots = 0;
+	uint64_t patrol_redraws = 0;
+	uint64_t routed_orders = 0;
 	std::vector<int> area_point;
 	std::vector<std::string> log;
 };
@@ -227,6 +229,8 @@ ConquestRun run_conquest(const tt::TdmLevel &p_level, uint64_t p_seed) {
 	core::Result<tt::TdmRunResult> r = tt::run_tdm(p_level, c);
 	out.seat_fire_ticks = stats != nullptr ? stats->vehicle_fire_ticks.load() : 0;
 	out.patrol_spots = stats != nullptr ? stats->squad_patrol_spots.load() : 0;
+	out.patrol_redraws = stats != nullptr ? stats->squad_patrol_redraws.load() : 0;
+	out.routed_orders = stats != nullptr ? stats->squad_routed_orders.load() : 0;
 	if (!r) {
 		out.error = r.error().message;
 		return out;
@@ -252,8 +256,13 @@ void check_orders(const ConquestRun &p_run, uint64_t p_seed) {
 	CHECK(p_run.attack_ends_untaken * 3u <= p_run.attack_ends * 2u);
 	CHECK(uint64_t(p_run.defend_repeats) * 60u * sim::kSimHz <=
 			uint64_t(kMaxDefendRepeatsPerMinute) * p_run.result.round_over_tick);
-	std::printf("host.tdm.conquest_bots: seed %llu: %llu WPMoveTo goals handed to members defending a held area\n",
-			(unsigned long long)p_seed, (unsigned long long)p_run.patrol_spots);
+	std::printf("host.tdm.conquest_bots: seed %llu: %llu WPMoveTo goals handed to members defending a held area, %llu "
+				"of them drawn again in the same area; %llu member orders routed through the strategic areas\n",
+			(unsigned long long)p_seed, (unsigned long long)p_run.patrol_spots,
+			(unsigned long long)p_run.patrol_redraws, (unsigned long long)p_run.routed_orders);
+	CHECK(p_run.routed_orders > 0u);
+	CHECK(p_run.patrol_spots > 0u);
+	CHECK(p_run.patrol_redraws > 0u);
 }
 
 void check_seat_fire(const ConquestRun &p_run, uint64_t p_seed) {

@@ -239,13 +239,28 @@ bool TdmStrategy::is_player_commander(int) const {
 	return false;
 }
 
+// STAND-IN: the control-point area holding the bot (most gravity first) stands for the SAI's present-unit tracking
+// (getBotCurrentPos), else none; these SAIs hold no bots. Settle: add the bots to the SAIs (SAI::addBot).
 int TdmStrategy::bot_current_area(int p_player_id, int p_side) const {
-	const ai::Sai *const s = sai(p_side);
-	if (s == nullptr || p_player_id < 0 || size_t(p_player_id) >= bots_.size() ||
-			bots_[size_t(p_player_id)] == nullptr) {
+	const ai::SquadPlayer *const player = world_->player(p_player_id);
+	const ai::AiObject *const at = player != nullptr && player->is_alive() ? player->current_vehicle() : nullptr;
+	if (at == nullptr) {
 		return -1;
 	}
-	return s->bot_current_pos(int(bots_[size_t(p_player_id)]->bot().bot_id()));
+	int best = -1;
+	float best_gravity = 0.0f;
+	for (const ai::AIStrategicObject *object : world_->strategic().strategic_objects()) {
+		const auto *const area = object->type() == 0 ? static_cast<const ai::AIStrategicArea *>(object) : nullptr;
+		if (area == nullptr || !area->from_control_point() || !area->is_inside(at->position())) {
+			continue;
+		}
+		const float gravity = area->gravity(at->position(), p_side);
+		if (best < 0 || gravity > best_gravity) {
+			best = area->index();
+			best_gravity = gravity;
+		}
+	}
+	return best;
 }
 
 bool TdmStrategy::own_all_takeable_control_points(int p_side) const {
@@ -382,6 +397,7 @@ void TdmStrategy::step(sim::Tick p_tick) {
 	sh.count(&TdmBotStats::squad_near, cohesion.near);
 	sh.count(&TdmBotStats::squad_patrol_spots, patrol_counts_.spots);
 	sh.count(&TdmBotStats::squad_patrol_redraws, patrol_counts_.redraws);
+	sh.count(&TdmBotStats::squad_routed_orders, patrol_counts_.routed);
 	patrol_counts_ = {};
 	if (sh.stats != nullptr) {
 		for (size_t b = 0; b < cohesion.metres.size(); ++b) {

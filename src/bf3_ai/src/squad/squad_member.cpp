@@ -278,6 +278,9 @@ void SquadMember::move_to_goal_pos() {
 		}
 		return;
 	}
+	if (services.patrol != nullptr) {
+		++services.patrol->routed;
+	}
 	goal.y = area->height();
 	ordered_ = goal;
 	set_waypoints(goals, radius);
