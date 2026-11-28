@@ -754,6 +754,79 @@ TEST_SUITE("ai-vehicle") {
 		CHECK(memory.slow_down_target == 7u);
 	}
 
+	TEST_CASE("TankControl turns only once the hull moves, at the squared speed ratio up to 2 m/s, throttles by the "
+			  "target speed over 15 plus the signed squared response and turns on the spot without throttle") {
+		ai::CarCommand c;
+		c.speed_limit = 20.0f;
+		c.angle = 0.3f;
+		ai::CarControls k = ai::tank_control_towards_direction({ 0.0f, 0.5f }, 10.0f, c);
+		CHECK(k.turn == 0.0f);
+		CHECK(k.throttle == 1.0f);
+		c.angle = 0.1f;
+		k = ai::tank_control_towards_direction({ 0.0f, 10.0f }, 10.0f, c);
+		CHECK(k.turn == doctest::Approx(0.3f));
+		CHECK(k.throttle == doctest::Approx(10.0f / 15.0f));
+		CHECK(ai::tank_control_towards_direction({ 0.0f, 1.5f }, 10.0f, c).turn ==
+				doctest::Approx(0.75f * 0.75f * 0.3f));
+		CHECK(ai::tank_control_towards_direction({ 0.0f, 10.0f }, 4.0f, c).throttle == -1.0f);
+		c.mode = 0.0f;
+		c.angle = 0.2f;
+		k = ai::tank_control_towards_direction({ 0.0f, 10.0f }, 10.0f, c);
+		CHECK(k.turn == doctest::Approx(0.6f));
+		CHECK(k.throttle == 0.0f);
+		CHECK(ai::tank_turn_factor(5.0f, 0.55f) == doctest::Approx(0.65f));
+		CHECK(ai::tank_turn_factor(2.5f, 0.55f) == 1.0f);
+		CHECK(ai::tank_approach_factor(10.0f, 1.0f) == doctest::Approx(98.5f / 196.0f));
+		CHECK(ai::tank_approach_factor(5.0f, 1.0f) == doctest::Approx(0.35f));
+		CHECK(ai::tank_approach_factor(20.0f, 1.0f) == 1.0f);
+	}
+
+	TEST_CASE("TankControl's move-to status keeps its speed band down to half the top speed, reverses to a goal "
+			  "behind only within 5 radii and backs off towards the side with more room") {
+		const auto situation = [](bool p_tracked) {
+			ai::CarSituation s;
+			s.tracked = p_tracked;
+			s.radius = 3.0f;
+			s.max_speed = 20.0f;
+			const float open = ai::car_trace_length(s.radius);
+			s.space = { open, open, open, open };
+			s.goal_distance = 100.0f;
+			return s;
+		};
+		ai::CarSituation s = situation(true);
+		const float open = ai::car_trace_length(s.radius);
+		const float space_radius = s.radius * 1.3f;
+		ai::VehicleMoveMemory memory;
+		CHECK(ai::car_action_status(memory, s).speed_limit == doctest::Approx(20.0f));
+		s.space.front = space_radius + 0.5f * (open - space_radius);
+		CHECK(ai::car_action_status(memory, s).speed_limit == doctest::Approx(15.0f));
+		ai::CarSituation car = situation(false);
+		car.space.front = s.space.front;
+		CHECK(ai::car_action_status(memory, car).speed_limit == doctest::Approx(3.5f));
+
+		s = situation(true);
+		car = situation(false);
+		s.desired = car.desired = { 0.0f, -1.0f };
+		s.goal_distance = car.goal_distance = 20.0f;
+		memory = {};
+		ai::car_action_status(memory, s);
+		CHECK(memory.status == 11);
+		memory = {};
+		ai::car_action_status(memory, car);
+		CHECK(memory.status == 8);
+
+		s = situation(true);
+		car = situation(false);
+		s.desired = car.desired = { 0.6f, -0.8f };
+		s.space.left = car.space.left = 5.0f;
+		memory.status = 12;
+		ai::car_action_status(memory, s);
+		CHECK(memory.status == 9);
+		memory.status = 12;
+		ai::car_action_status(memory, car);
+		CHECK(memory.status == 11);
+	}
+
 	TEST_CASE("BotNavigation's progress check for a vehicle: throttle held within 4 m for 20 s is no progress; "
 			  "half a second off the throttle or a 4 m move is") {
 		ai::CarProgress p;

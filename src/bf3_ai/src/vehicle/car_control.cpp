@@ -1,5 +1,5 @@
-// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/CarControl.cpp, CommonControls.cpp, EntryCarMoveTo.cpp and
-// AIBot/BotNavigation.cpp (checkProgress) @c47317b
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/CarControl.cpp, TankControl.cpp, CommonControls.cpp,
+// EntryCarMoveTo.cpp, EntryTankMoveTo.cpp and AIBot/BotNavigation.cpp (checkProgress) @c47317b
 #include "bf3/ai/vehicle/car_control.h"
 
 #include "bf3/core/math.h"
@@ -303,6 +303,24 @@ VehicleSlowDown vehicle_check_slow_down(
 
 // SOURCE: OpenBF2 Code/BF2/Math/Vec3.cpp @c47317b (getSignedDiffAngleToDirWithNormal: negative where the target lies
 // against the normal).
+float tank_turn_factor(float p_speed_magnitude, std::optional<float> p_largest_angle) {
+	if (!(std::fabs(p_speed_magnitude) > 3.0f) || !p_largest_angle) {
+		return 1.0f;
+	}
+	const float excess = std::max(std::fabs(*p_largest_angle) - 0.35f, 0.0f);
+	return 1.0f - std::min(excess * 2.5f, 1.0f) * 0.7f;
+}
+
+// WHY: the pin's tank entry takes the squared distance less the smallest radius against a squared fall-off.
+float tank_approach_factor(float p_remaining, float p_smallest_radius) {
+	constexpr float kFallOffSquared = 196.0f;
+	const float gap = p_remaining * p_remaining - p_smallest_radius - 0.5f;
+	if (!(gap < kFallOffSquared)) {
+		return 1.0f;
+	}
+	return std::max(gap / kFallOffSquared, 0.35f);
+}
+
 // STAND-IN: atan2 of the cross and dot products, where the pin folds pi/2 - acos(to . normal); a target straight behind
 // gives pi here and 0 there. Settle: follow getSignedDiffAngleToDirWithNormal @c47317b.
 float car_signed_angle(const Vec2 &p_from, const Vec2 &p_normal, const Vec2 &p_to) {
@@ -357,6 +375,39 @@ CarControls car_control_towards_direction(
 	return out;
 }
 
+CarControls tank_control_towards_direction(const Vec2 &p_velocity, float p_speed, const CarCommand &p_command) {
+	// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/TankControl.cpp @c47317b (controlTowardsDirection's
+	// minVelocity 1 m/s and maxSpeed 2 m/s).
+	constexpr float kTurnMinVelocity = 1.0f;
+	constexpr float kTurnFullVelocity = 2.0f;
+	CarControls out;
+	const float velocity = std::sqrt(dot2(p_velocity, p_velocity));
+	float angle = p_command.angle;
+	if (p_command.mode != 0.0f && p_command.speed_sign != p_command.mode && velocity > 1.0f) {
+		angle = -angle;
+	}
+	const float ratio = std::min(velocity / kTurnFullVelocity, 1.0f);
+	if (velocity < kTurnMinVelocity) {
+		angle = 0.0f;
+	}
+	const float scaled = ratio * ratio * angle;
+	if (p_command.mode == 0.0f) {
+		out.turn = sign_of(scaled) * std::min(std::fabs(scaled) * 3.0f, 1.0f);
+		return out;
+	}
+	out.turn = std::clamp(scaled * 3.0f, -1.0f, 1.0f);
+	float speed = p_speed * p_command.mode;
+	if (std::fabs(speed) > p_command.speed_limit) {
+		speed = sign_of(speed) * p_command.speed_limit;
+	}
+	const float response = std::min((speed - velocity * p_command.speed_sign) / 3.0f, 1.0f);
+	out.throttle = std::clamp(speed / 15.0f + sign_of(response) * response * response, -1.0f, 1.0f);
+	if (out.throttle != 0.0f && !(1.5f <= velocity)) {
+		out.throttle = sign_of(out.throttle);
+	}
+	return out;
+}
+
 float car_reset_throttle(float p_forward_speed) {
 	const float brake = -std::clamp(p_forward_speed, -kMaxResetThrottle, kMaxResetThrottle);
 	if (!(std::fabs(brake) > 0.05f)) {
@@ -385,7 +436,7 @@ CarCommand car_action_status(VehicleMoveMemory &r_memory, const CarSituation &p_
 	CarCommand out;
 	const CarSituation &s = p_situation;
 	const float radius = s.radius;
-	const float near_distance = radius * 10.0f;
+	const float near_distance = radius * (s.tracked ? 5.0f : 10.0f);
 	const float dot = dot2(s.desired, s.forward);
 	out.angle = car_signed_angle(s.forward, s.normal, s.desired);
 	const bool angle_negative = 0.0f > out.angle;
@@ -403,7 +454,7 @@ CarCommand car_action_status(VehicleMoveMemory &r_memory, const CarSituation &p_
 
 	uint32_t collided = r_memory.collided;
 	int avoid_side = r_memory.avoid_side;
-	const VehicleCollision hit = vehicle_check_collisions(s, collided, avoid_side, out.speed_sign, true);
+	const VehicleCollision hit = vehicle_check_collisions(s, collided, avoid_side, out.speed_sign, !s.tracked);
 	bool collision = hit.collision;
 	uint32_t obstacle = hit.obstacle;
 	if (collided != kNoHandle && !hit.collided_seen) {
@@ -499,7 +550,10 @@ CarCommand car_action_status(VehicleMoveMemory &r_memory, const CarSituation &p_
 		stuck = true;
 		status = !(dot > 0.0f) ? 8 : 0;
 	}
-	if (!reversing) {
+	if (s.tracked) {
+		const float ratio = reversing ? back_ratio : front_ratio;
+		out.speed_limit = s.max_speed - (1.0f - ratio) * (s.max_speed - s.max_speed * 0.5f);
+	} else if (!reversing) {
 		out.speed_limit = 0.95f > front_ratio ? 5.0f - (1.0f - front_ratio) * (5.0f - kMinSpeed)
 											  : s.max_speed - (1.0f - front_ratio) * (s.max_speed - kMinSpeed);
 	} else {
@@ -524,6 +578,9 @@ CarCommand car_action_status(VehicleMoveMemory &r_memory, const CarSituation &p_
 		}
 	}
 	const bool blocking = hit.dot_forward > 0.5f && has_collided && !hit.out_of_our_way && !ignoring;
+	const bool pass_blocked = hit.touching && (!s.tracked || hit.dot_forward > 0.8f);
+	const float pass_turn =
+			s.tracked ? std::min(std::fabs(core::vec::length(s.velocity) * out.speed_sign), 1.0f) * 0.2f : 2.0f;
 
 	switch (status) {
 		case 0:
@@ -585,21 +642,21 @@ CarCommand car_action_status(VehicleMoveMemory &r_memory, const CarSituation &p_
 		case 4:
 			if (!has_collided || (hit.out_of_our_way && !obstacle_angle_negative)) {
 				r_memory.status = 6;
-			} else if (space_radius > space.front || hit.touching) {
+			} else if (space_radius > space.front || pass_blocked) {
 				r_memory.status = 13;
 			} else {
 				out.mode = 1.0f;
-				out.angle = -2.0f;
+				out.angle = -pass_turn;
 			}
 			break;
 		case 5:
 			if (!has_collided || (hit.out_of_our_way && obstacle_angle_negative)) {
 				r_memory.status = 6;
-			} else if (space_radius > space.front || hit.touching) {
+			} else if (space_radius > space.front || pass_blocked) {
 				r_memory.status = 14;
 			} else {
 				out.mode = 1.0f;
-				out.angle = 2.0f;
+				out.angle = pass_turn;
 			}
 			break;
 		case 6:
@@ -660,7 +717,7 @@ CarCommand car_action_status(VehicleMoveMemory &r_memory, const CarSituation &p_
 				r_memory.status = dot > 0.0f ? 3 : 9;
 				break;
 			}
-			if (dot > 0.9f && space.front > space_radius) {
+			if (dot > 0.9f && (s.tracked || space.front > space_radius)) {
 				r_memory.status = 0;
 			} else if (space_radius > space.back) {
 				r_memory.status = 2;
@@ -675,7 +732,7 @@ CarCommand car_action_status(VehicleMoveMemory &r_memory, const CarSituation &p_
 			} else if (near_distance >= s.goal_distance && -0.6f > dot && space.back > space_radius) {
 				r_memory.status = 8;
 			} else if (very_wide_space) {
-				r_memory.status = angle_negative ? 9 : 11;
+				r_memory.status = (s.tracked ? space.right > space.left : angle_negative) ? 9 : 11;
 			} else {
 				out.mode = -1.0f;
 				car_reverse_angle(out.angle);
@@ -688,7 +745,7 @@ CarCommand car_action_status(VehicleMoveMemory &r_memory, const CarSituation &p_
 				r_memory.status = 4;
 			}
 			out.mode = -1.0f;
-			out.angle = 2.0f;
+			out.angle = pass_turn;
 			break;
 		case 14:
 			if (!has_collided || (hit.out_of_our_way && obstacle_angle_negative)) {
@@ -697,7 +754,7 @@ CarCommand car_action_status(VehicleMoveMemory &r_memory, const CarSituation &p_
 				r_memory.status = 5;
 			}
 			out.mode = -1.0f;
-			out.angle = -2.0f;
+			out.angle = -pass_turn;
 			break;
 		default:
 			break;

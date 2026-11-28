@@ -1,5 +1,5 @@
-// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/CarControl.h, CommonControls.h, EntryCarMoveTo.h and
-// AIBot/BotNavigation.h @c47317b
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/CarControl.h, TankControl.h, CommonControls.h,
+// EntryCarMoveTo.h, EntryTankMoveTo.h and AIBot/BotNavigation.h @c47317b
 #pragma once
 
 #include "bf3/ai/knowledge/ai_object.h"
@@ -74,6 +74,7 @@ struct VehicleSideRoom {
 using VehicleSideRoomTrace = std::function<VehicleSideRoom(const VehicleObstacle &, float)>;
 
 struct CarSituation {
+	bool tracked = false;
 	uint32_t self = kNoHandle;
 	float radius = 0.0f;
 	float smallest_radius = 0.0f;
@@ -129,9 +130,12 @@ VehicleSlowDown vehicle_check_slow_down(
 
 CarControls car_control_towards_direction(
 		const Vec2 &p_velocity, const Vec3 &p_rotational_speed, float p_speed, const CarCommand &p_command);
+CarControls tank_control_towards_direction(const Vec2 &p_velocity, float p_speed, const CarCommand &p_command);
 float car_reset_throttle(float p_forward_speed);
 float car_turn_factor(float p_speed_magnitude, std::optional<float> p_largest_angle);
 float car_approach_factor(float p_remaining, float p_smallest_radius);
+float tank_turn_factor(float p_speed_magnitude, std::optional<float> p_largest_angle);
+float tank_approach_factor(float p_remaining, float p_smallest_radius);
 
 CarCommand car_action_status(VehicleMoveMemory &r_memory, const CarSituation &p_situation);
 

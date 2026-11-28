@@ -243,7 +243,8 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	const float target_distance = std::hypot(to_target[0], to_target[2]);
 	const float speed = core::vec::length(velocity);
 	const float largest = angles_.largest(now, position, forward, speed, std::span(points.data(), count));
-	const float turn_factor = ai::car_turn_factor(speed, largest);
+	const bool tracked = kind.model != nullptr && land_tracked(*kind.model);
+	const float turn_factor = tracked ? ai::tank_turn_factor(speed, largest) : ai::car_turn_factor(speed, largest);
 
 	gather_obstacles(*vehicles, *r_shared.host.view, seat->vehicle, position, obstacles_);
 	const float smallest = change_vehicle_smallest_radius(kind);
@@ -252,6 +253,7 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	const std::array<sim::Vec3, 3> back_axes{ ahead, diagonal(ahead, right, -kind.box.half[0], kind.box.half[2]),
 		diagonal(ahead, right, kind.box.half[0], kind.box.half[2]) };
 	ai::CarSituation situation;
+	situation.tracked = tracked;
 	situation.self = uint32_t(seat->vehicle);
 	situation.radius = radius;
 	situation.smallest_radius = smallest;
@@ -291,14 +293,18 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 		release(forward_speed, r_cmd);
 		return true;
 	}
-	const float approach = ai::car_approach_factor(target_distance, smallest);
+	const float approach = tracked ? ai::tank_approach_factor(target_distance, smallest)
+								   : ai::car_approach_factor(target_distance, smallest);
 	// INFERRED: CarControl reads the angular velocity in the hull frame (right, up, forward).
 	// Settle: the frame of BF2's rotational velocity input.
 	const sim::Vec3 rotational{ core::vec::dot(state.body.angular_velocity, hull.right),
 		core::vec::dot(state.body.angular_velocity, hull.up),
 		core::vec::dot(state.body.angular_velocity, hull.forward) };
-	const ai::CarControls controls = ai::car_control_towards_direction(ai::Vec2{ velocity[0], velocity[2] }, rotational,
-			std::min(turn_factor, approach) * situation.max_speed, command);
+	const ai::Vec2 ground{ velocity[0], velocity[2] };
+	const float target_speed = std::min(turn_factor, approach) * situation.max_speed;
+	const ai::CarControls controls = tracked
+			? ai::tank_control_towards_direction(ground, target_speed, command)
+			: ai::car_control_towards_direction(ground, rotational, target_speed, command);
 	stuck_ = !progress_.check(now, position, controls.throttle, controls.turn);
 	r_cmd.move_forward = sim::quantize_axis(controls.throttle);
 	r_cmd.move_right = sim::quantize_axis(controls.turn);
