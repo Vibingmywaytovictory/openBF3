@@ -132,6 +132,10 @@ public:
 	bool control_point(Vec3 &r_position, float &r_radius) const override {
 		return area_->control_point_position_and_radius(r_position, r_radius);
 	}
+	// INFERRED: an area made from a control point carries BF2's ControlPoint type flag, which openBF3 does not set.
+	// Settle: BF2's area type flags for a Conquest flag area.
+	bool is_control_point() const override { return area_->from_control_point(); }
+	Vec3 order_position(int p_map) const override { return area_->order_position(p_map); }
 	const AIStrategicArea &area() const { return *area_; }
 
 private:

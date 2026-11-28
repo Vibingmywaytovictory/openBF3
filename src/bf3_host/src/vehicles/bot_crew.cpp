@@ -21,6 +21,7 @@
 #include "bf3/sim/vehicles/vehicle_input.h"
 #include "bot_driver.h"
 #include "server_vehicles.h"
+#include "vehicle_nav.h"
 
 #include <algorithm>
 #include <cmath>
@@ -291,6 +292,9 @@ std::vector<ai::ChangeVehicle> change_vehicles(
 		const LevelVehicleKind &kind = p_vehicles.level()->kinds[p_vehicles.level()->spawners[i].kind];
 		const sim::VehicleState s = p_vehicles.world()->state(sim::VehicleSlot(i));
 		c.kind = ai::ChangeUnitKind::Ground;
+		c.nav_map = p_shared.nav != nullptr && p_shared.nav->vehicle_queries[size_t(hull_class(kind))] != nullptr
+				? kVehicleNavMap
+				: kInfantryNavMap;
 		c.allowed_by_bots = allowed_by_bots(p_shared, v, i) && team_admits(v.team, view.team(p_slot));
 		// INFERRED: a vehicle's side is its first occupant's team, else its spawner's, as BF2's object side follows
 		// its crew. Settle: BF2's vehicle side rule.
@@ -387,6 +391,21 @@ ai::ChangeBot change_bot(const TdmShared &p_shared, const ServerVehicles &p_vehi
 	if (const ai::Sai *sai = p_shared.strategy != nullptr ? p_shared.strategy->sai(b.side) : nullptr) {
 		b.enemy_strengths = change_strengths(p_shared, sai->enemy_strengths());
 		b.enemy_types = sai->enemy_counts();
+		b.side_owns_control_points = sai->have_any_owned_control_points(b.side);
+	}
+	if (member != nullptr) {
+		if (const ai::SquadArea *area = member->squad().squad_strategic_area_assignment()) {
+			ai::ChangeArea a;
+			a.takeable = area->is_takeable();
+			a.control_point = area->is_control_point();
+			a.order_positions = { area->order_position(kInfantryNavMap), area->order_position(kVehicleNavMap) };
+			area->control_point(a.control_point_position, a.control_point_radius);
+			b.area = a;
+		}
+		ai::Vec3 at{};
+		if (member->position(at)) {
+			b.squad_position = at;
+		}
 	}
 	return b;
 }

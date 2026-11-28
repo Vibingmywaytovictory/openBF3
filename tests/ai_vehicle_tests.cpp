@@ -158,6 +158,64 @@ TEST_SUITE("ai-vehicle") {
 				doctest::Approx(kJeepSpeed * 5.0f * 3.0f / 15.0f));
 	}
 
+	TEST_CASE("closeAndShouldAvoidVehicles gets a driver out within 25 m of the vehicle map's order position when it "
+			  "lies outside the control point and the two maps' order positions differ by more than 3 m in height") {
+		ai::ChangeBot bot = fresh_bot();
+		bot.now_s = 200.0;
+		bot.vehicle = 0;
+		bot.seat = 0;
+		std::vector<ai::ChangeVehicle> seated{ jeep(0.0f) };
+		seated[0].nav_map = 1;
+		seated[0].seat[0].occupant = bot.player_id;
+		seated[0].seat[0].possessed_s = bot.now_s - 15.0;
+		REQUIRE_FALSE(ai::choose_change(bot, seated).change);
+
+		ai::ChangeArea area;
+		area.takeable = true;
+		area.control_point = true;
+		area.control_point_position = { 0.0f, 12.0f, 40.0f };
+		area.control_point_radius = 10.0f;
+		area.order_positions = { ai::Vec3{ 0.0f, 12.0f, 40.0f }, ai::Vec3{ 0.0f, 1.0f, 20.0f } };
+		bot.area = area;
+		bot.squad_position = ai::Vec3{ 0.0f, 1.0f, 0.0f };
+		CHECK(ai::close_and_should_avoid_vehicles(bot, seated, 0));
+		const ai::ChangeChoice out = ai::choose_change(bot, seated);
+		CHECK(out.get_out);
+		CHECK(out.best == doctest::Approx(ai::kGetOutUrgency));
+
+		ai::ChangeBot far = bot;
+		far.squad_position = ai::Vec3{ 0.0f, 1.0f, -6.0f };
+		CHECK_FALSE(ai::close_and_should_avoid_vehicles(far, seated, 0));
+		CHECK_FALSE(ai::choose_change(far, seated).change);
+
+		ai::ChangeBot flat = bot;
+		flat.area->order_positions[0].y = 3.5f;
+		CHECK(ai::close_and_should_avoid_vehicles(flat, seated, 0));
+		CHECK_FALSE(ai::choose_change(flat, seated).change);
+
+		ai::ChangeBot inside = bot;
+		inside.area->order_positions[1] = { 0.0f, 12.0f, 35.0f };
+		CHECK_FALSE(ai::close_and_should_avoid_vehicles(inside, seated, 0));
+
+		std::vector<ai::ChangeVehicle> armed = seated;
+		armed[0].seat[0].armed = true;
+		CHECK(ai::close_and_should_avoid_vehicles(bot, armed, 0));
+		ai::ChangeBot holding = bot;
+		holding.side_owns_control_points = true;
+		CHECK_FALSE(ai::close_and_should_avoid_vehicles(holding, armed, 0));
+
+		ai::ChangeBot walking = fresh_bot();
+		walking.area = area;
+		walking.squad_position = ai::Vec3{ 0.0f, 1.0f, -25.0f };
+		const std::vector<ai::ChangeVehicle> parked{ jeep(0.0f) };
+		std::vector<ai::ChangeVehicle> mapped = parked;
+		mapped[0].nav_map = 1;
+		CHECK(ai::close_and_should_avoid_vehicles(walking, mapped, 0));
+		walking.squad_position = ai::Vec3{ 0.0f, 1.0f, -45.0f };
+		mapped[0].position = { 0.0f, 1.0f, -40.0f };
+		CHECK_FALSE(ai::close_and_should_avoid_vehicles(walking, mapped, 0));
+	}
+
 	TEST_CASE("a bot whose squad member is close to a non-owned target looks for no vehicle, as BBChange skips the "
 			  "hardware scan on SquadMember::isCloseToNonOwnedTarget; a seated one may still get out") {
 		std::vector<ai::ChangeVehicle> vehicles{ jeep(20.0f) };

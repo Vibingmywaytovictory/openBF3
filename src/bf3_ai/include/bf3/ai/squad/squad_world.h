@@ -69,6 +69,8 @@ public:
 	virtual int status(int p_side) const = 0;
 	virtual bool is_takeable() const = 0;
 	virtual bool control_point(Vec3 &r_position, float &r_radius) const = 0;
+	virtual bool is_control_point() const { return false; }
+	virtual Vec3 order_position(int) const { return {}; }
 };
 
 class SquadStrategy {

@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace bf3::ai {
@@ -80,8 +81,17 @@ struct ChangeVehicle {
 	Vec3 forward{ 0.0f, 0.0f, 1.0f };
 	uint8_t seats = 0;
 	std::array<ChangeSeat, kMaxChangeSeats> seat{};
+	int nav_map = 0;
 
 	bool operator==(const ChangeVehicle &) const = default;
+};
+
+struct ChangeArea {
+	bool takeable = false;
+	bool control_point = false;
+	std::array<Vec3, 2> order_positions{};
+	Vec3 control_point_position{};
+	float control_point_radius = 1.0f;
 };
 
 struct ChangeBot {
@@ -106,6 +116,9 @@ struct ChangeBot {
 	std::span<const ChangeSensed> sensed;
 	std::span<const ChangeSensed> known;
 	std::span<const Vec3> neighbour_offsets;
+	std::optional<ChangeArea> area;
+	std::optional<Vec3> squad_position;
+	bool side_owns_control_points = false;
 };
 
 struct ChangeTarget {
@@ -133,6 +146,8 @@ float change_unit_urgency(
 bool change_camera_valid(const ChangeVehicle &p_vehicle, uint8_t p_seat, const Vec3 &p_direction);
 
 float change_driver_modifier(const ChangeVehicle &p_vehicle, bool p_current, double p_now_s);
+
+bool close_and_should_avoid_vehicles(const ChangeBot &p_bot, std::span<const ChangeVehicle> p_vehicles, int p_vehicle);
 
 ChangeChoice choose_change(const ChangeBot &p_bot, std::span<const ChangeVehicle> p_vehicles);
 

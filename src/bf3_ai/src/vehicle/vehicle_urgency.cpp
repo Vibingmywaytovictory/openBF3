@@ -259,4 +259,40 @@ float change_unit_urgency(
 	return urgency;
 }
 
+namespace {
+
+bool order_position_outside_control_point(const ChangeArea &p_area, int p_map) {
+	if (!p_area.control_point) {
+		return false;
+	}
+	const Vec3 &order = p_area.order_positions[size_t(std::clamp(p_map, 0, 1))];
+	return std::sqrt(distance_sq(order, p_area.control_point_position)) > p_area.control_point_radius;
+}
+
+}
+
+bool close_and_should_avoid_vehicles(const ChangeBot &p_bot, std::span<const ChangeVehicle> p_vehicles, int p_vehicle) {
+	if (p_vehicle < 0 || size_t(p_vehicle) >= p_vehicles.size()) {
+		return false;
+	}
+	const ChangeVehicle &vehicle = p_vehicles[size_t(p_vehicle)];
+	if (vehicle.kind == ChangeUnitKind::Soldier || vehicle.kind == ChangeUnitKind::Air || !p_bot.area ||
+			!p_bot.area->takeable) {
+		return false;
+	}
+	const ChangeArea &area = *p_bot.area;
+	if (!order_position_outside_control_point(area, vehicle.nav_map) || !p_bot.squad_position) {
+		return false;
+	}
+	const Vec3 &squad = *p_bot.squad_position;
+	if (p_bot.vehicle == p_vehicle) {
+		const Vec3 &order = area.order_positions[size_t(std::clamp(vehicle.nav_map, 0, 1))];
+		if (!(distance_sq(squad, order) < 625.0f)) {
+			return false;
+		}
+		return !(p_bot.seat == 0 && vehicle.seat[0].armed && p_bot.side_owns_control_points);
+	}
+	const Vec3 &centre = area.control_point_position;
+	return distance_sq(vehicle.position, centre) < 4900.0f || distance_sq(centre, squad) < 4900.0f;
+}
 }

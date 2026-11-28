@@ -5,6 +5,7 @@
 #include "bf3/ai/squad/squad_world.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace bf3::ai {
 
@@ -103,9 +104,16 @@ ChangeChoice choose_change(const ChangeBot &p_bot, std::span<const ChangeVehicle
 	bool get_out = false;
 	if (!on_foot) {
 		candidate = change_unit_urgency(p_bot, p_vehicles, ChangeTarget{}, false) * 0.2f;
-		// STAND-IN: the pin's get-out also wins under artillery, a radio request or closeAndShouldAvoidVehicles at a steep
-		// order position; only stuck and a zero current are here. Settle: follow BBChange::calculateUrgency @c47317b.
-		if (p_bot.stuck || 0.001f > current) {
+		// STAND-IN: the pin's get-out also wins under artillery or a radio request; neither is ported. Settle: follow
+		// BBChange::calculateUrgency @c47317b once artillery zones and radio requests reach the bots.
+		if (p_bot.stuck) {
+			candidate = kGetOutUrgency;
+		}
+		if (p_bot.area && std::fabs(p_bot.area->order_positions[0].y - p_bot.area->order_positions[1].y) > 3.0f &&
+				close_and_should_avoid_vehicles(p_bot, p_vehicles, p_bot.vehicle)) {
+			candidate = kGetOutUrgency;
+		}
+		if (0.001f > current) {
 			candidate = kGetOutUrgency;
 		}
 		if (candidate > best.urgency) {
