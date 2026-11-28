@@ -3758,3 +3758,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Bots: a defending squad's leader and its members out of formation go to random valid spots in the held area (orderNormalBot's owned-area arm through findOrderPosition) and draw the next on arrival, from the squads' own AIRandom stream.
 * Tests: the drive rows' tank distance check skips only drives the driver ends by changing seats in his vehicle, no longer every drive under 30 s.
 * Bots: a defender's spot counts as reached within the wider of orderNormalBot's goal radius and the squad arrive distance; squad_member.cpp names AIStrategicArea.cpp as a source.
+* Bots: BotCrew's vehicle search tests a vehicle's island on its own class mesh but its reach gap on the soldiers' mesh, as BBChange reads the last valid position on map 0.

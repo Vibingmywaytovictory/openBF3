@@ -352,9 +352,14 @@ std::vector<ai::ChangeVehicle> change_vehicles(
 			sim::NavPolyRef poly = 0;
 			sim::Vec3 near{};
 			const sim::Vec3 extent{ 2.0f * c.radius, kNavProbeHeight, 2.0f * c.radius };
-			if (drive_query(*p_shared.nav, kind).nearest(s.body.com_position, extent, &poly, &near) && poly != 0) {
-				c.on_nav = true;
+			c.on_nav = drive_query(*p_shared.nav, kind).nearest(s.body.com_position, extent, &poly, &near) && poly != 0;
+			poly = 0;
+			// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviour/BBChange.cpp @c47317b (the island test reads the
+			// vehicle's own map, the reach test its last valid position on map 0, the soldiers' map).
+			if (c.on_nav && p_shared.nav->query->nearest(s.body.com_position, extent, &poly, &near) && poly != 0) {
 				c.nav_gap = std::hypot(near[0] - s.body.com_position[0], near[2] - s.body.com_position[2]);
+			} else {
+				c.on_nav = false;
 			}
 		}
 	}
