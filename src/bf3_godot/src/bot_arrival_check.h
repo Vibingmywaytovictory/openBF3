@@ -62,6 +62,7 @@ private:
 	float heading_ = 0.0f;
 	int out_slot_ = -1;
 	std::vector<uint8_t> crew_;
+	uint32_t arrivals_ = 0;
 	uint32_t rows_ = 0;
 	uint32_t failures_ = 0;
 };

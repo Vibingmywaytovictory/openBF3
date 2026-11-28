@@ -139,7 +139,9 @@ int BotArrivalCheck::hull_class(const BotArrivalInputs &p_in, uint16_t p_spawner
 }
 
 std::string BotArrivalCheck::shot_path(const char *p_what) const {
-	return shots_ + "/" + fmt("%s_%s_spawner%u_flag%d.png", kClassNames[class_], p_what, unsigned(spawner_), flag_);
+	return shots_ + "/" +
+			fmt("%s_%s_arrival%u_spawner%u_flag%d.png", kClassNames[class_], p_what, arrivals_, unsigned(spawner_),
+					flag_);
 }
 
 bool BotArrivalCheck::find_arrival(const host::PresentationFrame &p_frame, const BotArrivalInputs &p_in, bool p_lock) {
@@ -231,6 +233,7 @@ bool BotArrivalCheck::step(Bf3LevelSession &r_session, const BotArrivalInputs &p
 		follow(f);
 		aim(r_session);
 		framed_ = 0.0;
+		++arrivals_;
 		phase_ = Phase::Arrive;
 		return false;
 	}
