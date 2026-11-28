@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace bf3::godot_side {
 
@@ -29,6 +30,9 @@ constexpr float kCameraUp = 6.0f;
 // WHY: the drive rows' bound on a tracked hull's drive; a vehicle taken at a flag's edge has not driven to it.
 constexpr float kDrivenMetres = 25.0f;
 constexpr const char *kClassNames[2] = { "tank", "jeep" };
+// SOURCE: VehicleEntityData HudData.MinimapIcon, by bf3dump vehicle: the Abrams and the T90 UIHudIcon_Tank, the
+// Tunguska and the LAV-AD UIHudIcon_TankAA, the Growler and the VDV buggy UIHudIcon_Car.
+constexpr const char *kClassIcons[2] = { "UIHudIcon_Tank", "UIHudIcon_Car" };
 
 int flag_at(const sim::logic::ConquestParams &p_conquest, const sim::Vec3 &p_at) {
 	for (size_t i = 0; i < p_conquest.points.size(); ++i) {
@@ -126,10 +130,16 @@ int BotArrivalCheck::hull_class(const BotArrivalInputs &p_in, uint16_t p_spawner
 		return -1;
 	}
 	const host::LevelVehicleKind &kind = p_in.vehicles->kinds[p_in.vehicles->spawners[p_spawner].kind];
-	if (kind.model == nullptr) {
-		return -1;
+	for (size_t c = 0; c < std::size(kClassIcons); ++c) {
+		if (kind.minimap_icon == kClassIcons[c]) {
+			return int(c);
+		}
 	}
-	return host::land_tracked(*kind.model) ? 0 : host::land_jeep(*kind.model) ? 1 : -1;
+	return -1;
+}
+
+std::string BotArrivalCheck::shot_path(const char *p_what) const {
+	return shots_ + "/" + fmt("%s_%s_spawner%u_flag%d.png", kClassNames[class_], p_what, unsigned(spawner_), flag_);
 }
 
 bool BotArrivalCheck::find_arrival(const host::PresentationFrame &p_frame, const BotArrivalInputs &p_in, bool p_lock) {
@@ -242,7 +252,8 @@ bool BotArrivalCheck::step(Bf3LevelSession &r_session, const BotArrivalInputs &p
 							unsigned(spawner_), flag_, t_, double(driven_m_), crew_.size(), double(at_[0]),
 							double(at_[1]), double(at_[2])));
 			if (!shots_.empty() && p_in.shot) {
-				row(name + "_shot", p_in.shot(shots_ + "/" + name + ".png"), shots_ + "/" + name + ".png");
+				const std::string path = shot_path("at_flag");
+				row(name + "_shot", p_in.shot(path), path);
 			}
 			waited_ = 0.0;
 			phase_ = live ? Phase::Out : Phase::Watch;
@@ -283,7 +294,8 @@ bool BotArrivalCheck::step(Bf3LevelSession &r_session, const BotArrivalInputs &p
 			}
 			const std::string name = std::string(kClassNames[class_]) + "_crew_out_shot";
 			if (!shots_.empty() && p_in.shot) {
-				row(name, p_in.shot(shots_ + "/" + name + ".png"), shots_ + "/" + name + ".png");
+				const std::string path = shot_path("crew_out");
+				row(name, p_in.shot(path), path);
 			}
 			phase_ = done_[0] && done_[1] ? Phase::Done : Phase::Watch;
 			return phase_ == Phase::Done;

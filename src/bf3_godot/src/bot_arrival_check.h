@@ -42,6 +42,7 @@ private:
 	bool follow(const host::PresentationFrame &p_frame);
 	bool face_exit(const host::PresentationFrame &p_frame);
 	int hull_class(const BotArrivalInputs &p_in, uint16_t p_spawner) const;
+	std::string shot_path(const char *p_what) const;
 	bool find_arrival(const host::PresentationFrame &p_frame, const BotArrivalInputs &p_in, bool p_lock);
 	int find_exit(const host::PresentationFrame &p_frame, const BotArrivalInputs &p_in);
 

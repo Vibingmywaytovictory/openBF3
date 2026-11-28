@@ -15,7 +15,9 @@
 
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <set>
+#include <string>
 
 using namespace bf3;
 namespace tt = bf3::test::tdm;
@@ -149,6 +151,23 @@ void check_vehicle_meshes(const char *p_row, tt::TdmLevel *p_level) {
 }
 
 TEST_SUITE("host-tdm-vehicle-nav") {
+	TEST_CASE(
+			"vehicle kinds: Caspian Conquest Small's carry HudData.MinimapIcon, the tanks UIHudIcon_Tank and the jeeps "
+			"UIHudIcon_Car") {
+		tt::TdmLevel *level = tt::load_conquest_bots_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		REQUIRE(level->shared->vehicles != nullptr);
+		std::map<std::string, std::string> icons;
+		for (const host::LevelVehicleKind &kind : level->shared->vehicles->kinds) {
+			icons[kind.blueprint] = kind.minimap_icon;
+		}
+		CHECK(icons["vehicles/m1a2/m1abrams"] == "UIHudIcon_Tank");
+		CHECK(icons["vehicles/t90/t90"] == "UIHudIcon_Tank");
+		CHECK(icons["vehicles/growleritv/growleritv"] == "UIHudIcon_Car");
+		CHECK(icons["vehicles/vdv_buggy/vdv_buggy"] == "UIHudIcon_Car");
+	}
 	TEST_CASE("vehicle meshes: Caspian Conquest Small bakes one mesh per hull class that joins its spawns and flags") {
 		check_vehicle_meshes("host.tdm.vehicle_nav", tt::load_conquest_bots_level_once());
 	}

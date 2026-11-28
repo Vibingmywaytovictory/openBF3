@@ -61,6 +61,7 @@ struct LevelVehicleKind {
 	core::gameplay::VehicleHudDef hud;
 	std::vector<core::gameplay::VehicleWeaponDef> weapons;
 	std::string name_sid;
+	std::string minimap_icon;
 };
 
 struct LevelVehicleSpawner {

@@ -218,6 +218,7 @@ core::Result<std::shared_ptr<const LevelVehicles>> load_level_vehicles(
 			k.default_team = uint8_t(std::clamp(def->default_team, 0, int(net::kMaxTeam)));
 			k.reset_team_on_last_exit = def->reset_team_on_last_exit;
 			k.max_players = def->max_players;
+			k.minimap_icon = def->minimap_icon;
 			// INFERRED: a vehicle can be entered within the largest of its seats' EntryRadius from its centre.
 			// Settle: a note on the use key's entry test.
 			for (const core::gameplay::VehicleSeatDef &seat : def->seats) {
