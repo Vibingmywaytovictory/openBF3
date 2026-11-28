@@ -48,8 +48,6 @@ struct Drive {
 	sim::Tick reached = 0;
 	uint32_t still_ticks = 0;
 	bool seat_hop = false;
-	bool left_start = false;
-	bool got_out = false;
 };
 
 struct KindDrive {
@@ -57,7 +55,6 @@ struct KindDrive {
 	bool tracked = false;
 	uint32_t drives = 0;
 	uint32_t seat_hops = 0;
-	uint32_t stayed = 0;
 	uint32_t reached = 0;
 	float moved_m = 0.0f;
 	float driven_moved_m = 0.0f;
@@ -184,7 +181,6 @@ DriveRun run_drives(const tt::TdmLevel &p_level, uint64_t p_seed) {
 				ended.end = p_tick;
 				const std::optional<host::VehicleSeat> now_in = live->seat_of(ended.driver);
 				ended.seat_hop = now_in && now_in->vehicle == v && now_in->seat != 0;
-				ended.got_out = !now_in && view.alive(ended.driver);
 				open[v].reset();
 			}
 			if (!bot_driver) {
@@ -206,7 +202,6 @@ DriveRun run_drives(const tt::TdmLevel &p_level, uint64_t p_seed) {
 			d.last = at;
 			d.moved_m = std::max(d.moved_m, core::vec::horizontal_distance(d.from, at));
 			const int area = flag_at(conquest, at);
-			d.left_start = d.left_start || area != d.start_area;
 			if (d.reached == 0 && area >= 0 && area != d.start_area) {
 				d.reached = p_tick;
 			}
@@ -232,8 +227,6 @@ DriveRun run_drives(const tt::TdmLevel &p_level, uint64_t p_seed) {
 		k.moved_m = std::max(k.moved_m, d.moved_m);
 		if (d.seat_hop) {
 			++k.seat_hops;
-		} else if (d.got_out && d.start_area >= 0 && !d.left_start) {
-			++k.stayed;
 		} else {
 			k.driven_moved_m = std::max(k.driven_moved_m, d.moved_m);
 		}
@@ -256,15 +249,13 @@ void report(const char *p_row, const DriveRun &p_run, uint64_t p_seed) {
 		if (k.drives == 0) {
 			continue;
 		}
-		std::printf(
-				"%s: seed %llu: %s%s: %u bot drives (%u ended by the driver changing seats, %u ended on foot in the capture "
-				"point they started in), %u reached a capture "
-				"point (mean %.1f s), farthest %.1f m from its start (%.1f m on a drive not ended so), %.1f m "
-				"driven in "
-				"all, %u still ticks outside a capture point\n",
+		std::printf("%s: seed %llu: %s%s: %u bot drives (%u ended by the driver changing seats), %u reached a capture "
+					"point (mean %.1f s), farthest %.1f m from its start (%.1f m on a drive not ended so), %.1f m "
+					"driven in "
+					"all, %u still ticks outside a capture point\n",
 				p_row, (unsigned long long)p_seed, k.blueprint.c_str(), k.tracked ? " (tracked)" : "", k.drives,
-				k.seat_hops, k.stayed, k.reached, k.reached != 0 ? k.reach_s / double(k.reached) : -1.0,
-				double(k.moved_m), double(k.driven_moved_m), double(k.path_m), k.still_ticks);
+				k.seat_hops, k.reached, k.reached != 0 ? k.reach_s / double(k.reached) : -1.0, double(k.moved_m),
+				double(k.driven_moved_m), double(k.path_m), k.still_ticks);
 	}
 	std::printf(
 			"%s: seed %llu: %zu bot drives, %u reached a capture point; %llu driving ticks, %llu stuck-mark ticks, "
@@ -295,9 +286,9 @@ void check_drives(const char *p_row, tt::TdmLevel *p_level, uint64_t p_seed) {
 	uint32_t reached_wheeled = 0;
 	for (const KindDrive &k : run.kinds) {
 		(k.tracked ? reached_tracked : reached_wheeled) += k.reached;
-		// WHY: a drive ended by a seat change, or on foot in the capture point it began in and never left, says nothing
-		// about getting through to a flag; a hull stuck there keeps its driver.
-		if (k.tracked && k.drives > k.seat_hops + k.stayed) {
+		// WHY: a drive the driver ends by moving to another seat of his vehicle says nothing about whether the hull
+		// moves.
+		if (k.tracked && k.drives > k.seat_hops) {
 			CHECK_MESSAGE(k.driven_moved_m > kTrackedMinMoveMetres, k.blueprint);
 		}
 	}
