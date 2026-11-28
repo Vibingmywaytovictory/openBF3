@@ -1817,6 +1817,7 @@ add_test(NAME audio.vehicles.sound COMMAND test_audio_vehicle --test-suite=audio
 set_tests_properties(audio.vehicles.sound PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
 add_test(NAME audio.vehicles.census COMMAND test_audio_vehicle --test-suite=audio-vehicles-census)
 set_tests_properties(audio.vehicles.census PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+openbf3_cost(audio.vehicles.census 1 8)
 
 add_test(NAME test.scratch.before COMMAND test_scratch_tests --test-suite=test-scratch-pass-before)
 add_test(NAME test.scratch.after COMMAND test_scratch_tests --test-suite=test-scratch-pass-after)

@@ -3217,8 +3217,8 @@ TEST_SUITE("audio-vehicles-sound") {
 
 TEST_SUITE("audio-vehicles-census") {
 	TEST_CASE("the land-vehicle sound census: every engine, mount and seat-weapon patch input and every other sound "
-			  "field of the vehicles on every Conquest Large, Conquest Assault Large and Rush Large mode of the "
-			  "shipped levels is driven, or unplayed with its note gap named") {
+			  "field of the vehicles on each shipped level's first large mode (Conquest Large, Conquest Assault Large "
+			  "or Rush Large) is driven, or unplayed with its note gap named") {
 		VehicleFixture *f = need_install();
 		if (f == nullptr) {
 			return;
@@ -3270,13 +3270,18 @@ TEST_SUITE("audio-vehicles-census") {
 			}
 		}
 		size_t opened = 0;
+		std::vector<std::string_view> done;
 		for (const auto &[name, mode] : level_modes) {
 			CAPTURE(name);
 			CAPTURE(mode);
+			if (std::find(done.begin(), done.end(), std::string_view(name)) != done.end()) {
+				continue;
+			}
 			core::Result<host::LevelDatabase> db = host::open_level_database(f->mount.install, name, mode, 0, nullptr);
 			if (!db) {
 				continue;
 			}
+			done.push_back(name);
 			++opened;
 			core::Result<std::shared_ptr<const host::LevelVehicles>> level =
 					host::load_level_vehicles(*db, sim::VehicleTuning{});
@@ -3393,7 +3398,8 @@ TEST_SUITE("audio-vehicles-census") {
 						unset.empty() ? "" : "; SILENT:", unset.c_str());
 			}
 		}
-		std::printf("census over %zu level modes: %zu land-vehicle blueprints, %zu engine patches, %zu seat-weapon "
+		std::printf("census over %zu levels (the first of their Conquest Large, Conquest Assault Large and Rush Large "
+					"modes): %zu land-vehicle blueprints, %zu engine patches, %zu seat-weapon "
 					"patches; engine inputs %zu "
 					"driven, %zu driven by a stand-in, %zu note gaps, %zu silent\n",
 				opened, blueprints.size(), engine_patches.size(), weapon_patches.size(), driven, stand_in, gaps,

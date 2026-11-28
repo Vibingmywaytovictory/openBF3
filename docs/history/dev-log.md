@@ -3718,3 +3718,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Vehicle sound, data: read_vehicle_sounds lists every camera's view-switch, every entry's stance and all five warning sounds for the census (none played: R9-VS-other Rules 2 to 5 leave their triggers unfound).
 * Vehicle sound, rows: audio.vehicles.sound checks R9-VS-surface's Contact/Slip, R9-VS-vectors' M1A2 and Growler layer gains, the impact, enter/exit, damage-beep and wreck sounds; audio.vehicles.census lists 27 land vehicles' sound inputs and fields, 0 silent.
 * Vehicle sound, bypass: audio.vehicles.sound checks R9-VS-hdr Rule 3's BypassHeadroom on the M1A2's Engine, Treads and Interior and the Growler's 1p Flat and 3p Cone outputs in 1P and chase views.
+* Vehicle sound, census cost: audio.vehicles.census opens each level once (7.7 s alone, COST 8; the same 27 blueprints).
