@@ -55,6 +55,7 @@ struct JeepRun {
 	std::string error;
 	std::vector<JeepSeen> jeeps;
 	sim::Tick in_round = 0;
+	sim::Tick last_tick = 0;
 	uint64_t choices = 0;
 	double change_urgency = 0.0, winner_urgency = 0.0;
 	uint64_t foot_decisions = 0;
@@ -117,6 +118,7 @@ JeepRun run_jeeps(const tt::TdmLevel &p_level, uint64_t p_seed, bool p_seat_fire
 		if (out.in_round == 0 && view.phase() == net::MatchPhase::InRound) {
 			out.in_round = p_tick;
 		}
+		out.last_tick = p_tick;
 		const host::ServerVehicles *live = view.server_vehicles();
 		if (live == nullptr) {
 			return;
@@ -146,7 +148,10 @@ JeepRun run_jeeps(const tt::TdmLevel &p_level, uint64_t p_seed, bool p_seat_fire
 			}
 			const std::span<const sim::SoldierState> states = view.states();
 			for (uint8_t slot = 0; in_window && j.taken == 0 && slot < states.size() && !j.near_team; ++slot) {
+				// WHY: a seated bot takes a second vehicle only once it is out (a driver holds, vehicle_change.cpp), so
+				// the bot that could take the jeep is one on foot.
 				j.near_team = view.bot(slot) && view.alive(slot) && view.team(slot) == v.spawner_team &&
+						!live->seat_of(slot).has_value() &&
 						tt::distance(states[slot].position, at) <= ai::kHardwareRadius;
 			}
 			for (const uint8_t occupant : v.occupants) {
@@ -200,7 +205,10 @@ JeepCount count_jeeps(const tt::TdmLevel &p_level, const JeepRun &p_run, uint64_
 	for (const JeepSeen &j : p_run.jeeps) {
 		const sim::Tick from = std::max(j.live, p_run.in_round);
 		const bool in_time = j.taken != 0 && j.live != 0 && j.taken - from <= take_limit();
-		n.near += j.near_team ? 1u : 0u;
+		// WHY: the run ends at its first get-out once the round-start windows are over, so a jeep that goes live later
+		// counts only once the run has seen its whole window or its take.
+		const bool seen = in_time || (j.live != 0 && from + take_limit() <= p_run.last_tick);
+		n.near += j.near_team && seen ? 1u : 0u;
 		n.near_taken += j.near_team && in_time ? 1u : 0u;
 		n.taken += in_time ? 1u : 0u;
 		const host::LevelVehicleKind &kind = vehicles.kinds[vehicles.spawners[j.spawner].kind];
@@ -209,12 +217,13 @@ JeepCount count_jeeps(const tt::TdmLevel &p_level, const JeepRun &p_run, uint64_
 					"aboard at the end, moved up to %.1f m from where it was taken\n",
 				(unsigned long long)p_seed, j.spawner, kind.blueprint.c_str(),
 				host::change_vehicle_max_speed(*kind.model), unsigned(j.team),
-				j.near_team ? "a team bot within 75 m" : "no team bot within 75 m", j.initial_delay, unsigned(j.live),
-				unsigned(j.taken), unsigned(j.taker),
+				j.near_team ? "a team bot on foot within 75 m" : "no team bot on foot within 75 m", j.initial_delay,
+				unsigned(j.live), unsigned(j.taken), unsigned(j.taker),
 				j.taken != 0 ? double(j.taken - from) * double(sim::kTickSeconds) : -1.0, j.bots_at_end,
 				double(j.moved_m));
 	}
-	std::printf("host.tdm.conquest_vehicles: seed %llu: %u of the %u jeeps with a team bot within 75 m and %u of all "
+	std::printf("host.tdm.conquest_vehicles: seed %llu: %u of the %u jeeps with a team bot on foot within 75 m and %u "
+				"of all "
 				"%zu jeeps taken by bots "
 				"within %.0f s; %llu entries, %llu exits, %llu seat switches; %llu change choices, mean change "
 				"urgency before its weight %.3f, mean winning weighted urgency %.3f; %llu driving ticks, %llu stuck "

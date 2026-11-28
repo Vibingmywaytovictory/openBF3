@@ -3749,3 +3749,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Bots: one vehicle radius and smallest radius helper (`change_vehicle_radius`) for BotCrew and BotDriver; no behaviour change.
 * Bots: CommonControls ported into the vehicle move-to machine (vehicles within 50 m as obstacles, collision avoidance with an avoid side, the space shortened by obstacles, slowing behind a slower vehicle, stopping beside a vehicle on the goal); ai.vehicle.unit cases.
 * Bots: BotDriver's 8 m repath threshold (the walker's goal-move distance) marked INFERRED; comment only.
+* Tests: host.tdm.conquest_vehicles counts a jeep as near only for a team bot on foot within 75 m, since a seated bot never walks to a second vehicle, and only once the run has seen its whole 30 s window or its take; a jeep that goes live mid-round at a flag is counted like the rest.
