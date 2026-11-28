@@ -19,6 +19,11 @@ constexpr float kGoalDisplacedSq = 0.01f;
 constexpr float kOrderSpread = 0.8f;
 constexpr int kOrderTries = 20;
 constexpr float kOrderRadiusShare = 0.25f;
+
+bool seated(const SquadPlayer &p_player) {
+	const AiObject *const vehicle = p_player.current_vehicle();
+	return vehicle != nullptr && vehicle != p_player.soldier();
+}
 }
 
 SquadMember::SquadMember(SquadCoordinator &r_squad, SquadPlayer &r_player, SquadBot *p_bot, int p_squad_index,
@@ -122,11 +127,14 @@ void SquadMember::update_member_pos() {
 	position_ = vehicle->position();
 	position_valid_ = true;
 	const AiObjectMobile *const mobile = vehicle->mobile();
-	if (mobile != nullptr) {
-		const Vec3 &speed = mobile->speed();
-		const float moving = squad_->services().formation.moving_speed_mps;
-		moved_ = speed.x * speed.x + speed.z * speed.z > moving * moving;
+	if (mobile == nullptr && !seated(*player_)) {
+		return;
 	}
+	// INFERRED: a seat answers its vehicle's mobile part, as the pin reads a seated bot's equipment's mobile unguarded.
+	// Settle: BF2's plug-ins on a seat's Information.
+	const Vec3 speed = mobile != nullptr ? mobile->speed() : player_->seated_vehicle_speed();
+	const float moving = squad_->services().formation.moving_speed_mps;
+	moved_ = speed.x * speed.x + speed.z * speed.z > moving * moving;
 }
 
 bool SquadMember::is_mobile() const {
@@ -210,6 +218,11 @@ Vec3 SquadMember::defend_position(const Vec3 &p_goto) {
 float SquadMember::vehicle_radius() const {
 	const AiObject *const vehicle = player_->current_vehicle();
 	const AiObjectPhysical *const physical = vehicle != nullptr ? vehicle->physical() : nullptr;
+	if (physical == nullptr && seated(*player_)) {
+		// INFERRED: a seat answers its vehicle's physical part, as orderNormalBot reads a seated bot's equipment's
+		// radius unguarded. Settle: BF2's plug-ins on a seat's Information.
+		return player_->seated_vehicle_radius();
+	}
 	return physical != nullptr ? physical->radius() : 0.0f;
 }
 

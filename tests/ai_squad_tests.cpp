@@ -49,6 +49,7 @@ struct Soldier final : AiObject, AiObjectMobile, AiObjectPhysical, AiObjectUnit 
 	bool with_unit = false;
 	bool occupied = false;
 	bool primary = true;
+	bool bare = false;
 	Soldier *owner = nullptr;
 	std::vector<Soldier *> seats;
 	int battle[kBattleStrengthCount] = {};
@@ -63,8 +64,8 @@ struct Soldier final : AiObject, AiObjectMobile, AiObjectPhysical, AiObjectUnit 
 	const std::string &object_type_name() const override { return label; }
 	AiObjectArmament *armament() const override { return nullptr; }
 	AiObjectCover *cover() const override { return nullptr; }
-	AiObjectMobile *mobile() const override { return const_cast<Soldier *>(this); }
-	AiObjectPhysical *physical() const override { return const_cast<Soldier *>(this); }
+	AiObjectMobile *mobile() const override { return bare ? nullptr : const_cast<Soldier *>(this); }
+	AiObjectPhysical *physical() const override { return bare ? nullptr : const_cast<Soldier *>(this); }
 	AiObjectUnit *unit() const override { return with_unit ? const_cast<Soldier *>(this) : nullptr; }
 	uint32_t information(int p_side) const override {
 		const auto found = handles.find(p_side);
@@ -181,6 +182,9 @@ struct Player final : SquadPlayer {
 	int team = 1;
 	int kit = 0;
 	Soldier body;
+	Soldier *seat = nullptr;
+	float seat_radius = 0.0f;
+	Vec3 seat_speed{};
 	int id() const override { return player_id; }
 	bool is_ai() const override { return ai; }
 	bool is_alive() const override { return alive; }
@@ -189,7 +193,11 @@ struct Player final : SquadPlayer {
 	int spawn_group() const override { return 0; }
 	int spawn_kit() const override { return kit; }
 	AiObject *soldier() const override { return const_cast<Soldier *>(&body); }
-	AiObject *current_vehicle() const override { return alive ? const_cast<Soldier *>(&body) : nullptr; }
+	AiObject *current_vehicle() const override {
+		return !alive ? nullptr : seat != nullptr ? static_cast<AiObject *>(seat) : const_cast<Soldier *>(&body);
+	}
+	float seated_vehicle_radius() const override { return seat != nullptr ? seat_radius : 0.0f; }
+	Vec3 seated_vehicle_speed() const override { return seat != nullptr ? seat_speed : Vec3{}; }
 };
 
 struct FakeBot final : SquadBot {
@@ -691,6 +699,29 @@ TEST_SUITE("ai-squad") {
 		held.assign_squad(&area, { 50.0f, 0.0f, 50.0f }, SquadOrder::Defend, SquadMissionStatus::Accepted);
 		held.update(++plain.tick);
 		CHECK(distance_sq(plain.bots.at(1)->goal.position, { 50.0f, 0.0f, 50.0f }) == 0.0f);
+	}
+
+	TEST_CASE("SquadMember: a seated member takes its radius and its moving from its vehicle, whose seat carries no "
+			  "physical or mobile part") {
+		World world;
+		SquadCoordinator squad(world.services(), 0, 0);
+		join_bots(world, squad, { 1 }, { 0.0f, 0.0f, 0.0f });
+		Player &player = *world.players[1];
+		SquadMember *member = squad.squad_member(0);
+		REQUIRE(member != nullptr);
+		member->update_member_pos();
+		CHECK(member->vehicle_radius() == doctest::Approx(0.4f));
+		CHECK_FALSE(member->is_moving());
+		Soldier seat;
+		seat.bare = true;
+		player.seat = &seat;
+		player.seat_radius = 3.2f;
+		member->update_member_pos();
+		CHECK(member->vehicle_radius() == doctest::Approx(3.2f));
+		CHECK_FALSE(member->is_moving());
+		player.seat_speed = { 6.0f, 0.0f, 0.0f };
+		member->update_member_pos();
+		CHECK(member->is_moving());
 	}
 
 	TEST_CASE("SquadMember::isTakingFlag: a live member on its squad's non-owned area's control point, within the "

@@ -35,6 +35,8 @@ public:
 	virtual int spawn_kit() const = 0;
 	virtual AiObject *soldier() const = 0;
 	virtual AiObject *current_vehicle() const = 0;
+	virtual float seated_vehicle_radius() const { return 0.0f; }
+	virtual Vec3 seated_vehicle_speed() const { return {}; }
 };
 
 enum class SquadGoalKind : uint8_t { None, Slot, SquadTarget };
