@@ -1,9 +1,12 @@
-// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (9 s path check, 0.01, 30 m formation distance,
-// radius squared + 5)
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp and AIStrategicEntity/AIStrategicArea.cpp @c47317b (9 s
+// path check, 0.01, 30 m formation distance, radius squared + 5)
 #include "bf3/ai/squad/squad_member.h"
 
 #include "bf3/ai/squad/squad_coordinator.h"
 #include "bf3/ai/squad/squad_formation.h"
+
+#include <algorithm>
+#include <cmath>
 
 namespace bf3::ai {
 
@@ -181,8 +184,12 @@ Vec3 SquadMember::defend_position(const Vec3 &p_goto) {
 		patrol_.reset();
 		return p_goto;
 	}
-	const float reach = area->size(side) * kOrderRadiusShare + 2.0f * vehicle_radius();
-	const bool arrived = patrol_ && position_valid_ && distance_sq(position_, *patrol_) < reach * reach;
+	// STAND-IN: a bot stops at the host's squad arrive distance, so a spot counts as reached there where that is wider
+	// than the pin's WPMoveTo radius. Settle: port the waypoint lists, whose own radius ends the move.
+	const float reach =
+			std::max(area->size(side) * kOrderRadiusShare + 2.0f * vehicle_radius(), squad_->services().goal_arrive_m);
+	const bool arrived =
+			patrol_ && position_valid_ && std::hypot(position_.x - patrol_->x, position_.z - patrol_->z) <= reach;
 	if (patrol_ && patrol_area_ == area->index() && !arrived) {
 		return *patrol_;
 	}

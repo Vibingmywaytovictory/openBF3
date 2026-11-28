@@ -112,6 +112,7 @@ struct SquadServices {
 	const SquadStrategy *strategy = nullptr;
 	const InformationManager *information = nullptr;
 	AIRandom *random = nullptr;
+	float goal_arrive_m = 0.0f;
 	FormationTuning formation;
 };
 

@@ -94,6 +94,7 @@ core::Result<std::unique_ptr<TdmStrategy>> TdmStrategy::create(GameServer &r_ser
 	ai::SquadServices squad_services;
 	squad_services.world = s->world_.get();
 	squad_services.random = s->squad_random_.get();
+	squad_services.goal_arrive_m = r_shared.config->behaviours.squad_arrive_m;
 	squad_services.squads = s->service_.get();
 	squad_services.strategy = s.get();
 	squad_services.information = &s->world_->information();

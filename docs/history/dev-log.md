@@ -3757,3 +3757,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Bots: closeAndShouldAvoidVehicles ported into BBChange's get-out (a steep order-position step between the two maps, the vehicle map's order position outside the control point, the squad within 25 m of it); it does not fire on Caspian, whose two maps' flag points differ by under 0.1 m.
 * Bots: a defending squad's leader and its members out of formation go to random valid spots in the held area (orderNormalBot's owned-area arm through findOrderPosition) and draw the next on arrival, from the squads' own AIRandom stream.
 * Tests: the drive rows' tank distance check skips only drives the driver ends by changing seats in his vehicle, no longer every drive under 30 s.
+* Bots: a defender's spot counts as reached within the wider of orderNormalBot's goal radius and the squad arrive distance; squad_member.cpp names AIStrategicArea.cpp as a source.
