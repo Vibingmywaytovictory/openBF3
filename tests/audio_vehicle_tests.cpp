@@ -4,6 +4,7 @@
 #include "bf3/audio/audio_config.h"
 #include "bf3/audio/audio_load.h"
 #include "bf3/audio/hdr_window.h"
+#include "bf3/audio/impact_audio.h"
 #include "bf3/audio/mixer_core.h"
 #include "bf3/audio/vehicle_audio.h"
 #include "bf3/audio/voice_cull.h"
@@ -14,9 +15,14 @@
 #include "bf3/core/audio/sound_ports.h"
 #include "bf3/core/audio/sound_program.h"
 #include "bf3/core/audio/wave_bank.h"
+#include "bf3/core/gameplay/material_grid.h"
 #include "bf3/core/gameplay/vehicle_sound.h"
 #include "bf3/core/gameplay/weapon_def.h"
 #include "bf3/core/util/finite.h"
+#include "bf3/fx/effect_compiler.h"
+#include "bf3/fx/effect_library.h"
+#include "bf3/fx/impact_table.h"
+#include "bf3/fx/triggers.h"
 #include "bf3/host/level_load.h"
 #include "bf3/host/level_vehicles.h"
 #include "bf3/host/presented_vehicle.h"
@@ -323,8 +329,7 @@ TEST_SUITE("audio-vehicles-install") {
 					double(engine.transform.trans.y), double(engine.transform.trans.z), int(engine.first_person_sounds),
 					engine.surface_patch.c_str(), def.turrets.size(),
 					def.turrets.empty() ? "" : def.turrets.front().patch.c_str(), def.bullet_impact.c_str(),
-					def.others.size(), inputs.c_str(),
-					double(f->assets.disabled_fraction[*kind]));
+					def.others.size(), inputs.c_str(), double(f->assets.disabled_fraction[*kind]));
 			CHECK(engine.patch == e.engine);
 			CHECK(inputs == e.inputs);
 			CHECK(engine.surface_patch.empty());
@@ -2702,6 +2707,744 @@ TEST_SUITE("audio-vehicles-mix") {
 						g->r.hdr ? "HDR" : "no HDR", double(g->r.level_db), double(g->r.top_db),
 						double(g->r.measured_db), double(g->r.send_gain_db), int(g->r.bypass_headroom));
 			}
+		}
+		check_unchanged(*f);
+	}
+}
+
+namespace {
+
+struct EngineRig {
+	std::shared_ptr<const ca::SoundProgram> program;
+	std::unique_ptr<ba::PatchInstance> inst;
+	ba::SamplerTrace trace;
+	ba::GraphTrace graph;
+	bool per_update = false;
+	ba::VehicleSoundMemory memory;
+	std::vector<ba::VehicleSoundSource> sources;
+	ba::VehicleSoundSource last;
+	bool running = false;
+
+	EngineRig(const VehicleFixture &p_f, uint16_t p_kind) {
+		program = p_f.assets.programs[p_f.assets.engine_program[p_kind]];
+		core::Result<std::unique_ptr<ba::PatchInstance>> made =
+				ba::PatchInstance::create(program, p_f.bank, p_f.tuning, 1, ba::kMixRate);
+		REQUIRE(made.ok());
+		inst = std::move(*made);
+		trace.entries.resize(8192);
+		inst->set_sampler_trace(&trace);
+		graph.entries.resize(8192);
+		inst->set_graph_trace(&graph);
+	}
+
+	void frame(const VehicleFixture &p_f, const host::PresentedVehicle &p_v, const ba::VehicleListenerView &p_view) {
+		const host::PresentedVehicle one[1] = { p_v };
+		ba::vehicle_sound_sources(one, *p_f.level, p_f.assets, p_view, memory, sources);
+		const uint32_t key = ba::vehicle_sound_key(p_v.spawner, p_v.generation, ba::kVehicleEngineSound);
+		const auto it = std::find_if(
+				sources.begin(), sources.end(), [&](const ba::VehicleSoundSource &s) { return s.key == key; });
+		REQUIRE(it != sources.end());
+		last = *it;
+		for (size_t i = 0; i < ba::kVehicleSoundParams; ++i) {
+			if (program->input_register(ba::vehicle_sound_param_hash(P(i))).has_value()) {
+				inst->set_parameter(ba::vehicle_sound_param_hash(P(i)), last.params[i]);
+			}
+		}
+		inst->set_geometry(last.emitter, p_view.listener);
+		if (last.running != running) {
+			inst->post_event(last.running ? program->start_event : program->stop_event, 0);
+			running = last.running;
+		}
+		if (per_update) {
+			inst->evaluate(1.0 / 60.0);
+			return;
+		}
+		for (uint32_t done = 0; done < kFrames;) {
+			ba::BusBuffers buses;
+			buses.frames = std::min<uint32_t>(kFrames - done, 512);
+			buses.first_frame = clock;
+			inst->process_block(buses);
+			clock += buses.frames;
+			done += buses.frames;
+		}
+	}
+	uint64_t clock = 0;
+
+	std::vector<uint32_t> samplers(std::string_view p_wave) const {
+		std::vector<uint32_t> out;
+		for (uint32_t ni = 0; ni < program->nodes.size(); ++ni) {
+			const ca::SoundNode &n = program->nodes[ni];
+			if (n.type != ca::SoundNodeType::Sampler) {
+				continue;
+			}
+			for (uint32_t k = 0; k < n.waves_count; ++k) {
+				const uint16_t w = program->wave_refs[n.waves_begin + k];
+				if (w < program->waves.size() && program->waves[w].name.find(p_wave) != std::string::npos) {
+					out.push_back(ni);
+					break;
+				}
+			}
+		}
+		return out;
+	}
+
+	std::pair<float, float> layer(std::string_view p_wave) const {
+		const std::vector<uint32_t> nodes = samplers(p_wave);
+		REQUIRE_MESSAGE(nodes.size() == 1, p_wave);
+		const std::span<const ba::SamplerSlotState> slots = inst->sampler_slots(nodes.front());
+		REQUIRE_FALSE(slots.empty());
+		float pitch = -1.0f;
+		for (const ba::SamplerSlotState &s : slots) {
+			if (!s.playing) {
+				pitch = s.pitch;
+			}
+		}
+		return { slots.front().gain, pitch };
+	}
+
+	std::vector<uint32_t> decided(const VehicleFixture &p_f, std::string_view p_wave, uint32_t p_from) const {
+		std::vector<uint32_t> out;
+		for (uint32_t i = p_from; i < graph.count; ++i) {
+			const ba::GraphTraceEntry &e = graph.entries[i];
+			if (e.kind != ba::GraphTraceKind::Trigger) {
+				continue;
+			}
+			for (const ba::SamplerSlotState &slot : inst->sampler_slots(e.id)) {
+				if (slot.playing && slot.wave < p_f.bank->waves().size() &&
+						p_f.bank->waves()[slot.wave].name.find(p_wave) != std::string::npos) {
+					out.push_back(i);
+					break;
+				}
+			}
+		}
+		return out;
+	}
+
+	std::vector<uint32_t> triggers(const VehicleFixture &p_f, std::string_view p_wave, uint32_t p_from) const {
+		std::vector<uint32_t> out;
+		for (uint32_t i = p_from; i < trace.count; ++i) {
+			const ba::SamplerTraceEntry &e = trace.entries[i];
+			if (e.kind == ba::SamplerTraceKind::Trigger && e.wave < p_f.bank->waves().size() &&
+					p_f.bank->waves()[e.wave].name.find(p_wave) != std::string::npos) {
+				out.push_back(i);
+			}
+		}
+		return out;
+	}
+};
+
+void check_layer(const EngineRig &p_rig, std::string_view p_wave, float p_gain, float p_pitch) {
+	CAPTURE(p_wave);
+	const auto [gain, pitch] = p_rig.layer(p_wave);
+	std::printf("  %-32.*s gain %.4f (notes %.4f), pitch %.4f (notes %.4f)\n", int(p_wave.size()), p_wave.data(),
+			double(gain), double(p_gain), double(pitch), double(p_pitch));
+	CHECK(gain == doctest::Approx(p_gain).epsilon(0.005).scale(1.0));
+	if (p_pitch > 0.0f) {
+		CHECK(pitch == doctest::Approx(p_pitch).epsilon(0.005).scale(1.0));
+	}
+}
+
+ba::VehicleListenerView driver_view(const VehicleFixture &p_f, uint16_t p_kind, const host::PresentedVehicle &p_v) {
+	ba::VehicleListenerView view;
+	view.own_slot = 7;
+	view.own_camera = sound_view_camera(p_f, p_kind, 0);
+	ba::VehicleSoundMemory memory;
+	std::vector<ba::VehicleSoundSource> sources;
+	const host::PresentedVehicle one[1] = { p_v };
+	ba::vehicle_sound_sources(one, *p_f.level, p_f.assets, view, memory, sources);
+	REQUIRE_FALSE(sources.empty());
+	view.listener.position = core::vec::add(sources.front().emitter.position, core::Vec3{ 0.0f, 0.0f, 1.0f });
+	return view;
+}
+
+void set_tyre(net::VehicleWire &r_w, size_t p_wheel, uint8_t p_contact, uint8_t p_grip, float p_ratio) {
+	r_w.state.wheels[p_wheel].in_contact = p_contact;
+	r_w.state.driver.tyres[p_wheel].grip = p_grip;
+	r_w.state.driver.tyres[p_wheel].slip_ratio_sum = p_ratio * 4.0f;
+	r_w.state.driver.tyres[p_wheel].slip_ratio_samples = 4;
+}
+
+}
+
+TEST_SUITE("audio-vehicles-sound") {
+	TEST_CASE("R9-VS-surface Rule 2: Contact and Slip from the replicated tyre grip state and averaged slip ratios") {
+		VehicleFixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
+		const std::optional<uint16_t> kind = kind_of(*f->level, "vehicles/growleritv/growleritv");
+		REQUIRE(kind.has_value());
+		const std::optional<uint16_t> spawner = spawner_of(*f->level, *kind);
+		REQUIRE(spawner.has_value());
+		const sim::VehicleModel &model = *f->level->kinds[*kind].model;
+		REQUIRE(model.wheel_count == 4);
+		ba::VehicleListenerView view;
+		view.listener.position = { 30.0f, 100.0f, 0.0f };
+		struct Case {
+			const char *what;
+			float kmh;
+			std::array<uint8_t, 4> contact, grip;
+			std::array<float, 4> ratio;
+			float expect_contact, expect_slip;
+		};
+		const Case cases[] = {
+			{ "all four gripping at 30 km/h", 30.0f, { 1, 1, 1, 1 }, { 1, 1, 1, 1 }, { 0.05f, 0.05f, 0.1f, 0.1f }, 1.0f,
+					0.3f },
+			{ "power slide: front gripping, rear sliding", 30.0f, { 1, 1, 1, 1 }, { 1, 1, 2, 2 },
+					{ 0.0f, 0.0f, 0.4f, 0.4f }, 1.0f, 1.8f },
+			{ "all four sliding", 30.0f, { 1, 1, 1, 1 }, { 2, 2, 2, 2 }, { 0.3f, 0.3f, 0.3f, 0.3f }, 2.0f, 3.2f },
+			{ "two in the air, two gripping at 20 km/h", 20.0f, { 0, 0, 1, 1 }, { 0, 0, 1, 1 },
+					{ 0.0f, 0.0f, 0.1f, 0.1f }, 1.0f, 2.2f },
+			{ "all in the air", 20.0f, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0.0f, 0.0f, 0.0f, 0.0f }, 0.0f, 4.0f },
+			{ "reversing, all gripping with negative slip ratios", 10.0f, { 1, 1, 1, 1 }, { 1, 1, 1, 1 },
+					{ -0.2f, -0.2f, -0.1f, -0.1f }, 1.0f, -0.6f },
+			{ "in contact before the first tyre step", 0.0f, { 1, 1, 1, 1 }, { 0, 0, 0, 0 }, { 0.0f, 0.0f, 0.0f, 0.0f },
+					1.0f, 0.0f },
+		};
+		for (const Case &c : cases) {
+			CAPTURE(c.what);
+			net::VehicleWire w;
+			w.spawner = *spawner;
+			w.generation = 1;
+			w.seat_count = 1;
+			w.occupants[0] = 3;
+			w.state.body.com_position = { 0.0f, 100.0f, 0.0f };
+			w.state.body.rotation = { 0.0f, 0.0f, 0.0f, 1.0f };
+			w.state.body.linear_velocity = { 0.0f, 0.0f, c.kmh / 3.6f };
+			w.state.wheel_count = 4;
+			for (size_t i = 0; i < 4; ++i) {
+				w.state.wheels[i].suspension_length = model.wheels[i].suspension_max;
+				set_tyre(w, i, c.contact[i], c.grip[i], c.ratio[i]);
+			}
+			const host::PresentedVehicle v = host::present_vehicle(w, 40);
+			ba::VehicleSoundMemory memory;
+			std::vector<ba::VehicleSoundSource> sources;
+			const host::PresentedVehicle one[1] = { v };
+			ba::vehicle_sound_sources(one, *f->level, f->assets, view, memory, sources);
+			const uint32_t key = ba::vehicle_sound_key(*spawner, 1, ba::kVehicleEngineSound);
+			std::printf("Growler, %s:\n", c.what);
+			check_inputs(engine_source(sources, key), { { "Contact", c.expect_contact }, { "Slip", c.expect_slip } });
+		}
+		check_unchanged(*f);
+	}
+
+	TEST_CASE("R9-VS-vectors A and B: the M1A2's and the Growler's layer gains and pitches through the client input "
+			  "path at idle, full throttle, a pivot and a full-lock turn") {
+		VehicleFixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
+		const std::optional<uint16_t> tank = kind_of(*f->level, "vehicles/m1a2/m1abrams");
+		const std::optional<uint16_t> jeep = kind_of(*f->level, "vehicles/growleritv/growleritv");
+		REQUIRE(tank.has_value());
+		REQUIRE(jeep.has_value());
+		{
+			const sim::VehicleModel &model = *f->level->kinds[*tank].model;
+			host::PresentedVehicle v = parked(*f->level, *spawner_of(*f->level, *tank));
+			v.occupants[0] = 7;
+			set_spring(v, model, 0.2f);
+			ba::VehicleListenerView view = driver_view(*f, *tank, v);
+			EngineRig rig(*f, *tank);
+			for (int i = 0; i < 300; ++i) {
+				rig.frame(*f, v, view);
+			}
+			std::printf("M1A2 A1, idle, own driver in 1P:\n");
+			check_layer(rig, "m1a2_start_idle_stop_wave", 0.40f, 1.0f);
+			check_layer(rig, "m1a2_interior_wave", 0.10f, 0.9f);
+			drive(v, model, 11.03f, 1.0f);
+			view.listener.velocity = v.linear_velocity;
+			for (int i = 0; i < 300; ++i) {
+				rig.frame(*f, v, view);
+			}
+			std::printf("M1A2 A2, full throttle at 39.7 km/h, own driver in 1P:\n");
+			check_layer(rig, "m1a2_start_idle_stop_wave", 0.0f, -1.0f);
+			check_layer(rig, "treads_01_wave", 0.675f, 1.129f);
+			check_layer(rig, "t90_interior_strain_wave", 1.0f, 1.036f);
+			drive(v, model, 0.5f, 0.0f);
+			v.angular_velocity = { 0.0f, 0.6f, 0.0f };
+			view.listener.velocity = v.linear_velocity;
+			for (int i = 0; i < 300; ++i) {
+				rig.frame(*f, v, view);
+			}
+			std::printf("M1A2 A3, pivot at 0.6 rad/s and 0.5 m/s, throttle 0, own driver in 1P:\n");
+			check_layer(rig, "m1a2_start_idle_stop_wave", 0.64f, 1.5f);
+			check_layer(rig, "treads_01_wave", 0.742f, 0.902f);
+		}
+		{
+			const sim::VehicleModel &model = *f->level->kinds[*jeep].model;
+			const uint16_t spawner = *spawner_of(*f->level, *jeep);
+			host::PresentedVehicle v = parked(*f->level, spawner);
+			v.occupants[0] = 7;
+			set_spring(v, model, 0.25f);
+			ba::VehicleListenerView view = driver_view(*f, *jeep, v);
+			EngineRig rig(*f, *jeep);
+			for (int i = 0; i < 300; ++i) {
+				rig.frame(*f, v, view);
+			}
+			std::printf("Growler B1, idle, own driver in 1P:\n");
+			check_layer(rig, "growler_start_idle_stop_wave", 0.70f, -1.0f);
+			net::VehicleWire w;
+			w.spawner = spawner;
+			w.generation = v.generation;
+			w.seat_count = v.seat_count;
+			w.occupants = v.occupants;
+			w.state.body.com_position = v.com_position;
+			w.state.body.rotation = v.rotation;
+			w.state.body.linear_velocity = { 0.0f, 0.0f, 22.2f };
+			w.state.driver.throttle_filter = 1.0f;
+			w.state.wheel_count = 4;
+			for (size_t i = 0; i < 4; ++i) {
+				w.state.wheels[i].suspension_length = v.suspension_length[i];
+				w.state.wheels[i].angular_velocity = 22.2f / model.wheels[i].radius;
+				set_tyre(w, i, 1, 1, 0.125f);
+			}
+			host::PresentedVehicle fast = host::present_vehicle(w, 400);
+			view.listener.velocity = fast.linear_velocity;
+			for (int i = 0; i < 300; ++i) {
+				fast.tick = sim::Tick(400 + i);
+				rig.frame(*f, fast, view);
+			}
+			std::printf("Growler B2, full throttle at 80 km/h, slip 0.5, own driver in 1P:\n");
+			check_layer(rig, "growler_start_idle_stop_wave", 0.0f, -1.0f);
+			check_layer(rig, "off_road_slip_wave", 0.195f, 0.6f);
+			check_layer(rig, "jeep_interior_strain_wave", 0.80f, 1.113f);
+			drive(v, model, 4.0f, 0.3f);
+			v.angular_velocity = { 0.0f, 0.8f, 0.0f };
+			view.listener.velocity = v.linear_velocity;
+			for (int i = 0; i < 300; ++i) {
+				rig.frame(*f, v, view);
+			}
+			std::printf("Growler B3, full-lock turn at 0.8 rad/s and 4 m/s, throttle 0.3, own driver in 1P:\n");
+			check_layer(rig, "wheel_strain_wave", 0.112f, -1.0f);
+		}
+		check_unchanged(*f);
+	}
+
+	TEST_CASE("R9-VS-other Rule 1a: an M1A2 stopping from 12 m/s in 0.1 s, one graph update per 1/60 s, fires the body "
+			  "impact at the second update and the metal crunch at the fifth, each once") {
+		VehicleFixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
+		const std::optional<uint16_t> kind = kind_of(*f->level, "vehicles/m1a2/m1abrams");
+		REQUIRE(kind.has_value());
+		const sim::VehicleModel &model = *f->level->kinds[*kind].model;
+		host::PresentedVehicle v = parked(*f->level, *spawner_of(*f->level, *kind));
+		v.occupants[0] = 3;
+		set_spring(v, model, 0.2f);
+		ba::VehicleListenerView view = driver_view(*f, *kind, v);
+		view.own_slot = 9;
+		view.listener.position.x += 10.0f;
+		const auto stop = [&](bool p_per_update) {
+			EngineRig rig(*f, *kind);
+			rig.per_update = p_per_update;
+			drive(v, model, 12.0f, 1.0f);
+			for (int i = 0; i < 180; ++i) {
+				rig.frame(*f, v, view);
+			}
+			std::pair<std::vector<int>, std::vector<int>> at;
+			const float speeds[] = { 12.0f, 10.0f, 8.0f, 6.0f, 4.0f, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+			for (int k = 0; k < 10; ++k) {
+				drive(v, model, speeds[k], k == 0 ? 1.0f : 0.0f);
+				const uint32_t before = rig.graph.count;
+				rig.frame(*f, v, view);
+				if (!rig.decided(*f, "vehicle_body_impact", before).empty()) {
+					at.first.push_back(k);
+				}
+				if (!rig.decided(*f, "bullet_impact_metal_car", before).empty()) {
+					at.second.push_back(k);
+				}
+			}
+			std::printf("M1A2 stopping from 12 m/s, %s: body impact at updates",
+					p_per_update ? "one graph update per 1/60 s" : "the mixer's sub-block cadence");
+			for (const int k : at.first) {
+				std::printf(" %d", k);
+			}
+			std::printf(", metal crunch at updates");
+			for (const int k : at.second) {
+				std::printf(" %d", k);
+			}
+			std::printf(" (notes 2 and 5)\n");
+			return at;
+		};
+		(void)stop(false);
+		const auto [impact_at, crunch_at] = stop(true);
+		CHECK(impact_at == std::vector<int>{ 2 });
+		CHECK(crunch_at == std::vector<int>{ 5 });
+		check_unchanged(*f);
+	}
+
+	TEST_CASE("R9-VS-other Rule 1e: the M1A2's enter/exit one-shot plays on the driver's entry and again on the exit, "
+			  "with the start segment and the stop tail; the Growler's patch has no such one-shot") {
+		VehicleFixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
+		const std::optional<uint16_t> kind = kind_of(*f->level, "vehicles/m1a2/m1abrams");
+		REQUIRE(kind.has_value());
+		host::PresentedVehicle v = parked(*f->level, *spawner_of(*f->level, *kind));
+		ba::VehicleListenerView view = driver_view(*f, *kind, v);
+		view.own_slot = 9;
+		view.listener.position.x += 5.0f;
+		EngineRig rig(*f, *kind);
+		for (int i = 0; i < 30; ++i) {
+			rig.frame(*f, v, view);
+		}
+		v.occupants[0] = 3;
+		std::vector<int> enter_at;
+		int start_segment_at = -1;
+		for (int i = 0; i < 300; ++i) {
+			const uint32_t before = rig.trace.count;
+			rig.frame(*f, v, view);
+			enter_at.insert(enter_at.end(), rig.triggers(*f, "t90_enter_wave", before).size(), i);
+			if (start_segment_at < 0 && !rig.triggers(*f, "m1a2_start_idle_stop_wave", before).empty()) {
+				start_segment_at = i;
+			}
+		}
+		v.occupants[0] = net::kNoVehicleOccupant;
+		std::vector<int> exit_at;
+		bool tail = false;
+		for (int i = 0; i < 300; ++i) {
+			const uint32_t before = rig.trace.count;
+			rig.frame(*f, v, view);
+			exit_at.insert(exit_at.end(), rig.triggers(*f, "t90_enter_wave", before).size(), i);
+			for (uint32_t e = before; e < rig.trace.count; ++e) {
+				tail = tail || rig.trace.entries[e].kind == ba::SamplerTraceKind::Tail;
+			}
+		}
+		std::printf("M1A2 enter/exit one-shot: %zu on entry (first at update %d), %zu on exit (first at update %d); "
+					"start/idle/stop triggered at update %d after the entry; stop tail %s\n",
+				enter_at.size(), enter_at.empty() ? -1 : enter_at.front(), exit_at.size(),
+				exit_at.empty() ? -1 : exit_at.front(), start_segment_at, tail ? "played" : "not played");
+		CHECK(enter_at == std::vector<int>{ 0 });
+		CHECK(exit_at == std::vector<int>{ 0 });
+		CHECK(start_segment_at >= 0);
+		CHECK(tail);
+
+		const std::optional<uint16_t> jeep = kind_of(*f->level, "vehicles/growleritv/growleritv");
+		REQUIRE(jeep.has_value());
+		const ca::SoundProgram &growler = *f->assets.programs[f->assets.engine_program[*jeep]];
+		CHECK(std::none_of(growler.nodes.begin(), growler.nodes.end(),
+				[](const ca::SoundNode &n) { return n.type == ca::SoundNodeType::LogicalExpression; }));
+		check_unchanged(*f);
+	}
+
+	TEST_CASE("R9-VS-other Rule 1c: the M1A2's damage beeps repeat every 1.2 s below 0.88 health and every 0.4 s "
+			  "below 0.649, at 0.5 in the driver's 1P view and silent in the chase view") {
+		VehicleFixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
+		const std::optional<uint16_t> kind = kind_of(*f->level, "vehicles/m1a2/m1abrams");
+		REQUIRE(kind.has_value());
+		host::PresentedVehicle v = parked(*f->level, *spawner_of(*f->level, *kind));
+		v.occupants[0] = 7;
+		ba::VehicleListenerView view = driver_view(*f, *kind, v);
+		EngineRig rig(*f, *kind);
+		for (int i = 0; i < 60; ++i) {
+			rig.frame(*f, v, view);
+		}
+		const auto beeps = [&](float p_health, int p_updates) {
+			v.health = p_health;
+			std::vector<int> at;
+			for (int i = 0; i < p_updates; ++i) {
+				const uint32_t before = rig.trace.count;
+				rig.frame(*f, v, view);
+				if (!rig.triggers(*f, "vehicle_damage_warning", before).empty()) {
+					at.push_back(i);
+				}
+			}
+			return at;
+		};
+		const std::vector<int> slow = beeps(0.70f, 300);
+		const float slow_gain = rig.layer("vehicle_damage_warning").first;
+		const std::vector<int> fast = beeps(0.60f, 120);
+		const float fast_gain = rig.layer("vehicle_damage_warning").first;
+		std::printf("M1A2 damage beeps at health 0.70:");
+		for (const int k : slow) {
+			std::printf(" %d", k);
+		}
+		std::printf(" (gain %.3f); at 0.60:", double(slow_gain));
+		for (const int k : fast) {
+			std::printf(" %d", k);
+		}
+		std::printf(" (gain %.3f)\n", double(fast_gain));
+		const auto check_period = [](const std::vector<int> &p_at, int p_updates) {
+			REQUIRE(p_at.size() >= 3);
+			for (size_t i = 2; i < p_at.size(); ++i) {
+				CHECK(p_at[i] - p_at[i - 1] >= p_updates);
+				CHECK(p_at[i] - p_at[i - 1] <= p_updates + 1);
+			}
+			CHECK(std::abs(p_at.back() - p_at[1] - p_updates * int(p_at.size() - 2)) <= 1);
+		};
+		check_period(slow, 72);
+		check_period(fast, 24);
+		CHECK(fast_gain == doctest::Approx(0.5f).epsilon(0.005));
+		view.own_camera = seat_camera(*f, *kind, 0, false);
+		(void)beeps(0.60f, 60);
+		CHECK(rig.layer("vehicle_damage_warning").first == 0.0f);
+		check_unchanged(*f);
+	}
+}
+
+TEST_SUITE("audio-vehicles-census") {
+	TEST_CASE("the land-vehicle sound census: every engine, mount and seat-weapon patch input and every other sound "
+			  "field of the vehicles on every Conquest Large, Conquest Assault Large and Rush Large mode of the "
+			  "shipped levels is driven, or unplayed with its note gap named") {
+		VehicleFixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
+		const auto name_of = [](uint32_t p_hash) -> std::string {
+			for (size_t i = 0; i < ba::kVehicleSoundParams; ++i) {
+				if (ba::vehicle_sound_param_hash(P(i)) == p_hash) {
+					static const char *const kNames[] = { "Throttle", "RPM", "Gear", "Load", "Velocity",
+						"AngularVelocity", "RelativeVelocity", "Slip", "Tilt", "Contact", "Boost", "SpringCompression",
+						"InteriorCam", "LocalPlayerInVehicle", "Health", "DisabledDamageThreshold", "InDriverPos",
+						"Roll", "GForce" };
+					return kNames[i];
+				}
+			}
+			char hex[16];
+			std::snprintf(hex, sizeof hex, "#%u", p_hash);
+			return hex;
+		};
+		// SOURCE: notes R9-VS-nodes "Not found" (five engine inputs no code sets; they keep their DefaultValue).
+		const uint32_t engine_gaps[] = { 626806175u, 3516881156u, 1088127345u, 1050805658u, 291742808u };
+		const uint32_t engine_events[] = { uint32_t(cg::vehicle_sound_port::kStart),
+			uint32_t(cg::vehicle_sound_port::kStop) };
+		const std::pair<P, const char *> stand_ins[] = { { P::Rpm, "no tank-steer fake rpm (R5-VS1 Rule 3)" },
+			{ P::Boost, "0, no boosting engine (R5-VS1 Rule 2 item 16)" },
+			{ P::Load, "the engine load recomputed from the presented wheels (R5-VS1 Rule 2 item 15)" } };
+		const uint32_t weapon_inputs[] = { ba::kHashFire, ba::kHashStep, ba::kHashFireStopped, ba::kHashReloadEnd,
+			ba::kHashLockOn, ba::kHashWeaponGone, ba::kHashFireLogicType, ba::kHashOverheatLevel, ba::kHashLockAmount,
+			ba::kHashZoomLevel, ba::kHashOwnerSameTeam, ba::kHashOwnerLocal, ba::kHashWeaponFlag,
+			ba::kHashIsFirstPerson, ba::kHashReload, ba::kHashAreaType, ba::kHashAction, ba::kHashActionType,
+			ba::kHashBolt, ba::kHashIsShortReload, ba::kHashMelee };
+		const std::pair<const char *, const char *> field_gaps[] = {
+			{ "VehicleSoundData.BulletImpact",
+					"R9-VS-other Rule 4: its trigger inside the audio vehicle object not found" },
+			{ "CameraComponentSoundData.",
+					"R9-VS-other Rule 3: the writer of the view restart and alternate flags not located" },
+			{ "EntryComponentSoundData",
+					"R9-VS-other Rule 2: the writer of the stance restart flag and stances not located" },
+			{ "WarningSystemComponentData.", "R9-VS-other Rule 5: the warning component's sound path not found" },
+		};
+		const char *levels[] = { "MP_001", "MP_003", "MP_007", "MP_011", "MP_012", "MP_013", "MP_017", "MP_018",
+			"XP1_001", "XP1_002", "XP1_003", "XP1_004", "XP3_Desert", "XP3_Alborz", "XP3_Shield", "XP3_Valley",
+			"XP4_Quake", "XP4_FD", "XP4_Parl", "XP4_Rubble", "XP5_001", "XP5_002", "XP5_003", "XP5_004" };
+		std::vector<std::string> blueprints, engine_patches, weapon_patches;
+		size_t driven = 0, stand_in = 0, gaps = 0, silent = 0;
+		std::vector<std::pair<const char *, const char *>> level_modes;
+		for (const char *name : levels) {
+			for (const char *mode : { "ConquestLarge0", "ConquestAssaultLarge0", "RushLarge0" }) {
+				level_modes.emplace_back(name, mode);
+			}
+		}
+		size_t opened = 0;
+		for (const auto &[name, mode] : level_modes) {
+			CAPTURE(name);
+			CAPTURE(mode);
+			core::Result<host::LevelDatabase> db = host::open_level_database(f->mount.install, name, mode, 0, nullptr);
+			if (!db) {
+				continue;
+			}
+			++opened;
+			core::Result<std::shared_ptr<const host::LevelVehicles>> level =
+					host::load_level_vehicles(*db, sim::VehicleTuning{});
+			REQUIRE_MESSAGE(level.ok(), (level.ok() ? std::string() : level.error().message));
+			std::vector<std::string> report;
+			core::Result<ba::VehicleAudioAssets> assets = ba::load_vehicle_audio(db->level->db(), **level, report);
+			REQUIRE_MESSAGE(assets.ok(), (assets.ok() ? std::string() : assets.error().message));
+			for (size_t k = 0; k < (*level)->kinds.size(); ++k) {
+				const host::LevelVehicleKind &kind = (*level)->kinds[k];
+				if (std::find(blueprints.begin(), blueprints.end(), kind.blueprint) != blueprints.end()) {
+					continue;
+				}
+				blueprints.push_back(kind.blueprint);
+				const cg::VehicleSoundDef &def = assets->defs[k];
+				std::printf("%s (%s %s):\n", kind.blueprint.c_str(), name, mode);
+				const uint16_t program = assets->engine_program[k];
+				if (program != ba::kNoVehicleProgram) {
+					const ca::SoundProgram &p = *assets->programs[program];
+					if (std::find(engine_patches.begin(), engine_patches.end(), p.name) == engine_patches.end()) {
+						engine_patches.push_back(p.name);
+					}
+					std::printf(
+							"  engine %s: events Start/Stop posted on the driver's entry and exit (R5-VS1 Rule 1)\n",
+							p.name.c_str());
+					CHECK(p.start_event == engine_events[0]);
+					CHECK(p.stop_event == engine_events[1]);
+					for (const ca::SoundInput &in : p.inputs) {
+						if (std::find(std::begin(engine_events), std::end(engine_events), in.name_hash) !=
+								std::end(engine_events)) {
+							continue;
+						}
+						bool ours = false;
+						const char *how = "driven";
+						for (size_t i = 0; i < ba::kVehicleSoundParams; ++i) {
+							ours = ours || ba::vehicle_sound_param_hash(P(i)) == in.name_hash;
+						}
+						for (const auto &[param, why] : stand_ins) {
+							how = ba::vehicle_sound_param_hash(param) == in.name_hash ? why : how;
+						}
+						const bool gap = std::find(std::begin(engine_gaps), std::end(engine_gaps), in.name_hash) !=
+								std::end(engine_gaps);
+						std::printf("    %-24s %s\n", name_of(in.name_hash).c_str(),
+								ours ? (std::string(how) == "driven" ? "driven"
+																	 : (std::string("stand-in: ") + how).c_str())
+									 : (gap ? "not set, keeps its DefaultValue (gap: R9-VS-nodes Not found)"
+											: "SILENT"));
+						driven += ours && std::string(how) == "driven" ? 1 : 0;
+						stand_in += ours && std::string(how) != "driven" ? 1 : 0;
+						gaps += gap ? 1 : 0;
+						silent += !ours && !gap ? 1 : 0;
+						CHECK_MESSAGE((ours || gap), p.name, " input ", in.name_hash);
+					}
+				} else {
+					std::printf("  no engine patch\n");
+				}
+				for (const auto &[turret, mount] : assets->turret_programs[k]) {
+					const ca::SoundProgram &p = *assets->programs[mount];
+					std::printf("  mount %s on turret %d: Start/Stop at SoundEffectStartRpm/StopRpm, RPM driven "
+								"(R5-VS1 Rule 7)\n",
+							p.name.c_str(), int(turret));
+					for (const ca::SoundInput &in : p.inputs) {
+						const bool ours = in.name_hash == uint32_t(cg::vehicle_sound_port::kRpm) ||
+								in.name_hash == p.start_event || in.name_hash == p.stop_event;
+						silent += ours ? 0 : 1;
+						CHECK_MESSAGE(ours, p.name, " input ", in.name_hash);
+					}
+				}
+				const auto gap_of = [&](const std::string &p_field) -> const char * {
+					for (const auto &[prefix, why] : field_gaps) {
+						if (p_field.rfind(prefix, 0) == 0) {
+							return why;
+						}
+					}
+					return nullptr;
+				};
+				std::vector<cg::VehicleSoundField> fields = def.others;
+				if (!def.bullet_impact.empty()) {
+					fields.push_back(cg::VehicleSoundField{ "VehicleSoundData.BulletImpact", def.bullet_impact, 0 });
+				}
+				for (const cg::VehicleSoundField &s : fields) {
+					const char *why = gap_of(s.field);
+					std::printf("  %s %s: not played (gap: %s)\n", s.field.c_str(), s.patch.c_str(),
+							why != nullptr ? why : "NONE");
+					gaps += why != nullptr ? 1 : 0;
+					CHECK_MESSAGE(why != nullptr, s.field);
+				}
+			}
+			ba::KitAudioSources kits;
+			kits.sources.resize(3);
+			ba::add_vehicle_weapon_sounds(kits, (*level)->weapons);
+			core::Result<ba::WeaponAudioTable> table =
+					ba::load_weapon_audio(db->level->db(), kits.sources, ba::kMixRate);
+			REQUIRE_MESSAGE(table.ok(), (table.ok() ? std::string() : table.error().message));
+			for (const ba::WeaponAudioDef &d : table->defs) {
+				if (!d.program ||
+						std::find(weapon_patches.begin(), weapon_patches.end(), d.program->name) !=
+								weapon_patches.end()) {
+					continue;
+				}
+				weapon_patches.push_back(d.program->name);
+				std::string unset;
+				for (const ca::SoundInput &in : d.program->inputs) {
+					const bool ours = std::find(std::begin(weapon_inputs), std::end(weapon_inputs), in.name_hash) !=
+									std::end(weapon_inputs) ||
+							in.name_hash == d.program->start_event || in.name_hash == d.program->stop_event;
+					if (!ours) {
+						unset += " " + name_of(in.name_hash);
+					}
+					silent += ours ? 0 : 1;
+					CHECK_MESSAGE(ours, d.program->name, " input ", in.name_hash);
+				}
+				std::printf("seat weapon %s: %zu inputs, set by the weapon router (R5-VS3, R9-VS-weapon)%s%s\n",
+						d.program->name.c_str(), d.program->inputs.size(),
+						unset.empty() ? "" : "; SILENT:", unset.c_str());
+			}
+		}
+		std::printf("census over %zu level modes: %zu land-vehicle blueprints, %zu engine patches, %zu seat-weapon "
+					"patches; engine inputs %zu "
+					"driven, %zu driven by a stand-in, %zu note gaps, %zu silent\n",
+				opened, blueprints.size(), engine_patches.size(), weapon_patches.size(), driven, stand_in, gaps,
+				silent);
+		CHECK(silent == 0);
+		check_unchanged(*f);
+	}
+}
+
+TEST_SUITE("audio-vehicles-sound") {
+	TEST_CASE("R9-VS-other: the M1A2's destruction and burning sounds are effect sounds; the game's effect sound list "
+			  "holds them and they compile") {
+		VehicleFixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
+		const std::optional<uint16_t> kind = kind_of(*f->level, "vehicles/m1a2/m1abrams");
+		REQUIRE(kind.has_value());
+		const host::LevelVehicleKind &tank = f->level->kinds[*kind];
+		std::vector<std::string> effects;
+		if (!tank.explosion_effect.empty()) {
+			effects.push_back(tank.explosion_effect);
+		}
+		for (const cg::VehicleDamageEffectDef &d : tank.damage_visuals.damage) {
+			effects.push_back(d.effect);
+		}
+		if (tank.damage_visuals.wreck) {
+			for (const cg::VehicleWreckEffectDef &w : tank.damage_visuals.wreck->effects) {
+				effects.push_back(w.effect);
+			}
+		}
+		std::sort(effects.begin(), effects.end());
+		effects.erase(std::unique(effects.begin(), effects.end()), effects.end());
+		const core::EbxResolver &db = f->db->level->db();
+		const std::optional<std::string> grid = cg::MaterialGrid::grid_of_level(db, f->db->level->root_name);
+		REQUIRE(grid.has_value());
+		cg::WorkBudget budget{ fx::kDefaultCompileWorkLimit };
+		core::Result<fx::ImpactTable> table = fx::ImpactTable::load(db, *grid, budget);
+		REQUIRE_MESSAGE(table.ok(), (table.ok() ? std::string() : table.error().message));
+		fx::EffectLibrary::Sources es;
+		es.fx.db = &db;
+		es.impacts = &*table;
+		fx::EffectLibrary library(es);
+		library.preload(effects, 0);
+		const std::vector<std::string> sounds = fx::impact_sound_names(*table, library, effects);
+		std::printf(
+				"M1A2 explosion `%s`, %zu damage and wreck effects\n", tank.explosion_effect.c_str(), effects.size());
+		const auto has = [&](std::string_view p_patch) {
+			return std::any_of(sounds.begin(), sounds.end(),
+					[&](const std::string &s) { return s.find(p_patch) != std::string::npos; });
+		};
+		for (const std::string &e : effects) {
+			const core::Result<std::shared_ptr<const fx::EffectDef>> def = library.get(e);
+			REQUIRE_MESSAGE(def.ok(), e);
+			for (const fx::EffectComponentDef &c : (*def)->components) {
+				if (c.kind == fx::ComponentKind::Sound) {
+					std::printf("  %s: sound %s\n", e.c_str(), c.asset.c_str());
+				}
+			}
+		}
+		CHECK(tank.explosion_effect.find("fx_vdest_tank") != std::string::npos);
+		CHECK(has("sound/explosions/modularmodel/explosion_tank_destruction"));
+		CHECK(has("sound/gamesounds/fires/fire_burn_medium"));
+		std::vector<std::string> wanted;
+		for (const std::string &s : sounds) {
+			if (s.find("explosion_tank_destruction") != std::string::npos ||
+					s.find("fire_burn_medium") != std::string::npos) {
+				wanted.push_back(s);
+			}
+		}
+		core::Result<std::shared_ptr<const ba::ImpactSoundCache>> cache = ba::ImpactSoundCache::build(db, wanted);
+		REQUIRE_MESSAGE(cache.ok(), (cache.ok() ? std::string() : cache.error().message));
+		CHECK((*cache)->failed() == 0);
+		for (const std::string &s : wanted) {
+			const std::shared_ptr<const ca::SoundProgram> p = (*cache)->find(s);
+			REQUIRE_MESSAGE(p != nullptr, s);
+			std::printf("  %s compiles: %zu outputs, Loudness %.0f\n", s.c_str(), p->outputs.size(),
+					double(p->loudness_db));
+			CHECK_FALSE(p->outputs.empty());
 		}
 		check_unchanged(*f);
 	}
