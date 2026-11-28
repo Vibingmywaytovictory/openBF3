@@ -3721,3 +3721,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Vehicle sound, census cost: audio.vehicles.census opens each level once (7.7 s alone, COST 8; the same 27 blueprints).
 * Vehicle sound, output stage: distance gain is R2-D1's curve at R2-D5's max(0, d - MinDistance) (M1A2 Engine 0 dB, Interior +8.43 dB at 1 m); HDR sounds are suspended by R4-D3's grace timers on R-D3's level and flag tests, a non-HDR output counting at distance gain + Teff.
 * Vehicle sound, cadence: VehicleAudio sends each engine and turret sound one audio update per client frame with its dt (R2-D1); the rows read the M1A2 and Growler through VehicleAudio and the mixer (collision 2 and 5, R9-VS-vectors C placement); godot.vehicle_drive.tank_audio drives the M1A2.
+* Vehicle sound, RPM stand-in: the missing tank-steer fake rpm names its gap, R5-VS1 Rule 3's unidentified q.

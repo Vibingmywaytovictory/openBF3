@@ -303,7 +303,8 @@ void vehicle_sound_sources(std::span<const host::PresentedVehicle> p_vehicles, c
 		const VehicleWheelContact wheels = vehicle_wheel_contact(v, model.wheel_count);
 		// SOURCE: notes R5-VS1 Rule 2 (AngularVelocity w.y, RelativeVelocity |listener - chassis|, Roll (1 - up.y) / 2,
 		// Tilt forward.y, Velocity |v|, SpringCompression max (L - x) / L) and R5-VS2 3a (InteriorCam, #2045231802).
-		// STAND-IN: RPM has no fake rpm and Boost is 0. Settle: the tank-steer fake rpm and a boosting engine.
+		// STAND-IN: RPM has no fake rpm (notes R5-VS1 Rule 3 leave the step's q unidentified) and Boost is 0.
+		// Settle: an analyst note on R5-VS1 Rule 3's q, and a boosting engine.
 		auto &p = s.params;
 		p[size_t(P::AngularVelocity)] = v.angular_velocity.y;
 		p[size_t(P::Contact)] = wheels.contact;
