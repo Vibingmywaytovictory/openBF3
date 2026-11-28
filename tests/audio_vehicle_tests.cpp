@@ -2065,6 +2065,14 @@ struct GameMixRig {
 					live[p_event.handle] = made.front();
 					made.erase(made.begin());
 				}
+			} else if (p_event.kind == ba::MixerCutKind::Join) {
+				const auto kept = live.find(p_event.handle);
+				if (kept != live.end()) {
+					live[ba::InstanceHandle(p_event.count)] = kept->second;
+					live.erase(kept);
+				} else {
+					live.erase(ba::InstanceHandle(p_event.count));
+				}
 			} else if (p_event.kind == ba::MixerCutKind::Finish || p_event.kind == ba::MixerCutKind::Kill ||
 					p_event.kind == ba::MixerCutKind::Drop || p_event.kind == ba::MixerCutKind::Cull ||
 					p_event.kind == ba::MixerCutKind::Refused) {
@@ -2183,6 +2191,8 @@ struct GameMixRig {
 				const ba::MixerCutKind k = batch[i].kind;
 				if (k == ba::MixerCutKind::Request) {
 					live[batch[i].handle] = batch[i].program;
+				} else if (k == ba::MixerCutKind::Join) {
+					live.erase(batch[i].handle);
 				} else if (k == ba::MixerCutKind::Finish || k == ba::MixerCutKind::Kill ||
 						k == ba::MixerCutKind::Drop || k == ba::MixerCutKind::Cull || k == ba::MixerCutKind::Refused) {
 					live.erase(batch[i].handle);
