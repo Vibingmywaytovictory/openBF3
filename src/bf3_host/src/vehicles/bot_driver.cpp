@@ -182,6 +182,8 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 		release(forward_speed, r_cmd);
 		return true;
 	}
+	// INFERRED: a driver repaths once its goal moves more than the walker's 8 m goal-move distance.
+	// Settle: the goal move that restarts BAPAMoveToFinding's vehicle path at the pin.
 	if (!path_goal_ || core::vec::horizontal_distance(*path_goal_, *p_goal) > tdm_bot::kGoalMoveMetres) {
 		path_goal_ = p_goal;
 		progress_.clear(now);
