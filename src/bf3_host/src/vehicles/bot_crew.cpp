@@ -19,6 +19,7 @@
 #include "bf3/sim/nav_query.h"
 #include "bf3/sim/vehicles/vehicle_armament.h"
 #include "bf3/sim/vehicles/vehicle_input.h"
+#include "bot_driver.h"
 #include "server_vehicles.h"
 
 #include <algorithm>
@@ -347,7 +348,7 @@ std::vector<ai::ChangeVehicle> change_vehicles(
 			sim::NavPolyRef poly = 0;
 			sim::Vec3 near{};
 			const sim::Vec3 extent{ 2.0f * c.radius, kNavProbeHeight, 2.0f * c.radius };
-			if (p_shared.nav->query->nearest(s.body.com_position, extent, &poly, &near) && poly != 0) {
+			if (drive_query(*p_shared.nav, kind).nearest(s.body.com_position, extent, &poly, &near) && poly != 0) {
 				c.on_nav = true;
 				c.nav_gap = std::hypot(near[0] - s.body.com_position[0], near[2] - s.body.com_position[2]);
 			}

@@ -322,6 +322,10 @@ float car_trace_length(float p_radius) {
 	return p_radius + 10.0f;
 }
 
+float car_space_radius(float p_radius) {
+	return p_radius * kSpaceTweak;
+}
+
 CarControls car_control_towards_direction(
 		const Vec2 &p_velocity, const Vec3 &p_rotational_speed, float p_speed, const CarCommand &p_command) {
 	CarControls out;
@@ -395,7 +399,7 @@ CarCommand car_action_status(VehicleMoveMemory &r_memory, const CarSituation &p_
 		float front_unused = trace_length;
 		vehicle_space_with_obstacles(s.obstacles, s.self, s.space_origin, axis, front_unused, space.back, kNoHandle);
 	}
-	const float space_radius = radius * kSpaceTweak;
+	const float space_radius = car_space_radius(radius);
 
 	uint32_t collided = r_memory.collided;
 	int avoid_side = r_memory.avoid_side;

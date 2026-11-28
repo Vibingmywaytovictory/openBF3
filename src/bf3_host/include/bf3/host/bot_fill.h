@@ -36,6 +36,8 @@ struct LevelDatabase;
 struct SharedLevel;
 struct LoadProgress;
 
+inline constexpr size_t kHullClasses = 2;
+
 struct BotPointRow {
 	enum class Kind : uint8_t { Flag = 0, Hq = 1, Mcom = 2, Spawn = 3 };
 	Kind kind = Kind::Spawn;
@@ -92,6 +94,9 @@ struct BotLevel {
 	double seconds_nav = 0.0;
 	double seconds_components = 0.0;
 	double seconds_strategic = 0.0;
+	std::array<std::shared_ptr<const sim::NavWorld>, kHullClasses> vehicle_navs;
+	std::array<sim::NavComponents, kHullClasses> vehicle_components;
+	double seconds_vehicle_nav = 0.0;
 	std::string ai_areas;
 	ai::WeaponTemplateMap ai_weapons;
 };
@@ -103,6 +108,7 @@ struct BotLoadOptions {
 	sim::NavParams params;
 	bool params_from_motor = true;
 	uint32_t layer_mask = sim::query_mask::kMovement;
+	bool vehicle_nav = true;
 
 	uint32_t synthetic_spawns = 64;
 	uint64_t seed = 1;
@@ -150,6 +156,8 @@ struct BotNav {
 	std::shared_ptr<const BotLevel> level;
 	std::unique_ptr<sim::NavQuery> query;
 	std::unique_ptr<sim::bots::PathService> paths;
+	std::array<std::unique_ptr<sim::NavQuery>, kHullClasses> vehicle_queries;
+	std::array<std::unique_ptr<sim::bots::PathService>, kHullClasses> vehicle_paths;
 	sim::Tick run_tick = UINT32_MAX;
 	double paths_ms = 0.0;
 

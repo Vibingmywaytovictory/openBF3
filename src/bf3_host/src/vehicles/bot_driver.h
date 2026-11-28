@@ -9,11 +9,20 @@
 #include <optional>
 #include <vector>
 
+namespace bf3::sim::bots {
+class PathService;
+}
+
 namespace bf3::host {
 
 struct TdmShared;
+struct BotNav;
+struct LevelVehicleKind;
 
 inline constexpr uint32_t kVehiclePathKey = 0x10000u;
+
+sim::NavQuery &drive_query(BotNav &r_nav, const LevelVehicleKind &p_kind);
+sim::bots::PathService &drive_paths(BotNav &r_nav, const LevelVehicleKind &p_kind);
 
 class BotDriver {
 public:
@@ -23,7 +32,8 @@ public:
 	bool stuck() const { return stuck_; }
 
 private:
-	void request(TdmShared &r_shared, uint8_t p_slot, const sim::Vec3 &p_from, float p_radius, const sim::Vec3 &p_goal);
+	void request(TdmShared &r_shared, uint8_t p_slot, const LevelVehicleKind &p_kind, const sim::Vec3 &p_from,
+			float p_radius, const sim::Vec3 &p_goal);
 	void release(float p_forward_speed, sim::Command &r_cmd);
 
 	std::optional<sim::Vec3> path_goal_;

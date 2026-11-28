@@ -9,6 +9,7 @@
 #include "bf3/sim/vehicles/vehicle_armament.h"
 #include "bot_crew.h"
 #include "server_vehicles.h"
+#include "vehicle_nav.h"
 
 #include <algorithm>
 #include <array>
@@ -138,11 +139,20 @@ void BotDriver::release(float p_forward_speed, sim::Command &r_cmd) {
 	r_cmd.move_forward = sim::quantize_axis(ai::car_reset_throttle(p_forward_speed));
 }
 
-// STAND-IN: a vehicle paths on the infantry navmesh, as BF3 ships no vehicle navmesh and the host has one map.
-// Settle: a nav bake per vehicle class.
-void BotDriver::request(
-		TdmShared &r_shared, uint8_t p_slot, const sim::Vec3 &p_from, float p_radius, const sim::Vec3 &p_goal) {
-	sim::NavQuery &query = *r_shared.nav->query;
+// WHY: a hull class without a mesh (no land kind of it, or the bake switched off) paths on the infantry mesh.
+sim::NavQuery &drive_query(BotNav &r_nav, const LevelVehicleKind &p_kind) {
+	const std::unique_ptr<sim::NavQuery> &query = r_nav.vehicle_queries[size_t(hull_class(p_kind))];
+	return query != nullptr ? *query : *r_nav.query;
+}
+
+sim::bots::PathService &drive_paths(BotNav &r_nav, const LevelVehicleKind &p_kind) {
+	const std::unique_ptr<sim::bots::PathService> &paths = r_nav.vehicle_paths[size_t(hull_class(p_kind))];
+	return paths != nullptr ? *paths : *r_nav.paths;
+}
+
+void BotDriver::request(TdmShared &r_shared, uint8_t p_slot, const LevelVehicleKind &p_kind, const sim::Vec3 &p_from,
+		float p_radius, const sim::Vec3 &p_goal) {
+	sim::NavQuery &query = drive_query(*r_shared.nav, p_kind);
 	const sim::Vec3 extent{ 2.0f * p_radius, kNavProbeHeight, 2.0f * p_radius };
 	sim::NavPolyRef start = 0, goal = 0;
 	sim::Vec3 start_at{}, goal_at{};
@@ -151,7 +161,7 @@ void BotDriver::request(
 	following_ = false;
 	corridor_.clear();
 	if (requested_) {
-		r_shared.nav->paths->request(kVehiclePathKey + p_slot, start, start_at, goal, goal_at);
+		drive_paths(*r_shared.nav, p_kind).request(kVehiclePathKey + p_slot, start, start_at, goal, goal_at);
 	}
 }
 
@@ -188,12 +198,12 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 		path_goal_ = p_goal;
 		progress_.clear(now);
 		memory_.status = 0;
-		request(r_shared, p_slot, position, radius, *p_goal);
+		request(r_shared, p_slot, kind, position, radius, *p_goal);
 	}
-	sim::NavQuery &query = *r_shared.nav->query;
+	sim::NavQuery &query = drive_query(*r_shared.nav, kind);
 	r_shared.nav->run_once(p_tick);
 	if (requested_ && !following_) {
-		const sim::NavPathStatus st = r_shared.nav->paths->take(kVehiclePathKey + p_slot, polys_);
+		const sim::NavPathStatus st = drive_paths(*r_shared.nav, kind).take(kVehiclePathKey + p_slot, polys_);
 		if (st == sim::NavPathStatus::Done || st == sim::NavPathStatus::Partial) {
 			corridor_.reset(polys_, position, *p_goal);
 			following_ = !corridor_.empty();
@@ -214,7 +224,7 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 		return true;
 	}
 	if (!corridor_.move_position(query, position)) {
-		request(r_shared, p_slot, position, radius, *p_goal);
+		request(r_shared, p_slot, kind, position, radius, *p_goal);
 		release(forward_speed, r_cmd);
 		return true;
 	}
@@ -260,13 +270,17 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	situation.forward_speed = forward_speed;
 	situation.obstacles = obstacles_;
 	situation.back_axes = back_axes;
-	situation.side_room = [&query, &right](const ai::VehicleObstacle &p_other, float p_reach) {
-		return side_room(query, right, p_other, p_reach);
+	// INFERRED: CarControl's space traces run on the pin's trace map, which BF2's AI pathfinding config names as the
+	// infantry map. Settle: a BF3 rule for the mesh a vehicle bot traces its room on.
+	sim::NavQuery &trace_query = *r_shared.nav->query;
+	situation.side_room = [&trace_query, &right](const ai::VehicleObstacle &p_other, float p_reach) {
+		return side_room(trace_query, right, p_other, p_reach);
 	};
 	sim::NavPolyRef poly = 0;
-	if (query.nearest(position, { 2.0f * radius, kNavProbeHeight, 2.0f * radius }, &poly, &situation.space_origin) &&
+	if (trace_query.nearest(
+				position, { 2.0f * radius, kNavProbeHeight, 2.0f * radius }, &poly, &situation.space_origin) &&
 			poly != 0) {
-		situation.space = car_space(query, poly, situation.space_origin, back_axes[1], back_axes[2], ahead, right,
+		situation.space = car_space(trace_query, poly, situation.space_origin, back_axes[1], back_axes[2], ahead, right,
 				ai::car_trace_length(radius));
 	}
 	const ai::VehicleSlowDown slow = ai::vehicle_check_slow_down(memory_, situation, ai::kNoHandle);

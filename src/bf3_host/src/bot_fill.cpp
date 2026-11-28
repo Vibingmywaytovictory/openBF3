@@ -3,6 +3,7 @@
 #include "bot_director.h"
 #include "bot_weapon_templates.h"
 #include "strategic_map.h"
+#include "vehicles/vehicle_nav.h"
 
 #include "bf3/core/cache/disk_cache.h"
 #include "bf3/core/level/level.h"
@@ -182,6 +183,25 @@ core::Result<std::shared_ptr<const BotLevel>> load_bot_level(const LevelDatabase
 	}
 	out->nav = std::move(*nav);
 	out->seconds_nav = seconds_since(clock);
+	if (p_options.vehicle_nav && p_shared.vehicles != nullptr) {
+		clock = Clock::now();
+		for (size_t c = 0; c < kHullClasses; ++c) {
+			const std::optional<sim::NavParams> vehicle = vehicle_nav_params(params, *p_shared.vehicles, HullClass(c));
+			if (!vehicle) {
+				continue;
+			}
+			sim::NavLoadOptions vehicle_options = nav_options;
+			vehicle_options.bake.params = *vehicle;
+			core::Result<std::shared_ptr<const sim::NavWorld>> baked = sim::load_nav_world_cached(
+					p_options.cache, *p_db.level, *p_db.world, nullptr, *p_shared.static_world, vehicle_options);
+			if (!baked) {
+				return core::error_at("load_bot_level: vehicle nav", baked.error());
+			}
+			out->vehicle_navs[c] = std::move(*baked);
+			out->vehicle_components[c] = sim::nav_components(*out->vehicle_navs[c]);
+		}
+		out->seconds_vehicle_nav = seconds_since(clock);
+	}
 
 	clock = Clock::now();
 	core::Result<core::level::ModeAreas> areas = core::level::read_mode_areas(*p_db.world);
@@ -462,6 +482,11 @@ void BotNav::run_once(sim::Tick p_tick) {
 	run_tick = p_tick;
 	const Clock::time_point start = Clock::now();
 	paths->run();
+	for (const std::unique_ptr<sim::bots::PathService> &vehicle : vehicle_paths) {
+		if (vehicle != nullptr) {
+			vehicle->run();
+		}
+	}
 	paths_ms += ms_since(start);
 }
 
@@ -495,6 +520,18 @@ core::Result<std::unique_ptr<BotNav>> make_bot_nav(std::shared_ptr<const BotLeve
 	}
 	out->query = std::move(*query);
 	out->paths = std::make_unique<sim::bots::PathService>(*out->query, p_paths);
+	for (size_t c = 0; c < kHullClasses; ++c) {
+		if (out->level->vehicle_navs[c] == nullptr) {
+			continue;
+		}
+		core::Result<std::unique_ptr<sim::NavQuery>> vehicle =
+				sim::NavQuery::create(out->level->vehicle_navs[c], p_query);
+		if (!vehicle) {
+			return core::error_at("bot nav: vehicle", vehicle.error());
+		}
+		out->vehicle_queries[c] = std::move(*vehicle);
+		out->vehicle_paths[c] = std::make_unique<sim::bots::PathService>(*out->vehicle_queries[c], p_paths);
+	}
 	return out;
 }
 

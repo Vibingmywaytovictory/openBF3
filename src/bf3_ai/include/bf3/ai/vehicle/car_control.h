@@ -118,6 +118,7 @@ struct VehicleSlowDown {
 float car_signed_angle(const Vec2 &p_from, const Vec2 &p_normal, const Vec2 &p_to);
 void car_reverse_angle(float &r_angle);
 float car_trace_length(float p_radius);
+float car_space_radius(float p_radius);
 
 void vehicle_space_with_obstacles(std::span<const VehicleObstacle> p_obstacles, uint32_t p_self, const Vec3 &p_origin,
 		const Vec3 &p_direction, float &r_front, float &r_back, uint32_t p_ignore);

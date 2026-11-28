@@ -2,6 +2,7 @@
 
 #include "tdm_bot_shared.h"
 #include "vehicles/server_vehicles.h"
+#include "vehicles/vehicle_nav.h"
 
 #include "bf3/host/server_view.h"
 #include "bf3/host/tdm_rules.h"
@@ -168,6 +169,8 @@ struct HostAiWorld::Impl {
 	std::unique_ptr<sim::CollisionWorld> owned_collision;
 	const sim::CollisionWorld *collision = nullptr;
 	std::unique_ptr<sim::NavQuery> query;
+	std::unique_ptr<sim::NavQuery> vehicle_query;
+	int vehicle_mesh = -1;
 	ai::InformationManager information;
 	std::unique_ptr<ai::InformationFactory> factory;
 	std::array<std::unique_ptr<ai::AIInformationGrid>, 2> grids;
@@ -241,6 +244,15 @@ core::Result<std::unique_ptr<HostAiWorld>> HostAiWorld::create(const AiWorldConf
 		return core::error_at("ai world: nav query", query.error());
 	}
 	impl->query = std::move(*query);
+	impl->vehicle_mesh = ai_vehicle_mesh(*p_config.level);
+	if (impl->vehicle_mesh >= 0) {
+		core::Result<std::unique_ptr<sim::NavQuery>> vehicle =
+				sim::NavQuery::create(p_config.level->vehicle_navs[size_t(impl->vehicle_mesh)]);
+		if (!vehicle) {
+			return core::error_at("ai world: vehicle nav query", vehicle.error());
+		}
+		impl->vehicle_query = std::move(*vehicle);
+	}
 	std::unique_ptr<HostAiWorld> world(new HostAiWorld(std::move(impl)));
 	Impl &m = *world->impl_;
 	ai::KnowledgeContext context;
@@ -622,22 +634,26 @@ float HostAiWorld::control_point_take_over_counter(uint32_t p_id) const {
 }
 
 int HostAiWorld::number_of_maps() const {
-	return 1;
+	return impl_->vehicle_query != nullptr ? kVehicleNavMap + 1 : kInfantryNavMap + 1;
 }
 
 bool HostAiWorld::polygon(
 		const ai::Vec3 &p_position, int p_map, uint32_t &r_polygon, uint32_t &r_island, ai::Vec3 &r_on) const {
-	if (p_map != 0) {
+	const BotLevel &level = *impl_->config.level;
+	const bool vehicle = p_map == kVehicleNavMap && impl_->vehicle_query != nullptr;
+	if (p_map != kInfantryNavMap && !vehicle) {
 		return false;
 	}
-	const BotLevel &level = *impl_->config.level;
+	sim::NavQuery &query = vehicle ? *impl_->vehicle_query : *impl_->query;
+	const size_t mesh = size_t(std::max(impl_->vehicle_mesh, 0));
+	const sim::NavWorld &nav = vehicle ? *level.vehicle_navs[mesh] : *level.nav;
 	sim::NavPolyRef ref = 0;
 	sim::Vec3 on{};
-	if (!impl_->query->nearest(p_position, kPolygonExtents, &ref, &on) || ref == 0) {
+	if (!query.nearest(p_position, kPolygonExtents, &ref, &on) || ref == 0) {
 		return false;
 	}
-	r_polygon = sim::nav_poly_index(*level.nav, ref);
-	r_island = sim::nav_poly_component(*level.nav, level.components, ref);
+	r_polygon = sim::nav_poly_index(nav, ref);
+	r_island = sim::nav_poly_component(nav, vehicle ? level.vehicle_components[mesh] : level.components, ref);
 	r_on = on;
 	return true;
 }
