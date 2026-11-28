@@ -533,6 +533,9 @@ bool BotCrew::command(tdm_bot::BotBody &r_body, const tdm_bot::BotFrame &p_frame
 			if (press_use()) {
 				r_cmd.buttons |= sim::buttons::kUse;
 				sh.count(&TdmBotStats::vehicle_get_outs);
+				if (ai::close_and_should_avoid_vehicles(bot, scene, bot.vehicle)) {
+					sh.count(&TdmBotStats::vehicle_avoid_get_outs);
+				}
 			}
 			return true;
 		case ai::ChangeStep::Approach:

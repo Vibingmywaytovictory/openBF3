@@ -32,6 +32,8 @@ namespace {
 constexpr float kDriveSeconds = 300.0f;
 constexpr float kStillMetresPerSecond = 0.5f;
 constexpr float kTrackedMinMoveMetres = 25.0f;
+// WHY: each exit follows a walk to a seat and a ride; more than three in a minute is a bot getting in and out in place.
+constexpr uint32_t kMostExitsPerBotMinute = 3;
 
 struct Drive {
 	size_t vehicle = 0;
@@ -78,7 +80,28 @@ struct DriveRun {
 	uint32_t exits_at_reached_flag = 0;
 	uint64_t patrol_spots = 0;
 	uint64_t patrol_redraws = 0;
+	uint64_t avoid_get_outs = 0;
+	std::vector<std::vector<sim::Tick>> exit_ticks;
 };
+
+uint32_t most_exits_in_a_minute(const DriveRun &p_run, uint8_t &r_slot) {
+	const sim::Tick minute = sim::seconds_to_ticks(60.0f);
+	uint32_t most = 0;
+	for (size_t slot = 0; slot < p_run.exit_ticks.size(); ++slot) {
+		const std::vector<sim::Tick> &ticks = p_run.exit_ticks[slot];
+		size_t first = 0;
+		for (size_t last = 0; last < ticks.size(); ++last) {
+			while (ticks[last] - ticks[first] >= minute) {
+				++first;
+			}
+			if (uint32_t(last - first + 1) > most) {
+				most = uint32_t(last - first + 1);
+				r_slot = uint8_t(slot);
+			}
+		}
+	}
+	return most;
+}
 
 int flag_at(const sim::logic::ConquestParams &p_conquest, const sim::Vec3 &p_at) {
 	for (size_t i = 0; i < p_conquest.points.size(); ++i) {
@@ -143,6 +166,8 @@ DriveRun run_drives(const tt::TdmLevel &p_level, uint64_t p_seed) {
 				if (was != 0 && was - 1u != now && vehicle.live && view.bot(uint8_t(was - 1u)) &&
 						view.alive(uint8_t(was - 1u)) && !live->seated(size_t(was - 1u))) {
 					const int area = flag_at(conquest, at);
+					out.exit_ticks.resize(std::max(out.exit_ticks.size(), size_t(was)));
+					out.exit_ticks[was - 1u].push_back(p_tick);
 					++out.exits;
 					out.exits_at_flag += area >= 0 ? 1u : 0u;
 					out.exits_at_reached_flag += area >= 0 && area != boarded[v][s] ? 1u : 0u;
@@ -200,6 +225,7 @@ DriveRun run_drives(const tt::TdmLevel &p_level, uint64_t p_seed) {
 	out.get_outs = stats->vehicle_get_outs.load();
 	out.patrol_spots = stats->squad_patrol_spots.load();
 	out.patrol_redraws = stats->squad_patrol_redraws.load();
+	out.avoid_get_outs = stats->vehicle_avoid_get_outs.load();
 	for (const Drive &d : out.drives) {
 		KindDrive &k = out.kinds[level.spawners[d.vehicle].kind];
 		++k.drives;
@@ -230,12 +256,12 @@ void report(const char *p_row, const DriveRun &p_run, uint64_t p_seed) {
 		if (k.drives == 0) {
 			continue;
 		}
-		std::printf("%s: seed %llu: %s%s: %u bot drives (%u ended by the driver changing seats, %u ended on foot in "
-					"the capture "
-					"point they started in), %u reached a capture "
-					"point (mean %.1f s), farthest %.1f m from its start (%.1f m on a drive not ended so), %.1f m "
-					"driven in "
-					"all, %u still ticks outside a capture point\n",
+		std::printf(
+				"%s: seed %llu: %s%s: %u bot drives (%u ended by the driver changing seats, %u ended on foot in the capture "
+				"point they started in), %u reached a capture "
+				"point (mean %.1f s), farthest %.1f m from its start (%.1f m on a drive not ended so), %.1f m "
+				"driven in "
+				"all, %u still ticks outside a capture point\n",
 				p_row, (unsigned long long)p_seed, k.blueprint.c_str(), k.tracked ? " (tracked)" : "", k.drives,
 				k.seat_hops, k.stayed, k.reached, k.reached != 0 ? k.reach_s / double(k.reached) : -1.0,
 				double(k.moved_m), double(k.driven_moved_m), double(k.path_m), k.still_ticks);
@@ -248,6 +274,11 @@ void report(const char *p_row, const DriveRun &p_run, uint64_t p_seed) {
 			(unsigned long long)p_run.stuck_marks, (unsigned long long)p_run.get_outs, p_run.exits, p_run.exits_at_flag,
 			p_run.exits_at_reached_flag, (unsigned long long)p_run.patrol_spots,
 			(unsigned long long)p_run.patrol_redraws);
+	uint8_t slot = 0;
+	const uint32_t most = most_exits_in_a_minute(p_run, slot);
+	std::printf("%s: seed %llu: %llu get-outs by the avoid test at the squad's flag; at most %u exits to foot by one "
+				"bot (slot %u) within a minute\n",
+			p_row, (unsigned long long)p_seed, (unsigned long long)p_run.avoid_get_outs, most, unsigned(slot));
 }
 
 void check_drives(const char *p_row, tt::TdmLevel *p_level, uint64_t p_seed) {
@@ -273,6 +304,10 @@ void check_drives(const char *p_row, tt::TdmLevel *p_level, uint64_t p_seed) {
 	CHECK(reached_tracked > 0u);
 	CHECK(reached_wheeled > 0u);
 	CHECK(run.exits_at_flag > 0u);
+	CHECK(run.exits_at_reached_flag > 0u);
+	CHECK(run.avoid_get_outs > 0u);
+	uint8_t slot = 0;
+	CHECK(most_exits_in_a_minute(run, slot) <= kMostExitsPerBotMinute);
 }
 
 }
