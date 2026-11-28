@@ -227,6 +227,9 @@ struct PatchInstance::State {
 	uint64_t clock = 0;
 	bool clock_set = false;
 	double update_seconds = 0.0;
+	bool frame_updates = false;
+	std::array<std::pair<uint32_t, float>, 4> updates{};
+	uint32_t update_count = 0;
 
 	std::vector<float> registers;
 	std::vector<float> previous;

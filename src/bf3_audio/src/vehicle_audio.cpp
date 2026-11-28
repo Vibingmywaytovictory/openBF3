@@ -46,6 +46,7 @@ VehicleAudio::VehicleAudio(std::vector<std::shared_ptr<const core::audio::SoundP
 		std::shared_ptr<const core::audio::WaveBank> p_bank, const AudioTuning &p_tuning) :
 		programs_(std::move(p_programs)), bank_(std::move(p_bank)), tuning_(p_tuning) {
 	connected_.resize(programs_.size());
+	program_starts_.resize(programs_.size());
 	for (size_t p = 0; p < programs_.size(); ++p) {
 		for (size_t i = 0; i < kVehicleSoundParams; ++i) {
 			connected_[p][i] =
@@ -77,7 +78,14 @@ bool VehicleAudio::start(MixerCore &r_mixer, const VehicleSoundSource &p_source,
 		return false;
 	}
 	(*inst)->set_geometry(p_source.emitter, p_listener);
+	if (trace_ != nullptr) {
+		(*inst)->set_sampler_trace(trace_);
+	}
+	if (graph_trace_ != nullptr) {
+		(*inst)->set_graph_trace(graph_trace_);
+	}
 	Voice v;
+	v.instance = inst->get();
 	v.key = p_source.key;
 	v.program = p_source.program;
 	for (size_t i = 0; i < kVehicleSoundParams; ++i) {
@@ -98,6 +106,7 @@ bool VehicleAudio::start(MixerCore &r_mixer, const VehicleSoundSource &p_source,
 	(void)inst->release();
 	v.seen = true;
 	++stats_.starts;
+	++program_starts_[p_source.program];
 	(void)post(r_mixer, v, true);
 	voices_.push_back(v);
 	return true;
@@ -152,8 +161,8 @@ void VehicleAudio::stop(MixerCore &r_mixer, Voice &r_voice) {
 	stats_.stops += r_voice.running ? 1u : 0u;
 }
 
-void VehicleAudio::step(
-		MixerCore &r_mixer, std::span<const VehicleSoundSource> p_sources, const ListenerState &p_listener) {
+void VehicleAudio::step(MixerCore &r_mixer, std::span<const VehicleSoundSource> p_sources,
+		const ListenerState &p_listener, float p_frame_seconds) {
 	for (Voice &v : voices_) {
 		v.seen = false;
 	}
@@ -214,6 +223,13 @@ void VehicleAudio::step(
 	}
 	std::erase_if(voices_, [](const Voice &v) { return v.handle == kNoInstance; });
 	std::erase_if(activations_, [](const Activation &a) { return !a.seen; });
+	// SOURCE: notes R2-D1 (every playing sound gets the frame's audio update, a stopping one included).
+	for (const Voice &v : voices_) {
+		stats_.audio_updates += push(r_mixer, MixerCommandType::AudioUpdate, v.handle, 0, p_frame_seconds) ? 1 : 0;
+	}
+	for (const InstanceHandle h : stopping_) {
+		stats_.audio_updates += push(r_mixer, MixerCommandType::AudioUpdate, h, 0, p_frame_seconds) ? 1 : 0;
+	}
 	stats_.live = uint32_t(voices_.size());
 	stats_.peak_live = std::max(stats_.peak_live, stats_.live);
 }
@@ -253,6 +269,15 @@ void VehicleAudio::stop_all(MixerCore &r_mixer) {
 	std::erase_if(voices_, [](const Voice &v) { return v.handle == kNoInstance; });
 	activations_.clear();
 	stats_.live = 0;
+}
+
+PatchInstance *VehicleAudio::instance_of(uint32_t p_key, uint16_t p_program) const {
+	for (const Voice &v : voices_) {
+		if (v.key == p_key && v.program == p_program) {
+			return v.instance;
+		}
+	}
+	return nullptr;
 }
 
 InstanceHandle VehicleAudio::handle_of(uint32_t p_key, uint16_t p_program) const {

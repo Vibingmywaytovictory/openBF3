@@ -350,6 +350,18 @@ void PatchInstance::post_event(uint32_t p_name_hash, uint32_t p_frame_in_block) 
 	++st.stats.unknown_inputs;
 }
 
+// SOURCE: notes R2-D1 (the audio update runs once per rendered client frame with that frame's dt).
+void PatchInstance::audio_update(float p_seconds, uint32_t p_frame_in_block) {
+	State &st = *state_;
+	st.frame_updates = true;
+	const float dt = std::isfinite(p_seconds) ? std::max(0.0f, p_seconds) : 0.0f;
+	if (st.update_count < st.updates.size()) {
+		st.updates[st.update_count++] = { std::min(p_frame_in_block, kMaxSubBlock - 1), dt };
+	} else {
+		st.updates[st.update_count - 1].second += dt;
+	}
+}
+
 // STAND-IN: a parked instance's queued events keep only the last per input, all at the resume's first frame; BF3
 // pauses and resumes a sound (notes R4-D3) with no such rule given. Settle: a note on events posted to a paused sound.
 uint32_t PatchInstance::coalesce_events() {
@@ -786,32 +798,53 @@ void PatchInstance::process_block(BusBuffers &r_buses) {
 		o.vu_block_seen = false;
 	}
 	sort_events(st.events, st.event_count);
-	uint32_t pos = 0, ei = 0;
+	std::sort(st.updates.begin(), st.updates.begin() + st.update_count);
+	uint32_t pos = 0, ei = 0, ui = 0;
 	while (pos < n) {
 		for (uint16_t r : st.event_registers) {
 			st.registers[r] = 0.0f;
 		}
 		// WHY: start-type inputs read rising edges, so an event still on from the previous evaluation gets one at 0 first,
 		// as BF3's changed bit fires it again in the next update (notes R-D1 4).
-		if (st.events_repeat(ei, pos)) {
+		const bool repeat = st.events_repeat(ei, pos);
+		if (repeat) {
 			st.evaluate_program(first + pos, false);
 			++st.stats.evaluations;
 		}
+		bool fired = false;
 		while (ei < st.event_count && std::min(st.events[ei].frame, n - 1) <= pos) {
 			st.registers[st.events[ei].reg] = 1.0f;
 			st.any_event = true;
 			st.trace_event(first + pos, st.events[ei].reg);
 			++ei;
+			fired = true;
 		}
-		const uint32_t next = ei < st.event_count ? std::max(pos + 1, std::min(st.events[ei].frame, n - 1)) : n;
+		bool timed = !st.frame_updates;
+		// WHY: two frames whose updates land on one frame of a block are one update over both frames' time.
+		double frame_seconds = 0.0;
+		while (ui < st.update_count && std::min(st.updates[ui].first, n - 1) <= pos) {
+			frame_seconds += st.updates[ui].second;
+			timed = true;
+			++ui;
+		}
+		if (st.frame_updates && timed) {
+			st.update_seconds = frame_seconds;
+		}
+		uint32_t next = ei < st.event_count ? std::max(pos + 1, std::min(st.events[ei].frame, n - 1)) : n;
+		if (st.frame_updates && ui < st.update_count) {
+			next = std::min(next, std::max(pos + 1, std::min(st.updates[ui].first, n - 1)));
+		}
 		const uint32_t len = next - pos;
-		st.evaluate_program(first + pos);
-		++st.stats.evaluations;
+		if (timed || fired || repeat) {
+			st.evaluate_program(first + pos, timed);
+			++st.stats.evaluations;
+		}
 		render(first + pos, pos, len, r_buses);
 		st.advance(double(len) / double(st.mix_rate));
 		pos = next;
 	}
 	st.clock = first + n;
+	st.update_count = 0;
 	for (OutputState &o : st.outputs) {
 		o.vu_peak = o.vu_block;
 		o.vu_valid = o.vu_block_seen;

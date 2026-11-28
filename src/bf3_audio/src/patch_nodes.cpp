@@ -91,8 +91,8 @@ bool condition(ca::ConditionOp p_op, float x, float y) {
 
 void PatchInstance::State::evaluate_program(uint64_t p_frame, bool p_timed) {
 	const ca::SoundProgram &p = *program;
-	// INFERRED: a BF3 audio update is a timed evaluation here (each mixer sub-block, split at events), its dt the
-	// time since the last; the repeat clearing a held event is not. Settle: one graph update per frame.
+	// SOURCE: notes R2-D1 (one audio update per client frame with its dt) for an instance its owner updates per frame.
+	// STAND-IN: any other instance takes each mixer sub-block, split at events, as an update. Settle: frame updates.
 	const float dt = p_timed ? float(update_seconds) : 0.0f;
 	if (p_timed) {
 		update_seconds = 0.0;
@@ -134,9 +134,13 @@ void PatchInstance::State::evaluate_program(uint64_t p_frame, bool p_timed) {
 					if (!port(e, cp::DeltaGroupIn).connected() || !port(e, cp::DeltaGroupDelta).connected()) {
 						continue;
 					}
-					const GroupState &gs = groups[child_index(n, g)];
-					write(port(e, cp::DeltaGroupDelta),
-							gs.primed ? read(port(e, cp::DeltaGroupIn)) - gs.previous : 0.0f);
+					GroupState &gs = groups[child_index(n, g)];
+					const float in = read(port(e, cp::DeltaGroupIn));
+					write(port(e, cp::DeltaGroupDelta), gs.primed ? in - gs.previous : 0.0f);
+					if (frame_updates && p_timed) {
+						gs.previous = in;
+						gs.primed = true;
+					}
 				}
 				break;
 			case SoundNodeType::Orientation:
@@ -574,7 +578,7 @@ void PatchInstance::State::advance(double p_seconds) {
 				break;
 			}
 			case SoundNodeType::Delta:
-				for (uint16_t g = 0; g < n.children_count; ++g) {
+				for (uint16_t g = 0; g < n.children_count && !frame_updates; ++g) {
 					const SoundNode &e = child(n, g);
 					GroupState &gs = groups[child_index(n, g)];
 					gs.previous = read(port(e, cp::DeltaGroupIn));

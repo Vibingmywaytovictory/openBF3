@@ -456,7 +456,7 @@ void Bf3GameAudio::step(const GameFrame &p_frame, std::span<const fx::ImpactSoun
 				std::min<size_t>(p_frame.frame->vehicle_count, p_frame.frame->vehicles.size()));
 		ba::vehicle_sound_sources(
 				presented, *m.level_vehicles, *m.vehicle_assets, view, m.vehicle_memory, m.vehicle_sources);
-		m.vehicles->step(*m.mixer, m.vehicle_sources, in.listener);
+		m.vehicles->step(*m.mixer, m.vehicle_sources, in.listener, float(p_frame.dt));
 	}
 	if (m.own_hit) {
 		m.own_hit->on_events(p_frame.events, p_frame.others, in.listener, m.clock->earliest_frame());
@@ -1108,8 +1108,17 @@ void capture_end(Impl &r_m) {
 				std::to_string(vs.peak_live) + " live, " + std::to_string(vs.interior_frames) + " interior frames, " +
 				std::to_string(vs.push_failures) + " push failures, " + std::to_string(vs.create_failures) +
 				" create failures, peak " + std::to_string(vs.peak_velocity) + " m/s, throttle " +
-				std::to_string(vs.peak_throttle))
+				std::to_string(vs.peak_throttle) + ", " + std::to_string(vs.audio_updates) + " audio updates")
 						.c_str()));
+		std::string by_patch;
+		for (size_t p = 0; p < r_m.vehicles->programs(); ++p) {
+			const ca::SoundProgram *prog = r_m.vehicles->program(p);
+			if (prog != nullptr && r_m.vehicles->starts_of(p) > 0) {
+				by_patch +=
+						(by_patch.empty() ? "" : ", ") + prog->name + " " + std::to_string(r_m.vehicles->starts_of(p));
+			}
+		}
+		UtilityFunctions::print(String::utf8(("[audio] vehicle sound starts by patch: " + by_patch).c_str()));
 	}
 	if (r_m.a3.hdr) {
 		const ba::MixerStats &ms = r_m.mixer->stats();

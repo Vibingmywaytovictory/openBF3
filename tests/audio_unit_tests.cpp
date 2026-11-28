@@ -1105,6 +1105,35 @@ TEST_SUITE("audio-patch") {
 		CHECK(wander(60.0, 3, 10.0, clipped) == 0.0);
 	}
 
+	TEST_CASE("R2-D1 frame updates: an instance given audio updates steps its graph only at them, by their dt, two in "
+			  "one block at different frames twice and two at one frame once over both") {
+		Builder b;
+		const uint16_t start = b.input(1, true);
+		const uint16_t progress = b.reg(), tick = b.reg();
+		const uint32_t n = b.node(SoundNodeType::Timer, uint8_t(TimerMode::Repeating));
+		b.set(n, cp::TimerStart, Builder::R(start));
+		b.set(n, cp::TimerPeriod, Builder::C(10.0f));
+		b.set(n, cp::TimerTick, Builder::R(tick));
+		b.set(n, cp::TimerProgress, Builder::R(progress));
+		auto inst = instance(b.build());
+		Buses buses;
+		const double frame = 1.0 / 60.0;
+		inst->post_event(1, 0);
+		inst->audio_update(float(frame), 0);
+		buses.block(*inst, 0);
+		CHECK(inst->value(progress) == doctest::Approx(frame / 10.0).epsilon(1e-4));
+		buses.block(*inst, 512);
+		CHECK(inst->value(progress) == doctest::Approx(frame / 10.0).epsilon(1e-4));
+		inst->audio_update(float(frame / 2.0), 0);
+		inst->audio_update(float(frame / 2.0), 200);
+		buses.block(*inst, 1024);
+		CHECK(inst->value(progress) == doctest::Approx(2.0 * frame / 10.0).epsilon(1e-4));
+		inst->audio_update(float(frame / 2.0), 0);
+		inst->audio_update(float(frame / 2.0), 0);
+		buses.block(*inst, 1536);
+		CHECK(inst->value(progress) == doctest::Approx(3.0 * frame / 10.0).epsilon(1e-4));
+	}
+
 	TEST_CASE("Adsr, Lfo, NumberGenerator, ParameterFilterLinear, Timer, EventGate over time") {
 		Builder b;
 		const uint16_t trig = b.input(1, true), rel = b.input(2, true), in = b.input(3, false), gate_en = b.input(4, false, 1.0f);

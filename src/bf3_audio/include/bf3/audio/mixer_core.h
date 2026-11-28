@@ -72,6 +72,7 @@ enum class MixerCommandType : uint8_t {
 	SetBusGain,
 	SetMasterPreset,
 	SetReverbSlot,
+	AudioUpdate,
 };
 
 struct MixerCommand {

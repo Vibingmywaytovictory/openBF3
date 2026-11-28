@@ -210,7 +210,7 @@ struct DriveRig {
 		listen.type = ba::MixerCommandType::SetListener;
 		listen.listener = p_view.listener;
 		REQUIRE(mixer->push(listen));
-		audio->step(*mixer, sources, p_view.listener);
+		audio->step(*mixer, sources, p_view.listener, float(kFrames) / float(ba::kMixRate));
 		mixer->mix(buffer.data(), kFrames);
 		std::array<ba::MixerCutEvent, 64> batch;
 		for (size_t n = mixer->poll_cuts(batch); n > 0; n = mixer->poll_cuts(batch)) {
@@ -2176,7 +2176,7 @@ struct GameMixRig {
 		if (!engines_on) {
 			sources.clear();
 		}
-		engines->step(*mixer, sources, listener);
+		engines->step(*mixer, sources, listener, float(kTickFrames) / float(ba::kMixRate));
 		mixer->mix(buffer.data(), kTickFrames);
 		std::array<ba::MixerCutEvent, 64> batch;
 		for (size_t n = mixer->poll_cuts(batch); n > 0; n = mixer->poll_cuts(batch)) {
@@ -2695,59 +2695,33 @@ namespace {
 
 struct EngineRig {
 	std::shared_ptr<const ca::SoundProgram> program;
-	std::unique_ptr<ba::PatchInstance> inst;
+	uint16_t program_index = 0;
+	DriveRig drive;
+	ba::PatchInstance *inst = nullptr;
 	ba::SamplerTrace trace;
 	ba::GraphTrace graph;
-	bool per_update = false;
-	ba::VehicleSoundMemory memory;
-	std::vector<ba::VehicleSoundSource> sources;
 	ba::VehicleSoundSource last;
-	bool running = false;
 
-	EngineRig(const VehicleFixture &p_f, uint16_t p_kind) {
-		program = p_f.assets.programs[p_f.assets.engine_program[p_kind]];
-		core::Result<std::unique_ptr<ba::PatchInstance>> made =
-				ba::PatchInstance::create(program, p_f.bank, p_f.tuning, 1, ba::kMixRate);
-		REQUIRE(made.ok());
-		inst = std::move(*made);
-		trace.entries.resize(8192);
-		inst->set_sampler_trace(&trace);
-		graph.entries.resize(8192);
-		inst->set_graph_trace(&graph);
+	EngineRig(const VehicleFixture &p_f, uint16_t p_kind) : drive(p_f) {
+		program_index = p_f.assets.engine_program[p_kind];
+		program = p_f.assets.programs[program_index];
+		trace.entries.resize(65536);
+		drive.audio->set_sampler_trace(&trace);
+		graph.entries.resize(65536);
+		drive.audio->set_graph_trace(&graph);
 	}
 
 	void frame(const VehicleFixture &p_f, const host::PresentedVehicle &p_v, const ba::VehicleListenerView &p_view) {
-		const host::PresentedVehicle one[1] = { p_v };
-		ba::vehicle_sound_sources(one, *p_f.level, p_f.assets, p_view, memory, sources);
+		drive.frame(p_f, p_v, p_view);
 		const uint32_t key = ba::vehicle_sound_key(p_v.spawner, p_v.generation, ba::kVehicleEngineSound);
-		const auto it = std::find_if(
-				sources.begin(), sources.end(), [&](const ba::VehicleSoundSource &s) { return s.key == key; });
-		REQUIRE(it != sources.end());
+		const auto it = std::find_if(drive.sources.begin(), drive.sources.end(),
+				[&](const ba::VehicleSoundSource &s) { return s.key == key; });
+		REQUIRE(it != drive.sources.end());
 		last = *it;
-		for (size_t i = 0; i < ba::kVehicleSoundParams; ++i) {
-			if (program->input_register(ba::vehicle_sound_param_hash(P(i))).has_value()) {
-				inst->set_parameter(ba::vehicle_sound_param_hash(P(i)), last.params[i]);
-			}
-		}
-		inst->set_geometry(last.emitter, p_view.listener);
-		if (last.running != running) {
-			inst->post_event(last.running ? program->start_event : program->stop_event, 0);
-			running = last.running;
-		}
-		if (per_update) {
-			inst->evaluate(1.0 / 60.0);
-			return;
-		}
-		for (uint32_t done = 0; done < kFrames;) {
-			ba::BusBuffers buses;
-			buses.frames = std::min<uint32_t>(kFrames - done, 512);
-			buses.first_frame = clock;
-			inst->process_block(buses);
-			clock += buses.frames;
-			done += buses.frames;
-		}
+		inst = drive.audio->instance_of(key, program_index);
+		REQUIRE(trace.count < trace.entries.size());
+		REQUIRE(graph.count < graph.entries.size());
 	}
-	uint64_t clock = 0;
 
 	std::vector<uint32_t> samplers(std::string_view p_wave) const {
 		std::vector<uint32_t> out;
@@ -2770,6 +2744,7 @@ struct EngineRig {
 	std::pair<float, float> layer(std::string_view p_wave) const {
 		const std::vector<uint32_t> nodes = samplers(p_wave);
 		REQUIRE_MESSAGE(nodes.size() == 1, p_wave);
+		REQUIRE(inst != nullptr);
 		const std::span<const ba::SamplerSlotState> slots = inst->sampler_slots(nodes.front());
 		REQUIRE_FALSE(slots.empty());
 		float pitch = -1.0f;
@@ -2822,6 +2797,30 @@ void check_bypass(const EngineRig &p_rig, ca::OutputKind p_kind, float p_min_dis
 			p_kind == ca::OutputKind::Cone ? "cone" : "flat", double(p_min_distance), int(r.bypass_headroom),
 			int(p_bypass));
 	CHECK(r.bypass_headroom == p_bypass);
+}
+
+// SOURCE: notes R9-VS-vectors C on R9-VS-hdr Rule 1 and 2 (an HDR output's gain is 0.5 x min(Pg - Teff, 3) minus
+// the 5 dB Headroom unless bypassed, Pg = max(0, Loudness + distance gain + Dir + max(0, M)), Teff at least 80).
+void check_placement(const EngineRig &p_rig, ca::OutputKind p_kind, float p_min_distance, bool p_flat) {
+	const ca::SoundProgram &p = *p_rig.program;
+	const auto at = std::find_if(p.outputs.begin(), p.outputs.end(),
+			[&](const ca::SoundOutput &s) { return s.kind == p_kind && s.min_distance == p_min_distance; });
+	REQUIRE(at != p.outputs.end());
+	REQUIRE(p_rig.inst != nullptr);
+	const uint32_t o = uint32_t(at - p.outputs.begin());
+	const ba::OutputReading r = p_rig.inst->output_reading(o);
+	const float teff = std::max(r.top_db, 80.0f);
+	const float want = 0.5f * std::min(r.level_db - teff, 3.0f) - (r.bypass_headroom ? 0.0f : 5.0f);
+	std::printf("  output %u: Pg %.2f dB, top %.2f dB, gain %.2f dB (law %.2f), bypass %d\n", o, double(r.level_db),
+			double(r.top_db), double(r.send_gain_db), double(want), int(r.bypass_headroom));
+	CHECK(r.hdr);
+	CHECK(r.send_gain_db == doctest::Approx(want).epsilon(1e-4).scale(1.0));
+	if (p_flat) {
+		// INFERRED: Gain counted in Pg (notes R2-D5 4; R9-VS-vectors C leaves it out). Settle: R9-VS-hdr's writer of L.
+		const float pg = std::max(0.0f,
+				p.loudness_db + p_rig.inst->output_distance_gain_db(o) + at->gain_db + std::max(0.0f, r.measured_db));
+		CHECK(r.level_db == doctest::Approx(pg).epsilon(1e-4).scale(1.0));
+	}
 }
 
 float shelf_hz(const EngineRig &p_rig) {
@@ -2960,6 +2959,10 @@ TEST_SUITE("audio-vehicles-sound") {
 			// SOURCE: the M1A2 patch m1a2_abrams (bf3dump): InteriorCam through a ScaleClamp 0..1 -> 24000..3800 sets
 			// the Frequency of its HighShelfIir2.
 			CHECK(shelf_hz(rig) == doctest::Approx(3800.0f));
+			std::printf("M1A2 output placement, own driver in 1P:\n");
+			check_placement(rig, ca::OutputKind::Cone, 15.0f, false);
+			check_placement(rig, ca::OutputKind::Cone, 12.0f, false);
+			check_placement(rig, ca::OutputKind::Flat, 10.0f, true);
 			view.own_camera = seat_camera(*f, *tank, 0, false);
 			for (int i = 0; i < 30; ++i) {
 				rig.frame(*f, v, view);
@@ -3078,9 +3081,22 @@ TEST_SUITE("audio-vehicles-sound") {
 				ba::VehicleListenerView view = driver_view(*f, *kind, v);
 				view.own_slot = 9;
 				view.listener.position.z += distances[d] - 1.0f;
-				EngineRig rig(*f, *kind);
-				rig.frame(*f, v, view);
-				const ca::SoundProgram &p = *rig.program;
+				// WHY: a law of the output stage, read on a standalone instance; on the game path the Growler at 100 m
+				// is not level-audible and never starts (notes R4-D3 2).
+				const uint16_t program = f->assets.engine_program[*kind];
+				ba::VehicleSoundMemory memory;
+				std::vector<ba::VehicleSoundSource> sources;
+				const host::PresentedVehicle one[1] = { v };
+				ba::vehicle_sound_sources(one, *f->level, f->assets, view, memory, sources);
+				const auto src = std::find_if(sources.begin(), sources.end(),
+						[&](const ba::VehicleSoundSource &s) { return s.program == program; });
+				REQUIRE(src != sources.end());
+				core::Result<std::unique_ptr<ba::PatchInstance>> inst =
+						ba::PatchInstance::create(f->assets.programs[program], f->bank, f->tuning, 1, ba::kMixRate);
+				REQUIRE(inst.ok());
+				(*inst)->set_geometry(src->emitter, view.listener);
+				(*inst)->evaluate(1.0 / 60.0);
+				const ca::SoundProgram &p = *f->assets.programs[program];
 				for (const Output &o : veh.outputs) {
 					if (o.db[d] == kNone) {
 						continue;
@@ -3089,7 +3105,7 @@ TEST_SUITE("audio-vehicles-sound") {
 						return s.kind == o.kind && s.min_distance == o.min_distance;
 					});
 					REQUIRE(at != p.outputs.end());
-					const float got = rig.inst->output_distance_gain_db(uint32_t(at - p.outputs.begin()));
+					const float got = (*inst)->output_distance_gain_db(uint32_t(at - p.outputs.begin()));
 					std::printf("%s output %td (MinDistance %.0f, Gain %.0f) at %.0f m: %.2f dB (notes %.2f)\n",
 							veh.blueprint, at - p.outputs.begin(), double(o.min_distance), double(at->gain_db),
 							double(distances[d]), double(got), double(o.db[d]));
@@ -3100,8 +3116,10 @@ TEST_SUITE("audio-vehicles-sound") {
 		check_unchanged(*f);
 	}
 
-	TEST_CASE("R9-VS-other Rule 1a: an M1A2 stopping from 12 m/s in 0.1 s, one graph update per 1/60 s, fires the body "
-			  "impact at the second update and the metal crunch at the fifth, each once") {
+	TEST_CASE(
+			"R9-VS-other Rule 1a: an M1A2 stopping from 12 m/s in 0.1 s through VehicleAudio and the mixer, one audio "
+			"update per 1/60 s frame (R2-D1), fires the body impact at the second update and the metal crunch at the "
+			"fifth, each once") {
 		VehicleFixture *f = need_install();
 		if (f == nullptr) {
 			return;
@@ -3115,40 +3133,47 @@ TEST_SUITE("audio-vehicles-sound") {
 		ba::VehicleListenerView view = driver_view(*f, *kind, v);
 		view.own_slot = 9;
 		view.listener.position.x += 10.0f;
-		const auto stop = [&](bool p_per_update) {
-			EngineRig rig(*f, *kind);
-			rig.per_update = p_per_update;
-			drive(v, model, 12.0f, 1.0f);
-			for (int i = 0; i < 180; ++i) {
-				rig.frame(*f, v, view);
-			}
-			std::pair<std::vector<int>, std::vector<int>> at;
-			const float speeds[] = { 12.0f, 10.0f, 8.0f, 6.0f, 4.0f, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f };
-			for (int k = 0; k < 10; ++k) {
-				drive(v, model, speeds[k], k == 0 ? 1.0f : 0.0f);
-				const uint32_t before = rig.graph.count;
-				rig.frame(*f, v, view);
-				if (!rig.decided(*f, "vehicle_body_impact", before).empty()) {
-					at.first.push_back(k);
-				}
-				if (!rig.decided(*f, "bullet_impact_metal_car", before).empty()) {
-					at.second.push_back(k);
+		DriveRig rig(*f);
+		ba::SamplerTrace trace;
+		trace.entries.resize(65536);
+		rig.audio->set_sampler_trace(&trace);
+		const auto fired = [&](std::string_view p_wave, uint32_t p_from) {
+			for (uint32_t i = p_from; i < trace.count && i < trace.entries.size(); ++i) {
+				const ba::SamplerTraceEntry &e = trace.entries[i];
+				if (e.kind == ba::SamplerTraceKind::Trigger && e.wave < f->bank->waves().size() &&
+						f->bank->waves()[e.wave].name.find(p_wave) != std::string::npos) {
+					return true;
 				}
 			}
-			std::printf("M1A2 stopping from 12 m/s, %s: body impact at updates",
-					p_per_update ? "one graph update per 1/60 s" : "the mixer's sub-block cadence");
-			for (const int k : at.first) {
-				std::printf(" %d", k);
-			}
-			std::printf(", metal crunch at updates");
-			for (const int k : at.second) {
-				std::printf(" %d", k);
-			}
-			std::printf(" (notes 2 and 5)\n");
-			return at;
+			return false;
 		};
-		(void)stop(false);
-		const auto [impact_at, crunch_at] = stop(true);
+		drive(v, model, 12.0f, 1.0f);
+		for (int i = 0; i < 180; ++i) {
+			rig.frame(*f, v, view);
+		}
+		REQUIRE(trace.count < trace.entries.size());
+		std::vector<int> impact_at, crunch_at;
+		const float speeds[] = { 12.0f, 10.0f, 8.0f, 6.0f, 4.0f, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+		for (int k = 0; k < 10; ++k) {
+			drive(v, model, speeds[k], k == 0 ? 1.0f : 0.0f);
+			const uint32_t before = trace.count;
+			rig.frame(*f, v, view);
+			if (fired("vehicle_body_impact", before)) {
+				impact_at.push_back(k);
+			}
+			if (fired("bullet_impact_metal_car", before)) {
+				crunch_at.push_back(k);
+			}
+		}
+		std::printf("M1A2 stopping from 12 m/s through VehicleAudio and the mixer: body impact at updates");
+		for (const int k : impact_at) {
+			std::printf(" %d", k);
+		}
+		std::printf(", metal crunch at updates");
+		for (const int k : crunch_at) {
+			std::printf(" %d", k);
+		}
+		std::printf(" (notes 2 and 5)\n");
 		CHECK(impact_at == std::vector<int>{ 2 });
 		CHECK(crunch_at == std::vector<int>{ 5 });
 		check_unchanged(*f);

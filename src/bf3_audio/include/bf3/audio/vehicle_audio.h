@@ -65,6 +65,7 @@ struct VehicleAudioStats {
 	uint64_t stops = 0;
 	uint64_t ended = 0;
 	uint64_t updates = 0;
+	uint64_t audio_updates = 0;
 	uint64_t push_failures = 0;
 	uint64_t create_failures = 0;
 	uint32_t live = 0;
@@ -81,18 +82,28 @@ public:
 	VehicleAudio(std::vector<std::shared_ptr<const core::audio::SoundProgram>> p_programs,
 			std::shared_ptr<const core::audio::WaveBank> p_bank, const AudioTuning &p_tuning);
 
-	void step(MixerCore &r_mixer, std::span<const VehicleSoundSource> p_sources, const ListenerState &p_listener);
+	void step(MixerCore &r_mixer, std::span<const VehicleSoundSource> p_sources, const ListenerState &p_listener,
+			float p_frame_seconds);
 	void on_cut(const MixerCutEvent &p_event);
 	void stop_all(MixerCore &r_mixer);
 	const VehicleAudioStats &stats() const { return stats_; }
 	size_t programs() const { return programs_.size(); }
+	const core::audio::SoundProgram *program(size_t p_index) const { return programs_[p_index].get(); }
+	uint64_t starts_of(size_t p_program) const {
+		return p_program < program_starts_.size() ? program_starts_[p_program] : 0;
+	}
 	InstanceHandle handle_of(uint32_t p_key, uint16_t p_program) const;
+	// WHY: for a caller that also runs the mixer on its own thread (the rows); the mixer owns a started instance.
+	PatchInstance *instance_of(uint32_t p_key, uint16_t p_program) const;
+	void set_sampler_trace(SamplerTrace *r_trace) { trace_ = r_trace; }
+	void set_graph_trace(GraphTrace *r_trace) { graph_trace_ = r_trace; }
 
 private:
 	struct Voice {
 		uint32_t key = 0;
 		uint16_t program = kNoVehicleProgram;
 		InstanceHandle handle = kNoInstance;
+		PatchInstance *instance = nullptr;
 		std::array<float, kVehicleSoundParams> sent{};
 		bool seen = false;
 		bool running = false;
@@ -120,6 +131,9 @@ private:
 	std::vector<Activation> activations_;
 	std::vector<InstanceHandle> stopping_;
 	VehicleAudioStats stats_;
+	std::vector<uint64_t> program_starts_;
+	SamplerTrace *trace_ = nullptr;
+	GraphTrace *graph_trace_ = nullptr;
 };
 
 }

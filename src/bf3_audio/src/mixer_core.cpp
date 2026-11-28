@@ -511,6 +511,11 @@ void MixerCore::Impl::render_block(MixerStats &stats) {
 					s->instance->post_event(cmd.name_hash, offset);
 				}
 				break;
+			case MixerCommandType::AudioUpdate:
+				if (InstanceSlot *s = find_slot(m.instances, cmd.handle)) {
+					s->instance->audio_update(cmd.value, offset);
+				}
+				break;
 			case MixerCommandType::SetMixerValue: {
 				bool found = false;
 				for (size_t k = 0; k < m.mixer_value_count; ++k) {
