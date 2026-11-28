@@ -141,6 +141,7 @@ public:
 		area_->randomize_pos(p_side, p_scale, r_random, r_position);
 		return true;
 	}
+	bool inside(const Vec3 &p_position) const override { return area_->is_inside(p_position); }
 	const AIStrategicArea &area() const { return *area_; }
 
 private:

@@ -51,7 +51,8 @@ public:
 
 private:
 	void hand_goal(const SquadGoal &p_goal);
-	Vec3 defend_position(const Vec3 &p_goto);
+	Vec3 defend_position(const Vec3 &p_goto, bool p_may_order);
+	float patrol_urgency() const;
 
 	int squad_index_ = 0;
 	int member_index_ = 0;
@@ -70,8 +71,10 @@ private:
 	bool moved_ = false;
 	Vec3 path_goal_{};
 	SquadGoal goal_;
+	Vec3 ordered_{};
 	std::optional<Vec3> patrol_;
 	int patrol_area_ = -1;
+	bool redraw_ = false;
 };
 
 }

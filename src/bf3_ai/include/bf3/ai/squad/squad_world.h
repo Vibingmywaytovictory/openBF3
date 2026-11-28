@@ -76,6 +76,7 @@ public:
 	virtual Vec3 order_position(int) const { return {}; }
 	virtual float size(int) const { return 0.0f; }
 	virtual bool randomize_position(int, float, AIRandom &, Vec3 &) const { return false; }
+	virtual bool inside(const Vec3 &) const { return false; }
 };
 
 class SquadStrategy {
@@ -108,13 +109,18 @@ struct FormationTuning {
 	float max_wait_s = 10.0f;
 };
 
+struct SquadPatrolCounts {
+	uint64_t spots = 0;
+	uint64_t redraws = 0;
+};
+
 struct SquadServices {
 	SquadWorld *world = nullptr;
 	SquadService *squads = nullptr;
 	const SquadStrategy *strategy = nullptr;
 	const InformationManager *information = nullptr;
 	AIRandom *random = nullptr;
-	float goal_arrive_m = 0.0f;
+	SquadPatrolCounts *patrol = nullptr;
 	FormationTuning formation;
 };
 

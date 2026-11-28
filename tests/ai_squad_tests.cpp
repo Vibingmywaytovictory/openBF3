@@ -321,6 +321,9 @@ struct PatrolArea final : SquadArea {
 			40.0f + 20.0f * p_scale * r_random.next_float() };
 		return true;
 	}
+	bool inside(const Vec3 &p_at) const override {
+		return p_at.x >= 40.0f && p_at.x <= 60.0f && p_at.z >= 40.0f && p_at.z <= 60.0f;
+	}
 };
 
 void join_bots(World &r_world, SquadCoordinator &r_squad, std::initializer_list<int> p_ids, Vec3 p_where) {
@@ -667,13 +670,17 @@ TEST_SUITE("ai-squad") {
 		CHECK_FALSE(near->is_close_to_non_owned_target());
 	}
 
-	TEST_CASE("SquadMember: a squad defending an owned area goes to a random valid spot in it and draws the next "
-			  "once within a quarter of the area size plus its diameter, as orderNormalBot orders a defender") {
+	TEST_CASE(
+			"SquadMember: a squad defending an owned area goes to a random valid spot in it, keeps it while the "
+			"spot's goal urgency holds, and at a 9 s path check with the member inside the area draws again; a draw "
+			"within 10 m of the spot keeps it (isSameWaypointList), and within 8 m squared of the goto no order goes") {
 		World world;
 		AIRandom random(AIRandom::seed_for(7, 1));
 		random.init();
+		SquadPatrolCounts counts;
 		SquadServices services = world.services();
 		services.random = &random;
+		services.patrol = &counts;
 		SquadCoordinator squad(services, 0, 0);
 		join_bots(world, squad, { 1 }, { 0.0f, 0.0f, 0.0f });
 		PatrolArea area;
@@ -681,17 +688,43 @@ TEST_SUITE("ai-squad") {
 		squad.update(++world.tick);
 		const FakeBot &bot = *world.bots.at(1);
 		REQUIRE(bot.goal.kind == SquadGoalKind::SquadTarget);
+		for (int k = 0; k < 1200 && counts.spots == 0u; ++k) {
+			squad.update(++world.tick);
+		}
 		const Vec3 first = bot.goal.position;
 		CHECK(first.x >= 40.0f);
 		CHECK(first.x <= 56.0f);
 		CHECK(first.z >= 40.0f);
 		CHECK(first.z <= 56.0f);
 		CHECK(distance_sq(first, { 50.0f, 0.0f, 50.0f }) > 0.0f);
+		CHECK(counts.spots == 1u);
+		const sim::Tick check = sim::seconds_to_ticks(9.0f) + 1u;
+		world.tick += check;
+		squad.update(world.tick);
+		world.tick += check;
+		squad.update(world.tick);
+		CHECK(distance_sq(bot.goal.position, first) == 0.0f);
+		CHECK(counts.redraws == 0u);
+		world.players[1]->body.where = { first.x < 50.0f ? 59.0f : 41.0f, 0.0f, 59.0f };
 		squad.update(++world.tick);
 		CHECK(distance_sq(bot.goal.position, first) == 0.0f);
-		world.players[1]->body.where = { first.x + 1.0f, 0.0f, first.z };
-		squad.update(++world.tick);
-		CHECK(distance_sq(bot.goal.position, first) > 0.0f);
+		int checks = 0;
+		while (distance_sq(bot.goal.position, first) == 0.0f && checks < 40) {
+			world.tick += check;
+			squad.update(world.tick);
+			++checks;
+		}
+		CHECK(distance_sq(bot.goal.position, first) > 100.0f);
+		CHECK(counts.spots == 2u);
+		CHECK(counts.redraws == 1u);
+		const Vec3 second = bot.goal.position;
+		world.players[1]->body.where = { 50.0f, 0.0f, 51.5f };
+		for (int k = 0; k < 4; ++k) {
+			world.tick += check;
+			squad.update(world.tick);
+		}
+		CHECK(distance_sq(bot.goal.position, second) == 0.0f);
+		CHECK(counts.spots == 2u);
 
 		World plain;
 		SquadCoordinator held(plain.services(), 0, 0);

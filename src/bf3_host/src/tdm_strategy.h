@@ -100,6 +100,7 @@ private:
 	std::unique_ptr<ai::SquadOrders> orders_;
 	std::unique_ptr<ai::AIRandom> random_;
 	std::unique_ptr<ai::AIRandom> squad_random_;
+	ai::SquadPatrolCounts patrol_counts_;
 	std::unique_ptr<ai::BotSpawner> spawner_;
 	std::unique_ptr<ai::SquadCommanderGame> command_;
 	std::unique_ptr<ai::BFCommander> commander_;

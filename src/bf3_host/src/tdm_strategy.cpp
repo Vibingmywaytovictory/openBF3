@@ -94,7 +94,7 @@ core::Result<std::unique_ptr<TdmStrategy>> TdmStrategy::create(GameServer &r_ser
 	ai::SquadServices squad_services;
 	squad_services.world = s->world_.get();
 	squad_services.random = s->squad_random_.get();
-	squad_services.goal_arrive_m = r_shared.config->behaviours.squad_arrive_m;
+	squad_services.patrol = &s->patrol_counts_;
 	squad_services.squads = s->service_.get();
 	squad_services.strategy = s.get();
 	squad_services.information = &s->world_->information();
@@ -369,6 +369,9 @@ void TdmStrategy::step(sim::Tick p_tick) {
 	orders_->update(p_tick, kSquadNearMetres, cohesion);
 	sh.count(&TdmBotStats::squad_samples, cohesion.samples);
 	sh.count(&TdmBotStats::squad_near, cohesion.near);
+	sh.count(&TdmBotStats::squad_patrol_spots, patrol_counts_.spots);
+	sh.count(&TdmBotStats::squad_patrol_redraws, patrol_counts_.redraws);
+	patrol_counts_ = {};
 	if (sh.stats != nullptr) {
 		for (size_t b = 0; b < cohesion.metres.size(); ++b) {
 			if (cohesion.metres[b] != 0) {
