@@ -184,7 +184,6 @@ struct Player final : SquadPlayer {
 	Soldier body;
 	Soldier *seat = nullptr;
 	float seat_radius = 0.0f;
-	Vec3 seat_speed{};
 	int id() const override { return player_id; }
 	bool is_ai() const override { return ai; }
 	bool is_alive() const override { return alive; }
@@ -197,7 +196,6 @@ struct Player final : SquadPlayer {
 		return !alive ? nullptr : seat != nullptr ? static_cast<AiObject *>(seat) : const_cast<Soldier *>(&body);
 	}
 	float seated_vehicle_radius() const override { return seat != nullptr ? seat_radius : 0.0f; }
-	Vec3 seated_vehicle_speed() const override { return seat != nullptr ? seat_speed : Vec3{}; }
 };
 
 struct FakeBot final : SquadBot {
@@ -307,6 +305,7 @@ struct Area final : SquadArea {
 
 struct PatrolArea final : SquadArea {
 	int owner_status = 0;
+	bool control = true;
 	int index() const override { return 4; }
 	int status(int) const override { return owner_status; }
 	bool is_takeable() const override { return true; }
@@ -316,6 +315,7 @@ struct PatrolArea final : SquadArea {
 		return true;
 	}
 	Vec3 order_position(int) const override { return { 50.0f, 0.0f, 50.0f }; }
+	bool is_control_point() const override { return control; }
 	float size(int) const override { return 8.0f; }
 	bool inside(const Vec3 &p_at) const override {
 		return p_at.x >= 40.0f && p_at.x <= 60.0f && p_at.z >= 40.0f && p_at.z <= 60.0f;
@@ -537,18 +537,23 @@ TEST_SUITE("ai-squad") {
 		CHECK(wide.formation().slot(2).offset.x == doctest::Approx(-3.0f));
 	}
 
-	TEST_CASE("SquadFormation: a moving anchor lays crumbs every 6 m and the followers trail them nearest first") {
+	TEST_CASE(
+			"SquadFormation: with trailing switched on, a moving anchor lays crumbs every 6 m and the followers trail "
+			"them nearest first") {
 		World world;
-		SquadCoordinator squad(world.services(), 0, 0);
+		SquadServices services = world.services();
+		CHECK_FALSE(services.formation.trail_while_moving);
+		services.formation.trail_while_moving = true;
+		SquadCoordinator squad(services, 0, 0);
 		join_bots(world, squad, { 1, 2, 3 }, { 0.0f, 0.0f, 0.0f });
 		world.players[1]->body.where = { 1.0f, 0.0f, 0.0f };
 		world.players[2]->body.where = { 1.0f, 0.0f, -3.0f };
 		world.players[3]->body.where = { 1.0f, 0.0f, -1.0f };
 		squad.update(++world.tick);
+		squad.update(++world.tick);
 		const SquadFormation &formation = squad.formation();
 		CHECK_FALSE(formation.trailing());
 
-		world.players[1]->body.velocity = { 0.0f, 0.0f, 4.0f };
 		for (int step = 1; step <= 3; ++step) {
 			world.players[1]->body.where = { 1.0f, 0.0f, 7.0f * float(step) };
 			squad.update(++world.tick);
@@ -559,6 +564,7 @@ TEST_SUITE("ai-squad") {
 		CHECK(formation.slot_target(1).first);
 		CHECK(formation.slot_target(1).second.z == doctest::Approx(7.0f));
 		CHECK(formation.trailing_position().z == doctest::Approx(21.0f));
+		world.players[1]->body.where[2] += 0.2f;
 		squad.update(++world.tick);
 		CHECK(formation.trailing_position().z == doctest::Approx(21.0f));
 
@@ -572,7 +578,6 @@ TEST_SUITE("ai-squad") {
 		CHECK(world.bots[3]->goal.position.z == doctest::Approx(14.0f));
 		CHECK(world.bots[2]->goal.position.z == doctest::Approx(7.0f));
 
-		world.players[1]->body.velocity = {};
 		squad.update(++world.tick);
 		CHECK_FALSE(formation.trailing());
 		CHECK_FALSE(formation.slot_target(0).first);
@@ -757,8 +762,9 @@ TEST_SUITE("ai-squad") {
 		CHECK(distance_sq(plain.bots.at(1)->goal.position, { 50.0f, 0.0f, 50.0f }) == 0.0f);
 	}
 
-	TEST_CASE("SquadMember::update: at a 9 s path check a member that has not moved and is more than 4 m from its "
-			  "ordered goal drops its path and orders again; a moving member keeps it") {
+	TEST_CASE(
+			"SquadMember::update: at a 9 s path check a member that has not moved 0.1 m and is more than 4 m from its "
+			"ordered goal drops its path and orders again; a moving member keeps it") {
 		World world;
 		AIRandom random(AIRandom::seed_for(5, 1));
 		random.init();
@@ -783,18 +789,26 @@ TEST_SUITE("ai-squad") {
 		squad.update(world.tick);
 		squad.update(++world.tick);
 		CHECK(area.orders == still + 1);
-		world.players[1]->body.velocity = { 3.0f, 0.0f, 0.0f };
+		Soldier &body = world.players[1]->body;
+		body.where[0] += 0.2f;
 		squad.update(++world.tick);
 		const int moving = area.orders;
 		for (int k = 0; k < 3; ++k) {
 			world.tick += check;
+			body.where[0] += 0.2f;
 			squad.update(world.tick);
 		}
 		CHECK(area.orders == moving);
+		world.tick += check;
+		body.where[0] += 0.05f;
+		squad.update(world.tick);
+		squad.update(++world.tick);
+		CHECK(area.orders == moving + 1);
 	}
 
-	TEST_CASE("SquadMember: a seated member takes its radius and its moving from its vehicle, whose seat carries no "
-			  "physical or mobile part") {
+	TEST_CASE(
+			"SquadMember: a seated member takes its radius from its vehicle, whose seat carries no physical or mobile "
+			"part, and has moved when its seat moved over 0.1 m since the last update") {
 		World world;
 		SquadCoordinator squad(world.services(), 0, 0);
 		join_bots(world, squad, { 1 }, { 0.0f, 0.0f, 0.0f });
@@ -811,9 +825,44 @@ TEST_SUITE("ai-squad") {
 		member->update_member_pos();
 		CHECK(member->vehicle_radius() == doctest::Approx(3.2f));
 		CHECK_FALSE(member->is_moving());
-		player.seat_speed = { 6.0f, 0.0f, 0.0f };
+		seat.where[2] += 0.2f;
 		member->update_member_pos();
 		CHECK(member->is_moving());
+		member->update_member_pos();
+		CHECK_FALSE(member->is_moving());
+	}
+
+	TEST_CASE("SquadMember: a member on foot within the 30 m formation distance of its accepted control point's order "
+			  "position leaves the formation and orders its own WPMoveTo goal") {
+		World world;
+		AIRandom random(AIRandom::seed_for(9, 1));
+		random.init();
+		PatrolArea area;
+		PatrolWaypointAreas areas;
+		areas.area = &area;
+		SquadServices services = world.services();
+		services.random = &random;
+		services.waypoint_areas = &areas;
+		SquadCoordinator squad(services, 0, 0);
+		join_bots(world, squad, { 1, 2 }, { 0.0f, 0.0f, 0.0f });
+		squad.assign_squad(&area, { 50.0f, 0.0f, 50.0f }, SquadOrder::Defend, SquadMissionStatus::Accepted);
+		squad.update(++world.tick);
+		squad.update(++world.tick);
+		CHECK(squad.formation().is_in_formation(1));
+		world.players[2]->body.where = { 50.0f, 0.0f, 50.0f - 29.0f };
+		squad.update(++world.tick);
+		squad.update(++world.tick);
+		CHECK_FALSE(squad.formation().is_in_formation(1));
+		CHECK(world.bots[2]->goal.kind == SquadGoalKind::SquadTarget);
+		world.players[2]->body.where = { 50.0f, 0.0f, 50.0f - 31.0f };
+		squad.update(++world.tick);
+		squad.update(++world.tick);
+		CHECK(squad.formation().is_in_formation(1));
+		area.control = false;
+		world.players[2]->body.where = { 50.0f, 0.0f, 50.0f - 29.0f };
+		squad.update(++world.tick);
+		squad.update(++world.tick);
+		CHECK(squad.formation().is_in_formation(1));
 	}
 
 	TEST_CASE("SquadMember: an on-foot member whose soldier carries no mobile part is mobile and orders its squad's "

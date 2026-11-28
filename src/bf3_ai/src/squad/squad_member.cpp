@@ -20,6 +20,9 @@ constexpr float kUnmovedDropSq = 16.0f;
 constexpr float kReorderSq = 8.0f;
 constexpr float kStepRadius = 60.0f;
 constexpr float kSameListSq = 100.0f;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (updateMemberPos: moved over 0.1 m since the last
+// update).
+constexpr float kMovedSq = 0.01f;
 
 bool seated(const SquadPlayer &p_player) {
 	const AiObject *const vehicle = p_player.current_vehicle();
@@ -131,18 +134,30 @@ bool SquadMember::is_taking_flag() const {
 	return player_->is_alive() && !player_->is_man_down() && distance_sq(at, point) < radius * radius + 5.0f;
 }
 
-// STAND-IN: the pin also wants a soldier with unit and mobile information and leaves the formation within the formation
-// distance of the accepted area's position. Settle: follow AIBot/SquadMember.cpp isAllowedInFormation @c47317b.
+// INFERRED: a soldier on foot carries the pin's unit and mobile parts, as is_mobile reads him. Settle: BF2's plug-ins
+// on a soldier's Information.
+// STAND-IN: only a control point's area lets a member leave, as a TDM spawn cluster's has no route arm and would park
+// him on its position. Settle: give spawn-cluster areas their route arm.
 bool SquadMember::is_allowed_in_formation() const {
 	if (!player_->is_alive() || player_->is_man_down()) {
 		return false;
 	}
 	const AiObject *const vehicle = player_->current_vehicle();
-	return vehicle != nullptr && vehicle == player_->soldier();
+	if (vehicle == nullptr || vehicle != player_->soldier()) {
+		return false;
+	}
+	const SquadArea *const area = squad_->squad_strategic_area_assignment();
+	if (squad_->mission_status() == SquadMissionStatus::Accepted && area != nullptr && area->is_control_point()) {
+		Vec3 goal = squad_->squad_goto_position();
+		valid_sa_pos(goal);
+		if (position_valid_ && distance_sq(goal, position_) < formation_distance_sq_) {
+			return false;
+		}
+	}
+	return true;
 }
 
-// STAND-IN: the current vehicle's position, moved = horizontal speed above FormationTuning's moving speed; the pin takes
-// the primary object's position, moved = over 0.1 m since the last update. Settle: follow updateMemberPos @c47317b.
+// INFERRED: a seat's position is its vehicle's, the pin's primary object's position. Settle: BF2's seat Information.
 void SquadMember::update_member_pos() {
 	const AiObject *const vehicle = player_->current_vehicle();
 	position_valid_ = false;
@@ -150,17 +165,10 @@ void SquadMember::update_member_pos() {
 	if (vehicle == nullptr) {
 		return;
 	}
+	const Vec3 last = position_;
 	position_ = vehicle->position();
 	position_valid_ = true;
-	const AiObjectMobile *const mobile = vehicle->mobile();
-	if (mobile == nullptr && !seated(*player_)) {
-		return;
-	}
-	// INFERRED: a seat answers its vehicle's mobile part, as the pin reads a seated bot's equipment's mobile unguarded.
-	// Settle: BF2's plug-ins on a seat's Information.
-	const Vec3 speed = mobile != nullptr ? mobile->speed() : player_->seated_vehicle_speed();
-	const float moving = squad_->services().formation.moving_speed_mps;
-	moved_ = speed.x * speed.x + speed.z * speed.z > moving * moving;
+	moved_ = distance_sq(last, position_) > kMovedSq;
 }
 
 bool SquadMember::is_mobile() const {

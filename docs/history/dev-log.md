@@ -3776,3 +3776,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Tests: revert the drive rows' exclusion of a tank drive ended on foot in its start capture point; Small seed 2's flag-5 Abrams fails the 25 m check again (not fixed, see the commit).
 * Tests: godot.bot_arrival's crew-out shot frames the bot that got out, from beyond it towards its vehicle.
 * Bots: a driver off its fresh vehicle corridor follows it within its mesh's erosion radius (the 1 m walker slack froze two Small seed 2 buggies 480 m from their goal, 1.4 and 2.2 m off), and one still off it is marked stuck instead of asking again every tick.
+* Bots: a squad member has moved when its position moved over 0.1 m since the last update (the pin's rule; on-foot members read unmoved before), leaves the formation within 30 m of its control point's order position (the pin's isAllowedInFormation), and openBF3's trailing mode, which the pin lacks, is off.

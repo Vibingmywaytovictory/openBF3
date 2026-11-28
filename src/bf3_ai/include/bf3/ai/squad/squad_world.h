@@ -41,7 +41,6 @@ public:
 	virtual AiObject *soldier() const = 0;
 	virtual AiObject *current_vehicle() const = 0;
 	virtual float seated_vehicle_radius() const { return 0.0f; }
-	virtual Vec3 seated_vehicle_speed() const { return {}; }
 	virtual int vehicle_number() const { return 0; }
 };
 
@@ -121,11 +120,12 @@ public:
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadFormation.cpp @c47317b (setLineFormation's spacing 1.0).
 // INFERRED: 0.5 m/s is BF2's 0.25 squared-speed test on the anchor. Settle: compare with BF2's 3-D speed test.
-// STAND-IN: trailing while moving and the 10 s member wait are hand-picked. Settle: BF2's arrival-based member wait.
+// STAND-IN: the 10 s member wait is hand-picked. Settle: BF2's arrival-based member wait.
+// WHY: openBF3's own trailing mode is off by default, as the pin has none.
 struct FormationTuning {
 	float line_spacing_m = 1.0f;
 	float moving_speed_mps = 0.5f;
-	bool trail_while_moving = true;
+	bool trail_while_moving = false;
 	float max_wait_s = 10.0f;
 };
 
