@@ -45,6 +45,7 @@ struct NodeState {
 	uint32_t index = 0;
 	uint8_t mode = 0;
 	uint8_t pulse = 0;
+	std::array<float, 4> history{};
 };
 
 struct GroupState {
@@ -203,6 +204,7 @@ struct Geometry {
 	float elevation = 0.0f;
 	float velocity = 0.0f;
 	float relative_velocity = 0.0f;
+	float relative_speed = 0.0f;
 	float cone_angle_deg = 0.0f;
 	float relative_yaw_deg = 0.0f;
 	float relative_pitch_deg = 0.0f;
@@ -222,6 +224,7 @@ struct PatchInstance::State {
 	float obstruction_scale = 1.0f;
 	uint64_t clock = 0;
 	bool clock_set = false;
+	double update_seconds = 0.0;
 
 	std::vector<float> registers;
 	std::vector<float> previous;
@@ -318,7 +321,7 @@ struct PatchInstance::State {
 	void graph_entry(uint64_t p_frame, uint32_t p_id, GraphTraceKind p_kind);
 	void trace_event(uint64_t p_frame, uint16_t p_register);
 
-	void evaluate_program(uint64_t p_frame);
+	void evaluate_program(uint64_t p_frame, bool p_timed = true);
 
 	void advance(double p_seconds);
 

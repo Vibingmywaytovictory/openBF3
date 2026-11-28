@@ -17,6 +17,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <cstring>
@@ -599,8 +600,8 @@ TEST_SUITE("audio-patch") {
 		};
 		eval(150, 0.25f);
 		CHECK(inst->value(sc) == doctest::Approx(225.30).epsilon(1e-5));
-		CHECK(inst->value(cf1) == doctest::Approx(0.75));
-		CHECK(inst->value(cf2) == doctest::Approx(0.25));
+		CHECK(inst->value(cf1) == doctest::Approx(0.92718).epsilon(1e-4));
+		CHECK(inst->value(cf2) == doctest::Approx(0.37461).epsilon(1e-4));
 		eval(0, 2.0f);
 		CHECK(inst->value(sc) == 0.0f);
 		CHECK(inst->value(step) == -1.0f);
@@ -789,15 +790,37 @@ TEST_SUITE("audio-patch") {
 
 		const float xs[] = { 0, 1, 0, 1 }, ys[] = { 0, 0, 1, 1 };
 		const bool expect_and[] = { 0, 0, 0, 1 }, expect_or[] = { 0, 1, 1, 1 }, expect_xor[] = { 0, 1, 1, 0 };
+		std::array<float, 4> logic_expect{};
+		float x_prev = 0.0f, y_prev = 0.0f;
 		for (int i = 0; i < 4; ++i) {
 			eval(xs[i], ys[i], false);
 			CHECK(inst->value(cond_out[0]) == float(expect_and[i]));
 			CHECK(inst->value(cond_out[1]) == float(expect_or[i]));
 			CHECK(inst->value(cond_out[2]) == float(expect_xor[i]));
-			CHECK(inst->value(logic_out[0]) == float(expect_and[i]));
-			CHECK(inst->value(logic_out[1]) == float(expect_or[i]));
-			CHECK(inst->value(logic_out[2]) == float(!expect_and[i]));
-			CHECK(inst->value(logic_out[3]) == float(!expect_or[i]));
+			std::vector<bool> changed;
+			if (xs[i] != x_prev) {
+				changed.push_back(xs[i] != 0.0f);
+			}
+			if (ys[i] != y_prev) {
+				changed.push_back(ys[i] != 0.0f);
+			}
+			x_prev = xs[i];
+			y_prev = ys[i];
+			logic_expect = {};
+			if (!changed.empty()) {
+				bool all = true, any = false, none = true, not_all = false;
+				for (const bool v : changed) {
+					all = all && v;
+					any = any || v;
+					none = none && !v;
+					not_all = not_all || !v;
+				}
+				logic_expect = { float(all), float(any), float(none), float(not_all) };
+			}
+			for (size_t op = 0; op < logic_expect.size(); ++op) {
+				CAPTURE(op);
+				CHECK(inst->value(logic_out[op]) == logic_expect[op]);
+			}
 		}
 		eval(2, 3, false);
 		CHECK(inst->value(cond_out[3]) == 0.0f);
@@ -839,6 +862,228 @@ TEST_SUITE("audio-patch") {
 		CHECK(inst->value(svs_out) == 0.0f);
 		eval(42, 0, false);
 		CHECK(inst->value(svs_out) == 3.0f);
+	}
+
+	TEST_CASE("R9-VS-nodes Rules 4 to 7: Crossfader2 in whole degrees, LogicalExpression over the inputs that changed, "
+			  "ValueSelector exact or keeping its Out, Physics speeds as magnitudes") {
+		Builder b;
+		const uint16_t ctrl = b.input(1, false), a = b.input(2, false), bb = b.input(3, false),
+					   value = b.input(4, false);
+		const uint16_t start = b.input(5, true), stop = b.input(6, true);
+		const uint16_t cf1 = b.reg(), cf2 = b.reg();
+		uint32_t n = b.node(SoundNodeType::Crossfader2);
+		b.set(n, cp::Cf2Ctrl, Builder::R(ctrl));
+		b.set(n, cp::Cf2Out1, Builder::R(cf1));
+		b.set(n, cp::Cf2Out2, Builder::R(cf2));
+		std::vector<uint16_t> logic;
+		for (uint8_t op = 0; op < uint8_t(LogicalOp::Unknown); ++op) {
+			const uint32_t e1 = b.child(SoundNodeType::LogicalExpressionEntry),
+						   e2 = b.child(SoundNodeType::LogicalExpressionEntry);
+			b.cset(e1, cp::LogicEntryTrigger, Builder::R(a));
+			b.cset(e2, cp::LogicEntryTrigger, Builder::R(bb));
+			const uint16_t o = b.reg();
+			n = b.node(SoundNodeType::LogicalExpression, op, 0, { e1, e2 });
+			b.set(n, cp::LogicTrigger, Builder::R(o));
+			logic.push_back(o);
+		}
+		const uint16_t start_stop = b.reg();
+		{
+			const uint32_t e1 = b.child(SoundNodeType::LogicalExpressionEntry),
+						   e2 = b.child(SoundNodeType::LogicalExpressionEntry);
+			b.cset(e1, cp::LogicEntryTrigger, Builder::R(start));
+			b.cset(e2, cp::LogicEntryTrigger, Builder::R(stop));
+			n = b.node(SoundNodeType::LogicalExpression, uint8_t(LogicalOp::Or), 0, { e1, e2 });
+			b.set(n, cp::LogicTrigger, Builder::R(start_stop));
+		}
+		const uint16_t vs_out = b.reg();
+		{
+			std::vector<uint32_t> cases;
+			for (std::pair<float, float> cv : { std::pair{ 0.0f, 10.0f }, std::pair{ 1.0f, 20.0f } }) {
+				const uint32_t c = b.child(SoundNodeType::ValueSelectorEntry);
+				b.csetf(c, cp::CaseValue, cv.first);
+				b.cset(c, cp::VsEntryInput, Builder::C(cv.second));
+				cases.push_back(c);
+			}
+			n = b.node(SoundNodeType::ValueSelector, 0, 0, cases);
+			b.set(n, cp::VsValue, Builder::R(value));
+			b.set(n, cp::VsOut, Builder::R(vs_out));
+			b.setf(n, cp::VsDefault, 5.0f);
+		}
+		const uint16_t dist = b.reg(), speed = b.reg(), rel = b.reg();
+		n = b.node(SoundNodeType::Physics);
+		b.set(n, cp::PhysDistance, Builder::R(dist));
+		b.set(n, cp::PhysVelocity, Builder::R(speed));
+		b.set(n, cp::PhysRelativeVelocity, Builder::R(rel));
+		auto inst = instance(b.build());
+		const auto eval = [&](float p_ctrl, float p_a, float p_b, float p_value) {
+			inst->set_parameter(1, p_ctrl);
+			inst->set_parameter(2, p_a);
+			inst->set_parameter(3, p_b);
+			inst->set_parameter(4, p_value);
+			inst->evaluate(1.0 / 60.0);
+		};
+
+		const std::pair<float, std::pair<double, double>> fades[] = { { 0.25f, { 0.92718, 0.37461 } },
+			{ 0.999f, { 0.01745, 0.99985 } }, { -3.0f, { 1.0, 0.0 } }, { 0.333f, { 0.87462, 0.48481 } },
+			{ 0.5f, { 0.70711, 0.70711 } }, { 1.0f, { 0.0, 1.0 } } };
+		for (const auto &[c, out] : fades) {
+			CAPTURE(c);
+			eval(c, 0, 0, 0);
+			CHECK(inst->value(cf1) == doctest::Approx(out.first).epsilon(1e-4));
+			CHECK(inst->value(cf2) == doctest::Approx(out.second).epsilon(1e-4));
+		}
+
+		eval(0, 0, 1, 0);
+		eval(0, 1, 1, 0);
+		CHECK(inst->value(logic[size_t(LogicalOp::And)]) == 1.0f);
+		CHECK(inst->value(logic[size_t(LogicalOp::Or)]) == 1.0f);
+		CHECK(inst->value(logic[size_t(LogicalOp::Nand)]) == 0.0f);
+		CHECK(inst->value(logic[size_t(LogicalOp::Nor)]) == 0.0f);
+		eval(0, 0, 1, 0);
+		CHECK(inst->value(logic[size_t(LogicalOp::And)]) == 0.0f);
+		CHECK(inst->value(logic[size_t(LogicalOp::Or)]) == 0.0f);
+		CHECK(inst->value(logic[size_t(LogicalOp::Nand)]) == 1.0f);
+		CHECK(inst->value(logic[size_t(LogicalOp::Nor)]) == 1.0f);
+		eval(0, 0, 0, 0);
+		eval(0, 1, 0, 0);
+		CHECK(inst->value(logic[size_t(LogicalOp::And)]) == 1.0f);
+		CHECK(inst->value(logic[size_t(LogicalOp::Nand)]) == 0.0f);
+		eval(0, 1, 0, 0);
+		CHECK(inst->value(logic[size_t(LogicalOp::And)]) == 0.0f);
+		CHECK(inst->value(logic[size_t(LogicalOp::Or)]) == 0.0f);
+
+		uint32_t fired = 0;
+		for (int i = 0; i < 6; ++i) {
+			if (i == 1) {
+				inst->post_event(5, 0);
+			}
+			if (i == 3) {
+				inst->post_event(6, 0);
+			}
+			eval(0, 1, 0, 0);
+			fired += inst->value(start_stop) == 1.0f && (i == 1 || i == 3) ? 1u : 0u;
+			if (i == 2 || i == 4) {
+				CHECK(inst->value(start_stop) == 0.0f);
+			}
+		}
+		CHECK(fired == 2);
+
+		eval(0, 0, 0, 0);
+		CHECK(inst->value(vs_out) == 10.0f);
+		eval(0, 0, 0, 1.0005f);
+		CHECK(inst->value(vs_out) == 10.0f);
+		eval(0, 0, 0, 1.0f);
+		CHECK(inst->value(vs_out) == 20.0f);
+		eval(0, 0, 0, 7.0f);
+		CHECK(inst->value(vs_out) == 20.0f);
+
+		ba::EmitterState e;
+		e.position = ba::Vec3{ 0.0f, 0.0f, 10.0f };
+		e.velocity = ba::Vec3{ 3.0f, 0.0f, 4.0f };
+		ba::ListenerState l;
+		l.velocity = ba::Vec3{ 0.0f, 0.0f, 4.0f };
+		inst->set_geometry(e, l);
+		eval(0, 0, 0, 0);
+		CHECK(inst->value(dist) == doctest::Approx(10.0));
+		CHECK(inst->value(speed) == doctest::Approx(5.0));
+		CHECK(inst->value(rel) == doctest::Approx(3.0));
+	}
+
+	TEST_CASE(
+			"R9-VS-nodes Rules 1 to 3: the Timer ticks strictly past its period with the remainder carried, the "
+			"EventGate drops events while cooling, the Lfo is filtered noise whose wander depends on the update rate") {
+		Builder b;
+		const uint16_t start = b.input(1, true), stop = b.input(2, true), in = b.input(3, true);
+		const uint16_t tick = b.reg(), progress = b.reg(), gated = b.reg();
+		uint32_t n = b.node(SoundNodeType::Timer, uint8_t(TimerMode::Repeating));
+		b.set(n, cp::TimerStart, Builder::R(start));
+		b.set(n, cp::TimerStop, Builder::R(stop));
+		b.set(n, cp::TimerPeriod, Builder::C(1.26f));
+		b.set(n, cp::TimerTick, Builder::R(tick));
+		b.set(n, cp::TimerProgress, Builder::R(progress));
+		n = b.node(SoundNodeType::EventGate);
+		b.set(n, cp::GateIn, Builder::R(in));
+		b.set(n, cp::GateEnable, Builder::C(1.0f));
+		b.set(n, cp::GateCoolDown, Builder::C(0.7f));
+		b.set(n, cp::GateOut, Builder::R(gated));
+		std::vector<uint16_t> lfo;
+		for (float hz : { 3.0f, 4.0f, 0.8f, 0.0f }) {
+			const uint16_t o = b.reg();
+			n = b.node(SoundNodeType::Lfo);
+			b.setf(n, cp::LfoMin, -1.0f);
+			b.setf(n, cp::LfoMax, 1.0f);
+			b.set(n, cp::LfoAmplitude, Builder::C(1.0f));
+			b.set(n, cp::LfoHz, Builder::C(hz));
+			b.set(n, cp::LfoOut, Builder::R(o));
+			lfo.push_back(o);
+		}
+		const std::shared_ptr<const SoundProgram> prog = b.build();
+
+		auto inst = instance(prog);
+		const double dt = 1.0 / 60.0;
+		inst->evaluate(dt);
+		inst->post_event(1, 0);
+		inst->post_event(3, 0);
+		std::vector<int> ticks;
+		std::vector<int> passed;
+		for (int k = 0; k < 160; ++k) {
+			if (k == 10 || k == 43 || k == 44) {
+				inst->post_event(3, 0);
+			}
+			if (k > 0) {
+				inst->evaluate(dt);
+			} else {
+				inst->evaluate(dt);
+				CHECK(inst->value(progress) == doctest::Approx(dt / 1.26).epsilon(1e-4));
+			}
+			if (inst->value(tick) == 1.0f) {
+				ticks.push_back(k);
+			}
+			if (inst->value(gated) == 1.0f) {
+				passed.push_back(k);
+			}
+		}
+		CHECK(ticks == std::vector<int>{ 75, 151 });
+		CHECK(passed == std::vector<int>{ 0, 43 });
+		inst->post_event(1, 0);
+		inst->post_event(2, 0);
+		inst->evaluate(dt);
+		CHECK(inst->value(progress) == 0.0f);
+		for (int k = 0; k < 200; ++k) {
+			inst->evaluate(dt);
+			CHECK(inst->value(tick) == 0.0f);
+		}
+
+		const auto wander = [&](double p_fps, size_t p_lfo, double p_seconds, double &r_clipped) {
+			auto run = instance(prog, nullptr, 7);
+			double sum = 0.0, sum2 = 0.0;
+			size_t count = 0, clipped = 0;
+			const int updates = int(p_seconds * p_fps);
+			for (int i = 0; i < updates; ++i) {
+				run->evaluate(1.0 / p_fps);
+				const double y = run->value(lfo[p_lfo]);
+				sum += y;
+				sum2 += y * y;
+				clipped += std::fabs(y) >= 1.0 ? 1u : 0u;
+				++count;
+			}
+			const double mean = sum / double(count);
+			r_clipped = double(clipped) / double(count);
+			return std::sqrt(std::max(0.0, sum2 / double(count) - mean * mean));
+		};
+		double clipped = 0.0;
+		const double sd3 = wander(60.0, 0, 600.0, clipped);
+		MESSAGE("Lfo Hz 3 at 60 updates/s: sd ", sd3, ", clipped ", clipped);
+		CHECK(sd3 == doctest::Approx(0.357).epsilon(0.1));
+		CHECK(clipped < 0.01);
+		const double sd4 = wander(60.0, 1, 600.0, clipped);
+		const double sd08 = wander(60.0, 2, 600.0, clipped);
+		const double sd4_30 = wander(30.0, 1, 600.0, clipped);
+		MESSAGE("Lfo Hz 4 / 0.8 at 60 updates/s: sd ", sd4, " / ", sd08, "; Hz 4 at 30 updates/s: ", sd4_30);
+		CHECK(sd4 == doctest::Approx(0.320).epsilon(0.1));
+		CHECK(sd08 == doctest::Approx(0.514).epsilon(0.1));
+		CHECK(sd4_30 == doctest::Approx(0.253).epsilon(0.1));
+		CHECK(wander(60.0, 3, 10.0, clipped) == 0.0);
 	}
 
 	TEST_CASE("Adsr, Lfo, NumberGenerator, ParameterFilterLinear, Timer, EventGate over time") {
@@ -913,8 +1158,9 @@ TEST_SUITE("audio-patch") {
 		}
 		CHECK(reached_one);
 		CHECK(inst->value(adsr) == doctest::Approx(0.5f));
-		CHECK(lfo_min == doctest::Approx(0.96f).epsilon(1e-3));
-		CHECK(lfo_max == doctest::Approx(1.0f).epsilon(1e-3));
+		CHECK(lfo_min >= 0.96f);
+		CHECK(lfo_max <= 1.0f);
+		CHECK(lfo_max > lfo_min);
 		CHECK(ticks == 1);
 
 		inst->post_event(2, 0);
@@ -930,7 +1176,7 @@ TEST_SUITE("audio-patch") {
 		inst->set_parameter(3, 1.0f);
 		inst->evaluate(0.05);
 		inst->evaluate(0.0);
-		CHECK(inst->value(pfl) == doctest::Approx(0.5f));
+		CHECK(inst->value(pfl) == doctest::Approx(0.51f));
 		inst->evaluate(1.0);
 		inst->evaluate(0.0);
 		CHECK(inst->value(pfl) == 1.0f);

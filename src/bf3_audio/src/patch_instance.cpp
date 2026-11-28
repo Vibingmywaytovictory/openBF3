@@ -214,9 +214,15 @@ Result<std::unique_ptr<PatchInstance>> PatchInstance::create(std::shared_ptr<con
 				s.value = st.flt(n, cp::NumMin);
 				break;
 			case SoundNodeType::Lfo:
+				// SOURCE: notes R9-VS-nodes Rule 1 (the history starts at uniform(-1, 1) with StartAtRandomValue, else
+				// 0).
 				if (n.flags & ca::kFlagStartAtRandomValue) {
-					s.phase = uniform01(p_seed, ni, s.draws++);
+					s.history.fill(float(2.0 * uniform01(p_seed, ni, s.draws++) - 1.0));
 				}
+				break;
+			case SoundNodeType::EventGate:
+				// SOURCE: notes R9-VS-nodes Rule 3 (the cool-down clock starts at -1).
+				s.value = -1.0f;
 				break;
 			case SoundNodeType::WaveSwitcher:
 				if (n.waves_count > 0) {
@@ -415,6 +421,7 @@ void PatchInstance::set_geometry(const EmitterState &p_emitter, const ListenerSt
 		g.azimuth = g.elevation = g.relative_velocity = g.cone_angle_deg = 0.0f;
 	}
 	g.velocity = length(p_emitter.velocity);
+	g.relative_speed = length(sub(p_emitter.velocity, p_listener.velocity));
 	const float forward_length = length(p_emitter.forward);
 	if (forward_length > 1e-6f && finite(p_emitter.forward)) {
 		const Vec3 f{ p_emitter.forward.x / forward_length, p_emitter.forward.y / forward_length,
@@ -787,7 +794,7 @@ void PatchInstance::process_block(BusBuffers &r_buses) {
 		// WHY: start-type inputs read rising edges, so an event still on from the previous evaluation gets one at 0 first,
 		// as BF3's changed bit fires it again in the next update (notes R-D1 4).
 		if (st.events_repeat(ei, pos)) {
-			st.evaluate_program(first + pos);
+			st.evaluate_program(first + pos, false);
 			++st.stats.evaluations;
 		}
 		while (ei < st.event_count && std::min(st.events[ei].frame, n - 1) <= pos) {
@@ -822,7 +829,7 @@ void PatchInstance::evaluate(double p_seconds) {
 		st.registers[r] = 0.0f;
 	}
 	if (st.events_repeat(0, UINT32_MAX)) {
-		st.evaluate_program(st.clock);
+		st.evaluate_program(st.clock, false);
 		++st.stats.evaluations;
 	}
 	for (uint32_t i = 0; i < st.event_count; ++i) {

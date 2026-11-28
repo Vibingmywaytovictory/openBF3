@@ -78,8 +78,14 @@ bool condition(ca::ConditionOp p_op, float x, float y) {
 
 }
 
-void PatchInstance::State::evaluate_program(uint64_t p_frame) {
+void PatchInstance::State::evaluate_program(uint64_t p_frame, bool p_timed) {
 	const ca::SoundProgram &p = *program;
+	// INFERRED: a BF3 audio update is a timed evaluation here (each mixer sub-block, split at events), its dt the
+	// time since the last; the repeat clearing a held event is not. Settle: one graph update per frame.
+	const float dt = p_timed ? float(update_seconds) : 0.0f;
+	if (p_timed) {
+		update_seconds = 0.0;
+	}
 	haptics = PatchHaptics{};
 	if (stop_register != ca::kNoRegister && on(registers[stop_register])) {
 		stop_seen = true;
@@ -101,14 +107,14 @@ void PatchInstance::State::evaluate_program(uint64_t p_frame) {
 				}
 				break;
 			case SoundNodeType::Physics:
-				// SOURCE: notes R5-AU1 data fields (PhysicsNodeData.Distance is the listener distance, R2-D5).
-				// INFERRED: Azimuth and Elevation in radians, Velocity the emitter speed, RelativeVelocity the closing
-				// speed along the line. Settle: a note on the Physics node's other outputs.
+				// SOURCE: notes R9-VS-nodes Rule 6 (Distance, Velocity, RelativeVelocity as magnitudes; the angles
+				// in degrees, two-argument arctangents times -180/pi).
+				// INFERRED: our azimuth and elevation are the arctangents' operands. Settle: the axis convention.
 				write(port(n, cp::PhysDistance), geometry.distance);
-				write(port(n, cp::PhysAzimuth), geometry.azimuth);
-				write(port(n, cp::PhysElevation), geometry.elevation);
+				write(port(n, cp::PhysAzimuth), geometry.azimuth * -180.0f / kPi);
+				write(port(n, cp::PhysElevation), geometry.elevation * -180.0f / kPi);
 				write(port(n, cp::PhysVelocity), geometry.velocity);
-				write(port(n, cp::PhysRelativeVelocity), geometry.relative_velocity);
+				write(port(n, cp::PhysRelativeVelocity), geometry.relative_speed);
 				break;
 			case SoundNodeType::Delta:
 				// SOURCE: notes R5-VS1 Rule 10 (each DeltaGroup with both ports gives In minus the previous update's, 0 first).
@@ -216,12 +222,27 @@ void PatchInstance::State::evaluate_program(uint64_t p_frame) {
 				break;
 			}
 			case SoundNodeType::Lfo: {
-				// STAND-IN: a sine between Min and Max scaled by Amplitude at Hz; the Lfo law is not in the notes (R5-VS1).
-				// Settle: a note on the Lfo node.
+				// SOURCE: notes R9-VS-nodes Rule 1 (rate clamped to 10..100 Hz, f = Hz / rate, noise u (0.25/fc +
+				// 0.5) through an RBJ two-pole at w = f below 0.5; Out = Min + h + h y Amplitude).
+				std::array<float, 4> &hist = s.history;
+				if (dt > 0.0f) {
+					const double rate = std::clamp(1.0 / std::max(double(dt), 1.0e-6), 10.0, 100.0);
+					const double f = double(read(port(n, cp::LfoHz))) / rate;
+					const double fc = std::clamp(f, 1.0e-6, 0.5);
+					const double noise = (2.0 * uniform01(seed, ni, s.draws++) - 1.0) * (0.25 / fc + 0.5);
+					double y = noise;
+					if (f < 0.5) {
+						const double c = std::cos(f), sn = std::sin(f), a0 = 1.0 + sn;
+						const double a1 = -2.0 * c / a0, a2 = (1.0 - sn) / a0, b1 = (1.0 - c) / a0, b0 = b1 * 0.5;
+						y = std::clamp(
+								b0 * noise + b1 * hist[0] + b0 * hist[1] - a1 * hist[2] - a2 * hist[3], -1.0, 1.0);
+					}
+					hist = { float(noise), hist[0], float(finite_or_zero(y)), hist[2] };
+				}
 				const float mn = flt(n, cp::LfoMin), mx = flt(n, cp::LfoMax);
-				const double mid = 0.5 * (double(mn) + mx), half = 0.5 * (double(mx) - mn);
-				const double amp = read(port(n, cp::LfoAmplitude));
-				write(port(n, cp::LfoOut), finite_or_zero(mid + amp * half * std::sin(2.0 * double(kPi) * s.phase)));
+				const double half = 0.5 * (double(mx) - mn);
+				write(port(n, cp::LfoOut),
+						finite_or_zero(mn + half + half * double(hist[2]) * read(port(n, cp::LfoAmplitude))));
 				break;
 			}
 			case SoundNodeType::NumberGenerator:
@@ -239,33 +260,54 @@ void PatchInstance::State::evaluate_program(uint64_t p_frame) {
 					s.value = in;
 					s.mode = 1;
 				}
+				// SOURCE: notes R5-VS1 Rule 10 (Out moves toward In by at most AttackSpeed or ReleaseSpeed x dt in the
+				// update and is written in that update).
+				if (in > s.value) {
+					s.value = std::min(in, s.value + std::max(0.0f, read(port(n, cp::PflAttack))) * dt);
+				} else if (in < s.value) {
+					s.value = std::max(in, s.value - std::max(0.0f, read(port(n, cp::PflRelease))) * dt);
+				}
 				write(port(n, cp::PflOut), s.value);
 				break;
 			}
 			case SoundNodeType::Timer: {
-				// STAND-IN: Start restarts, Stop halts, Tick when the time reaches Period (once for SingleShot); the Timer
-				// law is not in the notes (R5-VS1). Settle: a note on the Timer node.
-				float tick = s.pulse ? 1.0f : 0.0f;
-				s.pulse = 0;
-				if (rose(port(n, cp::TimerStart))) {
+				// SOURCE: notes R9-VS-nodes Rule 2 (unconnected or fired Start restarts, fired Stop halts, t >
+				// max(Period, dt) ticks keeping the rest; SingleShot stops; Progress t / max(Period, dt)).
+				const ca::SoundPort &start = port(n, cp::TimerStart);
+				if (!start.connected() || rose(start)) {
 					s.mode = 1;
 					s.value = 0.0f;
 				}
-				if (on(read(port(n, cp::TimerStop)))) {
+				if (rose(port(n, cp::TimerStop))) {
 					s.mode = 0;
 				}
-				const float period = read(port(n, cp::TimerPeriod));
+				float tick = 0.0f, progress = 0.0f;
+				if (s.mode) {
+					s.value += dt;
+					const float period = std::max(read(port(n, cp::TimerPeriod)), dt);
+					if (period > 0.0f) {
+						if (s.value > period) {
+							s.value -= std::floor(s.value / period) * period;
+							tick = 1.0f;
+							if (ca::TimerMode(n.option) == ca::TimerMode::SingleShot) {
+								s.mode = 0;
+							}
+						}
+						progress = s.value / period;
+					}
+				}
 				write(port(n, cp::TimerTick), tick);
-				write(port(n, cp::TimerProgress), period > 0.0f ? std::clamp(s.value / period, 0.0f, 1.0f) : 0.0f);
+				write(port(n, cp::TimerProgress), progress);
 				break;
 			}
 			case SoundNodeType::EventGate: {
-				// INFERRED: an In edge passes while Enable is on and CoolDownTime has run out; the law is not in the notes.
-				// Settle: a note on the EventGate node.
+				// SOURCE: notes R9-VS-nodes Rule 3 (the clock falls by dt to at least -1; a fired In passes at or below
+				// 0 with Enable not 0 and restarts the clock at CoolDownTime; events while cooling are dropped).
+				s.value = std::max(s.value - dt, -1.0f);
 				bool out = false;
-				if (rose(port(n, cp::GateIn)) && on(read(port(n, cp::GateEnable))) && s.value <= 0.0f) {
+				if (rose(port(n, cp::GateIn)) && s.value <= 0.0f && read(port(n, cp::GateEnable)) != 0.0f) {
 					out = true;
-					s.value = std::max(0.0f, read(port(n, cp::GateCoolDown)));
+					s.value = read(port(n, cp::GateCoolDown));
 				}
 				write(port(n, cp::GateOut), out ? 1.0f : 0.0f);
 				break;
@@ -279,11 +321,12 @@ void PatchInstance::State::evaluate_program(uint64_t p_frame) {
 				write(port(n, cp::StZ), ca::simple_transform(n.option, read(port(n, cp::StX)), read(port(n, cp::StY))));
 				break;
 			case SoundNodeType::Crossfader2: {
-				// STAND-IN: linear outputs 1 - c and c, where notes R-D2 give cos and sin of round(90 c) degrees.
-				// Settle: build R-D2's Crossfader2 table.
+				// SOURCE: notes R9-VS-nodes Rule 5 (k = trunc(90 clamp(Ctrl, 0, 1)) whole degrees; cos k and sin k,
+				// each clamped to 0..1).
 				const float c = std::clamp(read(port(n, cp::Cf2Ctrl)), 0.0f, 1.0f);
-				write(port(n, cp::Cf2Out1), 1.0f - c);
-				write(port(n, cp::Cf2Out2), c);
+				const double k = std::trunc(90.0 * double(c)) * double(kPi) / 180.0;
+				write(port(n, cp::Cf2Out1), float(std::clamp(std::cos(k), 0.0, 1.0)));
+				write(port(n, cp::Cf2Out2), float(std::clamp(std::sin(k), 0.0, 1.0)));
 				break;
 			}
 			case SoundNodeType::SimpleValueSelector: {
@@ -323,23 +366,20 @@ void PatchInstance::State::evaluate_program(uint64_t p_frame) {
 				break;
 			}
 			case SoundNodeType::ValueSelector: {
-				// STAND-IN: the entry whose CaseValue matches Value, else Default, else 0; the law is not in the notes.
-				// Settle: a note on the ValueSelector node.
+				// SOURCE: notes R9-VS-nodes Rule 7 (the first entry whose CaseValue equals Value exactly, else the last
+				// entry whose CaseValue equals DefaultCaseValue, else Out keeps its value).
 				const float value = read(port(n, cp::VsValue));
-				float out = 0.0f;
-				bool found = false;
-				for (int pass = 0; pass < 2 && !found; ++pass) {
-					const float v = pass == 0 ? value : flt(n, cp::VsDefault);
-					for (uint16_t c = 0; c < n.children_count; ++c) {
-						const SoundNode &e = child(n, c);
-						if (std::fabs(flt(e, cp::CaseValue) - v) <= kCaseTolerance) {
-							out = read(port(e, cp::VsEntryInput));
-							found = true;
-							break;
-						}
-					}
+				int32_t hit = -1;
+				for (uint16_t c = 0; c < n.children_count && hit < 0; ++c) {
+					hit = flt(child(n, c), cp::CaseValue) == value ? int32_t(c) : -1;
 				}
-				write(port(n, cp::VsOut), out);
+				const bool matched = hit >= 0;
+				for (uint16_t c = 0; c < n.children_count && !matched; ++c) {
+					hit = flt(child(n, c), cp::CaseValue) == flt(n, cp::VsDefault) ? int32_t(c) : hit;
+				}
+				if (hit >= 0) {
+					write(port(n, cp::VsOut), read(port(child(n, uint32_t(hit)), cp::VsEntryInput)));
+				}
 				break;
 			}
 			case SoundNodeType::DeMux: {
@@ -363,33 +403,29 @@ void PatchInstance::State::evaluate_program(uint64_t p_frame) {
 				break;
 			}
 			case SoundNodeType::LogicalExpression: {
-				// INFERRED: the inputs read as levels; notes R5-AU1 1 give only Or, as firing when a changed input is 1.
-				// Settle: a note on And, Nand and Nor.
+				// SOURCE: notes R9-VS-nodes Rule 4 (only the inputs that changed this update take part; operator 2
+				// folds their negations with And and operator 3 with Or; with no change the output does not fire).
+				// INFERRED: a posted event changes when it fires, other inputs when their value changes; no change
+				// reads 0 (no fire). Settle: a note on a float port's changed bit.
 				const ca::LogicalOp op = ca::LogicalOp(n.option);
-				bool all = n.children_count > 0, any = false;
+				if (op == ca::LogicalOp::Unknown) {
+					break;
+				}
+				const bool negate = op == ca::LogicalOp::Nand || op == ca::LogicalOp::Nor;
+				const bool conjunction = op == ca::LogicalOp::And || op == ca::LogicalOp::Nand;
+				bool changed = false, out = false;
 				for (uint16_t c = 0; c < n.children_count; ++c) {
-					const bool v = on(read(port(child(n, c), cp::LogicEntryTrigger)));
-					all = all && v;
-					any = any || v;
+					const ca::SoundPort &in = port(child(n, c), cp::LogicEntryTrigger);
+					const bool posted =
+							std::find(event_registers.begin(), event_registers.end(), in.reg) != event_registers.end();
+					if (!in.connected() || (posted ? !rose(in) : read(in) == read_previous(in))) {
+						continue;
+					}
+					const bool term = on(read(in)) != negate;
+					out = !changed ? term : (conjunction ? out && term : out || term);
+					changed = true;
 				}
-				bool out = false;
-				switch (op) {
-					case ca::LogicalOp::And:
-						out = all;
-						break;
-					case ca::LogicalOp::Or:
-						out = any;
-						break;
-					case ca::LogicalOp::Nand:
-						out = !all;
-						break;
-					case ca::LogicalOp::Nor:
-						out = !any;
-						break;
-					case ca::LogicalOp::Unknown:
-						break;
-				}
-				write(port(n, cp::LogicTrigger), out ? 1.0f : 0.0f);
+				write(port(n, cp::LogicTrigger), changed && out ? 1.0f : 0.0f);
 				break;
 			}
 			case SoundNodeType::Condition:
@@ -495,6 +531,7 @@ void PatchInstance::State::advance(double p_seconds) {
 	if (!(dt > 0.0f)) {
 		return;
 	}
+	update_seconds += p_seconds;
 	for (uint32_t ni = 0; ni < p.nodes.size(); ++ni) {
 		const SoundNode &n = p.nodes[ni];
 		NodeState &s = nodes[ni];
@@ -529,54 +566,12 @@ void PatchInstance::State::advance(double p_seconds) {
 				}
 				break;
 			}
-			case SoundNodeType::Lfo: {
-				const double hz = read(port(n, cp::LfoHz));
-				if (std::isfinite(hz)) {
-					s.phase += hz * p_seconds;
-					s.phase -= std::floor(s.phase);
-				}
-				break;
-			}
 			case SoundNodeType::Delta:
 				for (uint16_t g = 0; g < n.children_count; ++g) {
 					const SoundNode &e = child(n, g);
 					GroupState &gs = groups[child_index(n, g)];
 					gs.previous = read(port(e, cp::DeltaGroupIn));
 					gs.primed = true;
-				}
-				break;
-			case SoundNodeType::ParameterFilterLinear: {
-				// SOURCE: notes R5-VS1 Rule 10 and R5-AU1 Rule 1 (Out moves toward In by at most AttackSpeed or
-				// ReleaseSpeed x dt per update).
-				const float in = read(port(n, cp::PflIn));
-				if (in > s.value) {
-					const float up = std::max(0.0f, read(port(n, cp::PflAttack)));
-					s.value = std::min(in, s.value + up * dt);
-				} else if (in < s.value) {
-					const float down = std::max(0.0f, read(port(n, cp::PflRelease)));
-					s.value = std::max(in, s.value - down * dt);
-				}
-				break;
-			}
-			case SoundNodeType::Timer:
-				if (s.mode) {
-					const float period = read(port(n, cp::TimerPeriod));
-					const bool single = ca::TimerMode(n.option) == ca::TimerMode::SingleShot;
-					s.value += dt;
-					if ((period > 0.0f || single) && s.value >= period) {
-						s.pulse = 1;
-						if (single) {
-							s.mode = 0;
-							s.value = period;
-						} else {
-							s.value = std::fmod(s.value, period);
-						}
-					}
-				}
-				break;
-			case SoundNodeType::EventGate:
-				if (s.value > 0.0f) {
-					s.value = std::max(0.0f, s.value - dt);
 				}
 				break;
 			default:
