@@ -1,5 +1,6 @@
 #include "bf3/core/gameplay/weapon_resolver.h"
 
+#include "gameplay_read.h"
 #include "weapon_readers.h"
 
 #include "bf3/core/ids.h"
@@ -288,6 +289,7 @@ Result<WeaponDef> resolve_weapon(const EbxResolver &p_db, std::string_view p_par
 	w.can_be_in_supported_shooting = f.flag_or(s, "CanBeInSupportedShooting", false);
 	w.allow_switching_out_of_ammo = f.flag_or(s, "AllowSwitchingToWeaponOutOfAmmo", true);
 	w.aiming_controller = ref_partition(f, s, "AimingController");
+	w.ai = detail::ai_weapon_strengths(p_db, s);
 	if (const std::optional<EbxInstance> lw = p_db.follow(swd->data(), "CustomWeaponType");
 			lw && lw->is_a("LockingWeaponData")) {
 		read_locking_weapon(f, *lw, w.locking);

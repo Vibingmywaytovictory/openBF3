@@ -131,7 +131,8 @@ ai::SeatFireSense BotGunner::evaluate(
 	bot.position = vehicles.seat_position(p_slot).value_or(own.position);
 	bot.velocity = vehicle_velocity(vehicles, in->seat.vehicle);
 	bot.strength_type = own.strength_type;
-	bot.battle = own_seat.strengths;
+	// WHY: the gunner's fire score reads the weapon templates' rows; BBChange alone reads the AIData rows.
+	bot.battle = change_template_strengths(p_shared, in->kind, uint8_t(in->seat.seat));
 	bot.exposed_soldier = own_seat.exposed;
 	// INFERRED: the driver seat carries the vehicle's mobile part, as a BF2 vehicle's primary object does, and a gunner
 	// seat is a static weapon whose camera test applies. Settle: BF2's IPIMobile on a secondary seat object.
@@ -166,7 +167,8 @@ ai::SeatFireSense BotGunner::evaluate(
 			t.soldier = false;
 			t.part_count = v.seats;
 			for (uint8_t k = 0; k < v.seats; ++k) {
-				t.parts[k] = { v.seat[k].strengths, v.seat[k].basic };
+				t.parts[k] = { change_template_strengths(p_shared, vehicles.level()->spawners[theirs->vehicle].kind, k),
+					v.seat[k].basic };
 			}
 		} else {
 			t.id = int(e.slot);

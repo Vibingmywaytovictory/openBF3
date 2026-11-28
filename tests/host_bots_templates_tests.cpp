@@ -4,6 +4,7 @@
 #include "bf3/host/gunplay.h"
 #include "bf3/host/level_vehicles.h"
 #include "bf3/host/tdm_brain.h"
+#include "bf3/sim/vehicles/vehicle_armament.h"
 #include "bf3/sim/weapons/surface_materials.h"
 
 #include "bot_weapon_templates.h"
@@ -20,6 +21,7 @@
 #include <fstream>
 #include <string>
 #include <system_error>
+#include <vector>
 
 using namespace bf3;
 namespace tt = bf3::test::tdm;
@@ -261,6 +263,44 @@ TEST_SUITE("host-bots-templates") {
 		}
 		CHECK(jeeps == 2u);
 		CHECK(tanks == 2u);
+	}
+
+	TEST_CASE("weapon templates: MP_007 ConquestSmall0: a weapon's AIData is read with its AIWeaponData Strengths: the "
+			  "tank cannons name vehicle_tank_ai_weapon, the T-90's remote HMG and the Growler's M2 "
+			  "vehicle_hmg_ai_weapon, the M16A4 handheld_rif_ai_weapon; the M1A2's remote HMG and the C4 carry an "
+			  "unnamed default profile") {
+		tt::TdmLevel *level = tt::load_conquest_bots_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		const host::LevelVehicles &lv = *level->shared->vehicles;
+		const host::GunplayLevel &gl = *level->shared->gunplay;
+		using Ai = core::gameplay::AiWeaponStrengths;
+		// SOURCE: bf3dump dump of ai/weapons/vehicle_tank_ai_weapon, vehicle_hmg_ai_weapon and handheld_rif_ai_weapon
+		// on MP_007: Strengths Infantry, LightArmour, HeavyArmour, Helicopter.
+		const Ai tank{ true, 3.0f, 10.0f, 10.0f, 5.0f };
+		const Ai hmg{ true, 10.0f, 5.0f, 1.0f, 1.0f };
+		const Ai rifle{ true, 3.0f, 1.5f, 0.1f, 0.1f };
+		const auto seat_ai = [&](std::string_view p_blueprint, int p_seat) {
+			std::vector<Ai> out;
+			for (const host::LevelVehicleKind &k : lv.kinds) {
+				for (size_t w = 0; k.blueprint == p_blueprint && w < k.armament->weapons.size(); ++w) {
+					const sim::vehicles::ArmamentWeapon &weapon = k.armament->weapons[w];
+					if (weapon.seat == p_seat && sim::vehicles::weapon_in_stance(weapon, 0)) {
+						out.push_back(weapon.ai);
+					}
+				}
+			}
+			return out;
+		};
+		CHECK(seat_ai("vehicles/m1a2/m1abrams", 0) == std::vector<Ai>{ tank });
+		CHECK(seat_ai("vehicles/t90/t90", 0) == std::vector<Ai>{ tank });
+		CHECK(seat_ai("vehicles/t90/t90", 1) == std::vector<Ai>{ hmg });
+		CHECK(seat_ai("vehicles/growleritv/growleritv", 1) == std::vector<Ai>{ hmg });
+		CHECK(seat_ai("vehicles/m1a2/m1abrams", 1) == std::vector<Ai>{ Ai{} });
+		CHECK(gl.defs[def_of(gl, kM16)].ai == rifle);
+		CHECK(gl.defs[def_of(gl, kAk)].ai == rifle);
+		CHECK(gl.defs[def_of(gl, kC4)].ai == Ai{});
 	}
 
 	TEST_CASE("weapon templates: MP_007 ConquestSmall0: a hit on a vehicle is rated as the server damages it, "
