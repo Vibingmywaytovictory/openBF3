@@ -2319,6 +2319,7 @@ TEST_SUITE("audio-vehicles-mix") {
 			std::vector<GunMark> guns;
 			std::vector<float> tops;
 			std::vector<std::pair<uint32_t, float>> occlusion;
+			std::vector<std::pair<uint32_t, float>> first_person;
 			size_t tank_exit = 0, jeep_exit = 0;
 		};
 
@@ -2326,6 +2327,9 @@ TEST_SUITE("audio-vehicles-mix") {
 			GameMixRig rig(*f, **gunplay);
 			REQUIRE(rig.rifle != UINT16_MAX);
 			rig.engines_on = p_engines;
+			rig.router->set_trace(true);
+			std::vector<ba::VehicleWeaponOp> ops;
+			uint32_t fire_camera = cg::kNoVehicleCamera;
 			rig.mixer->meter(true);
 			Driven tank{ *spawner_of(*f->level, *tank_kind), *tank_kind };
 			Driven jeep{ *spawner_of(*f->level, *jeep_kind), *jeep_kind };
@@ -2369,6 +2373,13 @@ TEST_SUITE("audio-vehicles-mix") {
 				tops.push_back(s.window_top_db.load());
 				gun_peaks.push_back(rig.own_guns.take_peak());
 				out.occlusion.emplace_back(p_camera, s.listener_occlusion.load());
+				ops.clear();
+				rig.router->take_vehicle_weapon_ops(ops);
+				for (const ba::VehicleWeaponOp &o : ops) {
+					if (o.slot == kOwnSlot && o.op.kind == OpKind::Set && o.op.hash == ba::kHashIsFirstPerson) {
+						out.first_person.emplace_back(fire_camera, o.op.value);
+					}
+				}
 				top_max = std::max(top_max, s.window_top_db.load());
 				level_max = std::max(level_max, s.window_level_db.load());
 				instances_max = std::max(instances_max, s.active_instances.load());
@@ -2456,6 +2467,7 @@ TEST_SUITE("audio-vehicles-mix") {
 						camera = chase ? tank_3p : tank_1p;
 						if (t % (6 * int(sim::kSimHz)) == 3 * int(sim::kSimHz)) {
 							mark("M1A2 cannon");
+							fire_camera = camera;
 							ev.push_back(rig.shot(kOwnSlot, cannon, ids++, l.position, true));
 						}
 						if (std::fmod(s, 10.0f) < 2.0f && t % 3 == 0) {
@@ -2465,6 +2477,7 @@ TEST_SUITE("audio-vehicles-mix") {
 						if (std::fmod(s, 8.0f) < dt) {
 							mark("Growler gun");
 						}
+						fire_camera = camera;
 						ev.push_back(rig.shot(kOwnSlot, jeep_gun, ids++, l.position, true));
 					}
 					if (t % (10 * int(sim::kSimHz)) == 5 * int(sim::kSimHz)) {
@@ -2538,6 +2551,20 @@ TEST_SUITE("audio-vehicles-mix") {
 			CHECK(occlusion == expect);
 		}
 		CHECK(occluded_ticks > 0);
+		size_t own_1p = 0, own_chase = 0;
+		// SOURCE: notes R5-VS3 1 and 2 (P is stored at the fire start and sent as IsFirstPerson while the handle
+		// plays).
+		for (const auto &[camera, value] : driven.first_person) {
+			CAPTURE(camera);
+			CHECK(value == (camera == tank_3p ? 0.0f : 1.0f));
+			own_1p += camera == tank_1p ? 1u : 0u;
+			own_chase += camera == tank_3p ? 1u : 0u;
+		}
+		std::printf("own vehicle gun IsFirstPerson: %zu updates after a shot fired in the M1A2 1P view, %zu in its "
+					"chase view, %zu in all\n",
+				own_1p, own_chase, driven.first_person.size());
+		CHECK(own_1p > 0);
+		CHECK(own_chase > 0);
 		CHECK(driven.occlusion.back().second == 0.0f);
 		REQUIRE(driven.rifle.size() == driven.jeep_exit + 10);
 		REQUIRE(driven.guns.size() == quiet.guns.size());
