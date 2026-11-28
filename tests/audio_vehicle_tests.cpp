@@ -172,11 +172,16 @@ struct DriveRig {
 	std::vector<ba::MixerCutEvent> cuts;
 	uint64_t frame_index = 0;
 	float interior_cam = -1.0f;
+	core::audio::HdrSetting hdr_setting;
+	float window_min_top() const { return hdr_setting.window_min_top_db; }
+	float headroom() const { return hdr_setting.headroom_db; }
 
 	explicit DriveRig(const VehicleFixture &p_f, bool p_hdr = true) {
 		const ba::GameMixerSizes sizes = ba::game_mixer_sizes(p_f.tuning);
 		ba::MixerConfig mc = ba::game_mixer_config(p_f.tuning, sizes, 8192);
 		ba::apply_mixer_a3(p_f.a3, mc);
+		REQUIRE(mc.hdr.has_value());
+		hdr_setting = *mc.hdr;
 		if (!p_hdr) {
 			mc.hdr.reset();
 		}
@@ -671,9 +676,10 @@ TEST_SUITE("audio-vehicles-drive") {
 			const std::optional<uint16_t> spawner = spawner_of(*f->level, *kind);
 			REQUIRE(spawner.has_value());
 			const sim::VehicleModel &model = *f->level->kinds[*kind].model;
-			// WHY: the interior layer is the patch graph's; on the HDR window a lone engine moves the top itself, which
-			// halves its own level steps (notes R-D3 gain), so the graph is heard on the fixed window.
+			// WHY: the interior layer is the graph's, heard on the fixed window; on the HDR window the first-person
+			// flag also drops the Headroom on outputs it wires to BypassHeadroom (notes R5-VS2 5, R-D3).
 			DriveRig rig(*f, false);
+			DriveRig hdr(*f, true);
 			host::PresentedVehicle v = parked(*f->level, *spawner);
 			v.occupants[0] = 3;
 			ba::VehicleListenerView view;
@@ -685,15 +691,28 @@ TEST_SUITE("audio-vehicles-drive") {
 			REQUIRE(view.own_camera != cg::kNoVehicleCamera);
 			for (int i = 0; i < 120; ++i) {
 				rig.frame(*f, v, view);
+				hdr.frame(*f, v, view);
 			}
 			const double exterior_high = rig.band(1.0, 2.0, 4000.0f, 12000.0f);
 			const double exterior_db = rig.rms(1.0, 2.0);
+			const double exterior_hdr_db = hdr.rms(1.0, 2.0);
+			CHECK(hdr.mixer->stats().window_top_db.load() == hdr.window_min_top());
 			v.occupants[0] = 7;
 			for (int i = 0; i < 120; ++i) {
 				rig.frame(*f, v, view);
+				hdr.frame(*f, v, view);
 			}
 			const double interior_high = rig.band(3.0, 4.0, 4000.0f, 12000.0f);
 			const double interior_db = rig.rms(3.0, 4.0);
+			const double interior_hdr_db = hdr.rms(3.0, 4.0);
+			CHECK(hdr.mixer->stats().window_top_db.load() == hdr.window_min_top());
+			const double lift = (interior_hdr_db - interior_db) - (exterior_hdr_db - exterior_db);
+			std::printf(
+					"%s on the HDR window: another driver %.1f dB, the own soldier driving %.1f dB; the first-person "
+					"flag lifts the engine by %.2f dB of the %.1f dB Headroom\n",
+					blueprint, exterior_hdr_db, interior_hdr_db, lift, double(hdr.headroom()));
+			CHECK(lift > 0.0);
+			CHECK(lift <= double(hdr.headroom()) + 1e-3);
 			std::printf(
 					"%s idle at the hull centre: another driver %.1f dB (4-12 kHz %.1f dB), the own soldier driving "
 					"%.1f dB (4-12 kHz %.1f dB)\n",
