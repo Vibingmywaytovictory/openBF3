@@ -10,6 +10,7 @@
 #include "bf3/ai/main/bot_manager.h"
 #include "bf3/ai/strategic/strategic_object.h"
 #include "bf3/core/gameplay/kit_def.h"
+#include "bf3/core/math.h"
 #include "bf3/host/ai_world.h"
 #include "bf3/host/gunplay.h"
 #include "bf3/host/kits.h"
@@ -262,6 +263,17 @@ float change_vehicle_max_speed(const sim::VehicleModel &p_model) {
 	return top;
 }
 
+// STAND-IN: a vehicle's radius is its hull box's half diagonal. Settle: BF2's vehicle radius source.
+float change_vehicle_radius(const LevelVehicleKind &p_kind) {
+	return core::vec::length(p_kind.box.half);
+}
+
+// STAND-IN: a vehicle's smallest radius is its hull box's smaller horizontal half extent. Settle: BF2's
+// smallest radius source.
+float change_vehicle_smallest_radius(const LevelVehicleKind &p_kind) {
+	return std::min(p_kind.box.half[0], p_kind.box.half[2]);
+}
+
 std::vector<ai::ChangeVehicle> change_vehicles(
 		const TdmShared &p_shared, const ServerVehicles &p_vehicles, uint8_t p_slot, bool p_ground) {
 	const ServerView &view = *p_shared.host.view;
@@ -294,8 +306,7 @@ std::vector<ai::ChangeVehicle> change_vehicles(
 		c.right = hull.right;
 		c.hull_up = hull.up;
 		c.forward = hull.forward;
-		c.radius = std::sqrt(kind.box.half[0] * kind.box.half[0] + kind.box.half[1] * kind.box.half[1] +
-				kind.box.half[2] * kind.box.half[2]);
+		c.radius = change_vehicle_radius(kind);
 		c.max_speed = change_vehicle_max_speed(*kind.model);
 		c.strength_type = int(vehicle_strength_type(kind));
 		const float full = sim::vehicles::full_vehicle_health(kind.damage);

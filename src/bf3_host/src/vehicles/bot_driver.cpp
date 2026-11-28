@@ -131,8 +131,7 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	const sim::Vec3 &velocity = state.body.linear_velocity;
 	const float forward_speed = core::vec::dot(velocity, hull.forward);
 	const double now = seconds_at(p_tick);
-	// STAND-IN: the vehicle's radius is its hull box's half diagonal. Settle: BF2's vehicle radius source.
-	const float radius = core::vec::length(kind.box.half);
+	const float radius = change_vehicle_radius(kind);
 	if (!p_goal) {
 		stuck_ = false;
 		following_ = false;
@@ -213,7 +212,7 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 		release(forward_speed, r_cmd);
 		return true;
 	}
-	const float smallest = std::min(kind.box.half[0], kind.box.half[2]);
+	const float smallest = change_vehicle_smallest_radius(kind);
 	const float approach = ai::car_approach_factor(target_distance, smallest);
 	// INFERRED: CarControl reads the angular velocity in the hull frame (right, up, forward).
 	// Settle: the frame of BF2's rotational velocity input.

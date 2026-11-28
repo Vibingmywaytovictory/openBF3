@@ -17,6 +17,7 @@ namespace bf3::host {
 inline constexpr float kNavProbeHeight = 8.0f;
 
 class ServerVehicles;
+struct LevelVehicleKind;
 struct TdmShared;
 
 namespace tdm_bot {
@@ -25,6 +26,8 @@ struct BotFrame;
 }
 
 float change_vehicle_max_speed(const sim::VehicleModel &p_model);
+float change_vehicle_radius(const LevelVehicleKind &p_kind);
+float change_vehicle_smallest_radius(const LevelVehicleKind &p_kind);
 
 std::vector<ai::ChangeVehicle> change_vehicles(
 		const TdmShared &p_shared, const ServerVehicles &p_vehicles, uint8_t p_slot, bool p_ground);
