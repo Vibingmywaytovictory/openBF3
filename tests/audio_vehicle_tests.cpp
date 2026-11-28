@@ -2833,6 +2833,18 @@ struct EngineRig {
 	}
 };
 
+void check_bypass(const EngineRig &p_rig, ca::OutputKind p_kind, float p_min_distance, bool p_bypass) {
+	const ca::SoundProgram &p = *p_rig.program;
+	const auto at = std::find_if(p.outputs.begin(), p.outputs.end(),
+			[&](const ca::SoundOutput &s) { return s.kind == p_kind && s.min_distance == p_min_distance; });
+	REQUIRE(at != p.outputs.end());
+	const ba::OutputReading r = p_rig.inst->output_reading(uint32_t(at - p.outputs.begin()));
+	std::printf("  output %td (%s, MinDistance %.0f): BypassHeadroom %d (notes %d)\n", at - p.outputs.begin(),
+			p_kind == ca::OutputKind::Cone ? "cone" : "flat", double(p_min_distance), int(r.bypass_headroom),
+			int(p_bypass));
+	CHECK(r.bypass_headroom == p_bypass);
+}
+
 void check_layer(const EngineRig &p_rig, std::string_view p_wave, float p_gain, float p_pitch) {
 	CAPTURE(p_wave);
 	const auto [gain, pitch] = p_rig.layer(p_wave);
@@ -2951,6 +2963,19 @@ TEST_SUITE("audio-vehicles-sound") {
 			std::printf("M1A2 A1, idle, own driver in 1P:\n");
 			check_layer(rig, "m1a2_start_idle_stop_wave", 0.40f, 1.0f);
 			check_layer(rig, "m1a2_interior_wave", 0.10f, 0.9f);
+			std::printf("M1A2 outputs, own driver in 1P (R9-VS-hdr Rule 3: Engine and Interior bypass by the flag):\n");
+			check_bypass(rig, ca::OutputKind::Cone, 15.0f, true);
+			check_bypass(rig, ca::OutputKind::Cone, 12.0f, false);
+			check_bypass(rig, ca::OutputKind::Flat, 10.0f, true);
+			view.own_camera = seat_camera(*f, *tank, 0, false);
+			for (int i = 0; i < 30; ++i) {
+				rig.frame(*f, v, view);
+			}
+			std::printf("M1A2 outputs, own driver in the chase view:\n");
+			check_bypass(rig, ca::OutputKind::Cone, 15.0f, false);
+			check_bypass(rig, ca::OutputKind::Cone, 12.0f, false);
+			check_bypass(rig, ca::OutputKind::Flat, 10.0f, false);
+			view.own_camera = sound_view_camera(*f, *tank, 0);
 			drive(v, model, 11.03f, 1.0f);
 			view.listener.velocity = v.linear_velocity;
 			for (int i = 0; i < 300; ++i) {
@@ -2983,6 +3008,9 @@ TEST_SUITE("audio-vehicles-sound") {
 			}
 			std::printf("Growler B1, idle, own driver in 1P:\n");
 			check_layer(rig, "growler_start_idle_stop_wave", 0.70f, -1.0f);
+			std::printf("Growler outputs, own driver in 1P (R9-VS-hdr Rule 3: 1p Flat by the flag, 3p Cone never):\n");
+			check_bypass(rig, ca::OutputKind::Flat, 4.0f, true);
+			check_bypass(rig, ca::OutputKind::Cone, 8.0f, false);
 			net::VehicleWire w;
 			w.spawner = spawner;
 			w.generation = v.generation;
