@@ -126,8 +126,8 @@ void AIStrategicArea::init_order_positions() {
 	order_positions_initialised_ = true;
 }
 
-// STAND-IN: BF3 ships no AI order positions, so a vehicle map's order position for a control point is the closest
-// point of that map's mesh on rings 1 m apart, 16 bearings each, outside the point's radius. Settle: BF3 AI data.
+// STAND-IN: BF3 ships no AI order positions, so a vehicle map's order position is the closest point of that map's mesh
+// on 1 m rings of 16 bearings outside the point's radius, maybe still in its capture volume. Settle: BF3 AI data.
 void AIStrategicArea::place_vehicle_order_position(int p_map) {
 	Vec3 point{};
 	float radius = 0.0f;

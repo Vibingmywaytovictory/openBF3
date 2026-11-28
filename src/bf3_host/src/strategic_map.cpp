@@ -38,6 +38,27 @@ const char *area_kind_name(BotStrategicArea::Kind p_kind) {
 	return "area";
 }
 
+// INFERRED: BF2's control point radius is its capture sphere, so a BF3 point's is the largest circle about its point
+// inside its volume, else its CaptureRadius. Settle: what BF3's AI reads as a capture point's radius.
+float capture_area_radius(
+		const core::level::ModeObjectiveDef &p_objective, const sim::Vec3 &p_point, BotPointRow::Kind p_kind) {
+	const std::vector<std::array<float, 2>> &volume = p_objective.polygon;
+	if (volume.size() >= 3) {
+		float nearest = std::numeric_limits<float>::max();
+		for (size_t i = 0, j = volume.size() - 1; i < volume.size(); j = i++) {
+			const float ax = volume[j][0], az = volume[j][1];
+			const float ex = volume[i][0] - ax, ez = volume[i][1] - az;
+			const float length_sq = ex * ex + ez * ez;
+			const float t = length_sq > 0.0f
+					? std::clamp(((p_point[0] - ax) * ex + (p_point[2] - az) * ez) / length_sq, 0.0f, 1.0f)
+					: 0.0f;
+			nearest = std::min(nearest, std::hypot(ax + t * ex - p_point[0], az + t * ez - p_point[2]));
+		}
+		return nearest;
+	}
+	return p_objective.capture_radius > 0.0f ? p_objective.capture_radius : bot_point_radius(p_kind);
+}
+
 uint32_t nearest_of(
 		const std::vector<sim::Vec3> &p_points, const std::vector<uint32_t> &p_members, const sim::Vec3 &p_to) {
 	uint32_t best = UINT32_MAX;
@@ -165,6 +186,10 @@ core::Status build_strategic_map(BotLevel &r_level, std::span<const core::level:
 		area.poly = row.check.poly;
 		area.radius = bot_point_radius(row.kind);
 		area.team = row.index < p_objectives.size() ? p_objectives[row.index].team : 0;
+		if (row.index < p_objectives.size()) {
+			area.volume = p_objectives[row.index].polygon;
+			area.radius = capture_area_radius(p_objectives[row.index], area.centre, row.kind);
+		}
 		area.level_object = row.index < p_objectives.size() ? p_objectives[row.index].object : UINT32_MAX;
 		area.takeable = area.kind == BotStrategicArea::Kind::Flag;
 		r_level.areas.push_back(std::move(area));

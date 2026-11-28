@@ -1,10 +1,12 @@
 #include <doctest/doctest.h>
 
+#include "bf3/ai/main/ai_random.h"
 #include "bf3/ai/strategic/strategic_object.h"
 #include "bf3/host/ai_level_config.h"
 #include "bf3/host/ai_world.h"
 #include "bf3/host/bot_fill.h"
 #include "bf3/host/level_vehicles.h"
+#include "bf3/sim/logic/conquest_rules.h"
 #include "bf3/sim/nav_query.h"
 
 #include "tdm_fixture.h"
@@ -112,6 +114,9 @@ void check_vehicle_meshes(const char *p_row, tt::TdmLevel *p_level) {
 		REQUIRE(area != nullptr);
 		ai::Vec3 centre{};
 		float radius = 0.0f;
+		if (bots.areas[i].kind == host::BotStrategicArea::Kind::Hq) {
+			std::printf("%s: %s: radius %.2f m\n", p_row, bots.areas[i].name.c_str(), double(bots.areas[i].radius));
+		}
 		if (bots.areas[i].kind != host::BotStrategicArea::Kind::Flag ||
 				!area->control_point_position_and_radius(centre, radius)) {
 			continue;
@@ -123,8 +128,21 @@ void check_vehicle_meshes(const char *p_row, tt::TdmLevel *p_level) {
 					bots.areas[i].name.c_str(), m, double(off), double(radius), off > radius ? "outside" : "inside");
 		}
 		const ai::Vec3 drive = area->order_position(host::kVehicleNavMap);
+		std::printf("%s: %s: radius %.2f m from a %zu-point capture volume; vehicle order position %s the volume\n",
+				p_row, bots.areas[i].name.c_str(), double(radius), bots.areas[i].volume.size(),
+				sim::logic::polygon_contains(bots.areas[i].volume, drive.x, drive.z) ? "inside" : "outside");
+		CHECK_MESSAGE(bots.areas[i].volume.size() >= 3u, bots.areas[i].name);
+		CHECK_MESSAGE(radius > 10.0f, bots.areas[i].name);
+		CHECK_MESSAGE(sim::logic::polygon_contains(bots.areas[i].volume, centre.x, centre.z), bots.areas[i].name);
 		CHECK_MESSAGE(ai::distance(drive, centre) > radius, bots.areas[i].name);
 		CHECK_MESSAGE(area->valid_order_position(host::kVehicleNavMap, drive), bots.areas[i].name);
+		ai::AIRandom random(int32_t(i) + 1);
+		const ai::Vec3 far{ centre.x + 500.0f, centre.y, centre.z };
+		for (int draw = 0; draw < 20; ++draw) {
+			ai::Vec3 spot{};
+			area->control_point_pos(*area, 1, host::kInfantryNavMap, far, random, spot);
+			CHECK_MESSAGE(sim::logic::polygon_contains(bots.areas[i].volume, spot.x, spot.z), bots.areas[i].name);
+		}
 	}
 }
 

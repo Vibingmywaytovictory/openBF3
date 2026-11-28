@@ -75,6 +75,7 @@ struct BotStrategicArea {
 	uint32_t level_object = UINT32_MAX;
 	uint32_t cluster = UINT32_MAX;
 	std::vector<uint32_t> spawns;
+	std::vector<std::array<float, 2>> volume;
 };
 
 struct BotLevel {

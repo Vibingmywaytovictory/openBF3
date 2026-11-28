@@ -90,6 +90,23 @@ Result<std::string> enum_of(const World &p_world, const PlacedObject &p_object, 
 	return *own ? std::string(**own) : std::string();
 }
 
+Result<float> number_of(const World &p_world, const PlacedObject &p_object, std::string_view p_field) {
+	Result<std::optional<Property>> f = fed(p_world, p_object, p_field);
+	BF3_TRY(f);
+	if (*f) {
+		if (const std::optional<float> v = (*f)->as_f32(); v && std::isfinite(*v)) {
+			return *v;
+		}
+	}
+	const std::optional<EbxValue> own = p_object.entity.get(p_field);
+	if (own) {
+		if (const std::optional<float> v = own->as_f32(); v && std::isfinite(*v)) {
+			return *v;
+		}
+	}
+	return 0.0f;
+}
+
 struct ShapeAt {
 	EbxInstance shape;
 	uint32_t scope = 0;
@@ -213,6 +230,9 @@ Result<ModeAreas> read_mode_areas(const World &p_world) {
 			Result<int> team = team_of(p_world, object, "InitialOwnerTeam");
 			BF3_TRY(team);
 			o.team = *team;
+			Result<float> radius = number_of(p_world, object, "CaptureRadius");
+			BF3_TRY(radius);
+			o.capture_radius = *radius;
 			bool other = false;
 			Result<std::optional<ShapeAt>> shape =
 					follow_area(p_world, object.scope, object.entity, geometry, 0, other);
