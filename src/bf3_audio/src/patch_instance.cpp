@@ -1,5 +1,6 @@
 #include "bf3/audio/patch_instance.h"
 
+#include "bf3/audio/hdr_window.h"
 #include "bf3/audio/mixer_core.h"
 
 #include "bf3/core/audio/sound_wave.h"
@@ -21,6 +22,8 @@ using core::Result;
 namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
+// SOURCE: notes R-D3 1 (the measured VU level is floored at -640 dB).
+constexpr float kVuFloorDb = -640.0f;
 
 float dot(const Vec3 &a, const Vec3 &b) {
 	return a.x * b.x + a.y * b.y + a.z * b.z;
@@ -160,6 +163,10 @@ Result<std::unique_ptr<PatchInstance>> PatchInstance::create(std::shared_ptr<con
 			st.plugins[g].output = uint32_t(o);
 		}
 		if (const uint32_t g = st.global_plugin(out.low_pass); g != UINT32_MAX) {
+			st.plugins[g].output = uint32_t(o);
+		}
+		if (const uint32_t g = st.global_plugin(out.vu); g != UINT32_MAX && st.plugins[g].role == PluginRole::Pass) {
+			st.plugins[g].role = PluginRole::Vu;
 			st.plugins[g].output = uint32_t(o);
 		}
 	}
@@ -472,7 +479,6 @@ void PatchInstance::render(uint64_t p_frame, uint32_t p_offset, uint32_t p_frame
 	}
 	const float window_db = p.loudness_db - st.tuning.window_top_db - st.tuning.window_headroom_db + st.tuning.master_gain_db;
 
-	const float hdr_window_db = p.loudness_db - st.hdr.top_db - st.hdr.headroom_db + st.tuning.master_gain_db;
 	const float pan_scale = db_to_gain(st.tuning.pan_law_db) / 0.70710678f;
 	for (uint16_t v : p.voice_order) {
 		const ca::SoundVoice &voice = p.voices[v];
@@ -502,7 +508,7 @@ void PatchInstance::render(uint64_t p_frame, uint32_t p_offset, uint32_t p_frame
 				quiet_known = true;
 			}
 			if (quiet) {
-				st.quiet_plugin(ps, rate, window_db, hdr_window_db);
+				st.quiet_plugin(ps, rate, window_db);
 				continue;
 			}
 			if (ps.role != PluginRole::Slot) {
@@ -586,6 +592,17 @@ void PatchInstance::render(uint64_t p_frame, uint32_t p_offset, uint32_t p_frame
 				// (cone, obstruction, occlusion, distance). Settle: build that chain.
 				case PluginRole::Damping:
 					break;
+				// SOURCE: notes R-D3 1 (the output's VU meter reports the peak level its HDR measure reads).
+				// INFERRED: the meter holds the peak of one mixer block at its place in the voice chain. Settle: a note
+				// on the VU plugin's peak window.
+				case PluginRole::Vu: {
+					OutputState &o = st.outputs[ps.output];
+					for (uint32_t i = 0; i < p_frames; ++i) {
+						o.vu_block = std::max(o.vu_block, std::max(std::fabs(ch[0][i]), std::fabs(ch[1][i])));
+					}
+					o.vu_block_seen = true;
+					break;
+				}
 				case PluginRole::Pan: {
 					const ca::SoundOutput *out = ps.output != UINT32_MAX ? &p.outputs[ps.output] : nullptr;
 					const StereoGains pan = pan2d_stereo(out != nullptr && out->kind == ca::OutputKind::Flat
@@ -626,7 +643,7 @@ void PatchInstance::render(uint64_t p_frame, uint32_t p_offset, uint32_t p_frame
 					if (ps.output != UINT32_MAX) {
 						const OutputState &o = st.outputs[ps.output];
 						if (st.hdr.active && p.outputs[ps.output].enable_hdr) {
-							target = st.hdr_send_gain(o, hdr_window_db);
+							target = st.hdr_send_gain(o);
 						} else {
 							target = db_to_gain(o.curve_gain_db + o.cone_db + window_db);
 						}
@@ -738,6 +755,10 @@ void PatchInstance::process_block(BusBuffers &r_buses) {
 	const uint32_t n = std::min(r_buses.frames, kMaxSubBlock);
 	const uint64_t first = r_buses.first_frame;
 	st.clock = first;
+	for (OutputState &o : st.outputs) {
+		o.vu_block = 0.0f;
+		o.vu_block_seen = false;
+	}
 	sort_events(st.events, st.event_count);
 	uint32_t pos = 0, ei = 0;
 	while (pos < n) {
@@ -765,6 +786,10 @@ void PatchInstance::process_block(BusBuffers &r_buses) {
 		pos = next;
 	}
 	st.clock = first + n;
+	for (OutputState &o : st.outputs) {
+		o.vu_peak = o.vu_block;
+		o.vu_valid = o.vu_block_seen;
+	}
 	st.event_count = 0;
 	for (uint32_t i = 0; i < st.deferred_count; ++i) {
 		st.events[st.event_count++] = st.deferred[i];
@@ -1047,6 +1072,18 @@ VoiceCullInfo PatchInstance::cull_info() const {
 	}
 	info.hdr = any_hdr;
 	info.loudness_db = p.loudness_db + (std::isfinite(loudest) ? loudest : 0.0f);
+	// SOURCE: notes R-D3 1 (P = Loudness + distance gain + cone gain + 20 log10(VU peak) floored at -640 dB, summed
+	// only for an output with a VU reading).
+	// INFERRED: OutputNodeData.Gain counts in P, as if folded into L upstream (R9-VS-hdr Rule 2: the gain routine
+	// reads none). Settle: R9-VS-hdr's writer of L.
+	for (size_t o = 0; o < p.outputs.size() && o < st.outputs.size(); ++o) {
+		const OutputState &os = st.outputs[o];
+		if (!p.outputs[o].enable_hdr || !os.vu_valid) {
+			continue;
+		}
+		const float measured = os.vu_peak > 0.0f ? std::max(kVuFloorDb, gain_to_db(os.vu_peak)) : kVuFloorDb;
+		info.hdr_power += hdr_output_power(p.loudness_db + os.curve_gain_db + os.cone_db + measured);
+	}
 	return info;
 }
 
@@ -1082,7 +1119,7 @@ bool PatchInstance::State::voice_quiet(const ca::SoundVoice &p_voice, uint16_t p
 	return true;
 }
 
-void PatchInstance::State::quiet_plugin(PluginState &r_ps, float p_rate, float p_window_db, float p_hdr_window_db) {
+void PatchInstance::State::quiet_plugin(PluginState &r_ps, float p_rate, float p_window_db) {
 	const ca::SoundProgram &p = *program;
 
 	const auto biquads = [&](const BiquadCoefficients &p_target) {
@@ -1122,6 +1159,9 @@ void PatchInstance::State::quiet_plugin(PluginState &r_ps, float p_rate, float p
 			biquads(BiquadCoefficients::design(BiquadShape::HighShelf, p_rate, r_ps.attribute(0), tuning.iir2_q,
 					gain_to_db(std::max(0.0f, r_ps.attribute(1)))));
 			break;
+		case PluginRole::Vu:
+			outputs[r_ps.output].vu_block_seen = true;
+			break;
 		case PluginRole::Pan:
 			r_ps.pan_started = false;
 			break;
@@ -1131,7 +1171,7 @@ void PatchInstance::State::quiet_plugin(PluginState &r_ps, float p_rate, float p
 			if (r_ps.output != UINT32_MAX) {
 				const OutputState &o = outputs[r_ps.output];
 				if (hdr.active && p.outputs[r_ps.output].enable_hdr) {
-					target = hdr_send_gain(o, p_hdr_window_db);
+					target = hdr_send_gain(o);
 				} else {
 					target = db_to_gain(o.curve_gain_db + o.cone_db + p_window_db);
 				}
@@ -1240,21 +1280,18 @@ void PatchInstance::skip_stop_event() {
 	state_->stop_seen = true;
 }
 
-// SOURCE: notes R-D3 per-output gain (min(P - top, AllowedOvershoot) - Headroom, P with no VU term here).
-// STAND-IN: CompressFactor taken as 1, and BypassHeadroom tops the window at the output's own loudness where R-D3 drops
-// the Headroom term. Settle: R-D3's gain rule.
-float PatchInstance::State::hdr_send_gain(const detail::OutputState &p_o, float p_hdr_window_db) const {
-	const ca::SoundProgram &p = *program;
-	const float level = p.loudness_db + p_o.curve_gain_db + p_o.cone_db;
-	float top = hdr.top_db;
-	if (p_o.bypass_headroom && std::isfinite(hdr.alone_top_db)) {
-		top = std::min(hdr.top_db, hdr.alone_top_db);
-	} else if (hdr.suspended) {
+// SOURCE: notes R-D3 HDR output gain, with P = Loudness + distance gain + cone gain + max(0, measured).
+// INFERRED: OutputNodeData.Gain counts in P, as if folded into L upstream. Settle: R9-VS-hdr's writer of L.
+float PatchInstance::State::hdr_send_gain(const detail::OutputState &p_o) const {
+	if (!p_o.bypass_headroom && hdr.suspended) {
 		return 0.0f;
 	}
-	const float window_db = p_hdr_window_db + (hdr.top_db - top);
-	const float over = std::max(0.0f, level - (top + hdr.overshoot_db));
-	return db_to_gain(p_o.curve_gain_db + p_o.cone_db + window_db - over);
+	const ca::SoundProgram &p = *program;
+	const float measured = p_o.vu_valid && p_o.vu_peak > 1.0f ? gain_to_db(p_o.vu_peak) : 0.0f;
+	const float level = std::max(0.0f, p.loudness_db + p_o.curve_gain_db + p_o.cone_db + measured);
+	return db_to_gain(hdr_gain_db(level, hdr.top_db, hdr.compress_factor, hdr.overshoot_db, hdr.headroom_db,
+							  p_o.bypass_headroom) +
+			tuning.master_gain_db);
 }
 
 uint64_t release_cut_frames(const AudioTuning &p_tuning, uint32_t p_rate) {

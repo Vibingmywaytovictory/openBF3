@@ -44,6 +44,7 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr uint32_t kStartHash = 1;
 constexpr uint32_t kStopHash = 2;
 constexpr double kBlockSeconds = double(ba::kBlockFrames) / double(ba::kMixRate);
+constexpr int16_t kTonePeak = 16000;
 
 void put_be24(std::vector<uint8_t> &r, uint32_t v) {
 	r.push_back(uint8_t(v >> 16));
@@ -88,7 +89,7 @@ ToneWave tone_wave() {
 	w.channels = 1;
 	std::vector<int16_t> samples(4800);
 	for (size_t i = 0; i < samples.size(); ++i) {
-		samples[i] = int16_t(std::lrint(16000.0 * std::sin(2.0 * kPi * 1000.0 * double(i) / 48000.0)));
+		samples[i] = int16_t(std::lrint(double(kTonePeak) * std::sin(2.0 * kPi * 1000.0 * double(i) / 48000.0)));
 	}
 	const std::vector<uint8_t> chunk = pcm_stream(samples, 48000);
 	WaveVariation var;
@@ -146,7 +147,7 @@ std::shared_ptr<const SoundProgram> source_program(const ToneWave &p_wave, const
 
 	SoundVoice v;
 	v.plugins_begin = uint32_t(p.plugins.size());
-	for (const char *id : { "SnP1", "Rsp0", "Pau0", "Gai0", "Sen0" }) {
+	for (const char *id : { "SnP1", "Rsp0", "Pau0", "Gai0", "VuM0", "Sen0" }) {
 		SoundVoicePlugin pl;
 		pl.id = (uint32_t(uint8_t(id[0])) << 24) | (uint32_t(uint8_t(id[1])) << 16) | (uint32_t(uint8_t(id[2])) << 8) | uint32_t(uint8_t(id[3]));
 		pl.channels = 1;
@@ -156,7 +157,7 @@ std::shared_ptr<const SoundProgram> source_program(const ToneWave &p_wave, const
 		}
 		p.plugins.push_back(pl);
 	}
-	v.plugins_count = 5;
+	v.plugins_count = 6;
 	p.voices.push_back(v);
 	p.voice_order.push_back(0);
 
@@ -180,14 +181,17 @@ std::shared_ptr<const SoundProgram> source_program(const ToneWave &p_wave, const
 	o.plugins_begin = uint32_t(p.plugin_refs.size());
 	o.plugins_count = cp::kOutputPlugins;
 	for (uint16_t k = 0; k < cp::kOutputPlugins; ++k) {
-		p.plugin_refs.push_back(k == cp::OutMainSend ? SoundPluginRef{ 0, 4 } : SoundPluginRef{});
+		p.plugin_refs.push_back(k == cp::OutMainSend ? SoundPluginRef{ 0, 5 }
+						: k == cp::OutVu			 ? SoundPluginRef{ 0, 4 }
+													 : SoundPluginRef{});
 	}
 	p.nodes.push_back(o);
 	SoundOutput out;
 	out.node = uint32_t(p.nodes.size() - 1);
 	out.kind = OutputKind::Flat;
 	out.main_send = MasterBus::GameMixMain;
-	out.main_send_plugin = SoundPluginRef{ 0, 4 };
+	out.main_send_plugin = SoundPluginRef{ 0, 5 };
+	out.vu = SoundPluginRef{ 0, 4 };
 	out.enable_hdr = p_src.enable_hdr;
 	if (p_src.slope_db_per_m != 0.0f) {
 		out.attenuation.points = { { 0.0f, 0.0f, -p_src.slope_db_per_m }, { 1000.0f, -1000.0f * p_src.slope_db_per_m, -p_src.slope_db_per_m } };
@@ -275,6 +279,7 @@ struct Rig {
 		return std::any_of(finished.begin(), finished.end(), [&](const ba::MixerFeedback &f) { return f.handle == p_handle; });
 	}
 	float top() const { return mixer->stats().window_top_db.load(); }
+	float level() const { return mixer->stats().window_level_db.load(); }
 	float bottom() const { return mixer->stats().window_bottom_db.load(); }
 	size_t frames() const { return rec.left.size(); }
 };
@@ -324,94 +329,125 @@ size_t count(const std::vector<ba::CullVerdict> &p_v, ba::CullVerdict p_what) {
 }
 
 TEST_SUITE("audio-hdr") {
-	TEST_CASE("E10: the HDR window alone: 71 dB -> 80 / 35, 110 dB -> 110 within 0.05 s, 65, 63 dB suspended, the release") {
+	TEST_CASE("R-D3 test vectors: the power sums, the window trace of 6 updates at 100 dB then 6 at 70 dB, the gains") {
+		CHECK(ba::hdr_level_db(ba::hdr_output_power(90.0f) + ba::hdr_output_power(80.0f) +
+					  ba::hdr_output_power(70.0f)) == doctest::Approx(90.4532).epsilon(1e-6));
+		CHECK(ba::hdr_level_db(2.0 * ba::hdr_output_power(60.0f)) == doctest::Approx(63.0103).epsilon(1e-6));
+		CHECK(ba::hdr_level_db(0.0) == 0.0f);
+		CHECK(ba::hdr_output_power(-20.0f) == 1.0);
+
+		HdrSetting s;
+		s.window_min_top_db = 60.0f;
+		s.window_min_bottom_db = 20.0f;
+		s.top_attack_s = 0.05f;
+		s.top_min_release_s = 0.5f;
+		s.top_max_release_s = 4.0f;
+		s.bottom_attack_s = 0.1f;
+		s.bottom_release_s = 1.0f;
+		s.window_size_db = 40.0f;
+		s.discharge_factor = 1.0f;
+		s.max_allowed_energy = 50.0f;
+		s.top_release_curve.points = { { 0.0f, 0.0f, 1.0f }, { 1.0f, 1.0f, 1.0f } };
 		ba::HdrWindow w;
-		w.configure(retail_hdr_setting(), ba::kMixRate);
+		w.configure(s, 60);
+		CHECK(w.top_db() == 60.0f);
+		CHECK(w.bottom_db() == 20.0f);
+		struct Row {
+			float level, top, bottom, energy;
+		};
+		const Row rows[] = {
+			{ 100.0f, 73.3333f, 26.6667f, 0.6667f },
+			{ 100.0f, 82.2222f, 32.2222f, 1.3333f },
+			{ 100.0f, 88.1481f, 36.8519f, 2.0f },
+			{ 100.0f, 92.0988f, 40.7099f, 2.6667f },
+			{ 100.0f, 94.7325f, 43.9249f, 3.3333f },
+			{ 100.0f, 96.4883f, 46.6041f, 4.0f },
+			{ 70.0f, 95.6054f, 46.3273f, 4.1667f },
+			{ 70.0f, 95.1002f, 46.0552f, 3.9066f },
+			{ 70.0f, 94.7010f, 45.7876f, 3.6549f },
+			{ 70.0f, 94.3705f, 45.5245f, 3.4099f },
+			{ 70.0f, 94.0883f, 45.2658f, 3.1704f },
+			{ 70.0f, 93.8419f, 45.0113f, 2.9356f },
+		};
+		for (const Row &r : rows) {
+			w.step(r.level, 1);
+			CAPTURE(r.top);
+			CHECK(std::fabs(w.top_db() - r.top) < 1e-4f);
+			CHECK(std::fabs(w.bottom_db() - r.bottom) < 1e-4f);
+			CHECK(std::fabs(w.energy() - r.energy) < 1e-4f);
+		}
+
+		CHECK(ba::hdr_gain_db(95.0f, 100.0f, 1.0f, 6.0f, 6.0f, false) == doctest::Approx(-11.0f));
+		CHECK(ba::hdr_gain_db(110.0f, 100.0f, 1.0f, 6.0f, 6.0f, false) == doctest::Approx(0.0f));
+		CHECK(ba::hdr_gain_db(110.0f, 100.0f, 1.0f, 6.0f, 6.0f, true) == doctest::Approx(6.0f));
+	}
+
+	TEST_CASE("the retail HdrSetting through R-D3: 71 dB keeps 80 / 35 at half the dB under the top, 110 dB lifts the "
+			  "window to 110 / 65, the top falls back to 80 and a long loud spell releases slower than a short one") {
+		const HdrSetting retail = retail_hdr_setting();
+		REQUIRE(retail.compress_factor == 0.5f);
+		ba::HdrWindow w;
+		w.configure(retail, ba::kMixRate);
 		CHECK(w.top_db() == 80.0f);
 		CHECK(w.bottom_db() == 35.0f);
 		for (int i = 0; i < 50; ++i) {
 			w.step(71.0f, ba::kBlockFrames);
 		}
-		CHECK(w.top_db() == doctest::Approx(80.0f).epsilon(1e-6));
-		CHECK(w.bottom_db() == doctest::Approx(35.0f).epsilon(1e-6));
-		CHECK(w.gain_db(71.0f) == doctest::Approx(71.0f - 80.0f - 5.0f));
-		CHECK_FALSE(w.suspended(71.0f));
-
-		int blocks = 0;
-		float prev = w.top_db();
-		while (w.top_db() < 110.0f - 1e-3f && blocks < 100) {
-			w.step(110.0f, ba::kBlockFrames);
-			++blocks;
-			CHECK(w.top_db() >= prev);
-			CHECK(w.gain_db(110.0f) <= -2.0f + 1e-4f);
-			prev = w.top_db();
-		}
-		const double attack_s = double(blocks) * kBlockSeconds;
-		MESSAGE("attack 80 -> 110 dB: " << blocks << " blocks = " << attack_s * 1000.0 << " ms");
-		CHECK(attack_s <= 0.05 + kBlockSeconds);
-		CHECK(attack_s >= 0.05 - kBlockSeconds);
-		CHECK(w.top_db() == doctest::Approx(110.0f));
-		CHECK(w.bottom_db() == doctest::Approx(65.0f));
-		CHECK(w.suspended(63.0f));
-		CHECK_FALSE(w.suspended(71.0f));
-		CHECK(w.gain_db(110.0f) == doctest::Approx(-5.0f));
-		CHECK(w.precull_db() == doctest::Approx(62.0f));
-
-		const float duration = w.release_seconds(30.0f);
-		CHECK(duration == doctest::Approx(0.035f + (0.85f - 0.035f) * (30.0f / 45.0f)));
-		int rel = 0;
-		prev = w.top_db();
-		while (w.top_db() > 80.0f + 1e-3f && rel < 1000) {
-			w.step(71.0f, ba::kBlockFrames);
-			++rel;
-			const float expect = 80.0f + 30.0f * w.release_shape(float(double(rel) * kBlockSeconds / duration));
-			CHECK(w.top_db() == doctest::Approx(expect).epsilon(1e-4));
-			CHECK(w.top_db() <= prev);
-			CHECK(w.top_db() >= 80.0f);
-			CHECK(w.bottom_db() == doctest::Approx(std::max(35.0f, w.top_db() - 45.0f)).epsilon(1e-3));
-			prev = w.top_db();
-		}
-		MESSAGE("release 110 -> 80 dB: " << rel << " blocks = " << double(rel) * kBlockSeconds * 1000.0 << " ms (T = " << duration * 1000.0f << " ms)");
-		CHECK(double(rel) * kBlockSeconds <= double(duration) + kBlockSeconds);
-		CHECK(w.top_db() == doctest::Approx(80.0f));
-		CHECK(w.bottom_db() == doctest::Approx(35.0f));
-	}
-
-	TEST_CASE("the release shape: the retail curve rescaled to 1 .. 0, monotone; no curve is linear; a short dip releases fast") {
-		ba::HdrWindow w;
-		w.configure(retail_hdr_setting(), ba::kMixRate);
-		CHECK(w.release_shape(0.0f) == doctest::Approx(1.0f));
-		CHECK(w.release_shape(1.0f) == doctest::Approx(0.0f));
-		float prev = 2.0f;
-		for (int i = 0; i <= 100; ++i) {
-			const float y = w.release_shape(float(i) / 100.0f);
-			CHECK(y <= prev + 1e-6f);
-			CHECK(y >= 0.0f);
-			CHECK(y <= 1.0f);
-			prev = y;
-		}
-		CHECK(w.release_shape(std::nanf("")) == doctest::Approx(0.0f));
-		ba::HdrWindow lin;
-		lin.configure(HdrSetting{}, ba::kMixRate);
-		CHECK(lin.release_shape(0.25f) == doctest::Approx(0.75f));
-		CHECK(w.release_seconds(0.0f) == doctest::Approx(0.035f));
-		CHECK(w.release_seconds(45.0f) == doctest::Approx(0.85f));
-		CHECK(w.release_seconds(1000.0f) == doctest::Approx(0.85f));
-
-		for (int i = 0; i < 10; ++i) {
-			w.step(std::nanf(""), ba::kBlockFrames);
-		}
 		CHECK(w.top_db() == 80.0f);
 		CHECK(w.bottom_db() == 35.0f);
-		w.step(-std::numeric_limits<float>::infinity(), ba::kBlockFrames);
-		CHECK(w.top_db() == 80.0f);
+		CHECK(w.energy() == 0.0f);
+		CHECK(w.gain_db(71.0f) == doctest::Approx(0.5f * (71.0f - 80.0f) - 5.0f));
+		CHECK(w.gain_db(71.0f, true) == doctest::Approx(0.5f * (71.0f - 80.0f)));
+		CHECK(w.gain_db(120.0f) == doctest::Approx(0.5f * 3.0f - 5.0f));
+
+		const auto release_blocks = [&](double p_loud_s) {
+			ba::HdrWindow r;
+			r.configure(retail, ba::kMixRate);
+			const int loud = int(std::lround(p_loud_s / kBlockSeconds));
+			float prev = r.top_db();
+			for (int i = 0; i < loud; ++i) {
+				r.step(110.0f, ba::kBlockFrames);
+				CHECK(r.top_db() >= prev);
+				prev = r.top_db();
+			}
+			CHECK(r.top_db() == doctest::Approx(110.0f).epsilon(1e-5));
+			CHECK(r.bottom_db() == doctest::Approx(65.0f));
+			CHECK(r.energy() == doctest::Approx(std::min(110.0, 30.0 * double(loud) * kBlockSeconds)).epsilon(1e-4));
+			CHECK(r.suspended(63.0f));
+			CHECK_FALSE(r.suspended(71.0f));
+			CHECK(r.gain_db(110.0f) == doctest::Approx(-5.0f).epsilon(2e-4));
+			CHECK(r.precull_db() == doctest::Approx(62.0f));
+			int n = 0;
+			while (r.top_db() > 80.01f && n < 100000) {
+				r.step(71.0f, ba::kBlockFrames);
+				CHECK(r.top_db() <= prev);
+				CHECK(r.top_db() >= 80.0f);
+				prev = r.top_db();
+				++n;
+			}
+			for (int i = 0; i < 400; ++i) {
+				r.step(71.0f, ba::kBlockFrames);
+			}
+			CHECK(r.top_db() == doctest::Approx(80.0f).epsilon(1e-6));
+			CHECK(r.bottom_db() == 35.0f);
+			CHECK(r.energy() == 0.0f);
+			return n;
+		};
+		const int brief = release_blocks(0.5);
+		const int saturated = release_blocks(60.0);
+		MESSAGE("110 -> 80 dB release: " << brief << " blocks after 0.5 s at 110 dB, " << saturated << " after 60 s");
+		CHECK(saturated > brief);
 	}
 
-	TEST_CASE("E10 through MixerCore: the window's numbers, the gain (R5), suspension, pre-cull, pending, the release") {
+	TEST_CASE("R-D3 through MixerCore: the VU-measured power sum moves the window, the gain at half the dB under the "
+			  "top, suspension, pre-cull, pending, the release") {
+		const HdrSetting retail = retail_hdr_setting();
+		const float tone_db = 20.0f * std::log10(float(kTonePeak) / 32768.0f);
 		Rig rig(hdr_config());
 
 		const ba::InstanceHandle foot = rig.start(Source{ 71.0f, true, true, 1 });
 		rig.step(20);
+		CHECK(rig.level() == doctest::Approx(71.0f + tone_db).epsilon(1e-4));
 		CHECK(rig.top() == doctest::Approx(80.0f));
 		CHECK(rig.bottom() == doctest::Approx(35.0f));
 		CHECK(rig.mixer->stats().suspended.load() == 0);
@@ -423,32 +459,38 @@ TEST_SUITE("audio-hdr") {
 			fixed.step(20);
 			const double foot_fixed_db = fixed.rec.rms_db(fixed.frames() - 10 * ba::kBlockFrames, fixed.frames());
 			MESSAGE("71 dB footstep: " << foot_hdr_db << " dBFS on the HDR window, " << foot_fixed_db << " dBFS on the fixed 115 / 6 window");
-			CHECK(foot_hdr_db - foot_fixed_db == doctest::Approx((115.0 + 6.0) - (80.0 + 5.0)).epsilon(0.003));
+			const double hdr_gain = retail.compress_factor * (71.0 - 80.0) - retail.headroom_db;
+			CHECK(foot_hdr_db - foot_fixed_db == doctest::Approx(hdr_gain - (71.0 - 115.0 - 6.0)).epsilon(0.003));
 		}
 
 		const ba::InstanceHandle shot = rig.start(Source{ 110.0f, true, true, 2 });
 		int blocks = 0;
-		while (rig.top() < 110.0f - 1e-3f && blocks < 50) {
+		while (rig.level() < 100.0f && blocks < 10) {
 			rig.step();
 			++blocks;
 		}
-		MESSAGE("MixerCore attack 80 -> 110 dB: " << blocks << " blocks = " << double(blocks) * kBlockSeconds * 1000.0 << " ms");
-		CHECK(double(blocks) * kBlockSeconds <= 0.05 + kBlockSeconds);
-		CHECK(double(blocks) * kBlockSeconds >= 0.05 - kBlockSeconds);
-		rig.step(4);
-		CHECK(rig.top() == doctest::Approx(110.0f));
-		CHECK(rig.bottom() == doctest::Approx(65.0f));
+		const float shot_level = 110.0f + tone_db;
+		CHECK(rig.level() == doctest::Approx(shot_level).epsilon(1e-4));
+		const float k = float(kBlockSeconds) / retail.top_attack_s;
+		for (int i = 0; i < 8; ++i) {
+			const float before = rig.top();
+			rig.step();
+			CHECK(rig.top() == doctest::Approx(before + k * (rig.level() - before)).epsilon(1e-5));
+		}
+		rig.step(60);
+		CHECK(rig.top() == doctest::Approx(shot_level).epsilon(1e-5));
+		CHECK(rig.bottom() == doctest::Approx(shot_level - 45.0f).epsilon(1e-5));
 		CHECK(rig.mixer->stats().suspended.load() == 0);
 
-		const ba::InstanceHandle quiet = rig.start(Source{ 63.0f, true, true, 3 });
+		const ba::InstanceHandle quiet = rig.start(Source{ 57.0f, true, true, 3 });
 		rig.step(3);
 		CHECK(rig.mixer->stats().suspended.load() == 1);
 		CHECK_FALSE(rig.was_finished(quiet));
 		CHECK(rig.mixer->stats().active_instances.load() == 3);
 
 		const uint64_t pre0 = rig.mixer->stats().culled_precull.load();
-		const ba::InstanceHandle drop = rig.start(Source{ 60.0f, true, false, 4 });
-		const ba::InstanceHandle park = rig.start(Source{ 60.0f, true, true, 5 });
+		const ba::InstanceHandle drop = rig.start(Source{ 50.0f, true, false, 4 });
+		const ba::InstanceHandle park = rig.start(Source{ 50.0f, true, true, 5 });
 		rig.step(2);
 		CHECK(rig.mixer->stats().culled_precull.load() == pre0 + 1);
 		CHECK(rig.was_finished(drop));
@@ -462,7 +504,6 @@ TEST_SUITE("audio-hdr") {
 
 		rig.kill(shot);
 		rig.kill(direct);
-		const float duration = ba::HdrWindow().release_seconds(30.0f);
 		int rel = 0;
 		float prev = rig.top();
 		while (rig.top() > 80.0f + 1e-3f && rel < 200) {
@@ -471,8 +512,9 @@ TEST_SUITE("audio-hdr") {
 			CHECK(rig.top() <= prev);
 			prev = rig.top();
 		}
-		MESSAGE("MixerCore release 110 -> 80 dB: " << rel << " blocks = " << double(rel) * kBlockSeconds * 1000.0 << " ms");
-		CHECK(double(rel) * kBlockSeconds <= double(duration) + 2 * kBlockSeconds);
+		MESSAGE("MixerCore release " << shot_level << " -> 80 dB: " << rel
+									 << " blocks = " << double(rel) * kBlockSeconds * 1000.0 << " ms");
+		CHECK(rig.top() <= 80.0f + 1e-3f);
 		rig.step(2);
 		CHECK(rig.top() == doctest::Approx(80.0f));
 		CHECK(rig.bottom() == doctest::Approx(35.0f));
@@ -486,15 +528,17 @@ TEST_SUITE("audio-hdr") {
 		CHECK(rig.mixer->stats().active_instances.load() == 0);
 	}
 
-	TEST_CASE("R5: a suspended source is silent; the shot's gain is loudness - top - headroom; the attack is clamped by the overshoot") {
-
+	TEST_CASE(
+			"R-D3 gain: a suspended source is silent; the shot sits CompressFactor x min(P - top, AllowedOvershoot) - "
+			"Headroom from the footstep; the overshoot clamps the first block") {
+		const HdrSetting retail = retail_hdr_setting();
 		Rig alone(hdr_config());
 		alone.start(Source{ 110.0f, true, true, 2 });
 		alone.step(10);
 		Rig both(hdr_config());
 		both.start(Source{ 110.0f, true, true, 2 });
 		both.step(8);
-		both.start(Source{ 63.0f, true, true, 3 });
+		both.start(Source{ 57.0f, true, true, 3 });
 		both.step(2);
 		REQUIRE(alone.frames() == both.frames());
 		double diff = 0.0;
@@ -509,12 +553,17 @@ TEST_SUITE("audio-hdr") {
 		const size_t last = alone.frames() - ba::kBlockFrames;
 		const double shot_db = alone.rec.rms_db(last, last + 480);
 		const double foot_db = foot.rec.rms_db(last, last + 480);
-		CHECK(shot_db - foot_db == doctest::Approx(9.0).epsilon(0.002));
+		const double shot_gain = ba::hdr_gain_db(
+				110.0f, alone.top(), retail.compress_factor, retail.allowed_overshoot_db, retail.headroom_db, false);
+		const double foot_gain = ba::hdr_gain_db(
+				71.0f, 80.0f, retail.compress_factor, retail.allowed_overshoot_db, retail.headroom_db, false);
+		CHECK(110.0f - alone.top() > retail.allowed_overshoot_db);
+		CHECK(shot_db - foot_db == doctest::Approx(shot_gain - foot_gain).epsilon(0.002));
 
 		const size_t delay = alone.mixer->output_delay_frames();
 		const double first_db = alone.rec.rms_db(32 + delay, 32 + delay + 480);
 		MESSAGE("shot: first block " << first_db << " dBFS, steady " << shot_db << " dBFS; footstep " << foot_db << " dBFS");
-		CHECK(first_db - shot_db == doctest::Approx(3.0).epsilon(0.01));
+		CHECK(std::fabs(first_db - shot_db) < 0.03);
 	}
 
 	TEST_CASE("the non-HDR path is unchanged: an HdrSetting does not touch a patch without EnableHdr outputs") {

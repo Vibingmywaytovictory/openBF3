@@ -116,6 +116,9 @@ struct MixerStats {
 	std::atomic<uint32_t> suspended{ 0 };
 	std::atomic<float> window_top_db{ 0.0f };
 	std::atomic<float> window_bottom_db{ 0.0f };
+	std::atomic<float> window_level_db{ 0.0f };
+	std::atomic<float> window_energy{ 0.0f };
+	std::atomic<float> window_release_s{ 0.0f };
 };
 
 struct MixerFeedback {

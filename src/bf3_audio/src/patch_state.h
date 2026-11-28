@@ -144,6 +144,7 @@ enum class PluginRole : uint8_t {
 	HighShelf,
 	Delay,
 	Damping,
+	Vu,
 	Pan,
 	Send,
 };
@@ -175,6 +176,10 @@ struct OutputState {
 	float send_gain = 0.0f;
 	uint16_t voice = 0xffff;
 	bool bypass_headroom = false;
+	float vu_block = 0.0f;
+	bool vu_block_seen = false;
+	float vu_peak = 0.0f;
+	bool vu_valid = false;
 };
 
 struct PendingEvent {
@@ -256,10 +261,10 @@ struct PatchInstance::State {
 	HdrVoiceWindow hdr;
 	Vec3 emitter_position;
 	uint64_t loudness_hint = 0;
-	float hdr_send_gain(const detail::OutputState &p_o, float p_hdr_window_db) const;
+	float hdr_send_gain(const detail::OutputState &p_o) const;
 
 	bool voice_quiet(const core::audio::SoundVoice &p_voice, uint16_t p_from, const float *p_left, const float *p_right, uint32_t p_frames) const;
-	void quiet_plugin(detail::PluginState &r_ps, float p_rate, float p_window_db, float p_hdr_window_db);
+	void quiet_plugin(detail::PluginState &r_ps, float p_rate, float p_window_db);
 
 	float edge[2] = { 0.0f, 0.0f };
 	float head[2] = { 0.0f, 0.0f };

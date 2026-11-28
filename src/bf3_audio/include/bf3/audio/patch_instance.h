@@ -133,13 +133,13 @@ struct HdrVoiceWindow {
 	float top_db = 0.0f;
 	float headroom_db = 0.0f;
 	float overshoot_db = 0.0f;
-
-	float alone_top_db = std::numeric_limits<float>::infinity();
+	float compress_factor = 1.0f;
 };
 
 struct VoiceCullInfo {
 	float loudness_db = 0.0f;
 	bool hdr = false;
+	double hdr_power = 0.0;
 	float distance_m = 0.0f;
 	Vec3 position;
 	float relative_velocity = 0.0f;

@@ -130,6 +130,7 @@ struct MixerCore::Impl {
 	std::vector<CullVerdict> cull_verdicts;
 	std::vector<uint32_t> cull_slots;
 	std::vector<CullVerdict> cull_park;
+	std::vector<double> cull_power;
 	void a3_init();
 	void a3_block(MixerStats &stats, uint64_t p_first);
 	MixerCutStats cut_stats;
@@ -748,6 +749,7 @@ void MixerCore::Impl::a3_init() {
 		cull_verdicts.resize(instances.size());
 		cull_slots.resize(instances.size());
 		cull_park.resize(instances.size());
+		cull_power.resize(instances.size());
 	}
 }
 
@@ -806,6 +808,7 @@ void MixerCore::Impl::a3_block(MixerStats &stats, uint64_t p_first) {
 		v.looping = s.instance->program().is_looping;
 		v.starting = s.starting || s.pending;
 		v.hdr = hdr_on && info.hdr;
+		cull_power[n] = v.hdr ? info.hdr_power : 0.0;
 		v.voices = std::max<uint32_t>(info.voices, 1);
 		if (!s.pending) {
 			if (v.voices >= s.voices_held || s.hold_left == 0) {
@@ -828,7 +831,7 @@ void MixerCore::Impl::a3_block(MixerStats &stats, uint64_t p_first) {
 	audio::cull_voices(std::span<const CullVoice>(cull_voices.data(), n), config.scopes.get(), precull, voice_cap,
 			p_first, config.mix_rate, std::span<CullVerdict>(cull_verdicts.data(), n), counts,
 			std::span<CullVerdict>(cull_park.data(), n));
-	float loudest = -std::numeric_limits<float>::infinity();
+	double power = 0.0;
 	uint32_t live = reserved;
 	for (size_t k = 0; k < n; ++k) {
 		InstanceSlot &s = instances[cull_slots[k]];
@@ -848,11 +851,7 @@ void MixerCore::Impl::a3_block(MixerStats &stats, uint64_t p_first) {
 				s.pending = false;
 				s.starting = false;
 				live += cull_voices[k].voices;
-				if (cull_voices[k].hdr) {
-					// STAND-IN: the window follows the loudest kept voice, where notes R-D3 1 and 2 follow the power sum of
-					// every output's level with its VU term. Settle: build R-D3's power sum.
-					loudest = std::max(loudest, cull_voices[k].loudness_db);
-				}
+				power += cull_power[k];
 				break;
 			case CullVerdict::Pending:
 				if (!s.pending) {
@@ -874,7 +873,7 @@ void MixerCore::Impl::a3_block(MixerStats &stats, uint64_t p_first) {
 	}
 	uint32_t suspended = 0;
 	if (hdr_on) {
-		window.step(loudest, kBlockFrames);
+		window.step(hdr_level_db(power), kBlockFrames);
 		const core::audio::HdrSetting &h = window.setting();
 		for (size_t k = 0; k < n; ++k) {
 			if (cull_verdicts[k] != CullVerdict::Keep) {
@@ -886,7 +885,7 @@ void MixerCore::Impl::a3_block(MixerStats &stats, uint64_t p_first) {
 			w.top_db = window.top_db();
 			w.headroom_db = h.headroom_db;
 			w.overshoot_db = h.allowed_overshoot_db;
-			w.alone_top_db = std::max(h.window_min_top_db, cull_voices[k].loudness_db);
+			w.compress_factor = h.compress_factor;
 			w.suspended = w.active && window.suspended(cull_voices[k].loudness_db);
 			suspended += w.suspended ? 1 : 0;
 			if (w.suspended != s.suspended_seen) {
@@ -899,6 +898,9 @@ void MixerCore::Impl::a3_block(MixerStats &stats, uint64_t p_first) {
 		}
 		stats.window_top_db.store(window.top_db(), std::memory_order_relaxed);
 		stats.window_bottom_db.store(window.bottom_db(), std::memory_order_relaxed);
+		stats.window_level_db.store(window.level_db(), std::memory_order_relaxed);
+		stats.window_energy.store(window.energy(), std::memory_order_relaxed);
+		stats.window_release_s.store(window.release_s(), std::memory_order_relaxed);
 	}
 	stats.suspended.store(suspended, std::memory_order_relaxed);
 	if (live > stats.live_voices_max.load(std::memory_order_relaxed)) {
