@@ -32,9 +32,6 @@ namespace {
 constexpr float kDriveSeconds = 300.0f;
 constexpr float kStillMetresPerSecond = 0.5f;
 constexpr float kTrackedMinMoveMetres = 25.0f;
-// WHY: a drive that ends because its driver changed seats or got out within this time says nothing about whether
-// the hull moves, so the tracked distance check reads only drives held this long.
-constexpr float kHeldDriveSeconds = 30.0f;
 
 struct Drive {
 	size_t vehicle = 0;
@@ -48,16 +45,17 @@ struct Drive {
 	float path_m = 0.0f;
 	sim::Tick reached = 0;
 	uint32_t still_ticks = 0;
+	bool seat_hop = false;
 };
 
 struct KindDrive {
 	std::string blueprint;
 	bool tracked = false;
 	uint32_t drives = 0;
-	uint32_t held = 0;
+	uint32_t seat_hops = 0;
 	uint32_t reached = 0;
 	float moved_m = 0.0f;
-	float held_moved_m = 0.0f;
+	float driven_moved_m = 0.0f;
 	float path_m = 0.0f;
 	double reach_s = 0.0;
 	uint32_t still_ticks = 0;
@@ -144,7 +142,10 @@ DriveRun run_drives(const tt::TdmLevel &p_level, uint64_t p_seed) {
 			const uint8_t driver = vehicle.live ? vehicle.occupants[0] : net::kNoVehicleOccupant;
 			const bool bot_driver = driver != net::kNoVehicleOccupant && view.bot(driver);
 			if (open[v] && (!bot_driver || out.drives[*open[v]].driver != driver)) {
-				out.drives[*open[v]].end = p_tick;
+				Drive &ended = out.drives[*open[v]];
+				ended.end = p_tick;
+				const std::optional<host::VehicleSeat> now_in = live->seat_of(ended.driver);
+				ended.seat_hop = now_in && now_in->vehicle == v && now_in->seat != 0;
 				open[v].reset();
 			}
 			if (!bot_driver) {
@@ -184,12 +185,12 @@ DriveRun run_drives(const tt::TdmLevel &p_level, uint64_t p_seed) {
 	out.get_outs = stats->vehicle_get_outs.load();
 	for (const Drive &d : out.drives) {
 		KindDrive &k = out.kinds[level.spawners[d.vehicle].kind];
-		const sim::Tick end = d.end != 0 ? d.end : out.last_tick;
 		++k.drives;
 		k.moved_m = std::max(k.moved_m, d.moved_m);
-		if (end - d.start >= sim::seconds_to_ticks(kHeldDriveSeconds)) {
-			++k.held;
-			k.held_moved_m = std::max(k.held_moved_m, d.moved_m);
+		if (d.seat_hop) {
+			++k.seat_hops;
+		} else {
+			k.driven_moved_m = std::max(k.driven_moved_m, d.moved_m);
 		}
 		k.path_m += d.path_m;
 		k.still_ticks += d.still_ticks;
@@ -210,12 +211,13 @@ void report(const char *p_row, const DriveRun &p_run, uint64_t p_seed) {
 		if (k.drives == 0) {
 			continue;
 		}
-		std::printf("%s: seed %llu: %s%s: %u bot drives (%u held %.0f s), %u reached a capture point (mean %.1f s), "
-					"farthest %.1f m from its start (%.1f m on a held drive), %.1f m driven in all, %u still ticks "
-					"outside a capture point\n",
-				p_row, (unsigned long long)p_seed, k.blueprint.c_str(), k.tracked ? " (tracked)" : "", k.drives, k.held,
-				double(kHeldDriveSeconds), k.reached, k.reached != 0 ? k.reach_s / double(k.reached) : -1.0,
-				double(k.moved_m), double(k.held_moved_m), double(k.path_m), k.still_ticks);
+		std::printf("%s: seed %llu: %s%s: %u bot drives (%u ended by the driver changing seats), %u reached a capture "
+					"point (mean %.1f s), farthest %.1f m from its start (%.1f m on a drive not ended so), %.1f m "
+					"driven in "
+					"all, %u still ticks outside a capture point\n",
+				p_row, (unsigned long long)p_seed, k.blueprint.c_str(), k.tracked ? " (tracked)" : "", k.drives,
+				k.seat_hops, k.reached, k.reached != 0 ? k.reach_s / double(k.reached) : -1.0, double(k.moved_m),
+				double(k.driven_moved_m), double(k.path_m), k.still_ticks);
 	}
 	std::printf("%s: seed %llu: %zu bot drives, %u reached a capture point; %llu driving ticks, %llu stuck-mark ticks, "
 				"%llu get-outs; %u bot exits to foot, %u inside a capture point\n",
@@ -238,8 +240,10 @@ void check_drives(const char *p_row, tt::TdmLevel *p_level, uint64_t p_seed) {
 	uint32_t reached_wheeled = 0;
 	for (const KindDrive &k : run.kinds) {
 		(k.tracked ? reached_tracked : reached_wheeled) += k.reached;
-		if (k.tracked && k.held != 0) {
-			CHECK_MESSAGE(k.held_moved_m > kTrackedMinMoveMetres, k.blueprint);
+		// WHY: a drive the driver ends by moving to another seat of his vehicle says nothing about whether the hull
+		// moves.
+		if (k.tracked && k.drives > k.seat_hops) {
+			CHECK_MESSAGE(k.driven_moved_m > kTrackedMinMoveMetres, k.blueprint);
 		}
 	}
 	CHECK(reached_tracked > 0u);
