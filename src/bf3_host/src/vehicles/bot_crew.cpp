@@ -542,7 +542,12 @@ bool BotCrew::command(tdm_bot::BotBody &r_body, const tdm_bot::BotFrame &p_frame
 			r_body.walk_facing(p_frame, i);
 			const bool aligned = r_body.turn(p_frame, i);
 			r_body.compose(p_frame, r_body.activity, i, aligned, r_cmd);
-			if (order.step == ai::ChangeStep::Enter && press_use()) {
+			// WHY: Use enters the nearest vehicle in reach, so a press near another vehicle seats the bot there and the
+			// plan's GetOut for the target undoes it the next press, a get-in and get-out loop.
+			const std::optional<VehicleSeat> entered = vehicles->entry_choice(
+					p_frame.self.position, VehicleRider{ sh.host.view->team(r_body.slot), true });
+			if (order.step == ai::ChangeStep::Enter && entered && int(entered->vehicle) == target_->vehicle &&
+					press_use()) {
 				r_cmd.buttons |= sim::buttons::kUse;
 			}
 			return true;

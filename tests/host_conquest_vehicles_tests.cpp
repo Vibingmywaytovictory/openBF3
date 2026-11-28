@@ -349,9 +349,14 @@ TEST_SUITE("host-vehicles-possession") {
 			}
 			return n;
 		};
+		const std::optional<host::VehicleSeat> choice =
+				sv.entry_choice(soldier.position, host::VehicleRider{ 1, true });
+		REQUIRE(choice.has_value());
 		press_use(kBot);
 		REQUIRE(sv.seat_of(kBot).has_value());
 		CHECK(sv.seat_of(kBot)->vehicle == *jeep);
+		CHECK(choice->vehicle == *jeep);
+		CHECK(sv.seat_of(kBot)->seat == choice->seat);
 		const uint8_t seat = sv.seat_of(kBot)->seat;
 		press_use(kBot);
 		CHECK_FALSE(sv.seat_of(kBot).has_value());

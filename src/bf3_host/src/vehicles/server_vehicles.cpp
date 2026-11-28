@@ -242,8 +242,20 @@ std::optional<sim::Vec3> ServerVehicles::use(size_t p_slot, const sim::Command &
 		exit(*seat);
 		return out;
 	}
-	// STAND-IN: Use enters the nearest vehicle by centre of mass within its largest EntryRadius that has a seat rule A
-	// allows. Settle: build notes R10-E-entry C2 and C4 (the scored target search, the per-seat reach and ray test).
+	if (const std::optional<VehicleSeat> chosen = entry_choice(p_soldier.position, p_rider)) {
+		ServerVehicle &v = vehicles_[chosen->vehicle];
+		if (const std::optional<uint8_t> team = team_on_entry(entry_vehicle(v), p_rider)) {
+			v.team = *team;
+		}
+		v.occupants[chosen->seat] = uint8_t(p_slot);
+		++stats_.entries;
+	}
+	return std::nullopt;
+}
+
+// STAND-IN: Use enters the nearest vehicle by centre of mass within its largest EntryRadius that has a seat rule A
+// allows. Settle: build notes R10-E-entry C2 and C4 (the scored target search, the per-seat reach and ray test).
+std::optional<VehicleSeat> ServerVehicles::entry_choice(const sim::Vec3 &p_at, const VehicleRider &p_rider) const {
 	float best = INFINITY;
 	std::optional<VehicleSeat> chosen;
 	for (size_t i = 0; i < vehicles_.size(); ++i) {
@@ -254,8 +266,7 @@ std::optional<sim::Vec3> ServerVehicles::use(size_t p_slot, const sim::Command &
 		const LevelVehicleSpawner &spawner = level_->spawners[i];
 		const LevelVehicleKind &kind = level_->kinds[spawner.kind];
 		const sim::Vec3 centre = world_->state(sim::VehicleSlot(i)).body.com_position;
-		const float dx = centre[0] - p_soldier.position[0], dy = centre[1] - p_soldier.position[1],
-					dz = centre[2] - p_soldier.position[2];
+		const float dx = centre[0] - p_at[0], dy = centre[1] - p_at[1], dz = centre[2] - p_at[2];
 		const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
 		if (!(distance <= kind.entry_radius) || distance >= best) {
 			continue;
@@ -265,15 +276,7 @@ std::optional<sim::Vec3> ServerVehicles::use(size_t p_slot, const sim::Command &
 			chosen = VehicleSeat{ uint16_t(i), *seat };
 		}
 	}
-	if (chosen) {
-		ServerVehicle &v = vehicles_[chosen->vehicle];
-		if (const std::optional<uint8_t> team = team_on_entry(entry_vehicle(v), p_rider)) {
-			v.team = *team;
-		}
-		v.occupants[chosen->seat] = uint8_t(p_slot);
-		++stats_.entries;
-	}
-	return std::nullopt;
+	return chosen;
 }
 
 void ServerVehicles::switch_seat(size_t p_slot, std::optional<uint8_t> p_wanted, const VehicleRider &p_rider) {

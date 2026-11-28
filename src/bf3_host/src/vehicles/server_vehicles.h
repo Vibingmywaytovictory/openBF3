@@ -146,6 +146,7 @@ public:
 	std::optional<float> health(size_t p_vehicle) const;
 
 	std::optional<VehicleSeat> seat_of(size_t p_slot) const;
+	std::optional<VehicleSeat> entry_choice(const sim::Vec3 &p_at, const VehicleRider &p_rider) const;
 	bool seated(size_t p_slot) const { return seat_of(p_slot).has_value(); }
 	std::optional<sim::Vec3> seat_position(size_t p_slot) const;
 	std::optional<net::OwnSeatWeapon> own_seat_weapon(size_t p_slot) const;
