@@ -1,6 +1,7 @@
 #include "client_vehicles.h"
 
 #include "bf3/sim/vehicle_world.h"
+#include "bf3/sim/vehicles/tyre_rules.h"
 
 #include <algorithm>
 #include <cmath>
@@ -28,6 +29,9 @@ PresentedVehicle present_vehicle(const net::VehicleWire &p_wire, sim::Tick p_tic
 		v.wheel_steer[i] = p_wire.state.wheels[i].steer_angle;
 		v.suspension_length[i] = p_wire.state.wheels[i].suspension_length;
 		v.wheel_contact |= uint8_t((p_wire.state.wheels[i].in_contact != 0 ? 1u : 0u) << i);
+		v.wheel_grip[i] = p_wire.state.driver.tyres[i].grip;
+		v.wheel_slip_ratio[i] = sim::vehicles::slip_average_value(
+				{ p_wire.state.driver.tyres[i].slip_ratio_sum, p_wire.state.driver.tyres[i].slip_ratio_samples });
 	}
 	v.throttle = p_wire.state.driver.throttle_filter;
 	v.engine_rpm = p_wire.state.driver.engine_rpm;

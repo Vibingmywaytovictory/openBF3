@@ -1,6 +1,7 @@
 #include "client_vehicle_prediction.h"
 
 #include "bf3/core/math.h"
+#include "bf3/sim/vehicles/tyre_rules.h"
 #include "bf3/sim/vehicles/vehicle_input.h"
 #include "server_vehicles.h"
 
@@ -351,6 +352,9 @@ void ClientVehiclePrediction::publish(PresentationFrame &r_frame) const {
 			v.wheel_angle[w] = s.wheels[w].angle;
 			v.wheel_steer[w] = s.wheels[w].steer_angle;
 			v.suspension_length[w] = s.wheels[w].suspension_length;
+			v.wheel_grip[w] = s.driver.tyres[w].grip;
+			v.wheel_slip_ratio[w] = sim::vehicles::slip_average_value(
+					{ s.driver.tyres[w].slip_ratio_sum, s.driver.tyres[w].slip_ratio_samples });
 		}
 		v.throttle = s.driver.throttle_filter;
 		v.engine_rpm = s.driver.engine_rpm;

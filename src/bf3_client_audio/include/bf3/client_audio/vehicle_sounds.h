@@ -60,6 +60,15 @@ struct VehicleSoundMemory {
 float vehicle_g_force_step(float p_g_force, const core::Vec3 &p_previous_velocity, const core::Vec3 &p_velocity,
 		const core::Vec3 &p_up, float p_dt);
 
+struct VehicleWheelContact {
+	float contact = 0.0f;
+	float slip_ratio_sum = 0.0f;
+	uint32_t off_ground = 0;
+	uint32_t sliding = 0;
+};
+
+VehicleWheelContact vehicle_wheel_contact(const host::PresentedVehicle &p_v, size_t p_wheels);
+
 float vehicle_slip_input(
 		float p_slip_ratio_sum, uint32_t p_wheels_off_ground, uint32_t p_wheels_in_second_contact, float p_speed);
 

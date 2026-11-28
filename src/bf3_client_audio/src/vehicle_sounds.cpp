@@ -5,6 +5,7 @@
 #include "bf3/core/util/finite.h"
 #include "bf3/sim/vehicles/land_rules.h"
 #include "bf3/sim/vehicles/turret_rules.h"
+#include "bf3/sim/vehicles/tyre_rules.h"
 
 #include <algorithm>
 #include <cmath>
@@ -213,8 +214,30 @@ bool own_view_first_person(std::span<const host::PresentedVehicle> p_vehicles, c
 	return false;
 }
 
-// SOURCE: notes R5-VS1 Rule 2 item 10 (the slip ratio sum, plus off-ground wheels and half the second-contact wheels
-// above 1/36 m/s).
+// SOURCE: notes R9-VS-surface Rules 1 and 2 (a wheel's state is 0 off the ground, 2 while its tyre slides, else 1,
+// and Contact is 1 if any wheel grips, else 2 if any slides, else 0).
+// INFERRED: a wheel in contact before its first tyre step (grip state Reset) grips, as the ray-cast hit sets 1
+// (R9-VS-surface Rule 1b). Settle: a note on the state between the ray-cast hit and the tyre step.
+VehicleWheelContact vehicle_wheel_contact(const host::PresentedVehicle &p_v, size_t p_wheels) {
+	VehicleWheelContact out;
+	bool grips = false, slides = false;
+	for (size_t i = 0; i < p_v.wheel_count && i < p_wheels; ++i) {
+		out.slip_ratio_sum += p_v.wheel_slip_ratio[i];
+		if (((p_v.wheel_contact >> i) & 1u) == 0) {
+			++out.off_ground;
+		} else if (p_v.wheel_grip[i] == uint8_t(sim::vehicles::TyreGrip::Slide)) {
+			++out.sliding;
+			slides = true;
+		} else {
+			grips = true;
+		}
+	}
+	out.contact = grips ? 1.0f : (slides ? 2.0f : 0.0f);
+	return out;
+}
+
+// SOURCE: notes R5-VS1 Rule 2 item 10 and R9-VS-surface Rule 2 (the averaged slip ratio sum, plus 1 per wheel off the
+// ground and 0.5 per sliding wheel above 1/36 m/s).
 float vehicle_slip_input(
 		float p_slip_ratio_sum, uint32_t p_wheels_off_ground, uint32_t p_wheels_in_second_contact, float p_speed) {
 	if (!(p_speed > kSlipGateSpeed)) {
@@ -277,20 +300,13 @@ void vehicle_sound_sources(std::span<const host::PresentedVehicle> p_vehicles, c
 		// SOURCE: notes R5-VS2 3a and 4 (obstruction scale 0 for the engine heard by a local first-person occupant).
 		s.emitter.obstruction_scale = first_person ? 0.0f : 1.0f;
 		const float speed = core::vec::length(v.linear_velocity);
-		bool any_contact = false;
-		uint32_t off_ground = 0;
-		for (size_t i = 0; i < v.wheel_count && i < model.wheel_count; ++i) {
-			const bool contact = ((v.wheel_contact >> i) & 1u) != 0;
-			any_contact = any_contact || contact;
-			off_ground += contact ? 0u : 1u;
-		}
+		const VehicleWheelContact wheels = vehicle_wheel_contact(v, model.wheel_count);
 		// SOURCE: notes R5-VS1 Rule 2 (AngularVelocity w.y, RelativeVelocity |listener - chassis|, Roll (1 - up.y) / 2,
 		// Tilt forward.y, Velocity |v|, SpringCompression max (L - x) / L) and R5-VS2 3a (InteriorCam, #2045231802).
-		// STAND-IN: Contact has no second contact state, Slip no tyre slip ratios, RPM no fake rpm and Boost is 0.
-		// Settle: simulate those physics values.
+		// STAND-IN: RPM has no fake rpm and Boost is 0. Settle: the tank-steer fake rpm and a boosting engine.
 		auto &p = s.params;
 		p[size_t(P::AngularVelocity)] = v.angular_velocity.y;
-		p[size_t(P::Contact)] = any_contact ? 1.0f : 0.0f;
+		p[size_t(P::Contact)] = wheels.contact;
 		p[size_t(P::Gear)] = float(v.gear);
 		p[size_t(P::InDriverPos)] = s.running ? 1.0f : 0.0f;
 		p[size_t(P::InteriorCam)] = first_person ? 1.0f : 0.0f;
@@ -298,7 +314,7 @@ void vehicle_sound_sources(std::span<const host::PresentedVehicle> p_vehicles, c
 		p[size_t(P::RelativeVelocity)] = core::vec::length(core::vec::sub(p_view.listener.velocity, v.linear_velocity));
 		p[size_t(P::Roll)] = 0.5f * (1.0f - at.up.y);
 		p[size_t(P::Rpm)] = v.engine_rpm;
-		p[size_t(P::Slip)] = vehicle_slip_input(0.0f, off_ground, 0, speed);
+		p[size_t(P::Slip)] = vehicle_slip_input(wheels.slip_ratio_sum, wheels.off_ground, wheels.sliding, speed);
 		p[size_t(P::SpringCompression)] = spring_compression(v, model);
 		p[size_t(P::Throttle)] = v.throttle;
 		p[size_t(P::Tilt)] = at.forward.y;

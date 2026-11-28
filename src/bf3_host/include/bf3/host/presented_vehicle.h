@@ -65,6 +65,8 @@ struct PresentedVehicle {
 	std::array<PresentedVehicleSample, kVehicleWindow> window{};
 	float throttle = 0;
 	uint8_t wheel_contact = 0;
+	std::array<uint8_t, sim::kMaxVehicleWheels> wheel_grip{};
+	std::array<float, sim::kMaxVehicleWheels> wheel_slip_ratio{};
 
 	PresentedVehiclePose pose() const;
 };
