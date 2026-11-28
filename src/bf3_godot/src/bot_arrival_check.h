@@ -40,6 +40,7 @@ private:
 	void row(const std::string &p_name, bool p_pass, const std::string &p_detail);
 	void aim(Bf3LevelSession &r_session) const;
 	bool follow(const host::PresentationFrame &p_frame);
+	bool face_exit(const host::PresentationFrame &p_frame);
 	int hull_class(const BotArrivalInputs &p_in, uint16_t p_spawner) const;
 	bool find_arrival(const host::PresentationFrame &p_frame, const BotArrivalInputs &p_in, bool p_lock);
 	int find_exit(const host::PresentationFrame &p_frame, const BotArrivalInputs &p_in);
@@ -58,6 +59,7 @@ private:
 	uint16_t spawner_ = 0;
 	sim::Vec3 at_{};
 	float heading_ = 0.0f;
+	int out_slot_ = -1;
 	std::vector<uint8_t> crew_;
 	uint32_t rows_ = 0;
 	uint32_t failures_ = 0;

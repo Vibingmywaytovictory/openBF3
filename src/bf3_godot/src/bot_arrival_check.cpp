@@ -100,6 +100,27 @@ bool BotArrivalCheck::follow(const host::PresentationFrame &p_frame) {
 	return false;
 }
 
+bool BotArrivalCheck::face_exit(const host::PresentationFrame &p_frame) {
+	const sim::Vec3 hull = at_;
+	for (size_t i = 0; i < p_frame.other_count && i < p_frame.others.size(); ++i) {
+		const host::OtherTrack &o = p_frame.others[i];
+		if (int(o.slot) != out_slot_ || o.count == 0) {
+			continue;
+		}
+		const host::OtherSample *newest = &o.samples[0];
+		for (uint8_t k = 1; k < o.count && k < o.samples.size(); ++k) {
+			newest = o.samples[k].server_tick > newest->server_tick ? &o.samples[k] : newest;
+		}
+		at_ = newest->soldier.position;
+		const float dx = hull[0] - at_[0], dz = hull[2] - at_[2];
+		if (dx * dx + dz * dz > 0.01f) {
+			heading_ = std::atan2(dx, dz);
+		}
+		return true;
+	}
+	return false;
+}
+
 int BotArrivalCheck::hull_class(const BotArrivalInputs &p_in, uint16_t p_spawner) const {
 	if (p_in.vehicles == nullptr || p_spawner >= p_in.vehicles->spawners.size()) {
 		return -1;
@@ -237,6 +258,7 @@ bool BotArrivalCheck::step(Bf3LevelSession &r_session, const BotArrivalInputs &p
 						fmt("bot slot %d left spawner %u on foot in capture point %d, %.1f s after arriving", slot,
 								unsigned(spawner_), flag_at(*p_in.conquest, at_), waited_));
 				done_[size_t(class_)] = true;
+				out_slot_ = slot;
 				framed_ = 0.0;
 				phase_ = Phase::OutFrame;
 				return false;
@@ -253,6 +275,7 @@ bool BotArrivalCheck::step(Bf3LevelSession &r_session, const BotArrivalInputs &p
 		}
 		case Phase::OutFrame: {
 			follow(f);
+			face_exit(f);
 			aim(r_session);
 			framed_ += p_delta;
 			if (framed_ < kFrameSeconds) {

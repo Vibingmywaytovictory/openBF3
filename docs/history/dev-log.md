@@ -3774,3 +3774,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Bots: a squad member on foot is mobile (BF2's soldier Information carries a mobile plug-in; the host's soldier object has no mobile part), so on-foot leaders and members order their WPMoveTo goals through moveToGoalPos.
 * Bots: a member's order takes its strategic route (getRouteList): the decisions validate an area's distances when they order a squad to it, and a bot's current area is the control-point area holding it; conquest_bots holds routed orders and the defend patrol (spots and redraws) on every seed.
 * Tests: revert the drive rows' exclusion of a tank drive ended on foot in its start capture point; Small seed 2's flag-5 Abrams fails the 25 m check again (not fixed, see the commit).
+* Tests: godot.bot_arrival's crew-out shot frames the bot that got out, from beyond it towards its vehicle.
