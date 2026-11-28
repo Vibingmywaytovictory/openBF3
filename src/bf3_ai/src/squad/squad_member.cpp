@@ -1,11 +1,10 @@
-// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp, AIBot/WPMoveTo.cpp and
-// AIStrategicEntity/AIStrategicArea.cpp @c47317b (9 s path check, 0.01, 30 m formation distance, radius squared + 5)
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp and AIBot/SquadCoordinator.cpp @c47317b (9 s path check,
+// 0.01, 30 m formation distance, radius squared + 5, getValidSaPos)
 #include "bf3/ai/squad/squad_member.h"
 
 #include "bf3/ai/squad/squad_coordinator.h"
 #include "bf3/ai/squad/squad_formation.h"
 
-#include <algorithm>
 #include <cmath>
 
 namespace bf3::ai {
@@ -14,24 +13,36 @@ namespace {
 
 constexpr sim::Tick kPathCheckTicks = sim::seconds_to_ticks(9.0f);
 constexpr float kGoalDisplacedSq = 0.01f;
-// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (update drops a path below urgency 0.5, a member
-// orders a move only beyond 8 m squared of the goto position, isSameWaypointList keeps a list within 10 m squared).
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (update drops a path below urgency 0.5 or 4 m
+// from its goal unmoved, a member orders beyond 8 m squared, WPMoveTo(radius, 60, 2), isSameWaypointList within 10 m).
 constexpr float kDropPathUrgency = 0.5f;
+constexpr float kUnmovedDropSq = 16.0f;
 constexpr float kReorderSq = 8.0f;
+constexpr float kStepRadius = 60.0f;
 constexpr float kSameListSq = 100.0f;
-// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicArea.cpp @c47317b (findOrderPosition's 0.8
-// spread and twenty tries, orderNormalBot's goal radius of a quarter of the area size plus the unit's diameter).
-constexpr float kOrderSpread = 0.8f;
-constexpr int kOrderTries = 20;
-constexpr float kOrderRadiusShare = 0.25f;
-// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/WPMoveTo.cpp @c47317b (the last goal's 1.5 radius-squared scale and its
-// 0.1 to 1 clamp).
-constexpr float kGoalUrgencyScale = 1.5f;
-constexpr float kGoalUrgencyFloor = 0.1f;
 
 bool seated(const SquadPlayer &p_player) {
 	const AiObject *const vehicle = p_player.current_vehicle();
 	return vehicle != nullptr && vehicle != p_player.soldier();
+}
+
+bool same_waypoint_list(const WPMoveTo *p_current, const WPMoveTo &p_candidate) {
+	if (p_current == nullptr) {
+		return false;
+	}
+	std::vector<Vec3> a;
+	std::vector<Vec3> b;
+	p_current->coords(a);
+	p_candidate.coords(b);
+	if (a.empty() || a.size() != b.size()) {
+		return false;
+	}
+	for (size_t i = 0; i < a.size(); ++i) {
+		if (distance_sq(a[i], b[i]) > kSameListSq) {
+			return false;
+		}
+	}
+	return true;
 }
 }
 
@@ -55,17 +66,20 @@ void SquadMember::set_have_path(bool p_have_path) {
 	needs_path_ = !p_have_path;
 }
 
-// STAND-IN: of the pin's path drops only the defend spot's low urgency is here; not the 4 m unmoved drop, artillery,
-// slot 2 or the mission. Settle: follow SquadMember.cpp update @c47317b once members hold waypoint lists.
+// STAND-IN: of the pin's update, artillery, the idle soldier's switch to slot 2 and the mission acceptance are not
+// here. Settle: follow AIBot/SquadMember.cpp update @c47317b once artillery zones and squad orders reach the members.
 void SquadMember::update(sim::Tick p_tick) {
 	update_member_pos();
 	if (p_tick > path_check_tick_ + kPathCheckTicks) {
 		if (distance_sq(path_goal_, ordered_) > kGoalDisplacedSq) {
 			set_have_path(false);
 			path_goal_ = ordered_;
-		} else if (patrol_ && patrol_urgency() < kDropPathUrgency) {
-			set_have_path(false);
-			redraw_ = true;
+		} else if (bot_ != nullptr && position_valid_) {
+			if (waypoint_urgency() < kDropPathUrgency) {
+				set_have_path(false);
+			} else if (!moved_ && distance_sq(ordered_, position_) > kUnmovedDropSq) {
+				set_have_path(false);
+			}
 		}
 		path_check_tick_ = p_tick;
 	}
@@ -154,7 +168,9 @@ bool SquadMember::is_mobile() const {
 	if (vehicle == nullptr || !player_->is_alive() || player_->is_man_down()) {
 		return false;
 	}
-	return vehicle->mobile() != nullptr;
+	// INFERRED: a seat answers its vehicle's mobile part, as in update_member_pos. Settle: BF2's plug-ins on a seat's
+	// Information.
+	return vehicle->mobile() != nullptr || seated(*player_);
 }
 
 void SquadMember::hand_goal(const SquadGoal &p_goal) {
@@ -164,26 +180,34 @@ void SquadMember::hand_goal(const SquadGoal &p_goal) {
 	}
 }
 
-// STAND-IN: a member hands its bot a SquadGoal (the squad target or its slot) where BF2 drives the bot's waypoints.
-// Settle: port BF2's member movement once bots take waypoint lists.
+// STAND-IN: a member hands its bot a SquadGoal, the front of its WPMoveTo or its slot, where BF2 hands the bot the
+// waypoint list itself. Settle: port BF2's member movement once bots take waypoint lists.
 void SquadMember::move_with_formation() {
 	const SquadFormation &formation = squad_->formation();
 	SquadGoal goal;
 	if (formation.squad_member_index_at_slot(0) == member_index_) {
-		if (squad_->mission_status() == SquadMissionStatus::Accepted) {
+		const bool mission = squad_->mission_status() == SquadMissionStatus::Accepted;
+		if (mission && formation.should_squad_move_out()) {
+			Vec3 target = squad_->squad_goto_position();
+			valid_sa_pos(target);
+			if (!have_path_ && distance_sq(target, position_) > kReorderSq) {
+				move_to_goal_pos();
+			}
+		} else if (!have_path_) {
+			const SquadStrategy *const strategy = squad_->services().strategy;
+			if (strategy != nullptr && strategy->is_player_commander(side_ + 1)) {
+				move_to_goal_pos();
+			}
+		}
+		if (mission) {
 			goal.kind = SquadGoalKind::SquadTarget;
-			goal.position = squad_->squad_goto_position();
+			goal.position = waypoint_goal(squad_->squad_goto_position());
 		}
 		goal.max_speed = formation.formation_max_speed();
 		goal.wait_for_members = !formation.should_squad_move_out();
 	} else if (formation.slot_world_position(member_index_, goal.position)) {
 		goal.kind = SquadGoalKind::Slot;
-	}
-	ordered_ = goal.position;
-	if (goal.kind == SquadGoalKind::SquadTarget) {
-		const SquadStrategy *const strategy = squad_->services().strategy;
-		const bool commanded = strategy != nullptr && strategy->is_player_commander(side_ + 1);
-		goal.position = defend_position(goal.position, formation.should_squad_move_out() || commanded);
+		ordered_ = goal.position;
 	}
 	hand_goal(goal);
 }
@@ -192,83 +216,111 @@ void SquadMember::move_without_formation() {
 	if (bot_ == nullptr || !player_->is_alive()) {
 		return;
 	}
-	SquadGoal goal;
-	if (squad_->mission_status() == SquadMissionStatus::Accepted) {
-		goal.kind = SquadGoalKind::SquadTarget;
-		goal.position = squad_->squad_goto_position();
+	const SquadStrategy *const strategy = squad_->services().strategy;
+	const bool commanded = strategy != nullptr && strategy->is_player_commander(side_ + 1);
+	const bool mission = squad_->mission_status() == SquadMissionStatus::Accepted;
+	if (!have_path_) {
+		if (mission && distance_sq(squad_->squad_goto_position(), position_) > kReorderSq) {
+			move_to_goal_pos();
+		} else if (commanded) {
+			move_to_goal_pos();
+		}
 	}
-	ordered_ = goal.position;
-	if (goal.kind == SquadGoalKind::SquadTarget) {
-		goal.position = defend_position(goal.position, true);
+	SquadGoal goal;
+	if (mission) {
+		goal.kind = SquadGoalKind::SquadTarget;
+		goal.position = waypoint_goal(squad_->squad_goto_position());
 	}
 	hand_goal(goal);
 }
 
-// STAND-IN: the spot is the member's goal, where the pin orders a WPMoveTo; the attack arm (getControlpointPos) and the
-// route arms are not ported. Settle: port moveToGoalPos with the waypoint lists @c47317b.
-Vec3 SquadMember::defend_position(const Vec3 &p_goto, bool p_may_order) {
+// INFERRED: the strategic object closest to the squad's goto position is its assigned area, whose order position the
+// goto is. Settle: getClosestObject over BF3's strategic areas.
+bool SquadMember::valid_sa_pos(Vec3 &r_position) const {
 	const SquadArea *const area = squad_->squad_strategic_area_assignment();
-	AIRandom *const random = squad_->services().random;
-	const int side = side_ + 1;
-	if (area == nullptr || random == nullptr || area->status(side) != 0) {
-		patrol_.reset();
-		redraw_ = false;
-		return p_goto;
+	if (area == nullptr || !is_mobile()) {
+		return false;
 	}
-	if (patrol_ && patrol_area_ != area->index()) {
-		patrol_.reset();
-	}
-	const bool held = patrol_.has_value();
-	if (held && !redraw_) {
-		return *patrol_;
-	}
-	if (!p_may_order || !position_valid_ || !(distance_sq(p_goto, position_) > kReorderSq)) {
-		return held ? *patrol_ : p_goto;
-	}
-	const SquadWorld *const world = squad_->services().world;
-	Vec3 drawn{};
-	// WHY: getDistances routes an area to itself as [itself], so a member already in its area reaches orderNormalBot's
-	// one-object arm, findOrderPosition's spot, never the no-object arm's stay-put test.
-	if (!area->randomize_position(side, kOrderSpread, *random, drawn)) {
-		patrol_.reset();
-		return p_goto;
-	}
-	for (int tries = 1; world != nullptr && !world->is_valid_position(drawn) && tries < kOrderTries; ++tries) {
-		area->randomize_position(side, kOrderSpread, *random, drawn);
-	}
-	// STAND-IN: the spot is tested on the soldiers' map and falls back to its order position, where the pin uses the
-	// member's vehicle number. Settle: a validity test per map in SquadWorld.
-	const Vec3 spot = world == nullptr || world->is_valid_position(drawn) ? drawn : area->order_position(0);
-	redraw_ = false;
-	if (held && distance_sq(spot, *patrol_) <= kSameListSq) {
-		return *patrol_;
-	}
-	patrol_area_ = area->index();
-	patrol_ = spot;
-	if (SquadPatrolCounts *const counts = squad_->services().patrol) {
-		++counts->spots;
-		counts->redraws += held ? 1u : 0u;
-	}
-	return *patrol_;
+	r_position = area->order_position(player_->vehicle_number());
+	return true;
 }
 
-// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/WPMoveTo.cpp @c47317b (getUrgency of a last goal in an owned area: 0
-// within the goal radius or inside the area, else the distance beyond the area's size against 1.5 radii squared).
-float SquadMember::patrol_urgency() const {
-	const SquadArea *const area = squad_->squad_strategic_area_assignment();
-	if (!patrol_ || area == nullptr || !position_valid_) {
-		return 1.0f;
+// STAND-IN: the pin's follow-the-leader arm, its aircraft arm and its radio acknowledgements are not here.
+// Settle: follow moveToGoalPos @c47317b once shouldLeaveSquadLeader, air bots and the radio reach the members.
+void SquadMember::move_to_goal_pos() {
+	if (!is_mobile() || squad_->mission_status() != SquadMissionStatus::Accepted || bot_ == nullptr) {
+		return;
 	}
+	const SquadArea *const area = squad_->squad_strategic_area_assignment();
+	const SquadServices &services = squad_->services();
 	const int side = side_ + 1;
-	const float radius = std::ceil(area->size(side) * kOrderRadiusShare + 2.0f * vehicle_radius());
-	const float radius_sq = radius * radius;
-	float d_sq = distance_sq(*patrol_, position_);
-	if (!(radius_sq <= d_sq) || area->inside(position_)) {
+	const int map = player_->vehicle_number();
+	Vec3 goal = squad_->squad_goto_position();
+	valid_sa_pos(goal);
+	if (services.world != nullptr && !services.world->is_valid_position_on(goal, map)) {
+		return;
+	}
+	have_path_ = true;
+	SquadOrderGoals goals;
+	float radius = 0.0f;
+	SquadOrderRequest request;
+	request.side = side;
+	request.from_area = services.strategy != nullptr ? services.strategy->bot_current_area(player_id_, side) : -1;
+	request.goal = goal;
+	request.position = position_;
+	request.map = map;
+	request.diameter = vehicle_radius() + vehicle_radius();
+	if (area == nullptr || services.random == nullptr || !area->order_goals(request, *services.random, goals, radius)) {
+		goals.clear();
+		goals.emplace_back(goal, -1);
+		if (set_waypoints(goals, 0.0f)) {
+			ordered_ = goal;
+		}
+		return;
+	}
+	goal.y = area->height();
+	ordered_ = goal;
+	set_waypoints(goals, radius);
+}
+
+bool SquadMember::set_waypoints(const SquadOrderGoals &p_goals, float p_radius) {
+	const WaypointAreas *const areas = squad_->services().waypoint_areas;
+	if (areas == nullptr) {
+		return false;
+	}
+	auto candidate = std::make_unique<WPMoveTo>(p_radius, kStepRadius, p_goals, *areas);
+	const bool same = same_waypoint_list(waypoints_.get(), *candidate);
+	const SquadArea *const area = squad_->squad_strategic_area_assignment();
+	const bool defending = area != nullptr && area->status(side_ + 1) == 0;
+	if (defending && !same && squad_->services().patrol != nullptr) {
+		++squad_->services().patrol->spots;
+		squad_->services().patrol->redraws += waypoints_ != nullptr && waypoints_area_ == area->index() ? 1u : 0u;
+	}
+	if (same) {
+		return false;
+	}
+	waypoints_ = std::move(candidate);
+	waypoints_area_ = area != nullptr ? area->index() : -1;
+	return true;
+}
+
+float SquadMember::waypoint_urgency() {
+	if (waypoints_ == nullptr) {
 		return 0.0f;
 	}
-	d_sq -= area->size(side) * area->size(side);
-	const float scaled = radius_sq * kGoalUrgencyScale;
-	return std::clamp(d_sq / scaled, kGoalUrgencyFloor, 1.0f);
+	WaypointBot bot;
+	bot.side = side_ + 1;
+	bot.smallest_radius = vehicle_radius();
+	return waypoints_->urgency(position_, bot);
+}
+
+Vec3 SquadMember::waypoint_goal(const Vec3 &p_fallback) {
+	Vec3 out = p_fallback;
+	if (waypoints_ != nullptr && position_valid_) {
+		waypoint_urgency();
+		waypoints_->goal_point(out);
+	}
+	return out;
 }
 
 float SquadMember::vehicle_radius() const {

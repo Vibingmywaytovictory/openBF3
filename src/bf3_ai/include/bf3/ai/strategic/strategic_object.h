@@ -10,7 +10,9 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace bf3::ai {
@@ -28,6 +30,8 @@ enum class StrategicStatus : uint8_t { Owned = 0, Hostile = 1, Neutral = 2, Unkn
 
 inline constexpr uint32_t kNoControlPoint = 0xFFFFFFFFu;
 inline constexpr int kDefaultTacticalStatus = 25;
+
+using OrderGoals = std::list<std::pair<Vec3, int>>;
 
 class EnemyStatistics {
 public:
@@ -301,6 +305,15 @@ public:
 	void validate_distances(int p_side);
 	const std::list<AreaDistanceInfo> &distances(int p_side) const { return distances_[size_t(p_side - 1)]; }
 	const std::list<const AIStrategicObject *> *route(int p_side, int p_group, const AIStrategicObject *p_to) const;
+	const std::list<const AIStrategicObject *> *route_from(int p_side, int p_from_index) const;
+	bool is_orderable_control_point(int p_side) const;
+	bool valid_order_position(int p_map, const Vec3 &p_position) const;
+	void control_point_pos(const AIStrategicObject &p_object, int p_side, int p_map, const Vec3 &p_from,
+			AIRandom &r_random, Vec3 &r_position) const;
+	void find_order_position(
+			const AIStrategicObject &p_object, int p_side, int p_map, AIRandom &r_random, Vec3 &r_position) const;
+	float order_normal_goals(int p_side, std::span<const AIStrategicObject *const> p_objects, const Vec3 &p_bot,
+			int p_map, float p_diameter, AIRandom &r_random, OrderGoals &r_goals) const;
 	bool is_inside(const Vec2 &p_point) const;
 	bool is_inside(const Vec3 &p_point) const { return is_inside(Vec2{ p_point.x, p_point.z }); }
 

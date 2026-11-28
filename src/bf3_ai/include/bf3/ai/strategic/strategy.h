@@ -2,6 +2,7 @@
 #pragma once
 
 #include "bf3/ai/behaviour/behaviours.h"
+#include "bf3/ai/bot/waypoints.h"
 #include "bf3/ai/squad/squad_coordinator.h"
 #include "bf3/ai/squad/squad_world.h"
 #include "bf3/ai/strategic/sai.h"
@@ -137,15 +138,30 @@ public:
 	bool is_control_point() const override { return area_->from_control_point(); }
 	Vec3 order_position(int p_map) const override { return area_->order_position(p_map); }
 	float size(int p_side) const override { return area_->size(p_side); }
-	bool randomize_position(int p_side, float p_scale, AIRandom &r_random, Vec3 &r_position) const override {
-		area_->randomize_pos(p_side, p_scale, r_random, r_position);
-		return true;
-	}
 	bool inside(const Vec3 &p_position) const override { return area_->is_inside(p_position); }
+	float height() const override { return area_->height(); }
+	bool order_goals(const SquadOrderRequest &p_request, AIRandom &r_random, SquadOrderGoals &r_goals,
+			float &r_radius) const override;
 	const AIStrategicArea &area() const { return *area_; }
 
 private:
 	const AIStrategicArea *area_;
+};
+
+class StrategicWaypointAreas final : public WaypointAreas {
+public:
+	StrategicWaypointAreas(const AIStrategicObjectManager &p_objects, AIRandom &r_random) :
+			objects_(&p_objects), random_(&r_random) {}
+
+	bool exists(int p_area) const override { return objects_->strategic_object(p_area) != nullptr; }
+	bool owned(int p_area, int p_side) const override;
+	bool inside(int p_area, const Vec3 &p_position) const override;
+	float size(int p_area, int p_side) const override;
+	void randomize_position(int p_area, int p_side, float p_fraction, Vec3 &r_position) const override;
+
+private:
+	const AIStrategicObjectManager *objects_;
+	AIRandom *random_;
 };
 
 struct StrategyStats {

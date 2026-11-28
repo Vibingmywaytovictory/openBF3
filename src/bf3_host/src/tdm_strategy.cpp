@@ -94,6 +94,8 @@ core::Result<std::unique_ptr<TdmStrategy>> TdmStrategy::create(GameServer &r_ser
 	ai::SquadServices squad_services;
 	squad_services.world = s->world_.get();
 	squad_services.random = s->squad_random_.get();
+	s->waypoint_areas_ = std::make_unique<ai::StrategicWaypointAreas>(s->world_->strategic(), *s->squad_random_);
+	squad_services.waypoint_areas = s->waypoint_areas_.get();
 	squad_services.patrol = &s->patrol_counts_;
 	squad_services.squads = s->service_.get();
 	squad_services.strategy = s.get();
@@ -235,6 +237,15 @@ int TdmStrategy::spawn_kit(int p_player_id) const {
 
 bool TdmStrategy::is_player_commander(int) const {
 	return false;
+}
+
+int TdmStrategy::bot_current_area(int p_player_id, int p_side) const {
+	const ai::Sai *const s = sai(p_side);
+	if (s == nullptr || p_player_id < 0 || size_t(p_player_id) >= bots_.size() ||
+			bots_[size_t(p_player_id)] == nullptr) {
+		return -1;
+	}
+	return s->bot_current_pos(int(bots_[size_t(p_player_id)]->bot().bot_id()));
 }
 
 bool TdmStrategy::own_all_takeable_control_points(int p_side) const {

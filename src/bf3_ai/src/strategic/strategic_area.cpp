@@ -15,6 +15,17 @@
 
 namespace bf3::ai {
 
+namespace {
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicArea.cpp @c47317b (getControlpointPos's 0.8 of the
+// radius, findOrderPosition's 0.8 spread, twenty candidate checks each, orderNormalBot's quarter of the area size).
+constexpr float kControlPointScale = 0.8f;
+constexpr float kOrderSpread = 0.8f;
+constexpr int kOrderPositionTries = 20;
+constexpr float kOrderRadiusShare = 0.25f;
+
+}
+
 AIStrategicArea::AIStrategicArea(
 		const std::string &p_name, uint32_t p_control_point, float p_radius, const StrategicServices &p_services) :
 		AIStrategicObject(p_radius, -666.0f), services_(p_services), name_(p_name), control_point_(p_control_point) {
@@ -104,6 +115,134 @@ void AIStrategicArea::init_order_positions() {
 		data.island = island;
 	}
 	order_positions_initialised_ = true;
+}
+
+// INFERRED: an area made from a control point carries BF2's ControlPoint type flag, which openBF3 does not set.
+// Settle: BF2's area type flags for a Conquest flag area.
+bool AIStrategicArea::is_orderable_control_point(int p_side) const {
+	return from_control_point_ && control_point_ != kNoControlPoint && status(p_side) != StrategicStatus::Owned;
+}
+
+// INFERRED: isValidPosition's polygon test on the ordering area's island; an area whose island is unknown on the map
+// takes any polygon. Settle: IAIPathfinding::isValidPosition in BF2's engine.
+bool AIStrategicArea::valid_order_position(int p_map, const Vec3 &p_position) const {
+	if (services_.game == nullptr || p_map < 0 || size_t(p_map) >= map_data_.size()) {
+		return false;
+	}
+	uint32_t polygon = 0xFFFFFFFFu;
+	uint32_t island = 0xFFFFFFFFu;
+	Vec3 on{};
+	if (!services_.game->polygon(p_position, p_map, polygon, island, on)) {
+		return false;
+	}
+	const uint32_t wanted = map_data_[size_t(p_map)].island;
+	return wanted == 0xFFFFFFFFu || island == wanted;
+}
+
+void AIStrategicArea::control_point_pos(const AIStrategicObject &p_object, int p_side, int p_map, const Vec3 &p_from,
+		AIRandom &r_random, Vec3 &r_position) const {
+	bool active = true;
+	float radius = 1.0f;
+	Vec3 point{};
+	if (services_.game != nullptr) {
+		services_.game->control_point_info(control_point_, point, radius, active);
+	}
+	const float distance = std::sqrt(distance_sq(point, p_from));
+	float scale = kControlPointScale;
+	float spread = radius;
+	if (active) {
+		if (kControlPointScale * radius > distance && valid_order_position(p_map, p_from)) {
+			r_position = p_from;
+			return;
+		}
+	} else {
+		const Vec2 &anchor = position(p_side);
+		const float extent = std::hypot(anchor.x - centre_.x, anchor.y - centre_.y);
+		const float twice = extent + extent;
+		if (twice > distance && valid_order_position(p_map, p_from)) {
+			r_position = p_from;
+			return;
+		}
+		scale = 1.0f;
+		spread = twice;
+	}
+	r_position = { point.x, height_, point.z };
+	p_object.randomize_controlpoint_pos(scale, spread, r_random, r_position);
+	for (int tries = 0; tries < kOrderPositionTries; ++tries) {
+		if (valid_order_position(p_map, r_position)) {
+			return;
+		}
+		r_position = { point.x, height_, point.z };
+		p_object.randomize_controlpoint_pos(scale, spread, r_random, r_position);
+	}
+	r_position = p_object.order_position(p_map);
+}
+
+void AIStrategicArea::find_order_position(
+		const AIStrategicObject &p_object, int p_side, int p_map, AIRandom &r_random, Vec3 &r_position) const {
+	p_object.randomize_pos(p_side, kOrderSpread, r_random, r_position);
+	for (int tries = 0; tries < kOrderPositionTries; ++tries) {
+		if (valid_order_position(p_map, r_position)) {
+			return;
+		}
+		p_object.randomize_pos(p_side, kOrderSpread, r_random, r_position);
+	}
+	r_position = p_object.order_position(p_map);
+}
+
+// WHY: BF3 ships no strategic waypoints (SAWayPoint), so every arm's waypoint pick between two areas finds no candidate
+// and adds no goal, as the pin does for an empty waypoint list.
+float AIStrategicArea::order_normal_goals(int p_side, std::span<const AIStrategicObject *const> p_objects,
+		const Vec3 &p_bot, int p_map, float p_diameter, AIRandom &r_random, OrderGoals &r_goals) const {
+	Vec3 position{};
+	if (p_objects.empty()) {
+		if (is_orderable_control_point(p_side)) {
+			control_point_pos(*this, p_side, p_map, p_bot, r_random, position);
+			r_goals.emplace_back(position, index_);
+			return 0.0f;
+		}
+		if (is_inside(p_bot) && valid_order_position(p_map, p_bot)) {
+			position = p_bot;
+		} else {
+			find_order_position(*this, p_side, p_map, r_random, position);
+		}
+		r_goals.emplace_back(position, index_);
+		return size(p_side) * kOrderRadiusShare + p_diameter;
+	}
+	if (p_objects.size() == 1) {
+		const AIStrategicObject &object = *p_objects.front();
+		if (&object == this && is_orderable_control_point(p_side)) {
+			control_point_pos(*this, p_side, p_map, p_bot, r_random, position);
+			r_goals.emplace_back(position, index_);
+			return 0.0f;
+		}
+		find_order_position(object, p_side, p_map, r_random, position);
+		r_goals.emplace_back(position, index_);
+		return object.size(p_side) * kOrderRadiusShare + p_diameter;
+	}
+	float radius = 0.0f;
+	for (const AIStrategicObject *object : p_objects) {
+		if (object == this && is_orderable_control_point(p_side)) {
+			control_point_pos(*this, p_side, p_map, p_bot, r_random, position);
+			r_goals.emplace_back(position, index_);
+			radius = 0.0f;
+		} else {
+			find_order_position(*object, p_side, p_map, r_random, position);
+			r_goals.emplace_back(position, object->index());
+			radius = object->size(p_side) * kOrderRadiusShare + p_diameter;
+		}
+	}
+	return radius;
+}
+
+const std::list<const AIStrategicObject *> *AIStrategicArea::route_from(int p_side, int p_from_index) const {
+	const GroupDistances &group = groups_[size_t(p_side - 1)][0];
+	for (const auto &[from, route] : group.routes) {
+		if (from->index() == p_from_index) {
+			return &route;
+		}
+	}
+	return nullptr;
 }
 
 Vec3 AIStrategicArea::order_position(int p_map) const {

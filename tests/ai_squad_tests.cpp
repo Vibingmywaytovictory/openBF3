@@ -306,8 +306,9 @@ struct Area final : SquadArea {
 };
 
 struct PatrolArea final : SquadArea {
+	int owner_status = 0;
 	int index() const override { return 4; }
-	int status(int) const override { return 0; }
+	int status(int) const override { return owner_status; }
 	bool is_takeable() const override { return true; }
 	bool control_point(Vec3 &r_position, float &r_radius) const override {
 		r_position = { 50.0f, 0.0f, 50.0f };
@@ -316,14 +317,29 @@ struct PatrolArea final : SquadArea {
 	}
 	Vec3 order_position(int) const override { return { 50.0f, 0.0f, 50.0f }; }
 	float size(int) const override { return 8.0f; }
-	bool randomize_position(int, float p_scale, AIRandom &r_random, Vec3 &r_position) const override {
-		r_position = { 40.0f + 20.0f * p_scale * r_random.next_float(), 0.0f,
-			40.0f + 20.0f * p_scale * r_random.next_float() };
-		return true;
-	}
 	bool inside(const Vec3 &p_at) const override {
 		return p_at.x >= 40.0f && p_at.x <= 60.0f && p_at.z >= 40.0f && p_at.z <= 60.0f;
 	}
+	bool order_goals(const SquadOrderRequest &p_request, AIRandom &r_random, SquadOrderGoals &r_goals,
+			float &r_radius) const override {
+		++orders;
+		last_request = p_request;
+		const Vec3 spot{ 40.0f + 16.0f * r_random.next_float(), 0.0f, 40.0f + 16.0f * r_random.next_float() };
+		r_goals.emplace_back(spot, index());
+		r_radius = size(p_request.side) * 0.25f + p_request.diameter;
+		return true;
+	}
+	mutable int orders = 0;
+	mutable SquadOrderRequest last_request;
+};
+
+struct PatrolWaypointAreas final : WaypointAreas {
+	const PatrolArea *area = nullptr;
+	bool exists(int p_area) const override { return p_area == area->index(); }
+	bool owned(int p_area, int p_side) const override { return exists(p_area) && area->status(p_side) == 0; }
+	bool inside(int, const Vec3 &p_position) const override { return area->inside(p_position); }
+	float size(int, int p_side) const override { return area->size(p_side); }
+	void randomize_position(int, int, float, Vec3 &) const override {}
 };
 
 void join_bots(World &r_world, SquadCoordinator &r_squad, std::initializer_list<int> p_ids, Vec3 p_where) {
@@ -671,19 +687,22 @@ TEST_SUITE("ai-squad") {
 	}
 
 	TEST_CASE(
-			"SquadMember: a squad defending an owned area goes to a random valid spot in it, keeps it while the "
-			"spot's goal urgency holds, and at a 9 s path check with the member inside the area draws again; a draw "
-			"within 10 m of the spot keeps it (isSameWaypointList), and within 8 m squared of the goto no order goes") {
+			"SquadMember: a squad defending an owned area goes to the area's WPMoveTo goal (moveToGoalPos), keeps it "
+			"while its urgency holds, and at a 9 s path check with the member inside the area orders again; an order "
+			"within 10 m of the goal keeps it (isSameWaypointList), and within 8 m squared of the goto no order goes") {
 		World world;
 		AIRandom random(AIRandom::seed_for(7, 1));
 		random.init();
 		SquadPatrolCounts counts;
+		PatrolArea area;
+		PatrolWaypointAreas areas;
+		areas.area = &area;
 		SquadServices services = world.services();
 		services.random = &random;
 		services.patrol = &counts;
+		services.waypoint_areas = &areas;
 		SquadCoordinator squad(services, 0, 0);
 		join_bots(world, squad, { 1 }, { 0.0f, 0.0f, 0.0f });
-		PatrolArea area;
 		squad.assign_squad(&area, { 50.0f, 0.0f, 50.0f }, SquadOrder::Defend, SquadMissionStatus::Accepted);
 		squad.update(++world.tick);
 		const FakeBot &bot = *world.bots.at(1);
@@ -698,6 +717,10 @@ TEST_SUITE("ai-squad") {
 		CHECK(first.z <= 56.0f);
 		CHECK(distance_sq(first, { 50.0f, 0.0f, 50.0f }) > 0.0f);
 		CHECK(counts.spots == 1u);
+		CHECK(area.last_request.side == 1);
+		CHECK(area.last_request.diameter == doctest::Approx(0.8f));
+		REQUIRE(squad.squad_member(0)->waypoints() != nullptr);
+		CHECK(squad.squad_member(0)->waypoints()->radius() == doctest::Approx(2.8f));
 		const sim::Tick check = sim::seconds_to_ticks(9.0f) + 1u;
 		world.tick += check;
 		squad.update(world.tick);
@@ -732,6 +755,42 @@ TEST_SUITE("ai-squad") {
 		held.assign_squad(&area, { 50.0f, 0.0f, 50.0f }, SquadOrder::Defend, SquadMissionStatus::Accepted);
 		held.update(++plain.tick);
 		CHECK(distance_sq(plain.bots.at(1)->goal.position, { 50.0f, 0.0f, 50.0f }) == 0.0f);
+	}
+
+	TEST_CASE("SquadMember::update: at a 9 s path check a member that has not moved and is more than 4 m from its "
+			  "ordered goal drops its path and orders again; a moving member keeps it") {
+		World world;
+		AIRandom random(AIRandom::seed_for(5, 1));
+		random.init();
+		PatrolArea area;
+		area.owner_status = 1;
+		PatrolWaypointAreas areas;
+		areas.area = &area;
+		SquadServices services = world.services();
+		services.random = &random;
+		services.waypoint_areas = &areas;
+		SquadCoordinator squad(services, 0, 0);
+		join_bots(world, squad, { 1 }, { 0.0f, 0.0f, 0.0f });
+		squad.assign_squad(&area, { 50.0f, 0.0f, 50.0f }, SquadOrder::Attack, SquadMissionStatus::Accepted);
+		const sim::Tick check = sim::seconds_to_ticks(9.0f) + 1u;
+		for (int k = 0; k < 3; ++k) {
+			world.tick += check;
+			squad.update(world.tick);
+		}
+		const int still = area.orders;
+		CHECK(still > 0);
+		world.tick += check;
+		squad.update(world.tick);
+		squad.update(++world.tick);
+		CHECK(area.orders == still + 1);
+		world.players[1]->body.velocity = { 3.0f, 0.0f, 0.0f };
+		squad.update(++world.tick);
+		const int moving = area.orders;
+		for (int k = 0; k < 3; ++k) {
+			world.tick += check;
+			squad.update(world.tick);
+		}
+		CHECK(area.orders == moving);
 	}
 
 	TEST_CASE("SquadMember: a seated member takes its radius and its moving from its vehicle, whose seat carries no "

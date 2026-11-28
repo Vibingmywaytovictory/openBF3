@@ -1,5 +1,5 @@
-// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/Main/StrategyManager.cpp @c47317b (StrategyManager; the StrategyDecisions bodies
-// are openBF3's)
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/Main/StrategyManager.cpp and AIBot/SquadMember.cpp @c47317b (StrategyManager,
+// the route of moveToGoalPos; the StrategyDecisions bodies are openBF3's)
 #include "bf3/ai/strategic/strategy.h"
 
 #include "bf3/ai/squad/squad_coordinator.h"
@@ -582,4 +582,48 @@ int StrategyDecisions::release_squads_from_object(Sai &, int p_object, int p_sid
 	return released;
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (moveToGoalPos: the target area's route from the
+// bot's current area, its first area dropped when the bot is nearer the goal, handed to orderNormalBot).
+bool StrategicSquadArea::order_goals(
+		const SquadOrderRequest &p_request, AIRandom &r_random, SquadOrderGoals &r_goals, float &r_radius) const {
+	const std::list<const AIStrategicObject *> *route = area_->route_from(p_request.side, p_request.from_area);
+	if (route == nullptr) {
+		return false;
+	}
+	std::vector<const AIStrategicObject *> objects(route->begin(), route->end());
+	if (objects.size() > 1) {
+		const Vec2 &first = objects.front()->position(p_request.side);
+		const float dx = p_request.goal.x - p_request.position.x;
+		const float dz = p_request.goal.z - p_request.position.z;
+		const float fx = p_request.goal.x - first.x;
+		const float fz = p_request.goal.z - first.y;
+		if (dx * dx + dz * dz < fz * fz + fx * fx) {
+			objects.erase(objects.begin());
+		}
+	}
+	r_radius = area_->order_normal_goals(
+			p_request.side, objects, p_request.position, p_request.map, p_request.diameter, r_random, r_goals);
+	return true;
+}
+
+bool StrategicWaypointAreas::owned(int p_area, int p_side) const {
+	const AIStrategicObject *const object = objects_->strategic_object(p_area);
+	return object != nullptr && object->status(p_side) == StrategicStatus::Owned;
+}
+
+bool StrategicWaypointAreas::inside(int p_area, const Vec3 &p_position) const {
+	const auto *const area = dynamic_cast<const AIStrategicArea *>(objects_->strategic_object(p_area));
+	return area != nullptr && area->is_inside(p_position);
+}
+
+float StrategicWaypointAreas::size(int p_area, int p_side) const {
+	const AIStrategicObject *const object = objects_->strategic_object(p_area);
+	return object != nullptr ? object->size(p_side) : 0.0f;
+}
+
+void StrategicWaypointAreas::randomize_position(int p_area, int p_side, float p_fraction, Vec3 &r_position) const {
+	if (const AIStrategicObject *const object = objects_->strategic_object(p_area)) {
+		object->randomize_pos(p_side, p_fraction, *random_, r_position);
+	}
+}
 }

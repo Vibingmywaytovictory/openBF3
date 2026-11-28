@@ -141,9 +141,10 @@ public:
 	}
 	void set_ai(bool p_ai) { ai_ = p_ai; }
 	void set_vehicle(SlotObject *p_vehicle) { vehicle_ = p_vehicle; }
-	void set_vehicle_body(float p_radius, const ai::Vec3 &p_speed) {
+	void set_vehicle_body(float p_radius, const ai::Vec3 &p_speed, int p_map) {
 		vehicle_radius_ = p_radius;
 		vehicle_speed_ = p_speed;
+		vehicle_map_ = p_map;
 	}
 
 	int id() const override { return slot_; }
@@ -158,6 +159,7 @@ public:
 	ai::AiObject *current_vehicle() const override { return alive_ && vehicle_ != nullptr ? vehicle_ : soldier(); }
 	float seated_vehicle_radius() const override { return vehicle_radius_; }
 	ai::Vec3 seated_vehicle_speed() const override { return vehicle_speed_; }
+	int vehicle_number() const override { return vehicle_map_; }
 
 private:
 	uint8_t slot_ = 0;
@@ -165,6 +167,7 @@ private:
 	SlotObject *vehicle_ = nullptr;
 	float vehicle_radius_ = 0.0f;
 	ai::Vec3 vehicle_speed_{};
+	int vehicle_map_ = kInfantryNavMap;
 	int side_ = 0;
 	bool alive_ = false;
 	bool down_ = false;
@@ -393,12 +396,13 @@ void HostAiWorld::step(const ServerView &p_view, std::span<const sim::bots::Hear
 		m.seats[s].set_side(team);
 		m.seats[s].place(states[s].position, states[s].yaw, states[s].pose);
 		m.players[s].set_vehicle(seated ? &m.seats[s] : nullptr);
-		m.players[s].set_vehicle_body(0.0f, {});
+		m.players[s].set_vehicle_body(0.0f, {}, kInfantryNavMap);
 		if (const std::optional<VehicleSeat> in = seated ? p_view.server_vehicles()->seat_of(slot) : std::nullopt) {
 			const ServerVehicles &vehicles = *p_view.server_vehicles();
 			const LevelVehicleKind &kind = vehicles.level()->kinds[vehicles.level()->spawners[in->vehicle].kind];
 			const sim::Vec3 v = vehicles.world()->state(sim::VehicleSlot(in->vehicle)).body.linear_velocity;
-			m.players[s].set_vehicle_body(change_vehicle_radius(kind), { v[0], v[1], v[2] });
+			m.players[s].set_vehicle_body(change_vehicle_radius(kind), { v[0], v[1], v[2] },
+					m.vehicle_query != nullptr ? kVehicleNavMap : kInfantryNavMap);
 		}
 		for (int side = 1; side <= 2; ++side) {
 			if (m.alive[s] != 0 && team == side) {
@@ -717,6 +721,16 @@ ai::SquadBot *HostAiWorld::bot_from_player_id(int p_player_id) const {
 
 bool HostAiWorld::is_valid_position(const ai::Vec3 &p_position) const {
 	return inside_combat_area(p_position);
+}
+
+bool HostAiWorld::is_valid_position_on(const ai::Vec3 &p_position, int p_map) const {
+	if (p_map == kInfantryNavMap) {
+		return is_valid_position(p_position);
+	}
+	uint32_t poly = 0;
+	uint32_t island = 0;
+	ai::Vec3 on{};
+	return inside_combat_area(p_position) && polygon(p_position, p_map, poly, island, on);
 }
 
 void HostAiWorld::set_squad_bot(uint8_t p_slot, ai::SquadBot *p_bot) {

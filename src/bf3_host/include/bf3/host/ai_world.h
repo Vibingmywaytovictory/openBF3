@@ -107,6 +107,7 @@ public:
 	std::vector<ai::SquadPlayer *> all_players() const override;
 	ai::SquadBot *bot_from_player_id(int p_player_id) const override;
 	bool is_valid_position(const ai::Vec3 &p_position) const override;
+	bool is_valid_position_on(const ai::Vec3 &p_position, int p_map) const override;
 	void set_squad_bot(uint8_t p_slot, ai::SquadBot *p_bot);
 
 	struct Impl;

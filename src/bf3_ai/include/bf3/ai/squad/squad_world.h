@@ -5,6 +5,8 @@
 
 #include <cmath>
 #include <cstdint>
+#include <list>
+#include <utility>
 #include <vector>
 
 namespace bf3::ai {
@@ -12,6 +14,9 @@ namespace bf3::ai {
 class AIRandom;
 class InformationManager;
 class SquadMember;
+class WaypointAreas;
+
+using SquadOrderGoals = std::list<std::pair<Vec3, int>>;
 
 inline float distance_sq(const Vec3 &p_a, const Vec3 &p_b) {
 	const float dx = p_a.x - p_b.x;
@@ -37,6 +42,7 @@ public:
 	virtual AiObject *current_vehicle() const = 0;
 	virtual float seated_vehicle_radius() const { return 0.0f; }
 	virtual Vec3 seated_vehicle_speed() const { return {}; }
+	virtual int vehicle_number() const { return 0; }
 };
 
 enum class SquadGoalKind : uint8_t { None, Slot, SquadTarget };
@@ -65,6 +71,15 @@ public:
 	virtual void request_new_commander_order(int p_squad, const SquadPlayer &p_player) = 0;
 };
 
+struct SquadOrderRequest {
+	int side = 0;
+	int from_area = -1;
+	Vec3 goal{};
+	Vec3 position{};
+	int map = 0;
+	float diameter = 0.0f;
+};
+
 class SquadArea {
 public:
 	virtual ~SquadArea() = default;
@@ -75,8 +90,9 @@ public:
 	virtual bool is_control_point() const { return false; }
 	virtual Vec3 order_position(int) const { return {}; }
 	virtual float size(int) const { return 0.0f; }
-	virtual bool randomize_position(int, float, AIRandom &, Vec3 &) const { return false; }
 	virtual bool inside(const Vec3 &) const { return false; }
+	virtual float height() const { return 0.0f; }
+	virtual bool order_goals(const SquadOrderRequest &, AIRandom &, SquadOrderGoals &, float &) const { return false; }
 };
 
 class SquadStrategy {
@@ -85,6 +101,7 @@ public:
 	virtual bool is_player_commander(int p_side) const = 0;
 	virtual bool own_all_takeable_control_points(int p_side) const = 0;
 	virtual bool have_any_owned_and_takeable_control_points(int p_side) const = 0;
+	virtual int bot_current_area(int, int) const { return -1; }
 };
 
 class SquadWorld {
@@ -97,6 +114,9 @@ public:
 	virtual std::vector<SquadPlayer *> all_players() const = 0;
 	virtual SquadBot *bot_from_player_id(int p_player_id) const = 0;
 	virtual bool is_valid_position(const Vec3 &p_position) const = 0;
+	virtual bool is_valid_position_on(const Vec3 &p_position, int p_map) const {
+		return p_map == 0 && is_valid_position(p_position);
+	}
 };
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadFormation.cpp @c47317b (setLineFormation's spacing 1.0).
@@ -120,6 +140,7 @@ struct SquadServices {
 	const SquadStrategy *strategy = nullptr;
 	const InformationManager *information = nullptr;
 	AIRandom *random = nullptr;
+	const WaypointAreas *waypoint_areas = nullptr;
 	SquadPatrolCounts *patrol = nullptr;
 	FormationTuning formation;
 };

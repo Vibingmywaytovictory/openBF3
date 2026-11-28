@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "bf3/ai/knowledge/information_factory.h"
+#include "bf3/ai/main/ai_random.h"
 #include "bf3/ai/main/ai_settings.h"
 #include "bf3/ai/nav/bot_navigation.h"
 #include "bf3/ai/nav/nav_clusters.h"
@@ -30,6 +31,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <future>
+#include <list>
 #include <map>
 #include <set>
 #include <thread>
@@ -112,9 +114,14 @@ public:
 	bool control_point_takeable(uint32_t p_id) const override { return p_id < takeable.size() && takeable[p_id]; }
 	float control_point_take_over_counter(uint32_t) const override { return 1.0f; }
 	float terrain_altitude(float, float) const override { return 2.0f; }
-	int number_of_maps() const override { return 1; }
-	bool polygon(
-			const ai::Vec3 &p_position, int, uint32_t &r_polygon, uint32_t &r_island, ai::Vec3 &r_on) const override {
+	int number_of_maps() const override { return maps; }
+	bool polygon(const ai::Vec3 &p_position, int p_map, uint32_t &r_polygon, uint32_t &r_island,
+			ai::Vec3 &r_on) const override {
+		for (const ai::Vec3 &point : points) {
+			if (p_map > 0 && std::hypot(p_position.x - point.x, p_position.z - point.z) < vehicle_hole) {
+				return false;
+			}
+		}
 		r_polygon = 7;
 		r_island = 3;
 		r_on = { p_position.x, p_position.y + 0.5f, p_position.z };
@@ -123,6 +130,8 @@ public:
 	std::vector<ai::Vec3> points;
 	std::vector<int> owners;
 	std::vector<bool> takeable;
+	int maps = 1;
+	float vehicle_hole = 0.0f;
 };
 
 class RecordingDecisions final : public ai::SaiDecisions {
@@ -380,6 +389,70 @@ TEST_SUITE("ai-world-unit") {
 		CHECK(changed);
 		CHECK(flag->status(2) == ai::StrategicStatus::Owned);
 		CHECK(sai2.own_all_takeable_control_points(2));
+	}
+
+	TEST_CASE("strategic objects: orderNormalBot's arms give a WPMoveTo goal list: a control point near the bot or "
+			  "drawn around it, an owned area's own spot, one goal per area on a route") {
+		FakeStrategicGame game;
+		game.points = { { 0.0f, 0.0f, 0.0f }, { 100.0f, 0.0f, 0.0f }, { 200.0f, 0.0f, 0.0f } };
+		game.owners = { 0, 1, 1 };
+		game.takeable = { true, true, true };
+		game.maps = 2;
+		game.vehicle_hole = 12.0f;
+		ai::StrategicServices services;
+		services.game = &game;
+		ai::AIStrategicObjectManager manager(services);
+		REQUIRE(manager.create_from_control_point("a", 0, 10.0f, ""));
+		REQUIRE(manager.create_from_control_point("b", 1, 10.0f, ""));
+		REQUIRE(manager.create_from_control_point("c", 2, 10.0f, ""));
+		REQUIRE(manager.add_two_way_neighbour("a", "b"));
+		REQUIRE(manager.add_two_way_neighbour("b", "c"));
+		manager.post_load_init_areas();
+		ai::AIStrategicArea &a = *manager.strategic_area("a");
+		ai::AIStrategicArea &b = *manager.strategic_area("b");
+		ai::AIStrategicArea &c = *manager.strategic_area("c");
+		a.set_status(1, ai::StrategicStatus::Neutral);
+		b.set_status(1, ai::StrategicStatus::Owned);
+		c.set_status(1, ai::StrategicStatus::Owned);
+
+		ai::AIRandom random(ai::AIRandom::seed_for(3, 1));
+		random.init();
+		CHECK(a.is_orderable_control_point(1));
+		CHECK_FALSE(b.is_orderable_control_point(1));
+		ai::OrderGoals goals;
+		CHECK(a.order_normal_goals(1, {}, { 300.0f, 0.0f, 0.0f }, 0, 0.8f, random, goals) == 0.0f);
+		REQUIRE(goals.size() == 1);
+		CHECK(goals.front().second == a.index());
+		const float drawn = std::hypot(goals.front().first.x, goals.front().first.z);
+		CHECK(drawn <= 8.0f);
+		CHECK(drawn >= 0.4f);
+		goals.clear();
+		a.order_normal_goals(1, {}, { 3.0f, 0.0f, 1.0f }, 0, 0.8f, random, goals);
+		REQUIRE(goals.size() == 1);
+		CHECK(goals.front().first.x == 3.0f);
+		CHECK(goals.front().first.z == 1.0f);
+
+		goals.clear();
+		const float size = b.size(1);
+		CHECK(b.order_normal_goals(1, {}, { 102.0f, 0.0f, 3.0f }, 0, 0.8f, random, goals) ==
+				doctest::Approx(size * 0.25f + 0.8f));
+		REQUIRE(goals.size() == 1);
+		CHECK(goals.front().first.x == 102.0f);
+
+		goals.clear();
+		const ai::AIStrategicObject *route[] = { &b, &a };
+		CHECK(a.order_normal_goals(1, route, { 200.0f, 0.0f, 0.0f }, 0, 0.8f, random, goals) == 0.0f);
+		REQUIRE(goals.size() == 2);
+		CHECK(goals.front().second == b.index());
+		CHECK(b.is_inside(goals.front().first));
+		CHECK(goals.back().second == a.index());
+		CHECK(std::hypot(goals.back().first.x, goals.back().first.z) <= 8.0f);
+
+		a.validate_distances(1);
+		const std::list<const ai::AIStrategicObject *> *from_c = a.route_from(1, c.index());
+		REQUIRE(from_c != nullptr);
+		CHECK(std::vector<const ai::AIStrategicObject *>(from_c->begin(), from_c->end()) ==
+				std::vector<const ai::AIStrategicObject *>{ &c, &b, &a });
 	}
 
 	TEST_CASE("sai: the staged update runs its stages in order within the budget and routes to the no-area stage") {

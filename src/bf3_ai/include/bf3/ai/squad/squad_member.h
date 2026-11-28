@@ -2,9 +2,10 @@
 // squared)
 #pragma once
 
+#include "bf3/ai/bot/waypoints.h"
 #include "bf3/ai/squad/squad_world.h"
 
-#include <optional>
+#include <memory>
 
 namespace bf3::ai {
 
@@ -36,6 +37,8 @@ public:
 	bool needs_path() const { return needs_path_; }
 	float formation_distance_sq() const { return formation_distance_sq_; }
 	const SquadGoal &goal() const { return goal_; }
+	const WPMoveTo *waypoints() const { return waypoints_.get(); }
+	const Vec3 &ordered_goal() const { return ordered_; }
 
 	void update(sim::Tick p_tick);
 	void update_formation_status();
@@ -51,8 +54,11 @@ public:
 
 private:
 	void hand_goal(const SquadGoal &p_goal);
-	Vec3 defend_position(const Vec3 &p_goto, bool p_may_order);
-	float patrol_urgency() const;
+	void move_to_goal_pos();
+	bool valid_sa_pos(Vec3 &r_position) const;
+	bool set_waypoints(const SquadOrderGoals &p_goals, float p_radius);
+	float waypoint_urgency();
+	Vec3 waypoint_goal(const Vec3 &p_fallback);
 
 	int squad_index_ = 0;
 	int member_index_ = 0;
@@ -72,9 +78,8 @@ private:
 	Vec3 path_goal_{};
 	SquadGoal goal_;
 	Vec3 ordered_{};
-	std::optional<Vec3> patrol_;
-	int patrol_area_ = -1;
-	bool redraw_ = false;
+	std::unique_ptr<WPMoveTo> waypoints_;
+	int waypoints_area_ = -1;
 };
 
 }
