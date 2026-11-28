@@ -1,0 +1,274 @@
+#include "bot_arrival_check.h"
+
+#include "level_session.h"
+
+#include "bf3/core/util/format.h"
+#include "bf3/host/level_vehicles.h"
+#include "bf3/net/protocol.h"
+#include "bf3/sim/logic/conquest_data.h"
+#include "bf3/sim/logic/conquest_rules.h"
+#include "bf3/sim/vehicles/vehicle_armament.h"
+
+#include <godot_cpp/variant/utility_functions.hpp>
+
+#include <algorithm>
+#include <cmath>
+
+namespace bf3::godot_side {
+
+using namespace godot;
+using bf3::core::fmt;
+
+namespace {
+
+constexpr double kArrivalTimeout = 300.0;
+constexpr double kOutTimeout = 60.0;
+constexpr double kFrameSeconds = 1.5;
+constexpr float kCameraBack = 12.0f;
+constexpr float kCameraUp = 6.0f;
+// WHY: the drive rows' bound on a tracked hull's drive; a vehicle taken at a flag's edge has not driven to it.
+constexpr float kDrivenMetres = 25.0f;
+constexpr const char *kClassNames[2] = { "tank", "jeep" };
+
+int flag_at(const sim::logic::ConquestParams &p_conquest, const sim::Vec3 &p_at) {
+	for (size_t i = 0; i < p_conquest.points.size(); ++i) {
+		const sim::logic::CapturePointParams &p = p_conquest.points[i].params;
+		if (p.type != sim::logic::CapturableType::UnableToChangeTeam && sim::logic::capture_point_contains(p, p_at)) {
+			return int(i);
+		}
+	}
+	return -1;
+}
+
+const net::PlayerRow *player_row(const host::PresentationFrame &p_frame, uint8_t p_slot) {
+	for (size_t i = 0; i < p_frame.player_count && i < p_frame.players.size(); ++i) {
+		if (p_frame.players[i].slot == p_slot) {
+			return &p_frame.players[i];
+		}
+	}
+	return nullptr;
+}
+
+bool is_bot(const host::PresentationFrame &p_frame, uint8_t p_slot) {
+	const net::PlayerRow *const row = player_row(p_frame, p_slot);
+	return row != nullptr && row->bot;
+}
+
+bool seated_anywhere(const host::PresentationFrame &p_frame, uint8_t p_slot) {
+	for (size_t i = 0; i < p_frame.vehicle_count && i < p_frame.vehicles.size(); ++i) {
+		const host::PresentedVehicle &v = p_frame.vehicles[i];
+		for (size_t k = 0; k < v.seat_count && k < v.occupants.size(); ++k) {
+			if (v.occupants[k] == p_slot) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+}
+
+BotArrivalCheck::BotArrivalCheck(std::string p_shots) : shots_(std::move(p_shots)) {}
+
+void BotArrivalCheck::row(const std::string &p_name, bool p_pass, const std::string &p_detail) {
+	++rows_;
+	failures_ += p_pass ? 0 : 1;
+	UtilityFunctions::print(
+			String::utf8(("BOT ARRIVAL ROW " + p_name + " " + (p_pass ? "PASS" : "FAIL") + " " + p_detail).c_str()));
+}
+
+void BotArrivalCheck::aim(Bf3LevelSession &r_session) const {
+	const float sy = std::sin(heading_), cy = std::cos(heading_);
+	const float pitch = -std::atan2(kCameraUp, kCameraBack);
+	r_session.mapper().script_view(heading_, pitch);
+	r_session.cameras().set_free(true);
+	r_session.cameras().place_free(
+			Vector3(at_[0] - sy * kCameraBack, at_[1] + kCameraUp, at_[2] - cy * kCameraBack), heading_, pitch);
+}
+
+bool BotArrivalCheck::follow(const host::PresentationFrame &p_frame) {
+	for (size_t i = 0; i < p_frame.vehicle_count && i < p_frame.vehicles.size(); ++i) {
+		const host::PresentedVehicle &v = p_frame.vehicles[i];
+		if (v.spawner != spawner_) {
+			continue;
+		}
+		at_ = v.com_position;
+		const core::Transform hull = sim::vehicles::hull_transform(v.rotation, {});
+		heading_ = std::atan2(hull.forward[0], hull.forward[2]);
+		return true;
+	}
+	return false;
+}
+
+int BotArrivalCheck::hull_class(const BotArrivalInputs &p_in, uint16_t p_spawner) const {
+	if (p_in.vehicles == nullptr || p_spawner >= p_in.vehicles->spawners.size()) {
+		return -1;
+	}
+	const host::LevelVehicleKind &kind = p_in.vehicles->kinds[p_in.vehicles->spawners[p_spawner].kind];
+	if (kind.model == nullptr) {
+		return -1;
+	}
+	return host::land_tracked(*kind.model) ? 0 : host::land_jeep(*kind.model) ? 1 : -1;
+}
+
+bool BotArrivalCheck::find_arrival(const host::PresentationFrame &p_frame, const BotArrivalInputs &p_in, bool p_lock) {
+	for (size_t i = 0; i < p_frame.vehicle_count && i < p_frame.vehicles.size(); ++i) {
+		const host::PresentedVehicle &v = p_frame.vehicles[i];
+		const uint8_t driver = v.seat_count > 0 ? v.occupants[0] : net::kNoVehicleOccupant;
+		if (driver == net::kNoVehicleOccupant || !is_bot(p_frame, driver)) {
+			start_flag_.erase(v.spawner);
+			start_at_.erase(v.spawner);
+			continue;
+		}
+		const int flag = flag_at(*p_in.conquest, v.com_position);
+		const auto [start, fresh] = start_flag_.try_emplace(v.spawner, flag);
+		start_at_.try_emplace(v.spawner, v.com_position);
+		const int cls = hull_class(p_in, v.spawner);
+		const sim::Vec3 &from = start_at_[v.spawner];
+		const float driven = std::hypot(v.com_position[0] - from[0], v.com_position[2] - from[2]);
+		if (!p_lock || fresh || cls < 0 || done_[size_t(cls)] || flag < 0 || flag == start->second ||
+				!(driven > kDrivenMetres)) {
+			continue;
+		}
+		class_ = cls;
+		flag_ = flag;
+		spawner_ = v.spawner;
+		driven_m_ = driven;
+		crew_.clear();
+		for (size_t k = 0; k < v.seat_count && k < v.occupants.size(); ++k) {
+			if (v.occupants[k] != net::kNoVehicleOccupant && is_bot(p_frame, v.occupants[k])) {
+				crew_.push_back(v.occupants[k]);
+			}
+		}
+		return true;
+	}
+	return false;
+}
+
+int BotArrivalCheck::find_exit(const host::PresentationFrame &p_frame, const BotArrivalInputs &p_in) {
+	for (size_t i = 0; i < p_frame.vehicle_count && i < p_frame.vehicles.size(); ++i) {
+		const host::PresentedVehicle &v = p_frame.vehicles[i];
+		if (v.spawner != spawner_) {
+			continue;
+		}
+		for (const uint8_t slot : crew_) {
+			const net::PlayerRow *const row = player_row(p_frame, slot);
+			if (row != nullptr && row->alive && !seated_anywhere(p_frame, slot) &&
+					flag_at(*p_in.conquest, v.com_position) >= 0) {
+				return slot;
+			}
+		}
+		for (size_t k = 0; k < v.seat_count && k < v.occupants.size(); ++k) {
+			const uint8_t slot = v.occupants[k];
+			if (slot != net::kNoVehicleOccupant && is_bot(p_frame, slot) &&
+					std::find(crew_.begin(), crew_.end(), slot) == crew_.end()) {
+				crew_.push_back(slot);
+			}
+		}
+		crew_.erase(std::remove_if(crew_.begin(), crew_.end(),
+							[&](uint8_t p_slot) {
+								const net::PlayerRow *const row = player_row(p_frame, p_slot);
+								return row == nullptr || !row->alive;
+							}),
+				crew_.end());
+		return -1;
+	}
+	return -2;
+}
+
+bool BotArrivalCheck::step(Bf3LevelSession &r_session, const BotArrivalInputs &p_in, double p_delta) {
+	const host::PresentationFrame &f = r_session.frame();
+	t_ += p_delta;
+	if (p_in.conquest == nullptr) {
+		row("conquest", false, "the level has no Conquest capture points");
+		phase_ = Phase::Done;
+		return true;
+	}
+	if (phase_ != Phase::Done && t_ > kArrivalTimeout) {
+		for (size_t c = 0; c < done_.size(); ++c) {
+			if (!done_[c]) {
+				row(std::string(kClassNames[c]) + "_crew_out", false,
+						fmt("no bot-driven %s reached a flag and let a bot out there within %.0f s", kClassNames[c],
+								kArrivalTimeout));
+			}
+		}
+		phase_ = Phase::Done;
+		return true;
+	}
+	const bool watching = phase_ == Phase::Watch;
+	if (find_arrival(f, p_in, watching) && watching) {
+		follow(f);
+		aim(r_session);
+		framed_ = 0.0;
+		phase_ = Phase::Arrive;
+		return false;
+	}
+	switch (phase_) {
+		case Phase::Watch:
+			return false;
+		case Phase::Arrive: {
+			const bool live = follow(f);
+			aim(r_session);
+			framed_ += p_delta;
+			if (live && framed_ < kFrameSeconds) {
+				return false;
+			}
+			const std::string name = std::string(kClassNames[class_]) + "_at_flag";
+			row(name, live,
+					fmt("spawner %u in capture point %d after %.1f s, %.1f m from where its bot driver took it, with "
+						"%zu "
+						"bots aboard, at %.1f %.1f %.1f",
+							unsigned(spawner_), flag_, t_, double(driven_m_), crew_.size(), double(at_[0]),
+							double(at_[1]), double(at_[2])));
+			if (!shots_.empty() && p_in.shot) {
+				row(name + "_shot", p_in.shot(shots_ + "/" + name + ".png"), shots_ + "/" + name + ".png");
+			}
+			waited_ = 0.0;
+			phase_ = live ? Phase::Out : Phase::Watch;
+			return false;
+		}
+		case Phase::Out: {
+			follow(f);
+			aim(r_session);
+			waited_ += p_delta;
+			const int slot = find_exit(f, p_in);
+			if (slot >= 0) {
+				row(std::string(kClassNames[class_]) + "_crew_out", true,
+						fmt("bot slot %d left spawner %u on foot in capture point %d, %.1f s after arriving", slot,
+								unsigned(spawner_), flag_at(*p_in.conquest, at_), waited_));
+				done_[size_t(class_)] = true;
+				framed_ = 0.0;
+				phase_ = Phase::OutFrame;
+				return false;
+			}
+			if (slot == -2 || waited_ > kOutTimeout) {
+				UtilityFunctions::print(
+						String::utf8(fmt("BOT ARRIVAL: spawner %u let no bot out within %.1f s; watching "
+										 "again",
+								unsigned(spawner_), waited_)
+										.c_str()));
+				phase_ = Phase::Watch;
+			}
+			return false;
+		}
+		case Phase::OutFrame: {
+			follow(f);
+			aim(r_session);
+			framed_ += p_delta;
+			if (framed_ < kFrameSeconds) {
+				return false;
+			}
+			const std::string name = std::string(kClassNames[class_]) + "_crew_out_shot";
+			if (!shots_.empty() && p_in.shot) {
+				row(name, p_in.shot(shots_ + "/" + name + ".png"), shots_ + "/" + name + ".png");
+			}
+			phase_ = done_[0] && done_[1] ? Phase::Done : Phase::Watch;
+			return phase_ == Phase::Done;
+		}
+		case Phase::Done:
+			return true;
+	}
+	return true;
+}
+
+}

@@ -327,6 +327,9 @@ void Bf3LevelSession::game_parse_args() {
 	if (has_check_arg("bot-vehicles")) {
 		g.bot_vehicles = std::make_unique<BotVehiclesCheck>(user_arg_value("bot-vehicles-shots"));
 	}
+	if (has_check_arg("bot-arrival")) {
+		g.bot_arrival = std::make_unique<BotArrivalCheck>(user_arg_value("bot-arrival-shots"));
+	}
 	if (has_check_arg("net-overlay-check")) {
 		g.net_overlay_check = std::make_unique<NetOverlayCheck>(user_arg_value("net-overlay-shots"));
 	}
@@ -1741,6 +1744,21 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 			UtilityFunctions::print(
 					to_godot(std::string("BOT VEHICLES: ") + (g.bot_vehicles->exit_code() == 0 ? "PASS" : "FAIL")));
 			finish(g.bot_vehicles->exit_code());
+			return true;
+		}
+	}
+	if (g.bot_arrival != nullptr && !g.finished) {
+		const std::shared_ptr<const host::SharedLevel> level = shared_level();
+		BotArrivalInputs in;
+		in.shot = [this](const std::string &p_path) { return save_screenshot(p_path); };
+		in.conquest =
+				level != nullptr && level->logic_natives != nullptr ? level->logic_natives->conquest.get() : nullptr;
+		in.vehicles = level != nullptr ? level->vehicles.get() : nullptr;
+		if (g.bot_arrival->step(*this, in, p_delta)) {
+			g.finished = true;
+			UtilityFunctions::print(
+					to_godot(std::string("BOT ARRIVAL: ") + (g.bot_arrival->exit_code() == 0 ? "PASS" : "FAIL")));
+			finish(g.bot_arrival->exit_code());
 			return true;
 		}
 	}
