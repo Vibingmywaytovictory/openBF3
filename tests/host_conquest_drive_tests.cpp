@@ -72,6 +72,9 @@ struct DriveRun {
 	uint64_t get_outs = 0;
 	uint32_t exits = 0;
 	uint32_t exits_at_flag = 0;
+	uint32_t exits_at_reached_flag = 0;
+	uint64_t patrol_spots = 0;
+	uint64_t patrol_redraws = 0;
 };
 
 int flag_at(const sim::logic::ConquestParams &p_conquest, const sim::Vec3 &p_at) {
@@ -113,6 +116,7 @@ DriveRun run_drives(const tt::TdmLevel &p_level, uint64_t p_seed) {
 	c.configure_bots = [&](host::TdmBotConfig &r_bots) { r_bots.stats = stats; };
 	std::vector<std::optional<size_t>> open;
 	std::vector<std::array<uint8_t, net::kMaxVehicleSeats>> seated;
+	std::vector<std::array<int, net::kMaxVehicleSeats>> boarded;
 	c.on_tick = [&](sim::Tick p_tick, host::GameServer &r_server, tt::ScriptedPeer *) {
 		const host::ServerView &view = r_server.view();
 		if (out.in_round == 0 && view.phase() == net::MatchPhase::InRound) {
@@ -125,6 +129,7 @@ DriveRun run_drives(const tt::TdmLevel &p_level, uint64_t p_seed) {
 		out.last_tick = p_tick;
 		open.resize(live->vehicles().size());
 		seated.resize(live->vehicles().size());
+		boarded.resize(live->vehicles().size());
 		for (size_t v = 0; v < live->vehicles().size(); ++v) {
 			const host::ServerVehicle &vehicle = live->vehicles()[v];
 			const sim::VehicleState state = live->world()->state(sim::VehicleSlot(v));
@@ -134,8 +139,13 @@ DriveRun run_drives(const tt::TdmLevel &p_level, uint64_t p_seed) {
 				const uint8_t now = vehicle.live ? vehicle.occupants[s] : net::kNoVehicleOccupant;
 				if (was != 0 && was - 1u != now && vehicle.live && view.bot(uint8_t(was - 1u)) &&
 						view.alive(uint8_t(was - 1u)) && !live->seated(size_t(was - 1u))) {
+					const int area = flag_at(conquest, at);
 					++out.exits;
-					out.exits_at_flag += flag_at(conquest, at) >= 0 ? 1u : 0u;
+					out.exits_at_flag += area >= 0 ? 1u : 0u;
+					out.exits_at_reached_flag += area >= 0 && area != boarded[v][s] ? 1u : 0u;
+				}
+				if (now != net::kNoVehicleOccupant && was - 1u != now) {
+					boarded[v][s] = flag_at(conquest, at);
 				}
 				seated[v][s] = now != net::kNoVehicleOccupant ? uint8_t(now + 1u) : 0u;
 			}
@@ -183,6 +193,8 @@ DriveRun run_drives(const tt::TdmLevel &p_level, uint64_t p_seed) {
 	out.drive_ticks = stats->vehicle_drive_ticks.load();
 	out.stuck_marks = stats->vehicle_stuck_marks.load();
 	out.get_outs = stats->vehicle_get_outs.load();
+	out.patrol_spots = stats->squad_patrol_spots.load();
+	out.patrol_redraws = stats->squad_patrol_redraws.load();
 	for (const Drive &d : out.drives) {
 		KindDrive &k = out.kinds[level.spawners[d.vehicle].kind];
 		++k.drives;
@@ -219,11 +231,14 @@ void report(const char *p_row, const DriveRun &p_run, uint64_t p_seed) {
 				k.seat_hops, k.reached, k.reached != 0 ? k.reach_s / double(k.reached) : -1.0, double(k.moved_m),
 				double(k.driven_moved_m), double(k.path_m), k.still_ticks);
 	}
-	std::printf("%s: seed %llu: %zu bot drives, %u reached a capture point; %llu driving ticks, %llu stuck-mark ticks, "
-				"%llu get-outs; %u bot exits to foot, %u inside a capture point\n",
+	std::printf(
+			"%s: seed %llu: %zu bot drives, %u reached a capture point; %llu driving ticks, %llu stuck-mark ticks, "
+			"%llu get-outs; %u bot exits to foot, %u inside a capture point, %u inside one other than where the bot "
+			"got in; %llu defend spots drawn, %llu drawn again in the same held area\n",
 			p_row, (unsigned long long)p_seed, p_run.drives.size(), reached, (unsigned long long)p_run.drive_ticks,
-			(unsigned long long)p_run.stuck_marks, (unsigned long long)p_run.get_outs, p_run.exits,
-			p_run.exits_at_flag);
+			(unsigned long long)p_run.stuck_marks, (unsigned long long)p_run.get_outs, p_run.exits, p_run.exits_at_flag,
+			p_run.exits_at_reached_flag, (unsigned long long)p_run.patrol_spots,
+			(unsigned long long)p_run.patrol_redraws);
 }
 
 void check_drives(const char *p_row, tt::TdmLevel *p_level, uint64_t p_seed) {
