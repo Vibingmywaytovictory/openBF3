@@ -173,6 +173,7 @@ struct PluginState {
 struct OutputState {
 	float curve_gain_db = 0.0f;
 	float cone_db = 0.0f;
+	float cone = 1.0f;
 	float send_gain = 0.0f;
 	uint16_t voice = 0xffff;
 	bool bypass_headroom = false;
@@ -215,6 +216,8 @@ struct PatchInstance::State {
 	AudioTuning tuning;
 	uint64_t seed = 0;
 	uint32_t mix_rate = 48000;
+	float occlusion = 0.0f;
+	float obstruction_scale = 1.0f;
 	uint64_t clock = 0;
 	bool clock_set = false;
 
@@ -262,6 +265,7 @@ struct PatchInstance::State {
 	Vec3 emitter_position;
 	uint64_t loudness_hint = 0;
 	float hdr_send_gain(const detail::OutputState &p_o) const;
+	float damping_cutoff(uint32_t p_output) const;
 
 	bool voice_quiet(const core::audio::SoundVoice &p_voice, uint16_t p_from, const float *p_left, const float *p_right, uint32_t p_frames) const;
 	void quiet_plugin(detail::PluginState &r_ps, float p_rate, float p_window_db);

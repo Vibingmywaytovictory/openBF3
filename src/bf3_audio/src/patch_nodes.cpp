@@ -465,17 +465,22 @@ void PatchInstance::State::evaluate_program(uint64_t p_frame) {
 		}
 		outputs[o].curve_gain_db = out.attenuation.evaluate(d * tuning.curve_x_metres) + out.gain_db;
 		float cone = 0.0f;
+		float inside = 1.0f;
 		// SOURCE: notes R-D5 cone (full angles clamped to 0..360; OutsideGain x (1 - cone), linear between Inner and Outer).
 		if (out.kind == ca::OutputKind::Cone) {
 			const SoundNode &n = p.nodes[out.node];
 			const float inner = std::clamp(read(port(n, cp::ConeInnerAngle)), 0.0f, 360.0f) * 0.5f;
 			const float outer = std::clamp(read(port(n, cp::ConeOuterAngle)), 0.0f, 360.0f) * 0.5f;
 			const float a = geometry.cone_angle_deg;
+			if (inner < 180.0f || outer < 180.0f) {
+				inside = a <= inner ? 1.0f : a >= outer || outer <= inner ? 0.0f : 1.0f - (a - inner) / (outer - inner);
+			}
 			if (a > inner) {
 				cone = a >= outer || outer <= inner ? out.outside_gain_db : out.outside_gain_db * (a - inner) / (outer - inner);
 			}
 		}
 		outputs[o].cone_db = cone;
+		outputs[o].cone = inside;
 
 		static_assert(cp::ConeBypassHeadroom == 0);
 		outputs[o].bypass_headroom = out.node < p.nodes.size() && p.nodes[out.node].ports_count > 0 && p.nodes[out.node].ports_begin < p.ports.size() &&

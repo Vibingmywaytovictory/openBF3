@@ -1290,8 +1290,9 @@ struct WeaponAudioRouter::Impl {
 
 	void set_listener(const ListenerState &p_listener) {
 		const auto eq = [](const Vec3 &a, const Vec3 &b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
-		if (listener_set && eq(listener.position, p_listener.position) && eq(listener.forward, p_listener.forward) && eq(listener.up, p_listener.up) &&
-				eq(listener.velocity, p_listener.velocity)) {
+		if (listener_set && eq(listener.position, p_listener.position) && eq(listener.forward, p_listener.forward) &&
+				eq(listener.up, p_listener.up) && eq(listener.velocity, p_listener.velocity) &&
+				listener.occlusion == p_listener.occlusion) {
 			return;
 		}
 		listener = p_listener;

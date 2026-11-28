@@ -171,6 +171,27 @@ float vehicle_g_force_step(float p_g_force, const core::Vec3 &p_previous_velocit
 	return p_g_force + d;
 }
 
+// SOURCE: notes R3-D5 E and R5-VS2 2 (the active camera's CameraData.SoundOcclusion is the global occlusion).
+// SOURCE: data (the three characters/soldiers/mpsoldier cameras hold SoundOcclusion 0.0, read with bf3dump), so 0
+// when the view is not a vehicle camera.
+float own_camera_occlusion(std::span<const host::PresentedVehicle> p_vehicles, const host::LevelVehicles *p_level,
+		uint8_t p_own_slot, uint32_t p_camera) {
+	const std::optional<host::PresentedSeat> seat = host::vehicle_seat_of(p_vehicles, p_own_slot);
+	if (!seat || p_level == nullptr || seat->spawner >= p_level->spawners.size()) {
+		return 0.0f;
+	}
+	const uint16_t kind = p_level->spawners[seat->spawner].kind;
+	if (kind >= p_level->kinds.size() || seat->seat >= p_level->kinds[kind].seat_defs.size()) {
+		return 0.0f;
+	}
+	for (const core::gameplay::VehicleCameraDef &c : p_level->kinds[kind].seat_defs[seat->seat].cameras) {
+		if (c.instance == p_camera && p_camera != core::gameplay::kNoVehicleCamera) {
+			return c.sound_occlusion;
+		}
+	}
+	return 0.0f;
+}
+
 bool own_view_first_person(std::span<const host::PresentedVehicle> p_vehicles, const host::LevelVehicles *p_level,
 		uint8_t p_own_slot, uint32_t p_camera) {
 	const std::optional<host::PresentedSeat> seat = host::vehicle_seat_of(p_vehicles, p_own_slot);
@@ -253,6 +274,8 @@ void vehicle_sound_sources(std::span<const host::PresentedVehicle> p_vehicles, c
 		s.emitter.forward = at.forward;
 		const bool local = own && own->spawner == v.spawner;
 		const bool first_person = local && first_person_view(def, p_view.own_camera);
+		// SOURCE: notes R5-VS2 3a and 4 (obstruction scale 0 for the engine heard by a local first-person occupant).
+		s.emitter.obstruction_scale = first_person ? 0.0f : 1.0f;
 		const float speed = core::vec::length(v.linear_velocity);
 		bool any_contact = false;
 		uint32_t off_ground = 0;
@@ -311,6 +334,9 @@ void vehicle_sound_sources(std::span<const host::PresentedVehicle> p_vehicles, c
 			t.program = program;
 			t.kind = VehicleSoundKind::Spin;
 			t.emitter = s.emitter;
+			// INFERRED: the local occupant controls the turret, where notes R5-VS2 3b take the controlling entry's
+			// player. Settle: the turret's controlling seat.
+			t.emitter.obstruction_scale = local ? 0.0f : 1.0f;
 			for (const core::gameplay::VehicleTurretSound &c : def.turrets) {
 				if (c.turret == turret) {
 					// STAND-IN: the spin sound sits at the turret's rest position, where notes R5-VS1 Rule 7 follow the

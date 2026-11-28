@@ -81,4 +81,7 @@ void vehicle_sound_sources(std::span<const host::PresentedVehicle> p_vehicles, c
 
 bool own_view_first_person(std::span<const host::PresentedVehicle> p_vehicles, const host::LevelVehicles *p_level,
 		uint8_t p_own_slot, uint32_t p_camera);
+
+float own_camera_occlusion(std::span<const host::PresentedVehicle> p_vehicles, const host::LevelVehicles *p_level,
+		uint8_t p_own_slot, uint32_t p_camera);
 }

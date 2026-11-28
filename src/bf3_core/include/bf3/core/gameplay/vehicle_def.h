@@ -44,6 +44,7 @@ struct VehicleCameraDef {
 	float field_of_view = 0;
 	float regular_field_of_view = 0;
 	bool first_person = false;
+	float sound_occlusion = 0;
 	core::Transform transform;
 	int turret = -1;
 

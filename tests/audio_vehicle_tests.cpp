@@ -2163,25 +2163,27 @@ struct GameMixRig {
 		now.render = render;
 		clock->set_now(now);
 		const std::span<const host::PresentedVehicle> presented(frame->vehicles.data(), frame->vehicle_count);
+		ba::ListenerState listener = p_listener;
+		listener.occlusion = ba::own_camera_occlusion(presented, p_f.level.get(), kOwnSlot, p_camera);
 		ba::GameAudioInputs in;
 		in.frame = frame.get();
 		in.now_ns = ticks * 1000000000ull / sim::kSimHz;
 		in.events = p_events;
-		in.listener = p_listener;
+		in.listener = listener;
 		in.own_slot = kOwnSlot;
 		in.own_first_person = ba::own_view_first_person(presented, p_f.level.get(), kOwnSlot, p_camera);
 		in.vehicles = p_f.level.get();
 		in.vehicle_weapon_base = kits.vehicle_base;
 		driver.step(*router, nullptr, *clock, in);
 		ba::VehicleListenerView view;
-		view.listener = p_listener;
+		view.listener = listener;
 		view.own_slot = kOwnSlot;
 		view.own_camera = p_camera;
 		ba::vehicle_sound_sources(presented, *p_f.level, p_f.assets, view, memory, sources);
 		if (!engines_on) {
 			sources.clear();
 		}
-		engines->step(*mixer, sources, p_listener);
+		engines->step(*mixer, sources, listener);
 		mixer->mix(buffer.data(), kTickFrames);
 		std::array<ba::MixerCutEvent, 64> batch;
 		for (size_t n = mixer->poll_cuts(batch); n > 0; n = mixer->poll_cuts(batch)) {
@@ -2289,6 +2291,14 @@ TEST_SUITE("audio-vehicles-mix") {
 				"vehicle sound outputs: %zu with EnableHdr, %zu of them with a VuM0 VuPlugin\n", hdr_outputs, metered);
 		CHECK(hdr_outputs > 0);
 		CHECK(metered == hdr_outputs);
+		const auto camera_occlusion = [&](uint16_t p_kind, size_t p_seat, uint32_t p_camera) {
+			for (const cg::VehicleCameraDef &c : f->level->kinds[p_kind].seat_defs.at(p_seat).cameras) {
+				if (c.instance == p_camera) {
+					return c.sound_occlusion;
+				}
+			}
+			return -1.0f;
+		};
 
 		struct ShotMark {
 			double at = 0.0;
@@ -2308,6 +2318,7 @@ TEST_SUITE("audio-vehicles-mix") {
 			std::vector<ShotMark> rifle;
 			std::vector<GunMark> guns;
 			std::vector<float> tops;
+			std::vector<std::pair<uint32_t, float>> occlusion;
 			size_t tank_exit = 0, jeep_exit = 0;
 		};
 
@@ -2357,6 +2368,7 @@ TEST_SUITE("audio-vehicles-mix") {
 				const ba::MixerStats &s = rig.mixer->stats();
 				tops.push_back(s.window_top_db.load());
 				gun_peaks.push_back(rig.own_guns.take_peak());
+				out.occlusion.emplace_back(p_camera, s.listener_occlusion.load());
 				top_max = std::max(top_max, s.window_top_db.load());
 				level_max = std::max(level_max, s.window_level_db.load());
 				instances_max = std::max(instances_max, s.active_instances.load());
@@ -2508,6 +2520,25 @@ TEST_SUITE("audio-vehicles-mix") {
 
 		const Run driven = run(true);
 		const Run quiet = run(false);
+		const uint32_t tank_1p = seat_camera(*f, *tank_kind, 0, true);
+		const uint32_t tank_3p = seat_camera(*f, *tank_kind, 0, false);
+		const uint32_t jeep_1p = seat_camera(*f, *jeep_kind, 1, true);
+		std::printf("camera SoundOcclusion: M1A2 driver 1P %.2f, chase %.2f; Growler gunner 1P %.2f\n",
+				double(camera_occlusion(*tank_kind, 0, tank_1p)), double(camera_occlusion(*tank_kind, 0, tank_3p)),
+				double(camera_occlusion(*jeep_kind, 1, jeep_1p)));
+		CHECK(camera_occlusion(*tank_kind, 0, tank_1p) == doctest::Approx(0.9f));
+		CHECK(camera_occlusion(*tank_kind, 0, tank_3p) == 0.0f);
+		size_t occluded_ticks = 0;
+		for (const auto &[camera, occlusion] : driven.occlusion) {
+			const float expect = camera == tank_1p ? camera_occlusion(*tank_kind, 0, tank_1p)
+					: camera == tank_3p			   ? camera_occlusion(*tank_kind, 0, tank_3p)
+					: camera == jeep_1p			   ? camera_occlusion(*jeep_kind, 1, jeep_1p)
+												   : 0.0f;
+			occluded_ticks += occlusion > 0.0f ? 1u : 0u;
+			CHECK(occlusion == expect);
+		}
+		CHECK(occluded_ticks > 0);
+		CHECK(driven.occlusion.back().second == 0.0f);
 		REQUIRE(driven.rifle.size() == driven.jeep_exit + 10);
 		REQUIRE(driven.guns.size() == quiet.guns.size());
 		for (const ShotMark &m : driven.rifle) {

@@ -45,6 +45,7 @@ constexpr uint32_t kStartHash = 1;
 constexpr uint32_t kStopHash = 2;
 constexpr double kBlockSeconds = double(ba::kBlockFrames) / double(ba::kMixRate);
 constexpr int16_t kTonePeak = 16000;
+constexpr size_t kToneFrames = 4800;
 
 void put_be24(std::vector<uint8_t> &r, uint32_t v) {
 	r.push_back(uint8_t(v >> 16));
@@ -87,7 +88,7 @@ ToneWave tone_wave() {
 	static const uint8_t kPartition[16] = { 0xA3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 };
 	w.partition = Guid::from_bytes(kPartition);
 	w.channels = 1;
-	std::vector<int16_t> samples(4800);
+	std::vector<int16_t> samples(kToneFrames);
 	for (size_t i = 0; i < samples.size(); ++i) {
 		samples[i] = int16_t(std::lrint(double(kTonePeak) * std::sin(2.0 * kPi * 1000.0 * double(i) / 48000.0)));
 	}
@@ -115,6 +116,8 @@ struct Source {
 	bool looping = true;
 	uint8_t id = 1;
 	float slope_db_per_m = 0.0f;
+	float hf_occlusion = 0.0f;
+	float obstruction_scale = 1.0f;
 };
 
 std::shared_ptr<const SoundProgram> source_program(const ToneWave &p_wave, const Source &p_src) {
@@ -147,7 +150,7 @@ std::shared_ptr<const SoundProgram> source_program(const ToneWave &p_wave, const
 
 	SoundVoice v;
 	v.plugins_begin = uint32_t(p.plugins.size());
-	for (const char *id : { "SnP1", "Rsp0", "Pau0", "Gai0", "VuM0", "Sen0" }) {
+	for (const char *id : { "SnP1", "Rsp0", "Pau0", "Gai0", "LPB0", "VuM0", "Sen0" }) {
 		SoundVoicePlugin pl;
 		pl.id = (uint32_t(uint8_t(id[0])) << 24) | (uint32_t(uint8_t(id[1])) << 16) | (uint32_t(uint8_t(id[2])) << 8) | uint32_t(uint8_t(id[3]));
 		pl.channels = 1;
@@ -157,7 +160,7 @@ std::shared_ptr<const SoundProgram> source_program(const ToneWave &p_wave, const
 		}
 		p.plugins.push_back(pl);
 	}
-	v.plugins_count = 6;
+	v.plugins_count = 7;
 	p.voices.push_back(v);
 	p.voice_order.push_back(0);
 
@@ -181,8 +184,9 @@ std::shared_ptr<const SoundProgram> source_program(const ToneWave &p_wave, const
 	o.plugins_begin = uint32_t(p.plugin_refs.size());
 	o.plugins_count = cp::kOutputPlugins;
 	for (uint16_t k = 0; k < cp::kOutputPlugins; ++k) {
-		p.plugin_refs.push_back(k == cp::OutMainSend ? SoundPluginRef{ 0, 5 }
-						: k == cp::OutVu			 ? SoundPluginRef{ 0, 4 }
+		p.plugin_refs.push_back(k == cp::OutMainSend ? SoundPluginRef{ 0, 6 }
+						: k == cp::OutVu			 ? SoundPluginRef{ 0, 5 }
+						: k == cp::OutLowPass		 ? SoundPluginRef{ 0, 4 }
 													 : SoundPluginRef{});
 	}
 	p.nodes.push_back(o);
@@ -190,8 +194,10 @@ std::shared_ptr<const SoundProgram> source_program(const ToneWave &p_wave, const
 	out.node = uint32_t(p.nodes.size() - 1);
 	out.kind = OutputKind::Flat;
 	out.main_send = MasterBus::GameMixMain;
-	out.main_send_plugin = SoundPluginRef{ 0, 5 };
-	out.vu = SoundPluginRef{ 0, 4 };
+	out.main_send_plugin = SoundPluginRef{ 0, 6 };
+	out.vu = SoundPluginRef{ 0, 5 };
+	out.low_pass = SoundPluginRef{ 0, 4 };
+	out.hf_damping_occlusion = p_src.hf_occlusion;
 	out.enable_hdr = p_src.enable_hdr;
 	if (p_src.slope_db_per_m != 0.0f) {
 		out.attenuation.points = { { 0.0f, 0.0f, -p_src.slope_db_per_m }, { 1000.0f, -1000.0f * p_src.slope_db_per_m, -p_src.slope_db_per_m } };
@@ -232,15 +238,16 @@ struct Rig {
 	~Rig() { mixer.reset(); }
 
 	ba::InstanceHandle start(const Source &p_src, float p_distance = 1.0f, float p_x = 0.0f) {
-		return start_program(source_program(wave, p_src), ba::kNoInstance, p_distance, p_x);
+		return start_program(source_program(wave, p_src), ba::kNoInstance, p_distance, p_x, p_src.obstruction_scale);
 	}
 	ba::InstanceHandle start_program(std::shared_ptr<const SoundProgram> p_program, ba::InstanceHandle p_join,
-			float p_distance = 1.0f, float p_x = 0.0f) {
+			float p_distance = 1.0f, float p_x = 0.0f, float p_obstruction_scale = 1.0f) {
 		Result<std::unique_ptr<ba::PatchInstance>> inst =
 				ba::PatchInstance::create(std::move(p_program), wave.bank, ba::AudioTuning{}, 7, ba::kMixRate);
 		REQUIRE_MESSAGE(inst.ok(), (inst.ok() ? std::string() : inst.error().message));
 		ba::EmitterState e;
 		e.position = { p_x, 0.0f, p_distance };
+		e.obstruction_scale = p_obstruction_scale;
 		(*inst)->set_geometry(e, ba::ListenerState{});
 		ba::MixerCommand c;
 		c.type = ba::MixerCommandType::Start;
@@ -564,6 +571,61 @@ TEST_SUITE("audio-hdr") {
 		const double first_db = alone.rec.rms_db(32 + delay, 32 + delay + 480);
 		MESSAGE("shot: first block " << first_db << " dBFS, steady " << shot_db << " dBFS; footstep " << foot_db << " dBFS");
 		CHECK(std::fabs(first_db - shot_db) < 0.03);
+	}
+
+	TEST_CASE(
+			"R-D5 and R3-D5 low-pass: the Ecut and Dcut vectors; the camera's SoundOcclusion low-passes a sound by its "
+			"HFDampingOcclusion, not a sound of scale 0, and clears when the camera's occlusion goes") {
+		CHECK(ba::damping_ecut(0.0f, 1.0f) == doctest::Approx(24000.0f));
+		CHECK(ba::damping_ecut(0.25f, 1.0f) == doctest::Approx(7769.04f).epsilon(1e-5));
+		CHECK(ba::damping_ecut(0.5f, 1.0f) == doctest::Approx(2636.36f).epsilon(1e-5));
+		CHECK(ba::damping_ecut(1.0f, 1.0f) == doctest::Approx(500.0f));
+		CHECK(ba::damping_ecut(1.0f, 0.5f) == doctest::Approx(12250.0f));
+		CHECK(ba::damping_dcut(1.0f, 1.0f) == doctest::Approx(24002.56f).epsilon(1e-5));
+		CHECK(ba::damping_dcut(50.0f, 1.0f) == doctest::Approx(2310.26f).epsilon(1e-5));
+		CHECK(ba::damping_dcut(400.0f, 1.0f) == doctest::Approx(502.56f).epsilon(1e-4));
+		CHECK(ba::damping_dcut(5.0f, 0.5f) == doctest::Approx(23701.28f).epsilon(1e-5));
+		CHECK(ba::damping_dcut(50.0f, 0.5f) == doctest::Approx(12855.13f).epsilon(1e-5));
+
+		const auto occlude = [](Rig &r_rig, float p_occlusion) {
+			ba::MixerCommand l;
+			l.type = ba::MixerCommandType::SetListener;
+			l.listener.occlusion = p_occlusion;
+			REQUIRE(r_rig.mixer->push(l));
+		};
+		const auto level = [&](float p_occlusion, float p_scale) {
+			Rig rig{ ba::MixerConfig{} };
+			occlude(rig, p_occlusion);
+			Source src{ 90.0f, false, true, 1 };
+			src.hf_occlusion = 1.0f;
+			src.obstruction_scale = p_scale;
+			rig.start(src);
+			rig.step(40);
+			CHECK(rig.mixer->stats().listener_occlusion.load() == p_occlusion);
+			return rig.rec.rms_db(rig.frames() - kToneFrames, rig.frames());
+		};
+		const double open = level(0.0f, 1.0f);
+		const double occluded = level(0.9f, 1.0f);
+		const double own = level(0.9f, 0.0f);
+		const double cut = ba::damping_ecut(0.9f, 1.0f);
+		const double a = 1.0 - std::exp(-2.0 * kPi * cut / double(ba::kMixRate));
+		const double w = 2.0 * kPi * 1000.0 / double(ba::kMixRate);
+		const double one_pole_db =
+				20.0 * std::log10(a / std::abs(std::complex<double>(1.0, 0.0) - (1.0 - a) * std::polar(1.0, -w)));
+		MESSAGE("1 kHz tone: " << open << " dBFS open, " << occluded << " dBFS under occlusion 0.9 (cutoff " << cut
+							   << " Hz), " << own << " dBFS at obstruction scale 0");
+		CHECK(occluded - open == doctest::Approx(one_pole_db).epsilon(0.01));
+		CHECK(own == doctest::Approx(open).epsilon(1e-9));
+
+		Rig rig{ ba::MixerConfig{} };
+		occlude(rig, 0.9f);
+		Source src{ 90.0f, false, true, 1 };
+		src.hf_occlusion = 1.0f;
+		rig.start(src);
+		rig.step(40);
+		occlude(rig, 0.0f);
+		rig.step(40);
+		CHECK(rig.rec.rms_db(rig.frames() - kToneFrames, rig.frames()) == doctest::Approx(open).epsilon(1e-6));
 	}
 
 	TEST_CASE("the non-HDR path is unchanged: an HdrSetting does not touch a patch without EnableHdr outputs") {

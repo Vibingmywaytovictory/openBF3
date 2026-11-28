@@ -394,6 +394,12 @@ void Bf3GameAudio::step(const GameFrame &p_frame, std::span<const fx::ImpactSoun
 							std::span<const host::PresentedVehicle>(p_frame.frame->vehicles.data(),
 									std::min<size_t>(p_frame.frame->vehicle_count, p_frame.frame->vehicles.size())),
 							m.level_vehicles.get(), p_frame.own_slot, p_frame.own_vehicle_camera));
+	if (p_frame.frame != nullptr) {
+		in.listener.occlusion = ba::own_camera_occlusion(
+				std::span<const host::PresentedVehicle>(p_frame.frame->vehicles.data(),
+						std::min<size_t>(p_frame.frame->vehicle_count, p_frame.frame->vehicles.size())),
+				m.level_vehicles.get(), p_frame.own_slot, p_frame.own_vehicle_camera);
+	}
 	in.sound_variants = m.kits.variants;
 	in.vehicles = m.level_vehicles.get();
 	in.vehicle_weapon_base = m.kits.vehicle_base;

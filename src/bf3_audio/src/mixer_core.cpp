@@ -494,6 +494,7 @@ void MixerCore::Impl::render_block(MixerStats &stats) {
 				break;
 			case MixerCommandType::SetListener:
 				m.listener = cmd.listener;
+				stats.listener_occlusion.store(cmd.listener.occlusion, std::memory_order_relaxed);
 				break;
 			case MixerCommandType::SetBank:
 				stats.acked_epoch.store(cmd.epoch, std::memory_order_release);
@@ -535,6 +536,7 @@ void MixerCore::Impl::render_block(MixerStats &stats) {
 		}
 		const PatchInstanceStats before = s.instance->stats();
 		s.instance->set_metering(m.metering.load(std::memory_order_relaxed));
+		s.instance->set_occlusion(m.listener.occlusion);
 		s.instance->process_block(m.buses);
 		const PatchInstanceStats &after = s.instance->stats();
 		{

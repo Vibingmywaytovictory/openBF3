@@ -154,6 +154,10 @@ void VehicleWeaponAudio::fire(Weapon &r_w, const Due &p_due) {
 	heat_to(r_w, p_due.time);
 	(void)sim::vehicles::overheat_shot(r_w.heat, r_w.sound->heat);
 	r_w.last_owner = p_due.owner;
+	// SOURCE: notes R5-VS3 2 step 11 (obstruction scale 0 for the local first-person owner, else 1).
+	const float scale = p_due.owner.first_person ? 0.0f : 1.0f;
+	r_w.emitter_dirty = r_w.emitter_dirty || r_w.emitter.obstruction_scale != scale;
+	r_w.emitter.obstruction_scale = scale;
 	if (single_fire(r_w.sound->fire_logic)) {
 		r_w.state.fire_start(p_due.owner);
 		r_w.state.shot();

@@ -23,13 +23,19 @@ struct EmitterState {
 	Vec3 position;
 	Vec3 velocity;
 	Vec3 forward{ 0.0f, 0.0f, 1.0f };
+	float obstruction_scale = 1.0f;
 };
 struct ListenerState {
 	Vec3 position;
 	Vec3 velocity;
 	Vec3 forward{ 0.0f, 0.0f, 1.0f };
 	Vec3 up{ 0.0f, 1.0f, 0.0f };
+	float occlusion = 0.0f;
 };
+
+float damping_ecut(float p_amount, float p_depth);
+
+float damping_dcut(float p_distance, float p_depth);
 
 struct BusBuffers {
 	float *channels[size_t(core::audio::MasterBus::Unknown)][kMaxBusChannels] = {};
@@ -193,6 +199,7 @@ public:
 	const core::audio::SoundProgram &program() const;
 	const PatchInstanceStats &stats() const;
 	void set_hdr_window(const HdrVoiceWindow &p_window);
+	void set_occlusion(float p_occlusion);
 	void set_metering(bool p_on);
 	void reset_out_peak();
 	VoiceCullInfo cull_info() const;

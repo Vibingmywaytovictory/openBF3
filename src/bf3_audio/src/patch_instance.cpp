@@ -24,6 +24,12 @@ namespace {
 constexpr float kPi = 3.14159265358979323846f;
 // SOURCE: notes R-D3 1 (the measured VU level is floored at -640 dB).
 constexpr float kVuFloorDb = -640.0f;
+// SOURCE: notes R-D5 (the low-pass caps at 24000 Hz, full damping reaches 500 Hz, distance damping between 5 and 200
+// m).
+constexpr float kDampingMaxHz = 24000.0f;
+constexpr float kDampingMinHz = 500.0f;
+constexpr float kDampingNearM = 5.0f;
+constexpr float kDampingFarM = 200.0f;
 
 float dot(const Vec3 &a, const Vec3 &b) {
 	return a.x * b.x + a.y * b.y + a.z * b.z;
@@ -384,6 +390,8 @@ void PatchInstance::set_geometry(const EmitterState &p_emitter, const ListenerSt
 		return;
 	}
 	st.emitter_position = p_emitter.position;
+	st.obstruction_scale =
+			std::isfinite(p_emitter.obstruction_scale) ? std::clamp(p_emitter.obstruction_scale, 0.0f, 1.0f) : 1.0f;
 	Geometry &g = st.geometry;
 	const Vec3 d = sub(p_emitter.position, p_listener.position);
 	g.distance = length(d);
@@ -588,10 +596,20 @@ void PatchInstance::render(uint64_t p_frame, uint32_t p_offset, uint32_t p_frame
 					}
 					break;
 				}
-				// STAND-IN: the output low-pass passes the signal unfiltered; notes R-D5 and R3-D5 C give its cutoff chain
-				// (cone, obstruction, occlusion, distance). Settle: build that chain.
-				case PluginRole::Damping:
+				// INFERRED: LPB0 is a one-pole low-pass, transparent at the 24000 Hz cap.
+				// Settle: the LPB0 plugin's filter order and slope.
+				case PluginRole::Damping: {
+					const float cut = ps.output != UINT32_MAX ? st.damping_cutoff(ps.output) : kDampingMaxHz;
+					for (int c = 0; c < 2; ++c) {
+						if (cut < kDampingMaxHz) {
+							ps.damping[c].set_cutoff(rate, cut);
+							ps.damping[c].process(ch[c], p_frames);
+						} else if (p_frames > 0) {
+							ps.damping[c].y = ch[c][p_frames - 1];
+						}
+					}
 					break;
+				}
 				// SOURCE: notes R-D3 1 (the output's VU meter reports the peak level its HDR measure reads).
 				// INFERRED: the meter holds the peak of one mixer block at its place in the voice chain. Settle: a note
 				// on the VU plugin's peak window.
@@ -1014,6 +1032,10 @@ void PatchInstance::set_hdr_window(const HdrVoiceWindow &p_window) {
 	state_->hdr = p_window;
 }
 
+void PatchInstance::set_occlusion(float p_occlusion) {
+	state_->occlusion = std::isfinite(p_occlusion) ? std::clamp(p_occlusion, 0.0f, 1.0f) : 0.0f;
+}
+
 void PatchInstance::set_metering(bool p_on) {
 	state_->metering = p_on;
 }
@@ -1292,6 +1314,42 @@ float PatchInstance::State::hdr_send_gain(const detail::OutputState &p_o) const 
 	return db_to_gain(hdr_gain_db(level, hdr.top_db, hdr.compress_factor, hdr.overshoot_db, hdr.headroom_db,
 							  p_o.bypass_headroom) +
 			tuning.master_gain_db);
+}
+
+// SOURCE: notes R-D5 Ecut (F = Emax - (Emax - Emin) a, g = 10^(2 (1 - o)), F + (g - 1) / 99 (Emax - F), within F ..
+// Emax).
+float damping_ecut(float p_amount, float p_depth) {
+	const float f = kDampingMaxHz - (kDampingMaxHz - kDampingMinHz) * p_depth;
+	const float g = std::pow(10.0f, 2.0f * (1.0f - p_amount));
+	return std::clamp(f + (g - 1.0f) / 99.0f * (kDampingMaxHz - f), std::min(f, kDampingMaxHz), kDampingMaxHz);
+}
+
+// SOURCE: notes R-D5 Dcut (d within 5 .. 200 m, K = (Fmax - F) / (1/5 - 1/200), K / d + F - Fmax x 5 / 200).
+float damping_dcut(float p_distance, float p_depth) {
+	const float d = std::clamp(p_distance, kDampingNearM, kDampingFarM);
+	const float f = kDampingMaxHz - (kDampingMaxHz - kDampingMinHz) * p_depth;
+	const float k = (kDampingMaxHz - f) / (1.0f / kDampingNearM - 1.0f / kDampingFarM);
+	return k / d + f - kDampingMaxHz * kDampingNearM / kDampingFarM;
+}
+
+// SOURCE: notes R3-D5 C (start at the cone cutoff, then obstruction, occlusion and distance, each only while the
+// running value is above 0, clamped to 0 .. 24000 Hz; obstruction and occlusion depths scaled by the sound's scale).
+// STAND-IN: no obstruction rays and no object-obstruction slots, so those two steps pass. Settle: R2-D5's rays.
+float PatchInstance::State::damping_cutoff(uint32_t p_output) const {
+	const ca::SoundOutput &out = program->outputs[p_output];
+	const OutputState &o = outputs[p_output];
+	float cut = kDampingMaxHz;
+	if (out.kind == ca::OutputKind::Cone && out.hf_damping_angle > 0.0f) {
+		cut = kDampingMaxHz - (kDampingMaxHz - kDampingMinHz) * (1.0f - o.cone) * out.hf_damping_angle;
+	}
+	const float occlusion_depth = out.hf_damping_occlusion * obstruction_scale;
+	if (cut > 0.0f && occlusion_depth > 0.0f) {
+		cut = std::min(cut, damping_ecut(occlusion, occlusion_depth));
+	}
+	if (cut > 0.0f && out.hf_damping_distance > 0.0f && geometry.distance > 0.0f) {
+		cut = std::min(cut, damping_dcut(geometry.distance, out.hf_damping_distance));
+	}
+	return std::isfinite(cut) ? std::clamp(cut, 0.0f, kDampingMaxHz) : kDampingMaxHz;
 }
 
 uint64_t release_cut_frames(const AudioTuning &p_tuning, uint32_t p_rate) {
