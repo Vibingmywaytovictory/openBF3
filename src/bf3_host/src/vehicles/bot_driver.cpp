@@ -189,6 +189,11 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	if (!p_goal) {
 		stuck_ = false;
 		following_ = false;
+		// WHY: a goal that comes back unmoved would otherwise wait on a path answer already taken, so a lapsed goal
+		// drops the request and the next one asks again.
+		requested_ = false;
+		path_goal_.reset();
+		corridor_.clear();
 		release(forward_speed, r_cmd);
 		return true;
 	}
