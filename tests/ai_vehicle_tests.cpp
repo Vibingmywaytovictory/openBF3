@@ -159,7 +159,8 @@ TEST_SUITE("ai-vehicle") {
 	}
 
 	TEST_CASE("closeAndShouldAvoidVehicles gets a driver out within 25 m of the vehicle map's order position when it "
-			  "lies outside the control point and the two maps' order positions differ by more than 3 m in height") {
+			  "lies outside the control point: through BBChange's 3 m step between the two maps' order positions, and "
+			  "without it through the vehicle's urgency, which the test zeroes") {
 		ai::ChangeBot bot = fresh_bot();
 		bot.now_s = 200.0;
 		bot.vehicle = 0;
@@ -191,7 +192,10 @@ TEST_SUITE("ai-vehicle") {
 		ai::ChangeBot flat = bot;
 		flat.area->order_positions[0].y = 3.5f;
 		CHECK(ai::close_and_should_avoid_vehicles(flat, seated, 0));
-		CHECK_FALSE(ai::choose_change(flat, seated).change);
+		CHECK(ai::change_unit_urgency(flat, seated, ai::ChangeTarget{ 0, 0 }, false) == 0.0f);
+		const ai::ChangeChoice flat_out = ai::choose_change(flat, seated);
+		CHECK(flat_out.current == 0.0f);
+		CHECK(flat_out.get_out);
 
 		ai::ChangeBot inside = bot;
 		inside.area->order_positions[1] = { 0.0f, 12.0f, 35.0f };
@@ -211,9 +215,12 @@ TEST_SUITE("ai-vehicle") {
 		std::vector<ai::ChangeVehicle> mapped = parked;
 		mapped[0].nav_map = 1;
 		CHECK(ai::close_and_should_avoid_vehicles(walking, mapped, 0));
+		CHECK(ai::change_unit_urgency(walking, mapped, ai::ChangeTarget{ 0, 0 }, true) == 0.0f);
+		CHECK(ai::change_unit_urgency(walking, parked, ai::ChangeTarget{ 0, 0 }, true) > 0.0f);
 		walking.squad_position = ai::Vec3{ 0.0f, 1.0f, -45.0f };
 		mapped[0].position = { 0.0f, 1.0f, -40.0f };
 		CHECK_FALSE(ai::close_and_should_avoid_vehicles(walking, mapped, 0));
+		CHECK(ai::change_unit_urgency(walking, mapped, ai::ChangeTarget{ 0, 0 }, true) > 0.0f);
 	}
 
 	TEST_CASE("a bot whose squad member is close to a non-owned target looks for no vehicle, as BBChange skips the "

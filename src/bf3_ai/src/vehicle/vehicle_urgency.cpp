@@ -16,8 +16,11 @@ bool occupied(const ChangeVehicle &p_vehicle, uint8_t p_seat) {
 	return p_vehicle.seat[p_seat].occupant >= 0;
 }
 
-float move_urgency(const ChangeBot &p_bot, const ChangeVehicle *p_vehicle, ChangeTarget p_unit, ChangeTarget p_current,
-		bool p_other) {
+float move_urgency(const ChangeBot &p_bot, std::span<const ChangeVehicle> p_vehicles, const ChangeVehicle *p_vehicle,
+		ChangeTarget p_unit, ChangeTarget p_current, bool p_other) {
+	if (!p_unit.soldier() && close_and_should_avoid_vehicles(p_bot, p_vehicles, p_unit.vehicle)) {
+		return 0.0f;
+	}
 	if (p_unit.soldier()) {
 		return p_bot.max_speed * 5.0f;
 	}
@@ -100,6 +103,7 @@ bool camera_towards(const ChangeVehicle &p_vehicle, uint8_t p_seat, Vec3 p_direc
 float fire_strength(const ChangeBot &p_bot, std::span<const ChangeVehicle> p_vehicles, const ChangeVehicle *p_vehicle,
 		ChangeTarget p_unit, ChangeTarget p_current, bool p_other) {
 	const bool usable = p_unit != p_current || !p_other;
+	const bool avoided = !p_unit.soldier() && close_and_should_avoid_vehicles(p_bot, p_vehicles, p_unit.vehicle);
 	const bool primary = p_unit.soldier() || p_unit.seat == 0;
 	const bool exposed = !p_unit.soldier() && p_vehicle->seat[p_unit.seat].exposed;
 	const int own = p_unit.soldier() ? kChangeInfantryStrength : p_vehicle->strength_type;
@@ -175,11 +179,14 @@ float fire_strength(const ChangeBot &p_bot, std::span<const ChangeVehicle> p_veh
 			return 0.0f;
 		}
 		if (engaged || !driven) {
-			return best * 4.0f;
+			return avoided ? 0.0f : best * 4.0f;
 		}
 	}
-	// STAND-IN: the pin adds the strongest incoming fire to the threat and gives 0 where closeAndShouldAvoidVehicles
-	// holds; neither is ported. Settle: follow calculateFireStrength @c47317b once incoming fire is tracked.
+	if (avoided) {
+		return 0.0f;
+	}
+	// STAND-IN: the pin adds the strongest incoming fire to the threat; it is not tracked. Settle: follow
+	// calculateFireStrength @c47317b once incoming fire reaches the bots.
 	float best = 0.0f;
 	float running = 0.0f;
 	for (size_t i = 0; i < kChangeStrengthCount; ++i) {
@@ -234,7 +241,7 @@ float change_unit_urgency(
 	if (p_other && vehicle != nullptr && occupied(*vehicle, p_unit.seat)) {
 		return 0.0f;
 	}
-	float urgency = move_urgency(p_bot, vehicle, p_unit, current, p_other) +
+	float urgency = move_urgency(p_bot, p_vehicles, vehicle, p_unit, current, p_other) +
 			fire_strength(p_bot, p_vehicles, vehicle, p_unit, current, p_other);
 	if (0.01f < urgency) {
 		urgency = (vehicle != nullptr ? vehicle->seat[p_unit.seat].basic : p_bot.basic) * 4.0f + urgency;

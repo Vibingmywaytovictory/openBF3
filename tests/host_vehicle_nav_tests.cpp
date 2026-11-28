@@ -1,5 +1,8 @@
 #include <doctest/doctest.h>
 
+#include "bf3/ai/strategic/strategic_object.h"
+#include "bf3/host/ai_level_config.h"
+#include "bf3/host/ai_world.h"
 #include "bf3/host/bot_fill.h"
 #include "bf3/host/level_vehicles.h"
 #include "bf3/sim/nav_query.h"
@@ -96,6 +99,29 @@ void check_vehicle_meshes(const char *p_row, tt::TdmLevel *p_level) {
 				(*vehicle)->nearest(a.centre, probe, &on_vehicle, &at_vehicle) && on_vehicle != 0;
 		std::printf("%s: %s: the two maps' points by the flag differ by %.2f m in height\n", p_row, a.name.c_str(),
 				both ? double(std::fabs(at_infantry[1] - at_vehicle[1])) : -1.0);
+	}
+	host::AiWorldConfig config;
+	config.level = p_level->bots;
+	config.static_world = p_level->shared->static_world;
+	config.areas = host::derive_strategic_areas(bots);
+	core::Result<std::unique_ptr<host::HostAiWorld>> world = host::HostAiWorld::create(config);
+	REQUIRE_MESSAGE(world.ok(), (world.ok() ? std::string() : world.error().message));
+	REQUIRE((*world)->number_of_maps() == 2);
+	for (size_t i = 0; i < bots.areas.size(); ++i) {
+		const ai::AIStrategicArea *area = (*world)->area(i);
+		REQUIRE(area != nullptr);
+		ai::Vec3 centre{};
+		float radius = 0.0f;
+		if (bots.areas[i].kind != host::BotStrategicArea::Kind::Flag ||
+				!area->control_point_position_and_radius(centre, radius)) {
+			continue;
+		}
+		for (int m = 0; m < 2; ++m) {
+			const ai::Vec3 order = area->order_position(m);
+			const float off = ai::distance(order, centre);
+			std::printf("%s: %s: map %d order position %.2f m from the control point, radius %.2f m (%s)\n", p_row,
+					bots.areas[i].name.c_str(), m, double(off), double(radius), off > radius ? "outside" : "inside");
+		}
 	}
 }
 
