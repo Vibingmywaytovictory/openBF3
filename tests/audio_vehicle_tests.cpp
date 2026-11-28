@@ -2027,6 +2027,40 @@ struct GameMixRig {
 	sim::weapons::SimTime render = 2000 * sim::weapons::kTimeUnitsPerTick;
 	uint64_t ticks = 0;
 	uint16_t rifle = UINT16_MAX;
+	bool engines_on = true;
+	std::map<ba::InstanceHandle, std::string> live;
+	struct OwnGuns final : ba::WeaponAudioObserver {
+		std::vector<ba::PatchInstance *> made;
+		std::map<ba::InstanceHandle, ba::PatchInstance *> live;
+		void on_driver_instance(uint8_t p_slot, uint64_t, uint64_t, ba::PatchInstance &r_instance) override {
+			if (p_slot == kOwnSlot) {
+				made.push_back(&r_instance);
+			}
+		}
+		void on_trigger_up(uint8_t, uint64_t, uint64_t) override {}
+		void on_cut(const ba::MixerCutEvent &p_event) {
+			if (p_event.kind == ba::MixerCutKind::Request) {
+				if (!made.empty() &&
+						std::string_view(p_event.program) ==
+								std::string_view(made.front()->program().name).substr(0, sizeof(p_event.program) - 1)) {
+					live[p_event.handle] = made.front();
+					made.erase(made.begin());
+				}
+			} else if (p_event.kind == ba::MixerCutKind::Finish || p_event.kind == ba::MixerCutKind::Kill ||
+					p_event.kind == ba::MixerCutKind::Drop || p_event.kind == ba::MixerCutKind::Cull ||
+					p_event.kind == ba::MixerCutKind::Refused) {
+				live.erase(p_event.handle);
+			}
+		}
+		float take_peak() {
+			float peak = 0.0f;
+			for (const auto &[handle, instance] : live) {
+				peak = std::max(peak, instance->stats().out_peak);
+				instance->reset_out_peak();
+			}
+			return peak;
+		}
+	} own_guns;
 
 	GameMixRig(const VehicleFixture &p_f, const host::GunplayLevel &p_gunplay) {
 		kits = ba::kit_audio_sources(p_gunplay);
@@ -2058,6 +2092,7 @@ struct GameMixRig {
 		pool = std::make_unique<ba::OneShotPool>(sizes.one_shots);
 		clock = std::make_unique<ba::SimMixerClock>(*mixer);
 		router = std::make_unique<ba::WeaponAudioRouter>(*mixer, table, bank, p_f.tuning, *pool);
+		router->set_observer(&own_guns);
 		engines = std::make_unique<ba::VehicleAudio>(p_f.assets.programs, p_f.bank, p_f.tuning);
 		for (const ba::KitAudioItem &item : kits.items) {
 			if (item.sound.find("m16a4") != std::string::npos && table->defs[item.def].program) {
@@ -2116,12 +2151,23 @@ struct GameMixRig {
 		view.own_slot = kOwnSlot;
 		view.own_camera = p_camera;
 		ba::vehicle_sound_sources(presented, *p_f.level, p_f.assets, view, memory, sources);
+		if (!engines_on) {
+			sources.clear();
+		}
 		engines->step(*mixer, sources, p_listener);
 		mixer->mix(buffer.data(), kTickFrames);
 		std::array<ba::MixerCutEvent, 64> batch;
 		for (size_t n = mixer->poll_cuts(batch); n > 0; n = mixer->poll_cuts(batch)) {
 			for (size_t i = 0; i < n; ++i) {
 				engines->on_cut(batch[i]);
+				own_guns.on_cut(batch[i]);
+				const ba::MixerCutKind k = batch[i].kind;
+				if (k == ba::MixerCutKind::Request) {
+					live[batch[i].handle] = batch[i].program;
+				} else if (k == ba::MixerCutKind::Finish || k == ba::MixerCutKind::Kill ||
+						k == ba::MixerCutKind::Drop || k == ba::MixerCutKind::Cull || k == ba::MixerCutKind::Refused) {
+					live.erase(batch[i].handle);
+				}
 			}
 		}
 		render += sim::weapons::kTimeUnitsPerTick;
@@ -2188,7 +2234,7 @@ uint32_t seat_camera(const VehicleFixture &p_f, uint16_t p_kind, size_t p_seat, 
 TEST_SUITE("audio-vehicles-mix") {
 	TEST_CASE("the owner's drive through the game's audio path: an M1A2 and a Growler driven for minutes with their "
 			  "guns firing, then left; the HDR window top and a reference rifle shot come back to their pre-drive "
-			  "values") {
+			  "values, and the guns are ducked under the engine no more than R-D3's gain places them") {
 		VehicleFixture *f = need_install();
 		if (f == nullptr) {
 			return;
@@ -2196,33 +2242,10 @@ TEST_SUITE("audio-vehicles-mix") {
 		core::Result<std::shared_ptr<const host::GunplayLevel>> gunplay =
 				host::load_gunplay_level(f->mount.install, "MP_007", "ConquestSmall0");
 		REQUIRE_MESSAGE(gunplay.ok(), (gunplay.ok() ? std::string() : gunplay.error().message));
-		GameMixRig rig(*f, **gunplay);
-		REQUIRE(rig.rifle != UINT16_MAX);
 		const std::optional<uint16_t> tank_kind = kind_of(*f->level, "vehicles/m1a2/m1abrams");
 		const std::optional<uint16_t> jeep_kind = kind_of(*f->level, "vehicles/growleritv/growleritv");
 		REQUIRE(tank_kind.has_value());
 		REQUIRE(jeep_kind.has_value());
-		Driven tank{ *spawner_of(*f->level, *tank_kind), *tank_kind };
-		Driven jeep{ *spawner_of(*f->level, *jeep_kind), *jeep_kind };
-		rig.frame->vehicle_count = 2;
-		rig.frame->vehicles[0] = parked(*f->level, tank.spawner);
-		rig.frame->vehicles[1] = parked(*f->level, jeep.spawner);
-		rig.frame->vehicles[0].com_position = { 0.0f, 100.0f, 0.0f };
-		rig.frame->vehicles[1].com_position = { 40.0f, 100.0f, 0.0f };
-		rig.frame->vehicles[0].team = 1;
-		rig.frame->vehicles[1].team = 1;
-		const uint16_t cannon = seat_weapon(*f, rig, tank.kind, 0, 0);
-		const uint16_t hmg = seat_weapon(*f, rig, tank.kind, 1, 0);
-		const uint16_t jeep_gun = seat_weapon(*f, rig, jeep.kind, 1, 0);
-		REQUIRE(cannon != UINT16_MAX);
-		REQUIRE(hmg != UINT16_MAX);
-		REQUIRE(jeep_gun != UINT16_MAX);
-		const uint32_t tank_1p = seat_camera(*f, tank.kind, 0, true);
-		const uint32_t tank_3p = seat_camera(*f, tank.kind, 0, false);
-		const uint32_t jeep_1p = seat_camera(*f, jeep.kind, 1, true);
-		std::printf("game mix rig: rifle def %u (%s), M1A2 cannon %u remote HMG %u, Growler gun %u; cameras %u/%u/%u\n",
-				unsigned(rig.rifle), rig.kits.sources[rig.rifle].sound.c_str(), unsigned(cannon), unsigned(hmg),
-				unsigned(jeep_gun), tank_1p, tank_3p, jeep_1p);
 
 		size_t hdr_outputs = 0, metered = 0;
 		for (const std::shared_ptr<const ca::SoundProgram> &p : f->assets.programs) {
@@ -2237,154 +2260,268 @@ TEST_SUITE("audio-vehicles-mix") {
 				"vehicle sound outputs: %zu with EnableHdr, %zu of them with a VuM0 VuPlugin\n", hdr_outputs, metered);
 		CHECK(hdr_outputs > 0);
 		CHECK(metered == hdr_outputs);
-		uint32_t ids = 1000;
+
 		struct ShotMark {
 			double at = 0.0;
 			uint32_t id = 0;
 			double db = 0.0;
 			float top = 0.0f;
 		};
-		std::vector<ShotMark> marks;
-		const auto foot_listener = [&](const core::Vec3 &p_at) {
-			ba::ListenerState l;
-			l.position = { p_at.x, p_at.y + 1.6f, p_at.z };
-			l.forward = { 0.0f, 0.0f, 1.0f };
-			return l;
+		struct GunMark {
+			double at = 0.0;
+			size_t tick = 0;
+			const char *gun = "";
+			bool chase = false;
+			float top = 0.0f;
+			double db = 0.0;
 		};
-		const auto log_second = [&](const char *p_phase) {
-			const ba::MixerStats &s = rig.mixer->stats();
-			const ba::VehicleAudioStats &e = rig.engines->stats();
-			std::printf("%6.1f s %-8s level %6.2f top %6.2f bottom %6.2f energy %6.2f release %5.3f s instances %3u "
-						"suspended %2u engines %u (starts %llu) mix %7.2f dBFS\n",
-					rig.seconds(), p_phase, double(s.window_level_db.load()), double(s.window_top_db.load()),
-					double(s.window_bottom_db.load()), double(s.window_energy.load()),
-					double(s.window_release_s.load()), s.active_instances.load(), s.suspended.load(), e.live,
-					(unsigned long long)e.starts, rig.energy_db(rig.seconds() - 1.0, rig.seconds()));
+		struct Run {
+			std::vector<ShotMark> rifle;
+			std::vector<GunMark> guns;
+			std::vector<float> tops;
+			size_t tank_exit = 0, jeep_exit = 0;
 		};
-		const auto on_foot = [&](const char *p_phase, const core::Vec3 &p_at, int p_seconds) {
-			const ba::ListenerState l = foot_listener(p_at);
-			uint32_t id = 1;
-			for (int t = 0; t < p_seconds * int(sim::kSimHz); ++t) {
-				std::vector<present::PresentEvent> ev;
-				if (t % (2 * int(sim::kSimHz)) == int(sim::kSimHz)) {
-					marks.push_back(ShotMark{ rig.seconds(), id, 0.0, rig.mixer->stats().window_top_db.load() });
-					ev.push_back(rig.shot(kRifleSlot, rig.rifle, id++,
-							core::Vec3{ l.position.x + 15.0f, l.position.y, l.position.z }, false));
-				}
-				rig.step(*f, l, cg::kNoVehicleCamera, ev);
-				if (t % int(sim::kSimHz) == int(sim::kSimHz) - 1) {
-					log_second(p_phase);
-				}
+
+		const auto run = [&](bool p_engines) {
+			GameMixRig rig(*f, **gunplay);
+			REQUIRE(rig.rifle != UINT16_MAX);
+			rig.engines_on = p_engines;
+			rig.mixer->meter(true);
+			Driven tank{ *spawner_of(*f->level, *tank_kind), *tank_kind };
+			Driven jeep{ *spawner_of(*f->level, *jeep_kind), *jeep_kind };
+			rig.frame->vehicle_count = 2;
+			rig.frame->vehicles[0] = parked(*f->level, tank.spawner);
+			rig.frame->vehicles[1] = parked(*f->level, jeep.spawner);
+			rig.frame->vehicles[0].com_position = { 0.0f, 100.0f, 0.0f };
+			rig.frame->vehicles[1].com_position = { 40.0f, 100.0f, 0.0f };
+			rig.frame->vehicles[0].team = 1;
+			rig.frame->vehicles[1].team = 1;
+			const uint16_t cannon = seat_weapon(*f, rig, tank.kind, 0, 0);
+			const uint16_t hmg = seat_weapon(*f, rig, tank.kind, 1, 0);
+			const uint16_t jeep_gun = seat_weapon(*f, rig, jeep.kind, 1, 0);
+			REQUIRE(cannon != UINT16_MAX);
+			REQUIRE(hmg != UINT16_MAX);
+			REQUIRE(jeep_gun != UINT16_MAX);
+			const uint32_t tank_1p = seat_camera(*f, tank.kind, 0, true);
+			const uint32_t tank_3p = seat_camera(*f, tank.kind, 0, false);
+			const uint32_t jeep_1p = seat_camera(*f, jeep.kind, 1, true);
+			if (p_engines) {
+				std::printf("game mix rig: rifle def %u (%s), M1A2 cannon %u remote HMG %u, Growler gun %u; cameras "
+							"%u/%u/%u\n",
+						unsigned(rig.rifle), rig.kits.sources[rig.rifle].sound.c_str(), unsigned(cannon), unsigned(hmg),
+						unsigned(jeep_gun), tank_1p, tank_3p, jeep_1p);
 			}
-		};
-
-		on_foot("before", core::Vec3{ 4.0f, 100.0f, 0.0f }, 20);
-		const size_t before_marks = marks.size();
-		const float top_before = rig.mixer->stats().window_top_db.load();
-
-		const auto drive_for = [&](const char *p_phase, size_t p_index, Driven &r_d, int p_seconds, bool p_own_drives) {
-			host::PresentedVehicle &v = rig.frame->vehicles[p_index];
-			const sim::VehicleModel &model = *f->level->kinds[r_d.kind].model;
-			const float dt = 1.0f / float(sim::kSimHz);
-			for (int t = 0; t < p_seconds * int(sim::kSimHz); ++t) {
-				const float s = float(t) * dt;
-				const float cycle = std::fmod(s, 30.0f);
-				const bool stopped = cycle >= 24.0f;
-				const float yaw_rate = stopped ? 0.0f : 0.35f * std::sin(s * 0.4f);
-				const float top_speed = p_own_drives ? 11.0f : 20.0f;
-				r_d.speed =
-						stopped ? std::max(0.0f, r_d.speed - 6.0f * dt) : std::min(top_speed, r_d.speed + 3.0f * dt);
-				r_d.yaw += yaw_rate * dt;
-				v.com_position = core::vec::add(v.com_position, core::vec::scale(yaw_forward(r_d.yaw), r_d.speed * dt));
-				place(rig, *f, p_index, r_d, stopped ? 0.0f : 1.0f, yaw_rate);
-				const core::Transform rot = core::Transform::from_rotation_translation(v.rotation, core::Vec3{});
-				const core::Vec3 origin = core::vec::sub(v.com_position, rot.transform_vector(model.center_of_mass));
-				const bool chase = p_own_drives && cycle >= 12.0f && cycle < 24.0f;
-				const core::Vec3 fwd = yaw_forward(r_d.yaw);
+			Run out;
+			uint32_t ids = 1000;
+			float top_max = 0.0f, level_max = 0.0f;
+			uint32_t instances_max = 0;
+			std::vector<float> tops, gun_peaks;
+			const auto foot_listener = [&](const core::Vec3 &p_at) {
 				ba::ListenerState l;
-				if (chase) {
-					const float swing = 2.0f * std::sin(s * 1.3f);
-					l.position = core::vec::add(origin,
-							core::Vec3{ -8.0f * fwd.x + swing * fwd.z, 3.0f + 0.5f * std::sin(s * 0.7f),
-									-8.0f * fwd.z - swing * fwd.x });
-				} else {
-					l.position = core::vec::add(origin, rot.transform_vector(f->level->kinds[r_d.kind].box.centre));
+				l.position = { p_at.x, p_at.y + 1.6f, p_at.z };
+				l.forward = { 0.0f, 0.0f, 1.0f };
+				return l;
+			};
+			const auto step = [&](const char *p_phase, const ba::ListenerState &p_l, uint32_t p_camera,
+									  std::span<const present::PresentEvent> p_events) {
+				rig.step(*f, p_l, p_camera, p_events);
+				const ba::MixerStats &s = rig.mixer->stats();
+				tops.push_back(s.window_top_db.load());
+				gun_peaks.push_back(rig.own_guns.take_peak());
+				top_max = std::max(top_max, s.window_top_db.load());
+				level_max = std::max(level_max, s.window_level_db.load());
+				instances_max = std::max(instances_max, s.active_instances.load());
+				if (!p_engines || rig.ticks % sim::kSimHz != 0) {
+					return;
 				}
-				l.forward = fwd;
-				l.velocity = v.linear_velocity;
-				uint32_t camera = jeep_1p;
-				std::vector<present::PresentEvent> ev;
-				if (p_own_drives) {
-					camera = chase ? tank_3p : tank_1p;
-					if (t % (6 * int(sim::kSimHz)) == 3 * int(sim::kSimHz)) {
-						ev.push_back(rig.shot(kOwnSlot, cannon, ids++, l.position, true));
+				const ba::VehicleAudioStats &e = rig.engines->stats();
+				const ba::MixerCutStats &c = rig.mixer->cut_stats();
+				std::printf(
+						"%6.1f s %-8s level %6.2f (max %6.2f) top %6.2f (max %6.2f) bottom %6.2f energy %6.2f release "
+						"%5.3f s instances %3u (max %3u) suspended %2u engines %u (starts %llu) mix %7.2f dBFS limiter "
+						"min %.3f overs %llu main bus %.2f\n",
+						rig.seconds(), p_phase, double(s.window_level_db.load()), double(level_max),
+						double(s.window_top_db.load()), double(top_max), double(s.window_bottom_db.load()),
+						double(s.window_energy.load()), double(s.window_release_s.load()), s.active_instances.load(),
+						instances_max, s.suspended.load(), e.live, (unsigned long long)e.starts,
+						rig.energy_db(rig.seconds() - 1.0, rig.seconds()), double(c.limit_min_gain.load()),
+						(unsigned long long)c.overs_in.load(), double(rig.mixer->bus_gain(ca::MasterBus::GameMixMain)));
+				top_max = level_max = 0.0f;
+				instances_max = 0;
+			};
+			const auto on_foot = [&](const char *p_phase, const core::Vec3 &p_at, int p_seconds) {
+				const ba::ListenerState l = foot_listener(p_at);
+				uint32_t id = 1;
+				for (int t = 0; t < p_seconds * int(sim::kSimHz); ++t) {
+					std::vector<present::PresentEvent> ev;
+					if (t % (2 * int(sim::kSimHz)) == int(sim::kSimHz)) {
+						out.rifle.push_back(
+								ShotMark{ rig.seconds(), id, 0.0, rig.mixer->stats().window_top_db.load() });
+						ev.push_back(rig.shot(kRifleSlot, rig.rifle, id++,
+								core::Vec3{ l.position.x + 15.0f, l.position.y, l.position.z }, false));
 					}
-					if (std::fmod(s, 10.0f) < 2.0f && t % 3 == 0) {
-						ev.push_back(rig.shot(kBotSlot, hmg, ids++, l.position, true));
+					step(p_phase, l, cg::kNoVehicleCamera, ev);
+				}
+				if (p_engines) {
+					std::string names;
+					for (const auto &[handle, program] : rig.live) {
+						names += " " + program;
 					}
-				} else if (std::fmod(s, 8.0f) < 3.0f && t % 4 == 0) {
-					ev.push_back(rig.shot(kOwnSlot, jeep_gun, ids++, l.position, true));
+					std::printf("%6.1f s %-8s live instances:%s\n", rig.seconds(), p_phase, names.c_str());
 				}
-				if (t % (10 * int(sim::kSimHz)) == 5 * int(sim::kSimHz)) {
-					ev.push_back(rig.shot(kRifleSlot, rig.rifle, ids++,
-							core::Vec3{ l.position.x + 15.0f, l.position.y, l.position.z }, false));
+			};
+
+			on_foot("before", core::Vec3{ 4.0f, 100.0f, 0.0f }, 20);
+
+			const auto drive_for = [&](const char *p_phase, size_t p_index, Driven &r_d, int p_seconds,
+										   bool p_own_drives) {
+				host::PresentedVehicle &v = rig.frame->vehicles[p_index];
+				const sim::VehicleModel &model = *f->level->kinds[r_d.kind].model;
+				const float dt = 1.0f / float(sim::kSimHz);
+				for (int t = 0; t < p_seconds * int(sim::kSimHz); ++t) {
+					const float s = float(t) * dt;
+					const float cycle = std::fmod(s, 30.0f);
+					const bool stopped = cycle >= 24.0f;
+					const float yaw_rate = stopped ? 0.0f : 0.35f * std::sin(s * 0.4f);
+					const float top_speed = p_own_drives ? 11.0f : 20.0f;
+					r_d.speed = stopped ? std::max(0.0f, r_d.speed - 6.0f * dt)
+										: std::min(top_speed, r_d.speed + 3.0f * dt);
+					r_d.yaw += yaw_rate * dt;
+					v.com_position =
+							core::vec::add(v.com_position, core::vec::scale(yaw_forward(r_d.yaw), r_d.speed * dt));
+					place(rig, *f, p_index, r_d, stopped ? 0.0f : 1.0f, yaw_rate);
+					const core::Transform rot = core::Transform::from_rotation_translation(v.rotation, core::Vec3{});
+					const core::Vec3 origin =
+							core::vec::sub(v.com_position, rot.transform_vector(model.center_of_mass));
+					const bool chase = p_own_drives && cycle >= 12.0f && cycle < 24.0f;
+					const core::Vec3 fwd = yaw_forward(r_d.yaw);
+					ba::ListenerState l;
+					if (chase) {
+						const float swing = 2.0f * std::sin(s * 1.3f);
+						l.position = core::vec::add(origin,
+								core::Vec3{ -8.0f * fwd.x + swing * fwd.z, 3.0f + 0.5f * std::sin(s * 0.7f),
+										-8.0f * fwd.z - swing * fwd.x });
+					} else {
+						l.position = core::vec::add(origin, rot.transform_vector(f->level->kinds[r_d.kind].box.centre));
+					}
+					l.forward = fwd;
+					l.velocity = v.linear_velocity;
+					uint32_t camera = jeep_1p;
+					std::vector<present::PresentEvent> ev;
+					const auto mark = [&](const char *p_gun) {
+						out.guns.push_back(GunMark{ rig.seconds(), size_t(rig.ticks), p_gun, chase });
+					};
+					if (p_own_drives) {
+						camera = chase ? tank_3p : tank_1p;
+						if (t % (6 * int(sim::kSimHz)) == 3 * int(sim::kSimHz)) {
+							mark("M1A2 cannon");
+							ev.push_back(rig.shot(kOwnSlot, cannon, ids++, l.position, true));
+						}
+						if (std::fmod(s, 10.0f) < 2.0f && t % 3 == 0) {
+							ev.push_back(rig.shot(kBotSlot, hmg, ids++, l.position, true));
+						}
+					} else if (std::fmod(s, 8.0f) < 3.0f && t % 4 == 0) {
+						if (std::fmod(s, 8.0f) < dt) {
+							mark("Growler gun");
+						}
+						ev.push_back(rig.shot(kOwnSlot, jeep_gun, ids++, l.position, true));
+					}
+					if (t % (10 * int(sim::kSimHz)) == 5 * int(sim::kSimHz)) {
+						ev.push_back(rig.shot(kRifleSlot, rig.rifle, ids++,
+								core::Vec3{ l.position.x + 15.0f, l.position.y, l.position.z }, false));
+					}
+					step(p_phase, l, camera, ev);
 				}
-				rig.step(*f, l, camera, ev);
-				if (t % int(sim::kSimHz) == int(sim::kSimHz) - 1) {
-					log_second(p_phase);
-				}
+			};
+
+			rig.frame->vehicles[0].occupants[0] = kOwnSlot;
+			rig.frame->vehicles[0].occupants[1] = kBotSlot;
+			drive_for("m1a2", 0, tank, 120, true);
+			const core::Vec3 tank_at = rig.frame->vehicles[0].com_position;
+			rig.frame->vehicles[0].occupants[0] = net::kNoVehicleOccupant;
+			rig.frame->vehicles[0].occupants[1] = net::kNoVehicleOccupant;
+			place(rig, *f, 0, Driven{ tank.spawner, tank.kind, tank.yaw, 0.0f }, 0.0f, 0.0f);
+			out.tank_exit = out.rifle.size();
+			on_foot("left", core::Vec3{ tank_at.x + 4.0f, tank_at.y, tank_at.z }, 20);
+
+			rig.frame->vehicles[1].occupants[0] = kBotSlot;
+			rig.frame->vehicles[1].occupants[1] = kOwnSlot;
+			drive_for("growler", 1, jeep, 90, false);
+			const core::Vec3 jeep_at = rig.frame->vehicles[1].com_position;
+			rig.frame->vehicles[1].occupants[0] = net::kNoVehicleOccupant;
+			rig.frame->vehicles[1].occupants[1] = net::kNoVehicleOccupant;
+			place(rig, *f, 1, Driven{ jeep.spawner, jeep.kind, jeep.yaw, 0.0f }, 0.0f, 0.0f);
+			out.jeep_exit = out.rifle.size();
+			on_foot("left", core::Vec3{ jeep_at.x + 4.0f, jeep_at.y, jeep_at.z }, 20);
+			for (int i = 0; i < int(sim::kSimHz); ++i) {
+				step("left", foot_listener(jeep_at), cg::kNoVehicleCamera, {});
 			}
+			for (ShotMark &m : out.rifle) {
+				m.db = rig.energy_db(m.at, m.at + 0.6);
+			}
+			for (GunMark &m : out.guns) {
+				float peak = 0.0f;
+				for (size_t k = m.tick; k < std::min(tops.size(), m.tick + size_t(sim::kSimHz) / 4); ++k) {
+					m.top = std::max(m.top, tops[k]);
+					peak = std::max(peak, gun_peaks[k]);
+				}
+				m.db = peak > 0.0f ? 20.0 * std::log10(double(peak)) : -300.0;
+			}
+			out.tops = tops;
+			if (p_engines) {
+				const ba::MixerLevels lv = rig.mixer->levels();
+				std::printf("master compressor min %.2f dB, limiter min gain %.3f, overs in %llu\n",
+						double(lv.master_compressor_min_db), double(rig.mixer->cut_stats().limit_min_gain.load()),
+						(unsigned long long)rig.mixer->cut_stats().overs_in.load());
+			}
+			return out;
 		};
 
-		rig.frame->vehicles[0].occupants[0] = kOwnSlot;
-		rig.frame->vehicles[0].occupants[1] = kBotSlot;
-		drive_for("m1a2", 0, tank, 120, true);
-		const core::Vec3 tank_at = rig.frame->vehicles[0].com_position;
-		rig.frame->vehicles[0].occupants[0] = net::kNoVehicleOccupant;
-		rig.frame->vehicles[0].occupants[1] = net::kNoVehicleOccupant;
-		place(rig, *f, 0, Driven{ tank.spawner, tank.kind, tank.yaw, 0.0f }, 0.0f, 0.0f);
-		const size_t tank_exit_marks = marks.size();
-		on_foot("left", core::Vec3{ tank_at.x + 4.0f, tank_at.y, tank_at.z }, 20);
-
-		rig.frame->vehicles[1].occupants[0] = kBotSlot;
-		rig.frame->vehicles[1].occupants[1] = kOwnSlot;
-		drive_for("growler", 1, jeep, 90, false);
-		const core::Vec3 jeep_at = rig.frame->vehicles[1].com_position;
-		rig.frame->vehicles[1].occupants[0] = net::kNoVehicleOccupant;
-		rig.frame->vehicles[1].occupants[1] = net::kNoVehicleOccupant;
-		place(rig, *f, 1, Driven{ jeep.spawner, jeep.kind, jeep.yaw, 0.0f }, 0.0f, 0.0f);
-		const size_t jeep_exit_marks = marks.size();
-		on_foot("left", core::Vec3{ jeep_at.x + 4.0f, jeep_at.y, jeep_at.z }, 20);
-		for (int i = 0; i < int(sim::kSimHz); ++i) {
-			rig.step(*f, foot_listener(jeep_at), cg::kNoVehicleCamera, {});
-		}
-
-		for (ShotMark &m : marks) {
-			m.db = rig.energy_db(m.at, m.at + 0.6);
-		}
-		for (const ShotMark &m : marks) {
+		const Run driven = run(true);
+		const Run quiet = run(false);
+		REQUIRE(driven.rifle.size() == driven.jeep_exit + 10);
+		REQUIRE(driven.guns.size() == quiet.guns.size());
+		for (const ShotMark &m : driven.rifle) {
 			std::printf("rifle shot %u at %6.1f s: %7.2f dBFS (top %.2f dB)\n", m.id, m.at, m.db, double(m.top));
 		}
-		REQUIRE(before_marks == 10);
-		REQUIRE(marks.size() == jeep_exit_marks + 10);
 		// WHY: the rifle's held patch instance draws its variations from its own running generator, so single shots
 		// differ by a few tenths of a dB; the mean of eight does not.
 		const auto mean_db = [&](size_t p_first) {
 			double sum = 0.0;
 			for (size_t k = 2; k < 10; ++k) {
-				sum += marks[p_first + k].db;
+				sum += driven.rifle[p_first + k].db;
 			}
 			return sum / 8.0;
 		};
+		const core::audio::HdrSetting h = f->a3.hdr.value_or(core::audio::retail_hdr_setting());
 		const double rifle_before = mean_db(0);
-		for (const size_t exit : { tank_exit_marks, jeep_exit_marks }) {
+		for (const size_t exit : { size_t(0), driven.tank_exit, driven.jeep_exit }) {
 			for (size_t k = 2; k < 10; ++k) {
-				CAPTURE(marks[exit + k].at);
-				CHECK(marks[exit + k].top == doctest::Approx(top_before).epsilon(1e-4));
+				CAPTURE(driven.rifle[exit + k].at);
+				CHECK(driven.rifle[exit + k].top == doctest::Approx(h.window_min_top_db).epsilon(1e-4));
 			}
-			std::printf("rifle shots 3..10 after leaving the vehicle: %.2f dBFS against %.2f dBFS before the drive\n",
-					mean_db(exit), rifle_before);
+			std::printf("rifle shots 3..10 from %.0f s: %.2f dBFS against %.2f dBFS before the drive\n",
+					driven.rifle[exit].at, mean_db(exit), rifle_before);
 			CHECK(std::fabs(mean_db(exit) - rifle_before) < 0.25);
+		}
+
+		for (size_t i = 0; i < driven.guns.size(); ++i) {
+			const GunMark &on = driven.guns[i];
+			const GunMark &off = quiet.guns[i];
+			const double ducked = off.db - on.db;
+			double raised = 0.0;
+			for (size_t k = on.tick; k < std::min(driven.tops.size(), on.tick + size_t(sim::kSimHz) / 4); ++k) {
+				raised = std::max(raised, double(driven.tops[k]) - double(quiet.tops[k]));
+			}
+			const double allowed = double(h.compress_factor) * raised;
+			std::printf(
+					"%-12s at %6.1f s %s: %7.2f dBFS with the engine (top %.2f dB), %7.2f dBFS without (top %.2f dB): "
+					"ducked %5.2f dB, R-D3 allows %5.2f dB\n",
+					on.gun, on.at, on.chase ? "chase" : "1p   ", on.db, double(on.top), off.db, double(off.top), ducked,
+					allowed);
+			CAPTURE(on.at);
+			CHECK(on.db > -100.0);
+			CHECK(ducked <= allowed + 0.01);
 		}
 		check_unchanged(*f);
 	}
