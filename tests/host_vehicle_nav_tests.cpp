@@ -1,0 +1,108 @@
+#include <doctest/doctest.h>
+
+#include "bf3/host/bot_fill.h"
+#include "bf3/host/level_vehicles.h"
+#include "bf3/sim/nav_query.h"
+
+#include "tdm_fixture.h"
+#include "vehicles/bot_crew.h"
+#include "vehicles/vehicle_nav.h"
+
+#include <cmath>
+#include <cstdio>
+#include <set>
+
+using namespace bf3;
+namespace tt = bf3::test::tdm;
+
+namespace {
+
+constexpr float kFlagProbeMetres = 2.0f;
+
+int island_at(sim::NavQuery &r_query, const host::BotLevel &p_level, size_t p_class, const sim::Vec3 &p_at,
+		float p_reach, float &r_gap) {
+	sim::NavPolyRef ref = 0;
+	sim::Vec3 on{};
+	r_gap = -1.0f;
+	if (!r_query.nearest(p_at, { p_reach, host::kNavProbeHeight, p_reach }, &ref, &on) || ref == 0) {
+		return -1;
+	}
+	r_gap = std::hypot(on[0] - p_at[0], on[2] - p_at[2]);
+	return int(sim::nav_poly_component(*p_level.vehicle_navs[p_class], p_level.vehicle_components[p_class], ref));
+}
+
+void check_vehicle_meshes(const char *p_row, tt::TdmLevel *p_level) {
+	if (p_level == nullptr) {
+		return;
+	}
+	const host::BotLevel &bots = *p_level->bots;
+	const host::LevelVehicles &vehicles = *p_level->shared->vehicles;
+	std::printf("%s: bake seconds: infantry %.2f (%u polys), the vehicle meshes %.2f\n", p_row, bots.seconds_nav,
+			uint32_t(bots.nav->stats().polys), bots.seconds_vehicle_nav);
+	for (size_t c = 0; c < host::kHullClasses; ++c) {
+		REQUIRE(bots.vehicle_navs[c] != nullptr);
+		const sim::NavParams &vp = bots.vehicle_navs[c]->params();
+		std::printf("%s: hull class %zu mesh: %u polys, radius %.2f m, height %.2f m, climb %.2f m, cell %.2f m\n",
+				p_row, c, uint32_t(bots.vehicle_navs[c]->stats().polys), double(vp.agent_radius),
+				double(vp.agent_height), double(vp.agent_climb), double(vp.cell_size));
+		CHECK(vp.agent_radius > bots.nav->params().agent_radius);
+		CHECK(vp.agent_climb <= bots.nav->params().agent_climb);
+		core::Result<std::unique_ptr<sim::NavQuery>> query = sim::NavQuery::create(bots.vehicle_navs[c]);
+		REQUIRE(query);
+		std::set<int> islands;
+		for (const host::LevelVehicleSpawner &s : vehicles.spawners) {
+			const host::LevelVehicleKind &kind = vehicles.kinds[s.kind];
+			if (!host::land_vehicle_kind(kind) || size_t(host::hull_class(kind)) != c) {
+				continue;
+			}
+			float gap = 0.0f;
+			const int island =
+					island_at(**query, bots, c, s.placement.position, 2.0f * host::change_vehicle_radius(kind), gap);
+			std::printf("%s: class %zu: %s at (%.0f, %.0f, %.0f): island %d, %.2f m off the mesh\n", p_row, c,
+					kind.blueprint.c_str(), double(s.placement.position[0]), double(s.placement.position[1]),
+					double(s.placement.position[2]), island, double(gap));
+			CHECK_MESSAGE(island >= 0, kind.blueprint);
+			islands.insert(island);
+		}
+		for (const host::BotStrategicArea &a : bots.areas) {
+			if (a.kind != host::BotStrategicArea::Kind::Flag) {
+				continue;
+			}
+			float gap = 0.0f;
+			const int island = island_at(**query, bots, c, a.centre, kFlagProbeMetres, gap);
+			std::printf("%s: class %zu: %s: island %d, %.2f m off the mesh\n", p_row, c, a.name.c_str(), island,
+					double(gap));
+			CHECK_MESSAGE(island >= 0, a.name);
+			islands.insert(island);
+		}
+		CHECK(islands.size() == 1u);
+	}
+	const int map = host::ai_vehicle_mesh(bots);
+	REQUIRE(map >= 0);
+	CHECK(bots.vehicle_navs[size_t(map)]->params().agent_radius >=
+			bots.vehicle_navs[1u - size_t(map)]->params().agent_radius);
+	core::Result<std::unique_ptr<sim::NavQuery>> infantry = sim::NavQuery::create(bots.nav);
+	core::Result<std::unique_ptr<sim::NavQuery>> vehicle = sim::NavQuery::create(bots.vehicle_navs[size_t(map)]);
+	REQUIRE(infantry);
+	REQUIRE(vehicle);
+	for (const host::BotStrategicArea &a : bots.areas) {
+		if (a.kind != host::BotStrategicArea::Kind::Flag) {
+			continue;
+		}
+		const sim::Vec3 probe{ kFlagProbeMetres, 4.0f, kFlagProbeMetres };
+		sim::NavPolyRef on_infantry = 0, on_vehicle = 0;
+		sim::Vec3 at_infantry{}, at_vehicle{};
+		const bool both = (*infantry)->nearest(a.centre, probe, &on_infantry, &at_infantry) && on_infantry != 0 &&
+				(*vehicle)->nearest(a.centre, probe, &on_vehicle, &at_vehicle) && on_vehicle != 0;
+		std::printf("%s: %s: the two maps' points by the flag differ by %.2f m in height\n", p_row, a.name.c_str(),
+				both ? double(std::fabs(at_infantry[1] - at_vehicle[1])) : -1.0);
+	}
+}
+
+}
+
+TEST_SUITE("host-tdm-vehicle-nav") {
+	TEST_CASE("vehicle meshes: Caspian Conquest Small bakes one mesh per hull class that joins its spawns and flags") {
+		check_vehicle_meshes("host.tdm.vehicle_nav", tt::load_conquest_bots_level_once());
+	}
+}

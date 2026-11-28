@@ -1,0 +1,271 @@
+#include <doctest/doctest.h>
+
+#include "bf3/core/math.h"
+#include "bf3/host/bot_fill.h"
+#include "bf3/host/game_server.h"
+#include "bf3/host/level_vehicles.h"
+#include "bf3/host/server_view.h"
+#include "bf3/host/tdm_brain.h"
+#include "bf3/host/tdm_rules.h"
+#include "bf3/sim/logic/conquest_data.h"
+#include "bf3/sim/logic/round_natives.h"
+
+#include "tdm_fixture.h"
+#include "test_support.h"
+#include "vehicles/server_vehicles.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+using namespace bf3;
+namespace tt = bf3::test::tdm;
+
+namespace {
+
+constexpr float kDriveSeconds = 300.0f;
+constexpr float kStillMetresPerSecond = 0.5f;
+constexpr float kTrackedMinMoveMetres = 25.0f;
+// WHY: a drive that ends because its driver changed seats or got out within this time says nothing about whether
+// the hull moves, so the tracked distance check reads only drives held this long.
+constexpr float kHeldDriveSeconds = 30.0f;
+
+struct Drive {
+	size_t vehicle = 0;
+	uint8_t driver = net::kNoVehicleOccupant;
+	sim::Tick start = 0;
+	sim::Tick end = 0;
+	sim::Vec3 from{};
+	sim::Vec3 last{};
+	int start_area = -1;
+	float moved_m = 0.0f;
+	float path_m = 0.0f;
+	sim::Tick reached = 0;
+	uint32_t still_ticks = 0;
+};
+
+struct KindDrive {
+	std::string blueprint;
+	bool tracked = false;
+	uint32_t drives = 0;
+	uint32_t held = 0;
+	uint32_t reached = 0;
+	float moved_m = 0.0f;
+	float held_moved_m = 0.0f;
+	float path_m = 0.0f;
+	double reach_s = 0.0;
+	uint32_t still_ticks = 0;
+};
+
+struct DriveRun {
+	std::string error;
+	std::vector<Drive> drives;
+	std::vector<KindDrive> kinds;
+	sim::Tick in_round = 0;
+	sim::Tick last_tick = 0;
+	uint64_t drive_ticks = 0;
+	uint64_t stuck_marks = 0;
+	uint64_t get_outs = 0;
+	uint32_t exits = 0;
+	uint32_t exits_at_flag = 0;
+};
+
+int flag_at(const sim::logic::ConquestParams &p_conquest, const sim::Vec3 &p_at) {
+	for (size_t i = 0; i < p_conquest.points.size(); ++i) {
+		const sim::logic::CapturePointParams &p = p_conquest.points[i].params;
+		if (p.type != sim::logic::CapturableType::UnableToChangeTeam && sim::logic::capture_point_contains(p, p_at)) {
+			return int(i);
+		}
+	}
+	return -1;
+}
+
+DriveRun run_drives(const tt::TdmLevel &p_level, uint64_t p_seed) {
+	DriveRun out;
+	const host::LevelVehicles &level = *p_level.shared->vehicles;
+	const sim::logic::ConquestParams &conquest = *p_level.shared->logic_natives->conquest;
+	for (const host::LevelVehicleKind &kind : level.kinds) {
+		KindDrive k;
+		k.blueprint = kind.blueprint;
+		k.tracked = kind.model != nullptr && host::land_tracked(*kind.model);
+		out.kinds.push_back(k);
+	}
+	auto stats = std::make_shared<host::TdmBotStats>();
+	tt::TdmRunConfig c;
+	c.seed = p_seed;
+	c.bots = 32;
+	c.peer = false;
+	c.rules.mode = host::MatchRulesConfig::Mode::Tdm;
+	c.rules.deploy_screen = false;
+	c.rules.revive = true;
+	c.rules.preround_override_s = 0.0f;
+	c.rules.max_players = 32;
+	c.max_ticks = sim::seconds_to_ticks(tt::latest_initial_delay(level) + kDriveSeconds) + 4u * sim::kSimHz;
+	c.until = [&](sim::Tick p_tick) {
+		return out.in_round != 0 && p_tick >= out.in_round + sim::seconds_to_ticks(kDriveSeconds);
+	};
+	c.after_round_ticks = 0;
+	c.hashes = false;
+	c.configure_bots = [&](host::TdmBotConfig &r_bots) { r_bots.stats = stats; };
+	std::vector<std::optional<size_t>> open;
+	std::vector<std::array<uint8_t, net::kMaxVehicleSeats>> seated;
+	c.on_tick = [&](sim::Tick p_tick, host::GameServer &r_server, tt::ScriptedPeer *) {
+		const host::ServerView &view = r_server.view();
+		if (out.in_round == 0 && view.phase() == net::MatchPhase::InRound) {
+			out.in_round = p_tick;
+		}
+		const host::ServerVehicles *live = view.server_vehicles();
+		if (live == nullptr || out.in_round == 0) {
+			return;
+		}
+		out.last_tick = p_tick;
+		open.resize(live->vehicles().size());
+		seated.resize(live->vehicles().size());
+		for (size_t v = 0; v < live->vehicles().size(); ++v) {
+			const host::ServerVehicle &vehicle = live->vehicles()[v];
+			const sim::VehicleState state = live->world()->state(sim::VehicleSlot(v));
+			const sim::Vec3 at = state.body.com_position;
+			for (size_t s = 0; s < seated[v].size(); ++s) {
+				const uint8_t was = seated[v][s];
+				const uint8_t now = vehicle.live ? vehicle.occupants[s] : net::kNoVehicleOccupant;
+				if (was != 0 && was - 1u != now && vehicle.live && view.bot(uint8_t(was - 1u)) &&
+						view.alive(uint8_t(was - 1u)) && !live->seated(size_t(was - 1u))) {
+					++out.exits;
+					out.exits_at_flag += flag_at(conquest, at) >= 0 ? 1u : 0u;
+				}
+				seated[v][s] = now != net::kNoVehicleOccupant ? uint8_t(now + 1u) : 0u;
+			}
+			const uint8_t driver = vehicle.live ? vehicle.occupants[0] : net::kNoVehicleOccupant;
+			const bool bot_driver = driver != net::kNoVehicleOccupant && view.bot(driver);
+			if (open[v] && (!bot_driver || out.drives[*open[v]].driver != driver)) {
+				out.drives[*open[v]].end = p_tick;
+				open[v].reset();
+			}
+			if (!bot_driver) {
+				continue;
+			}
+			if (!open[v]) {
+				Drive d;
+				d.vehicle = v;
+				d.driver = driver;
+				d.start = p_tick;
+				d.from = at;
+				d.last = at;
+				d.start_area = flag_at(conquest, at);
+				open[v] = out.drives.size();
+				out.drives.push_back(d);
+			}
+			Drive &d = out.drives[*open[v]];
+			d.path_m += core::vec::horizontal_distance(d.last, at);
+			d.last = at;
+			d.moved_m = std::max(d.moved_m, core::vec::horizontal_distance(d.from, at));
+			const int area = flag_at(conquest, at);
+			if (d.reached == 0 && area >= 0 && area != d.start_area) {
+				d.reached = p_tick;
+			}
+			const float speed = std::hypot(state.body.linear_velocity[0], state.body.linear_velocity[2]);
+			if (area < 0 && speed < kStillMetresPerSecond) {
+				++d.still_ticks;
+			}
+		}
+	};
+	core::Result<tt::TdmRunResult> r = tt::run_tdm(p_level, c);
+	if (!r) {
+		out.error = r.error().message;
+	}
+	out.drive_ticks = stats->vehicle_drive_ticks.load();
+	out.stuck_marks = stats->vehicle_stuck_marks.load();
+	out.get_outs = stats->vehicle_get_outs.load();
+	for (const Drive &d : out.drives) {
+		KindDrive &k = out.kinds[level.spawners[d.vehicle].kind];
+		const sim::Tick end = d.end != 0 ? d.end : out.last_tick;
+		++k.drives;
+		k.moved_m = std::max(k.moved_m, d.moved_m);
+		if (end - d.start >= sim::seconds_to_ticks(kHeldDriveSeconds)) {
+			++k.held;
+			k.held_moved_m = std::max(k.held_moved_m, d.moved_m);
+		}
+		k.path_m += d.path_m;
+		k.still_ticks += d.still_ticks;
+		if (d.reached != 0) {
+			++k.reached;
+			k.reach_s += double(d.reached - d.start) * double(sim::kTickSeconds);
+		}
+	}
+	return out;
+}
+
+void report(const char *p_row, const DriveRun &p_run, uint64_t p_seed) {
+	uint32_t reached = 0;
+	for (const Drive &d : p_run.drives) {
+		reached += d.reached != 0 ? 1u : 0u;
+	}
+	for (const KindDrive &k : p_run.kinds) {
+		if (k.drives == 0) {
+			continue;
+		}
+		std::printf("%s: seed %llu: %s%s: %u bot drives (%u held %.0f s), %u reached a capture point (mean %.1f s), "
+					"farthest %.1f m from its start (%.1f m on a held drive), %.1f m driven in all, %u still ticks "
+					"outside a capture point\n",
+				p_row, (unsigned long long)p_seed, k.blueprint.c_str(), k.tracked ? " (tracked)" : "", k.drives, k.held,
+				double(kHeldDriveSeconds), k.reached, k.reached != 0 ? k.reach_s / double(k.reached) : -1.0,
+				double(k.moved_m), double(k.held_moved_m), double(k.path_m), k.still_ticks);
+	}
+	std::printf("%s: seed %llu: %zu bot drives, %u reached a capture point; %llu driving ticks, %llu stuck-mark ticks, "
+				"%llu get-outs; %u bot exits to foot, %u inside a capture point\n",
+			p_row, (unsigned long long)p_seed, p_run.drives.size(), reached, (unsigned long long)p_run.drive_ticks,
+			(unsigned long long)p_run.stuck_marks, (unsigned long long)p_run.get_outs, p_run.exits,
+			p_run.exits_at_flag);
+}
+
+void check_drives(const char *p_row, tt::TdmLevel *p_level, uint64_t p_seed) {
+	if (p_level == nullptr) {
+		return;
+	}
+	REQUIRE(p_level->shared->vehicles != nullptr);
+	const DriveRun run = run_drives(*p_level, p_seed);
+	CHECK_MESSAGE(run.error.empty(), run.error);
+	CHECK(run.in_round != 0u);
+	report(p_row, run, p_seed);
+	CHECK(!run.drives.empty());
+	uint32_t reached_tracked = 0;
+	uint32_t reached_wheeled = 0;
+	for (const KindDrive &k : run.kinds) {
+		(k.tracked ? reached_tracked : reached_wheeled) += k.reached;
+		if (k.tracked && k.held != 0) {
+			CHECK_MESSAGE(k.held_moved_m > kTrackedMinMoveMetres, k.blueprint);
+		}
+	}
+	CHECK(reached_tracked > 0u);
+	CHECK(reached_wheeled > 0u);
+	CHECK(run.exits_at_flag > 0u);
+}
+
+}
+
+TEST_SUITE("host-tdm-conquest-drive") {
+	TEST_CASE("conquest drive seed 1: bot-driven vehicles on Caspian Conquest Small") {
+		check_drives("host.tdm.conquest_drive", tt::load_conquest_bots_level_once(), 1);
+	}
+	TEST_CASE("conquest drive seed 2: bot-driven vehicles on Caspian Conquest Small") {
+		check_drives("host.tdm.conquest_drive", tt::load_conquest_bots_level_once(), 2);
+	}
+	TEST_CASE("conquest drive seed 3: bot-driven vehicles on Caspian Conquest Small") {
+		check_drives("host.tdm.conquest_drive", tt::load_conquest_bots_level_once(), 3);
+	}
+	TEST_CASE("conquest large drive seed 1: bot-driven vehicles on Caspian Conquest Large") {
+		check_drives("host.tdm.conquest_large_drive", tt::load_conquest_large_bots_level_once(), 1);
+	}
+	TEST_CASE("conquest large drive seed 2: bot-driven vehicles on Caspian Conquest Large") {
+		check_drives("host.tdm.conquest_large_drive", tt::load_conquest_large_bots_level_once(), 2);
+	}
+	TEST_CASE("conquest large drive seed 3: bot-driven vehicles on Caspian Conquest Large") {
+		check_drives("host.tdm.conquest_large_drive", tt::load_conquest_large_bots_level_once(), 3);
+	}
+}
