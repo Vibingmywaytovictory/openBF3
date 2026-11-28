@@ -57,16 +57,18 @@ struct VehicleTurretSound {
 	float stop_rpm = 0;
 };
 
+struct VehicleSoundField {
+	std::string field;
+	std::string patch;
+	uint32_t component = 0;
+};
+
 struct VehicleSoundDef {
 	std::string blueprint;
 	std::vector<VehicleEngineSound> engines;
 	std::vector<VehicleTurretSound> turrets;
 	std::string bullet_impact;
-	std::string switch_to_alternate_view;
-	std::string switch_to_normal_view;
-	std::string missile_warning;
-	std::string locked_warning;
-	std::string locking_warning;
+	std::vector<VehicleSoundField> others;
 };
 
 Result<VehicleSoundDef> read_vehicle_sounds(

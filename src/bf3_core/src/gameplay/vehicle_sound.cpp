@@ -84,18 +84,45 @@ struct Walk {
 	size_t components = 0;
 	bool bad_transform = false;
 
+	void field(const EbxInstance &p_component, const EbxStruct &p_object, std::string_view p_type,
+			std::string_view p_field) {
+		std::string patch = ref_name(budget, db, p_object, p_field);
+		if (!patch.empty()) {
+			out.others.push_back(VehicleSoundField{
+					std::string(p_type) + "." + std::string(p_field), std::move(patch), p_component.index() });
+		}
+	}
+
 	void sound_refs(const EbxInstance &p_component) {
 		const EbxStruct c = p_component.data();
 		if (p_component.is_a("WarningSystemComponentData")) {
-			out.missile_warning = ref_name(budget, db, c, "MissileWarnSoundEffect");
-			out.locked_warning = ref_name(budget, db, c, "LockedWarnSoundEffect");
-			out.locking_warning = ref_name(budget, db, c, "LockingWarnSoundEffect");
+			for (const std::string_view f : { "AimWarnSoundEffect", "MissileWarnSoundEffect",
+						 "LowHealthWarnSoundEffect", "LockingWarnSoundEffect", "LockedWarnSoundEffect" }) {
+				field(p_component, c, "WarningSystemComponentData", f);
+			}
 		}
-		if (p_component.is_a("CameraComponentData") && out.switch_to_alternate_view.empty()) {
+		if (p_component.is_a("CameraComponentData")) {
 			if (const std::optional<EbxInstance> s = db.follow(c, "CameraSoundData");
 					s && budget.take_type(s->data())) {
-				out.switch_to_alternate_view = ref_name(budget, db, s->data(), "SwitchToAlternateViewSound");
-				out.switch_to_normal_view = ref_name(budget, db, s->data(), "SwitchToNormalViewSound");
+				field(p_component, s->data(), "CameraComponentSoundData", "SwitchToAlternateViewSound");
+				field(p_component, s->data(), "CameraComponentSoundData", "SwitchToNormalViewSound");
+			}
+		}
+		if (p_component.is_a("EntryComponentData")) {
+			if (const std::optional<EbxInstance> s = db.follow(c, "EntryComponentSound");
+					s && budget.take_type(s->data())) {
+				field(p_component, s->data(), "EntryComponentSoundData", "StanceSwitchSound");
+				const OptionalEbxArray stances = array_of(budget, s->data(), "StanceSounds");
+				for (const EbxValue entry : stances ? *stances : EbxArray()) {
+					if (const std::optional<EbxStruct> st = entry.as_struct()) {
+						field(p_component, *st, "EntryComponentSoundData.StanceSounds", "StanceSwitchSound");
+					} else if (const std::optional<EbxRef> r = entry.as_ref()) {
+						if (const std::optional<EbxInstance> in = db.resolve(s->partition(), *r);
+								in && budget.take_type(in->data())) {
+							field(p_component, in->data(), "EntryComponentSoundData.StanceSounds", "StanceSwitchSound");
+						}
+					}
+				}
 			}
 		}
 	}

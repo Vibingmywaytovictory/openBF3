@@ -318,12 +318,12 @@ TEST_SUITE("audio-vehicles-install") {
 			REQUIRE(program < f->assets.programs.size());
 			const std::string inputs = connected_inputs(*f->assets.programs[program]);
 			std::printf("%s: engine %s at (%.4f, %.4f, %.4f), first person sounds %d, surface `%s`, %zu turret sounds "
-						"(first `%s`), impact %s, view switch %s / %s, inputs [%s], disabled fraction %.3f\n",
+						"(first `%s`), impact %s, %zu other sound fields, inputs [%s], disabled fraction %.3f\n",
 					e.blueprint, engine.patch.c_str(), double(engine.transform.trans.x),
 					double(engine.transform.trans.y), double(engine.transform.trans.z), int(engine.first_person_sounds),
 					engine.surface_patch.c_str(), def.turrets.size(),
 					def.turrets.empty() ? "" : def.turrets.front().patch.c_str(), def.bullet_impact.c_str(),
-					def.switch_to_alternate_view.c_str(), def.switch_to_normal_view.c_str(), inputs.c_str(),
+					def.others.size(), inputs.c_str(),
 					double(f->assets.disabled_fraction[*kind]));
 			CHECK(engine.patch == e.engine);
 			CHECK(inputs == e.inputs);
