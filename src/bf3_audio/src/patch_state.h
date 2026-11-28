@@ -175,6 +175,8 @@ struct OutputState {
 	float cone_db = 0.0f;
 	float cone = 1.0f;
 	float send_gain = 0.0f;
+	float send_level_db = 0.0f;
+	float send_top_db = 0.0f;
 	uint16_t voice = 0xffff;
 	bool bypass_headroom = false;
 	float vu_block = 0.0f;
@@ -264,7 +266,7 @@ struct PatchInstance::State {
 	HdrVoiceWindow hdr;
 	Vec3 emitter_position;
 	uint64_t loudness_hint = 0;
-	float hdr_send_gain(const detail::OutputState &p_o) const;
+	float hdr_send_gain(detail::OutputState &r_o) const;
 	float damping_cutoff(uint32_t p_output) const;
 
 	bool voice_quiet(const core::audio::SoundVoice &p_voice, uint16_t p_from, const float *p_left, const float *p_right, uint32_t p_frames) const;

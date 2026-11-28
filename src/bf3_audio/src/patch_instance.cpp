@@ -659,11 +659,12 @@ void PatchInstance::render(uint64_t p_frame, uint32_t p_offset, uint32_t p_frame
 					const ca::SoundConnection &c = p.connections[ps.index];
 					float target = 1.0f;
 					if (ps.output != UINT32_MAX) {
-						const OutputState &o = st.outputs[ps.output];
+						OutputState &o = st.outputs[ps.output];
 						if (st.hdr.active && p.outputs[ps.output].enable_hdr) {
 							target = st.hdr_send_gain(o);
 						} else {
 							target = db_to_gain(o.curve_gain_db + o.cone_db + window_db);
+							o.send_gain = target;
 						}
 						// SOURCE: notes R-D5 reverb send (ReverbGain dB times the output's linear gain).
 						// STAND-IN: without R-D5's 0.25 dB per metre fall-off. Settle: apply the fall-off as R-D5.
@@ -939,6 +940,22 @@ float PatchInstance::output_gain_db(uint32_t p_output) const {
 	return p_output < state_->outputs.size() ? state_->outputs[p_output].curve_gain_db : 0.0f;
 }
 
+OutputReading PatchInstance::output_reading(uint32_t p_output) const {
+	const State &st = *state_;
+	OutputReading r;
+	if (p_output >= st.outputs.size()) {
+		return r;
+	}
+	const OutputState &o = st.outputs[p_output];
+	r.hdr = st.hdr.active && st.program->outputs[p_output].enable_hdr;
+	r.bypass_headroom = o.bypass_headroom;
+	r.level_db = o.send_level_db;
+	r.top_db = o.send_top_db;
+	r.send_gain_db = gain_to_db(o.send_gain);
+	r.measured_db = gain_to_db(o.vu_peak);
+	return r;
+}
+
 PatchHaptics PatchInstance::haptics() const {
 	return state_->haptics;
 }
@@ -1191,11 +1208,12 @@ void PatchInstance::State::quiet_plugin(PluginState &r_ps, float p_rate, float p
 			const ca::SoundConnection &c = p.connections[r_ps.index];
 			float target = 1.0f;
 			if (r_ps.output != UINT32_MAX) {
-				const OutputState &o = outputs[r_ps.output];
+				OutputState &o = outputs[r_ps.output];
 				if (hdr.active && p.outputs[r_ps.output].enable_hdr) {
 					target = hdr_send_gain(o);
 				} else {
 					target = db_to_gain(o.curve_gain_db + o.cone_db + p_window_db);
+					o.send_gain = target;
 				}
 				if (r_ps.reverb_send) {
 					target *= db_to_gain(p.outputs[r_ps.output].reverb_gain_db);
@@ -1304,16 +1322,17 @@ void PatchInstance::skip_stop_event() {
 
 // SOURCE: notes R-D3 HDR output gain, with P = Loudness + distance gain + cone gain + max(0, measured).
 // INFERRED: OutputNodeData.Gain counts in P, as if folded into L upstream. Settle: R9-VS-hdr's writer of L.
-float PatchInstance::State::hdr_send_gain(const detail::OutputState &p_o) const {
-	if (!p_o.bypass_headroom && hdr.suspended) {
-		return 0.0f;
-	}
+float PatchInstance::State::hdr_send_gain(detail::OutputState &r_o) const {
 	const ca::SoundProgram &p = *program;
-	const float measured = p_o.vu_valid && p_o.vu_peak > 1.0f ? gain_to_db(p_o.vu_peak) : 0.0f;
-	const float level = std::max(0.0f, p.loudness_db + p_o.curve_gain_db + p_o.cone_db + measured);
-	return db_to_gain(hdr_gain_db(level, hdr.top_db, hdr.compress_factor, hdr.overshoot_db, hdr.headroom_db,
-							  p_o.bypass_headroom) +
-			tuning.master_gain_db);
+	const float measured = r_o.vu_valid && r_o.vu_peak > 1.0f ? gain_to_db(r_o.vu_peak) : 0.0f;
+	r_o.send_level_db = std::max(0.0f, p.loudness_db + r_o.curve_gain_db + r_o.cone_db + measured);
+	r_o.send_top_db = hdr.top_db;
+	r_o.send_gain = !r_o.bypass_headroom && hdr.suspended
+			? 0.0f
+			: db_to_gain(hdr_gain_db(r_o.send_level_db, hdr.top_db, hdr.compress_factor, hdr.overshoot_db,
+								 hdr.headroom_db, r_o.bypass_headroom) +
+					  tuning.master_gain_db);
+	return r_o.send_gain;
 }
 
 // SOURCE: notes R-D5 Ecut (F = Emax - (Emax - Emin) a, g = 10^(2 (1 - o)), F + (g - 1) / 99 (Emax - F), within F ..

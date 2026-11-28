@@ -482,9 +482,10 @@ void PatchInstance::State::evaluate_program(uint64_t p_frame) {
 		outputs[o].cone_db = cone;
 		outputs[o].cone = inside;
 
+		// SOURCE: notes R9-VS-hdr Rule 2 (no Headroom while the BypassHeadroom port value is non-zero).
 		static_assert(cp::ConeBypassHeadroom == 0);
-		outputs[o].bypass_headroom = out.node < p.nodes.size() && p.nodes[out.node].ports_count > 0 && p.nodes[out.node].ports_begin < p.ports.size() &&
-				read(port(p.nodes[out.node], 0)) > 0.5f;
+		outputs[o].bypass_headroom = out.node < p.nodes.size() && p.nodes[out.node].ports_count > 0 &&
+				p.nodes[out.node].ports_begin < p.ports.size() && read(port(p.nodes[out.node], 0)) != 0.0f;
 	}
 }
 

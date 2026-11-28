@@ -142,6 +142,15 @@ struct HdrVoiceWindow {
 	float compress_factor = 1.0f;
 };
 
+struct OutputReading {
+	bool hdr = false;
+	bool bypass_headroom = false;
+	float level_db = 0.0f;
+	float top_db = 0.0f;
+	float send_gain_db = 0.0f;
+	float measured_db = 0.0f;
+};
+
 struct VoiceCullInfo {
 	float loudness_db = 0.0f;
 	bool hdr = false;
@@ -187,6 +196,7 @@ public:
 	std::span<const SamplerSlotState> sampler_slots(uint32_t p_node) const;
 
 	float output_gain_db(uint32_t p_output) const;
+	OutputReading output_reading(uint32_t p_output) const;
 	PatchHaptics haptics() const;
 
 	void override_plugin_attribute(core::audio::SoundPluginRef p_plugin, uint8_t p_attribute, std::optional<float> p_value);

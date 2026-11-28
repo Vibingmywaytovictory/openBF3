@@ -31,6 +31,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace bf3::core;
@@ -118,6 +119,7 @@ struct Source {
 	float slope_db_per_m = 0.0f;
 	float hf_occlusion = 0.0f;
 	float obstruction_scale = 1.0f;
+	float bypass = 0.0f;
 };
 
 std::shared_ptr<const SoundProgram> source_program(const ToneWave &p_wave, const Source &p_src) {
@@ -189,6 +191,7 @@ std::shared_ptr<const SoundProgram> source_program(const ToneWave &p_wave, const
 						: k == cp::OutLowPass		 ? SoundPluginRef{ 0, 4 }
 													 : SoundPluginRef{});
 	}
+	p.ports[o.ports_begin] = SoundPort{ kNoRegister, p_src.bypass };
 	p.nodes.push_back(o);
 	SoundOutput out;
 	out.node = uint32_t(p.nodes.size() - 1);
@@ -295,6 +298,13 @@ ba::MixerConfig hdr_config() {
 	ba::MixerConfig c;
 	c.hdr = retail_hdr_setting();
 	return c;
+}
+
+std::pair<double, float> steady_level(const Source &p_src) {
+	Rig rig(hdr_config());
+	rig.start(p_src);
+	rig.step(40);
+	return { rig.rec.rms_db(rig.frames() - 10 * ba::kBlockFrames, rig.frames()), rig.top() };
 }
 
 ba::CullVoice voice(float p_loudness, float p_distance = 1.0f, bool p_starting = true, uint16_t p_scope = kNoScope, uint64_t p_start = 0, bool p_looping = false) {
@@ -626,6 +636,24 @@ TEST_SUITE("audio-hdr") {
 		occlude(rig, 0.0f);
 		rig.step(40);
 		CHECK(rig.rec.rms_db(rig.frames() - kToneFrames, rig.frames()) == doctest::Approx(open).epsilon(1e-6));
+	}
+
+	TEST_CASE("R9-VS-hdr Rule 2 and R-D3: a non-zero BypassHeadroom drops the Headroom term from a shot that sets the "
+			  "top itself and from a footstep under the floor, on the same top") {
+		const HdrSetting retail = retail_hdr_setting();
+		for (const float loudness : { 110.0f, 71.0f }) {
+			for (const float port : { 1.0f, 0.25f }) {
+				Source plain{ loudness, true, true, 2 };
+				Source bypass = plain;
+				bypass.bypass = port;
+				const auto [plain_db, plain_top] = steady_level(plain);
+				const auto [bypass_db, bypass_top] = steady_level(bypass);
+				MESSAGE(loudness << " dB source: " << plain_db << " dBFS, " << bypass_db << " dBFS with BypassHeadroom "
+								 << port << ", top " << plain_top << " / " << bypass_top << " dB");
+				CHECK(bypass_top == plain_top);
+				CHECK(bypass_db - plain_db == doctest::Approx(retail.headroom_db).epsilon(0.002));
+			}
+		}
 	}
 
 	TEST_CASE("the non-HDR path is unchanged: an HdrSetting does not touch a patch without EnableHdr outputs") {

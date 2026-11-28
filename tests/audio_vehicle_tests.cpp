@@ -3,6 +3,7 @@
 #include "bf3/audio/audio_analysis.h"
 #include "bf3/audio/audio_config.h"
 #include "bf3/audio/audio_load.h"
+#include "bf3/audio/hdr_window.h"
 #include "bf3/audio/mixer_core.h"
 #include "bf3/audio/vehicle_audio.h"
 #include "bf3/audio/voice_cull.h"
@@ -2048,22 +2049,28 @@ struct GameMixRig {
 	uint16_t rifle = UINT16_MAX;
 	bool engines_on = true;
 	std::map<ba::InstanceHandle, std::string> live;
+	struct Gun {
+		uint8_t slot = 0;
+		ba::PatchInstance *instance = nullptr;
+	};
 	struct OwnGuns final : ba::WeaponAudioObserver {
-		std::vector<ba::PatchInstance *> made;
-		std::map<ba::InstanceHandle, ba::PatchInstance *> live;
+		std::vector<Gun> made;
+		std::map<ba::InstanceHandle, Gun> live;
 		void on_driver_instance(uint8_t p_slot, uint64_t, uint64_t, ba::PatchInstance &r_instance) override {
-			if (p_slot == kOwnSlot) {
-				made.push_back(&r_instance);
+			if (p_slot == kOwnSlot || p_slot == kBotSlot) {
+				made.push_back(Gun{ p_slot, &r_instance });
 			}
 		}
 		void on_trigger_up(uint8_t, uint64_t, uint64_t) override {}
 		void on_cut(const ba::MixerCutEvent &p_event) {
 			if (p_event.kind == ba::MixerCutKind::Request) {
-				if (!made.empty() &&
-						std::string_view(p_event.program) ==
-								std::string_view(made.front()->program().name).substr(0, sizeof(p_event.program) - 1)) {
-					live[p_event.handle] = made.front();
-					made.erase(made.begin());
+				const auto m = std::find_if(made.begin(), made.end(), [&](const Gun &g) {
+					return std::string_view(p_event.program) ==
+							std::string_view(g.instance->program().name).substr(0, sizeof(p_event.program) - 1);
+				});
+				if (m != made.end()) {
+					live[p_event.handle] = *m;
+					made.erase(m);
 				}
 			} else if (p_event.kind == ba::MixerCutKind::Join) {
 				const auto kept = live.find(p_event.handle);
@@ -2081,9 +2088,11 @@ struct GameMixRig {
 		}
 		float take_peak() {
 			float peak = 0.0f;
-			for (const auto &[handle, instance] : live) {
-				peak = std::max(peak, instance->stats().out_peak);
-				instance->reset_out_peak();
+			for (const auto &[handle, gun] : live) {
+				if (gun.slot == kOwnSlot) {
+					peak = std::max(peak, gun.instance->stats().out_peak);
+					gun.instance->reset_out_peak();
+				}
 			}
 			return peak;
 		}
@@ -2314,7 +2323,17 @@ TEST_SUITE("audio-vehicles-mix") {
 			float top = 0.0f;
 			double db = 0.0;
 		};
+		struct GunRead {
+			size_t tick = 0;
+			uint8_t slot = 0;
+			size_t program = 0;
+			uint32_t output = 0;
+			ca::OutputKind kind = ca::OutputKind::Flat;
+			ba::OutputReading r;
+		};
 		struct Run {
+			std::vector<GunRead> reads;
+			std::vector<std::string> programs;
 			std::vector<ShotMark> rifle;
 			std::vector<GunMark> guns;
 			std::vector<float> tops;
@@ -2371,6 +2390,18 @@ TEST_SUITE("audio-vehicles-mix") {
 				rig.step(*f, p_l, p_camera, p_events);
 				const ba::MixerStats &s = rig.mixer->stats();
 				tops.push_back(s.window_top_db.load());
+				for (const auto &[handle, gun] : rig.own_guns.live) {
+					const ca::SoundProgram &prog = gun.instance->program();
+					const size_t name = size_t(
+							std::find(out.programs.begin(), out.programs.end(), prog.name) - out.programs.begin());
+					if (name == out.programs.size()) {
+						out.programs.push_back(prog.name);
+					}
+					for (uint32_t o = 0; o < prog.outputs.size(); ++o) {
+						out.reads.push_back(GunRead{ size_t(rig.ticks - 1), gun.slot, name, o, prog.outputs[o].kind,
+								gun.instance->output_reading(o) });
+					}
+				}
 				gun_peaks.push_back(rig.own_guns.take_peak());
 				out.occlusion.emplace_back(p_camera, s.listener_occlusion.load());
 				ops.clear();
@@ -2609,6 +2640,68 @@ TEST_SUITE("audio-vehicles-mix") {
 			CAPTURE(on.at);
 			CHECK(on.db > -100.0);
 			CHECK(ducked <= allowed + 0.01);
+		}
+
+		// SOURCE: notes R9-VS-hdr Rule 3 (a vehicle gun's HDR outputs bypass headroom by owner-local x IsFirstPerson)
+		// and R-D3 (the gain CompressFactor x min(P - top, AllowedOvershoot), less Headroom without the bypass).
+		size_t bypassed = 0, headroom = 0, bot_reads = 0;
+		for (const GunMark &m : driven.guns) {
+			for (const GunRead &g : driven.reads) {
+				if (g.slot != kOwnSlot || !g.r.hdr || g.r.measured_db <= -144.0f || g.tick <= m.tick ||
+						g.tick >= m.tick + size_t(sim::kSimHz) / 4) {
+					continue;
+				}
+				CAPTURE(m.at);
+				CAPTURE(g.output);
+				CHECK(g.r.bypass_headroom == !m.chase);
+				CHECK(g.r.send_gain_db ==
+						doctest::Approx(ba::hdr_gain_db(g.r.level_db, g.r.top_db, h.compress_factor,
+												h.allowed_overshoot_db, h.headroom_db, !m.chase))
+								.epsilon(1e-4)
+								.scale(1.0));
+				bypassed += m.chase ? 0u : 1u;
+				headroom += m.chase ? 1u : 0u;
+			}
+		}
+		for (const GunRead &g : driven.reads) {
+			if (g.slot == kBotSlot && g.r.hdr && g.r.measured_db > -144.0f) {
+				CHECK_FALSE(g.r.bypass_headroom);
+				CHECK(g.r.send_gain_db ==
+						doctest::Approx(ba::hdr_gain_db(g.r.level_db, g.r.top_db, h.compress_factor,
+												h.allowed_overshoot_db, h.headroom_db, false))
+								.epsilon(1e-4)
+								.scale(1.0));
+				++bot_reads;
+			}
+		}
+		std::printf(
+				"vehicle gun HDR outputs: %zu readings of the own gun in 1P with bypass, %zu in chase and %zu of the "
+				"bot gunner's HMG with Headroom\n",
+				bypassed, headroom, bot_reads);
+		CHECK(bypassed > 0);
+		CHECK(headroom > 0);
+		CHECK(bot_reads > 0);
+		for (const GunMark &m : driven.guns) {
+			std::map<std::pair<size_t, uint32_t>, const GunRead *> loudest;
+			for (const GunRead &g : driven.reads) {
+				if (g.slot != kOwnSlot || g.tick < m.tick || g.tick >= m.tick + size_t(sim::kSimHz) / 4) {
+					continue;
+				}
+				const GunRead *&l = loudest[{ g.program, g.output }];
+				if (l == nullptr || g.r.send_gain_db + g.r.measured_db > l->r.send_gain_db + l->r.measured_db) {
+					l = &g;
+				}
+			}
+			for (const auto &[key, g] : loudest) {
+				std::printf("%-12s at %6.1f s %s: %s output %u (%s, %s) P %6.2f top %6.2f VU %7.2f dB send %7.2f dB, "
+							"bypass %d\n",
+						m.gun, m.at, m.chase ? "chase" : "1p   ", driven.programs[g->program].c_str(), g->output,
+						g->kind == ca::OutputKind::Cone			  ? "cone"
+								: g->kind == ca::OutputKind::Flat ? "flat"
+																  : "direct",
+						g->r.hdr ? "HDR" : "no HDR", double(g->r.level_db), double(g->r.top_db),
+						double(g->r.measured_db), double(g->r.send_gain_db), int(g->r.bypass_headroom));
+			}
 		}
 		check_unchanged(*f);
 	}
