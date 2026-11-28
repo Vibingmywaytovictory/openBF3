@@ -391,6 +391,34 @@ TEST_SUITE("ai-world-unit") {
 		CHECK(sai2.own_all_takeable_control_points(2));
 	}
 
+	TEST_CASE("strategic objects: a control point's vehicle order position is the nearest vehicle-map point outside "
+			  "its radius, its soldier order position the point itself") {
+		FakeStrategicGame game;
+		game.points = { { 0.0f, 0.0f, 0.0f } };
+		game.owners = { 0 };
+		game.takeable = { true };
+		game.maps = 2;
+		game.vehicle_hole = 12.0f;
+		ai::StrategicServices services;
+		services.game = &game;
+		ai::AIStrategicObjectManager manager(services);
+		REQUIRE(manager.create_from_control_point("a", 0, 10.0f, ""));
+		manager.post_load_init_areas();
+		const ai::AIStrategicArea &a = *manager.strategic_area("a");
+		const ai::Vec3 foot = a.order_position(0);
+		const ai::Vec3 drive = a.order_position(1);
+		CHECK(std::hypot(foot.x, foot.z) < 0.01f);
+		CHECK(std::hypot(drive.x, drive.z) == doctest::Approx(12.0f).epsilon(0.001));
+		CHECK(a.valid_order_position(1, drive));
+		CHECK_FALSE(a.valid_order_position(1, foot));
+		ai::AIRandom random(ai::AIRandom::seed_for(3, 1));
+		random.init();
+		ai::OrderGoals goals;
+		a.order_normal_goals(1, {}, { 3.0f, 0.0f, 1.0f }, 1, 0.8f, random, goals);
+		REQUIRE(goals.size() == 1);
+		CHECK(a.valid_order_position(1, goals.front().first));
+	}
+
 	TEST_CASE("strategic objects: orderNormalBot's arms give a WPMoveTo goal list: a control point near the bot or "
 			  "drawn around it, an owned area's own spot, one goal per area on a route") {
 		FakeStrategicGame game;

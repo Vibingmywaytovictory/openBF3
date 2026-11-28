@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <numbers>
 
 namespace bf3::ai {
 
@@ -23,6 +24,11 @@ constexpr float kControlPointScale = 0.8f;
 constexpr float kOrderSpread = 0.8f;
 constexpr int kOrderPositionTries = 20;
 constexpr float kOrderRadiusShare = 0.25f;
+// STAND-IN: the vehicle order position's search rings: 60 rings 1 m apart with 16 bearings each, hand-picked.
+// Settle: BF3 AI data that places vehicle order positions.
+constexpr int kOrderRingCount = 60;
+constexpr float kOrderRingStep = 1.0f;
+constexpr int kOrderRingBearings = 16;
 
 }
 
@@ -113,8 +119,58 @@ void AIStrategicArea::init_order_positions() {
 		}
 		data.offset = { data.offset.x - area.x, data.offset.y - area.y, data.offset.z - area.z };
 		data.island = island;
+		if (map > 0 && from_control_point_) {
+			place_vehicle_order_position(int(map));
+		}
 	}
 	order_positions_initialised_ = true;
+}
+
+// STAND-IN: BF3 ships no AI order positions, so a vehicle map's order position for a control point is the closest
+// point of that map's mesh on rings 1 m apart, 16 bearings each, outside the point's radius. Settle: BF3 AI data.
+void AIStrategicArea::place_vehicle_order_position(int p_map) {
+	Vec3 point{};
+	float radius = 0.0f;
+	bool active = false;
+	if (services_.game == nullptr || !services_.game->control_point_info(control_point_, point, radius, active)) {
+		return;
+	}
+	MapData &data = map_data_[size_t(p_map)];
+	const Vec3 area{ position_[0].x, height_, position_[0].y };
+	for (int ring = 1; ring <= kOrderRingCount; ++ring) {
+		const float reach = radius + float(ring) * kOrderRingStep;
+		bool found = false;
+		float best = FLT_MAX;
+		Vec3 best_on{};
+		uint32_t best_island = 0xFFFFFFFFu;
+		for (int bearing = 0; bearing < kOrderRingBearings; ++bearing) {
+			const float angle = float(bearing) * 2.0f * std::numbers::pi_v<float> / float(kOrderRingBearings);
+			const float x = point.x + reach * std::sin(angle);
+			const float z = point.z + reach * std::cos(angle);
+			const Vec3 probe{ x, services_.game->terrain_altitude(x, z), z };
+			uint32_t polygon = 0xFFFFFFFFu;
+			uint32_t island = 0xFFFFFFFFu;
+			Vec3 on{};
+			if (!services_.game->polygon(probe, p_map, polygon, island, on) ||
+					(data.island != 0xFFFFFFFFu && island != data.island)) {
+				continue;
+			}
+			const float dx = on.x - point.x;
+			const float dz = on.z - point.z;
+			const float flat = std::sqrt(dx * dx + dz * dz);
+			if (flat > radius && flat < best) {
+				found = true;
+				best = flat;
+				best_on = on;
+				best_island = island;
+			}
+		}
+		if (found) {
+			data.offset = { best_on.x - area.x, best_on.y - area.y, best_on.z - area.z };
+			data.island = best_island;
+			return;
+		}
+	}
 }
 
 // INFERRED: an area made from a control point carries BF2's ControlPoint type flag, which openBF3 does not set.

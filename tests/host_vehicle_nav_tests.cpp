@@ -122,6 +122,9 @@ void check_vehicle_meshes(const char *p_row, tt::TdmLevel *p_level) {
 			std::printf("%s: %s: map %d order position %.2f m from the control point, radius %.2f m (%s)\n", p_row,
 					bots.areas[i].name.c_str(), m, double(off), double(radius), off > radius ? "outside" : "inside");
 		}
+		const ai::Vec3 drive = area->order_position(host::kVehicleNavMap);
+		CHECK_MESSAGE(ai::distance(drive, centre) > radius, bots.areas[i].name);
+		CHECK_MESSAGE(area->valid_order_position(host::kVehicleNavMap, drive), bots.areas[i].name);
 	}
 }
 

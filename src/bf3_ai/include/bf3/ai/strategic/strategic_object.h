@@ -342,6 +342,7 @@ private:
 	};
 
 	void internal_constructor_call(const Vec2 &p_centre);
+	void place_vehicle_order_position(int p_map);
 	bool order_squad(int p_side, const Vec3 &p_position, const CommanderInterface &p_commander);
 	void validate_distances(int p_side, int p_group);
 	void find_distances(int p_side, GroupDistances &r_group, int p_group_mask) const;
