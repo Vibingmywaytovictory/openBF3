@@ -12,6 +12,7 @@
 #include "ai_infantry_fakes.h"
 
 #include <array>
+#include <cmath>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -615,38 +616,142 @@ TEST_SUITE("ai-vehicle") {
 		const float open = ai::car_trace_length(s.radius);
 		s.space = { open, open, open, open };
 		s.goal_distance = 100.0f;
-		int status = 0;
-		ai::CarCommand c = ai::car_action_status(status, s);
-		CHECK(status == 0);
+		ai::VehicleMoveMemory memory;
+		ai::CarCommand c = ai::car_action_status(memory, s);
+		CHECK(memory.status == 0);
 		CHECK(c.mode == 1.0f);
 		CHECK(c.angle == 0.0f);
 		CHECK(c.speed_limit == doctest::Approx(20.0f));
 		s.desired = { 1.0f, 0.0f };
-		c = ai::car_action_status(status, s);
+		c = ai::car_action_status(memory, s);
 		CHECK(c.angle == doctest::Approx(1.5707964f));
 		s.desired = { 0.6f, -0.8f };
-		c = ai::car_action_status(status, s);
-		CHECK(status == 11);
-		c = ai::car_action_status(status, s);
+		c = ai::car_action_status(memory, s);
+		CHECK(memory.status == 11);
+		c = ai::car_action_status(memory, s);
 		CHECK(c.mode == -1.0f);
 		CHECK(c.angle < 0.0f);
 		s.desired = { -0.6f, -0.8f };
-		c = ai::car_action_status(status, s);
-		CHECK(status == 9);
+		c = ai::car_action_status(memory, s);
+		CHECK(memory.status == 9);
 		s.space = { 0.0f, 0.0f, open, open };
-		status = 0;
+		memory.status = 0;
 		s.desired = { 0.0f, 1.0f };
-		c = ai::car_action_status(status, s);
+		c = ai::car_action_status(memory, s);
 		CHECK(c.mode == 1.0f);
 		CHECK(c.speed_limit == doctest::Approx(10.0f));
 		s.space = { s.radius * 1.3f + 0.5f * (open - s.radius * 1.3f), open, open, open };
-		c = ai::car_action_status(status, s);
+		c = ai::car_action_status(memory, s);
 		CHECK(c.speed_limit == doctest::Approx(5.0f - 0.5f * 3.0f));
 		s.slow_down = 1.0f;
 		s.slow_down_stop = true;
-		c = ai::car_action_status(status, s);
+		c = ai::car_action_status(memory, s);
 		CHECK(c.speed_limit == 1.0f);
 		CHECK(c.angle == -2.0f);
+	}
+
+	TEST_CASE(
+			"CommonControls shortens the space ahead and behind by the vehicles crossing the line, never soldiers, the "
+			"ignored object or the bot's own vehicle") {
+		std::vector<ai::VehicleObstacle> obstacles(5);
+		obstacles[0] = { 1, { 0.0f, 0.0f, 10.0f }, {}, 3.0f, 2.0f };
+		obstacles[1] = { 2, { 1.0f, 0.0f, -6.0f }, {}, 3.0f, 2.0f };
+		obstacles[2] = { 3, { 0.0f, 0.0f, 3.0f }, {}, 1.0f, 1.0f, true };
+		obstacles[3] = { 4, { 0.0f, 0.0f, 5.0f }, {}, 3.0f, 2.0f };
+		obstacles[4] = { 9, { 0.0f, 0.0f, 2.0f }, {}, 3.0f, 2.0f };
+		float front = 13.0f;
+		float back = 13.0f;
+		ai::vehicle_space_with_obstacles(obstacles, 9, {}, { 0.0f, 0.0f, 1.0f }, front, back, 4);
+		CHECK(front == doctest::Approx(8.0f));
+		CHECK(back == doctest::Approx(6.0f - std::sqrt(3.0f)));
+	}
+
+	TEST_CASE("CommonControls steers a car along the tangent past a vehicle ahead on the side it picked, the same "
+			  "whichever way the host's normal points") {
+		const auto drive = [](float p_normal_x, float p_side) {
+			std::vector<ai::VehicleObstacle> obstacles(1);
+			obstacles[0] = { 1, { 0.5f * p_side * p_normal_x, 0.0f, 10.0f }, {}, 2.0f, 1.5f };
+			ai::CarSituation s;
+			s.self = 9;
+			s.radius = 3.0f;
+			s.smallest_radius = 1.5f;
+			s.max_speed = 20.0f;
+			s.velocity = { 0.0f, 0.0f, 5.0f };
+			s.normal = { p_normal_x, 0.0f };
+			s.desired_speed = 20.0f;
+			s.goal = { 0.0f, 100.0f };
+			s.goal_distance = 100.0f;
+			s.forward_speed = 5.0f;
+			const float open = ai::car_trace_length(s.radius);
+			s.space = { open, open, open, open };
+			s.obstacles = obstacles;
+			s.side_room = [open](const ai::VehicleObstacle &p_other, float) {
+				return ai::VehicleSideRoom{ true, p_other.position, open, open };
+			};
+			ai::VehicleMoveMemory memory;
+			ai::CarCommand c = ai::car_action_status(memory, s);
+			CHECK(memory.status == 6);
+			CHECK(memory.collided == 1u);
+			CHECK(memory.avoid_side == (p_side > 0.0f ? 1 : 2));
+			CHECK(c.angle == 0.0f);
+			c = ai::car_action_status(memory, s);
+			CHECK(memory.status == 6);
+			return c.angle;
+		};
+		const float avoid = drive(1.0f, 1.0f);
+		CHECK(avoid < 0.0f);
+		const ai::Vec2 heading{ std::sin(avoid), std::cos(avoid) };
+		const ai::Vec2 to_obstacle{ 0.5f, 10.0f - 0.25f * 5.0f };
+		CHECK(std::fabs(heading.x * to_obstacle.y - heading.y * to_obstacle.x) == doctest::Approx(2.0f * 0.8f + 3.0f));
+		CHECK(drive(-1.0f, 1.0f) == doctest::Approx(avoid));
+		const float other_side = drive(1.0f, -1.0f);
+		CHECK(other_side > 0.0f);
+		CHECK(drive(-1.0f, -1.0f) == doctest::Approx(other_side));
+	}
+
+	TEST_CASE("CommonControls stops a car beside the vehicle that sits on its goal") {
+		std::vector<ai::VehicleObstacle> obstacles(1);
+		obstacles[0] = { 1, { 0.5f, 0.0f, 10.0f }, {}, 2.0f, 1.5f };
+		ai::CarSituation s;
+		s.self = 9;
+		s.radius = 3.0f;
+		s.max_speed = 20.0f;
+		s.position = { 0.0f, 0.0f, 4.0f };
+		s.velocity = { 0.0f, 0.0f, 5.0f };
+		s.desired_speed = 20.0f;
+		s.goal = { 0.5f, 10.0f };
+		s.goal_distance = 6.0f;
+		const float open = ai::car_trace_length(s.radius);
+		s.space = { open, open, open, open };
+		s.obstacles = obstacles;
+		ai::VehicleMoveMemory memory;
+		CHECK(ai::car_action_status(memory, s).mode == ai::kCarArrivedMode);
+	}
+
+	TEST_CASE("CommonControls slows a car to the speed of the vehicle ahead less 1 m/s, stops it for one closing in "
+			  "fast and checks nothing at 2 m/s or slower") {
+		std::vector<ai::VehicleObstacle> obstacles(1);
+		obstacles[0] = { 1, { 0.0f, 0.0f, 9.0f }, { 0.0f, 0.0f, 4.0f }, 2.0f, 1.5f };
+		ai::CarSituation s;
+		s.self = 9;
+		s.smallest_radius = 1.5f;
+		s.velocity = { 0.0f, 0.0f, 10.0f };
+		s.obstacles = obstacles;
+		ai::VehicleMoveMemory memory;
+		ai::VehicleSlowDown d = ai::vehicle_check_slow_down(memory, s, ai::kNoHandle);
+		CHECK(d.limit == doctest::Approx(3.0f));
+		CHECK_FALSE(d.stop);
+		CHECK(memory.slow_down_target == 1u);
+		CHECK(ai::vehicle_check_slow_down(memory, s, 1).limit == ai::kCarNoSlowDown);
+		CHECK(memory.slow_down_target == ai::kNoHandle);
+		obstacles[0].velocity = { 0.0f, 0.0f, -5.0f };
+		d = ai::vehicle_check_slow_down(memory, s, ai::kNoHandle);
+		CHECK(d.limit == -20.0f);
+		CHECK(d.stop);
+		s.velocity = { 0.0f, 0.0f, 1.0f };
+		memory.slow_down_target = 7;
+		CHECK(ai::vehicle_check_slow_down(memory, s, ai::kNoHandle).limit == ai::kCarNoSlowDown);
+		CHECK(memory.slow_down_target == 7u);
 	}
 
 	TEST_CASE("BotNavigation's progress check for a vehicle: throttle held within 4 m for 20 s is no progress; "

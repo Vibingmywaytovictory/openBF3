@@ -43,23 +43,25 @@ Trace trace(sim::NavQuery &r_query, sim::NavPolyRef p_poly, const sim::Vec3 &p_o
 	return t;
 }
 
+sim::Vec3 diagonal(const sim::Vec3 &p_ahead, const sim::Vec3 &p_right, float p_half_width, float p_half_length) {
+	return core::vec::normalize(core::vec::add(
+			core::vec::scale(p_ahead, 2.0f * p_half_length), core::vec::scale(p_right, 2.0f * p_half_width)));
+}
+
 ai::CarSpace car_space(sim::NavQuery &r_query, sim::NavPolyRef p_poly, const sim::Vec3 &p_origin,
-		const sim::Vec3 &p_ahead, const sim::Vec3 &p_right, float p_width, float p_length, float p_reach) {
+		const sim::Vec3 &p_front_left, const sim::Vec3 &p_front_right, const sim::Vec3 &p_ahead,
+		const sim::Vec3 &p_right, float p_reach) {
 	ai::CarSpace s;
-	const sim::Vec3 front_left = core::vec::normalize(
-			{ p_length * p_ahead[0] - p_right[0] * p_width, 0.0f, p_length * p_ahead[2] - p_right[2] * p_width });
-	const sim::Vec3 front_right = core::vec::normalize(
-			{ p_length * p_ahead[0] + p_right[0] * p_width, 0.0f, p_length * p_ahead[2] + p_right[2] * p_width });
 	const auto back = [](const sim::Vec3 &p_v) { return sim::Vec3{ -p_v[0], -p_v[1], -p_v[2] }; };
 	s.front = trace(r_query, p_poly, p_origin, p_ahead, p_reach).distance;
-	for (const sim::Vec3 &d : { front_left, front_right }) {
+	for (const sim::Vec3 &d : { p_front_left, p_front_right }) {
 		const Trace t = trace(r_query, p_poly, p_origin, d, p_reach);
 		if (!t.clear && t.distance > 0.0f) {
 			s.front = std::min(t.distance, s.front);
 		}
 	}
 	s.back = trace(r_query, p_poly, p_origin, back(p_ahead), p_reach).distance;
-	for (const sim::Vec3 &d : { front_left, front_right }) {
+	for (const sim::Vec3 &d : { p_front_left, p_front_right }) {
 		const Trace t = trace(r_query, p_poly, p_origin, back(d), p_reach);
 		if (!t.clear && t.distance > 0.0f) {
 			s.back = std::min(t.distance, s.back);
@@ -76,6 +78,48 @@ double seconds_at(sim::Tick p_tick) {
 	return double(p_tick) * double(sim::kTickSeconds);
 }
 
+// WHY: a soldier in the pin's obstacle list only feeds the horn, which is not ported, so the list holds vehicles.
+// STAND-IN: the list is rebuilt on every driving tick, where BotManager refreshes size/16 + 1 bots' lists an update.
+// Settle: BotManager::actionUpdateNavPoints' rate at the pin.
+void gather_obstacles(const ServerVehicles &p_vehicles, const ServerView &p_view, size_t p_self, const sim::Vec3 &p_at,
+		std::vector<ai::VehicleObstacle> &r_out) {
+	r_out.clear();
+	const std::span<const ServerVehicle> list = p_vehicles.vehicles();
+	for (size_t v = 0; v < list.size(); ++v) {
+		if (v == p_self || !list[v].live) {
+			continue;
+		}
+		const sim::VehicleState state = p_vehicles.world()->state(sim::VehicleSlot(v));
+		const sim::Vec3 &at = state.body.com_position;
+		if (core::vec::length(core::vec::sub(at, p_at)) > ai::kVehicleObstacleRadius) {
+			continue;
+		}
+		const LevelVehicleKind &kind = p_vehicles.level()->kinds[p_vehicles.level()->spawners[v].kind];
+		ai::VehicleObstacle o;
+		o.handle = uint32_t(v);
+		o.position = at;
+		o.velocity = state.body.linear_velocity;
+		o.radius = change_vehicle_radius(kind);
+		o.smallest_radius = change_vehicle_smallest_radius(kind);
+		const uint8_t driver = list[v].occupants[0];
+		o.human_driver = driver != net::kNoVehicleOccupant && !p_view.bot(driver);
+		r_out.push_back(o);
+	}
+}
+
+ai::VehicleSideRoom side_room(
+		sim::NavQuery &r_query, const sim::Vec3 &p_axis, const ai::VehicleObstacle &p_other, float p_reach) {
+	ai::VehicleSideRoom room;
+	const float probe = 2.0f * p_other.radius;
+	sim::NavPolyRef poly = 0;
+	if (!r_query.nearest(p_other.position, { probe, kNavProbeHeight, probe }, &poly, &room.at) || poly == 0) {
+		return room;
+	}
+	room.on_nav = true;
+	room.right = trace(r_query, poly, room.at, p_axis, p_reach).distance;
+	room.left = trace(r_query, poly, room.at, core::vec::scale(p_axis, -1.0f), p_reach).distance;
+	return room;
+}
 }
 
 void BotDriver::new_life() {
@@ -84,7 +128,7 @@ void BotDriver::new_life() {
 	requested_ = false;
 	following_ = false;
 	stuck_ = false;
-	status_ = 0;
+	memory_ = {};
 	progress_ = {};
 	angles_ = {};
 }
@@ -141,7 +185,7 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	if (!path_goal_ || core::vec::horizontal_distance(*path_goal_, *p_goal) > tdm_bot::kGoalMoveMetres) {
 		path_goal_ = p_goal;
 		progress_.clear(now);
-		status_ = 0;
+		memory_.status = 0;
 		request(r_shared, p_slot, position, radius, *p_goal);
 	}
 	sim::NavQuery &query = *r_shared.nav->query;
@@ -189,30 +233,48 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	const float largest = angles_.largest(now, position, forward, speed, std::span(points.data(), count));
 	const float turn_factor = ai::car_turn_factor(speed, largest);
 
+	gather_obstacles(*vehicles, *r_shared.host.view, seat->vehicle, position, obstacles_);
+	const float smallest = change_vehicle_smallest_radius(kind);
+	const sim::Vec3 ahead{ forward.x, 0.0f, forward.y };
+	const sim::Vec3 right{ normal.x, 0.0f, normal.y };
+	const std::array<sim::Vec3, 3> back_axes{ ahead, diagonal(ahead, right, -kind.box.half[0], kind.box.half[2]),
+		diagonal(ahead, right, kind.box.half[0], kind.box.half[2]) };
 	ai::CarSituation situation;
+	situation.self = uint32_t(seat->vehicle);
 	situation.radius = radius;
+	situation.smallest_radius = smallest;
 	situation.max_speed = change_vehicle_max_speed(*kind.model);
+	situation.position = position;
+	situation.facing = hull.forward;
+	situation.velocity = velocity;
 	situation.forward = forward;
 	situation.normal = normal;
 	situation.desired = target_distance > 1e-06f
 			? ai::Vec2{ to_target[0] / target_distance, to_target[2] / target_distance }
 			: ai::Vec2{ to_target[0], to_target[2] };
+	situation.desired_speed = target_distance;
+	situation.goal = { (*p_goal)[0], (*p_goal)[2] };
 	situation.goal_distance = to_goal;
 	situation.forward_speed = forward_speed;
+	situation.obstacles = obstacles_;
+	situation.back_axes = back_axes;
+	situation.side_room = [&query, &right](const ai::VehicleObstacle &p_other, float p_reach) {
+		return side_room(query, right, p_other, p_reach);
+	};
 	sim::NavPolyRef poly = 0;
-	sim::Vec3 origin{};
-	if (query.nearest(position, { 2.0f * radius, kNavProbeHeight, 2.0f * radius }, &poly, &origin) && poly != 0) {
-		const sim::Vec3 ahead{ forward.x, 0.0f, forward.y };
-		const sim::Vec3 right{ normal.x, 0.0f, normal.y };
-		situation.space = car_space(query, poly, origin, ahead, right, 2.0f * kind.box.half[0], 2.0f * kind.box.half[2],
+	if (query.nearest(position, { 2.0f * radius, kNavProbeHeight, 2.0f * radius }, &poly, &situation.space_origin) &&
+			poly != 0) {
+		situation.space = car_space(query, poly, situation.space_origin, back_axes[1], back_axes[2], ahead, right,
 				ai::car_trace_length(radius));
 	}
-	const ai::CarCommand command = ai::car_action_status(status_, situation);
+	const ai::VehicleSlowDown slow = ai::vehicle_check_slow_down(memory_, situation, ai::kNoHandle);
+	situation.slow_down = slow.limit;
+	situation.slow_down_stop = slow.stop;
+	const ai::CarCommand command = ai::car_action_status(memory_, situation);
 	if (command.mode == ai::kCarArrivedMode) {
 		release(forward_speed, r_cmd);
 		return true;
 	}
-	const float smallest = change_vehicle_smallest_radius(kind);
 	const float approach = ai::car_approach_factor(target_distance, smallest);
 	// INFERRED: CarControl reads the angular velocity in the hull frame (right, up, forward).
 	// Settle: the frame of BF2's rotational velocity input.

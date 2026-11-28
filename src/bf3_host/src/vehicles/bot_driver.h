@@ -32,7 +32,8 @@ private:
 	bool requested_ = false;
 	bool following_ = false;
 	bool stuck_ = false;
-	int status_ = 0;
+	ai::VehicleMoveMemory memory_;
+	std::vector<ai::VehicleObstacle> obstacles_;
 	ai::CarProgress progress_;
 	ai::CarAngleDiff angles_;
 };

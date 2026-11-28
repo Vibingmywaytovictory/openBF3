@@ -1,8 +1,11 @@
-// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/CarControl.h, EntryCarMoveTo.h and AIBot/BotNavigation.h @c47317b
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/CarControl.h, CommonControls.h, EntryCarMoveTo.h and
+// AIBot/BotNavigation.h @c47317b
 #pragma once
 
 #include "bf3/ai/knowledge/ai_object.h"
 
+#include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 
@@ -13,6 +16,8 @@ namespace bf3::ai {
 inline constexpr float kCarArrivedMode = 666.0f;
 inline constexpr float kCarNoSlowDown = 9999.0f;
 inline constexpr double kCarAngleTestSeconds = 0.5;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.cpp @c47317b (updateObstacles' 50 m radius).
+inline constexpr float kVehicleObstacleRadius = 50.0f;
 
 struct CarControls {
 	float turn = 0.0f;
@@ -35,22 +40,91 @@ struct CarSpace {
 	float right = 0.0f;
 };
 
-struct CarSituation {
+struct VehicleObstacle {
+	uint32_t handle = kNoHandle;
+	Vec3 position{};
+	Vec3 velocity{};
 	float radius = 0.0f;
+	float smallest_radius = 0.0f;
+	bool soldier = false;
+	bool alive = true;
+	bool mobile = true;
+	bool human_driver = false;
+};
+
+struct VehicleMoveMemory {
+	int status = 0;
+	uint32_t collided = kNoHandle;
+	Vec3 collided_at{};
+	int avoid_side = 0;
+	bool avoid_side_changed = false;
+	bool ignore_obstacles = false;
+	uint32_t slow_down_target = kNoHandle;
+
+	bool set_avoid_side(int p_side);
+};
+
+struct VehicleSideRoom {
+	bool on_nav = false;
+	Vec3 at{};
+	float right = 0.0f;
+	float left = 0.0f;
+};
+
+using VehicleSideRoomTrace = std::function<VehicleSideRoom(const VehicleObstacle &, float)>;
+
+struct CarSituation {
+	uint32_t self = kNoHandle;
+	float radius = 0.0f;
+	float smallest_radius = 0.0f;
 	float max_speed = 0.0f;
+	Vec3 position{};
+	Vec3 facing{ 0.0f, 0.0f, 1.0f };
+	Vec3 velocity{};
 	Vec2 forward{ 0.0f, 1.0f };
 	Vec2 normal{ 1.0f, 0.0f };
 	Vec2 desired{ 0.0f, 1.0f };
+	float desired_speed = 0.0f;
+	Vec2 goal{};
 	float goal_distance = 0.0f;
 	float forward_speed = 0.0f;
 	CarSpace space;
+	Vec3 space_origin{};
+	std::span<const Vec3> back_axes;
+	std::span<const VehicleObstacle> obstacles;
+	VehicleSideRoomTrace side_room;
 	float slow_down = kCarNoSlowDown;
 	bool slow_down_stop = false;
+};
+
+struct VehicleCollision {
+	bool collision = false;
+	float dot_forward = 0.0f;
+	float angle_to_obstacle = 0.0f;
+	bool out_of_our_way = false;
+	bool passing = false;
+	uint32_t obstacle = kNoHandle;
+	bool collided_seen = false;
+	float avoid_angle = 0.0f;
+	float tangent_angle = 0.0f;
+	bool touching = false;
+};
+
+struct VehicleSlowDown {
+	float limit = kCarNoSlowDown;
+	bool stop = false;
 };
 
 float car_signed_angle(const Vec2 &p_from, const Vec2 &p_normal, const Vec2 &p_to);
 void car_reverse_angle(float &r_angle);
 float car_trace_length(float p_radius);
+
+void vehicle_space_with_obstacles(std::span<const VehicleObstacle> p_obstacles, uint32_t p_self, const Vec3 &p_origin,
+		const Vec3 &p_direction, float &r_front, float &r_back, uint32_t p_ignore);
+VehicleCollision vehicle_check_collisions(
+		const CarSituation &p_situation, uint32_t &r_collided, int p_side, float p_speed_sign, bool p_tight);
+VehicleSlowDown vehicle_check_slow_down(
+		VehicleMoveMemory &r_memory, const CarSituation &p_situation, uint32_t p_change_vehicle);
 
 CarControls car_control_towards_direction(
 		const Vec2 &p_velocity, const Vec3 &p_rotational_speed, float p_speed, const CarCommand &p_command);
@@ -58,7 +132,7 @@ float car_reset_throttle(float p_forward_speed);
 float car_turn_factor(float p_speed_magnitude, std::optional<float> p_largest_angle);
 float car_approach_factor(float p_remaining, float p_smallest_radius);
 
-CarCommand car_action_status(int &r_status, const CarSituation &p_situation);
+CarCommand car_action_status(VehicleMoveMemory &r_memory, const CarSituation &p_situation);
 
 class CarAngleDiff {
 public:
