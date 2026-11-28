@@ -816,6 +816,33 @@ TEST_SUITE("ai-squad") {
 		CHECK(member->is_moving());
 	}
 
+	TEST_CASE("SquadMember: an on-foot member whose soldier carries no mobile part is mobile and orders its squad's "
+			  "WPMoveTo goal") {
+		World world;
+		AIRandom random(AIRandom::seed_for(7, 1));
+		random.init();
+		SquadPatrolCounts counts;
+		PatrolArea area;
+		PatrolWaypointAreas areas;
+		areas.area = &area;
+		SquadServices services = world.services();
+		services.random = &random;
+		services.patrol = &counts;
+		services.waypoint_areas = &areas;
+		SquadCoordinator squad(services, 0, 0);
+		join_bots(world, squad, { 1 }, { 0.0f, 0.0f, 0.0f });
+		world.players[1]->body.bare = true;
+		SquadMember *member = squad.squad_member(0);
+		REQUIRE(member != nullptr);
+		CHECK(member->is_mobile());
+		squad.assign_squad(&area, { 50.0f, 0.0f, 50.0f }, SquadOrder::Defend, SquadMissionStatus::Accepted);
+		for (int k = 0; k < 1200 && counts.spots == 0u; ++k) {
+			squad.update(++world.tick);
+		}
+		CHECK(counts.spots == 1u);
+		CHECK(member->waypoints() != nullptr);
+	}
+
 	TEST_CASE("SquadMember::isTakingFlag: a live member on its squad's non-owned area's control point, within the "
 			  "radius squared plus 5") {
 		World world;

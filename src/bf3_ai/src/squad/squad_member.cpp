@@ -168,9 +168,9 @@ bool SquadMember::is_mobile() const {
 	if (vehicle == nullptr || !player_->is_alive() || player_->is_man_down()) {
 		return false;
 	}
-	// INFERRED: a seat answers its vehicle's mobile part, as in update_member_pos. Settle: BF2's plug-ins on a seat's
-	// Information.
-	return vehicle->mobile() != nullptr || seated(*player_);
+	// INFERRED: a seat answers its vehicle's mobile part and a soldier on foot is mobile, as BF2's soldier Information
+	// carries a mobile plug-in. Settle: BF2's plug-ins on a seat's and a soldier's Information.
+	return vehicle->mobile() != nullptr || seated(*player_) || vehicle == player_->soldier();
 }
 
 void SquadMember::hand_goal(const SquadGoal &p_goal) {
