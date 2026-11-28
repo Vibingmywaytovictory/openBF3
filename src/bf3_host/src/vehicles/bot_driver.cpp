@@ -239,15 +239,25 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 		release(forward_speed, r_cmd);
 		return true;
 	}
+	// INFERRED: the squad arrive distance BotDriver gets stands for the vehicle path's arrive distance. Settle: the
+	// arrive distance BAPAMoveToFinding hands initPathfinding for a vehicle @c47317b.
+	const float pass = std::max(p_arrive_m, 1.0f);
+	// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.cpp @c47317b (checkArrivedAtPoint: a vehicle is at a
+	// path point within that distance, at least 1 m, and 3 m in height; updatePath then takes the next one).
+	const uint32_t first = count > 1 && core::vec::horizontal_distance(corners[0].position, position) < pass &&
+					std::fabs(corners[0].position[1] - position[1]) <= 3.0f
+			? 1u
+			: 0u;
 	std::array<sim::Vec3, sim::kMaxNavCorners> points{};
-	for (uint32_t i = 0; i < count; ++i) {
-		points[i] = corners[i].position;
+	for (uint32_t i = first; i < count; ++i) {
+		points[i - first] = corners[i].position;
 	}
+	const uint32_t ahead_count = count - first;
 	const sim::Vec3 &target = points[0];
 	const sim::Vec3 to_target{ target[0] - position[0], 0.0f, target[2] - position[2] };
 	const float target_distance = std::hypot(to_target[0], to_target[2]);
 	const float speed = core::vec::length(velocity);
-	const float largest = angles_.largest(now, position, forward, speed, std::span(points.data(), count));
+	const float largest = angles_.largest(now, position, forward, speed, std::span(points.data(), ahead_count));
 	const bool tracked = kind.model != nullptr && land_tracked(*kind.model);
 	const float turn_factor = tracked ? ai::tank_turn_factor(speed, largest) : ai::car_turn_factor(speed, largest);
 

@@ -3759,3 +3759,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Tests: the drive rows' tank distance check skips only drives the driver ends by changing seats in his vehicle, no longer every drive under 30 s.
 * Bots: a defender's spot counts as reached within the wider of orderNormalBot's goal radius and the squad arrive distance; squad_member.cpp names AIStrategicArea.cpp as a source.
 * Bots: BotCrew's vehicle search tests a vehicle's island on its own class mesh but its reach gap on the soldiers' mesh, as BBChange reads the last valid position on map 0.
+* Bots: a driver takes the next path corner once within its arrive distance (at least 1 m) of the current one, as BotNavigation::checkArrivedAtPoint passes a point; the flag_5 Abrams on Caspian Small no longer drives and reverses at the corner by its spawn.
