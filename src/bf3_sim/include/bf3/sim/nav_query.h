@@ -72,7 +72,7 @@ public:
 	void clear();
 	bool empty() const;
 
-	bool move_position(NavQuery &p_query, const Vec3 &p_position);
+	bool move_position(NavQuery &p_query, const Vec3 &p_position, float p_slack = kNavCorridorSlack);
 
 	uint32_t corners(NavQuery &p_query, NavCorner *r_corners, uint32_t p_max);
 

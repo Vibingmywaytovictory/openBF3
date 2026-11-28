@@ -3775,3 +3775,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Bots: a member's order takes its strategic route (getRouteList): the decisions validate an area's distances when they order a squad to it, and a bot's current area is the control-point area holding it; conquest_bots holds routed orders and the defend patrol (spots and redraws) on every seed.
 * Tests: revert the drive rows' exclusion of a tank drive ended on foot in its start capture point; Small seed 2's flag-5 Abrams fails the 25 m check again (not fixed, see the commit).
 * Tests: godot.bot_arrival's crew-out shot frames the bot that got out, from beyond it towards its vehicle.
+* Bots: a driver off its fresh vehicle corridor follows it within its mesh's erosion radius (the 1 m walker slack froze two Small seed 2 buggies 480 m from their goal, 1.4 and 2.2 m off), and one still off it is marked stuck instead of asking again every tick.

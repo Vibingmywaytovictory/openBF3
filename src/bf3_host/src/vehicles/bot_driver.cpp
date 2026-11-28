@@ -145,6 +145,18 @@ sim::NavQuery &drive_query(BotNav &r_nav, const LevelVehicleKind &p_kind) {
 	return query != nullptr ? *query : *r_nav.query;
 }
 
+namespace {
+
+// INFERRED: a hull is on its path while its centre lies within its mesh's erosion radius of it, over the walkable
+// surface the mesh was eroded from. Settle: BF2's off-path rule for a vehicle.
+float drive_slack(const BotNav &p_nav, const LevelVehicleKind &p_kind) {
+	const sim::NavWorld *mesh =
+			p_nav.level != nullptr ? p_nav.level->vehicle_navs[size_t(hull_class(p_kind))].get() : nullptr;
+	return mesh != nullptr ? std::max(mesh->params().agent_radius, sim::kNavCorridorSlack) : sim::kNavCorridorSlack;
+}
+
+}
+
 sim::bots::PathService &drive_paths(BotNav &r_nav, const LevelVehicleKind &p_kind) {
 	const std::unique_ptr<sim::bots::PathService> &paths = r_nav.vehicle_paths[size_t(hull_class(p_kind))];
 	return paths != nullptr ? *paths : *r_nav.paths;
@@ -228,9 +240,12 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 		stuck_ = !progress_.check(now, position, sim::axis_value(r_cmd.move_forward), 0.0f);
 		return true;
 	}
-	if (!corridor_.move_position(query, position)) {
+	if (!corridor_.move_position(query, position, drive_slack(*r_shared.nav, kind))) {
 		request(r_shared, p_slot, kind, position, radius, *p_goal);
 		release(forward_speed, r_cmd);
+		// WHY: a hull off its fresh corridor asks again every tick and never moves; counted as a wanted move, it is
+		// marked stuck like a hull that cannot drive on, and BBChange gets its driver out.
+		stuck_ = !progress_.check(now, position, 1.0f, 0.0f);
 		return true;
 	}
 	std::array<sim::NavCorner, sim::kMaxNavCorners> corners{};

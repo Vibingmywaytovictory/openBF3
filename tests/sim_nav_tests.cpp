@@ -704,6 +704,11 @@ TEST_SUITE("sim-nav-unit") {
 		CHECK(n >= 1);
 		CHECK(corridor.move_position(query, { pa[0] + 0.5f, pa[1], pa[2] - 0.5f }));
 		CHECK(!corridor.move_position(query, { 64, 0, 200 }));
+		const Vec3 past_edge{ pa[0], pa[1], 66.0f };
+		corridor.reset(polys, pa, pb);
+		CHECK(!corridor.move_position(query, past_edge));
+		corridor.reset(polys, pa, pb);
+		CHECK(corridor.move_position(query, past_edge, 3.0f));
 		Vec3 reached{};
 		bool clear = false;
 		REQUIRE(query.raycast(a, pa, { pa[0], pa[1], pa[2] - 4.0f }, &reached, &clear));
