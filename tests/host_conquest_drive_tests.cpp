@@ -272,7 +272,7 @@ void report(const char *p_row, const DriveRun &p_run, uint64_t p_seed) {
 			p_row, (unsigned long long)p_seed, (unsigned long long)p_run.avoid_get_outs, most, unsigned(slot));
 }
 
-void check_drives(const char *p_row, tt::TdmLevel *p_level, uint64_t p_seed) {
+void check_drives(const char *p_row, tt::TdmLevel *p_level, uint64_t p_seed, uint32_t p_least_reached) {
 	if (p_level == nullptr) {
 		return;
 	}
@@ -294,32 +294,33 @@ void check_drives(const char *p_row, tt::TdmLevel *p_level, uint64_t p_seed) {
 	}
 	CHECK(reached_tracked > 0u);
 	CHECK(reached_wheeled > 0u);
+	CHECK(reached_tracked + reached_wheeled >= p_least_reached);
+	CHECK(run.patrol_spots > 0u);
 	CHECK(run.exits_at_flag > 0u);
 	CHECK(run.exits_at_reached_flag > 0u);
 	CHECK(run.avoid_get_outs > 0u);
 	uint8_t slot = 0;
 	CHECK(most_exits_in_a_minute(run, slot) <= kMostExitsPerBotMinute);
 }
-
 }
 
 TEST_SUITE("host-tdm-conquest-drive") {
 	TEST_CASE("conquest drive seed 1: bot-driven vehicles on Caspian Conquest Small") {
-		check_drives("host.tdm.conquest_drive", tt::load_conquest_bots_level_once(), 1);
+		check_drives("host.tdm.conquest_drive", tt::load_conquest_bots_level_once(), 1, 6u);
 	}
 	TEST_CASE("conquest drive seed 2: bot-driven vehicles on Caspian Conquest Small") {
-		check_drives("host.tdm.conquest_drive", tt::load_conquest_bots_level_once(), 2);
+		check_drives("host.tdm.conquest_drive", tt::load_conquest_bots_level_once(), 2, 5u);
 	}
 	TEST_CASE("conquest drive seed 3: bot-driven vehicles on Caspian Conquest Small") {
-		check_drives("host.tdm.conquest_drive", tt::load_conquest_bots_level_once(), 3);
+		check_drives("host.tdm.conquest_drive", tt::load_conquest_bots_level_once(), 3, 7u);
 	}
 	TEST_CASE("conquest large drive seed 1: bot-driven vehicles on Caspian Conquest Large") {
-		check_drives("host.tdm.conquest_large_drive", tt::load_conquest_large_bots_level_once(), 1);
+		check_drives("host.tdm.conquest_large_drive", tt::load_conquest_large_bots_level_once(), 1, 11u);
 	}
 	TEST_CASE("conquest large drive seed 2: bot-driven vehicles on Caspian Conquest Large") {
-		check_drives("host.tdm.conquest_large_drive", tt::load_conquest_large_bots_level_once(), 2);
+		check_drives("host.tdm.conquest_large_drive", tt::load_conquest_large_bots_level_once(), 2, 12u);
 	}
 	TEST_CASE("conquest large drive seed 3: bot-driven vehicles on Caspian Conquest Large") {
-		check_drives("host.tdm.conquest_large_drive", tt::load_conquest_large_bots_level_once(), 3);
+		check_drives("host.tdm.conquest_large_drive", tt::load_conquest_large_bots_level_once(), 3, 12u);
 	}
 }
