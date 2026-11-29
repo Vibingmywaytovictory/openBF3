@@ -64,6 +64,9 @@ public:
 	virtual void commanded(sim::Tick p_tick, uint8_t p_bot, TdmBotActivity p_activity, const sim::Command &p_command) {
 		(void)p_tick, (void)p_bot, (void)p_activity, (void)p_command;
 	}
+	virtual void drove(sim::Tick p_tick, uint8_t p_bot, bool p_wants_move, int8_t p_mode) {
+		(void)p_tick, (void)p_bot, (void)p_wants_move, (void)p_mode;
+	}
 	virtual void decided(
 			sim::Tick p_tick, uint8_t p_bot, ai::InfantryBehaviour p_winner, ai::InfantryActivity p_activity) {
 		(void)p_tick, (void)p_bot, (void)p_winner, (void)p_activity;

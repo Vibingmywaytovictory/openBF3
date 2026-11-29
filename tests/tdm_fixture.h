@@ -312,6 +312,11 @@ struct DecisionRecord final : host::TdmBotObserver {
 			inner->activity(p_tick, p_bot, p_activity);
 		}
 	}
+	void drove(sim::Tick p_tick, uint8_t p_bot, bool p_wants_move, int8_t p_mode) override {
+		if (inner != nullptr) {
+			inner->drove(p_tick, p_bot, p_wants_move, p_mode);
+		}
+	}
 	void commanded(sim::Tick p_tick, uint8_t p_bot, host::TdmBotActivity p_activity, const sim::Command &p_command) override {
 		if (inner != nullptr) {
 			inner->commanded(p_tick, p_bot, p_activity, p_command);

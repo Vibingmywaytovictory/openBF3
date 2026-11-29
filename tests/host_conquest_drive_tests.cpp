@@ -9,6 +9,7 @@
 #include "bf3/host/tdm_rules.h"
 #include "bf3/sim/logic/conquest_data.h"
 #include "bf3/sim/logic/round_natives.h"
+#include "bf3/sim/vehicles/vehicle_armament.h"
 
 #include "tdm_fixture.h"
 #include "test_support.h"
@@ -32,6 +33,7 @@ namespace {
 constexpr float kDriveSeconds = 300.0f;
 constexpr float kStillMetresPerSecond = 0.5f;
 constexpr float kTrackedMinMoveMetres = 25.0f;
+constexpr float kStillRadiusMetres = 4.0f;
 // WHY: each exit follows a walk to a seat and a ride; more than three in a minute is a bot getting in and out in place.
 constexpr uint32_t kMostExitsPerBotMinute = 3;
 
@@ -48,6 +50,15 @@ struct Drive {
 	sim::Tick reached = 0;
 	uint32_t still_ticks = 0;
 	bool seat_hop = false;
+	int mode = 0;
+	uint32_t reversals = 0;
+	int travel = 0;
+	uint32_t travel_reversals = 0;
+	uint32_t stay_reversals = 0;
+	uint32_t most_stay_reversals = 0;
+	sim::Vec3 anchor{};
+	sim::Tick anchored = 0;
+	uint32_t longest_wanting_still = 0;
 };
 
 struct KindDrive {
@@ -89,6 +100,18 @@ struct DriveRun {
 	uint64_t enemy_known_checks = 0;
 	uint64_t enemy_armour_checks = 0;
 	std::vector<std::vector<sim::Tick>> exit_ticks;
+};
+
+struct DriveWants final : host::TdmBotObserver {
+	std::array<sim::Tick, 256> tick{};
+	std::array<bool, 256> wants{};
+	std::array<int8_t, 256> mode{};
+
+	void drove(sim::Tick p_tick, uint8_t p_bot, bool p_wants_move, int8_t p_mode) override {
+		tick[p_bot] = p_tick;
+		wants[p_bot] = p_wants_move;
+		mode[p_bot] = p_mode;
+	}
 };
 
 uint32_t most_exits_in_a_minute(const DriveRun &p_run, uint8_t &r_slot) {
@@ -146,7 +169,11 @@ DriveRun run_drives(const tt::TdmLevel &p_level, uint64_t p_seed) {
 	};
 	c.after_round_ticks = 0;
 	c.hashes = false;
-	c.configure_bots = [&](host::TdmBotConfig &r_bots) { r_bots.stats = stats; };
+	auto wants = std::make_shared<DriveWants>();
+	c.configure_bots = [&](host::TdmBotConfig &r_bots) {
+		r_bots.stats = stats;
+		r_bots.observer = wants;
+	};
 	std::vector<std::optional<size_t>> open;
 	std::vector<std::array<uint8_t, net::kMaxVehicleSeats>> seated;
 	std::vector<std::array<int, net::kMaxVehicleSeats>> boarded;
@@ -219,6 +246,26 @@ DriveRun run_drives(const tt::TdmLevel &p_level, uint64_t p_seed) {
 			if (area < 0 && speed < kStillMetresPerSecond) {
 				++d.still_ticks;
 			}
+			const bool fresh = wants->tick[driver] + 1u >= p_tick;
+			const int mode = fresh ? wants->mode[driver] : 0;
+			if (mode != 0 && d.mode != 0 && mode != d.mode) {
+				++d.reversals;
+			}
+			d.mode = mode != 0 ? mode : d.mode;
+			const float along = core::vec::dot(
+					state.body.linear_velocity, sim::vehicles::hull_transform(state.body.rotation, at).forward);
+			const int travel = along > kStillMetresPerSecond ? 1 : (-kStillMetresPerSecond > along ? -1 : 0);
+			const uint32_t reversed = travel != 0 && d.travel != 0 && travel != d.travel ? 1u : 0u;
+			d.travel_reversals += reversed;
+			d.travel = travel != 0 ? travel : d.travel;
+			if (!(fresh && wants->wants[driver]) || core::vec::horizontal_distance(d.anchor, at) > kStillRadiusMetres) {
+				d.anchor = at;
+				d.anchored = p_tick;
+				d.stay_reversals = 0;
+			}
+			d.stay_reversals += reversed;
+			d.most_stay_reversals = std::max(d.most_stay_reversals, d.stay_reversals);
+			d.longest_wanting_still = std::max(d.longest_wanting_still, uint32_t(p_tick - d.anchored));
 		}
 	};
 	core::Result<tt::TdmRunResult> r = tt::run_tdm(p_level, c);
@@ -285,6 +332,14 @@ void report(const char *p_row, const DriveRun &p_run, uint64_t p_seed) {
 			(unsigned long long)p_run.stuck_marks, (unsigned long long)p_run.get_outs, p_run.exits, p_run.exits_at_flag,
 			p_run.exits_at_reached_flag, (unsigned long long)p_run.patrol_spots,
 			(unsigned long long)p_run.patrol_redraws);
+	for (const Drive &d : p_run.drives) {
+		std::printf("%s: seed %llu: drive of vehicle %zu by slot %u, ticks %u-%u: %u forward/reverse alternations, "
+					"%u travel reversals, longest %.1f s within 4 m with a goal, at most %u travel reversals there, "
+					"%.1f m from its start\n",
+				p_row, (unsigned long long)p_seed, d.vehicle, unsigned(d.driver), d.start, d.end, d.reversals,
+				d.travel_reversals, double(d.longest_wanting_still) * double(sim::kTickSeconds), d.most_stay_reversals,
+				double(d.moved_m));
+	}
 	uint8_t slot = 0;
 	const uint32_t most = most_exits_in_a_minute(p_run, slot);
 	std::printf("%s: seed %llu: %llu get-outs by the avoid test at the squad's flag; at most %u exits to foot by one "

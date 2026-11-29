@@ -179,6 +179,8 @@ void BotDriver::request(TdmShared &r_shared, uint8_t p_slot, const LevelVehicleK
 
 bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, const std::optional<sim::Vec3> &p_goal,
 		float p_arrive_m, sim::Command &r_cmd) {
+	wants_move_ = false;
+	mode_ = 0;
 	const ServerVehicles *const vehicles = r_shared.host.view->server_vehicles();
 	const std::optional<VehicleSeat> seat = vehicles != nullptr ? vehicles->seat_of(p_slot) : std::nullopt;
 	if (!seat || seat->seat != 0 || r_shared.nav == nullptr || r_shared.nav->query == nullptr ||
@@ -230,6 +232,7 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 		}
 	}
 	const float to_goal = core::vec::horizontal_distance(*p_goal, position);
+	wants_move_ = to_goal > p_arrive_m;
 	if (!following_ || to_goal <= p_arrive_m) {
 		stuck_ = false;
 		release(forward_speed, r_cmd);
@@ -335,6 +338,7 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	const ai::CarControls controls = tracked
 			? ai::tank_control_towards_direction(ground, target_speed, command)
 			: ai::car_control_towards_direction(ground, rotational, target_speed, command);
+	mode_ = command.mode > 0.0f ? int8_t(1) : (command.mode < 0.0f ? int8_t(-1) : int8_t(0));
 	stuck_ = !progress_.check(now, position, controls.throttle, controls.turn);
 	r_cmd.move_forward = sim::quantize_axis(controls.throttle);
 	r_cmd.move_right = sim::quantize_axis(controls.turn);

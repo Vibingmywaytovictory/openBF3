@@ -30,6 +30,8 @@ public:
 	bool drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, const std::optional<sim::Vec3> &p_goal,
 			float p_arrive_m, sim::Command &r_cmd);
 	bool stuck() const { return stuck_; }
+	bool wants_move() const { return wants_move_; }
+	int8_t mode() const { return mode_; }
 
 private:
 	void request(TdmShared &r_shared, uint8_t p_slot, const LevelVehicleKind &p_kind, const sim::Vec3 &p_from,
@@ -42,6 +44,8 @@ private:
 	bool requested_ = false;
 	bool following_ = false;
 	bool stuck_ = false;
+	bool wants_move_ = false;
+	int8_t mode_ = 0;
 	ai::VehicleMoveMemory memory_;
 	std::vector<ai::VehicleObstacle> obstacles_;
 	ai::CarProgress progress_;

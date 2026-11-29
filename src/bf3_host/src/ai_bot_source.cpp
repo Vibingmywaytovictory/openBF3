@@ -447,6 +447,9 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 				if (cmd.move_forward != 0) {
 					body.shared->count(&TdmBotStats::vehicle_drive_ticks);
 				}
+				if (body.shared->observer != nullptr) {
+					body.shared->observer->drove(p_tick, body.slot, driver.wants_move(), driver.mode());
+				}
 				if (driver.stuck()) {
 					body.shared->count(&TdmBotStats::vehicle_stuck_marks);
 					bot->set_bot_stuck(true);
