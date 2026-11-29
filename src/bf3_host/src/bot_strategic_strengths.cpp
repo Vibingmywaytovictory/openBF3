@@ -16,8 +16,8 @@ namespace bf3::host {
 
 namespace {
 
-// STAND-IN: each BF2 kit's attack and defence in soldiers (kitTemplate over the soldier template, vanilla BF2's Kits
-// AI), with the weapon classes that mark it. Settle: BF3 multiplayer AI strategic strengths, not in the install.
+// SOURCE: vanilla BF2 mods/bf2/Objects_server.zip Kits/ai/Objects.ai (each kitTemplate's setStrategicStrength 0 and
+// 1); the weapon classes that mark a kit are openBF3's.
 constexpr std::array<Bf2KitRelation, 7> kBf2Kits{ {
 		{ "assault", { StrengthClass::GrenadeLauncher, StrengthClass::None }, { 2.0f, 3.0f } },
 		{ "medic", { StrengthClass::Medkit, StrengthClass::Defibrillator }, { 1.0f, 2.0f } },
@@ -27,8 +27,8 @@ constexpr std::array<Bf2KitRelation, 7> kBf2Kits{ {
 		{ "sniper", { StrengthClass::Sniper, StrengthClass::None }, { 2.0f, 1.0f } },
 		{ "special-forces", { StrengthClass::Explosive, StrengthClass::None }, { 2.0f, 2.0f } },
 } };
-// STAND-IN: BF2's soldier template, its carrier land hulls (jeeps and APCs, 4 or 5 seats), its combat hulls (tanks and
-// AA, 2 seats) and every land crew seat, in soldiers, from vanilla BF2's AI templates. Settle: as above.
+// SOURCE: vanilla BF2 mods/bf2/Objects_server.zip soldiers/Common/ai/Objects.ai (SoldierUnit) and Vehicles/Land/*/ai/
+// Objects.ai (setStrategicStrength of the driver Unit: jeeps and APCs 1 0, tanks and AA 3 3; every crew seat 1 1).
 constexpr StrategicRelation kSoldier{ 1.0f, 1.0f };
 constexpr StrategicRelation kCarrierHull{ 1.0f, 0.0f };
 constexpr StrategicRelation kCombatHull{ 3.0f, 3.0f };
