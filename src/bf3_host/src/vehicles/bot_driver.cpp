@@ -379,6 +379,7 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 			? ai::tank_control_towards_direction(ground, target_speed, command)
 			: ai::car_control_towards_direction(ground, rotational, target_speed, command);
 	mode_ = command.mode > 0.0f ? int8_t(1) : (command.mode < 0.0f ? int8_t(-1) : int8_t(0));
+	progress_.commanded(mode_);
 	stuck_ = !progress_.check(now, position, controls.throttle, controls.turn);
 	r_cmd.move_forward = sim::quantize_axis(controls.throttle);
 	r_cmd.move_right = sim::quantize_axis(controls.turn);

@@ -18,6 +18,9 @@ inline constexpr float kCarNoSlowDown = 9999.0f;
 inline constexpr double kCarAngleTestSeconds = 0.5;
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.cpp @c47317b (updateObstacles' 50 m radius).
 inline constexpr float kVehicleObstacleRadius = 50.0f;
+// STAND-IN: a hull whose move-to machine turns its commanded direction more than 8 times (four back-and-forth cycles)
+// inside one progress radius makes no progress. Settle: BF2's reaction to a hull cycling its move-to statuses.
+inline constexpr uint32_t kMostDirectionTurnsInPlace = 8;
 
 struct CarControls {
 	float turn = 0.0f;
@@ -154,11 +157,15 @@ public:
 	void clear(double p_now);
 	bool check(double p_now, const Vec3 &p_position, float p_throttle, float p_turn);
 	bool left(const Vec3 &p_position) const;
+	void commanded(int p_direction);
+	uint32_t direction_turns() const { return direction_turns_; }
 
 private:
 	Vec3 anchor_{};
 	double no_throttle_ = 0.0;
 	double no_progress_ = 0.0;
+	int direction_ = 0;
+	uint32_t direction_turns_ = 0;
 };
 
 }

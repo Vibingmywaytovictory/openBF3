@@ -801,6 +801,16 @@ void CarProgress::clear(double p_now) {
 	no_throttle_ = p_now;
 	no_progress_ = p_now;
 	anchor_ = {};
+	direction_ = 0;
+	direction_turns_ = 0;
+}
+
+void CarProgress::commanded(int p_direction) {
+	if (p_direction == 0) {
+		return;
+	}
+	direction_turns_ += direction_ != 0 && p_direction != direction_ ? 1u : 0u;
+	direction_ = p_direction;
 }
 
 bool CarProgress::check(double p_now, const Vec3 &p_position, float p_throttle, float p_turn) {
@@ -817,10 +827,11 @@ bool CarProgress::check(double p_now, const Vec3 &p_position, float p_throttle, 
 	}
 	const float dx = anchor_[0] - p_position[0], dy = anchor_[1] - p_position[1], dz = anchor_[2] - p_position[2];
 	if (dx * dx + dy * dy + dz * dz <= kProgressRadius * kProgressRadius) {
-		return p_now - no_progress_ < kProgressSeconds;
+		return p_now - no_progress_ < kProgressSeconds && direction_turns_ <= kMostDirectionTurnsInPlace;
 	}
 	anchor_ = p_position;
 	no_progress_ = p_now;
+	direction_turns_ = 0;
 	return true;
 }
 

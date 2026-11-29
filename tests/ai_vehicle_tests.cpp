@@ -950,6 +950,28 @@ TEST_SUITE("ai-vehicle") {
 		CHECK_FALSE(p.check(60.1, { 20.0f, 0.0f, 13.0f }, 0.0f, 1.0f));
 	}
 
+	TEST_CASE("A vehicle's progress check: more than kMostDirectionTurnsInPlace commanded turns inside the 4 m radius "
+			  "are no progress and a 4 m move forgets them") {
+		ai::CarProgress p;
+		p.clear(0.0);
+		const ai::Vec3 at{ 10.0f, 0.0f, 10.0f };
+		CHECK(p.check(0.0, at, 1.0f, 0.0f));
+		int direction = 1;
+		p.commanded(direction);
+		for (uint32_t turn = 0; turn < ai::kMostDirectionTurnsInPlace; ++turn) {
+			direction = -direction;
+			p.commanded(direction);
+			CHECK(p.check(0.1 * double(turn + 1u), at, float(direction), 0.0f));
+		}
+		CHECK(p.direction_turns() == ai::kMostDirectionTurnsInPlace);
+		p.commanded(0);
+		CHECK(p.check(1.0, at, float(direction), 0.0f));
+		p.commanded(-direction);
+		CHECK_FALSE(p.check(1.1, at, float(-direction), 0.0f));
+		CHECK(p.check(1.2, { 15.0f, 0.0f, 10.0f }, 1.0f, 0.0f));
+		CHECK(p.direction_turns() == 0u);
+	}
+
 	TEST_CASE("BotNavigation's largest angle difference: the path legs within max(2 s of speed, 3 m) against the "
 			  "facing, tested every 0.5 s") {
 		ai::CarAngleDiff d;
