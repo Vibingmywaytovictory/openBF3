@@ -26,6 +26,9 @@ inline constexpr int kChangeLightArmourStrength = 1;
 // INFERRED: a unit's basic strength is its full health over a soldier's, so a soldier's is 1; BF3 data has no basicTemp.
 // Settle: a BF3 field that ranks unit worth.
 inline constexpr float kSoldierBasicStrength = 1.0f;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.cpp @c47317b (updateBotVehicle: a bot's new equipment's strength
+// rises by 4/3, its old one's drops by 3/4, so the unit it is in rates 4/3 of its basic).
+inline constexpr float kCurrentEquipmentStrength = 1.3333334f;
 
 using ChangeStrengths = std::array<float, kChangeStrengthCount>;
 

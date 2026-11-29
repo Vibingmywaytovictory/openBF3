@@ -104,6 +104,25 @@ TEST_SUITE("ai-vehicle") {
 		CHECK_FALSE(c.get_out);
 	}
 
+	TEST_CASE("the unit a bot is in rates 4/3 of its basic strength, as BotMain::updateBotVehicle scales it") {
+		std::vector<ai::ChangeVehicle> vehicles{ jeep(20.0f) };
+		vehicles[0].seat[0].basic = 6.0f;
+		ai::ChangeBot bot = fresh_bot();
+		bot.basic = ai::kSoldierBasicStrength;
+		CHECK(ai::change_unit_urgency(bot, vehicles, ai::ChangeTarget{}, false) ==
+				doctest::Approx(
+						kSoldierSpeed * 5.0f + 4.0f * ai::kSoldierBasicStrength * ai::kCurrentEquipmentStrength));
+		CHECK(ai::change_unit_urgency(bot, vehicles, ai::ChangeTarget{ 0, 0 }, true) ==
+				doctest::Approx(kJeepSpeed * 5.0f + 4.0f * 6.0f));
+		bot.vehicle = 0;
+		bot.seat = 0;
+		vehicles[0].seat[0].occupant = bot.player_id;
+		CHECK(ai::change_unit_urgency(bot, vehicles, ai::ChangeTarget{ 0, 0 }, false) ==
+				doctest::Approx(kJeepSpeed * 5.0f + 4.0f * 6.0f * ai::kCurrentEquipmentStrength));
+		CHECK(ai::change_unit_urgency(bot, vehicles, ai::ChangeTarget{}, false) ==
+				doctest::Approx(kSoldierSpeed * 5.0f + 4.0f * ai::kSoldierBasicStrength));
+	}
+
 	TEST_CASE("a seat's possession clock is never set unless a player left it, and only that seat's urgency ramps") {
 		CHECK(ai::ChangeSeat{}.possessed_s == ai::kNeverPossessedSeconds);
 		CHECK(ai::kNeverPossessedSeconds == -1000.0);
@@ -657,7 +676,8 @@ TEST_SUITE("ai-vehicle") {
 		CHECK(seat == doctest::Approx(20.0f * 5.0f));
 		bot.basic = ai::kSoldierBasicStrength;
 		vehicles[0].seat[0].basic = 5.0f;
-		CHECK(ai::change_unit_urgency(bot, vehicles, ai::ChangeTarget{}, false) == doctest::Approx(foot + 4.0f));
+		CHECK(ai::change_unit_urgency(bot, vehicles, ai::ChangeTarget{}, false) ==
+				doctest::Approx(foot + 4.0f * ai::kCurrentEquipmentStrength));
 		CHECK(ai::change_unit_urgency(bot, vehicles, ai::ChangeTarget{ 0, 0 }, true) == doctest::Approx(seat + 20.0f));
 		bot.max_speed = 0.0f;
 		CHECK(ai::change_unit_urgency(bot, vehicles, ai::ChangeTarget{}, false) == 0.0f);
