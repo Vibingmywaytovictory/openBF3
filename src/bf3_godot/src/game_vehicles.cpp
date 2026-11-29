@@ -7,6 +7,7 @@
 
 #include "bf3/host/level_load.h"
 #include "bf3/host/vehicle_hud_flow.h"
+#include "bf3/present/vehicle_wheels.h"
 #include "bf3/render/viewmodel_set.h"
 
 #include <godot_cpp/classes/mesh_instance3d.hpp>
@@ -33,6 +34,15 @@ Vector3 to_vector(const core::Vec3 &p_v) {
 
 Transform3D godot_transform(const core::Transform &p_t) {
 	return Transform3D(Basis(to_vector(p_t.right), to_vector(p_t.up), to_vector(p_t.forward)), to_vector(p_t.trans));
+}
+
+core::Vec3 to_core(const Vector3 &p_v) {
+	return core::Vec3{ p_v.x, p_v.y, p_v.z };
+}
+
+core::Transform core_transform(const Transform3D &p_t) {
+	return core::Transform{ to_core(p_t.basis.get_column(0)), to_core(p_t.basis.get_column(1)),
+		to_core(p_t.basis.get_column(2)), to_core(p_t.origin) };
 }
 
 void apply_blended_look(const Ref<StandardMaterial3D> &p_m, const render::LookMaterial &p_look,
@@ -73,10 +83,8 @@ Transform3D vehicle_body_transform(const sim::VehicleModel &p_model, const host:
 
 Transform3D vehicle_wheel_transform(const sim::VehicleWheelModel &p_wheel, const host::PresentedVehiclePose &p_pose,
 		size_t p_index, const Transform3D &p_rest) {
-	const Vector3 centre = to_vector(p_wheel.attachment) - Vector3(0.0f, p_pose.suspension_length[p_index], 0.0f);
-	const Basis turn = Basis(Vector3(0.0f, 1.0f, 0.0f), p_pose.wheel_steer[p_index]) *
-			Basis(Vector3(-1.0f, 0.0f, 0.0f), p_pose.wheel_angle[p_index]);
-	return Transform3D(turn * p_rest.basis, p_rest.origin + (centre - to_vector(p_wheel.data_centre)));
+	return godot_transform(present::wheel_part_frame(p_wheel, p_pose.wheel_steer[p_index], p_pose.wheel_angle[p_index],
+			p_pose.suspension_length[p_index], core_transform(p_rest)));
 }
 
 GameVehicles::~GameVehicles() {
