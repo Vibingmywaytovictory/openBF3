@@ -278,7 +278,8 @@ bool TdmStrategy::have_any_owned_and_takeable_control_points(int p_side) const {
 void TdmStrategy::sync_units() {
 	const size_t slots = server_.view().states().size();
 	for (size_t slot = 0; slot < slots && slot <= UINT8_MAX; ++slot) {
-		world_->set_battle_strengths(uint8_t(slot), unit_battle_strengths(shared_, uint8_t(slot)));
+		world_->set_battle_strengths(uint8_t(slot), unit_battle_strengths(shared_, uint8_t(slot)),
+				unit_strength_type(shared_, uint8_t(slot)));
 	}
 }
 

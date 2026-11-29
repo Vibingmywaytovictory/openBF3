@@ -109,13 +109,49 @@ private:
 	ai::Vec3 entry_{};
 };
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIStrategic/SAI.cpp @c47317b (the SAI counts each occupied unit under its
+// physical strength type, so a seated soldier counts under his vehicle's).
+class SlotPhysical final : public ai::AiObjectPhysical {
+public:
+	void set_strength_type(int p_type) { strength_type_ = p_type; }
+
+	// STAND-IN: a host soldier's AI health reads full and his body is a point with no armour, so the information
+	// grid and the unit's strength modifier read as before he had a physical part. Settle: feed the slot's health.
+	float health() const override { return 1.0f; }
+	float max_health() const override { return 1.0f; }
+	float mass() const override { return 0.0f; }
+	float volume() const override { return 0.0f; }
+	float armour(const ai::Vec3 &) const override { return 0.0f; }
+	float best_armour() const override { return 0.0f; }
+	float radius() const override { return 0.0f; }
+	ai::Vec3 sphere_local_offset() const override { return {}; }
+	float smallest_radius() const override { return 0.0f; }
+	void sub_spheres_2d(std::vector<ai::Vec2> &) const override {}
+	int strength_type() const override { return strength_type_; }
+	bool is_touching_terrain(ai::Vec3 &) const override { return false; }
+	bool is_in_air() const override { return false; }
+	bool is_in_water() const override { return false; }
+	int material() const override { return 0; }
+	float man_down_time_left() const override { return 0.0f; }
+	float max_man_down_time() const override { return 0.0f; }
+	bool man_down() const override { return false; }
+
+private:
+	int strength_type_ = int(ai::CombatStrengthType::Infantry);
+};
+
 class SlotObject final : public ai::AiObject {
 public:
 	void set_slot(uint8_t p_slot, bool p_perceived) {
 		slot_ = p_slot;
 		name_ = (p_perceived ? "perceived_" : "soldier_") + std::to_string(p_slot);
 	}
-	void set_unit(const BattleRow &p_battle) { unit_.set(slot_, side_, p_battle); }
+	void set_unit(const BattleRow &p_battle, int p_strength_type) {
+		unit_.set(slot_, side_, p_battle);
+		physical_.set_strength_type(p_strength_type);
+	}
+	// WHY: a seat object answers no physical part, so SquadMember::vehicle_radius keeps reading the seated radius.
+	void set_has_physical(bool p_has) { has_physical_ = p_has; }
 	void place(const sim::Vec3 &p_position, uint16_t p_yaw, sim::Pose p_pose) {
 		position_ = p_position;
 		const float yaw = sim::yaw_radians(p_yaw);
@@ -136,7 +172,7 @@ public:
 	ai::AiObjectArmament *armament() const override { return nullptr; }
 	ai::AiObjectCover *cover() const override { return nullptr; }
 	ai::AiObjectMobile *mobile() const override { return nullptr; }
-	ai::AiObjectPhysical *physical() const override { return nullptr; }
+	ai::AiObjectPhysical *physical() const override { return has_physical_ ? &physical_ : nullptr; }
 	ai::AiObjectUnit *unit() const override { return &unit_; }
 	uint32_t information(int p_side) const override {
 		return p_side == 1 || p_side == 2 ? handles_[size_t(p_side - 1)] : ai::kNoHandle;
@@ -174,6 +210,8 @@ private:
 	int kit_ = 0;
 	std::array<uint32_t, 2> handles_{ ai::kNoHandle, ai::kNoHandle };
 	mutable SlotUnit unit_;
+	mutable SlotPhysical physical_;
+	bool has_physical_ = false;
 };
 
 class SlotPlayer final : public ai::SquadPlayer {
@@ -238,6 +276,7 @@ struct HostAiWorld::Impl {
 	std::array<SlotObject, kMaxAiSlots> seats;
 	std::array<ai::SquadBot *, kMaxAiSlots> squad_bots{};
 	std::array<BattleRow, kMaxAiSlots> battle_rows{};
+	std::array<int, kMaxAiSlots> strength_types{};
 	size_t slots = 0;
 	std::array<uint8_t, kMaxAiSlots> alive{};
 	std::array<uint8_t, kMaxAiSlots> teams{};
@@ -272,6 +311,7 @@ struct HostAiWorld::Impl {
 			h = factory->request_information_real(ai::kNoHandle, &r_object, 0, 1.0f, tick, 0);
 			if (h != ai::kNoHandle) {
 				factory->request_information_plug_in(h, ai::PlugInRequest::Unit, true);
+				factory->request_information_plug_in(h, ai::PlugInRequest::Physical, true);
 				grids[size_t(p_side - 1)]->add_info(h);
 			}
 			return;
@@ -341,6 +381,9 @@ core::Result<std::unique_ptr<HostAiWorld>> HostAiWorld::create(const AiWorldConf
 		m.soldiers[s].set_slot(s, false);
 		m.seats[s].set_slot(s, false);
 		m.perceived[0][s].set_slot(s, true);
+		m.soldiers[s].set_has_physical(true);
+		m.perceived[0][s].set_has_physical(true);
+		m.perceived[1][s].set_has_physical(true);
 		m.perceived[1][s].set_slot(s, true);
 		m.players[s].bind(s, &m.soldiers[s]);
 	}
@@ -454,7 +497,7 @@ void HostAiWorld::step(const ServerView &p_view, std::span<const sim::bots::Hear
 		SlotObject &own = m.soldiers[s];
 		own.set_side(team);
 		own.set_kit(p_view.kit(slot));
-		own.set_unit(m.battle_rows[s]);
+		own.set_unit(m.battle_rows[s], m.strength_types[s]);
 		own.place(states[s].position, states[s].yaw, states[s].pose);
 		m.players[s].set(team, m.alive[s] != 0, down[s] != 0, p_view.kit(slot));
 		const bool seated = p_view.server_vehicles() != nullptr && p_view.server_vehicles()->seated(slot);
@@ -534,7 +577,7 @@ void HostAiWorld::step(const ServerView &p_view, std::span<const sim::bots::Hear
 				continue;
 			}
 			proxy.set_side(m.teams[s]);
-			proxy.set_unit(m.battle_rows[s]);
+			proxy.set_unit(m.battle_rows[s], m.strength_types[s]);
 			proxy.place(freshest[s]->last_position, kUnperceivedYaw, sim::Pose::Stand);
 			m.know(side, proxy);
 		}
@@ -555,9 +598,11 @@ void HostAiWorld::set_control_point(size_t p_area, int p_owner, float p_take_ove
 	}
 }
 
-void HostAiWorld::set_battle_strengths(uint8_t p_slot, const std::array<int, ai::kBattleStrengthCount> &p_strengths) {
+void HostAiWorld::set_battle_strengths(
+		uint8_t p_slot, const std::array<int, ai::kBattleStrengthCount> &p_strengths, int p_strength_type) {
 	if (p_slot < kMaxAiSlots) {
 		impl_->battle_rows[p_slot] = p_strengths;
+		impl_->strength_types[p_slot] = p_strength_type;
 	}
 }
 

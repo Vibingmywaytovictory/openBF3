@@ -87,6 +87,7 @@ struct DriveRun {
 	uint64_t side_owns_keeps = 0;
 	uint64_t change_checks = 0;
 	uint64_t enemy_known_checks = 0;
+	uint64_t enemy_armour_checks = 0;
 	std::vector<std::vector<sim::Tick>> exit_ticks;
 };
 
@@ -239,6 +240,7 @@ DriveRun run_drives(const tt::TdmLevel &p_level, uint64_t p_seed) {
 	out.side_owns_keeps = stats->vehicle_side_owns_keeps.load();
 	out.change_checks = stats->vehicle_change_checks.load();
 	out.enemy_known_checks = stats->vehicle_enemy_known_checks.load();
+	out.enemy_armour_checks = stats->vehicle_enemy_armour_checks.load();
 	for (const Drive &d : out.drives) {
 		KindDrive &k = out.kinds[level.spawners[d.vehicle].kind];
 		++k.drives;
@@ -299,9 +301,10 @@ void report(const char *p_row, const DriveRun &p_run, uint64_t p_seed) {
 				"%llu; %llu of them kept the driver seated where the avoid test would have sent him out\n",
 			p_row, (unsigned long long)p_seed, (unsigned long long)p_run.armed_driver_checks,
 			(unsigned long long)p_run.side_owns_checks, (unsigned long long)p_run.side_owns_keeps);
-	std::printf("%s: seed %llu: %llu vehicle-change evaluations, %llu with an enemy known to the bot's SAI\n", p_row,
-			(unsigned long long)p_seed, (unsigned long long)p_run.change_checks,
-			(unsigned long long)p_run.enemy_known_checks);
+	std::printf("%s: seed %llu: %llu vehicle-change evaluations, %llu with an enemy known to the bot's SAI, %llu with "
+				"a known enemy in a vehicle\n",
+			p_row, (unsigned long long)p_seed, (unsigned long long)p_run.change_checks,
+			(unsigned long long)p_run.enemy_known_checks, (unsigned long long)p_run.enemy_armour_checks);
 }
 
 void check_drives(const char *p_row, tt::TdmLevel *p_level, uint64_t p_seed, uint32_t p_least_reached) {
@@ -335,6 +338,7 @@ void check_drives(const char *p_row, tt::TdmLevel *p_level, uint64_t p_seed, uin
 	CHECK(run.exits_at_reached_flag > 0u);
 	CHECK(run.avoid_get_outs > 0u);
 	CHECK(run.enemy_known_checks > 0u);
+	CHECK(run.enemy_armour_checks > 0u);
 	uint8_t slot = 0;
 	CHECK(most_exits_in_a_minute(run, slot) <= kMostExitsPerBotMinute);
 }

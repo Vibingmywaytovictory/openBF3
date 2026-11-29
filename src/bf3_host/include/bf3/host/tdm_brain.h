@@ -137,6 +137,7 @@ struct TdmBotStats {
 	std::atomic<uint64_t> vehicle_side_owns_keeps{ 0 };
 	std::atomic<uint64_t> vehicle_change_checks{ 0 };
 	std::atomic<uint64_t> vehicle_enemy_known_checks{ 0 };
+	std::atomic<uint64_t> vehicle_enemy_armour_checks{ 0 };
 	std::atomic<uint64_t> vehicle_fire_ticks{ 0 };
 
 	std::atomic<uint64_t> last_perception_ns{ 0 };

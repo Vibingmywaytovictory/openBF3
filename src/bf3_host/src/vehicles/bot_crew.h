@@ -42,6 +42,7 @@ ai::EquipmentClass seat_equipment(const TdmShared &p_shared, uint8_t p_slot);
 ai::ChangeStrengths change_soldier_strengths(const TdmShared &p_shared, uint8_t p_slot);
 ai::ChangeStrengths soldier_template_strengths(const TdmShared &p_shared, uint8_t p_slot);
 std::array<int, ai::kBattleStrengthCount> unit_battle_strengths(const TdmShared &p_shared, uint8_t p_slot);
+int unit_strength_type(const TdmShared &p_shared, uint8_t p_slot);
 void ban_vehicle(TdmShared &r_shared, uint8_t p_slot);
 
 class BotCrew {

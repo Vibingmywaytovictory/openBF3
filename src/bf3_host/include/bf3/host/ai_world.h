@@ -67,7 +67,8 @@ public:
 			std::span<const uint8_t> p_firing, sim::Tick p_tick);
 	void set_area_temperature(size_t p_area, float p_temperature);
 	void set_control_point(size_t p_area, int p_owner, float p_take_over);
-	void set_battle_strengths(uint8_t p_slot, const std::array<int, ai::kBattleStrengthCount> &p_strengths);
+	void set_battle_strengths(
+			uint8_t p_slot, const std::array<int, ai::kBattleStrengthCount> &p_strengths, int p_strength_type);
 
 	const ai::InformationManager &information() const;
 	const ai::AIInformationGrid &grid(int p_side) const;

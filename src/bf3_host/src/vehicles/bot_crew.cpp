@@ -261,6 +261,15 @@ ai::ChangeStrengths soldier_template_strengths(const TdmShared &p_shared, uint8_
 	return out;
 }
 
+int unit_strength_type(const TdmShared &p_shared, uint8_t p_slot) {
+	const ServerVehicles *vehicles = p_shared.host.view != nullptr ? p_shared.host.view->server_vehicles() : nullptr;
+	const std::optional<VehicleSeat> seat = vehicles != nullptr ? vehicles->seat_of(p_slot) : std::nullopt;
+	if (!seat) {
+		return int(ai::CombatStrengthType::Infantry);
+	}
+	return int(vehicle_strength_type(vehicles->level()->kinds[vehicles->level()->spawners[seat->vehicle].kind]));
+}
+
 // SOURCE: OpenBF2 Code/BF2/AI/AIInterface/BFKnowledge/AIObjectUnit.cpp @c47317b (a soldier's unit takes the best of
 // its weapons' rows in each class; a vehicle's takes its template's).
 std::array<int, ai::kBattleStrengthCount> unit_battle_strengths(const TdmShared &p_shared, uint8_t p_slot) {
@@ -582,6 +591,9 @@ ai::ChangeChoice BotCrew::evaluate(TdmShared &r_shared, uint8_t p_slot, uint32_t
 	const bool enemy_known =
 			std::any_of(bot.enemy_types.begin(), bot.enemy_types.end(), [](float p_count) { return p_count > 0.0f; });
 	r_shared.count(&TdmBotStats::vehicle_enemy_known_checks, enemy_known ? uint64_t(1) : uint64_t(0));
+	const bool armour_known = std::any_of(
+			bot.enemy_types.begin() + 1, bot.enemy_types.end(), [](float p_count) { return p_count > 0.0f; });
+	r_shared.count(&TdmBotStats::vehicle_enemy_armour_checks, armour_known ? uint64_t(1) : uint64_t(0));
 	if (bot.vehicle >= 0 && bot.seat == 0 && scene[size_t(bot.vehicle)].seat[0].armed) {
 		r_shared.count(&TdmBotStats::vehicle_armed_driver_checks);
 		r_shared.count(
