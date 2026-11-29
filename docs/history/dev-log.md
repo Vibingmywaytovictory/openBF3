@@ -3781,3 +3781,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Tests: the drive rows check capture points reached per seed at wave 32's numbers (Small 6, 5, 7; Large 11, 12, 12) and that defend spots are drawn; Small seeds 1-3 and Large seed 2 fail them (see the commit).
 * Tests: godot.bot_arrival numbers each arrival it frames and puts the number in both capture names, so a second arrival of one spawner at one flag no longer overwrites the first.
 * Bots: BBChange's battle rows read each weapon's authored AIData (AIWeaponData.Strengths, a named asset) in the counter-weapon unit, and a weapon with only an unnamed default profile (the M1A2's remote HMG, C4) keeps its template row; the weapon templates and the gunner's fire score are unchanged.
+* Bots: a tank's bot max speed is its steady speed from notes R8-G1-topspeed's track balance (M1A2 11.03 m/s, T-90 10.75 m/s; was 10.56 and 12.91), checked in host.tdm.vehicle_nav.

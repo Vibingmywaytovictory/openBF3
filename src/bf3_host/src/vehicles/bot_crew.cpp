@@ -17,6 +17,9 @@
 #include "bf3/host/level_vehicles.h"
 #include "bf3/host/server_view.h"
 #include "bf3/sim/nav_query.h"
+#include "bf3/sim/vehicles/chassis_rules.h"
+#include "bf3/sim/vehicles/land_rules.h"
+#include "bf3/sim/vehicles/tracked_rules.h"
 #include "bf3/sim/vehicles/vehicle_armament.h"
 #include "bf3/sim/vehicles/vehicle_input.h"
 #include "bot_driver.h"
@@ -330,10 +333,85 @@ ai::ChangeStrengths change_soldier_battle(const TdmShared &p_shared, uint8_t p_s
 	return out;
 }
 
-// INFERRED: a vehicle's max speed is its top forward gear's speed at the engine's RpmMax over the driven wheels'
-// differential and radius. Settle: a top speed measured on retail footage.
+namespace {
+
+constexpr float kSteadySpeedStep = 0.01f;
+constexpr float kSteadySpeedLimit = 100.0f;
+
+// SOURCE: notes R8-G1-topspeed (at steady speed each track wheel's forward drive balances its rolling resistance and
+// TransmissionLoss, the rpm following the wheel spin through the gear, the differential and the efficiency).
+// INFERRED: the wheel spins at the hull speed over its radius and the drag reaction is left out. Settle: a note on the
+// steady wheel slip and drag reaction.
+float track_balance(
+		const sim::VehicleModel &p_model, const sim::VehicleWheelModel &p_wheel, float p_gear, float p_speed) {
+	const sim::LandDriveModel &land = p_model.land;
+	const float spin = p_speed / p_wheel.radius;
+	const float rpm = std::min(land.engine.rpm_max,
+			spin * sim::vehicles::kRadPerSecToRpm * std::fabs(p_gear) * p_wheel.diff_gear_ratio *
+					land.transmission_efficiency);
+	const float torque = sim::vehicles::engine_torque(rpm,
+			std::span<const float>(land.rpm_points.data(), land.curve_points),
+			std::span<const float>(land.torque_points.data(), land.curve_points), land.power_multiplier, 1.0f, 0.0f);
+	const float rolling = p_wheel.rolling_resistance != 0
+			? sim::vehicles::rolling_resistance(spin, p_wheel.rolling_base, p_wheel.rolling_velocity_kmh, p_wheel.width,
+					  p_wheel.mass, p_model.wheel_count)
+			: 0.0f;
+	const float loss = p_wheel.driven != 0
+			? sim::vehicles::transmission_loss_resistance(
+					  std::span<const sim::vehicles::CurvePoint>(
+							  land.transmission_loss.data(), land.transmission_loss_points),
+					  p_speed, 1.0f, p_model.mass, p_model.wheel_count)
+			: 0.0f;
+	return sim::vehicles::track_forward_term(torque, p_gear) - rolling - loss;
+}
+
+float gear_balance_speed(const sim::VehicleModel &p_model, const sim::VehicleWheelModel &p_wheel, float p_gear) {
+	float low = 0.0f;
+	for (float v = kSteadySpeedStep; v < kSteadySpeedLimit; v += kSteadySpeedStep) {
+		if (!(track_balance(p_model, p_wheel, p_gear, v) > 0.0f)) {
+			float high = v;
+			for (int i = 0; i < 30; ++i) {
+				const float mid = 0.5f * (low + high);
+				(track_balance(p_model, p_wheel, p_gear, mid) > 0.0f ? low : high) = mid;
+			}
+			return low;
+		}
+		low = v;
+	}
+	return low;
+}
+
+// INFERRED: the steady gear is the first from gear 1 whose balance at full throttle asks the gearbox for no upshift.
+// Settle: notes R8-G1-topspeed's steady gear 2 on the M1A2.
+float tracked_top_speed(const sim::VehicleModel &p_model) {
+	const sim::LandDriveModel &land = p_model.land;
+	const sim::VehicleWheelModel *wheel = nullptr;
+	for (size_t i = 0; i < p_model.wheel_count && wheel == nullptr; ++i) {
+		wheel = p_model.wheels[i].track_steer != 0 && p_model.wheels[i].radius > 0.0f ? &p_model.wheels[i] : nullptr;
+	}
+	if (wheel == nullptr || land.forward_gears == 0) {
+		return 0.0f;
+	}
+	const sim::vehicles::GearboxRule rule = sim::land_gearbox_rule(land);
+	sim::vehicles::GearboxState state;
+	for (state.gear = 1;; ++state.gear) {
+		const float speed = gear_balance_speed(p_model, *wheel, sim::land_gear_ratio(land, state.gear));
+		if (state.gear >= int32_t(land.forward_gears) ||
+				sim::vehicles::gearbox_request(rule, state, 1.0f, 0.0f, speed) != sim::vehicles::GearRequest::Up) {
+			return speed;
+		}
+	}
+}
+
+}
+
+// INFERRED: a wheeled vehicle's max speed is its top forward gear's speed at the engine's RpmMax over the driven
+// wheels' differential and radius. Settle: a top speed measured on retail footage.
 float change_vehicle_max_speed(const sim::VehicleModel &p_model) {
 	const sim::LandDriveModel &land = p_model.land;
+	if (land_tracked(p_model)) {
+		return tracked_top_speed(p_model);
+	}
 	if (land.forward_gears == 0) {
 		return 0.0f;
 	}

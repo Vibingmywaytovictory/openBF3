@@ -168,6 +168,22 @@ TEST_SUITE("host-tdm-vehicle-nav") {
 		CHECK(icons["vehicles/growleritv/growleritv"] == "UIHudIcon_Car");
 		CHECK(icons["vehicles/vdv_buggy/vdv_buggy"] == "UIHudIcon_Car");
 	}
+	TEST_CASE("vehicle kinds: a tank's bot max speed is its steady speed on flat ground from notes R8-G1-topspeed") {
+		tt::TdmLevel *level = tt::load_conquest_bots_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		REQUIRE(level->shared->vehicles != nullptr);
+		std::map<std::string, float> speeds;
+		for (const host::LevelVehicleKind &kind : level->shared->vehicles->kinds) {
+			speeds[kind.blueprint] = host::change_vehicle_max_speed(*kind.model);
+			std::printf("host.tdm.vehicle_nav: %s bot max speed %.3f m/s\n", kind.blueprint.c_str(),
+					double(speeds[kind.blueprint]));
+		}
+		// SOURCE: notes R8-G1-topspeed test vectors (M1A2 11.027 m/s, T-90 10.747 m/s; drag reaction 0.057 of 69.00).
+		CHECK(speeds["vehicles/m1a2/m1abrams"] == doctest::Approx(11.027f).epsilon(0.001));
+		CHECK(speeds["vehicles/t90/t90"] == doctest::Approx(10.747f).epsilon(0.001));
+	}
 	TEST_CASE("vehicle meshes: Caspian Conquest Small bakes one mesh per hull class that joins its spawns and flags") {
 		check_vehicle_meshes("host.tdm.vehicle_nav", tt::load_conquest_bots_level_once());
 	}
