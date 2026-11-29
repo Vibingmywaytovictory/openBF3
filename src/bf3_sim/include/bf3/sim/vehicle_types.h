@@ -126,6 +126,10 @@ struct VehicleDriverState {
 	float engine_rpm = 0;
 	vehicles::GearboxState gearbox;
 	float stuck_seconds = 0;
+	float boost_tank = 0;
+	uint8_t boost_input = 0;
+	uint8_t boosting = 0;
+	uint8_t boost_reserved[2] = {};
 	std::array<VehicleTyreState, kMaxVehicleWheels> tyres{};
 
 	bool operator==(const VehicleDriverState &) const = default;

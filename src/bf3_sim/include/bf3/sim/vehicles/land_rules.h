@@ -130,11 +130,30 @@ EllipseForces friction_ellipse(float p_longitudinal, float p_lateral, float p_lo
 
 float clamp_slip(float p_slip);
 
+// SOURCE: notes R9-G1-boost C 1 and D (strength threshold 1.0; both times floored at 0.01 s).
+inline constexpr float kBoostStrengthThreshold = 1.0f;
+inline constexpr double kBoostTimeFloor = 0.01;
+
 struct BoostRule {
 	float dissipation_time = 0;
 	float recovery_time = 0;
+	float forward_strength = 1, reverse_strength = 1, crawl_strength = 1;
+	float acceleration_scale = 1;
 };
 
+bool boost_available(const BoostRule &p_rule);
+
 float boost_tank_step(const BoostRule &p_rule, float p_tank, bool p_boosting, float p_dt);
+
+struct BoostStep {
+	float tank = 0;
+	bool active = false;
+	float strength = 1;
+};
+
+BoostStep boost_engine_step(
+		const BoostRule &p_rule, float p_tank, bool p_bit, float p_throttle, bool p_reverse_pedals, float p_dt);
+
+float boost_loss_strength(const BoostRule &p_rule, bool p_bit, float p_forward_speed);
 
 }

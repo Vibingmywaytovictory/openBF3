@@ -321,12 +321,43 @@ float clamp_slip(float p_slip) {
 	return std::clamp(p_slip, -kSlipClamp, kSlipClamp);
 }
 
-// SOURCE: notes R2-G1 E (the boost tank).
+// SOURCE: notes R9-G1-boost C 1 (motorbike physics aside, which no land vehicle here has).
+bool boost_available(const BoostRule &p_rule) {
+	return p_rule.forward_strength > kBoostStrengthThreshold || p_rule.reverse_strength > kBoostStrengthThreshold;
+}
+
+// SOURCE: notes R9-G1-boost D and its checker (drain 1 s per s, refill Dmax / Rmax per s in double, the clamp stored as
+// float32).
 float boost_tank_step(const BoostRule &p_rule, float p_tank, bool p_boosting, float p_dt) {
-	const float full = std::max(p_rule.dissipation_time, 0.0f);
-	const float refill = p_rule.recovery_time > 0.0f ? full / p_rule.recovery_time : full;
-	const float tank = p_boosting ? p_tank - p_dt : p_tank + refill * p_dt;
-	return std::clamp(tank, 0.0f, full);
+	const double full = std::max(double(p_rule.dissipation_time), kBoostTimeFloor);
+	const double recovery = std::max(double(p_rule.recovery_time), kBoostTimeFloor);
+	const double tank = p_boosting ? double(p_tank) - double(p_dt) : double(p_tank) + full / recovery * double(p_dt);
+	return float(std::clamp(tank, 0.0, full));
+}
+
+// SOURCE: notes R9-G1-boost D (drain with the bit and a throttle; active when drained and the tank above 0 after the
+// step; ForwardStrength with a forward throttle, else ReverseStrength).
+// INFERRED: our reversed pedals stand for BF3's swapped throttle and brake, whose brake is then negative (B 5).
+// Settle: a note on the writer of the gearbox's swap flag.
+BoostStep boost_engine_step(
+		const BoostRule &p_rule, float p_tank, bool p_bit, float p_throttle, bool p_reverse_pedals, float p_dt) {
+	BoostStep out;
+	const bool drain = p_bit && p_throttle != 0.0f;
+	out.tank = boost_tank_step(p_rule, p_tank, drain, p_dt);
+	out.active = drain && out.tank > 0.0f;
+	if (out.active) {
+		out.strength = p_throttle > 0.0f && !p_reverse_pedals ? p_rule.forward_strength : p_rule.reverse_strength;
+	}
+	return out;
+}
+
+// SOURCE: notes R9-G1-boost E 2 (the bit alone, no tank test; ForwardStrength at a forward speed >= 0).
+// STAND-IN: no crawl key exists, so CrawlStrength never applies (E 2). Settle: build EIACrawlSpeed's key.
+float boost_loss_strength(const BoostRule &p_rule, bool p_bit, float p_forward_speed) {
+	if (!p_bit) {
+		return 1.0f;
+	}
+	return p_forward_speed >= 0.0f ? p_rule.forward_strength : p_rule.reverse_strength;
 }
 
 }

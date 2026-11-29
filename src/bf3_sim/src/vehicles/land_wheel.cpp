@@ -38,7 +38,8 @@ float track_drive(const VehicleModel &p_model, const VehicleWheelModel &p_wheel,
 			vehicles::track_slip_fade(vehicles::slip_average_value(r_state.slip_ratio)) * sensitivity;
 	r_state.track_steer = vehicles::track_steer_smooth(
 			r_state.track_steer, target, vehicles::track_steer_inertia(rule, p_step.planar_speed));
-	const float forward = vehicles::track_forward_term(p_step.engine_torque, p_step.gear_ratio) *
+	// SOURCE: notes R9-G1-boost E 1 (the tracked forward term alone takes the boost factor).
+	const float forward = vehicles::track_forward_term(p_step.engine_torque, p_step.gear_ratio) * p_step.boost_drive *
 			vehicles::track_speed_attenuation(rule.forward_speed_limit, p_step.angular_speed);
 	return forward +
 			r_state.track_steer * vehicles::track_speed_attenuation(rule.turn_speed_limit, p_step.angular_speed);
@@ -69,11 +70,10 @@ LandWheelDrive land_wheel_drive(const VehicleModel &p_model, size_t p_wheel, con
 		out.resistance -= vehicles::rolling_resistance(
 				r_state.spin, w.rolling_base, w.rolling_velocity_kmh, w.width, w.mass, p_model.wheel_count);
 	}
-	// STAND-IN: no boost or crawl input exists, so the TransmissionLoss strength is 1 (R5-G1-1 3). Settle: build both keys.
 	if (w.driven != 0 && p_contact.grounded) {
 		out.resistance -= against(p_contact.longitudinal_speed) *
 				vehicles::transmission_loss_resistance(curve(land.transmission_loss, land.transmission_loss_points),
-						p_step.planar_speed, 1.0f, p_model.mass, p_model.wheel_count);
+						p_step.planar_speed, p_step.loss_strength, p_model.mass, p_model.wheel_count);
 		if (w.engine_brake != 0 && out.drive == 0.0f && p_contact.longitudinal_speed != 0.0f) {
 			out.resistance -= against(p_contact.longitudinal_speed) *
 					vehicles::engine_brake_resistance(p_model.mass, p_step.planar_speed);

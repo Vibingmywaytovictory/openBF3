@@ -3,12 +3,14 @@
 #include "bf3/sim/vehicles/chassis_rules.h"
 #include "bf3/sim/vehicles/land_rules.h"
 #include "bf3/sim/vehicles/land_wheel.h"
+#include "bf3/sim/vehicles/tracked_rules.h"
 #include "bf3/sim/vehicles/tyre_rules.h"
 #include "bf3/sim/vehicles/vehicle_input.h"
 #include "bf3/sim/vehicles/vehicle_spawning.h"
 
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <vector>
 
 using namespace bf3::sim::vehicles;
@@ -293,6 +295,93 @@ TEST_SUITE("sim-vehicle-rules-unit") {
 		CHECK(boosted <= 181);
 		CHECK(boost_tank_step(boost, 0.0f, false, 1.0f) == doctest::Approx(0.5f));
 		CHECK(boost_tank_step(boost, 2.9f, false, 1.0f) == 3.0f);
+	}
+
+	TEST_CASE("sim.vehicles.land_rules: R9-G1-boost's tank, availability and strengths (DissipationTime 3 s and "
+			  "RecoveryTime 6 s held for 3.0 s, then empty while held, full 6 s after release; 0 s times floored and "
+			  "never active; the M1A2's 9999 s tank after 1 s and a 1/30 s tap; the HMMWV never boosts)") {
+		const BoostRule tv{ 3.0f, 6.0f, 1.12f, 1.12f, 0.68f, 1.5f };
+		float tank = tv.dissipation_time;
+		double active_seconds = 0.0;
+		bool active_after_empty = false;
+		const float dt = 1.0f / 90.0f;
+		for (int i = 0; i < 5 * 90; ++i) {
+			const BoostStep s = boost_engine_step(tv, tank, true, 1.0f, false, dt);
+			active_seconds += s.active ? double(dt) : 0.0;
+			active_after_empty |= tank == 0.0f && s.active;
+			CHECK(s.strength == (s.active ? 1.12f : 1.0f));
+			tank = s.tank;
+		}
+		std::printf(
+				"sim.vehicles.land_rules: DissipationTime 3 s held at throttle 1 from full: active %.4f s, tank %.4f "
+				"after 5 s\n",
+				active_seconds, double(tank));
+		CHECK(active_seconds == doctest::Approx(3.0).epsilon(1.0 / 270.0));
+		CHECK(tank == 0.0f);
+		CHECK(!active_after_empty);
+		const BoostStep held_empty = boost_engine_step(tv, 0.0f, true, 1.0f, false, dt);
+		CHECK(held_empty.tank == 0.0f);
+		CHECK(!held_empty.active);
+		const BoostStep released = boost_engine_step(tv, 0.0f, false, 1.0f, false, 1.0f);
+		CHECK(released.tank == doctest::Approx(0.5f));
+		CHECK(!released.active);
+		const BoostStep idle = boost_engine_step(tv, 1.0f, true, 0.0f, false, 1.0f);
+		CHECK(idle.tank == doctest::Approx(1.5f));
+		CHECK(!idle.active);
+		CHECK(idle.strength == 1.0f);
+		for (int i = 0; i < 6 * 90; ++i) {
+			tank = boost_engine_step(tv, tank, false, 1.0f, false, dt).tank;
+		}
+		CHECK(tank == doctest::Approx(3.0f));
+		const BoostStep again = boost_engine_step(tv, 2.0f * dt, true, 1.0f, false, dt);
+		CHECK(again.active);
+
+		const BoostRule zero{ 0.0f, 0.0f, 4.0f, 1.0f, 1.0f, 1.0f };
+		float z = zero.dissipation_time;
+		bool zero_active = false;
+		for (int i = 0; i < 200; ++i) {
+			const BoostStep s = boost_engine_step(zero, z, i % 50 < 40, 1.0f, false, 1.0f / 30.0f);
+			zero_active |= s.active;
+			z = s.tank;
+			CHECK(z <= 0.01f);
+		}
+		CHECK(!zero_active);
+
+		const BoostRule m1a2{ 9999.0f, 1.0f, 1.12f, 1.12f, 0.68f, 1.5f };
+		for (const int substeps : { 1, 2, 3 }) {
+			float t = m1a2.dissipation_time;
+			for (int i = 0; i < 30 * substeps; ++i) {
+				t = boost_engine_step(m1a2, t, true, 1.0f, false, 1.0f / (30.0f * float(substeps))).tank;
+			}
+			std::printf("sim.vehicles.land_rules: M1A2 tank after 1 s held with %d substeps per 1/30 s: %.3f s\n",
+					substeps, double(t));
+			CHECK(t >= 9998.0f);
+			CHECK(t <= 9998.04f);
+		}
+		float tap = m1a2.dissipation_time;
+		for (int i = 0; i < 2; ++i) {
+			tap = boost_engine_step(m1a2, tap, true, 1.0f, false, 1.0f / 60.0f).tank;
+		}
+		std::printf("sim.vehicles.land_rules: M1A2 tank after a 1/30 s tap: %.3f s\n", double(tap));
+		CHECK(tap >= 9998.966f);
+		CHECK(tap <= 9998.968f);
+		CHECK(boost_engine_step(m1a2, tap, false, 1.0f, false, 1.0f / 60.0f).tank == 9999.0f);
+
+		CHECK(boost_available(m1a2));
+		CHECK(boost_available(BoostRule{ 9999.0f, 0.001f, 4.0f, 1.0f, 1.0f, 1.0f }));
+		CHECK(!boost_available(BoostRule{ 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f }));
+		const BoostStep reversing = boost_engine_step(
+				BoostRule{ 9999.0f, 1.0f, 1.12f, 1.3f, 0.68f, 1.5f }, 9999.0f, true, 1.0f, true, 1.0f / 60.0f);
+		CHECK(reversing.active);
+		CHECK(reversing.strength == 1.3f);
+		const BoostStep braking = boost_engine_step(
+				BoostRule{ 9999.0f, 1.0f, 1.12f, 1.3f, 0.68f, 1.5f }, 9999.0f, true, -1.0f, false, 1.0f / 60.0f);
+		CHECK(braking.active);
+		CHECK(braking.strength == 1.3f);
+		CHECK(boost_drive_factor(m1a2.acceleration_scale, m1a2.forward_strength) == doctest::Approx(1.18f));
+		CHECK(boost_loss_strength(m1a2, true, 5.0f) == 1.12f);
+		CHECK(boost_loss_strength(BoostRule{ 9999.0f, 1.0f, 1.12f, 1.3f, 0.68f, 1.5f }, true, -0.5f) == 1.3f);
+		CHECK(boost_loss_strength(m1a2, false, 5.0f) == 1.0f);
 	}
 
 	TEST_CASE("sim.vehicles.land_rules: vehicle spawn delay (M-CQ4: initial 15 s then 40 s; modifier 0.5 gives 7.5 s "

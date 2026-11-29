@@ -5,6 +5,7 @@
 #include "bf3/sim/vehicles/chassis_rules.h"
 #include "bf3/sim/vehicles/land_rules.h"
 #include "bf3/sim/vehicles/land_wheel.h"
+#include "bf3/sim/vehicles/tracked_rules.h"
 #include "bf3/sim/vehicles/tyre_rules.h"
 
 #include <Jolt/Physics/Body/Body.h>
@@ -128,6 +129,8 @@ JPH::SpringSettings land_spring(const VehicleModel &p_model, const VehicleWheelM
 VehicleDriverState land_driver_at_rest(const VehicleModel &p_model) {
 	VehicleDriverState d;
 	d.engine_rpm = p_model.land.engine.rpm_min;
+	// SOURCE: notes R9-G1-boost D checker (the tank starts at the raw DissipationTime, unfloored).
+	d.boost_tank = p_model.land.boost.dissipation_time;
 	return d;
 }
 
@@ -195,6 +198,15 @@ void land_drive(VehicleWorld::Impl &r_world, VehicleSlot p_slot, const VehicleCo
 	// Settle: a note on the brake key.
 	v.tick = { engine_torque, land_gear_ratio(land, gear), d.throttle_filter, -d.steer_filter,
 		std::max(d.brake_filter, brake_axis), hand_brake ? 1.0f : 0.0f, hold, started };
+	// SOURCE: notes R9-G1-boost A, B and C 2 (EIASprint held, in hold mode, on a vehicle whose engine can boost).
+	// INFERRED: a PC game reads the Win32 input asset, whose VehicleBoostIsToggle is false (C). Settle: a note on which
+	// input asset the game mode picks.
+	v.tick.boost_bit = (p_command.buttons & vehicle_buttons::kBoost) != 0 && vehicles::boost_available(land.boost);
+	v.tick.reversed = swapped;
+	// SOURCE: notes R9-G1-boost B 6 (with AllowNegativeThrottle the throttle is clamp(throttle - brake, -1, 1)).
+	v.tick.physics_throttle = land.allow_negative_throttle ? std::clamp(d.throttle_filter - d.brake_filter, -1.0f, 1.0f)
+														   : d.throttle_filter;
+	d.boost_input = v.tick.boost_bit ? 1 : 0;
 	v.jolt_grip = hold ? 1.0f : 0.0f;
 
 	for (size_t i = 0; i < m.wheel_count; ++i) {
@@ -291,6 +303,16 @@ void land_wheel_pass(VehicleWorld::Impl &r_world, VehicleSlot p_slot) {
 	for (uint32_t s = 0; s < substeps; ++s) {
 		const JPH::Vec3 velocity = body.GetLinearVelocity();
 		LandSubstep step;
+		// SOURCE: notes R9-G1-boost D (once per substep inside the drive block of a started vehicle) and E 1, E 2.
+		// INFERRED: the tank steps before the substep's drive terms read its strength. Settle: a note on the order.
+		if (v.tick.started) {
+			const vehicles::BoostStep boost = vehicles::boost_engine_step(
+					m.land.boost, d.boost_tank, v.tick.boost_bit, v.tick.physics_throttle, v.tick.reversed, dt);
+			d.boost_tank = boost.tank;
+			d.boosting = boost.active ? 1 : 0;
+			step.boost_drive = vehicles::boost_drive_factor(m.land.boost.acceleration_scale, boost.strength);
+		}
+		step.loss_strength = vehicles::boost_loss_strength(m.land.boost, v.tick.boost_bit, velocity.Dot(forward_axis));
 		step.dt = dt;
 		step.engine_torque = v.tick.engine_torque;
 		step.gear_ratio = v.tick.gear_ratio;

@@ -113,16 +113,18 @@ uint64_t digest_of(const VehicleModel &p_m) {
 	d.add(l.reverse_speeds);
 	for (const uint8_t b : { l.forward_gears, l.reverse_gears, l.forward_speed_count, l.reverse_speed_count,
 				 uint8_t(l.use_neutral_gear), uint8_t(l.use_classic_auto_clutch), uint8_t(l.limit_backward_throttle),
-				 l.curve_points }) {
+				 uint8_t(l.allow_negative_throttle), l.curve_points }) {
 		d.add(b);
 	}
 	d.add(l.gearbox_type);
 	d.add(l.gearbox_mode);
 	d.add(l.engine.gearbox_mode);
-	for (const float f : { l.gear_change_time, l.gear_down_speed_factor, l.clutch_speed_factor,
-				 l.opposite_dir_gear_change_max_speed, l.opposite_dir_gear_change_time, l.transmission_efficiency,
-				 l.backward_throttle_limit, l.engine.rpm_min, l.engine.rpm_max, l.engine.internal_acceleration,
-				 l.engine.internal_deceleration, l.power_multiplier }) {
+	for (const float f :
+			{ l.gear_change_time, l.gear_down_speed_factor, l.clutch_speed_factor, l.opposite_dir_gear_change_max_speed,
+					l.opposite_dir_gear_change_time, l.transmission_efficiency, l.backward_throttle_limit,
+					l.engine.rpm_min, l.engine.rpm_max, l.engine.internal_acceleration, l.engine.internal_deceleration,
+					l.power_multiplier, l.boost.dissipation_time, l.boost.recovery_time, l.boost.forward_strength,
+					l.boost.reverse_strength, l.boost.crawl_strength, l.boost.acceleration_scale }) {
 		d.add(f);
 	}
 	d.add(l.rpm_points);

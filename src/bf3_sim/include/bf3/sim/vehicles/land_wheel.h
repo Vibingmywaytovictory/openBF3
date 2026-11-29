@@ -29,6 +29,7 @@ struct LandSubstep {
 	float planar_speed = 0, angular_speed = 0;
 	float right_horizontal_length = 1, forward_up = 0;
 	float stuck_seconds = 0;
+	float boost_drive = 1, loss_strength = 1;
 };
 
 struct LandWheelDrive {

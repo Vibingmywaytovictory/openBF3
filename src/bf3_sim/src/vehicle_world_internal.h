@@ -99,6 +99,9 @@ struct VehicleWorld::Impl {
 		float engine_torque = 0, gear_ratio = 0, throttle = 0, yaw = 0, brake = 0, hand_brake = 0;
 		bool hold = true;
 		bool started = false;
+		bool boost_bit = false;
+		bool reversed = false;
+		float physics_throttle = 0;
 	};
 
 	struct Vehicle {

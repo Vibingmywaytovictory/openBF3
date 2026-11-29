@@ -2544,4 +2544,120 @@ TEST_SUITE("sim-vehicle-handling") {
 			}
 		}
 	}
+
+	TEST_CASE("sim.vehicle.handling: R9-G1-vectors with the boost held: the M1A2 settles at 52.93 km/h, the T-90 at "
+			  "54.81, the BMP-2 at 58.59 and the LAV-25 at 59.47; a 1/30 s tap at 5 s drains 1/30 s and refills; the "
+			  "Growler drives the same with or without it while its boosting flag follows the key") {
+		HandlingModels *h = handling_models();
+		if (h == nullptr) {
+			return;
+		}
+		const std::shared_ptr<const StaticWorldShapes> flat = ground_shapes(false);
+		// WHY: R9-G1-vectors' tap is one 1/30 s BF3 tick, two of our 60 Hz ticks.
+		constexpr uint32_t kTapTicks = kSimHz / 30u;
+		const uint32_t tap_from = 5 * kSimHz;
+		const auto run = [&](const std::shared_ptr<const VehicleModel> &p_model, uint32_t p_ticks, auto p_held) {
+			std::unique_ptr<VehicleWorld> w = world_at(flat, p_model, placed(0, 0, -300));
+			settle(*w);
+			std::vector<VehicleState> states;
+			states.reserve(p_ticks);
+			for (uint32_t tick = 1; tick <= p_ticks; ++tick) {
+				VehicleCommand c = command(127, 0, 0, p_held(tick) ? vehicle_buttons::kBoost : uint8_t(0));
+				c.flags = vehicle_flags::kDriven;
+				step1(*w, c);
+				states.push_back(w->state(0));
+			}
+			return states;
+		};
+		const auto kmh = [](const VehicleState &p_s) {
+			return std::hypot(p_s.body.linear_velocity[0], p_s.body.linear_velocity[2]) * vehicles::kKmhPerMs;
+		};
+		const auto at = [](const std::vector<VehicleState> &p_states, float p_seconds) -> const VehicleState & {
+			return p_states[size_t(p_seconds * float(kSimHz)) - 1];
+		};
+		const auto never = [](uint32_t) { return false; };
+		const auto always = [](uint32_t) { return true; };
+		const auto tapped = [&](uint32_t p_tick) { return p_tick > tap_from && p_tick <= tap_from + kTapTicks; };
+		const auto from_five = [&](uint32_t p_tick) { return p_tick > tap_from; };
+		constexpr float kTopTolerance = 0.005f;
+
+		const std::vector<VehicleState> none = run(h->m1a2, 15 * kSimHz, never);
+		const std::vector<VehicleState> held = run(h->m1a2, 15 * kSimHz, always);
+		const std::vector<VehicleState> tap = run(h->m1a2, 15 * kSimHz, tapped);
+		const std::vector<VehicleState> late = run(h->m1a2, 20 * kSimHz, from_five);
+		std::printf("sim.vehicle.handling: M1A2 from rest at throttle 1, km/h at 1 / 2 / 5 / 6 / 10 / 15 s: no boost "
+					"%.2f / %.2f / %.2f / %.2f / %.2f / %.2f; held %.2f / %.2f / %.2f / %.2f / %.2f / %.2f; tap at 5 s "
+					"%.3f at 6 s against %.3f; held from 5 s %.2f at 10 s, %.2f at 20 s (R9-G1-vectors A, model: held "
+					"24.84 / 41.18 / 54.32 at 1 / 2 / 5 s, 52.93 steady)\n",
+				double(kmh(at(none, 1))), double(kmh(at(none, 2))), double(kmh(at(none, 5))), double(kmh(at(none, 6))),
+				double(kmh(at(none, 10))), double(kmh(at(none, 15))), double(kmh(at(held, 1))),
+				double(kmh(at(held, 2))), double(kmh(at(held, 5))), double(kmh(at(held, 6))), double(kmh(at(held, 10))),
+				double(kmh(at(held, 15))), double(kmh(at(tap, 6))), double(kmh(at(none, 6))), double(kmh(at(late, 10))),
+				double(kmh(at(late, 20))));
+		CHECK(kmh(at(held, 15)) == doctest::Approx(52.93f).epsilon(kTopTolerance));
+		CHECK(kmh(at(late, 20)) == doctest::Approx(52.93f).epsilon(kTopTolerance));
+		CHECK(kmh(at(none, 15)) == doctest::Approx(39.70f).epsilon(kTopTolerance));
+		for (const float s : { 1.0f, 2.0f, 5.0f }) {
+			CHECK(kmh(at(held, s)) > kmh(at(none, s)));
+		}
+		CHECK(kmh(at(tap, 6)) > kmh(at(none, 6)));
+		std::printf("sim.vehicle.handling: M1A2 boost tank held: %.3f s at 1 s, %.3f s at 10 s; boosting from tick "
+					"%u\n",
+				double(at(held, 1).driver.boost_tank), double(at(held, 10).driver.boost_tank),
+				unsigned(std::find_if(held.begin(), held.end(),
+								 [](const VehicleState &p_s) { return p_s.driver.boosting != 0; }) -
+						held.begin() + 1));
+		CHECK(at(held, 1).driver.boost_tank >= 9998.0f);
+		CHECK(at(held, 1).driver.boost_tank <= 9998.04f);
+		CHECK(held.front().driver.boost_input == 1);
+		for (size_t i = 1; i < held.size(); ++i) {
+			CHECK(held[i].driver.boosting == 1);
+		}
+		for (const VehicleState &s : none) {
+			CHECK(s.driver.boosting == 0);
+			CHECK(s.driver.boost_tank == 9999.0f);
+		}
+		for (uint32_t tick = tap_from - 2; tick <= tap_from + kTapTicks + 2; ++tick) {
+			const VehicleState &s = tap[tick - 1];
+			const bool in_tap = tapped(tick);
+			CAPTURE(tick);
+			CHECK(s.driver.boost_input == (in_tap ? 1 : 0));
+			CHECK(s.driver.boosting == (in_tap ? 1 : 0));
+		}
+		const float tapped_tank = tap[tap_from + kTapTicks - 1].driver.boost_tank;
+		std::printf("sim.vehicle.handling: M1A2 tank after the 1/30 s tap at 5 s: %.3f s, the next tick %.3f s\n",
+				double(tapped_tank), double(tap[tap_from + kTapTicks].driver.boost_tank));
+		CHECK(tapped_tank >= 9998.966f);
+		CHECK(tapped_tank <= 9998.968f);
+		CHECK(tap[tap_from + kTapTicks].driver.boost_tank == 9999.0f);
+
+		struct Want {
+			std::shared_ptr<const VehicleModel> model;
+			float none_kmh, boost_kmh;
+		};
+		const Want others[] = { { h->t90, 38.69f, 54.81f }, { h->bmp2, 39.17f, 58.59f }, { h->lav25, 50.14f, 59.47f } };
+		for (const Want &want : others) {
+			CAPTURE(want.model->blueprint);
+			const std::vector<VehicleState> boosted = run(want.model, 20 * kSimHz, always);
+			std::printf("sim.vehicle.handling: %s boost held 20 s on flat ground: %.2f km/h (R9-G1-wheeled %.2f, %.2f "
+						"without)\n",
+					want.model->blueprint.c_str(), double(kmh(boosted.back())), double(want.boost_kmh),
+					double(want.none_kmh));
+			CHECK(kmh(boosted.back()) == doctest::Approx(want.boost_kmh).epsilon(kTopTolerance));
+		}
+
+		const std::vector<VehicleState> plain = run(h->growler, 10 * kSimHz, never);
+		const std::vector<VehicleState> jeep = run(h->growler, 10 * kSimHz, always);
+		uint32_t same = 0, flagged = 0;
+		for (size_t i = 0; i < plain.size(); ++i) {
+			same += plain[i].body == jeep[i].body && plain[i].wheels == jeep[i].wheels ? 1u : 0u;
+			flagged += jeep[i].driver.boosting != 0 ? 1u : 0u;
+		}
+		std::printf("sim.vehicle.handling: Growler 10 s at throttle 1 with and without the boost held: %u of %zu ticks "
+					"identical, %.2f km/h at 10 s, boosting on %u ticks, tank %.3f s\n",
+				same, plain.size(), double(kmh(jeep.back())), flagged, double(jeep.back().driver.boost_tank));
+		CHECK(same == plain.size());
+		CHECK(flagged + 1u >= jeep.size());
+		CHECK(vehicles::boost_available(h->growler->land.boost));
+	}
 }

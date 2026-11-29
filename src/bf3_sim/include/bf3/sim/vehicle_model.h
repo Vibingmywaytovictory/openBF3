@@ -90,11 +90,13 @@ struct LandDriveModel {
 	float opposite_dir_gear_change_max_speed = 0, opposite_dir_gear_change_time = 0;
 	float transmission_efficiency = 1;
 	bool use_neutral_gear = false, use_classic_auto_clutch = false, limit_backward_throttle = false;
+	bool allow_negative_throttle = false;
 	float backward_throttle_limit = 0;
 	vehicles::EngineRule engine;
 	std::array<float, kMaxModelCurvePoints> rpm_points{}, torque_points{};
 	uint8_t curve_points = 0;
 	float power_multiplier = 1;
+	vehicles::BoostRule boost;
 	float track_forward_speed_limit = 0, track_turn_speed_limit = 0;
 	std::array<std::array<float, 2>, kMaxModelCurvePoints> transmission_loss{};
 	uint8_t transmission_loss_points = 0;

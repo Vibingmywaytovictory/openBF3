@@ -3,6 +3,7 @@
 #include "bf3/core/util/finite.h"
 #include "bf3/sim/vehicles/tyre_rules.h"
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 
@@ -121,6 +122,7 @@ core::Status build_land_drive(const core::gameplay::VehicleDriveDef &p_def, Land
 	r_land.use_classic_auto_clutch = gb.use_classic_auto_clutch;
 	r_land.limit_backward_throttle = gb.limit_backward_throttle;
 	r_land.backward_throttle_limit = gb.backward_throttle_limit;
+	r_land.allow_negative_throttle = ch.allow_negative_throttle;
 
 	// STAND-IN: the first engine with a torque curve drives every driven wheel, where the notes step each engine's own
 	// wheels. Settle: bf3dump for a land vehicle with two such engines.
@@ -163,11 +165,21 @@ core::Status build_land_drive(const core::gameplay::VehicleDriveDef &p_def, Land
 	r_land.engine = { engine->rpm_min, engine->rpm_max, engine->internal_acceleration, engine->internal_deceleration,
 		gb.gearbox_mode };
 	r_land.power_multiplier = engine->power_multiplier;
+	const float boost[] = { engine->boost_dissipation_time, engine->boost_recovery_time, engine->boost_forward_strength,
+		engine->boost_reverse_strength, engine->boost_crawl_strength, engine->boost_acceleration_scale };
+	for (const float b : boost) {
+		if (!finite(b) || b < 0.0f || b > 1e6f) {
+			return core::make_error("engine boost value outside 0..1e6");
+		}
+	}
+	r_land.boost = { engine->boost_dissipation_time, engine->boost_recovery_time, engine->boost_forward_strength,
+		engine->boost_reverse_strength, engine->boost_crawl_strength, engine->boost_acceleration_scale };
 	return core::Status::success();
 }
 
 bool land_tyres_valid(const VehicleDriverState &p_driver) {
-	if (p_driver.substep_clock >= 3 || !std::isfinite(p_driver.stuck_seconds) || p_driver.stuck_seconds < 0.0f) {
+	if (p_driver.substep_clock >= 3 || !std::isfinite(p_driver.stuck_seconds) || p_driver.stuck_seconds < 0.0f ||
+			p_driver.boost_input > 1 || p_driver.boosting > 1) {
 		return false;
 	}
 	for (const VehicleTyreState &t : p_driver.tyres) {
@@ -185,7 +197,9 @@ bool land_driver_state_valid(const VehicleModel &p_model, const VehicleDriverSta
 	const uint8_t phase = uint8_t(g.phase);
 	const bool phase_ok =
 			phase <= uint8_t(vehicles::GearPhase::Reengage) || phase == uint8_t(vehicles::GearPhase::OppositeDirection);
-	return std::isfinite(p_driver.engine_rpm) && p_driver.engine_rpm >= 0.0f &&
+	const float tank_full = std::max(p_model.land.boost.dissipation_time, float(vehicles::kBoostTimeFloor));
+	return std::isfinite(p_driver.boost_tank) && p_driver.boost_tank >= 0.0f && p_driver.boost_tank <= tank_full &&
+			std::isfinite(p_driver.engine_rpm) && p_driver.engine_rpm >= 0.0f &&
 			p_driver.engine_rpm <= p_model.land.engine.rpm_max && phase_ok &&
 			g.gear >= -int32_t(p_model.land.reverse_gears) && g.gear <= int32_t(p_model.land.forward_gears) &&
 			g.pending >= -1 && g.pending <= 1 && g.reverse_direction <= 1 && std::isfinite(g.clutch) &&
