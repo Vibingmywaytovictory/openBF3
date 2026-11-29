@@ -63,7 +63,10 @@ struct PairCensus {
 	size_t placed = 0;
 	size_t placed_land = 0;
 	size_t built = 0;
+	size_t set_team_on_spawn = 0;
+	size_t only_primary_entry = 0;
 	std::map<std::string, size_t> placed_by_blueprint;
+	std::map<std::string, std::vector<uint8_t>> human_closed_seats;
 	std::map<std::string, size_t> built_by_blueprint;
 	std::vector<std::string> notes;
 };
@@ -87,6 +90,8 @@ PairCensus census(
 		++c.placed;
 		++c.placed_by_blueprint[s.blueprint];
 		c.placed_land += land_vehicle(s.blueprint) ? 1u : 0u;
+		c.set_team_on_spawn += s.set_team_on_spawn ? 1u : 0u;
+		c.only_primary_entry += s.enter_restriction == host::kOnlyPrimaryEntry ? 1u : 0u;
 	}
 	core::Result<std::shared_ptr<const host::LevelVehicles>> built =
 			host::load_level_vehicles(*db, sim::VehicleTuning());
@@ -97,7 +102,16 @@ PairCensus census(
 	const host::LevelVehicles &lv = **built;
 	c.built = lv.spawners.size();
 	for (const host::LevelVehicleSpawner &s : lv.spawners) {
-		++c.built_by_blueprint[lv.kinds[s.kind].blueprint];
+		const host::LevelVehicleKind &kind = lv.kinds[s.kind];
+		++c.built_by_blueprint[kind.blueprint];
+		for (uint8_t k = 0; k < kind.seats; ++k) {
+			const core::gameplay::VehicleSeatDef &seat = kind.seat_defs[k];
+			std::vector<uint8_t> &closed = c.human_closed_seats[kind.blueprint];
+			if ((seat.forbidden_for_human || (s.only_primary_entry && seat.entry_class != host::kPrimaryEntryClass)) &&
+					std::find(closed.begin(), closed.end(), k) == closed.end()) {
+				closed.push_back(k);
+			}
+		}
 	}
 	c.notes = lv.notes;
 	return c;
@@ -182,7 +196,8 @@ TEST_SUITE("host-vehicles-census-all") {
 		REQUIRE(!pairs.empty());
 		const std::vector<PairCensus> rows = core::parallel_map<PairCensus>(
 				pairs.size(), [&](size_t i) { return census(m.install, pairs[i].first, pairs[i].second); }, 8);
-		size_t placed = 0, land = 0, built = 0, failed = 0, missing = 0, over = 0;
+		size_t placed = 0, land = 0, built = 0, failed = 0, missing = 0, over = 0, set_team = 0, only_primary = 0;
+		std::map<std::string, std::vector<uint8_t>> human_closed;
 		std::map<std::string, std::pair<size_t, size_t>> by_blueprint;
 		for (const PairCensus &c : rows) {
 			if (!c.error.empty()) {
@@ -195,6 +210,16 @@ TEST_SUITE("host-vehicles-census-all") {
 			built += c.built;
 			missing += missing_land(c);
 			over += c.built > sim::kMaxVehicleSlots ? 1u : 0u;
+			set_team += c.set_team_on_spawn;
+			only_primary += c.only_primary_entry;
+			for (const auto &[blueprint, seats] : c.human_closed_seats) {
+				for (const uint8_t k : seats) {
+					std::vector<uint8_t> &closed = human_closed[blueprint];
+					if (std::find(closed.begin(), closed.end(), k) == closed.end()) {
+						closed.push_back(k);
+					}
+				}
+			}
 			for (const auto &[blueprint, n] : c.placed_by_blueprint) {
 				by_blueprint[blueprint].first += n;
 			}
@@ -213,9 +238,22 @@ TEST_SUITE("host-vehicles-census-all") {
 				"host.vehicles.census.all: %zu level/mode pairs (%zu not loaded), %zu spawners placed, %zu of them "
 				"land vehicles, %zu built, %zu land placements without a spawner, %zu pairs over %u vehicle slots\n",
 				pairs.size(), failed, placed, land, built, missing, over, unsigned(sim::kMaxVehicleSlots));
+		std::printf("host.vehicles.census.all: %zu placements with SetTeamOnSpawn, %zu with EnterRestriction "
+					"OnlyPrimaryEntry (notes R10-E-entry B7)\n",
+				set_team, only_primary);
+		for (const auto &[blueprint, seats] : human_closed) {
+			for (const uint8_t k : seats) {
+				std::printf("host.vehicles.census.all   %s seat %u is closed to humans (ForbiddenForHuman or "
+							"OnlyPrimaryEntry)\n",
+						blueprint.c_str(), unsigned(k));
+			}
+		}
 		CHECK(missing == 0);
 		CHECK(built == land);
 		CHECK(over == 0);
+		CHECK(set_team == 68u);
+		CHECK(only_primary == 410u);
+		CHECK(human_closed.empty());
 		const core::SnapshotDiff diff = core::diff_snapshots(m.before, m.reader.snapshot());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 		std::printf("install.unchanged: %s (%zu files)\n", diff.clean() ? "clean" : diff.summary().c_str(),

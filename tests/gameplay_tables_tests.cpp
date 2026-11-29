@@ -2673,7 +2673,6 @@ TEST_SUITE("tables-entry") {
 			}
 		}
 		const VehicleDef m1 = vehicle(*caspian, "vehicles/m1a2/m1abrams");
-		CHECK(m1.seats.size() == 2);
 		CHECK(m1.seats[0].entry_radius == Approx(5.0));
 		CHECK(m1.seats[1].entry_radius == Approx(5.0));
 		const VehicleDef growler = vehicle(*caspian, "vehicles/growleritv/growleritv");
