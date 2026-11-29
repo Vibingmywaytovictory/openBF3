@@ -30,7 +30,7 @@ struct LevelVehicles;
 struct LevelVehicleKind;
 
 inline constexpr const char *kAiWeaponsCacheKind = "ai-weapons";
-inline constexpr uint32_t kAiWeaponsConverterVersion = 4;
+inline constexpr uint32_t kAiWeaponsConverterVersion = 5;
 
 using WeaponTemplates = ai::WeaponTemplateMap;
 

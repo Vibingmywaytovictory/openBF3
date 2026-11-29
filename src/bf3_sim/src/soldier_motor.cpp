@@ -166,6 +166,11 @@ float sprint_speed(const MotorParams &p_params) {
 	return ground.velocity * ground.forward * ground.sprint_multiplier * p_params.body_sprint_multiplier;
 }
 
+float run_speed(const MotorParams &p_params) {
+	const StateSpeed &ground = p_params.poses[size_t(Pose::Stand)].on_ground;
+	return ground.velocity * ground.forward;
+}
+
 // STAND-IN: Jolt's CharacterVirtual collide-and-slide on a capsule (a sphere prone) in place of BF3's character
 // proxy and its hull (notes R-B1 J). Settle: R-B1 J's hull and C's per-tick rules.
 struct SoldierMotor::Impl {

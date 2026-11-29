@@ -589,10 +589,10 @@ TEST_SUITE("host-bots-templates") {
 			const host::LevelVehicles &lv = *level->shared->vehicles;
 			const host::WeaponTemplates &loaded = level->bots->ai_weapons;
 			const float rifle = host::rifle_strength(gl);
-			std::printf("strength table: %s: a rifle against infantry rates %.3f, the soldier's top speed %.3f m/s\n",
-					level->bots->mode.c_str(), double(rifle), double(sim::sprint_speed(level->shared->motor)));
+			std::printf("strength table: %s: a rifle against infantry rates %.3f, the soldier's run speed %.3f m/s\n",
+					level->bots->mode.c_str(), double(rifle), double(sim::run_speed(level->shared->motor)));
 			CHECK(rifle > 0.0f);
-			CHECK(rifle == doctest::Approx(sim::sprint_speed(level->shared->motor)));
+			CHECK(rifle == doctest::Approx(sim::run_speed(level->shared->motor)));
 			core::Result<std::shared_ptr<const sim::weapons::WeaponTable>> table =
 					host::make_match_table(gl, sim::weapons::Mechanics{}, false, false);
 			REQUIRE(table.ok());

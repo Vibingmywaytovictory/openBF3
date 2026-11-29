@@ -35,10 +35,10 @@ float direct_damage(const sw::ProjectileSimDef &p_projectile) {
 
 }
 
-// STAND-IN: a rifle's Infantry strength is the soldier's top speed in m/s, as vanilla BF2's rifle templates rate
-// infantry at its soldier template's maxSpeed. Settle: BF3 multiplayer AI strengths and speeds.
+// STAND-IN: a rifle's Infantry strength is the soldier's AI max speed (his stand run speed) in m/s, as vanilla BF2's
+// rifle templates rate infantry at its soldier template's maxSpeed. Settle: BF3 multiplayer AI strengths and speeds.
 float rifle_strength(const GunplayLevel &p_gunplay) {
-	return p_gunplay.soldier.sprint_speed().value_or(0.0f) * p_gunplay.soldier.body_sprint_multiplier;
+	return p_gunplay.soldier.ground_speed(core::gameplay::SoldierPose::Stand).value_or(0.0f);
 }
 
 const sw::GadgetDef *gadget_def(const GunplayLevel &p_gunplay, uint16_t p_def) {

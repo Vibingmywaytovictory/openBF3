@@ -289,7 +289,9 @@ core::Status add_tdm_bots(GameServer &r_server, const GameServerConfig &p_config
 	host.vehicles = p_config.level->vehicles;
 	host.match_seed = r_server.gunplay() != nullptr ? r_server.gunplay()->match_seed() : p_config.seed;
 	host.rules = p_config.rules.mode == MatchRulesConfig::Mode::Tdm;
-	host.soldier_top_speed = sim::sprint_speed(p_config.level->motor);
+	// INFERRED: a soldier's AI max speed is his stand run speed, as the pin's bots press sprint apart from throttle and
+	// its BotSenses.cpp @c47317b expects soldiers above max speed. Settle: BF3 multiplayer AI soldier max speed.
+	host.soldier_max_speed = sim::run_speed(p_config.level->motor);
 	for (size_t i = 0; i < 3; ++i) {
 		if (p_config.level->motor.poses[i].eye_height > 0.0f) {
 			host.eye_heights[i] = p_config.level->motor.poses[i].eye_height;

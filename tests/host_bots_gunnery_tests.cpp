@@ -159,7 +159,7 @@ GunneryRun run_gunnery(const tt::TdmLevel &p_level, const std::function<bool(con
 			h.gunplay = r_server.gunplay();
 			h.vehicles = p_level.shared->vehicles;
 			h.nav = p_level.bots;
-			h.soldier_top_speed = sim::sprint_speed(p_level.shared->motor);
+			h.soldier_max_speed = sim::run_speed(p_level.shared->motor);
 			h.match_seed = p_seed;
 			h.rules = true;
 			core::Result<std::shared_ptr<host::TdmShared>> shared = host::make_tdm_shared(h, cfg);

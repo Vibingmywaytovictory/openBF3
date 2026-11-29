@@ -158,6 +158,7 @@ float eval(const Curve &p_curve, float p_x);
 
 float walk_speed(const MotorParams &p_params, const SoldierState &p_state);
 float sprint_speed(const MotorParams &p_params);
+float run_speed(const MotorParams &p_params);
 
 float eye_height(const MotorParams &p_params, const SoldierState &p_state);
 

@@ -190,16 +190,16 @@ float counter_scale(const TdmShared &p_shared, KitRole p_kit, uint8_t p_slot, ai
 			++count;
 		}
 	}
-	return sum > 0.0f ? p_shared.host.soldier_top_speed * float(count) / sum : 0.0f;
+	return sum > 0.0f ? p_shared.host.soldier_max_speed * float(count) / sum : 0.0f;
 }
 
 }
 
-// STAND-IN: every strength type shares one unit, the soldier's top speed over the assault primaries' mean Infantry
+// STAND-IN: every strength type shares one unit, the soldier's AI max speed over the assault primaries' mean Infantry
 // strength, as vanilla BF2 rates a rifle against infantry at its soldier template's max speed. Settle: BF3 AI units.
 ai::ChangeStrengths change_strength_scales(const TdmShared &p_shared) {
 	ai::ChangeStrengths out{};
-	if (p_shared.host.gunplay == nullptr || p_shared.weapons == nullptr || !(p_shared.host.soldier_top_speed > 0.0f)) {
+	if (p_shared.host.gunplay == nullptr || p_shared.weapons == nullptr || !(p_shared.host.soldier_max_speed > 0.0f)) {
 		return out;
 	}
 	out.fill(counter_scale(p_shared, KitRole::Assault, kKitSlots[0], ai::CombatStrengthType::Infantry));
@@ -535,9 +535,7 @@ ai::ChangeBot change_bot(const TdmShared &p_shared, const ServerVehicles &p_vehi
 	b.player_id = p_slot;
 	b.side = view.team(p_slot);
 	b.position = p_state.position;
-	// STAND-IN: a bot's own move term is the level motor's standing sprint speed, as BF3 data has no AI template
-	// max speed. Settle: BF2's soldier AI max speed against BF3's sprint.
-	b.max_speed = p_shared.host.soldier_top_speed;
+	b.max_speed = p_shared.host.soldier_max_speed;
 	b.radius = p_shared.nav != nullptr && p_shared.nav->level != nullptr && p_shared.nav->level->nav != nullptr
 			? p_shared.nav->level->nav->params().agent_radius
 			: 0.0f;
@@ -724,7 +722,7 @@ bool BotCrew::command(tdm_bot::BotBody &r_body, const tdm_bot::BotFrame &p_frame
 			r_body.navigation.approach(sh, p_frame.tick, order.goal, 0.0f, kChangeRepathMetres);
 			r_body.walk_facing(p_frame, i);
 			// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviourPattern/BBPChange.cpp @c47317b (on foot, at max speed).
-			// INFERRED: a soldier's max speed is his sprint, as change_bot reads it. Settle: BF2's soldier max speed.
+			// STAND-IN: sprints all the way, the pin within 25 m (BAPAMoveToObjectFinding.cpp). Settle: port the gate.
 			i.hold_sprint();
 			const bool aligned = r_body.turn(p_frame, i);
 			r_body.compose(p_frame, r_body.activity, i, aligned, r_cmd);

@@ -206,7 +206,7 @@ struct TdmBrainHost {
 	sim::bots::WalkerParams walker;
 	// SOURCE: bf3dump soldier (stand, crouch and prone eye 1.6, 1.0 and 0.3 m), kept until add_tdm_bots reads the motor.
 	float eye_heights[3] = { 1.6f, 1.0f, 0.3f };
-	float soldier_top_speed = 0.0f;
+	float soldier_max_speed = 0.0f;
 	uint64_t match_seed = 0;
 	bool rules = false;
 	// STAND-IN: the bots' heat grid centred on the world origin, then on the mean spawn point (add_tdm_bots). Settle: a

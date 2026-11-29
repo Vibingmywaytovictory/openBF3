@@ -172,7 +172,7 @@ ai::SeatFireSense BotGunner::evaluate(
 			t.id = int(e.slot);
 			t.position = p_shared.chest_point(s);
 			t.velocity = s.velocity;
-			t.max_speed = p_shared.host.soldier_top_speed;
+			t.max_speed = p_shared.host.soldier_max_speed;
 			t.health = full > 0.0f ? s.health / full : 0.0f;
 			t.part_count = 1;
 			t.parts[0] = { change_soldier_strengths(p_shared, e.slot), ai::kSoldierBasicStrength };
