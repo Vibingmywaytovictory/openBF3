@@ -64,9 +64,32 @@ struct Drive {
 	uint32_t travel_reversals = 0;
 	uint32_t stay_reversals = 0;
 	uint32_t most_stay_reversals = 0;
+	uint32_t stay_alternations = 0;
+	uint32_t most_stay_alternations = 0;
 	sim::Vec3 anchor{};
 	sim::Tick anchored = 0;
 	uint32_t longest_wanting_still = 0;
+};
+
+struct HullStay {
+	sim::Vec3 anchor{};
+	bool anchored = false;
+	uint32_t wanting_ticks = 0;
+	uint32_t alternations = 0;
+	uint32_t reversals = 0;
+	int mode = 0;
+	int travel = 0;
+	uint32_t drives = 0;
+	uint8_t last_driver = net::kNoVehicleOccupant;
+};
+
+struct HullWorst {
+	size_t vehicle = 0;
+	uint32_t wanting_ticks = 0;
+	uint32_t alternations = 0;
+	uint32_t reversals = 0;
+	uint32_t drives = 0;
+	sim::Tick at = 0;
 };
 
 struct KindDrive {
@@ -108,7 +131,17 @@ struct DriveRun {
 	uint64_t enemy_known_checks = 0;
 	uint64_t enemy_armour_checks = 0;
 	std::vector<std::vector<sim::Tick>> exit_ticks;
+	std::vector<HullStay> stays;
+	HullWorst longest_stay;
+	HullWorst most_alternations;
+	HullWorst most_reversals;
 };
+
+void keep_worst(HullWorst &r_worst, const HullWorst &p_now, uint32_t HullWorst::*p_field) {
+	if (p_now.*p_field > r_worst.*p_field) {
+		r_worst = p_now;
+	}
+}
 
 struct DriveWants final : host::TdmBotObserver {
 	std::array<sim::Tick, 256> tick{};
@@ -219,6 +252,14 @@ DriveRun run_drives(const tt::TdmLevel &p_level, uint64_t p_seed) {
 				}
 				seated[v][s] = now != net::kNoVehicleOccupant ? uint8_t(now + 1u) : 0u;
 			}
+			out.stays.resize(live->vehicles().size());
+			HullStay &hull = out.stays[v];
+			if (!vehicle.live || !hull.anchored ||
+					core::vec::horizontal_distance(hull.anchor, at) > kStillRadiusMetres) {
+				hull = HullStay{};
+				hull.anchor = at;
+				hull.anchored = vehicle.live;
+			}
 			const uint8_t driver = vehicle.live ? vehicle.occupants[0] : net::kNoVehicleOccupant;
 			const bool bot_driver = driver != net::kNoVehicleOccupant && view.bot(driver);
 			if (open[v] && (!bot_driver || out.drives[*open[v]].driver != driver)) {
@@ -256,9 +297,8 @@ DriveRun run_drives(const tt::TdmLevel &p_level, uint64_t p_seed) {
 			}
 			const bool fresh = wants->tick[driver] + 1u >= p_tick;
 			const int mode = fresh ? wants->mode[driver] : 0;
-			if (mode != 0 && d.mode != 0 && mode != d.mode) {
-				++d.reversals;
-			}
+			const uint32_t alternated = mode != 0 && d.mode != 0 && mode != d.mode ? 1u : 0u;
+			d.reversals += alternated;
 			d.mode = mode != 0 ? mode : d.mode;
 			const float along = core::vec::dot(
 					state.body.linear_velocity, sim::vehicles::hull_transform(state.body.rotation, at).forward);
@@ -270,10 +310,28 @@ DriveRun run_drives(const tt::TdmLevel &p_level, uint64_t p_seed) {
 				d.anchor = at;
 				d.anchored = p_tick;
 				d.stay_reversals = 0;
+				d.stay_alternations = 0;
 			}
 			d.stay_reversals += reversed;
 			d.most_stay_reversals = std::max(d.most_stay_reversals, d.stay_reversals);
+			d.stay_alternations += alternated;
+			d.most_stay_alternations = std::max(d.most_stay_alternations, d.stay_alternations);
 			d.longest_wanting_still = std::max(d.longest_wanting_still, uint32_t(p_tick - d.anchored));
+			if (fresh && wants->wants[driver]) {
+				++hull.wanting_ticks;
+				hull.alternations += mode != 0 && hull.mode != 0 && mode != hull.mode ? 1u : 0u;
+				hull.mode = mode != 0 ? mode : hull.mode;
+				hull.reversals += travel != 0 && hull.travel != 0 && travel != hull.travel ? 1u : 0u;
+				hull.travel = travel != 0 ? travel : hull.travel;
+				if (hull.last_driver != driver) {
+					++hull.drives;
+					hull.last_driver = driver;
+				}
+				const HullWorst now{ v, hull.wanting_ticks, hull.alternations, hull.reversals, hull.drives, p_tick };
+				keep_worst(out.longest_stay, now, &HullWorst::wanting_ticks);
+				keep_worst(out.most_alternations, now, &HullWorst::alternations);
+				keep_worst(out.most_reversals, now, &HullWorst::reversals);
+			}
 		}
 	};
 	core::Result<tt::TdmRunResult> r = tt::run_tdm(p_level, c);
@@ -342,11 +400,17 @@ void report(const char *p_row, const DriveRun &p_run, uint64_t p_seed) {
 			(unsigned long long)p_run.patrol_redraws);
 	for (const Drive &d : p_run.drives) {
 		std::printf("%s: seed %llu: drive of vehicle %zu by slot %u, ticks %u-%u: %u forward/reverse alternations, "
-					"%u travel reversals, longest %.1f s within 4 m with a goal, at most %u travel reversals there, "
-					"%.1f m from its start\n",
+					"%u travel reversals, longest %.1f s within 4 m with a goal, at most %u travel reversals and %u "
+					"alternations there, %.1f m from its start\n",
 				p_row, (unsigned long long)p_seed, d.vehicle, unsigned(d.driver), d.start, d.end, d.reversals,
 				d.travel_reversals, double(d.longest_wanting_still) * double(sim::kTickSeconds), d.most_stay_reversals,
-				double(d.moved_m));
+				d.most_stay_alternations, double(d.moved_m));
+	}
+	for (const HullWorst *w : { &p_run.longest_stay, &p_run.most_alternations, &p_run.most_reversals }) {
+		std::printf("%s: seed %llu: hull stay of vehicle %zu to tick %u over %u drives: %.1f s within 4 m with a goal, "
+					"%u forward/reverse alternations, %u travel reversals\n",
+				p_row, (unsigned long long)p_seed, w->vehicle, w->at, w->drives,
+				double(w->wanting_ticks) * double(sim::kTickSeconds), w->alternations, w->reversals);
 	}
 	uint8_t slot = 0;
 	const uint32_t most = most_exits_in_a_minute(p_run, slot);
