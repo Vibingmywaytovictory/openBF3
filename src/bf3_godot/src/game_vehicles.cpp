@@ -280,7 +280,7 @@ void GameVehicles::step(
 		const Transform3D body = vehicle_body_transform(model, pose);
 		const host::VehicleWreckSight wreck = wrecked_.see(v);
 		sights.push_back(present::VehicleFxSight{ v.spawner, v.generation, kind, v.health, wreck.hidden,
-				wreck.explosion, host::vehicle_engine_running(v), false });
+				wreck.explosion, host::vehicle_engine_running(v), host::vehicle_boosting(v) });
 		placed[v.spawner] = { body, to_vector(v.linear_velocity) };
 		if (wreck.explosion) {
 			++stats_.wrecks;

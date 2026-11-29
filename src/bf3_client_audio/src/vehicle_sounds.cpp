@@ -303,8 +303,8 @@ void vehicle_sound_sources(std::span<const host::PresentedVehicle> p_vehicles, c
 		const VehicleWheelContact wheels = vehicle_wheel_contact(v, model.wheel_count);
 		// SOURCE: notes R5-VS1 Rule 2 (AngularVelocity w.y, RelativeVelocity |listener - chassis|, Roll (1 - up.y) / 2,
 		// Tilt forward.y, Velocity |v|, SpringCompression max (L - x) / L) and R5-VS2 3a (InteriorCam, #2045231802).
-		// STAND-IN: RPM has no fake rpm (notes R5-VS1 Rule 3 leave the step's q unidentified) and Boost is 0.
-		// Settle: an analyst note on R5-VS1 Rule 3's q, and a boosting engine.
+		// STAND-IN: RPM has no fake rpm (notes R5-VS1 Rule 3 leave the step's q unidentified).
+		// Settle: an analyst note on R5-VS1 Rule 3's q.
 		auto &p = s.params;
 		p[size_t(P::AngularVelocity)] = v.angular_velocity.y;
 		p[size_t(P::Contact)] = wheels.contact;
@@ -321,7 +321,7 @@ void vehicle_sound_sources(std::span<const host::PresentedVehicle> p_vehicles, c
 		p[size_t(P::Tilt)] = at.forward.y;
 		p[size_t(P::Velocity)] = speed;
 		p[size_t(P::Load)] = engine_load_input(v, model, hull, speed);
-		p[size_t(P::Boost)] = 0.0f;
+		p[size_t(P::Boost)] = host::vehicle_boosting(v) ? 1.0f : 0.0f;
 		p[size_t(P::GForce)] = chassis.g_force;
 		p[size_t(P::Health)] = v.health;
 		p[size_t(P::DisabledDamageThreshold)] = p_assets.disabled_fraction[kind];

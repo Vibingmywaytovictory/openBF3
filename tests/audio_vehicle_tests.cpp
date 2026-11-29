@@ -3234,6 +3234,69 @@ TEST_SUITE("audio-vehicles-sound") {
 		check_unchanged(*f);
 	}
 
+	TEST_CASE("R5-VS1 Rule 2 item 16: the M1A2's engine patch takes Boost 1 while the presented engine boosts and 0 "
+			  "once the driver seat empties; its boost layers sound only while it does") {
+		VehicleFixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
+		const std::optional<uint16_t> kind = kind_of(*f->level, "vehicles/m1a2/m1abrams");
+		REQUIRE(kind.has_value());
+		const sim::VehicleModel &model = *f->level->kinds[*kind].model;
+		host::PresentedVehicle v = parked(*f->level, *spawner_of(*f->level, *kind));
+		v.occupants[0] = 7;
+		const ba::VehicleListenerView view = driver_view(*f, *kind, v);
+		const float speed = 40.0f / 3.6f;
+		v.linear_velocity =
+				core::vec::scale(core::Transform::from_rotation_translation(v.rotation, core::Vec3{}).forward, speed);
+		roll_wheels(v, model, speed);
+		v.throttle = 1.0f;
+		v.gear = 2;
+		v.engine_rpm = 1500.0f;
+		EngineRig plain(*f, *kind), boosted(*f, *kind);
+		host::PresentedVehicle b = v;
+		b.boosting = true;
+		for (int i = 0; i < 120; ++i) {
+			v.tick = b.tick = sim::Tick(300 + i);
+			plain.frame(*f, v, view);
+			boosted.frame(*f, b, view);
+		}
+		const float boost_in = boosted.last.params[size_t(P::Boost)];
+		const float plain_in = plain.last.params[size_t(P::Boost)];
+		uint32_t differing = 0;
+		std::string names;
+		for (uint32_t ni = 0; ni < boosted.program->nodes.size(); ++ni) {
+			const ca::SoundNode &n = boosted.program->nodes[ni];
+			if (n.type != ca::SoundNodeType::Sampler) {
+				continue;
+			}
+			const std::span<const ba::SamplerSlotState> on = boosted.inst->sampler_slots(ni);
+			const std::span<const ba::SamplerSlotState> off = plain.inst->sampler_slots(ni);
+			bool differs = on.size() != off.size();
+			for (size_t s = 0; !differs && s < on.size(); ++s) {
+				differs = on[s].playing != off[s].playing || std::fabs(on[s].gain - off[s].gain) > 1e-4f;
+			}
+			if (differs) {
+				++differing;
+				const uint16_t w = n.waves_count > 0 ? boosted.program->wave_refs[n.waves_begin] : uint16_t(0xFFFF);
+				names += (names.empty() ? "" : ", ") +
+						(w < boosted.program->waves.size() ? boosted.program->waves[w].name : std::string("?"));
+			}
+		}
+		b.occupants[0] = net::kNoVehicleOccupant;
+		b.tick = sim::Tick(420);
+		boosted.frame(*f, b, view);
+		std::printf("M1A2 at 40 km/h, throttle 1: Boost input %.0f boosting, %.0f not; %u sampler nodes differ (%s); "
+					"Boost %.0f once the driver seat empties\n",
+				double(boost_in), double(plain_in), differing, names.c_str(),
+				double(boosted.last.params[size_t(P::Boost)]));
+		CHECK(boost_in == 1.0f);
+		CHECK(plain_in == 0.0f);
+		CHECK(differing > 0u);
+		CHECK(boosted.last.params[size_t(P::Boost)] == 0.0f);
+		check_unchanged(*f);
+	}
+
 	TEST_CASE("R9-VS-other Rule 1c: the M1A2's damage beeps repeat every 1.2 s below 0.88 health and every 0.4 s "
 			  "below 0.649, at 0.5 in the driver's 1P view and silent in the chase view") {
 		VehicleFixture *f = need_install();
@@ -3319,7 +3382,6 @@ TEST_SUITE("audio-vehicles-census") {
 		const uint32_t engine_events[] = { uint32_t(cg::vehicle_sound_port::kStart),
 			uint32_t(cg::vehicle_sound_port::kStop) };
 		const std::pair<P, const char *> stand_ins[] = { { P::Rpm, "no tank-steer fake rpm (R5-VS1 Rule 3)" },
-			{ P::Boost, "0, no boosting engine (R5-VS1 Rule 2 item 16)" },
 			{ P::Load, "the engine load recomputed from the presented wheels (R5-VS1 Rule 2 item 15)" } };
 		const uint32_t weapon_inputs[] = { ba::kHashFire, ba::kHashStep, ba::kHashFireStopped, ba::kHashReloadEnd,
 			ba::kHashLockOn, ba::kHashWeaponGone, ba::kHashFireLogicType, ba::kHashOverheatLevel, ba::kHashLockAmount,
