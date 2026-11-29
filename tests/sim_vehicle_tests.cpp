@@ -2579,6 +2579,8 @@ TEST_SUITE("sim-vehicle-handling") {
 		const auto always = [](uint32_t) { return true; };
 		const auto tapped = [&](uint32_t p_tick) { return p_tick > tap_from && p_tick <= tap_from + kTapTicks; };
 		const auto from_five = [&](uint32_t p_tick) { return p_tick > tap_from; };
+		// STAND-IN: 0.5 %, the R8 case's allowance for our hull's pitch at speed against the closed forms' level hull.
+		// Settle: a note on the tanks' attitude at speed, or a retail speed run.
 		constexpr float kTopTolerance = 0.005f;
 
 		const std::vector<VehicleState> none = run(h->m1a2, 15 * kSimHz, never);
@@ -2659,6 +2661,36 @@ TEST_SUITE("sim-vehicle-handling") {
 		CHECK(same == plain.size());
 		CHECK(flagged + 1u >= jeep.size());
 		CHECK(vehicles::boost_available(h->growler->land.boost));
+	}
+
+	TEST_CASE("sim.vehicle.handling: an M1A2 left boosting by a driver who bails out does not boost when the next "
+			  "driver sits idle in it after it has gone to sleep") {
+		HandlingModels *h = handling_models();
+		if (h == nullptr) {
+			return;
+		}
+		std::unique_ptr<VehicleWorld> w = world_at(ground_shapes(false), h->m1a2, placed(0, 0, -300));
+		settle(*w);
+		VehicleCommand held = command(127, 0, 0, vehicle_buttons::kBoost);
+		held.flags = vehicle_flags::kDriven;
+		for (uint32_t t = 0; t < 2 * kSimHz; ++t) {
+			step1(*w, held);
+		}
+		REQUIRE(w->state(0).driver.boosting == 1);
+		uint32_t empty = 0;
+		while (w->state(0).body.active != 0 && empty < 60 * kSimHz) {
+			step1(*w, command(0, 0, 0));
+			++empty;
+		}
+		VehicleCommand idle = command(0, 0, 0);
+		idle.flags = vehicle_flags::kDriven;
+		step1(*w, idle);
+		const VehicleState s = w->state(0);
+		std::printf("sim.vehicle.handling: M1A2 asleep after %u driverless ticks; a new idle driver: body active %u, "
+					"boosting %u\n",
+				empty, unsigned(s.body.active), unsigned(s.driver.boosting));
+		CHECK(empty < 60 * kSimHz);
+		CHECK(s.driver.boosting == 0);
 	}
 
 	TEST_CASE(

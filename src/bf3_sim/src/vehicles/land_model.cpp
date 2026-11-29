@@ -124,8 +124,8 @@ core::Status build_land_drive(const core::gameplay::VehicleDriveDef &p_def, Land
 	r_land.backward_throttle_limit = gb.backward_throttle_limit;
 	r_land.allow_negative_throttle = ch.allow_negative_throttle;
 
-	// STAND-IN: the first engine with a torque curve drives every driven wheel, where the notes step each engine's own
-	// wheels. Settle: bf3dump for a land vehicle with two such engines.
+	// STAND-IN: the first engine with a torque curve drives every wheel and boosts, where the notes step each engine's
+	// wheels and boost by the first with a strength over 1 (R9-G1-boost C 1). Settle: bf3dump for a two-engine vehicle.
 	const core::gameplay::EngineDef *engine = nullptr;
 	for (const core::gameplay::EngineDef &e : p_def.engines) {
 		if (!e.rpm_points.empty()) {

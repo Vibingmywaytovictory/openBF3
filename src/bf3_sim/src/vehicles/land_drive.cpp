@@ -207,6 +207,10 @@ void land_drive(VehicleWorld::Impl &r_world, VehicleSlot p_slot, const VehicleCo
 	v.tick.physics_throttle = land.allow_negative_throttle ? std::clamp(d.throttle_filter - d.brake_filter, -1.0f, 1.0f)
 														   : d.throttle_filter;
 	d.boost_input = v.tick.boost_bit ? 1 : 0;
+	// WHY: a sleeping or driverless hull skips the wheel pass, where rule D would find no drain and clear the flag.
+	if (!started || !v.tick.boost_bit || v.tick.physics_throttle == 0.0f) {
+		d.boosting = 0;
+	}
 	v.jolt_grip = hold ? 1.0f : 0.0f;
 
 	for (size_t i = 0; i < m.wheel_count; ++i) {
