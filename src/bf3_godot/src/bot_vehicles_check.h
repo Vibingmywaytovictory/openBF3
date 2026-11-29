@@ -19,6 +19,9 @@ struct BotVehiclesInputs {
 	std::function<bool(const std::string &)> shot;
 	std::function<bool(uint8_t, sim::Vec3 &)> drawn_seated;
 	std::span<const SeatedSoldierRoot> seat_roots;
+	const GameVehicles *vehicles = nullptr;
+	uint8_t own_slot = 0xFF;
+	bool alive = false;
 };
 
 class BotVehiclesCheck {
@@ -28,13 +31,15 @@ public:
 	int exit_code() const { return failures_ == 0 && rows_ > 0 ? 0 : 1; }
 
 private:
-	enum class Phase : uint8_t { WaitSeated, Frame, Sides, Drive, Crew, CrewSides, Done };
+	enum class Phase : uint8_t { WaitSeated, Frame, Sides, Drive, Crew, CrewSides, Enemy, EnemyUse, Done };
 
 	void row(const std::string &p_name, bool p_pass, const std::string &p_detail);
 	void aim(Bf3LevelSession &r_session) const;
 	bool follow(const host::PresentationFrame &p_frame);
 	void see_drawn(const host::PresentationFrame &p_frame, const BotVehiclesInputs &p_in, int p_only = -1);
 	bool find_crew(const host::PresentationFrame &p_frame, const BotVehiclesInputs &p_in);
+	bool find_enemy_hull(const host::PresentationFrame &p_frame);
+	bool board_enemy_hull(Bf3LevelSession &r_session, const BotVehiclesInputs &p_in, double p_delta);
 
 	std::string shots_;
 	Phase phase_ = Phase::WaitSeated;
@@ -56,6 +61,12 @@ private:
 	int crew_slot_ = -1;
 	size_t crew_seat_ = 0;
 	double crew_wait_ = 0.0;
+	double enemy_wait_ = 0.0;
+	double enemy_step_ = 0.0;
+	bool enemy_near_ = false;
+	float enemy_press_near_ = 0.0f;
+	uint32_t enemy_deaths_ = 0;
+	uint32_t request_id_ = 0;
 	uint32_t rows_ = 0;
 	uint32_t failures_ = 0;
 };

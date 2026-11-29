@@ -31,6 +31,21 @@ constexpr float kSideUp = 1.0f;
 constexpr double kSideSeconds = 0.5;
 constexpr float kQuarterTurn = 1.5707964f;
 constexpr double kCrewTimeout = 120.0;
+constexpr double kEnemyTimeout = 120.0;
+constexpr double kEnemyRetry = 1.0;
+constexpr double kEnemyKeyHold = 0.3;
+constexpr double kEnemySettle = 0.6;
+constexpr float kEnemyReachShare = 0.6f;
+constexpr float kEnemyReachSlack = 1.0f;
+
+uint8_t slot_team(const host::PresentationFrame &p_frame, uint8_t p_slot) {
+	for (size_t i = 0; i < p_frame.player_count && i < p_frame.players.size(); ++i) {
+		if (p_frame.players[i].slot == p_slot) {
+			return p_frame.players[i].team;
+		}
+	}
+	return 0;
+}
 
 bool bot_slot(const host::PresentationFrame &p_frame, uint8_t p_slot) {
 	for (size_t i = 0; i < p_frame.player_count && i < p_frame.players.size(); ++i) {
@@ -108,6 +123,114 @@ bool BotVehiclesCheck::find_crew(const host::PresentationFrame &p_frame, const B
 		}
 	}
 	return false;
+}
+
+bool BotVehiclesCheck::find_enemy_hull(const host::PresentationFrame &p_frame) {
+	for (size_t i = 0; i < p_frame.vehicle_count && i < p_frame.vehicles.size(); ++i) {
+		const host::PresentedVehicle &v = p_frame.vehicles[i];
+		bool enemy_crew = false, free_seat = false;
+		for (size_t k = 0; k < v.seat_count && k < v.occupants.size(); ++k) {
+			const uint8_t slot = v.occupants[k];
+			free_seat = free_seat || slot == net::kNoVehicleOccupant;
+			enemy_crew = enemy_crew ||
+					(slot != net::kNoVehicleOccupant && slot_team(p_frame, slot) != 0 &&
+							slot_team(p_frame, slot) != p_frame.own_team);
+		}
+		if (!v.exploded && enemy_crew && free_seat && v.team != 0 && v.team != p_frame.own_team) {
+			spawner_ = v.spawner;
+			return true;
+		}
+	}
+	return false;
+}
+
+bool BotVehiclesCheck::board_enemy_hull(Bf3LevelSession &r_session, const BotVehiclesInputs &p_in, double p_delta) {
+	const host::PresentationFrame &f = r_session.frame();
+	InputMapper &mapper = r_session.mapper();
+	enemy_wait_ += p_delta;
+	enemy_step_ += p_delta;
+	const bool live = follow(f);
+	aim(r_session);
+	const host::LevelVehicles *lv = p_in.vehicles != nullptr ? p_in.vehicles->level() : nullptr;
+	host::ClientSession *client = r_session.client();
+	if (!live || lv == nullptr || client == nullptr || spawner_ >= lv->spawners.size()) {
+		mapper.script_hold(InputMapper::VehicleAction::Use, false);
+		row("enemy_hull_refused", false, !live ? "the enemy hull went away" : "no level vehicles or client");
+		phase_ = Phase::Done;
+		return true;
+	}
+	const float reach = lv->kinds[lv->spawners[spawner_].kind].entry_radius;
+	const float near = std::hypot(f.own_curr.position[0] - at_[0], f.own_curr.position[2] - at_[2]);
+	if (phase_ == Phase::Enemy) {
+		mapper.set_scripted(true);
+		if (!p_in.alive) {
+			request_id_ = 0;
+			return false;
+		}
+		if (request_id_ != 0 && near < reach - kEnemyReachSlack && enemy_step_ > 0.2) {
+			mapper.script_hold(InputMapper::VehicleAction::Use, true);
+			enemy_near_ = true;
+			enemy_press_near_ = near;
+			enemy_step_ = 0.0;
+			phase_ = Phase::EnemyUse;
+			return false;
+		}
+		if (enemy_wait_ > kEnemyTimeout) {
+			row("enemy_hull_refused", false,
+					fmt("never within %.1f m of spawner %u in %.0f s", double(reach), unsigned(spawner_),
+							kEnemyTimeout));
+			phase_ = Phase::Done;
+			return true;
+		}
+		if (request_id_ == 0 || enemy_step_ >= kEnemyRetry) {
+			net::DebugRequest q;
+			q.kind = net::DebugKind::Teleport;
+			q.id = ++request_id_;
+			const float side = kEnemyReachShare * reach;
+			q.position = { at_[0] + side * std::cos(heading_), at_[1] + 0.5f, at_[2] - side * std::sin(heading_) };
+			q.yaw = sim::quantize_yaw(heading_ - kQuarterTurn);
+			client->send_debug(q);
+			enemy_step_ = 0.0;
+		}
+		return false;
+	}
+	if (enemy_step_ >= kEnemyKeyHold) {
+		mapper.script_hold(InputMapper::VehicleAction::Use, false);
+	}
+	if (!p_in.alive) {
+		mapper.script_hold(InputMapper::VehicleAction::Use, false);
+		++enemy_deaths_;
+		request_id_ = 0;
+		enemy_near_ = false;
+		phase_ = Phase::Enemy;
+		return false;
+	}
+	if (enemy_step_ < kEnemySettle) {
+		return false;
+	}
+	bool aboard = false, enemy_crew = false;
+	uint8_t team = 0;
+	for (size_t i = 0; i < f.vehicle_count && i < f.vehicles.size(); ++i) {
+		const host::PresentedVehicle &v = f.vehicles[i];
+		const bool target = v.spawner == spawner_;
+		team = target ? v.team : team;
+		for (size_t k = 0; k < v.seat_count && k < v.occupants.size(); ++k) {
+			aboard = aboard || v.occupants[k] == p_in.own_slot;
+			enemy_crew = enemy_crew ||
+					(target && v.occupants[k] != net::kNoVehicleOccupant && slot_team(f, v.occupants[k]) != f.own_team);
+		}
+	}
+	row("enemy_hull_refused", enemy_near_ && enemy_crew && !aboard && p_in.own_slot != 0xFF,
+			fmt("use key %.1f m from spawner %u, %.1f m at the check (entry radius %.1f m, hull team %u, enemy crew "
+				"%s, own team %u), alive %.1f s after it (%u deaths before): %s",
+					double(enemy_press_near_), unsigned(spawner_), double(near), double(reach), unsigned(team),
+					enemy_crew ? "yes" : "no", unsigned(f.own_team), enemy_step_, enemy_deaths_,
+					aboard ? "seated" : "still on foot"));
+	if (!shots_.empty() && p_in.shot) {
+		row("enemy_shot", p_in.shot(shots_ + "/enemy_hull_refused.png"), shots_ + "/enemy_hull_refused.png");
+	}
+	phase_ = Phase::Done;
+	return true;
 }
 
 bool BotVehiclesCheck::step(Bf3LevelSession &r_session, const BotVehiclesInputs &p_in, double p_delta) {
@@ -268,9 +391,23 @@ bool BotVehiclesCheck::step(Bf3LevelSession &r_session, const BotVehiclesInputs 
 				side_ = -kQuarterTurn;
 				return false;
 			}
-			phase_ = Phase::Done;
-			return true;
+			enemy_wait_ = 0.0;
+			phase_ = Phase::Enemy;
+			return false;
 		}
+		case Phase::Enemy:
+		case Phase::EnemyUse:
+			if (phase_ == Phase::Enemy && request_id_ == 0 && !find_enemy_hull(f)) {
+				enemy_wait_ += p_delta;
+				if (enemy_wait_ > kEnemyTimeout) {
+					row("enemy_hull_refused", false,
+							fmt("no vehicle with an enemy crew and a free seat within %.0f s", kEnemyTimeout));
+					phase_ = Phase::Done;
+					return true;
+				}
+				return false;
+			}
+			return board_enemy_hull(r_session, p_in, p_delta);
 		case Phase::Done:
 			return true;
 	}

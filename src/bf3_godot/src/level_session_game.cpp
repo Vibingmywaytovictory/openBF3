@@ -1732,6 +1732,9 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 		if (g.vehicles != nullptr) {
 			in.seat_roots = g.vehicles->seated_roots();
 		}
+		in.vehicles = g.vehicles.get();
+		in.own_slot = g.own_slot;
+		in.alive = g.alive;
 		if (g.bot_vehicles->step(*this, in, p_delta)) {
 			g.finished = true;
 			UtilityFunctions::print(
