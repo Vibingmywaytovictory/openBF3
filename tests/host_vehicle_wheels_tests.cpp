@@ -46,8 +46,8 @@ constexpr LevelPair kWheelLevels[] = {
 
 constexpr size_t kLandBlueprints = 27;
 
-// STAND-IN: the KLR650 stops under a held reverse throttle and never backs up, though its gearbox has 5 reverse gears.
-// Settle: the bike's reverse in the land drive rules.
+// STAND-IN: the KLR650 (5 reverse gears, LimitBackwardThrottle on, BackwardThrottleLimit 7) stops and never backs up.
+// Settle: land_drive.cpp's inferred BackwardThrottleLimit reading (R2-G1 E) checked against the bike's reverse.
 constexpr std::string_view kNoReverse = "vehicles/xp5/klr650/klr650";
 
 enum Drive : size_t { kForward = 0, kReverse = 1 };
