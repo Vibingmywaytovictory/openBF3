@@ -20,6 +20,7 @@
 #include "bf3/sim/vehicles/chassis_rules.h"
 #include "bf3/sim/vehicles/land_rules.h"
 #include "bf3/sim/vehicles/tracked_rules.h"
+#include "bf3/sim/vehicles/tyre_rules.h"
 #include "bf3/sim/vehicles/vehicle_armament.h"
 #include "bf3/sim/vehicles/vehicle_input.h"
 #include "bot_driver.h"
@@ -37,7 +38,6 @@ namespace {
 constexpr float kAltitudeProbeMetres = 200.0f;
 // STAND-IN: a bot walking to a vehicle repaths when its goal moves 5 m; hand-picked. Settle: BF2's BBPChange approach.
 constexpr float kChangeRepathMetres = 5.0f;
-constexpr float kRpmToRadiansPerSecond = 2.0f * std::numbers::pi_v<float> / 60.0f;
 
 float ground_altitude(const sim::CollisionWorld &p_world, const sim::Vec3 &p_from, float p_origin_y) {
 	sim::StaticHit hit;
@@ -311,14 +311,69 @@ float track_balance(
 	return sim::vehicles::track_forward_term(torque, p_gear) - rolling - loss;
 }
 
-float gear_balance_speed(const sim::VehicleModel &p_model, const sim::VehicleWheelModel &p_wheel, float p_gear) {
-	float low = 0.0f;
-	for (float v = kSteadySpeedStep; v < kSteadySpeedLimit; v += kSteadySpeedStep) {
-		if (!(track_balance(p_model, p_wheel, p_gear, v) > 0.0f)) {
+bool wheel_reacts(const sim::VehicleWheelModel &p_wheel) {
+	return p_wheel.radius > 0.0f && p_wheel.diff_gear_ratio > 0.0f && p_wheel.fx_torque_multiplier > 0.0f;
+}
+
+// SOURCE: notes R9-G1-wheeled (at steady speed each wheel's tyre force is its drive less its rolling resistance and
+// TransmissionLoss over its reaction per newton, and the wheels' forces sum to the chassis drag).
+// INFERRED: the wheels spin at the hull speed over their radius, the engine's wheels are the driven ones and the
+// chassis z axis is forward. Settle: a note on the steady wheel slip and the engine's wheel list.
+float wheeled_balance(const sim::VehicleModel &p_model, float p_gear, float p_speed) {
+	const sim::LandDriveModel &land = p_model.land;
+	float rpm_sum = 0.0f;
+	size_t driven = 0;
+	for (size_t i = 0; i < p_model.wheel_count; ++i) {
+		const sim::VehicleWheelModel &w = p_model.wheels[i];
+		if (w.driven != 0 && wheel_reacts(w)) {
+			const float spin = p_speed / w.radius;
+			rpm_sum += sim::vehicles::wheel_rpm(
+					std::span<const float>(&spin, 1), p_gear, w.diff_gear_ratio, land.transmission_efficiency);
+			++driven;
+		}
+	}
+	if (driven == 0) {
+		return -1.0f;
+	}
+	const float rpm = std::min(land.engine.rpm_max, rpm_sum / float(driven));
+	const float torque = sim::vehicles::engine_torque(rpm,
+			std::span<const float>(land.rpm_points.data(), land.curve_points),
+			std::span<const float>(land.torque_points.data(), land.curve_points), land.power_multiplier, 1.0f, 0.0f);
+	const std::span<const sim::vehicles::CurvePoint> loss(land.transmission_loss.data(), land.transmission_loss_points);
+	float force = 0.0f;
+	for (size_t i = 0; i < p_model.wheel_count; ++i) {
+		const sim::VehicleWheelModel &w = p_model.wheels[i];
+		if (!wheel_reacts(w)) {
+			continue;
+		}
+		const float spin = p_speed / w.radius;
+		const float drive = w.driven != 0 ? sim::vehicles::wheel_drive_torque(torque, p_gear, w.diff_gear_ratio,
+													land.transmission_efficiency, 1.0f)
+										  : 0.0f;
+		const float rolling = w.rolling_resistance != 0
+				? sim::vehicles::rolling_resistance(
+						  spin, w.rolling_base, w.rolling_velocity_kmh, w.width, w.mass, p_model.wheel_count)
+				: 0.0f;
+		const float transmission = w.driven != 0
+				? sim::vehicles::transmission_loss_resistance(loss, p_speed, 1.0f, p_model.mass, p_model.wheel_count)
+				: 0.0f;
+		const float per_newton = sim::vehicles::wheel_reaction_torque(
+				1.0f, 0.0f, p_model.mass, p_model.wheel_count, w.radius, w.fx_torque_multiplier, w.diff_gear_ratio);
+		force += (drive - rolling - transmission) / per_newton;
+	}
+	const float damped = 1.0f - sim::vehicles::motion_damping_linear(p_model.motion_damping, sim::kTickSeconds)[2];
+	const float wind = p_model.wind_resistance ? sim::vehicles::wind_drag(p_model.wind, p_speed) : 0.0f;
+	return force - p_model.mass * p_speed * damped / sim::kTickSeconds - wind;
+}
+
+template <typename Balance> float gear_balance_speed(const Balance &p_balance, float p_from) {
+	float low = p_from;
+	for (float v = p_from + kSteadySpeedStep; v < kSteadySpeedLimit; v += kSteadySpeedStep) {
+		if (!(p_balance(v) > 0.0f)) {
 			float high = v;
 			for (int i = 0; i < 30; ++i) {
 				const float mid = 0.5f * (low + high);
-				(track_balance(p_model, p_wheel, p_gear, mid) > 0.0f ? low : high) = mid;
+				(p_balance(mid) > 0.0f ? low : high) = mid;
 			}
 			return low;
 		}
@@ -327,50 +382,47 @@ float gear_balance_speed(const sim::VehicleModel &p_model, const sim::VehicleWhe
 	return low;
 }
 
-// INFERRED: the steady gear is the first from gear 1 whose balance at full throttle asks the gearbox for no upshift.
-// Settle: notes R8-G1-topspeed's steady gear 2 on the M1A2.
-float tracked_top_speed(const sim::VehicleModel &p_model) {
+// INFERRED: the steady gear is the first from gear 1 whose full-throttle balance, reached on from the speed where the
+// last gear shifted up, asks for no upshift. Settle: notes R8-G1-topspeed's steady gear 2 on the M1A2.
+template <typename Balance> float steady_top_speed(const sim::LandDriveModel &p_land, const Balance &p_balance) {
+	const sim::vehicles::GearboxRule rule = sim::land_gearbox_rule(p_land);
+	sim::vehicles::GearboxState state;
+	const auto shifts_up = [&](float p_speed) {
+		return sim::vehicles::gearbox_request(rule, state, 1.0f, 0.0f, p_speed) == sim::vehicles::GearRequest::Up;
+	};
+	float shift = 0.0f;
+	for (state.gear = 1;; ++state.gear) {
+		const float gear = sim::land_gear_ratio(p_land, state.gear);
+		const float speed = gear_balance_speed([&](float p_speed) { return p_balance(gear, p_speed); }, shift);
+		if (state.gear >= int32_t(p_land.forward_gears) || !shifts_up(speed)) {
+			return speed;
+		}
+		while (shift < speed && !shifts_up(shift)) {
+			shift += kSteadySpeedStep;
+		}
+	}
+}
+
+}
+
+float change_vehicle_max_speed(const sim::VehicleModel &p_model) {
 	const sim::LandDriveModel &land = p_model.land;
+	if (land.forward_gears == 0) {
+		return 0.0f;
+	}
+	if (!land_tracked(p_model)) {
+		return steady_top_speed(
+				land, [&](float p_gear, float p_speed) { return wheeled_balance(p_model, p_gear, p_speed); });
+	}
 	const sim::VehicleWheelModel *wheel = nullptr;
 	for (size_t i = 0; i < p_model.wheel_count && wheel == nullptr; ++i) {
 		wheel = p_model.wheels[i].track_steer != 0 && p_model.wheels[i].radius > 0.0f ? &p_model.wheels[i] : nullptr;
 	}
-	if (wheel == nullptr || land.forward_gears == 0) {
+	if (wheel == nullptr) {
 		return 0.0f;
 	}
-	const sim::vehicles::GearboxRule rule = sim::land_gearbox_rule(land);
-	sim::vehicles::GearboxState state;
-	for (state.gear = 1;; ++state.gear) {
-		const float speed = gear_balance_speed(p_model, *wheel, sim::land_gear_ratio(land, state.gear));
-		if (state.gear >= int32_t(land.forward_gears) ||
-				sim::vehicles::gearbox_request(rule, state, 1.0f, 0.0f, speed) != sim::vehicles::GearRequest::Up) {
-			return speed;
-		}
-	}
-}
-
-}
-
-// INFERRED: a wheeled vehicle's max speed is its top forward gear's speed at the engine's RpmMax over the driven
-// wheels' differential and radius. Settle: a top speed measured on retail footage.
-float change_vehicle_max_speed(const sim::VehicleModel &p_model) {
-	const sim::LandDriveModel &land = p_model.land;
-	if (land_tracked(p_model)) {
-		return tracked_top_speed(p_model);
-	}
-	if (land.forward_gears == 0) {
-		return 0.0f;
-	}
-	const float gear = land.forward_ratios[size_t(land.forward_gears) - 1];
-	float top = 0.0f;
-	for (size_t i = 0; i < p_model.wheel_count; ++i) {
-		const sim::VehicleWheelModel &w = p_model.wheels[i];
-		const float reduction = gear * w.diff_gear_ratio;
-		if (w.driven != 0 && reduction > 0.0f) {
-			top = std::max(top, land.engine.rpm_max * kRpmToRadiansPerSecond * w.radius / reduction);
-		}
-	}
-	return top;
+	return steady_top_speed(
+			land, [&](float p_gear, float p_speed) { return track_balance(p_model, *wheel, p_gear, p_speed); });
 }
 
 // STAND-IN: a vehicle's radius is its hull box's half diagonal. Settle: BF2's vehicle radius source.

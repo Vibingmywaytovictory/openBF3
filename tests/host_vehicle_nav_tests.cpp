@@ -184,6 +184,21 @@ TEST_SUITE("host-tdm-vehicle-nav") {
 		CHECK(speeds["vehicles/m1a2/m1abrams"] == doctest::Approx(11.027f).epsilon(0.001));
 		CHECK(speeds["vehicles/t90/t90"] == doctest::Approx(10.747f).epsilon(0.001));
 	}
+	TEST_CASE("vehicle kinds: a jeep's bot max speed is its coupled steady speed on flat ground from notes "
+			  "R9-G1-wheeled") {
+		tt::TdmLevel *level = tt::load_conquest_bots_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		REQUIRE(level->shared->vehicles != nullptr);
+		std::map<std::string, float> speeds;
+		for (const host::LevelVehicleKind &kind : level->shared->vehicles->kinds) {
+			speeds[kind.blueprint] = host::change_vehicle_max_speed(*kind.model);
+		}
+		// SOURCE: notes R9-G1-wheeled test vectors and checker (Growler 85.67 km/h, VDV buggy 98.56 km/h).
+		CHECK(speeds["vehicles/growleritv/growleritv"] * 3.6f == doctest::Approx(85.67f).epsilon(0.001));
+		CHECK(speeds["vehicles/vdv_buggy/vdv_buggy"] * 3.6f == doctest::Approx(98.56f).epsilon(0.001));
+	}
 	TEST_CASE("vehicle meshes: Caspian Conquest Small bakes one mesh per hull class that joins its spawns and flags") {
 		check_vehicle_meshes("host.tdm.vehicle_nav", tt::load_conquest_bots_level_once());
 	}
