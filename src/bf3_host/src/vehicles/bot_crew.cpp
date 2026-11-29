@@ -195,21 +195,14 @@ float counter_scale(const TdmShared &p_shared, KitRole p_kit, uint8_t p_slot, ai
 
 }
 
-// INFERRED: a strength type's unit is the soldier's top speed over the mean strength of its counter, the assault
-// primaries for Infantry and the engineer launchers for the rest (Infantry's where they rate it 0). Settle: BF2 data.
+// STAND-IN: every strength type shares one unit, the soldier's top speed over the assault primaries' mean Infantry
+// strength, as vanilla BF2 rates a rifle against infantry at its soldier template's max speed. Settle: BF3 AI units.
 ai::ChangeStrengths change_strength_scales(const TdmShared &p_shared) {
 	ai::ChangeStrengths out{};
 	if (p_shared.host.gunplay == nullptr || p_shared.weapons == nullptr || !(p_shared.host.soldier_top_speed > 0.0f)) {
 		return out;
 	}
-	const float infantry = counter_scale(p_shared, KitRole::Assault, kKitSlots[0], ai::CombatStrengthType::Infantry);
-	for (size_t i = 0; i < out.size(); ++i) {
-		const float armour = i == size_t(ai::CombatStrengthType::Infantry)
-				? 0.0f
-				: counter_scale(p_shared, KitRole::Engineer, uint8_t(core::gameplay::WeaponSlot::Gadget1),
-						  ai::CombatStrengthType(i));
-		out[i] = armour > 0.0f ? armour : infantry;
-	}
+	out.fill(counter_scale(p_shared, KitRole::Assault, kKitSlots[0], ai::CombatStrengthType::Infantry));
 	return out;
 }
 

@@ -6,6 +6,7 @@
 #include "bf3/core/result.h"
 #include "bf3/sim/weapons/gadgets.h"
 #include "bf3/sim/weapons/weapon_sim_def.h"
+#include "bot_weapon_relations.h"
 #include "vehicles/vehicle_hits.h"
 
 #include <array>
@@ -29,10 +30,7 @@ struct LevelVehicles;
 struct LevelVehicleKind;
 
 inline constexpr const char *kAiWeaponsCacheKind = "ai-weapons";
-inline constexpr uint32_t kAiWeaponsConverterVersion = 3;
-// STAND-IN: a weaponTemplate strength is the targets of a class the weapon destroys per minute, derived from BF3's
-// weapon data as BF3 ships no templates. Settle: compare with BF2's shipped templates' scale.
-inline constexpr float kStrengthSeconds = 60.0f;
+inline constexpr uint32_t kAiWeaponsConverterVersion = 4;
 
 using WeaponTemplates = ai::WeaponTemplateMap;
 
@@ -50,7 +48,8 @@ struct TemplateSource {
 	std::vector<StrengthTarget> targets;
 	VehicleDamageSource vehicle_damage;
 	uint16_t defib_def = sim::weapons::kNoWeapon;
-	float primary_magazines = 0.0f;
+	float rifle_strength = 0.0f;
+	std::span<const LevelVehicleKind> kinds;
 };
 
 struct SeatArms {
@@ -64,6 +63,7 @@ struct SeatArms {
 
 using VehicleSeatArms = std::vector<std::vector<SeatArms>>;
 using VehicleWeaponTemplates = std::vector<std::vector<std::optional<ai::WeaponTemplate>>>;
+using VehicleWeaponClasses = std::vector<std::vector<StrengthClass>>;
 
 struct CachedWeaponTemplates {
 	WeaponTemplates templates;
@@ -82,14 +82,18 @@ float weapon_reach(const sim::weapons::WeaponSimDef &p_weapon, bool p_gadget);
 ai::WeaponTemplate derive_weapon_template(
 		const TemplateSource &p_source, uint16_t p_def, const sim::weapons::WeaponSimDef &p_weapon);
 ai::WeaponTemplate derive_vehicle_weapon_template(
-		const TemplateSource &p_source, uint16_t p_def, const sim::weapons::WeaponSimDef &p_weapon);
+		const TemplateSource &p_source, const sim::weapons::WeaponSimDef &p_weapon, StrengthClass p_class);
+float rifle_strength(const GunplayLevel &p_gunplay);
 core::Result<WeaponTemplates> derive_weapon_templates(const GunplayLevel &p_gunplay, const LevelVehicles *p_vehicles);
 core::Result<VehicleWeaponTemplates> derive_vehicle_weapon_templates(
 		const GunplayLevel &p_gunplay, const LevelVehicles &p_vehicles);
 std::string vehicle_weapon_template_name(std::string_view p_blueprint, size_t p_weapon);
 std::optional<VehicleWeaponTemplates> named_vehicle_weapon_templates(
 		const WeaponTemplates &p_templates, const LevelVehicles &p_vehicles);
-VehicleSeatArms seat_arms_of(const VehicleWeaponTemplates &p_weapons, const LevelVehicles &p_vehicles);
+core::Result<VehicleWeaponClasses> vehicle_weapon_classes(
+		const GunplayLevel &p_gunplay, const LevelVehicles &p_vehicles);
+VehicleSeatArms seat_arms_of(const VehicleWeaponTemplates &p_weapons, const VehicleWeaponClasses &p_classes,
+		const LevelVehicles &p_vehicles, float p_rifle_row);
 core::Result<VehicleSeatArms> derive_seat_arms(const GunplayLevel &p_gunplay, const LevelVehicles &p_vehicles);
 std::string format_weapon_templates(const WeaponTemplates &p_templates);
 core::Result<WeaponTemplates> read_weapon_templates(std::string_view p_text, std::string_view p_name);

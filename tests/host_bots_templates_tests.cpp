@@ -4,6 +4,7 @@
 #include "bf3/host/gunplay.h"
 #include "bf3/host/level_vehicles.h"
 #include "bf3/host/tdm_brain.h"
+#include "bf3/sim/soldier_motor.h"
 #include "bf3/sim/weapons/surface_materials.h"
 
 #include "bot_weapon_templates.h"
@@ -14,10 +15,12 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <string>
 #include <system_error>
 
@@ -55,6 +58,15 @@ std::filesystem::path scratch_dir(std::string_view p_tag) {
 	return bf3::test::process_scratch(p_tag);
 }
 
+Strengths class_row(const host::GunplayLevel &p_level, host::StrengthClass p_class) {
+	Strengths out{};
+	const host::StrengthRelation &relation = host::strength_relation(p_class);
+	for (size_t c = 0; c < out.size(); ++c) {
+		out[c] = int32_t(std::lround(relation[c] * host::rifle_strength(p_level)));
+	}
+	return out;
+}
+
 void print_template(std::string_view p_name, const ai::WeaponTemplate &p_template) {
 	const Strengths &s = p_template.strengths;
 	std::printf("weapon templates: %s: strengths %d %d %d %d %d %d, range %.1f..%.1f m, explosion %.1f m%s\n",
@@ -65,9 +77,9 @@ void print_template(std::string_view p_name, const ai::WeaponTemplate &p_templat
 }
 
 TEST_SUITE("host-bots-templates") {
-	TEST_CASE("weapon templates: MP_007 ConquestSmall0: every weapon of the level gets a template generated from the "
-			  "install's weapon and damage data, kills, revives, heals or repairs per minute per combat strength "
-			  "type, ranges from the projectile, cached by level and install") {
+	TEST_CASE("weapon templates: MP_007 ConquestSmall0: every weapon of the level gets a template whose strengths are "
+			  "its BF2 counterpart class's relation in rifles against infantry, ranges from the projectile, cached by "
+			  "level and install") {
 		tt::TdmLevel *level = tt::load_conquest_bots_level_once();
 		if (level == nullptr) {
 			return;
@@ -118,19 +130,19 @@ TEST_SUITE("host-bots-templates") {
 					 std::pair{ kC4, &c4 }, std::pair{ kM320, &m320 }, std::pair{ kGrenade, &grenade } }) {
 			print_template(name, *w);
 		}
-		CHECK(ak.strengths == Strengths{ 78, 0, 0, 0, 0, 0 });
+		CHECK(ak.strengths == class_row(gl, host::StrengthClass::Rifle));
 		CHECK(ak.min_range == 0.0f);
 		CHECK(ak.max_range == doctest::Approx(900.0f));
 		CHECK(ak.explosion_radius == 0.0f);
-		CHECK(m16.strengths == Strengths{ 99, 0, 0, 0, 0, 0 });
-		CHECK(rpg.strengths == Strengths{ 11, 7, 2, 0, 0, 0 });
+		CHECK(m16.strengths == class_row(gl, host::StrengthClass::Rifle));
+		CHECK(rpg.strengths == class_row(gl, host::StrengthClass::AtLauncher));
 		CHECK(rpg.min_range == doctest::Approx(20.0f));
 		CHECK(rpg.max_range == doctest::Approx(1000.0f));
 		CHECK(rpg.explosion_radius == doctest::Approx(4.0f));
-		CHECK(c4.strengths == Strengths{ 90, 90, 54, 0, 0, 0 });
+		CHECK(c4.strengths == class_row(gl, host::StrengthClass::Explosive));
 		CHECK(c4.max_range == doctest::Approx(4.0f * 4.0f / sim::weapons::kGadgetGravity).epsilon(0.02));
 		CHECK(c4.explosion_radius == doctest::Approx(5.0f));
-		CHECK(m320.strengths == Strengths{ 19, 12, 1, 0, 0, 0 });
+		CHECK(m320.strengths == class_row(gl, host::StrengthClass::GrenadeLauncher));
 		CHECK(m320.min_range == doctest::Approx(22.5f).epsilon(0.01));
 		CHECK(m320.max_range == doctest::Approx(45.0f * 45.0f / 7.2f).epsilon(0.01));
 		CHECK(grenade.is_thrown);
@@ -185,8 +197,8 @@ TEST_SUITE("host-bots-templates") {
 	}
 
 	TEST_CASE("weapon templates: MP_007 ConquestSmall0: each vehicle seat's battle strengths are the most of its "
-			  "stance-0 weapons' kills per minute per strength type, as AIObjectArmament::init takes its weapons' "
-			  "templates; the jeeps' drivers are unarmed and their gunners armed, the tanks' drivers armed") {
+			  "stance-0 weapons' rows per strength type, as AIObjectArmament::init takes its weapons' templates; the "
+			  "jeeps' drivers are unarmed and their gunners armed, the tanks' drivers armed") {
 		tt::TdmLevel *level = tt::load_conquest_bots_level_once();
 		if (level == nullptr) {
 			return;
@@ -347,9 +359,9 @@ TEST_SUITE("host-bots-templates") {
 		const auto light = choices(CombatStrengthType::LightArmour);
 		CHECK(ai::chose_weapon(infantry, -1, 50.0f, false, false, false, false) == 0);
 		CHECK(ai::chose_weapon(infantry, 0, 1.0f, false, false, false, false) == 0);
-		CHECK(ai::chose_weapon(infantry, 5, 1.0f, false, false, false, false) == 5);
+		CHECK(ai::chose_weapon(infantry, 5, 1.0f, false, false, false, false) == 0);
 		CHECK(ai::chose_weapon(heavy, -1, 50.0f, false, false, false, false) == 2);
-		CHECK(ai::chose_weapon(heavy, 0, 10.0f, false, false, false, false) == 2);
+		CHECK(ai::chose_weapon(heavy, 0, 10.0f, false, false, false, false) == 4);
 		CHECK(ai::chose_weapon(light, -1, 50.0f, false, false, false, false) == 2);
 		CHECK(ai::chose_weapon(infantry, -1, 0.0f, false, false, true, false) == 7);
 		CHECK(ai::chose_weapon(infantry, -1, 0.0f, false, true, false, false) == 6);
@@ -489,7 +501,7 @@ TEST_SUITE("host-bots-templates") {
 
 	TEST_CASE("weapon templates: MP_007 ConquestSmall0: a bot fires at a vehicle only what it can fire (a gun, a "
 			  "launcher, the C4) and at a soldier a gun or launcher; a thrown grenade or another pack is left out, "
-			  "so an engineer 25 m from a jeep takes the RPG-7, not the grenade the templates rate higher") {
+			  "so an engineer 25 m from a jeep takes the RPG-7, not a grenade rated higher") {
 		tt::TdmLevel *level = tt::load_conquest_bots_level_once();
 		if (level == nullptr) {
 			return;
@@ -517,10 +529,149 @@ TEST_SUITE("host-bots-templates") {
 			const uint16_t d = def_of(gl, kit[s]);
 			rated[s] = host::template_choice(named(loaded, kit[s]), ai::CombatStrengthType::LightArmour,
 					host::weapon_type_of(gl, gl.kits.defib_def, d), 3);
+		}
+		// WHY: BF2's relations rate the RPG above the grenade against light armour, so the grenade is raised past it
+		// to show that fires_at, not the rating, keeps a thrown weapon off a vehicle.
+		rated[2].strength = rated[1].strength + 1;
+		for (size_t s = 0; s < kit.size(); ++s) {
 			fired[s] = rated[s];
-			fired[s].strength = host::fires_at(gl, d, named(loaded, kit[s]), true) ? rated[s].strength : 0;
+			fired[s].strength =
+					host::fires_at(gl, def_of(gl, kit[s]), named(loaded, kit[s]), true) ? rated[s].strength : 0;
 		}
 		CHECK(ai::chose_weapon(rated, -1, 25.0f, false, false, false, false) == 2);
 		CHECK(ai::chose_weapon(fired, -1, 25.0f, false, false, false, false) == 1);
+	}
+
+	TEST_CASE("weapon templates: MP_007 ConquestSmall0 and ConquestLarge0: the strength table: every weapon's row is "
+			  "its BF2 counterpart class's relation in rifles against infantry, a rifle rates the soldier's top "
+			  "speed, and only the main guns' driver seats rate as BF2's MBT driver with its coaxial MG") {
+		using host::StrengthClass;
+		using Type = ai::CombatStrengthType;
+		const auto relation = [](StrengthClass p_class, Type p_type) {
+			return host::strength_relation(p_class)[size_t(p_type)];
+		};
+		const struct {
+			StrengthClass type;
+			Type target;
+			float rifles;
+		} kStated[] = {
+			{ StrengthClass::Rifle, Type::Infantry, 1.0f },
+			{ StrengthClass::Rifle, Type::LightArmour, 0.2f },
+			{ StrengthClass::Lmg, Type::Infantry, 1.4f },
+			{ StrengthClass::Sniper, Type::Infantry, 1.2f },
+			{ StrengthClass::AtLauncher, Type::Infantry, 0.0f },
+			{ StrengthClass::AtLauncher, Type::LightArmour, 1.6f },
+			{ StrengthClass::AtLauncher, Type::HeavyArmour, 0.8f },
+			{ StrengthClass::TankCannon, Type::Infantry, 0.4f },
+			{ StrengthClass::TankCannon, Type::LightArmour, 1.4f },
+			{ StrengthClass::TankCannon, Type::HeavyArmour, 0.4f },
+			{ StrengthClass::HeavyMachineGun, Type::Infantry, 2.6f },
+			{ StrengthClass::HeavyMachineGun, Type::LightArmour, 1.2f },
+			{ StrengthClass::HeavyMachineGun, Type::HeavyArmour, 0.0f },
+			{ StrengthClass::CoaxialMachineGun, Type::Infantry, 2.4f },
+		};
+		for (const auto &s : kStated) {
+			CHECK_MESSAGE(relation(s.type, s.target) == doctest::Approx(s.rifles), host::strength_class_name(s.type));
+		}
+		CHECK(relation(StrengthClass::HeavyMachineGun, Type::Infantry) >
+				relation(StrengthClass::CoaxialMachineGun, Type::Infantry));
+		CHECK(relation(StrengthClass::CoaxialMachineGun, Type::Infantry) >
+				relation(StrengthClass::Lmg, Type::Infantry));
+		CHECK(relation(StrengthClass::Rifle, Type::Infantry) > relation(StrengthClass::TankCannon, Type::Infantry));
+
+		for (tt::TdmLevel *level : { tt::load_conquest_bots_level_once(), tt::load_conquest_large_bots_level_once() }) {
+			if (level == nullptr) {
+				return;
+			}
+			const host::GunplayLevel &gl = *level->shared->gunplay;
+			const host::LevelVehicles &lv = *level->shared->vehicles;
+			const host::WeaponTemplates &loaded = level->bots->ai_weapons;
+			const float rifle = host::rifle_strength(gl);
+			std::printf("strength table: %s: a rifle against infantry rates %.3f, the soldier's top speed %.3f m/s\n",
+					level->bots->mode.c_str(), double(rifle), double(sim::sprint_speed(level->shared->motor)));
+			CHECK(rifle > 0.0f);
+			CHECK(rifle == doctest::Approx(sim::sprint_speed(level->shared->motor)));
+			core::Result<std::shared_ptr<const sim::weapons::WeaponTable>> table =
+					host::make_match_table(gl, sim::weapons::Mechanics{}, false, false);
+			REQUIRE(table.ok());
+			std::map<std::string, StrengthClass> classes;
+			for (size_t d = 0; d < (*table)->defs.size(); ++d) {
+				const auto add = [&](const sim::weapons::WeaponSimDef &p_weapon) {
+					classes.emplace(
+							p_weapon.variant, host::soldier_strength_class(gl, uint16_t(d), p_weapon, lv.kinds));
+				};
+				add((*table)->defs[d]);
+				for (size_t v = 0; d < (*table)->variants.size() && v < (*table)->variants[d].size(); ++v) {
+					add((*table)->variants[d][v]);
+				}
+			}
+			for (const auto &[variant, type] : classes) {
+				const ai::WeaponTemplate &t = named(loaded, variant);
+				const host::StrengthRelation &r = host::strength_relation(type);
+				const Strengths &s = t.strengths;
+				std::printf("strength table: %s: %s %s: %d %d %d %d %d %d\n", level->bots->mode.c_str(),
+						variant.c_str(), host::strength_class_name(type), s[0], s[1], s[2], s[3], s[4], s[5]);
+				for (size_t c = 0; c < s.size(); ++c) {
+					CHECK_MESSAGE(std::fabs(float(s[c]) - r[c] * rifle) <= 0.5f, variant);
+				}
+			}
+			for (const auto &team : gl.kits.loadouts) {
+				for (const host::KitLoadout &kit : team) {
+					const auto class_of = [&](size_t p_slot) {
+						const uint16_t d = kit.defs[p_slot];
+						REQUIRE(d < gl.defs.size());
+						return classes.at(gl.defs[d].variant);
+					};
+					const host::KitRole role = host::KitRole(kit.kit);
+					const StrengthClass primary = role == host::KitRole::Support ? StrengthClass::Lmg
+							: role == host::KitRole::Recon						 ? StrengthClass::Sniper
+																				 : StrengthClass::Rifle;
+					CHECK(class_of(size_t(core::gameplay::WeaponSlot::Primary)) == primary);
+					CHECK(class_of(size_t(core::gameplay::WeaponSlot::Sidearm)) == StrengthClass::Pistol);
+					CHECK(class_of(size_t(core::gameplay::WeaponSlot::Grenade)) == StrengthClass::HandGrenade);
+					CHECK(class_of(size_t(core::gameplay::WeaponSlot::Knife)) == StrengthClass::Knife);
+				}
+			}
+			core::Result<host::VehicleWeaponClasses> seat_classes = host::vehicle_weapon_classes(gl, lv);
+			REQUIRE(seat_classes.ok());
+			core::Result<host::VehicleSeatArms> arms = host::derive_seat_arms(gl, lv);
+			REQUIRE(arms.ok());
+			core::Result<host::VehicleWeaponTemplates> weapons = host::derive_vehicle_weapon_templates(gl, lv);
+			REQUIRE(weapons.ok());
+			size_t drivers = 0, tanks = 0;
+			for (size_t k = 0; k < lv.kinds.size(); ++k) {
+				const host::LevelVehicleKind &kind = lv.kinds[k];
+				const bool tank = kind.minimap_icon == "UIHudIcon_Tank";
+				tanks += tank ? 1u : 0u;
+				for (size_t w = 0; w < (*seat_classes)[k].size(); ++w) {
+					std::printf("strength table: %s: %s seat %u weapon %zu %s\n", level->bots->mode.c_str(),
+							kind.blueprint.c_str(), unsigned(kind.armament->weapons[w].seat), w,
+							host::strength_class_name((*seat_classes)[k][w]));
+				}
+				for (size_t s = 0; s < kind.seats; ++s) {
+					const StrengthClass extra = host::unlocked_stance_class(kind, s, (*seat_classes)[k]);
+					if (extra == StrengthClass::None) {
+						continue;
+					}
+					++drivers;
+					CHECK(tank);
+					CHECK(s == 0u);
+					CHECK(extra == StrengthClass::CoaxialMachineGun);
+					const float infantry = (*arms)[k][s].strengths[size_t(Type::Infantry)];
+					CHECK(std::fabs(infantry - relation(StrengthClass::CoaxialMachineGun, Type::Infantry) * rifle) <=
+							0.5f);
+					for (size_t w = 0; w < (*weapons)[k].size(); ++w) {
+						if ((*weapons)[k][w] && size_t(kind.armament->weapons[w].seat) == s) {
+							const float own = float((*weapons)[k][w]->strength(Type::Infantry));
+							CHECK(std::fabs(own - relation(StrengthClass::TankCannon, Type::Infantry) * rifle) <= 0.5f);
+						}
+					}
+					std::printf("strength table: %s: %s seat %zu rates as BF2's MBT driver: Infantry %.0f\n",
+							level->bots->mode.c_str(), kind.blueprint.c_str(), s, double(infantry));
+				}
+			}
+			CHECK(tanks == 2u);
+			CHECK(drivers == tanks);
+		}
 	}
 }

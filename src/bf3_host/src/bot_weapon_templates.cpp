@@ -33,52 +33,12 @@ float direct_damage(const sw::ProjectileSimDef &p_projectile) {
 																		: p_projectile.start_damage;
 }
 
-float primary_magazines(const GunplayLevel &p_gunplay, const sw::WeaponTable &p_table) {
-	float sum = 0.0f;
-	int count = 0;
-	for (const auto &team : p_gunplay.kits.loadouts) {
-		for (const KitLoadout &kit : team) {
-			const uint16_t d = kit.defs[kKitSlots[0]];
-			if (d < p_table.defs.size() && p_table.defs[d].magazines > 0) {
-				sum += float(p_table.defs[d].magazines);
-				++count;
-			}
-		}
-	}
-	return count > 0 ? sum / float(count) : 0.0f;
 }
 
-float class_mean(const TemplateSource &p_source, ai::CombatStrengthType p_type,
-		float (*p_per_target)(const TemplateSource &, uint16_t, const sw::WeaponSimDef &, const StrengthTarget &),
-		uint16_t p_def, const sw::WeaponSimDef &p_weapon) {
-	float sum = 0.0f;
-	int count = 0;
-	for (const StrengthTarget &t : p_source.targets) {
-		if (t.type == p_type) {
-			sum += p_per_target(p_source, p_def, p_weapon, t);
-			++count;
-		}
-	}
-	return count > 0 ? sum / float(count) : 0.0f;
-}
-
-float kills_per_minute(const TemplateSource &p_source, uint16_t p_def, const sw::WeaponSimDef &p_weapon,
-		const StrengthTarget &p_target) {
-	if (!(p_target.health > 0.0f)) {
-		return 0.0f;
-	}
-	const float share = std::min(hit_damage(p_source, p_def, p_weapon, p_target) / p_target.health, 1.0f);
-	return kStrengthSeconds * rounds_per_second(p_weapon) * share;
-}
-
-float repairs_per_minute(const TemplateSource &p_source, uint16_t p_def, const sw::WeaponSimDef &p_weapon,
-		const StrengthTarget &p_target) {
-	if (p_target.soldier || !(p_target.health > 0.0f)) {
-		return 0.0f;
-	}
-	return kStrengthSeconds * rounds_per_second(p_weapon) * p_source.vehicle_damage.repair(p_def) / p_target.health;
-}
-
+// STAND-IN: a rifle's Infantry strength is the soldier's top speed in m/s, as vanilla BF2's rifle templates rate
+// infantry at its soldier template's maxSpeed. Settle: BF3 multiplayer AI strengths and speeds.
+float rifle_strength(const GunplayLevel &p_gunplay) {
+	return p_gunplay.soldier.sprint_speed().value_or(0.0f) * p_gunplay.soldier.body_sprint_multiplier;
 }
 
 const sw::GadgetDef *gadget_def(const GunplayLevel &p_gunplay, uint16_t p_def) {
@@ -142,7 +102,9 @@ core::Result<TemplateSource> template_source(const GunplayLevel &p_gunplay, cons
 	out.gunplay = &p_gunplay;
 	out.table = *table;
 	out.defib_def = p_gunplay.kits.defib_def;
-	out.primary_magazines = primary_magazines(p_gunplay, *out.table);
+	if (p_vehicles != nullptr) {
+		out.kinds = p_vehicles->kinds;
+	}
 	out.vehicle_damage.configure(*out.table, p_gunplay.defs);
 	const sw::SurfaceMaterialTable &materials = *p_gunplay.materials;
 	StrengthTarget soldier;
@@ -164,6 +126,7 @@ core::Result<TemplateSource> template_source(const GunplayLevel &p_gunplay, cons
 			out.targets.push_back(t);
 		}
 	}
+	out.rifle_strength = rifle_strength(p_gunplay);
 	return out;
 }
 
@@ -232,14 +195,13 @@ float weapon_reach(const sw::WeaponSimDef &p_weapon, bool p_gadget) {
 
 namespace {
 
-ai::WeaponTemplate derive_template(const TemplateSource &p_source, uint16_t p_def, const sw::WeaponSimDef &p_weapon,
-		const sw::GadgetDef *p_gadget, ai::WeaponType p_type) {
+ai::WeaponTemplate derive_template(const TemplateSource &p_source, const sw::WeaponSimDef &p_weapon,
+		const sw::GadgetDef *p_gadget, StrengthClass p_class) {
 	ai::WeaponTemplate w;
 	const sw::ProjectileSimDef &p = p_weapon.projectile;
 	if (p.kind == core::gameplay::ProjectileKind::None) {
 		return w;
 	}
-	const GunplayLevel &level = *p_source.gunplay;
 	const sw::GadgetDef *gadget = p_gadget;
 	w.drag = p.drag;
 	w.exit_velocity = p.muzzle_speed;
@@ -251,44 +213,24 @@ ai::WeaponTemplate derive_template(const TemplateSource &p_source, uint16_t p_de
 		const float arming = float(sw::units_to_seconds(p.time_to_arm)) * p.muzzle_speed;
 		w.min_range = std::min(std::max(arming, p.explosion.radius), w.max_range);
 	}
-	const size_t infantry = size_t(ai::CombatStrengthType::Infantry);
-	const ai::WeaponType type = p_type;
-	std::array<float, ai::kCombatStrengthTypeCount> per_minute{};
-	// STAND-IN: a defibrillator, medkit or ammo bag rates Infantry as revives, full heals or primary magazine refills
-	// per minute. Settle: BF2's shipped templates for its support kits.
-	if (type == ai::WeaponType::Resurrect) {
-		per_minute[infantry] = kStrengthSeconds * rounds_per_second(p_weapon);
-	} else if (type == ai::WeaponType::Heal && gadget != nullptr) {
-		per_minute[infantry] =
-				level.max_health > 0.0f ? kStrengthSeconds * gadget->healing.inc_speed / level.max_health : 0.0f;
-	} else if (type == ai::WeaponType::Ammo && gadget != nullptr) {
-		per_minute[infantry] = p_source.primary_magazines > 0.0f
-				? kStrengthSeconds * gadget->ammo.inc_speed / p_source.primary_magazines
-				: 0.0f;
-	} else {
-		const auto per_target = type == ai::WeaponType::Heal ? repairs_per_minute : kills_per_minute;
-		for (size_t c = 0; c < ai::kCombatStrengthTypeCount; ++c) {
-			per_minute[c] = class_mean(p_source, ai::CombatStrengthType(c), per_target, p_def, p_weapon);
-		}
-	}
+	const StrengthRelation &relation = strength_relation(p_class);
 	for (size_t c = 0; c < ai::kCombatStrengthTypeCount; ++c) {
-		w.strengths[c] = int32_t(std::lround(per_minute[c]));
+		w.strengths[c] = int32_t(std::lround(relation[c] * p_source.rifle_strength));
 	}
 	return w;
 }
-
 }
 
 ai::WeaponTemplate derive_weapon_template(
 		const TemplateSource &p_source, uint16_t p_def, const sw::WeaponSimDef &p_weapon) {
 	const GunplayLevel &level = *p_source.gunplay;
-	return derive_template(
-			p_source, p_def, p_weapon, gadget_def(level, p_def), weapon_type_of(level, p_source.defib_def, p_def));
+	return derive_template(p_source, p_weapon, gadget_def(level, p_def),
+			soldier_strength_class(level, p_def, p_weapon, p_source.kinds));
 }
 
 ai::WeaponTemplate derive_vehicle_weapon_template(
-		const TemplateSource &p_source, uint16_t p_def, const sw::WeaponSimDef &p_weapon) {
-	return derive_template(p_source, p_def, p_weapon, nullptr, ai::WeaponType::Default);
+		const TemplateSource &p_source, const sw::WeaponSimDef &p_weapon, StrengthClass p_class) {
+	return derive_template(p_source, p_weapon, nullptr, p_class);
 }
 
 core::Result<WeaponTemplates> derive_weapon_templates(const GunplayLevel &p_gunplay, const LevelVehicles *p_vehicles) {
@@ -351,53 +293,98 @@ std::optional<VehicleWeaponTemplates> named_vehicle_weapon_templates(
 	return named ? std::optional<VehicleWeaponTemplates>(std::move(out)) : std::nullopt;
 }
 
-core::Result<VehicleWeaponTemplates> derive_vehicle_weapon_templates(
-		const GunplayLevel &p_gunplay, const LevelVehicles &p_vehicles) {
-	VehicleWeaponTemplates out(p_vehicles.kinds.size());
+namespace {
+
+struct SeatWeapons {
+	VehicleWeaponTemplates templates;
+	VehicleWeaponClasses classes;
+};
+
+core::Result<SeatWeapons> derive_seat_weapons(
+		const GunplayLevel &p_gunplay, const LevelVehicles &p_vehicles, bool p_templates) {
+	SeatWeapons out;
+	out.templates.resize(p_vehicles.kinds.size());
+	out.classes.resize(p_vehicles.kinds.size());
 	for (size_t k = 0; k < p_vehicles.kinds.size(); ++k) {
 		const LevelVehicleKind &kind = p_vehicles.kinds[k];
-		out[k].resize(kind.armament != nullptr ? kind.armament->weapons.size() : 0);
+		out.templates[k].resize(kind.armament != nullptr ? kind.armament->weapons.size() : 0);
+		out.classes[k].resize(out.templates[k].size(), StrengthClass::None);
 	}
-	core::Result<TemplateSource> made = template_source(p_gunplay, &p_vehicles);
-	if (!made) {
-		return made.error();
-	}
-	if (p_vehicles.weapons.empty()) {
+	if (p_vehicles.weapons.empty() || p_gunplay.materials == nullptr) {
 		return out;
 	}
-	TemplateSource source = std::move(*made);
+	std::optional<TemplateSource> source;
+	if (p_templates) {
+		core::Result<TemplateSource> made = template_source(p_gunplay, &p_vehicles);
+		if (!made) {
+			return made.error();
+		}
+		source = std::move(*made);
+	}
 	core::Result<std::shared_ptr<const sw::WeaponTable>> table =
 			make_vehicle_weapon_table(p_vehicles, p_gunplay.materials, sw::Mechanics{});
 	if (!table) {
 		return core::error_at("seat weapons", table.error());
 	}
-	source.table = *table;
-	source.vehicle_damage = VehicleDamageSource{};
-	source.vehicle_damage.configure(*source.table, p_vehicles.weapons);
+	if (source) {
+		source->table = *table;
+		source->vehicle_damage = VehicleDamageSource{};
+		source->vehicle_damage.configure(*source->table, p_vehicles.weapons);
+	}
 	for (size_t k = 0; k < p_vehicles.kinds.size(); ++k) {
 		const LevelVehicleKind &kind = p_vehicles.kinds[k];
-		for (size_t w = 0; w < out[k].size() && w < kind.weapon_defs.size(); ++w) {
+		for (size_t w = 0; w < out.templates[k].size() && w < kind.weapon_defs.size(); ++w) {
 			const uint16_t def = kind.weapon_defs[w];
-			if (def == kNoVehicleWeapon || def >= source.table->defs.size() ||
+			if (def == kNoVehicleWeapon || def >= (*table)->defs.size() || def >= p_vehicles.weapons.size() ||
 					!sim::vehicles::weapon_in_stance(kind.armament->weapons[w], 0)) {
 				continue;
 			}
-			const sw::WeaponSimDef &weapon = source.table->defs[def];
+			const sw::WeaponSimDef &weapon = (*table)->defs[def];
 			if (weapon.projectile.kind == core::gameplay::ProjectileKind::None || !(rounds_per_second(weapon) > 0.0f)) {
 				continue;
 			}
-			out[k][w] = derive_vehicle_weapon_template(source, def, weapon);
+			out.classes[k][w] = seat_strength_class(kind, p_vehicles.weapons[def], weapon, p_vehicles.kinds);
+			if (source) {
+				out.templates[k][w] = derive_vehicle_weapon_template(*source, weapon, out.classes[k][w]);
+			}
 		}
 	}
 	return out;
 }
 
-VehicleSeatArms seat_arms_of(const VehicleWeaponTemplates &p_weapons, const LevelVehicles &p_vehicles) {
+}
+
+core::Result<VehicleWeaponTemplates> derive_vehicle_weapon_templates(
+		const GunplayLevel &p_gunplay, const LevelVehicles &p_vehicles) {
+	core::Result<SeatWeapons> made = derive_seat_weapons(p_gunplay, p_vehicles, true);
+	if (!made) {
+		return made.error();
+	}
+	return std::move(made->templates);
+}
+
+core::Result<VehicleWeaponClasses> vehicle_weapon_classes(
+		const GunplayLevel &p_gunplay, const LevelVehicles &p_vehicles) {
+	core::Result<SeatWeapons> made = derive_seat_weapons(p_gunplay, p_vehicles, false);
+	if (!made) {
+		return made.error();
+	}
+	return std::move(made->classes);
+}
+
+VehicleSeatArms seat_arms_of(const VehicleWeaponTemplates &p_weapons, const VehicleWeaponClasses &p_classes,
+		const LevelVehicles &p_vehicles, float p_rifle_row) {
 	VehicleSeatArms out(p_vehicles.kinds.size());
 	for (size_t k = 0; k < p_vehicles.kinds.size(); ++k) {
 		const LevelVehicleKind &kind = p_vehicles.kinds[k];
 		std::vector<SeatArms> &seats = out[k];
 		seats.resize(kind.seats);
+		for (size_t s = 0; s < seats.size() && k < p_classes.size(); ++s) {
+			const StrengthRelation &extra = strength_relation(unlocked_stance_class(kind, s, p_classes[k]));
+			for (size_t c = 0; c < ai::kCombatStrengthTypeCount; ++c) {
+				seats[s].strengths[c] = float(std::lround(extra[c] * p_rifle_row));
+			}
+		}
 		for (size_t w = 0; k < p_weapons.size() && w < p_weapons[k].size(); ++w) {
 			const std::optional<ai::WeaponTemplate> &weapon = p_weapons[k][w];
 			const size_t seat = size_t(kind.armament->weapons[w].seat);
@@ -421,11 +408,11 @@ VehicleSeatArms seat_arms_of(const VehicleWeaponTemplates &p_weapons, const Leve
 }
 
 core::Result<VehicleSeatArms> derive_seat_arms(const GunplayLevel &p_gunplay, const LevelVehicles &p_vehicles) {
-	core::Result<VehicleWeaponTemplates> weapons = derive_vehicle_weapon_templates(p_gunplay, p_vehicles);
+	core::Result<SeatWeapons> weapons = derive_seat_weapons(p_gunplay, p_vehicles, true);
 	if (!weapons) {
 		return weapons.error();
 	}
-	return seat_arms_of(*weapons, p_vehicles);
+	return seat_arms_of(weapons->templates, weapons->classes, p_vehicles, rifle_strength(p_gunplay));
 }
 
 std::string format_weapon_templates(const WeaponTemplates &p_templates) {
@@ -543,7 +530,11 @@ core::Result<std::shared_ptr<const BotWeaponTemplates>> BotWeaponTemplates::crea
 		if (!weapons) {
 			return weapons.error();
 		}
-		out->seats_ = seat_arms_of(*weapons, *p_vehicles);
+		core::Result<VehicleWeaponClasses> classes = vehicle_weapon_classes(p_gunplay, *p_vehicles);
+		if (!classes) {
+			return classes.error();
+		}
+		out->seats_ = seat_arms_of(*weapons, *classes, *p_vehicles, rifle_strength(p_gunplay));
 		out->seat_weapons_ = std::move(*weapons);
 	}
 	return std::shared_ptr<const BotWeaponTemplates>(std::move(out));
