@@ -5,8 +5,10 @@
 #include "bf3/core/util/format.h"
 #include "bf3/host/level_vehicles.h"
 #include "bf3/net/protocol.h"
+#include "bf3/sim/collision_world.h"
 #include "bf3/sim/logic/conquest_data.h"
 #include "bf3/sim/logic/conquest_rules.h"
+#include "bf3/sim/static_world.h"
 #include "bf3/sim/vehicles/vehicle_armament.h"
 
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -14,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <numbers>
 
 namespace bf3::godot_side {
 
@@ -27,9 +30,14 @@ constexpr double kOutTimeout = 60.0;
 constexpr double kFrameSeconds = 1.5;
 constexpr float kCameraBack = 12.0f;
 constexpr float kCameraUp = 6.0f;
+constexpr float kSoldierCameraBack = 5.0f;
+constexpr float kSoldierCameraUp = 2.0f;
+constexpr float kSoldierChest = 1.2f;
+constexpr int kSoldierCameraTries = 8;
 // WHY: the drive rows' bound on a tracked hull's drive; a vehicle taken at a flag's edge has not driven to it.
 constexpr float kDrivenMetres = 25.0f;
 constexpr const char *kClassNames[2] = { "tank", "jeep" };
+constexpr size_t kTankClass = 0;
 // SOURCE: VehicleEntityData HudData.MinimapIcon, by bf3dump vehicle: the Abrams and the T90 UIHudIcon_Tank, the
 // Tunguska and the LAV-AD UIHudIcon_TankAA, the Growler and the VDV buggy UIHudIcon_Car.
 constexpr const char *kClassIcons[2] = { "UIHudIcon_Tank", "UIHudIcon_Car" };
@@ -90,6 +98,29 @@ void BotArrivalCheck::aim(Bf3LevelSession &r_session) const {
 			Vector3(at_[0] - sy * kCameraBack, at_[1] + kCameraUp, at_[2] - cy * kCameraBack), heading_, pitch);
 }
 
+void BotArrivalCheck::aim_at_soldier(Bf3LevelSession &r_session) {
+	const sim::CollisionWorld *const world = r_session.collision_world();
+	const sim::Vec3 chest{ at_[0], at_[1] + kSoldierChest, at_[2] };
+	float heading = heading_;
+	for (int k = 0; k < kSoldierCameraTries; ++k) {
+		const float yaw = heading_ + float(k) * 2.0f * std::numbers::pi_v<float> / float(kSoldierCameraTries);
+		const sim::Vec3 eye{ at_[0] - std::sin(yaw) * kSoldierCameraBack, at_[1] + kSoldierCameraUp,
+			at_[2] - std::cos(yaw) * kSoldierCameraBack };
+		if (world == nullptr ||
+				!world->ray_any(eye, { chest[0] - eye[0], chest[1] - eye[1], chest[2] - eye[2] },
+						sim::query_mask::kProjectile)) {
+			heading = yaw;
+			break;
+		}
+	}
+	const float pitch = -std::atan2(kSoldierCameraUp - kSoldierChest, kSoldierCameraBack);
+	r_session.mapper().script_view(heading, pitch);
+	r_session.cameras().set_free(true);
+	r_session.cameras().place_free(Vector3(at_[0] - std::sin(heading) * kSoldierCameraBack, at_[1] + kSoldierCameraUp,
+										   at_[2] - std::cos(heading) * kSoldierCameraBack),
+			heading, pitch);
+}
+
 bool BotArrivalCheck::follow(const host::PresentationFrame &p_frame) {
 	for (size_t i = 0; i < p_frame.vehicle_count && i < p_frame.vehicles.size(); ++i) {
 		const host::PresentedVehicle &v = p_frame.vehicles[i];
@@ -123,6 +154,27 @@ bool BotArrivalCheck::face_exit(const host::PresentationFrame &p_frame) {
 		return true;
 	}
 	return false;
+}
+
+void BotArrivalCheck::tank_driver(const host::PresentationFrame &p_frame, const BotArrivalInputs &p_in) const {
+	const host::LevelVehicleKind *kind = p_in.vehicles != nullptr && spawner_ < p_in.vehicles->spawners.size()
+			? &p_in.vehicles->kinds[p_in.vehicles->spawners[spawner_].kind]
+			: nullptr;
+	bool armed = false;
+	for (size_t w = 0; kind != nullptr && kind->armament != nullptr && w < kind->armament->weapons.size(); ++w) {
+		armed = armed || kind->armament->weapons[w].seat == 0;
+	}
+	for (size_t i = 0; i < p_frame.vehicle_count && i < p_frame.vehicles.size(); ++i) {
+		const host::PresentedVehicle &v = p_frame.vehicles[i];
+		if (v.spawner == spawner_ && v.seat_count > 0) {
+			UtilityFunctions::print(String::utf8(fmt("BOT ARRIVAL: %s at flag %d: driver slot %u in seat 0, the "
+													 "driver's seat %s; the pin keeps an armed "
+													 "driver seated while his side owns a point",
+					kind != nullptr ? kind->blueprint.c_str() : "?", flag_, unsigned(v.occupants[0]),
+					armed ? "armed" : "unarmed")
+							.c_str()));
+		}
+	}
 }
 
 int BotArrivalCheck::hull_class(const BotArrivalInputs &p_in, uint16_t p_spawner) const {
@@ -220,9 +272,10 @@ bool BotArrivalCheck::step(Bf3LevelSession &r_session, const BotArrivalInputs &p
 	if (phase_ != Phase::Done && t_ > kArrivalTimeout) {
 		for (size_t c = 0; c < done_.size(); ++c) {
 			if (!done_[c]) {
-				row(std::string(kClassNames[c]) + "_crew_out", false,
-						fmt("no bot-driven %s reached a flag and let a bot out there within %.0f s", kClassNames[c],
-								kArrivalTimeout));
+				row(std::string(kClassNames[c]) + (c == kTankClass ? "_at_flag" : "_crew_out"), false,
+						fmt(c == kTankClass ? "no bot-driven %s reached a flag within %.0f s"
+											: "no bot-driven %s reached a flag and let a bot out there within %.0f s",
+								kClassNames[c], kArrivalTimeout));
 			}
 		}
 		phase_ = Phase::Done;
@@ -259,6 +312,12 @@ bool BotArrivalCheck::step(Bf3LevelSession &r_session, const BotArrivalInputs &p
 				row(name + "_shot", p_in.shot(path), path);
 			}
 			waited_ = 0.0;
+			if (live && class_ == int(kTankClass)) {
+				tank_driver(f, p_in);
+				done_[kTankClass] = true;
+				phase_ = done_[0] && done_[1] ? Phase::Done : Phase::Watch;
+				return phase_ == Phase::Done;
+			}
 			phase_ = live ? Phase::Out : Phase::Watch;
 			return false;
 		}
@@ -290,7 +349,7 @@ bool BotArrivalCheck::step(Bf3LevelSession &r_session, const BotArrivalInputs &p
 		case Phase::OutFrame: {
 			follow(f);
 			face_exit(f);
-			aim(r_session);
+			aim_at_soldier(r_session);
 			framed_ += p_delta;
 			if (framed_ < kFrameSeconds) {
 				return false;

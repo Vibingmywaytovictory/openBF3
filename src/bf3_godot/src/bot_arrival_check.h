@@ -39,6 +39,8 @@ private:
 
 	void row(const std::string &p_name, bool p_pass, const std::string &p_detail);
 	void aim(Bf3LevelSession &r_session) const;
+	void aim_at_soldier(Bf3LevelSession &r_session);
+	void tank_driver(const host::PresentationFrame &p_frame, const BotArrivalInputs &p_in) const;
 	bool follow(const host::PresentationFrame &p_frame);
 	bool face_exit(const host::PresentationFrame &p_frame);
 	int hull_class(const BotArrivalInputs &p_in, uint16_t p_spawner) const;
