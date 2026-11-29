@@ -36,6 +36,7 @@ PresentedVehicle present_vehicle(const net::VehicleWire &p_wire, sim::Tick p_tic
 	v.throttle = p_wire.state.driver.throttle_filter;
 	v.engine_rpm = p_wire.state.driver.engine_rpm;
 	v.gear = int8_t(p_wire.state.driver.gearbox.gear);
+	v.boosting = p_wire.state.driver.boosting != 0;
 	v.turret_count = std::min<uint8_t>(p_wire.turret_count, uint8_t(net::kMaxVehicleTurrets));
 	std::copy_n(p_wire.turret_angles.begin(), v.turret_count, v.turret_angle.begin());
 	v.health = float(p_wire.health) / float(net::kVehicleHealthFull);

@@ -2123,6 +2123,9 @@ template <class A, MaybeConst<VehicleWire> W> void serialize(A &r_a, W &r_w) {
 	r_a.f32(d.gearbox.timer);
 	r_a.bits(d.substep_clock, 2);
 	r_a.f32(d.stuck_seconds);
+	r_a.f32(d.boost_tank);
+	r_a.bits(d.boost_input, 1);
+	r_a.bits(d.boosting, 1);
 	for (size_t i = 0; i < r_w.state.wheel_count && i < sim::kMaxVehicleWheels && r_a.ok(); ++i) {
 		auto &t = d.tyres[i];
 		uint8_t rolling = t == sim::VehicleTyreState{} ? 0 : 1;
@@ -2157,7 +2160,8 @@ template <class A, MaybeConst<VehicleWire> W> void serialize(A &r_a, W &r_w) {
 	r_a.check("vehicle state not finite", [&] {
 		bool finite = std::isfinite(d.steer_filter) && std::isfinite(d.throttle_filter) &&
 				std::isfinite(d.brake_filter) && std::isfinite(d.engine_rpm) && std::isfinite(d.gearbox.clutch) &&
-				std::isfinite(d.gearbox.timer) && std::isfinite(d.stuck_seconds) && d.substep_clock < 3;
+				std::isfinite(d.gearbox.timer) && std::isfinite(d.stuck_seconds) && std::isfinite(d.boost_tank) &&
+				d.substep_clock < 3;
 		for (size_t i = 0; i < 3; ++i) {
 			finite = finite && std::isfinite(b.com_position[i]) && std::isfinite(b.linear_velocity[i]) &&
 					std::isfinite(b.angular_velocity[i]);

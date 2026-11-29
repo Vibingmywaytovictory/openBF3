@@ -69,13 +69,13 @@ struct StreamHashes {
 	uint64_t stats = 0;
 };
 
-constexpr StreamHashes kAlpha{ 0x34505faef1857e39ull, 0xa96ae7b6fa910b99ull, 0xa259d2534d06db41ull,
+constexpr StreamHashes kAlpha{ 0xd0a108ed109b16f2ull, 0xa96ae7b6fa910b99ull, 0xa259d2534d06db41ull,
 	0xc747c4fcb7927a48ull, 0x2d8222e455cce123ull, 0x8d5b2f4828351c4cull };
-constexpr StreamHashes kBravo{ 0x4fb75bdfe957a068ull, 0xf00ac091a0ae83a2ull, 0x74e5e939479c86cfull,
+constexpr StreamHashes kBravo{ 0x109e2a49a16d96c9ull, 0xf00ac091a0ae83a2ull, 0x74e5e939479c86cfull,
 	0x165f9c74fb6d71cfull, 0x33ace5bd4656ed9eull, 0x298a553c3f2df3eaull };
-constexpr StreamHashes kCharlie{ 0xea38d9b923cdf568ull, 0x0d042d562bfe5336ull, 0x0d042d562bfe5336ull,
+constexpr StreamHashes kCharlie{ 0xcc5c50e361f07721ull, 0x0d042d562bfe5336ull, 0x0d042d562bfe5336ull,
 	0x0d042d562bfe5336ull, 0x0d042d562bfe5336ull, 0xd4bbb61a31c1220aull };
-constexpr StreamHashes kDelta{ 0x31a52f5d4c96fe9eull, 0x40ab0e0b2d925e99ull, 0xf272ee659e051d24ull,
+constexpr StreamHashes kDelta{ 0xa79c72cca7171c67ull, 0x40ab0e0b2d925e99ull, 0xf272ee659e051d24ull,
 	0x9d73df418acd8dacull, 0x1a19ab8ca4e37d79ull, 0xfeb81668a201e17aull };
 
 constexpr uint32_t kTdmTicks = 1500;
@@ -1291,8 +1291,14 @@ struct VehicleMatch {
 	}
 };
 
+struct BoostSeen {
+	uint32_t ticks = 0, own = 0, seen = 0;
+	float least_tank = INFINITY;
+	bool own_after = true, seen_after = true;
+};
+
 uint32_t drive_predicted(tt::TdmLevel &r_level, const char *p_blueprint, const char *p_name, const char *p_row,
-		const std::function<float(uint32_t)> &p_steer, float p_least_travel_m) {
+		const std::function<float(uint32_t)> &p_steer, float p_least_travel_m, BoostSeen *r_boost = nullptr) {
 	const host::LevelVehicles &lv = *r_level.shared->vehicles;
 	VehicleMatch m(r_level, 65);
 	{
@@ -1318,6 +1324,9 @@ uint32_t drive_predicted(tt::TdmLevel &r_level, const char *p_blueprint, const c
 			for (const net::VehicleWire &w : states->vehicles) {
 				if (spawner && w.spawner == *spawner) {
 					server_at[states->server_tick] = w.state.body.com_position;
+					if (r_boost != nullptr) {
+						r_boost->least_tank = std::min(r_boost->least_tank, w.state.driver.boost_tank);
+					}
 					const auto &tyres = w.state.driver.tyres;
 					steered += std::any_of(tyres.begin(), tyres.begin() + w.state.wheel_count,
 									   [](const sim::VehicleTyreState &p_t) { return p_t.track_steer != 0.0f; })
@@ -1386,6 +1395,7 @@ uint32_t drive_predicted(tt::TdmLevel &r_level, const char *p_blueprint, const c
 		}
 		driver.input.move_forward = past_clear ? 0.0f : 1.0f;
 		driver.input.move_right = p_steer(t);
+		driver.input.held_buttons = r_boost != nullptr && !past_clear ? sim::buttons::kSprint : 0u;
 		tick();
 		const host::PresentedVehicle *v = own_vehicle(df);
 		REQUIRE(v != nullptr);
@@ -1395,11 +1405,21 @@ uint32_t drive_predicted(tt::TdmLevel &r_level, const char *p_blueprint, const c
 		const host::PresentedVehicle *seen = own_vehicle(*watcher.frame);
 		REQUIRE(seen != nullptr);
 		CHECK(seen->occupants[0] == slot);
+		if (r_boost != nullptr && !past_clear) {
+			++r_boost->ticks;
+			r_boost->own += host::vehicle_boosting(*v) ? 1u : 0u;
+			r_boost->seen += host::vehicle_boosting(*seen) ? 1u : 0u;
+		}
 	}
 	driver.input.move_forward = 0.0f;
 	driver.input.move_right = 0.0f;
+	driver.input.held_buttons = 0u;
 	for (uint32_t t = 0; t < 30; ++t) {
 		tick();
+	}
+	if (r_boost != nullptr) {
+		r_boost->own_after = host::vehicle_boosting(*own_vehicle(df));
+		r_boost->seen_after = host::vehicle_boosting(*own_vehicle(*watcher.frame));
 	}
 	const uint64_t reconciled = df.stats.reconciliations - reconciled_before;
 	for (const auto &[other, at] : parked_others) {
@@ -1452,7 +1472,6 @@ uint32_t drive_predicted(tt::TdmLevel &r_level, const char *p_blueprint, const c
 	m.close();
 	return steered;
 }
-
 }
 
 TEST_SUITE("host-vehicles-predict") {
@@ -1481,6 +1500,33 @@ TEST_SUITE("host-vehicles-predict-tank") {
 					  *level, "vehicles/m1a2/m1abrams", "M1A2", "host.vehicles.predict.tank",
 					  [](uint32_t p_t) { return p_t < 240u ? ((p_t / 60u) % 2u == 0u ? 1.0f : -1.0f) : 0.0f; },
 					  10.0f) > 0u);
+	}
+}
+
+TEST_SUITE("host-vehicles-boost") {
+	TEST_CASE("vehicles: a client 100 ms from the server drives an M1A2 on MP_007 ConquestSmall0 with the sprint key "
+			  "held; the server drains its boost tank, the driver's prediction and a second client both present it "
+			  "boosting, and neither once he lets go (R9-G1-boost D, G, H)") {
+		tt::TdmLevel *level = tt::load_conquest_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		BoostSeen boost;
+		drive_predicted(
+				*level, "vehicles/m1a2/m1abrams", "M1A2", "host.vehicles.boost", [](uint32_t) { return 0.0f; }, 10.0f,
+				&boost);
+		std::printf("host.vehicles.boost: %u ticks with throttle and sprint held: the driver presents the M1A2 "
+					"boosting on %u, the second client on %u; least tank on the wire %.3f s; after letting go: driver "
+					"%s, second client %s\n",
+				boost.ticks, boost.own, boost.seen, double(boost.least_tank), boost.own_after ? "boosting" : "not",
+				boost.seen_after ? "boosting" : "not");
+		REQUIRE(boost.ticks > 60u);
+		CHECK(boost.own + 10u >= boost.ticks);
+		CHECK(boost.seen + 20u >= boost.ticks);
+		CHECK(boost.least_tank < 9999.0f);
+		CHECK(boost.least_tank > 9990.0f);
+		CHECK(!boost.own_after);
+		CHECK(!boost.seen_after);
 	}
 }
 

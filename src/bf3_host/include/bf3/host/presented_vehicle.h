@@ -54,6 +54,7 @@ struct PresentedVehicle {
 	std::array<float, sim::kMaxVehicleWheels> suspension_length{};
 	float engine_rpm = 0;
 	int8_t gear = 0;
+	bool boosting = false;
 	uint8_t turret_count = 0;
 	std::array<float, net::kMaxVehicleTurrets> turret_angle{};
 	uint8_t predicted = 0;
@@ -81,6 +82,12 @@ PresentedVehiclePose vehicle_pose_at(const PresentedVehicle &p_vehicle, double p
 
 inline bool vehicle_engine_running(const PresentedVehicle &p_vehicle) {
 	return p_vehicle.seat_count > 0 && p_vehicle.occupants[0] != net::kNoVehicleOccupant;
+}
+
+// SOURCE: notes R5-VS1 Rule 8 and R9-G1-boost G (the first engine's boosting flag; OnBoostStop also when the engine
+// sound stops).
+inline bool vehicle_boosting(const PresentedVehicle &p_vehicle) {
+	return p_vehicle.boosting && vehicle_engine_running(p_vehicle);
 }
 
 struct PresentedSeat {

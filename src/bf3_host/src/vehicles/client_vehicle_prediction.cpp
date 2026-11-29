@@ -359,6 +359,7 @@ void ClientVehiclePrediction::publish(PresentationFrame &r_frame) const {
 		v.throttle = s.driver.throttle_filter;
 		v.engine_rpm = s.driver.engine_rpm;
 		v.gear = int8_t(s.driver.gearbox.gear);
+		v.boosting = s.driver.boosting != 0;
 		v.window_count = 0;
 		if (previous != nullptr) {
 			v.window[v.window_count++] = PresentedVehicleSample{ newest_ - 1u, pose_of(previous->state, offset) };
