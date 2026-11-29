@@ -374,6 +374,9 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	situation.slow_down_stop = slow.stop;
 	const ai::CarCommand command = ai::car_action_status(memory_, situation);
 	if (command.mode == ai::kCarArrivedMode) {
+		// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/EntryCarMoveTo.cpp @c47317b (666 resets the controls
+		// and finishes the move).
+		wants_move_ = false;
 		release(forward_speed, r_cmd);
 		return true;
 	}
