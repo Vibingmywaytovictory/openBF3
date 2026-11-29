@@ -25,7 +25,8 @@ struct ClassRow {
 
 // STAND-IN: a class's row per strength type in rifles against infantry, calculated from how vanilla BF2's Weapons.ai
 // templates relate the counterpart weapons. Settle: BF3 multiplayer AI strengths, which the install does not ship.
-// INFERRED: BF2 stores a strength as an int, so a template's half points read 0. Settle: BF2's reading of "0.5".
+// SOURCE: OpenBF2 Code/BF2/AI/AIInterface/Module/BFConsole.cpp @c47317b (weaponTemplate.setStrength takes an int).
+// INFERRED: the console converts a template's "0.5" to 0. Settle: BF2's console argument conversion.
 constexpr std::array<ClassRow, kStrengthClassCount> kClassRows{ {
 		{ StrengthClass::None, "none", { 0, 0, 0, 0, 0, 0 } },
 		{ StrengthClass::Rifle, "rifle", { 1.0f, 0.2f, 0, 0, 0, 0 } },
