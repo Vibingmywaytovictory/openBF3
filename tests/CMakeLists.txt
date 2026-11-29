@@ -1424,6 +1424,10 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
     openbf3_godot_row(godot.vehicle_drive.tank_audio godot_vehicle_drive.cmake WINDOW TIMEOUT 180 ARGS -DZOOM=1 -DAUDIO=1
         -DPROGRAM_MATERIALS=287 -DLOOK_MATERIALS=11)
     set_tests_properties(godot.vehicle_drive.tank_audio PROPERTIES RUN_SERIAL TRUE)
+    openbf3_godot_row(godot.vehicle_drive.boost godot_vehicle_drive.cmake WINDOW TIMEOUT 180 ARGS -DZOOM=1 -DBOOST=1
+        -DPROGRAM_MATERIALS=287 -DLOOK_MATERIALS=11)
+    set_tests_properties(godot.vehicle_drive.boost PROPERTIES RUN_SERIAL TRUE)
+    openbf3_cost(godot.vehicle_drive.boost 1 48)
     openbf3_cost(godot.vehicle_drive.tank_audio 1 48)
     set_tests_properties(godot.gadgets_draw godot.vault_run godot.vehicle_drive godot.vehicle_drive.lag godot.vehicle_drive.audio
         godot.vehicle_drive.audio_window godot.vehicle_drive.ifv PROPERTIES RUN_SERIAL TRUE)

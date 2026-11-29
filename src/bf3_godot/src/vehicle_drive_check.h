@@ -54,8 +54,8 @@ struct VehicleDriveInputs {
 
 class VehicleDriveRun {
 public:
-	VehicleDriveRun(std::string p_shots, bool p_zoom, bool p_ifv) :
-			shots_(std::move(p_shots)), zoom_(p_zoom), ifv_(p_ifv) {}
+	VehicleDriveRun(std::string p_shots, bool p_zoom, bool p_ifv, bool p_boost = false) :
+			shots_(std::move(p_shots)), zoom_(p_zoom), ifv_(p_ifv), boost_(p_boost) {}
 	bool step(Bf3LevelSession &r_session, const VehicleDriveInputs &p_in, double p_delta);
 	int exit_code() const { return failures_ == 0 && rows_ > 0 ? 0 : 1; }
 
@@ -109,10 +109,17 @@ private:
 	void track_fade(const VehicleDriveInputs &p_in);
 	bool after_exit(InputMapper &r_mapper, const VehicleDriveInputs &p_in);
 	bool guns(Bf3LevelSession &r_session, const VehicleDriveInputs &p_in);
+	void hold_boost(InputMapper &r_mapper, bool p_held);
+	void sample_boost(const bf3::host::PresentationFrame &p_frame);
+	void boost_row(
+			const VehicleDriveInputs &p_in, const bf3::host::PresentationFrame &p_frame, const std::string &p_name);
 
 	std::string shots_;
 	bool zoom_ = false;
 	bool ifv_ = false;
+	bool boost_ = false;
+	uint32_t boost_frames_ = 0;
+	uint32_t boost_seen_ = 0;
 	uint8_t gun_seat_ = 0;
 	uint64_t gun_before_ = 0;
 	VehicleWeaponSounds sounds_before_;

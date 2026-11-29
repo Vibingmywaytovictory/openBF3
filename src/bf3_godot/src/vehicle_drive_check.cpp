@@ -58,6 +58,7 @@ constexpr float kCameraRideTolerance = 0.05f;
 constexpr double kFireHold = 0.5;
 constexpr double kSwitchTimeout = 4.0;
 constexpr double kSwitchHold = 1.0;
+constexpr double kBoostSettle = 0.5;
 
 float heading(const std::array<float, 4> &p_q) {
 	return std::atan2(2.0f * (p_q[0] * p_q[2] + p_q[3] * p_q[1]), 1.0f - 2.0f * (p_q[0] * p_q[0] + p_q[1] * p_q[1]));
@@ -538,6 +539,43 @@ bool VehicleDriveRun::fail(const std::string &p_name, const std::string &p_detai
 	return true;
 }
 
+void VehicleDriveRun::hold_boost(InputMapper &r_mapper, bool p_held) {
+	if (boost_) {
+		r_mapper.script_hold(InputAction::Sprint, p_held);
+		boost_frames_ = boost_seen_ = 0;
+	}
+}
+
+void VehicleDriveRun::sample_boost(const host::PresentationFrame &p_frame) {
+	if (!boost_ || t_ < kBoostSettle) {
+		return;
+	}
+	const host::PresentedVehicle *v = presented(p_frame, spawner_);
+	++boost_frames_;
+	boost_seen_ += v != nullptr && host::vehicle_boosting(*v) ? 1u : 0u;
+}
+
+void VehicleDriveRun::boost_row(
+		const VehicleDriveInputs &p_in, const host::PresentationFrame &p_frame, const std::string &p_name) {
+	if (!boost_) {
+		return;
+	}
+	const host::LevelVehicles &lv = *p_in.vehicles->level();
+	size_t running = 0, boosting = 0;
+	for (const core::gameplay::VehicleEngineEffectDef &e : lv.kinds[lv.spawners[spawner_].kind].damage_visuals.engine) {
+		running += e.on == core::gameplay::VehicleEngineEvent::Running ? 1u : 0u;
+		boosting += e.on == core::gameplay::VehicleEngineEvent::Boost ? 1u : 0u;
+	}
+	const uint32_t live = p_in.vehicles->engine_effects(spawner_);
+	const host::PresentedVehicle *v = presented(p_frame, spawner_);
+	row(p_name, v != nullptr && boost_frames_ > 0 && boost_seen_ == boost_frames_ && live == running + boosting,
+			fmt("sprint held with the throttle: the own vehicle presented boosting on %u of %u frames after %.1f s, "
+				"%.1f km/h, gear %d; %u engine effects live, the data's OnStart %zu and OnBoostStart %zu",
+					unsigned(boost_seen_), unsigned(boost_frames_), kBoostSettle,
+					v != nullptr ? double(3.6f * speed(v->linear_velocity)) : 0.0, v != nullptr ? int(v->gear) : 0,
+					unsigned(live), running, boosting));
+}
+
 void VehicleDriveRun::shoot(const VehicleDriveInputs &p_in, const char *p_name) {
 	if (!shots_.empty() && p_in.shot) {
 		(void)p_in.shot(shots_ + "/" + p_name + ".png");
@@ -750,10 +788,12 @@ bool VehicleDriveRun::step(Bf3LevelSession &r_session, const VehicleDriveInputs 
 			last_wheel_ = view && !view->wheels.empty() ? view->wheels[0] : Transform3D();
 			wheel_frames_ = wheel_turns_ = 0;
 			mapper.script_hold(InputMapper::VehicleAction::Throttle, true);
+			hold_boost(mapper, true);
 			enter(Phase::Drive);
 			return false;
 		}
 		case Phase::Drive: {
+			sample_boost(f);
 			if (t_ < kThrottle) {
 				if (const std::optional<GameVehicleView> turning = p_in.vehicles->view(spawner_);
 						turning && !turning->wheels.empty() && t_ > 0.5 * kThrottle) {
@@ -798,6 +838,8 @@ bool VehicleDriveRun::step(Bf3LevelSession &r_session, const VehicleDriveInputs 
 							(unsigned long long)st.vehicle_replayed_ticks, (unsigned long long)st.vehicle_corrections,
 							double(st.vehicle_max_correction_m), (unsigned long long)st.vehicle_prediction_failures));
 			shoot(p_in, "vehicle_drive");
+			boost_row(p_in, f, "growler_boost");
+			hold_boost(mapper, false);
 			mapper.script_press(InputMapper::VehicleAction::Camera);
 			enter(Phase::ThirdPerson);
 			return false;
@@ -1020,10 +1062,12 @@ bool VehicleDriveRun::step(Bf3LevelSession &r_session, const VehicleDriveInputs 
 			heading_x_ = std::sin(start_heading_);
 			heading_z_ = std::cos(start_heading_);
 			mapper.script_hold(InputMapper::VehicleAction::Throttle, true);
+			hold_boost(mapper, true);
 			enter(Phase::TankDrive);
 			return false;
 		}
 		case Phase::TankDrive: {
+			sample_boost(f);
 			if (t_ < kTankThrottle) {
 				return false;
 			}
@@ -1039,6 +1083,8 @@ bool VehicleDriveRun::step(Bf3LevelSession &r_session, const VehicleDriveInputs 
 							double(along), double(off), double(3.6f * speed(v->linear_velocity)), int(v->gear),
 							kTankThrottle));
 			shoot(p_in, "tank_drive");
+			boost_row(p_in, f, "tank_boost");
+			hold_boost(mapper, false);
 			start_heading_ = heading(v->rotation);
 			mapper.script_hold(InputMapper::VehicleAction::SteerRight, true);
 			enter(Phase::TankTurn);
