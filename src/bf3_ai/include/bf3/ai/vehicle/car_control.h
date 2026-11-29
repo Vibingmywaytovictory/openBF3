@@ -153,6 +153,7 @@ class CarProgress {
 public:
 	void clear(double p_now);
 	bool check(double p_now, const Vec3 &p_position, float p_throttle, float p_turn);
+	bool left(const Vec3 &p_position) const;
 
 private:
 	Vec3 anchor_{};

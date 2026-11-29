@@ -931,7 +931,7 @@ TEST_SUITE("ai-vehicle") {
 	}
 
 	TEST_CASE("BotNavigation's progress check for a vehicle: throttle held within 4 m for 20 s is no progress; "
-			  "half a second off the throttle or a 4 m move is") {
+			  "half a second off the throttle or a 4 m move is; reverse throttle counts as throttle") {
 		ai::CarProgress p;
 		p.clear(0.0);
 		const ai::Vec3 at{ 10.0f, 0.0f, 10.0f };
@@ -939,8 +939,12 @@ TEST_SUITE("ai-vehicle") {
 		CHECK(p.check(19.5, { 11.0f, 0.0f, 10.0f }, 1.0f, 0.0f));
 		CHECK_FALSE(p.check(20.5, { 12.0f, 0.0f, 12.0f }, 1.0f, 0.0f));
 		CHECK_FALSE(p.check(20.6, at, -1.0f, 0.0f));
-		CHECK(p.check(21.2, at, -1.0f, 0.0f));
-		CHECK(p.check(21.3, at, 1.0f, 0.0f));
+		CHECK_FALSE(p.check(21.2, at, -1.0f, 0.0f));
+		CHECK_FALSE(p.check(21.3, at, 1.0f, 0.0f));
+		CHECK_FALSE(p.left({ 13.0f, 0.0f, 12.0f }));
+		CHECK(p.left({ 14.5f, 0.0f, 10.0f }));
+		CHECK_FALSE(p.check(21.4, at, 0.0f, 0.0f));
+		CHECK(p.check(21.9, at, 0.0f, 0.0f));
 		CHECK(p.check(40.0, { 20.0f, 0.0f, 10.0f }, 1.0f, 0.0f));
 		CHECK(p.check(59.9, { 20.0f, 0.0f, 13.0f }, 0.0f, 1.0f));
 		CHECK_FALSE(p.check(60.1, { 20.0f, 0.0f, 13.0f }, 0.0f, 1.0f));

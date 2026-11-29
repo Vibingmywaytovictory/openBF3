@@ -214,8 +214,12 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	// INFERRED: a driver repaths once its goal moves more than the walker's 8 m goal-move distance.
 	// Settle: the goal move that restarts BAPAMoveToFinding's vehicle path at the pin.
 	if (!path_goal_ || core::vec::horizontal_distance(*path_goal_, *p_goal) > tdm_bot::kGoalMoveMetres) {
+		// STAND-IN: a repath for a moved goal keeps the progress clock (the pin's initPathfinding clears it), so a
+		// boxed-in hull with a moving squad goal is still marked stuck. Settle: when BAPAMoveToFinding repaths a hull.
+		if (!path_goal_) {
+			progress_.clear(now);
+		}
 		path_goal_ = p_goal;
-		progress_.clear(now);
 		memory_.status = 0;
 		request(r_shared, p_slot, kind, position, radius, *p_goal);
 	}
@@ -240,7 +244,12 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	}
 	if (stuck_) {
 		release(forward_speed, r_cmd);
-		stuck_ = !progress_.check(now, position, sim::axis_value(r_cmd.move_forward), 0.0f);
+		// STAND-IN: a stuck hull stays stopped and marked until it leaves its progress radius; the pin's restamps after
+		// 0.5 s stopped and drives the same spot again. Settle: BF2's plan after a failed vehicle move.
+		stuck_ = !progress_.left(position);
+		if (!stuck_) {
+			progress_.clear(now);
+		}
 		return true;
 	}
 	if (!corridor_.move_position(query, position, drive_slack(*r_shared.nav, kind))) {

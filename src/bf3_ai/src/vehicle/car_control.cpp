@@ -792,6 +792,11 @@ float CarAngleDiff::largest(
 	return out;
 }
 
+bool CarProgress::left(const Vec3 &p_position) const {
+	const float dx = anchor_[0] - p_position[0], dy = anchor_[1] - p_position[1], dz = anchor_[2] - p_position[2];
+	return dx * dx + dy * dy + dz * dz > kProgressRadius * kProgressRadius;
+}
+
 void CarProgress::clear(double p_now) {
 	no_throttle_ = p_now;
 	no_progress_ = p_now;
@@ -799,7 +804,9 @@ void CarProgress::clear(double p_now) {
 }
 
 bool CarProgress::check(double p_now, const Vec3 &p_position, float p_throttle, float p_turn) {
-	const float move = std::max(std::max(p_throttle, 0.0f), p_turn);
+	// STAND-IN: reverse throttle is move input; checkProgress's max(throttle, sprint, yaw) restamps a reversing
+	// hull, which can then back and fill in place for good. Settle: BF2's progress rule for a reversing hull.
+	const float move = std::max(std::fabs(p_throttle), p_turn);
 	if (std::fabs(move) <= 0.1f) {
 		if (kStillSeconds < p_now - no_throttle_) {
 			no_progress_ = p_now;
