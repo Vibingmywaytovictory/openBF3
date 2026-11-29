@@ -509,6 +509,10 @@ void HostAiWorld::step(const ServerView &p_view, std::span<const sim::bots::Hear
 		m.players[s].set_vehicle_body(0.0f, kInfantryNavMap);
 		if (const std::optional<VehicleSeat> in = seated ? p_view.server_vehicles()->seat_of(slot) : std::nullopt) {
 			const ServerVehicles &vehicles = *p_view.server_vehicles();
+			// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (updateMemberPos reads the primary
+			// object's position, so every seat of a vehicle stands where its hull does).
+			m.seats[s].place(vehicles.world()->state(sim::VehicleSlot(in->vehicle)).body.com_position, states[s].yaw,
+					states[s].pose);
 			const LevelVehicleKind &kind = vehicles.level()->kinds[vehicles.level()->spawners[in->vehicle].kind];
 			m.players[s].set_vehicle_body(
 					change_vehicle_radius(kind), m.vehicle_query != nullptr ? kVehicleNavMap : kInfantryNavMap);
