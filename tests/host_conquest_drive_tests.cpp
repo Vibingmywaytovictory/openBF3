@@ -77,6 +77,10 @@ struct DriveRun {
 	uint32_t exits_at_reached_flag = 0;
 	uint64_t patrol_spots = 0;
 	uint64_t patrol_redraws = 0;
+	uint64_t defend_windows = 0;
+	uint64_t window_orders = 0;
+	uint64_t window_spots = 0;
+	uint64_t outside_spots = 0;
 	uint64_t avoid_get_outs = 0;
 	std::vector<std::vector<sim::Tick>> exit_ticks;
 };
@@ -221,6 +225,10 @@ DriveRun run_drives(const tt::TdmLevel &p_level, uint64_t p_seed) {
 	out.patrol_spots = stats->squad_patrol_spots.load();
 	out.patrol_redraws = stats->squad_patrol_redraws.load();
 	out.avoid_get_outs = stats->vehicle_avoid_get_outs.load();
+	out.defend_windows = stats->squad_defend_windows.load();
+	out.window_orders = stats->squad_window_orders.load();
+	out.window_spots = stats->squad_window_spots.load();
+	out.outside_spots = stats->squad_outside_spots.load();
 	for (const Drive &d : out.drives) {
 		KindDrive &k = out.kinds[level.spawners[d.vehicle].kind];
 		++k.drives;
@@ -270,6 +278,13 @@ void report(const char *p_row, const DriveRun &p_run, uint64_t p_seed) {
 	std::printf("%s: seed %llu: %llu get-outs by the avoid test at the squad's flag; at most %u exits to foot by one "
 				"bot (slot %u) within a minute\n",
 			p_row, (unsigned long long)p_seed, (unsigned long long)p_run.avoid_get_outs, most, unsigned(slot));
+	std::printf(
+			"%s: seed %llu: %llu defend windows (a squad defending its held area while the enemy holds no takeable "
+			"point), %llu orders by a member inside the held area during one, %llu of them a spot in that area; %llu "
+			"defend spots drawn outside one\n",
+			p_row, (unsigned long long)p_seed, (unsigned long long)p_run.defend_windows,
+			(unsigned long long)p_run.window_orders, (unsigned long long)p_run.window_spots,
+			(unsigned long long)p_run.outside_spots);
 }
 
 void check_drives(const char *p_row, tt::TdmLevel *p_level, uint64_t p_seed, uint32_t p_least_reached) {
@@ -295,7 +310,10 @@ void check_drives(const char *p_row, tt::TdmLevel *p_level, uint64_t p_seed, uin
 	CHECK(reached_tracked > 0u);
 	CHECK(reached_wheeled > 0u);
 	CHECK(reached_tracked + reached_wheeled >= p_least_reached);
-	CHECK(run.patrol_spots > 0u);
+	// WHY: the pin's SquadCoordinator::update drops a squad defending its held area while the enemy holds a takeable
+	// point, so a defend spot is due only inside the window it leaves, to a member ordering from inside that area.
+	CHECK(run.outside_spots == 0u);
+	CHECK(run.window_spots == run.window_orders);
 	CHECK(run.exits_at_flag > 0u);
 	CHECK(run.exits_at_reached_flag > 0u);
 	CHECK(run.avoid_get_outs > 0u);

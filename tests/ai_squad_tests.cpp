@@ -279,7 +279,10 @@ struct World final : SquadWorld, SquadService, SquadStrategy {
 
 	bool is_player_commander(int) const override { return commander; }
 	bool own_all_takeable_control_points(int) const override { return false; }
-	bool have_any_owned_and_takeable_control_points(int) const override { return false; }
+	bool have_any_owned_and_takeable_control_points(int) const override { return enemy_takeable; }
+	int bot_current_area(int, int) const override { return current_area; }
+	bool enemy_takeable = false;
+	int current_area = -1;
 
 	SquadServices services() {
 		SquadServices out;
@@ -760,6 +763,51 @@ TEST_SUITE("ai-squad") {
 		held.assign_squad(&area, { 50.0f, 0.0f, 50.0f }, SquadOrder::Defend, SquadMissionStatus::Accepted);
 		held.update(++plain.tick);
 		CHECK(distance_sq(plain.bots.at(1)->goal.position, { 50.0f, 0.0f, 50.0f }) == 0.0f);
+	}
+
+	TEST_CASE("SquadCoordinator::update: a squad defending its held area keeps the order while the enemy holds no "
+			  "takeable point, a defend window in which its member inside the area draws a spot there; while the enemy "
+			  "holds one the squad is dropped at once and draws none") {
+		World world;
+		AIRandom random(AIRandom::seed_for(11, 1));
+		random.init();
+		SquadPatrolCounts counts;
+		PatrolArea area;
+		PatrolWaypointAreas areas;
+		areas.area = &area;
+		SquadServices services = world.services();
+		services.random = &random;
+		services.patrol = &counts;
+		services.waypoint_areas = &areas;
+		world.current_area = area.index();
+		SquadCoordinator squad(services, 0, 0);
+		join_bots(world, squad, { 1 }, { 45.0f, 0.0f, 45.0f });
+		world.enemy_takeable = true;
+		squad.assign_squad(&area, { 50.0f, 0.0f, 50.0f }, SquadOrder::Defend, SquadMissionStatus::Accepted);
+		squad.update(++world.tick);
+		CHECK(squad.mission_status() == SquadMissionStatus::None);
+		CHECK_FALSE(squad.in_defend_window());
+		CHECK(counts.windows == 0u);
+		CHECK(counts.window_orders == 0u);
+		CHECK(counts.spots == 0u);
+
+		world.enemy_takeable = false;
+		squad.assign_squad(&area, { 50.0f, 0.0f, 50.0f }, SquadOrder::Defend, SquadMissionStatus::Accepted);
+		for (int k = 0; k < 1200 && counts.window_spots == 0u; ++k) {
+			squad.update(++world.tick);
+		}
+		CHECK(squad.mission_status() == SquadMissionStatus::Accepted);
+		CHECK(squad.in_defend_window());
+		CHECK(counts.windows == 1u);
+		CHECK(counts.window_orders >= 1u);
+		CHECK(counts.window_spots == counts.window_orders);
+		CHECK(counts.outside_spots == 0u);
+		CHECK(area.inside(world.bots.at(1)->goal.position));
+
+		world.enemy_takeable = true;
+		squad.update(++world.tick);
+		CHECK(squad.mission_status() == SquadMissionStatus::None);
+		CHECK_FALSE(squad.in_defend_window());
 	}
 
 	TEST_CASE(

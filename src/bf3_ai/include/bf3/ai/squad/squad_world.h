@@ -133,6 +133,11 @@ struct SquadPatrolCounts {
 	uint64_t spots = 0;
 	uint64_t redraws = 0;
 	uint64_t routed = 0;
+	uint64_t windows = 0;
+	uint64_t window_orders = 0;
+	uint64_t window_spots = 0;
+	uint64_t window_drops = 0;
+	uint64_t outside_spots = 0;
 };
 
 struct SquadServices {

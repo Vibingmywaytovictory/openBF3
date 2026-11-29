@@ -398,6 +398,11 @@ void TdmStrategy::step(sim::Tick p_tick) {
 	sh.count(&TdmBotStats::squad_patrol_spots, patrol_counts_.spots);
 	sh.count(&TdmBotStats::squad_patrol_redraws, patrol_counts_.redraws);
 	sh.count(&TdmBotStats::squad_routed_orders, patrol_counts_.routed);
+	sh.count(&TdmBotStats::squad_defend_windows, patrol_counts_.windows);
+	sh.count(&TdmBotStats::squad_window_orders, patrol_counts_.window_orders);
+	sh.count(&TdmBotStats::squad_window_spots, patrol_counts_.window_spots);
+	sh.count(&TdmBotStats::squad_window_drops, patrol_counts_.window_drops);
+	sh.count(&TdmBotStats::squad_outside_spots, patrol_counts_.outside_spots);
 	patrol_counts_ = {};
 	if (sh.stats != nullptr) {
 		for (size_t b = 0; b < cohesion.metres.size(); ++b) {

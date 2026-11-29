@@ -29,6 +29,7 @@ SquadCoordinator::SquadCoordinator(const SquadServices &p_services, int p_side, 
 void SquadCoordinator::update(sim::Tick p_tick) {
 	now_ = p_tick;
 	const SquadStrategy *const strategy = services_.strategy;
+	bool defend_window = false;
 	if (mission_status_ == SquadMissionStatus::Accepted && strategy != nullptr &&
 			!strategy->is_player_commander(side_ + 1)) {
 		if (order_ == SquadOrder::Attack) {
@@ -43,9 +44,15 @@ void SquadCoordinator::update(sim::Tick p_tick) {
 			const int other_side = (side_ == 0) + 1;
 			if (strategy->have_any_owned_and_takeable_control_points(other_side)) {
 				un_assign_squad();
+			} else {
+				defend_window = true;
 			}
 		}
 	}
+	if (defend_window && !defend_window_ && services_.patrol != nullptr) {
+		++services_.patrol->windows;
+	}
+	defend_window_ = defend_window;
 
 	if (members_.empty()) {
 		return;

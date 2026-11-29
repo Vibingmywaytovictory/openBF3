@@ -80,6 +80,9 @@ void SquadMember::update(sim::Tick p_tick) {
 		} else if (bot_ != nullptr && position_valid_) {
 			if (waypoint_urgency() < kDropPathUrgency) {
 				set_have_path(false);
+				if (squad_->in_defend_window() && waypoints_ != nullptr && squad_->services().patrol != nullptr) {
+					++squad_->services().patrol->window_drops;
+				}
 			} else if (!moved_ && distance_sq(ordered_, position_) > kUnmovedDropSq) {
 				set_have_path(false);
 			}
@@ -278,7 +281,14 @@ void SquadMember::move_to_goal_pos() {
 	request.position = position_;
 	request.map = map;
 	request.diameter = vehicle_radius() + vehicle_radius();
-	if (area == nullptr || services.random == nullptr || !area->order_goals(request, *services.random, goals, radius)) {
+	const bool routed = area != nullptr && services.random != nullptr &&
+			area->order_goals(request, *services.random, goals, radius);
+	if (squad_->in_defend_window() && area != nullptr && request.from_area == area->index() &&
+			services.patrol != nullptr) {
+		++services.patrol->window_orders;
+		services.patrol->window_spots += routed && goals.size() == 1 && area->inside(goals.front().first) ? 1u : 0u;
+	}
+	if (!routed) {
 		goals.clear();
 		goals.emplace_back(goal, -1);
 		if (set_waypoints(goals, 0.0f)) {
@@ -302,10 +312,12 @@ bool SquadMember::set_waypoints(const SquadOrderGoals &p_goals, float p_radius) 
 	auto candidate = std::make_unique<WPMoveTo>(p_radius, kStepRadius, p_goals, *areas);
 	const bool same = same_waypoint_list(waypoints_.get(), *candidate);
 	const SquadArea *const area = squad_->squad_strategic_area_assignment();
-	const bool defending = area != nullptr && area->status(side_ + 1) == 0;
+	const bool defending = area != nullptr && area->status(side_ + 1) == 0 && squad_->order() == SquadOrder::Defend;
 	if (defending && !same && squad_->services().patrol != nullptr) {
-		++squad_->services().patrol->spots;
-		squad_->services().patrol->redraws += waypoints_ != nullptr && waypoints_area_ == area->index() ? 1u : 0u;
+		SquadPatrolCounts &counts = *squad_->services().patrol;
+		++counts.spots;
+		counts.redraws += waypoints_ != nullptr && waypoints_area_ == area->index() ? 1u : 0u;
+		counts.outside_spots += squad_->in_defend_window() ? 0u : 1u;
 	}
 	if (same) {
 		return false;

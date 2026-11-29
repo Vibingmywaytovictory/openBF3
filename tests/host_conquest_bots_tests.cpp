@@ -85,6 +85,7 @@ struct ConquestRun {
 	uint64_t patrol_spots = 0;
 	uint64_t patrol_redraws = 0;
 	uint64_t routed_orders = 0;
+	uint64_t defend_windows = 0, window_orders = 0, window_spots = 0, window_drops = 0, outside_spots = 0;
 	std::vector<int> area_point;
 	std::vector<std::string> log;
 };
@@ -231,6 +232,11 @@ ConquestRun run_conquest(const tt::TdmLevel &p_level, uint64_t p_seed) {
 	out.patrol_spots = stats != nullptr ? stats->squad_patrol_spots.load() : 0;
 	out.patrol_redraws = stats != nullptr ? stats->squad_patrol_redraws.load() : 0;
 	out.routed_orders = stats != nullptr ? stats->squad_routed_orders.load() : 0;
+	out.defend_windows = stats != nullptr ? stats->squad_defend_windows.load() : 0;
+	out.window_orders = stats != nullptr ? stats->squad_window_orders.load() : 0;
+	out.window_spots = stats != nullptr ? stats->squad_window_spots.load() : 0;
+	out.window_drops = stats != nullptr ? stats->squad_window_drops.load() : 0;
+	out.outside_spots = stats != nullptr ? stats->squad_outside_spots.load() : 0;
 	if (!r) {
 		out.error = r.error().message;
 		return out;
@@ -260,9 +266,21 @@ void check_orders(const ConquestRun &p_run, uint64_t p_seed) {
 				"of them drawn again in the same area; %llu member orders routed through the strategic areas\n",
 			(unsigned long long)p_seed, (unsigned long long)p_run.patrol_spots,
 			(unsigned long long)p_run.patrol_redraws, (unsigned long long)p_run.routed_orders);
+	std::printf(
+			"host.tdm.conquest_bots: seed %llu: %llu defend windows (a squad defending its held area while the "
+			"enemy holds no takeable point), %llu orders by a member inside the held area during one, %llu of them a "
+			"spot in that area, %llu spots dropped at a path check inside one, %llu defend spots drawn outside one\n",
+			(unsigned long long)p_seed, (unsigned long long)p_run.defend_windows,
+			(unsigned long long)p_run.window_orders, (unsigned long long)p_run.window_spots,
+			(unsigned long long)p_run.window_drops, (unsigned long long)p_run.outside_spots);
 	CHECK(p_run.routed_orders > 0u);
-	CHECK(p_run.patrol_spots > 0u);
-	CHECK(p_run.patrol_redraws > 0u);
+	// WHY: the pin's SquadCoordinator::update drops a squad defending its held area while the enemy holds a takeable
+	// point, so a defend spot is due only inside the window it leaves, to a member ordering from inside that area.
+	CHECK(p_run.outside_spots == 0u);
+	CHECK(p_run.window_spots == p_run.window_orders);
+	if (p_run.window_drops > 0u) {
+		CHECK(p_run.patrol_redraws > 0u);
+	}
 }
 
 void check_seat_fire(const ConquestRun &p_run, uint64_t p_seed) {

@@ -41,6 +41,7 @@ public:
 	int side() const { return side_; }
 	SquadMissionStatus mission_status() const { return mission_status_; }
 	SquadOrder order() const { return order_; }
+	bool in_defend_window() const { return defend_window_; }
 	bool is_squad_assigned_to_area(int p_area_index) const;
 	int strategic_strength(int p_type) const;
 	void squad_position(Vec3 &r_position) const { r_position = squad_position_; }
@@ -88,6 +89,7 @@ private:
 	std::unique_ptr<SquadFormation> formation_;
 	Vec3 squad_position_{};
 	SquadMissionStatus mission_status_ = SquadMissionStatus::None;
+	bool defend_window_ = false;
 	sim::Tick now_ = 0;
 	bool repair_requested_ = false;
 	Vec3 repair_position_{};
