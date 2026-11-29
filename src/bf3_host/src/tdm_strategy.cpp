@@ -2,6 +2,7 @@
 
 #include "ai_world.h"
 #include "tdm_bot_shared.h"
+#include "vehicles/bot_crew.h"
 
 #include "bf3/host/game_server.h"
 #include "bf3/host/server_view.h"
@@ -135,23 +136,26 @@ core::Result<std::unique_ptr<TdmStrategy>> TdmStrategy::create(GameServer &r_ser
 	return s;
 }
 
-void TdmStrategy::add_bot(uint8_t p_slot, ai::BotMain &r_bot) {
+void TdmStrategy::add_bot(uint8_t p_slot, ai::BotMain &r_bot, const sim::bots::Perception *p_perception) {
 	if (p_slot >= bots_.size() || bots_[p_slot] != nullptr) {
 		return;
 	}
 	world_->add_bot(p_slot, false);
+	world_->set_perception_source(p_slot, p_perception);
 	if (!shared_.config->squads) {
 		return;
 	}
 	world_->set_squad_bot(p_slot, &r_bot);
 	bots_[p_slot] = std::make_unique<ai::BotSquad>(r_bot, *world_, service_.get(), tuning_);
 	orders_->add_bot(p_slot, *bots_[p_slot]);
+	sync_units();
 	world_->step(server_.view(), shared_.heard, shared_.firing, server_.current_tick());
 	sync_squads();
 	draw_spawn(p_slot);
 }
 
 void TdmStrategy::remove_bot(uint8_t p_slot) {
+	world_->set_perception_source(p_slot, nullptr);
 	if (p_slot >= bots_.size() || bots_[p_slot] == nullptr) {
 		return;
 	}
@@ -271,6 +275,13 @@ bool TdmStrategy::have_any_owned_and_takeable_control_points(int p_side) const {
 	return sai_[0] != nullptr && sai_[0]->have_any_owned_and_takeable_control_points(p_side);
 }
 
+void TdmStrategy::sync_units() {
+	const size_t slots = server_.view().states().size();
+	for (size_t slot = 0; slot < slots && slot <= UINT8_MAX; ++slot) {
+		world_->set_battle_strengths(uint8_t(slot), unit_battle_strengths(shared_, uint8_t(slot)));
+	}
+}
+
 void TdmStrategy::sync_squads() {
 	const SquadTable &table = rules_->squads();
 	if (table.revision() == revision_) {
@@ -367,6 +378,7 @@ void TdmStrategy::step(sim::Tick p_tick) {
 	stepped_ = p_tick;
 	tick_ = p_tick;
 	TdmShared &sh = shared_;
+	sync_units();
 	world_->step(server_.view(), sh.heard, sh.firing, p_tick);
 	sync_control_points();
 	sync_squads();

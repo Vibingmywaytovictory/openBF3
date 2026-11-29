@@ -2,12 +2,14 @@
 
 #include "../tdm_bot_weapons_vehicles.h"
 #include "bf3/ai/behaviour/behaviours.h"
+#include "bf3/ai/knowledge/knowledge_context.h"
 #include "bf3/ai/vehicle/vehicle_change.h"
 #include "bf3/sim/bots/perception.h"
 #include "bf3/sim/command.h"
 #include "bf3/sim/soldier_state.h"
 #include "bf3/sim/vehicle_model.h"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -38,6 +40,8 @@ ai::ChangeBot change_bot(const TdmShared &p_shared, const ServerVehicles &p_vehi
 ai::ChangeStrengths change_strength_scales(const TdmShared &p_shared);
 ai::EquipmentClass seat_equipment(const TdmShared &p_shared, uint8_t p_slot);
 ai::ChangeStrengths change_soldier_strengths(const TdmShared &p_shared, uint8_t p_slot);
+ai::ChangeStrengths soldier_template_strengths(const TdmShared &p_shared, uint8_t p_slot);
+std::array<int, ai::kBattleStrengthCount> unit_battle_strengths(const TdmShared &p_shared, uint8_t p_slot);
 void ban_vehicle(TdmShared &r_shared, uint8_t p_slot);
 
 class BotCrew {

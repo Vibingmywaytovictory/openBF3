@@ -5,6 +5,8 @@
 #include "vehicles/server_vehicles.h"
 #include "vehicles/vehicle_nav.h"
 
+#include "bf3/ai/knowledge/information.h"
+#include "bf3/ai/knowledge/plug_ins.h"
 #include "bf3/host/server_view.h"
 #include "bf3/host/tdm_rules.h"
 #include "bf3/sim/collision_world.h"
@@ -62,12 +64,58 @@ float tdm_area_temperature(TdmShared &r_shared, const BotStrategicArea &p_area, 
 
 namespace {
 
+using BattleRow = std::array<int, ai::kBattleStrengthCount>;
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIInterface/BFKnowledge/AIObjectUnit.cpp @c47317b (a living soldier is a unit his
+// player occupies; every unit's entry radius is 10).
+class SlotUnit final : public ai::AiObjectUnit {
+public:
+	void set(uint8_t p_slot, int p_side, const BattleRow &p_battle) {
+		slot_ = p_slot;
+		side_ = p_side;
+		battle_ = p_battle;
+	}
+
+	// WHY: the host soldier carries no AI armament, so IPIUnit never divides its ammunition by this.
+	int max_ammo() const override { return -1; }
+	const int *battle_strengths() const override { return battle_.data(); }
+	// STAND-IN: no strategic strengths, as BF3 ships no kit AI template; the areas' and squads' needs read none, as
+	// before the soldiers carried a unit. Settle: kit strategic strengths calculated from the BF2 research install.
+	const int *strategic_strengths() const override { return strategic_.data(); }
+	int equipment_type() const override { return int(ai::EquipmentClass::Infantry); }
+	bool use_no_pathfinding_to_get_to_object() const override { return false; }
+	bool has_exposed_soldier() const override { return false; }
+	bool always_target_soldier() const override { return false; }
+	bool is_occupied() const override { return true; }
+	float cull_distance() const override { return 0.0f; }
+	float cull_distance_sqr() const override { return 0.0f; }
+	float entry_radius() const override { return 10.0f; }
+	ai::AiObject *occupier() const override { return nullptr; }
+	ai::AiObject *occupied_object() const override { return nullptr; }
+	sim::Tick last_player_possession_tick() const override { return 0; }
+	int team_lock() const override { return side_; }
+	bool must_borrow_armament(const ai::AiObject *) const override { return false; }
+	int occupying_player_id() const override { return slot_; }
+	void set_missile_lock_status(int p_status) override { missile_lock_ = p_status; }
+	int missile_lock_status() const override { return missile_lock_; }
+	const ai::Vec3 &entry_position_of_non_mobile() const override { return entry_; }
+
+private:
+	uint8_t slot_ = 0;
+	int side_ = 0;
+	int missile_lock_ = 0;
+	BattleRow battle_{};
+	std::array<int, ai::kStrategicStrengthCount> strategic_{};
+	ai::Vec3 entry_{};
+};
+
 class SlotObject final : public ai::AiObject {
 public:
 	void set_slot(uint8_t p_slot, bool p_perceived) {
 		slot_ = p_slot;
 		name_ = (p_perceived ? "perceived_" : "soldier_") + std::to_string(p_slot);
 	}
+	void set_unit(const BattleRow &p_battle) { unit_.set(slot_, side_, p_battle); }
 	void place(const sim::Vec3 &p_position, uint16_t p_yaw, sim::Pose p_pose) {
 		position_ = p_position;
 		const float yaw = sim::yaw_radians(p_yaw);
@@ -89,7 +137,7 @@ public:
 	ai::AiObjectCover *cover() const override { return nullptr; }
 	ai::AiObjectMobile *mobile() const override { return nullptr; }
 	ai::AiObjectPhysical *physical() const override { return nullptr; }
-	ai::AiObjectUnit *unit() const override { return nullptr; }
+	ai::AiObjectUnit *unit() const override { return &unit_; }
 	uint32_t information(int p_side) const override {
 		return p_side == 1 || p_side == 2 ? handles_[size_t(p_side - 1)] : ai::kNoHandle;
 	}
@@ -125,6 +173,7 @@ private:
 	int side_ = 0;
 	int kit_ = 0;
 	std::array<uint32_t, 2> handles_{ ai::kNoHandle, ai::kNoHandle };
+	mutable SlotUnit unit_;
 };
 
 class SlotPlayer final : public ai::SquadPlayer {
@@ -188,11 +237,17 @@ struct HostAiWorld::Impl {
 	std::array<SlotPlayer, kMaxAiSlots> players;
 	std::array<SlotObject, kMaxAiSlots> seats;
 	std::array<ai::SquadBot *, kMaxAiSlots> squad_bots{};
+	std::array<BattleRow, kMaxAiSlots> battle_rows{};
 	size_t slots = 0;
 	std::array<uint8_t, kMaxAiSlots> alive{};
 	std::array<uint8_t, kMaxAiSlots> teams{};
 	std::vector<uint8_t> bots;
 	std::array<std::unique_ptr<sim::bots::Perception>, kMaxAiSlots> perceptions;
+	std::array<const sim::bots::Perception *, kMaxAiSlots> perception_sources{};
+
+	const sim::bots::Perception *perception_of(uint8_t p_slot) const {
+		return perceptions[p_slot] != nullptr ? perceptions[p_slot].get() : perception_sources[p_slot];
+	}
 	std::unique_ptr<ai::AIStrategicObjectManager> strategic;
 	std::vector<ai::AIStrategicArea *> areas;
 	std::vector<int> owners;
@@ -216,11 +271,17 @@ struct HostAiWorld::Impl {
 		if (h == ai::kNoHandle) {
 			h = factory->request_information_real(ai::kNoHandle, &r_object, 0, 1.0f, tick, 0);
 			if (h != ai::kNoHandle) {
+				factory->request_information_plug_in(h, ai::PlugInRequest::Unit, true);
 				grids[size_t(p_side - 1)]->add_info(h);
 			}
 			return;
 		}
 		grids[size_t(p_side - 1)]->update_position(h);
+		// WHY: the pin re-reads a unit's strengths whenever its object changes (AIObjectUnit::update); a host soldier
+		// changes them by boarding or leaving a seat, which no event reports.
+		if (ai::Information *known = information.information(h); known != nullptr && known->unit() != nullptr) {
+			known->unit()->calculate_strengths();
+		}
 	}
 };
 
@@ -359,6 +420,14 @@ void HostAiWorld::add_bot(uint8_t p_slot, bool p_perceive) {
 	std::sort(m.bots.begin(), m.bots.end());
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotSenses.cpp @c47317b (what a bot senses is added to its side's
+// information grid, which the SAI and the strategic areas read).
+void HostAiWorld::set_perception_source(uint8_t p_slot, const sim::bots::Perception *p_perception) {
+	if (p_slot < kMaxAiSlots) {
+		impl_->perception_sources[p_slot] = p_perception;
+	}
+}
+
 void HostAiWorld::step(const ServerView &p_view, std::span<const sim::bots::HeardShot> p_shots,
 		std::span<const uint8_t> p_firing, sim::Tick p_tick) {
 	Impl &m = *impl_;
@@ -385,6 +454,7 @@ void HostAiWorld::step(const ServerView &p_view, std::span<const sim::bots::Hear
 		SlotObject &own = m.soldiers[s];
 		own.set_side(team);
 		own.set_kit(p_view.kit(slot));
+		own.set_unit(m.battle_rows[s]);
 		own.place(states[s].position, states[s].yaw, states[s].pose);
 		m.players[s].set(team, m.alive[s] != 0, down[s] != 0, p_view.kit(slot));
 		const bool seated = p_view.server_vehicles() != nullptr && p_view.server_vehicles()->seated(slot);
@@ -444,10 +514,11 @@ void HostAiWorld::step(const ServerView &p_view, std::span<const sim::bots::Hear
 	for (int side = 1; side <= 2; ++side) {
 		std::array<const sim::bots::PerceivedEnemy *, kMaxAiSlots> freshest{};
 		for (const uint8_t bot : m.bots) {
-			if (m.teams[bot] != side || m.perceptions[bot] == nullptr) {
+			const sim::bots::Perception *const perception = m.perception_of(bot);
+			if (m.teams[bot] != side || perception == nullptr) {
 				continue;
 			}
-			for (const sim::bots::PerceivedEnemy &e : m.perceptions[bot]->enemies()) {
+			for (const sim::bots::PerceivedEnemy &e : perception->enemies()) {
 				if (!e.detected || e.slot >= kMaxAiSlots) {
 					continue;
 				}
@@ -463,6 +534,7 @@ void HostAiWorld::step(const ServerView &p_view, std::span<const sim::bots::Hear
 				continue;
 			}
 			proxy.set_side(m.teams[s]);
+			proxy.set_unit(m.battle_rows[s]);
 			proxy.place(freshest[s]->last_position, kUnperceivedYaw, sim::Pose::Stand);
 			m.know(side, proxy);
 		}
@@ -480,6 +552,12 @@ void HostAiWorld::set_control_point(size_t p_area, int p_owner, float p_take_ove
 	if (p_area < impl_->owners.size()) {
 		impl_->owners[p_area] = p_owner;
 		impl_->take_over[p_area] = p_take_over;
+	}
+}
+
+void HostAiWorld::set_battle_strengths(uint8_t p_slot, const std::array<int, ai::kBattleStrengthCount> &p_strengths) {
+	if (p_slot < kMaxAiSlots) {
+		impl_->battle_rows[p_slot] = p_strengths;
 	}
 }
 

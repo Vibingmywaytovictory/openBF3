@@ -62,10 +62,12 @@ public:
 	ai::AiWorld world();
 
 	void add_bot(uint8_t p_slot, bool p_perceive = true);
+	void set_perception_source(uint8_t p_slot, const sim::bots::Perception *p_perception);
 	void step(const ServerView &p_view, std::span<const sim::bots::HeardShot> p_shots,
 			std::span<const uint8_t> p_firing, sim::Tick p_tick);
 	void set_area_temperature(size_t p_area, float p_temperature);
 	void set_control_point(size_t p_area, int p_owner, float p_take_over);
+	void set_battle_strengths(uint8_t p_slot, const std::array<int, ai::kBattleStrengthCount> &p_strengths);
 
 	const ai::InformationManager &information() const;
 	const ai::AIInformationGrid &grid(int p_side) const;

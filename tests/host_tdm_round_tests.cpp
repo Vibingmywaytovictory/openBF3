@@ -53,8 +53,8 @@ constexpr bool kRuNtLanded = true;
 
 constexpr float kDeg = sim::kPi / 180.0f;
 
-constexpr uint64_t kReplayDecisionHash = 0x12c4decc639b28a5ull;
-constexpr uint64_t kReplayWorldHash = 0x468c58bc58186962ull;
+constexpr uint64_t kReplayDecisionHash = 0x178a21e7df85ef99ull;
+constexpr uint64_t kReplayWorldHash = 0x9cb1911e1c489c52ull;
 
 void pending_skip(const char *p_row) {
 	std::printf("%s: PENDING (ru, nt): needs run_tdm and the v3 codecs on the branch\n", p_row);

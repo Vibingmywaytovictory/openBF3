@@ -539,7 +539,7 @@ void AiBotSource::admitted(uint8_t p_slot) {
 	}
 	m.bot->set_takes_squads(sh->strategy != nullptr && sh->config->squads);
 	if (sh->strategy != nullptr) {
-		sh->strategy->add_bot(p_slot, *m.bot);
+		sh->strategy->add_bot(p_slot, *m.bot, &m.body.awareness.perception());
 	}
 }
 

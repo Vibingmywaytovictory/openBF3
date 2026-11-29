@@ -47,7 +47,7 @@ public:
 	TdmStrategy(const TdmStrategy &) = delete;
 	TdmStrategy &operator=(const TdmStrategy &) = delete;
 
-	void add_bot(uint8_t p_slot, ai::BotMain &r_bot);
+	void add_bot(uint8_t p_slot, ai::BotMain &r_bot, const sim::bots::Perception *p_perception = nullptr);
 	void remove_bot(uint8_t p_slot);
 	void step(sim::Tick p_tick);
 	std::optional<sim::Vec3> mission(uint8_t p_slot) const;
@@ -83,6 +83,7 @@ public:
 private:
 	TdmStrategy(GameServer &r_server, TdmShared &r_shared);
 	void sync_squads();
+	void sync_units();
 	void sync_control_points();
 	void draw_spawn(uint8_t p_slot);
 	void choose_spawns();
