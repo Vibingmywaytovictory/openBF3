@@ -691,6 +691,9 @@ bool BotCrew::command(tdm_bot::BotBody &r_body, const tdm_bot::BotFrame &p_frame
 			tdm_bot::BotIntent i;
 			r_body.navigation.approach(sh, p_frame.tick, order.goal, 0.0f, kChangeRepathMetres);
 			r_body.walk_facing(p_frame, i);
+			// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviourPattern/BBPChange.cpp @c47317b (on foot, at max speed).
+			// INFERRED: a soldier's max speed is his sprint, as change_bot reads it. Settle: BF2's soldier max speed.
+			i.hold_sprint();
 			const bool aligned = r_body.turn(p_frame, i);
 			r_body.compose(p_frame, r_body.activity, i, aligned, r_cmd);
 			// WHY: Use enters the nearest vehicle in reach, so a press near another vehicle seats the bot there and the
