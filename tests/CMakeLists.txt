@@ -1440,7 +1440,7 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
         -DPROGRAM_MATERIALS=287 -DLOOK_MATERIALS=11)
     set_tests_properties(godot.vehicle_drive.boost PROPERTIES RUN_SERIAL TRUE)
     # WHY: it loads MP_007 in a window and plays the Growler row's whole ride (enter, drive, seats, exit, fire) in the
-    # VDV buggy, whose drawn wheels the owner saw spinning backwards.
+    # VDV buggy, so the drawn wheel roll is read on a second wheeled kind.
     openbf3_godot_row(godot.vehicle_drive.buggy godot_vehicle_drive.cmake WINDOW TIMEOUT 180 ARGS -DBUGGY=1
         -DPROGRAM_MATERIALS=287 -DLOOK_MATERIALS=11)
     set_tests_properties(godot.vehicle_drive.buggy PROPERTIES RUN_SERIAL TRUE)

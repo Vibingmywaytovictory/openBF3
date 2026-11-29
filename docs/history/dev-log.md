@@ -3743,3 +3743,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Wheel roll, KLR650: the bike's reverse exception names what sets it apart (LimitBackwardThrottle on, BackwardThrottleLimit 7, beside 5 reverse gears) and settles on land_drive.cpp's inferred BackwardThrottleLimit reading.
 * Wheel roll, buggy row budget: godot.vehicle_drive.buggy, a row over 30 s, carries the WHY comment docs/testing.md asks for beside its COST.
 * Wheel roll, shared turn: present::wheel_part_frame turns the wheel through turn_about (bf3_present's src/turn_about.h), the axis-and-pivot rotation vehicle_turrets.cpp already had, not a copy of it.
+* Wheel roll, comments: the wheel row's level list carries a WHY, not a row result, the KLR650 STAND-IN settles on the land drive rules, and the buggy row's WHY gives a reason, not history.

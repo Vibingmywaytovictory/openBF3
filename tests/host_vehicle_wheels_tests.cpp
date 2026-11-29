@@ -31,8 +31,8 @@ struct LevelPair {
 	const char *mode;
 };
 
-// SOURCE: host.vehicles.census.all on the install: its 230 level/mode pairs place 27 land blueprints, all of them in
-// these pairs.
+// WHY: between them these pairs place every land blueprint any shipped level/mode pair builds, so each land kind is
+// driven once.
 constexpr LevelPair kWheelLevels[] = {
 	{ "MP_001", "ConquestLarge0" },
 	{ "MP_007", "ConquestLarge0" },
@@ -47,7 +47,7 @@ constexpr LevelPair kWheelLevels[] = {
 constexpr size_t kLandBlueprints = 27;
 
 // STAND-IN: the KLR650 (5 reverse gears, LimitBackwardThrottle on, BackwardThrottleLimit 7) stops and never backs up.
-// Settle: land_drive.cpp's inferred BackwardThrottleLimit reading (R2-G1 E) checked against the bike's reverse.
+// Settle: find in the land drive rules why a held reverse throttle leaves the bike at rest, then drop this exception.
 constexpr std::string_view kNoReverse = "vehicles/xp5/klr650/klr650";
 
 enum Drive : size_t { kForward = 0, kReverse = 1 };
