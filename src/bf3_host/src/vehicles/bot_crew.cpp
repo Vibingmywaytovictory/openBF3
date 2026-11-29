@@ -97,52 +97,44 @@ void seat_aim(const LevelVehicleKind &p_kind, uint8_t p_seat, ai::ChangeSeat &r_
 	}
 }
 
-float ai_row(const core::gameplay::AiWeaponStrengths &p_ai, size_t p_type) {
-	switch (ai::CombatStrengthType(p_type)) {
-		case ai::CombatStrengthType::Infantry:
-			return p_ai.infantry;
-		case ai::CombatStrengthType::LightArmour:
-			return p_ai.light_armour;
-		case ai::CombatStrengthType::HeavyArmour:
-			return p_ai.heavy_armour;
-		case ai::CombatStrengthType::Helicopter:
-			return p_ai.helicopter;
-		default:
-			return 0.0f;
+// STAND-IN: a weapon with a default-instance AIData rates by its template row in a gadget slot or a seat with no
+// authored weapon (C4, the M1A2's remote HMG), else not (the MP443). Settle: how BF3's AI rates such a weapon.
+void add_battle(ai::ChangeStrengths &r_out, const TdmShared &p_shared, const ai::ChangeStrengths &p_scale,
+		const core::gameplay::AiWeaponStrengths &p_ai, const ai::WeaponTemplate *p_template, bool p_unit_authored) {
+	if (!p_ai.authored && p_unit_authored) {
+		return;
 	}
-}
-
-struct BattleScales {
-	ai::ChangeStrengths authored{};
-	ai::ChangeStrengths templates{};
-};
-
-void add_battle(ai::ChangeStrengths &r_out, const BattleScales &p_scales, const core::gameplay::AiWeaponStrengths &p_ai,
-		const ai::WeaponTemplate *p_template) {
 	for (size_t i = 0; i < r_out.size(); ++i) {
-		const float row = p_ai.authored ? ai_row(p_ai, i) * p_scales.authored[i]
-				: p_template != nullptr ? float(p_template->strengths[i]) * p_scales.templates[i]
+		const ai::CombatStrengthType type = ai::CombatStrengthType(i);
+		const float per_minute = p_ai.authored
+				? authored_strength(p_ai, type) * p_shared.weapons->authored_to_template(type)
+				: p_template != nullptr ? float(p_template->strengths[i])
 										: 0.0f;
-		r_out[i] = std::max(r_out[i], row);
+		r_out[i] = std::max(r_out[i], per_minute * p_scale[i]);
 	}
 }
 
-ai::ChangeStrengths change_seat_battle(const TdmShared &p_shared, const BattleScales &p_scales, uint16_t p_kind,
+ai::ChangeStrengths change_seat_battle(const TdmShared &p_shared, const ai::ChangeStrengths &p_scale, uint16_t p_kind,
 		const LevelVehicleKind &p_model, uint8_t p_seat) {
 	ai::ChangeStrengths out{};
 	if (p_model.armament == nullptr || p_shared.weapons == nullptr) {
 		return out;
 	}
+	const auto seat_weapon = [&](const sim::vehicles::ArmamentWeapon &p_weapon) {
+		return p_weapon.seat == int(p_seat) && sim::vehicles::weapon_in_stance(p_weapon, 0);
+	};
+	const bool authored = std::any_of(p_model.armament->weapons.begin(), p_model.armament->weapons.end(),
+			[&](const sim::vehicles::ArmamentWeapon &p_weapon) {
+				return seat_weapon(p_weapon) && p_weapon.ai.authored;
+			});
 	for (size_t w = 0; w < p_model.armament->weapons.size(); ++w) {
 		const sim::vehicles::ArmamentWeapon &weapon = p_model.armament->weapons[w];
-		if (weapon.seat == int(p_seat) && sim::vehicles::weapon_in_stance(weapon, 0)) {
-			add_battle(out, p_scales, weapon.ai, p_shared.weapons->seat_weapon(p_kind, w));
+		if (seat_weapon(weapon)) {
+			add_battle(out, p_shared, p_scale, weapon.ai, p_shared.weapons->seat_weapon(p_kind, w), authored);
 		}
 	}
 	return out;
 }
-
-BattleScales battle_scales(const TdmShared &p_shared);
 
 ai::ChangeSensed sensed_row(const TdmShared &p_shared, const ServerVehicles &p_vehicles,
 		std::span<const ai::ChangeVehicle> p_scene, uint8_t p_slot, const sim::Vec3 &p_at) {
@@ -225,9 +217,7 @@ std::vector<ai::ChangeSensed> change_sensed(const TdmShared &p_shared, const Ser
 	return out;
 }
 
-float counter_scale(
-		const TdmShared &p_shared, KitRole p_kit, uint8_t p_slot, ai::CombatStrengthType p_type, bool p_authored) {
-	const std::vector<core::gameplay::WeaponDef> &defs = p_shared.host.gunplay->level().defs;
+float counter_scale(const TdmShared &p_shared, KitRole p_kit, uint8_t p_slot, ai::CombatStrengthType p_type) {
 	float sum = 0.0f;
 	int count = 0;
 	for (const auto &team : p_shared.host.gunplay->level().kits.loadouts) {
@@ -235,44 +225,31 @@ float counter_scale(
 			if (kit.kit != uint8_t(p_kit)) {
 				continue;
 			}
-			const uint16_t def = kit.defs[p_slot];
-			sum += p_authored ? (def < defs.size() ? ai_row(defs[def].ai, size_t(p_type)) : 0.0f)
-							  : float(p_shared.weapons->of(def, 0).strength(p_type));
+			sum += float(p_shared.weapons->of(kit.defs[p_slot], 0).strength(p_type));
 			++count;
 		}
 	}
 	return sum > 0.0f ? p_shared.host.soldier_top_speed * float(count) / sum : 0.0f;
 }
 
+}
+
 // INFERRED: a strength type's unit is the soldier's top speed over the mean strength of its counter, the assault
 // primaries for Infantry and the engineer launchers for the rest (Infantry's where they rate it 0). Settle: BF2 data.
-ai::ChangeStrengths counter_scales(const TdmShared &p_shared, bool p_authored) {
+ai::ChangeStrengths change_strength_scales(const TdmShared &p_shared) {
 	ai::ChangeStrengths out{};
 	if (p_shared.host.gunplay == nullptr || p_shared.weapons == nullptr || !(p_shared.host.soldier_top_speed > 0.0f)) {
 		return out;
 	}
-	const float infantry =
-			counter_scale(p_shared, KitRole::Assault, kKitSlots[0], ai::CombatStrengthType::Infantry, p_authored);
+	const float infantry = counter_scale(p_shared, KitRole::Assault, kKitSlots[0], ai::CombatStrengthType::Infantry);
 	for (size_t i = 0; i < out.size(); ++i) {
 		const float armour = i == size_t(ai::CombatStrengthType::Infantry)
 				? 0.0f
 				: counter_scale(p_shared, KitRole::Engineer, uint8_t(core::gameplay::WeaponSlot::Gadget1),
-						  ai::CombatStrengthType(i), p_authored);
+						  ai::CombatStrengthType(i));
 		out[i] = armour > 0.0f ? armour : infantry;
 	}
 	return out;
-}
-
-// STAND-IN: authored AIData rates by its Strengths, unauthored by its template row, each over its counters' own,
-// so the M1A2's unauthored remote HMG rates below the T-90's authored one. Settle: an authored profile per weapon.
-BattleScales battle_scales(const TdmShared &p_shared) {
-	return { counter_scales(p_shared, true), counter_scales(p_shared, false) };
-}
-
-}
-
-ai::ChangeStrengths change_strength_scales(const TdmShared &p_shared) {
-	return counter_scales(p_shared, false);
 }
 
 // STAND-IN: a seat in a tracked hull is BF2's Tank class and any other hull's its Car class.
@@ -321,13 +298,21 @@ ai::ChangeStrengths change_soldier_battle(const TdmShared &p_shared, uint8_t p_s
 	if (p_shared.host.gunplay == nullptr || p_shared.weapons == nullptr) {
 		return out;
 	}
-	const BattleScales scales = battle_scales(p_shared);
+	const ai::ChangeStrengths scale = change_strength_scales(p_shared);
 	const tdm_bot::BotArms arms(p_shared.host.gunplay, p_slot);
 	const std::vector<core::gameplay::WeaponDef> &defs = p_shared.host.gunplay->level().defs;
+	const auto slot_def = [&](uint8_t p_slot_index) {
+		return arms.def(p_slot_index) != nullptr ? arms.weapons()->slots[p_slot_index].def : sim::weapons::kNoWeapon;
+	};
+	bool authored = false;
 	for (uint8_t s = 0; s < sim::weapons::kMaxWeaponSlots; ++s) {
-		const uint16_t def = arms.def(s) != nullptr ? arms.weapons()->slots[s].def : sim::weapons::kNoWeapon;
-		if (def < defs.size()) {
-			add_battle(out, scales, defs[def].ai, &tdm_bot::slot_template(p_shared, arms, s));
+		authored = authored || (slot_def(s) < defs.size() && defs[slot_def(s)].ai.authored);
+	}
+	for (uint8_t s = 0; s < sim::weapons::kMaxWeaponSlots; ++s) {
+		const bool gadget = std::find(kGadgetSlots.begin(), kGadgetSlots.end(), s) != kGadgetSlots.end();
+		if (slot_def(s) < defs.size()) {
+			add_battle(out, p_shared, scale, defs[slot_def(s)].ai, &tdm_bot::slot_template(p_shared, arms, s),
+					authored && !gadget);
 		}
 	}
 	return out;
@@ -443,7 +428,7 @@ std::vector<ai::ChangeVehicle> change_vehicles(
 	const ServerView &view = *p_shared.host.view;
 	const std::span<const ServerVehicle> live = p_vehicles.vehicles();
 	std::vector<ai::ChangeVehicle> out(live.size());
-	const BattleScales scales = battle_scales(p_shared);
+	const ai::ChangeStrengths scales = change_strength_scales(p_shared);
 	const std::optional<sim::Vec3> mine = mission_of(p_shared, p_slot);
 	for (size_t i = 0; i < live.size(); ++i) {
 		const ServerVehicle &v = live[i];

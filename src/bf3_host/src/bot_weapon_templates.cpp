@@ -546,7 +546,63 @@ core::Result<std::shared_ptr<const BotWeaponTemplates>> BotWeaponTemplates::crea
 		out->seats_ = seat_arms_of(*weapons, *p_vehicles);
 		out->seat_weapons_ = std::move(*weapons);
 	}
+	out->fit_authored_to_template(p_gunplay, p_vehicles);
 	return std::shared_ptr<const BotWeaponTemplates>(std::move(out));
+}
+
+float authored_strength(const core::gameplay::AiWeaponStrengths &p_ai, ai::CombatStrengthType p_type) {
+	switch (p_type) {
+		case ai::CombatStrengthType::Infantry:
+			return p_ai.infantry;
+		case ai::CombatStrengthType::LightArmour:
+			return p_ai.light_armour;
+		case ai::CombatStrengthType::HeavyArmour:
+			return p_ai.heavy_armour;
+		case ai::CombatStrengthType::Helicopter:
+			return p_ai.helicopter;
+		default:
+			return 0.0f;
+	}
+}
+
+// INFERRED: an authored AIWeaponData row is in the templates' unit times one factor per type, the ratio of the
+// template rows' sum to the authored rows' sum over every weapon with both. Settle: how BF3's AI scales Strengths.
+// STAND-IN: a type no template rates, or no profile rates, takes Infantry's factor. Settle: as above.
+void BotWeaponTemplates::fit_authored_to_template(const GunplayLevel &p_gunplay, const LevelVehicles *p_vehicles) {
+	std::array<double, ai::kCombatStrengthTypeCount> authored{};
+	std::array<double, ai::kCombatStrengthTypeCount> templates{};
+	const auto add = [&](const core::gameplay::AiWeaponStrengths &p_ai, const ai::WeaponTemplate &p_template) {
+		if (!p_ai.authored) {
+			return;
+		}
+		for (size_t t = 0; t < authored.size(); ++t) {
+			authored[t] += authored_strength(p_ai, ai::CombatStrengthType(t));
+			templates[t] += p_template.strengths[t];
+		}
+	};
+	for (size_t d = 0; d < defs_.size() && d < p_gunplay.defs.size(); ++d) {
+		add(p_gunplay.defs[d].ai, *defs_[d].front());
+	}
+	for (size_t k = 0; p_vehicles != nullptr && k < p_vehicles->kinds.size() && k < seat_weapons_.size(); ++k) {
+		const LevelVehicleKind &kind = p_vehicles->kinds[k];
+		for (size_t w = 0; kind.armament != nullptr && w < kind.armament->weapons.size(); ++w) {
+			if (const ai::WeaponTemplate *t = seat_weapon(uint16_t(k), w)) {
+				add(kind.armament->weapons[w].ai, *t);
+			}
+		}
+	}
+	const auto ratio = [&](size_t p_type) {
+		return authored[p_type] > 0.0 && templates[p_type] > 0.0 ? float(templates[p_type] / authored[p_type]) : 0.0f;
+	};
+	const float infantry = ratio(size_t(ai::CombatStrengthType::Infantry));
+	for (size_t t = 0; t < authored_to_template_.size(); ++t) {
+		const float own = ratio(t);
+		authored_to_template_[t] = own > 0.0f ? own : infantry;
+	}
+}
+
+float BotWeaponTemplates::authored_to_template(ai::CombatStrengthType p_type) const {
+	return size_t(p_type) < authored_to_template_.size() ? authored_to_template_[size_t(p_type)] : 0.0f;
 }
 
 const SeatArms &BotWeaponTemplates::seat(uint16_t p_kind, uint8_t p_seat) const {
