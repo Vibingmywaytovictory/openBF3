@@ -82,6 +82,9 @@ struct DriveRun {
 	uint64_t window_spots = 0;
 	uint64_t outside_spots = 0;
 	uint64_t avoid_get_outs = 0;
+	uint64_t armed_driver_checks = 0;
+	uint64_t side_owns_checks = 0;
+	uint64_t side_owns_keeps = 0;
 	std::vector<std::vector<sim::Tick>> exit_ticks;
 };
 
@@ -229,6 +232,9 @@ DriveRun run_drives(const tt::TdmLevel &p_level, uint64_t p_seed) {
 	out.window_orders = stats->squad_window_orders.load();
 	out.window_spots = stats->squad_window_spots.load();
 	out.outside_spots = stats->squad_outside_spots.load();
+	out.armed_driver_checks = stats->vehicle_armed_driver_checks.load();
+	out.side_owns_checks = stats->vehicle_side_owns_checks.load();
+	out.side_owns_keeps = stats->vehicle_side_owns_keeps.load();
 	for (const Drive &d : out.drives) {
 		KindDrive &k = out.kinds[level.spawners[d.vehicle].kind];
 		++k.drives;
@@ -285,6 +291,10 @@ void report(const char *p_row, const DriveRun &p_run, uint64_t p_seed) {
 			p_row, (unsigned long long)p_seed, (unsigned long long)p_run.defend_windows,
 			(unsigned long long)p_run.window_orders, (unsigned long long)p_run.window_spots,
 			(unsigned long long)p_run.outside_spots);
+	std::printf("%s: seed %llu: %llu evaluations of a bot driving an armed vehicle, side_owns_control_points true in "
+				"%llu; %llu of them kept the driver seated where the avoid test would have sent him out\n",
+			p_row, (unsigned long long)p_seed, (unsigned long long)p_run.armed_driver_checks,
+			(unsigned long long)p_run.side_owns_checks, (unsigned long long)p_run.side_owns_keeps);
 }
 
 void check_drives(const char *p_row, tt::TdmLevel *p_level, uint64_t p_seed, uint32_t p_least_reached) {

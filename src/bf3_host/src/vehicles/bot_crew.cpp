@@ -618,6 +618,17 @@ ai::ChangeChoice BotCrew::evaluate(TdmShared &r_shared, uint8_t p_slot, uint32_t
 	bot.known = known;
 	bot.neighbour_offsets = neighbours;
 	const ai::ChangeChoice choice = ai::choose_change(bot, scene);
+	if (bot.vehicle >= 0 && bot.seat == 0 && scene[size_t(bot.vehicle)].seat[0].armed) {
+		r_shared.count(&TdmBotStats::vehicle_armed_driver_checks);
+		r_shared.count(
+				&TdmBotStats::vehicle_side_owns_checks, bot.side_owns_control_points ? uint64_t(1) : uint64_t(0));
+		ai::ChangeBot owning_none = bot;
+		owning_none.side_owns_control_points = false;
+		if (ai::close_and_should_avoid_vehicles(owning_none, scene, bot.vehicle) &&
+				!ai::close_and_should_avoid_vehicles(bot, scene, bot.vehicle)) {
+			r_shared.count(&TdmBotStats::vehicle_side_owns_keeps);
+		}
+	}
 	if (bot.vehicle < 0) {
 		r_shared.count(&TdmBotStats::vehicle_foot_decisions);
 		r_shared.count(&TdmBotStats::vehicle_foot_stay_milli, uint64_t(std::llround(double(choice.current) * 1000.0)));
