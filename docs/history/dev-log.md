@@ -3788,3 +3788,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Tests: the drive rows and conquest_bots check defend spots only in the pin's defend windows (a squad keeps a Defend on its held area while the enemy holds no takeable point): none outside one, one for every order from inside the held area; ai.squad.unit drives the rule.
 * Tests: the drive rows print side_owns_control_points for every armed-driver evaluation and how often it alone keeps the driver seated, the pin's closeAndShouldAvoidVehicles rule.
 * Tests: godot.bot_arrival checks a tank reaching a flag and a jeep's crew getting out (the pin keeps an armed tank driver seated), and frames the crew-out capture on the soldier by a clear sight line.
+* Bots: each vehicle kind's bot max speed is solved once per level (TdmShared::vehicle_max_speed); the Large drive rows are back to under a minute.

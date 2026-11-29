@@ -287,7 +287,7 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	situation.self = uint32_t(seat->vehicle);
 	situation.radius = radius;
 	situation.smallest_radius = smallest;
-	situation.max_speed = change_vehicle_max_speed(*kind.model);
+	situation.max_speed = r_shared.vehicle_max_speed(kind);
 	situation.position = position;
 	situation.facing = hull.forward;
 	situation.velocity = velocity;

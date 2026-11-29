@@ -460,7 +460,7 @@ std::vector<ai::ChangeVehicle> change_vehicles(
 		c.hull_up = hull.up;
 		c.forward = hull.forward;
 		c.radius = change_vehicle_radius(kind);
-		c.max_speed = change_vehicle_max_speed(*kind.model);
+		c.max_speed = p_shared.vehicle_max_speed(kind);
 		c.strength_type = int(vehicle_strength_type(kind));
 		const float full = sim::vehicles::full_vehicle_health(kind.damage);
 		c.health = full > 0.0f ? p_vehicles.health(i).value_or(0.0f) / full : 0.0f;

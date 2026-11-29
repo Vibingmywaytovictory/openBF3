@@ -1,8 +1,10 @@
 #include "tdm_bot_shared.h"
 
 #include "bot_weapon_templates.h"
+#include "vehicles/bot_crew.h"
 
 #include "bf3/host/gunplay.h"
+#include "bf3/host/level_vehicles.h"
 #include "bf3/host/server_view.h"
 #include "bf3/sim/weapons/weapon_sim_def.h"
 
@@ -134,6 +136,15 @@ void TdmShared::begin_tick(sim::Tick p_tick) {
 	}
 }
 
+float TdmShared::vehicle_max_speed(const LevelVehicleKind &p_kind) const {
+	const std::vector<LevelVehicleKind> *kinds = host.vehicles != nullptr ? &host.vehicles->kinds : nullptr;
+	if (kinds != nullptr && !kinds->empty() && &p_kind >= kinds->data() && &p_kind < kinds->data() + kinds->size() &&
+			size_t(&p_kind - kinds->data()) < vehicle_max_speeds.size()) {
+		return vehicle_max_speeds[size_t(&p_kind - kinds->data())];
+	}
+	return p_kind.model != nullptr ? change_vehicle_max_speed(*p_kind.model) : 0.0f;
+}
+
 core::Result<std::shared_ptr<TdmShared>> make_tdm_shared(const TdmBrainHost &p_host, std::shared_ptr<const TdmBotConfig> p_config) {
 	if (p_host.view == nullptr) {
 		return core::make_error("tdm bots: no server view");
@@ -157,6 +168,11 @@ core::Result<std::shared_ptr<TdmShared>> make_tdm_shared(const TdmBrainHost &p_h
 			return core::error_at("tdm bots", weapons.error());
 		}
 		sh->weapons = std::move(*weapons);
+	}
+	if (p_host.vehicles != nullptr) {
+		for (const LevelVehicleKind &kind : p_host.vehicles->kinds) {
+			sh->vehicle_max_speeds.push_back(kind.model != nullptr ? change_vehicle_max_speed(*kind.model) : 0.0f);
+		}
 	}
 	sh->walker.objective_share = std::clamp(sh->config->hunt_share, 0.0f, 1.0f);
 	if (p_host.nav != nullptr && p_host.nav->nav != nullptr) {

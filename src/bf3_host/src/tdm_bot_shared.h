@@ -19,6 +19,7 @@
 namespace bf3::host {
 
 class BotWeaponTemplates;
+struct LevelVehicleKind;
 class HostAiBots;
 class TdmStrategy;
 
@@ -52,6 +53,7 @@ struct TdmShared {
 	std::shared_ptr<TdmStrategy> strategy;
 	std::shared_ptr<HostAiBots> ai;
 	std::shared_ptr<const BotWeaponTemplates> weapons;
+	std::vector<float> vehicle_max_speeds;
 
 	sim::Tick scan_tick = UINT32_MAX;
 	std::vector<uint8_t> teams, alive, was_alive, firing;
@@ -89,6 +91,7 @@ struct TdmShared {
 	sim::Vec3 heat_centre(int p_cell) const;
 
 	void begin_tick(sim::Tick p_tick);
+	float vehicle_max_speed(const LevelVehicleKind &p_kind) const;
 };
 
 }
