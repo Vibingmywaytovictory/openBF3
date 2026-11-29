@@ -72,8 +72,8 @@ public:
 	core::Status step(
 			Tick p_tick, float p_dt, std::span<const ConquestPlayerSample> p_players, LogicRuntime &r_runtime);
 
-	void respawned(uint8_t p_slot, uint8_t p_team);
-	void killed(uint8_t p_team);
+	core::Status respawned(uint8_t p_slot, uint8_t p_team, LogicRuntime &r_runtime);
+	core::Status killed(uint8_t p_team, LogicRuntime &r_runtime);
 	void left(uint8_t p_slot, uint8_t p_team);
 
 	int64_t tickets(uint8_t p_team) const;

@@ -268,6 +268,7 @@ core::Result<LogicRunReport> run_logic_script(std::shared_ptr<const LogicGraph> 
 		return stubs_made.error();
 	}
 	LogicNativeStubs stubs = std::move(*stubs_made);
+	stubs.attach(rt);
 	LogicRunReport report;
 
 	RushSelection rush;
@@ -326,7 +327,6 @@ core::Result<LogicRunReport> run_logic_script(std::shared_ptr<const LogicGraph> 
 		report.tick0 = *tick0;
 		absorb(*tick0);
 	}
-	std::vector<LogicEffect> effects(rt.effects().begin(), rt.effects().end());
 
 	std::vector<Tick> destroy_at(rush.mcoms.size(), 0);
 	std::vector<bool> scheduled(rush.mcoms.size(), false);
@@ -348,7 +348,7 @@ core::Result<LogicRunReport> run_logic_script(std::shared_ptr<const LogicGraph> 
 	}
 	Tick ran = 0;
 	for (Tick t = 1; t <= p_options.ticks && !report.faulted; ++t) {
-		BF3_TRY(stubs.apply(t, effects, rt));
+		stubs.release(t);
 		if (p_options.kind == LogicScriptKind::RushMcoms) {
 			if (t == 1) {
 				for (const uint32_t h : humans) {
@@ -403,7 +403,6 @@ core::Result<LogicRunReport> run_logic_script(std::shared_ptr<const LogicGraph> 
 		if (p_options.kind == LogicScriptKind::RushMcoms) {
 			schedule_from_hits(rt.watched());
 		}
-		effects.assign(rt.effects().begin(), rt.effects().end());
 	}
 	report.ticks = ran;
 	report.trace_hash = rt.trace().hash;
@@ -709,8 +708,12 @@ LogicGateVerdict judge_conquest_timeline(const LogicGraph &p_graph, const LogicR
 				continue;
 			}
 			bool allowed = false;
+			// SOURCE: notes R10-L-timing A1-A3 (a capture's linked Enabled changes land in the capture's own tick, the
+			// one before each check tick).
 			for (size_t k = 1; k < 5; ++k) {
-				allowed = allowed || (e.tick == kConquestCheckTicks[k] && p_expected[r].enabled[k] != p_expected[r].enabled[k - 1]);
+				allowed = allowed ||
+						(e.tick + 1 == kConquestCheckTicks[k] &&
+								p_expected[r].enabled[k] != p_expected[r].enabled[k - 1]);
 			}
 			stray += !allowed;
 		}

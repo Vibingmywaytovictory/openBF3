@@ -433,19 +433,27 @@ core::Status ConquestNatives::step(
 	return core::Status::success();
 }
 
-void ConquestNatives::respawned(uint8_t p_slot, uint8_t p_team) {
+// SOURCE: notes R10-L-timing B1 and C3 (a respawn cost is paid when the counter handles the message, whether the
+// counter is enabled or not, and its Tickets is written there).
+core::Status ConquestNatives::respawned(uint8_t p_slot, uint8_t p_team, LogicRuntime &r_runtime) {
 	for (State::Counter &c : state_->counters) {
 		const double before = c.state.tickets;
 		ticket_respawn(c.data->params, c.state, p_slot, p_team);
 		state_->stats.ticket_respawn_costs += c.state.tickets < before ? 1 : 0;
+		BF3_TRY(state_->publish(c, r_runtime));
 	}
+	return core::Status::success();
 }
 
-void ConquestNatives::killed(uint8_t p_team) {
+// SOURCE: notes R10-L-timing B1 and C3 (a kill cost is paid when the counter handles the message, and its Tickets is
+// written there).
+core::Status ConquestNatives::killed(uint8_t p_team, LogicRuntime &r_runtime) {
 	for (State::Counter &c : state_->counters) {
 		// STAND-IN: no kill sets notes M-CQ2 4's skip flag, whose meaning the notes leave open. Settle: that flag's meaning.
 		ticket_killed(c.data->params, c.state, p_team, false);
+		BF3_TRY(state_->publish(c, r_runtime));
 	}
+	return core::Status::success();
 }
 
 void ConquestNatives::left(uint8_t p_slot, uint8_t p_team) {

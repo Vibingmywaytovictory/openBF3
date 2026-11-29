@@ -314,6 +314,11 @@ struct LogicRuntime::State {
 	bool started = false;
 
 	bool settling = false;
+	bool open = false;
+	bool draining = false;
+	LogicRuntime *self = nullptr;
+	LogicNativeSink *sink = nullptr;
+	std::chrono::steady_clock::time_point opened{};
 	uint32_t property_depth = 0;
 	std::optional<core::Error> fault;
 	LogicTickStats stats;
@@ -574,8 +579,6 @@ struct LogicRuntime::State {
 			return;
 		}
 		LogicEffect e;
-		// INFERRED: a delivery into a native entity takes effect on the next tick. Settle: a note on native entity timing.
-		e.apply_tick = tick + 1;
 		e.node = p_item.target;
 		e.port = p_item.target_port;
 		e.kind = p_item.property ? LogicEffectKind::Property : LogicEffectKind::Event;
@@ -585,6 +588,14 @@ struct LogicRuntime::State {
 		++stats.effects;
 		record(LogicTraceKind::Effect, p_item.source, p_item.source_port, p_item.target, p_item.target_port,
 				p_item.property ? gp::logic_value_hash(p_item.value) : 0, p_item.context.player);
+		// SOURCE: notes R10-L-timing A1-A3 (a linked event or property reaches a native entity's handler at once, in
+		// the firing call's tick).
+		if (sink != nullptr) {
+			const core::Status st = sink->native(e, *self);
+			if (!st.ok()) {
+				set_fault("native entity " + std::to_string(e.node) + ": " + st.error().message);
+			}
+		}
 	}
 
 	void arm(uint32_t p_node, uint32_t p_ticks, TimerWhat p_what, int32_t p_aux, const LogicContext &p_context) {
@@ -1460,6 +1471,10 @@ struct LogicRuntime::State {
 	}
 
 	void drain() {
+		if (draining) {
+			return;
+		}
+		draining = true;
 		while (head < queue.size() && !fault) {
 			// INFERRED: deliveries past the per-tick cap carry over to the next tick in order. Settle: a note on the logic
 			// update budget.
@@ -1469,6 +1484,7 @@ struct LogicRuntime::State {
 			const Item item = queue[head++];
 			deliver(item);
 		}
+		draining = false;
 		if (head == queue.size()) {
 			queue.clear();
 			head = 0;
@@ -1480,6 +1496,45 @@ struct LogicRuntime::State {
 		if (stats.carried_over > 0) {
 			record(LogicTraceKind::CarriedOver, kNoLogicIndex, 0, kNoLogicIndex, 0, stats.carried_over, -1);
 		}
+	}
+
+	void apply_forced(const Forced &p_forced) {
+		++stats.forced;
+		record(LogicTraceKind::Forced, p_forced.node, p_forced.port, kNoLogicIndex, 0,
+				p_forced.property ? gp::logic_value_hash(p_forced.value) : 0, p_forced.context.player);
+		if (p_forced.deliver) {
+			Item it;
+			it.target = p_forced.node;
+			it.target_port = p_forced.port;
+			it.context = p_forced.context;
+			enqueue(it);
+		} else if (p_forced.property) {
+			publish(p_forced.node, p_forced.port, p_forced.value);
+		} else {
+			fire(p_forced.node, p_forced.port, p_forced.context);
+		}
+	}
+
+	// INFERRED: an input forced between ticks waits for the next tick's start, before the natives update.
+	// Settle: notes R10-L-timing NOT FOUND (message delivery against the late pass).
+	core::Status take_forced(const Forced &p_forced) {
+		if (!open) {
+			if (forced.size() >= options.max_queue) {
+				return core::make_error(
+						"logic runtime: more than " + std::to_string(options.max_queue) + " forced inputs");
+			}
+			forced.push_back(p_forced);
+			return core::Status::success();
+		}
+		if (fault) {
+			return *fault;
+		}
+		apply_forced(p_forced);
+		drain();
+		if (fault) {
+			return *fault;
+		}
+		return core::Status::success();
 	}
 
 	void begin_tick() {
@@ -1613,10 +1668,21 @@ struct LogicRuntime::State {
 	}
 };
 
-LogicRuntime::LogicRuntime(std::unique_ptr<State> p_state) :
-		state_(std::move(p_state)) {}
-LogicRuntime::LogicRuntime(LogicRuntime &&) noexcept = default;
-LogicRuntime &LogicRuntime::operator=(LogicRuntime &&) noexcept = default;
+LogicRuntime::LogicRuntime(std::unique_ptr<State> p_state) : state_(std::move(p_state)) {
+	state_->self = this;
+}
+LogicRuntime::LogicRuntime(LogicRuntime &&p_other) noexcept : state_(std::move(p_other.state_)) {
+	if (state_) {
+		state_->self = this;
+	}
+}
+LogicRuntime &LogicRuntime::operator=(LogicRuntime &&p_other) noexcept {
+	state_ = std::move(p_other.state_);
+	if (state_) {
+		state_->self = this;
+	}
+	return *this;
+}
 LogicRuntime::~LogicRuntime() = default;
 
 core::Result<LogicRuntime> LogicRuntime::create(std::shared_ptr<const LogicGraph> p_graph, const LogicRuntimeOptions &p_options) {
@@ -1667,6 +1733,7 @@ core::Result<LogicTickStats> LogicRuntime::start() {
 	const auto t0 = std::chrono::steady_clock::now();
 	s.tick = 0;
 	s.begin_tick();
+	s.open = true;
 	s.init_states();
 	s.settling = true;
 	for (uint32_t i = 0; i < s.nodes.size() && !s.fault; ++i) {
@@ -1691,6 +1758,7 @@ core::Result<LogicTickStats> LogicRuntime::start() {
 		s.auto_start(i);
 	}
 	s.drain();
+	s.open = false;
 	s.finish_tick();
 	s.stats.drain_ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
 	if (s.fault) {
@@ -1699,20 +1767,20 @@ core::Result<LogicTickStats> LogicRuntime::start() {
 	return s.stats;
 }
 
+void LogicRuntime::set_native_sink(LogicNativeSink *p_sink) {
+	state_->sink = p_sink;
+}
+
 core::Status LogicRuntime::force_event(uint32_t p_node, int32_t p_port, LogicContext p_context) {
 	State &s = *state_;
 	if (p_node >= s.nodes.size()) {
 		return core::make_error("logic runtime: forced event node " + std::to_string(p_node) + " out of range");
 	}
-	if (s.forced.size() >= s.options.max_queue) {
-		return core::make_error("logic runtime: more than " + std::to_string(s.options.max_queue) + " forced inputs");
-	}
 	State::Forced f;
 	f.node = p_node;
 	f.port = p_port;
 	f.context = p_context;
-	s.forced.push_back(f);
-	return core::Status::success();
+	return s.take_forced(f);
 }
 
 core::Status LogicRuntime::deliver_event(uint32_t p_node, int32_t p_port, LogicContext p_context) {
@@ -1720,16 +1788,12 @@ core::Status LogicRuntime::deliver_event(uint32_t p_node, int32_t p_port, LogicC
 	if (p_node >= s.nodes.size()) {
 		return core::make_error("logic runtime: delivered event node " + std::to_string(p_node) + " out of range");
 	}
-	if (s.forced.size() >= s.options.max_queue) {
-		return core::make_error("logic runtime: more than " + std::to_string(s.options.max_queue) + " forced inputs");
-	}
 	State::Forced f;
 	f.node = p_node;
 	f.port = p_port;
 	f.deliver = true;
 	f.context = p_context;
-	s.forced.push_back(f);
-	return core::Status::success();
+	return s.take_forced(f);
 }
 
 core::Status LogicRuntime::apply_ghost(const LogicGhost &p_ghost) {
@@ -1759,19 +1823,20 @@ core::Status LogicRuntime::force_property(uint32_t p_node, int32_t p_port, const
 	if (p_node >= s.nodes.size()) {
 		return core::make_error("logic runtime: forced property node " + std::to_string(p_node) + " out of range");
 	}
-	if (s.forced.size() >= s.options.max_queue) {
-		return core::make_error("logic runtime: more than " + std::to_string(s.options.max_queue) + " forced inputs");
-	}
 	State::Forced f;
 	f.node = p_node;
 	f.port = p_port;
 	f.property = true;
 	f.value = p_value;
-	s.forced.push_back(f);
-	return core::Status::success();
+	return s.take_forced(f);
 }
 
 core::Result<LogicTickStats> LogicRuntime::step() {
+	BF3_TRY(begin_step());
+	return end_step();
+}
+
+core::Status LogicRuntime::begin_step() {
 	State &s = *state_;
 	if (!s.started) {
 		return core::make_error("logic runtime: step() before start()");
@@ -1779,12 +1844,16 @@ core::Result<LogicTickStats> LogicRuntime::step() {
 	if (s.fault) {
 		return *s.fault;
 	}
-	const auto t0 = std::chrono::steady_clock::now();
+	if (s.open) {
+		return core::make_error("logic runtime: begin_step() with a tick open");
+	}
 	if (s.tick == std::numeric_limits<Tick>::max()) {
 		return core::make_error("logic runtime: tick counter exhausted");
 	}
+	s.opened = std::chrono::steady_clock::now();
 	++s.tick;
 	s.begin_tick();
+	s.open = true;
 	if (s.pending_ghost) {
 		const LogicGhost ghost = std::move(*s.pending_ghost);
 		s.pending_ghost.reset();
@@ -1797,23 +1866,26 @@ core::Result<LogicTickStats> LogicRuntime::step() {
 		if (s.fault) {
 			break;
 		}
-		++s.stats.forced;
-		s.record(LogicTraceKind::Forced, f.node, f.port, kNoLogicIndex, 0, f.property ? gp::logic_value_hash(f.value) : 0, f.context.player);
-		if (f.deliver) {
-			Item it;
-			it.target = f.node;
-			it.target_port = f.port;
-			it.context = f.context;
-			s.enqueue(it);
-		} else if (f.property) {
-			s.publish(f.node, f.port, f.value);
-		} else {
-			s.fire(f.node, f.port, f.context);
-		}
+		s.apply_forced(f);
 	}
 	s.drain();
+	if (s.fault) {
+		s.open = false;
+		s.finish_tick();
+		return *s.fault;
+	}
+	return core::Status::success();
+}
+
+core::Result<LogicTickStats> LogicRuntime::end_step() {
+	State &s = *state_;
+	if (!s.open) {
+		return core::make_error("logic runtime: end_step() without begin_step()");
+	}
+	s.open = false;
 	s.finish_tick();
-	s.stats.drain_ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+	s.stats.drain_ns = static_cast<uint64_t>(
+			std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - s.opened).count());
 	if (s.fault) {
 		return *s.fault;
 	}

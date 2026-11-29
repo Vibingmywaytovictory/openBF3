@@ -124,25 +124,23 @@ bool UnderFireNatives::enabled(uint32_t p_node) const {
 	return i < triggers_.size() && triggers_[i].enabled;
 }
 
-void UnderFireNatives::apply(Tick p_tick, std::span<const LogicEffect> p_effects) {
-	for (const LogicEffect &e : p_effects) {
-		if (e.apply_tick != p_tick) {
-			continue;
-		}
-		const size_t i = index_of(e.node);
-		if (i >= triggers_.size()) {
-			continue;
-		}
-		Trigger &t = triggers_[i];
-		if (e.kind == LogicEffectKind::Event && e.port == gp::logic_port::kEnable) {
-			t.enabled = true;
-			t.spent = false;
-		} else if (e.kind == LogicEffectKind::Event && e.port == gp::logic_port::kDisable) {
-			t.enabled = false;
-		} else if (e.kind == LogicEffectKind::Property && e.port == gp::logic_port::kEnabled) {
-			t.enabled = value_true(e.value);
-		}
+core::Status UnderFireNatives::native(const LogicEffect &p_effect, LogicRuntime &r_runtime) {
+	(void)r_runtime;
+	const LogicEffect &e = p_effect;
+	const size_t i = index_of(e.node);
+	if (i >= triggers_.size()) {
+		return core::Status::success();
 	}
+	Trigger &t = triggers_[i];
+	if (e.kind == LogicEffectKind::Event && e.port == gp::logic_port::kEnable) {
+		t.enabled = true;
+		t.spent = false;
+	} else if (e.kind == LogicEffectKind::Event && e.port == gp::logic_port::kDisable) {
+		t.enabled = false;
+	} else if (e.kind == LogicEffectKind::Property && e.port == gp::logic_port::kEnabled) {
+		t.enabled = value_true(e.value);
+	}
+	return core::Status::success();
 }
 
 // INFERRED: a hit within Radius of the linked OBBData box fires while Enabled, after Delay, once per CoolDownTime,

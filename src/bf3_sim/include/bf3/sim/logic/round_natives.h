@@ -77,7 +77,9 @@ public:
 	RoundNatives &operator=(RoundNatives &&) noexcept;
 	~RoundNatives();
 
-	core::Status apply(Tick p_tick, std::span<const LogicEffect> p_effects, LogicRuntime &r_runtime);
+	void attach(LogicRuntime &r_runtime, UnderFireNatives *r_under_fire = nullptr);
+	core::Result<LogicTickStats> step(std::span<const ConquestPlayerSample> p_players,
+			std::span<const core::Vec3> p_impacts, LogicRuntime &r_runtime);
 
 	core::Status player_enter(uint8_t p_slot, bool p_bot, LogicRuntime &r_runtime);
 	core::Status player_leave(uint8_t p_slot, LogicRuntime &r_runtime);
@@ -85,8 +87,6 @@ public:
 
 	core::Status player_died(uint8_t p_slot, uint8_t p_team, int p_killer, uint8_t p_killer_team, LogicRuntime &r_runtime);
 	core::Status kill_undone(uint8_t p_killer_team, LogicRuntime &r_runtime);
-	core::Status tick_round(Tick p_tick, LogicRuntime &r_runtime);
-	core::Status conquest_step(Tick p_tick, std::span<const ConquestPlayerSample> p_players, LogicRuntime &r_runtime);
 	ConquestNatives *conquest();
 	const ConquestNatives *conquest() const;
 
@@ -125,6 +125,7 @@ public:
 	std::span<const NativeCoverage> coverage() const;
 
 private:
+	core::Status tick_round(Tick p_tick, LogicRuntime &r_runtime);
 	struct State;
 	explicit RoundNatives(std::unique_ptr<State> p_state);
 	std::unique_ptr<State> state_;

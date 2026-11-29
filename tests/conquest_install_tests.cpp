@@ -69,13 +69,9 @@ struct Match {
 	sim::Tick tick = 0;
 
 	void step(std::span<const ConquestPlayerSample> p_players) {
-		const sim::Tick next = runtime->tick() + 1u;
-		REQUIRE(natives->apply(next, runtime->effects(), *runtime).ok());
-		REQUIRE(natives->tick_round(next, *runtime).ok());
-		REQUIRE(natives->conquest_step(next, p_players, *runtime).ok());
-		REQUIRE(runtime->step().ok());
+		REQUIRE(natives->step(p_players, {}, *runtime).ok());
 		REQUIRE_FALSE(runtime->faulted());
-		tick = next;
+		tick = runtime->tick();
 	}
 };
 
@@ -94,6 +90,7 @@ Match start_match(const ConquestLevel &p_level, const ConquestOptions &p_options
 	REQUIRE_MESSAGE(natives.ok(), (natives.ok() ? std::string() : natives.error().message));
 	m.runtime.emplace(std::move(*rt));
 	m.natives.emplace(std::move(*natives));
+	m.natives->attach(*m.runtime);
 	REQUIRE(m.runtime->start().ok());
 	return m;
 }

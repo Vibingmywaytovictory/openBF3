@@ -156,18 +156,16 @@ void run_bounded(const std::shared_ptr<const LogicGraph> &p_graph, std::mt19937_
 	LogicRuntime rt = std::move(*created);
 	Result<LogicNativeStubs> stubs = LogicNativeStubs::create(p_graph);
 	REQUIRE(stubs.ok());
+	stubs->attach(rt);
 	Result<LogicTickStats> t0 = rt.start();
 	if (!t0) {
 		CHECK(rt.faulted());
 		return;
 	}
 	CHECK(t0->deliveries <= p_options.max_deliveries_per_tick);
-	std::vector<LogicEffect> effects(rt.effects().begin(), rt.effects().end());
 	const uint32_t n = static_cast<uint32_t>(p_graph->nodes().size());
 	for (uint32_t t = 1; t <= p_ticks; ++t) {
-		if (!stubs->apply(t, effects, rt).ok()) {
-			break;
-		}
+		stubs->release(t);
 		if (r_rng() % 4 == 0) {
 			const uint32_t node = static_cast<uint32_t>(r_rng() % n);
 			if (r_rng() & 1) {
@@ -187,7 +185,6 @@ void run_bounded(const std::shared_ptr<const LogicGraph> &p_graph, std::mt19937_
 			return;
 		}
 		CHECK(st->deliveries <= p_options.max_deliveries_per_tick);
-		effects.assign(rt.effects().begin(), rt.effects().end());
 	}
 	CHECK_FALSE(rt.force_event(n + 5, port::kIn).ok());
 

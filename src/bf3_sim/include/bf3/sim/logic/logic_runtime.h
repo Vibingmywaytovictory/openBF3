@@ -58,7 +58,6 @@ enum class LogicEffectKind : uint8_t {
 };
 
 struct LogicEffect {
-	Tick apply_tick = 0;
 	uint32_t node = 0;
 	int32_t port = 0;
 	LogicEffectKind kind = LogicEffectKind::Event;
@@ -157,6 +156,16 @@ struct LogicUnhandledPort {
 };
 inline constexpr size_t kMaxUnhandledPorts = 256;
 
+class LogicRuntime;
+
+class LogicNativeSink {
+public:
+	virtual core::Status native(const LogicEffect &p_effect, LogicRuntime &r_runtime) = 0;
+
+protected:
+	~LogicNativeSink() = default;
+};
+
 class LogicRuntime {
 public:
 	static core::Result<LogicRuntime> create(std::shared_ptr<const LogicGraph> p_graph, const LogicRuntimeOptions &p_options);
@@ -165,6 +174,7 @@ public:
 	~LogicRuntime();
 
 	core::Status watch(uint32_t p_node, int32_t p_port, LogicWatchKind p_kind);
+	void set_native_sink(LogicNativeSink *p_sink);
 
 	core::Result<LogicTickStats> start();
 
@@ -174,6 +184,8 @@ public:
 	core::Status apply_ghost(const LogicGhost &p_ghost);
 
 	core::Result<LogicTickStats> step();
+	core::Status begin_step();
+	core::Result<LogicTickStats> end_step();
 
 	Tick tick() const;
 	const LogicGraph &graph() const;

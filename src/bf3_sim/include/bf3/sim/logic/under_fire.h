@@ -55,11 +55,11 @@ struct UnderFireStats {
 	uint64_t spent = 0;
 };
 
-class UnderFireNatives {
+class UnderFireNatives final : public LogicNativeSink {
 public:
 	explicit UnderFireNatives(std::shared_ptr<const UnderFireParams> p_params);
 
-	void apply(Tick p_tick, std::span<const LogicEffect> p_effects);
+	core::Status native(const LogicEffect &p_effect, LogicRuntime &r_runtime) override;
 	core::Status impacts(Tick p_tick, std::span<const core::Vec3> p_points, LogicRuntime &r_runtime);
 	void reset();
 

@@ -413,6 +413,7 @@ struct TdmRules::Impl {
 		if (native_config.params && native_config.params->under_fire) {
 			under_fire.emplace(native_config.params->under_fire);
 		}
+		natives->attach(*runtime, under_fire ? &*under_fire : nullptr);
 		core::Result<lg::LogicTickStats> started = runtime->start();
 		if (!started) {
 			return core::error_at("tdm rules: logic start", started.error());
@@ -1197,18 +1198,11 @@ core::Status TdmRules::step(uint32_t p_tick, const ServerView &p_view, const Gun
 		if (p_tick - m.base != next) {
 			m.base = p_tick - next;
 		}
-		core::Status st = m.natives->apply(next, m.runtime->effects(), *m.runtime);
-		if (st.ok()) {
-			st = m.natives->tick_round(next, *m.runtime);
-		}
-		if (st.ok() && m.under_fire) {
-			m.under_fire->apply(next, m.runtime->effects());
+		if (m.under_fire) {
 			append_hit_points(p_gunplay.step_output(), m.hit_points);
-			st = m.under_fire->impacts(next, m.hit_points, *m.runtime);
 		}
-		m.hit_points.clear();
-		if (st.ok() && m.natives->conquest() != nullptr) {
-			std::vector<lg::ConquestPlayerSample> players;
+		std::vector<lg::ConquestPlayerSample> players;
+		if (m.natives->conquest() != nullptr) {
 			for (size_t i = 0; i < m.slots.size() && i < r_states.size() && i < lg::kConquestSlots; ++i) {
 				const Impl::Slot &s = m.slots[i];
 				if (s.connected) {
@@ -1216,19 +1210,20 @@ core::Status TdmRules::step(uint32_t p_tick, const ServerView &p_view, const Gun
 							r_states[i].position });
 				}
 			}
-			st = m.natives->conquest_step(next, players, *m.runtime);
+		}
+		core::Status st = core::Status::success();
+		core::Result<lg::LogicTickStats> stepped = m.natives->step(players, m.hit_points, *m.runtime);
+		m.hit_points.clear();
+		if (!stepped) {
+			st = stepped.error();
+		} else if (m.runtime->faulted() && m.runtime->fault() != nullptr) {
+			st = *m.runtime->fault();
+		}
+		if (m.natives->conquest() != nullptr) {
 			for (const uint8_t slot : m.natives->conquest()->take_kills()) {
 				if (slot < m.slots.size() && m.slots[slot].alive) {
 					m.slots[slot].suicide = true;
 				}
-			}
-		}
-		if (st.ok()) {
-			core::Result<lg::LogicTickStats> stepped = m.runtime->step();
-			if (!stepped) {
-				st = stepped.error();
-			} else if (m.runtime->faulted() && m.runtime->fault() != nullptr) {
-				st = *m.runtime->fault();
 			}
 		}
 		if (!st.ok()) {

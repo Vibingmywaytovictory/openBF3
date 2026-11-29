@@ -70,7 +70,7 @@ LogicValue int_value(int64_t p_value) {
 
 }
 
-struct RoundNatives::State {
+struct RoundNatives::State final : LogicNativeSink {
 	std::shared_ptr<const gp::LogicGraph> graph;
 	RoundNativeConfig config;
 	RoundNativeParams params;
@@ -91,11 +91,12 @@ struct RoundNatives::State {
 	struct Over {
 		uint32_t node = 0;
 		uint8_t team = 0;
-		bool armed = false;
+		bool running = false;
 	};
 	std::vector<Over> overs;
 	std::vector<uint32_t> pre_rounds, humans;
 	std::vector<bool> enabled;
+	UnderFireNatives *under_fire = nullptr;
 
 	RoundPhase phase = RoundPhase::PreRound;
 	uint8_t winner = 0;
@@ -211,6 +212,155 @@ struct RoundNatives::State {
 		}
 		balance_candidate = best_bot >= 0 ? best_bot : best_human;
 	}
+
+	core::Status publish_limits(LogicRuntime &r_runtime) {
+		if (published) {
+			return core::Status::success();
+		}
+		published = true;
+		for (Counter &c : counters) {
+			BF3_TRY(r_runtime.force_property(c.node, kKillLimit, int_value(limit_of(c))));
+			BF3_TRY(publish_counter(c, r_runtime));
+		}
+		return core::Status::success();
+	}
+
+	core::Status native(const LogicEffect &p_effect, LogicRuntime &r_runtime) override {
+		const LogicEffect &e = p_effect;
+		tick = r_runtime.tick();
+		const gp::LogicGraph &g = *graph;
+		if (e.node >= g.nodes().size() || !is_native(g.nodes()[e.node].type)) {
+			return core::make_error(
+					"round natives: effect into node " + std::to_string(e.node) + ", which is not native");
+		}
+		if (under_fire != nullptr) {
+			BF3_TRY(under_fire->native(e, r_runtime));
+		}
+		const T type = g.nodes()[e.node].type;
+		NativeCoverage *cov = coverage_of(type);
+		if (conquest && conquest->handles(e.node)) {
+			BF3_TRY(conquest->effect(e, r_runtime));
+			if (type == T::CapturePoint || type == T::TicketCounter || type == T::CombatAreaTrigger) {
+				if (cov != nullptr) {
+					++cov->handled;
+				}
+				return core::Status::success();
+			}
+		}
+		if (!handled_type(type)) {
+			if (cov != nullptr) {
+				++cov->recorded;
+			}
+			BF3_TRY(stubs->native(e, r_runtime));
+			return timeline_status();
+		}
+		const D dir = e.kind == LogicEffectKind::Property ? D::PropertyIn : D::EventIn;
+		const std::optional<NativePortBinding> b = native_port(type, dir, e.port);
+		const M meaning = b ? b->meaning : M::Recorded;
+		bool handled = true;
+		switch (meaning) {
+			case M::Enabled:
+			case M::Enable:
+			case M::Disable: {
+				const bool on = meaning == M::Enable || (meaning == M::Enabled && value_bool(e.value));
+				if (enabled[e.node] != on) {
+					enabled[e.node] = on;
+					note(e.node, NativeTimelineEntry::What::Enabled, on ? 1 : 0);
+				}
+				if (type == T::InputRestriction && !on) {
+					restricted = false;
+				}
+				break;
+			}
+			// SOURCE: notes R10-L-timing C2 (RoundStarted starts a stopped RoundOver).
+			case M::RoundStarted:
+				for (Over &o : overs) {
+					if (o.node == e.node) {
+						o.running = true;
+					}
+				}
+				note(e.node, NativeTimelineEntry::What::RoundOver, 0);
+				break;
+			// SOURCE: notes R10-L-timing C2 and C4 (TeamWins acts only while its RoundOver runs: it stops it, names its
+			// own Team the winner and fires OnRoundOver at once; it reads no tickets).
+			case M::TeamWins:
+				for (Over &o : overs) {
+					if (o.node == e.node && o.running) {
+						o.running = false;
+						winner = o.team;
+						phase = RoundPhase::RoundOver;
+						note(e.node, NativeTimelineEntry::What::RoundOver, winner);
+						BF3_TRY(r_runtime.force_event(
+								e.node, gp::logic_port::kOnRoundOver, LogicContext{ -1, winner }));
+					}
+				}
+				break;
+			// SOURCE: notes R10-L-timing C2 (StopTime stops a running RoundOver).
+			case M::StopTime:
+				for (Over &o : overs) {
+					if (o.node == e.node) {
+						o.running = false;
+					}
+				}
+				note(e.node, NativeTimelineEntry::What::Input, e.port);
+				break;
+			case M::UnSpawnAllSoldiers:
+				unspawn_flag = true;
+				note(e.node, NativeTimelineEntry::What::Input, e.port);
+				break;
+			// STAND-IN: AutoTeam's PlayerEnter and DisableAllowedToSpawnOn change nothing. Settle: a note on AutoTeam.
+			case M::PlayerEnter:
+			case M::DisableAllowedToSpawnOn:
+
+				break;
+			case M::Activate:
+				if (type == T::InputRestriction && enabled[e.node]) {
+					restricted = true;
+				}
+				break;
+			case M::Deactivate:
+				if (type == T::InputRestriction) {
+					restricted = false;
+				}
+				break;
+			case M::RestartLevel:
+				restart_flag = true;
+				phase = RoundPhase::Restarting;
+				note(e.node, NativeTimelineEntry::What::Input, e.port);
+				break;
+			default:
+
+				// INFERRED: LevelControl's unnamed event input (the post-round Delay's) ends the level like
+				// RestartLevel. Settle: that input's name.
+				if (type == T::LevelControl && dir == D::EventIn) {
+					level_end_flag = true;
+					phase = RoundPhase::Restarting;
+					note(e.node, NativeTimelineEntry::What::Input, e.port);
+				} else if ((type == T::CharacterSpawn || type == T::AlternateSpawn) && dir == D::PropertyIn &&
+						e.port == id("BlueprintTransform")) {
+				} else {
+					handled = false;
+				}
+				break;
+		}
+		if (cov != nullptr) {
+			if (handled) {
+				++cov->handled;
+			} else {
+				++cov->recorded;
+				note(e.node, NativeTimelineEntry::What::Input, e.port);
+			}
+		}
+		return timeline_status();
+	}
+
+	core::Status timeline_status() const {
+		if (timeline_full) {
+			return core::make_error("round natives: the timeline holds more than " +
+					std::to_string(kMaxNativeTimelineEntries) + " entries");
+		}
+		return core::Status::success();
+	}
 };
 
 RoundNatives::RoundNatives(std::unique_ptr<State> p_state) :
@@ -314,150 +464,6 @@ core::Result<RoundNatives> RoundNatives::create(std::shared_ptr<const gp::LogicG
 	return RoundNatives(std::move(state));
 }
 
-core::Status RoundNatives::apply(Tick p_tick, std::span<const LogicEffect> p_effects, LogicRuntime &r_runtime) {
-	State &s = *state_;
-	s.tick = p_tick;
-	const gp::LogicGraph &g = *s.graph;
-	if (!s.published) {
-
-		s.published = true;
-		for (State::Counter &c : s.counters) {
-			BF3_TRY(r_runtime.force_property(c.node, kKillLimit, int_value(s.limit_of(c))));
-			BF3_TRY(s.publish_counter(c, r_runtime));
-		}
-	}
-	std::vector<LogicEffect> rest;
-	int32_t wins_node = -1;
-	for (const LogicEffect &e : p_effects) {
-		if (e.apply_tick != p_tick) {
-			continue;
-		}
-		if (e.node >= g.nodes().size() || !is_native(g.nodes()[e.node].type)) {
-			return core::make_error("round natives: effect into node " + std::to_string(e.node) + ", which is not native");
-		}
-		const T type = g.nodes()[e.node].type;
-		NativeCoverage *cov = s.coverage_of(type);
-		if (s.conquest && s.conquest->handles(e.node)) {
-			BF3_TRY(s.conquest->effect(e, r_runtime));
-			if (type == T::CapturePoint || type == T::TicketCounter || type == T::CombatAreaTrigger) {
-				if (cov != nullptr) {
-					++cov->handled;
-				}
-				continue;
-			}
-		}
-		if (!handled_type(type)) {
-			if (cov != nullptr) {
-				++cov->recorded;
-			}
-			rest.push_back(e);
-			continue;
-		}
-		const D dir = e.kind == LogicEffectKind::Property ? D::PropertyIn : D::EventIn;
-		const std::optional<NativePortBinding> b = native_port(type, dir, e.port);
-		const M meaning = b ? b->meaning : M::Recorded;
-		bool handled = true;
-		switch (meaning) {
-			case M::Enabled:
-			case M::Enable:
-			case M::Disable: {
-				const bool on = meaning == M::Enable || (meaning == M::Enabled && value_bool(e.value));
-				if (s.enabled[e.node] != on) {
-					s.enabled[e.node] = on;
-					s.note(e.node, NativeTimelineEntry::What::Enabled, on ? 1 : 0);
-				}
-				if (type == T::InputRestriction && !on) {
-					s.restricted = false;
-				}
-				break;
-			}
-			case M::RoundStarted:
-				for (State::Over &o : s.overs) {
-					if (o.node == e.node) {
-						o.armed = true;
-					}
-				}
-				s.note(e.node, NativeTimelineEntry::What::RoundOver, 0);
-				break;
-			// INFERRED: TeamWins ends the round only on a RoundOver armed by RoundStarted, the lowest node winning a tick's
-			// tie. Settle: a note on RoundOverEntityData.
-			case M::TeamWins:
-				for (const State::Over &o : s.overs) {
-					if (o.node == e.node && o.armed && s.winner == 0 && s.phase == RoundPhase::InRound && o.team != 0 &&
-							(wins_node < 0 || int32_t(e.node) < wins_node)) {
-						wins_node = int32_t(e.node);
-					}
-				}
-				break;
-			case M::StopTime:
-				s.note(e.node, NativeTimelineEntry::What::Input, e.port);
-				break;
-			case M::UnSpawnAllSoldiers:
-				s.unspawn_flag = true;
-				s.note(e.node, NativeTimelineEntry::What::Input, e.port);
-				break;
-			// STAND-IN: AutoTeam's PlayerEnter and DisableAllowedToSpawnOn change nothing. Settle: a note on AutoTeam.
-			case M::PlayerEnter:
-			case M::DisableAllowedToSpawnOn:
-
-				break;
-			case M::Activate:
-				if (type == T::InputRestriction && s.enabled[e.node]) {
-					s.restricted = true;
-				}
-				break;
-			case M::Deactivate:
-				if (type == T::InputRestriction) {
-					s.restricted = false;
-				}
-				break;
-			case M::RestartLevel:
-				s.restart_flag = true;
-				s.phase = RoundPhase::Restarting;
-				s.note(e.node, NativeTimelineEntry::What::Input, e.port);
-				break;
-			default:
-
-				// INFERRED: LevelControl's unnamed event input (the post-round Delay's) ends the level like RestartLevel.
-				// Settle: that input's name.
-				if (type == T::LevelControl && dir == D::EventIn) {
-					s.level_end_flag = true;
-					s.phase = RoundPhase::Restarting;
-					s.note(e.node, NativeTimelineEntry::What::Input, e.port);
-				} else if ((type == T::CharacterSpawn || type == T::AlternateSpawn) && dir == D::PropertyIn &&
-						e.port == id("BlueprintTransform")) {
-
-				} else {
-					handled = false;
-				}
-				break;
-		}
-		if (cov != nullptr) {
-			if (handled) {
-				++cov->handled;
-			} else {
-				++cov->recorded;
-				s.note(e.node, NativeTimelineEntry::What::Input, e.port);
-			}
-		}
-	}
-	if (wins_node >= 0) {
-		for (const State::Over &o : s.overs) {
-			if (int32_t(o.node) == wins_node) {
-				s.winner = o.team;
-			}
-		}
-		s.phase = RoundPhase::RoundOver;
-		s.note(uint32_t(wins_node), NativeTimelineEntry::What::RoundOver, s.winner);
-		BF3_TRY(r_runtime.force_event(uint32_t(wins_node), gp::logic_port::kOnRoundOver, LogicContext{ -1, s.winner }));
-	}
-	BF3_TRY(s.stubs->apply(p_tick, rest, r_runtime));
-	if (s.timeline_full) {
-		return core::make_error("round natives: the timeline holds more than " + std::to_string(kMaxNativeTimelineEntries) + " entries");
-	}
-	return core::Status::success();
-}
-
 core::Status RoundNatives::player_enter(uint8_t p_slot, bool p_bot, LogicRuntime &r_runtime) {
 	State &s = *state_;
 	if (s.entered[p_slot]) {
@@ -513,7 +519,7 @@ core::Status RoundNatives::player_leave(uint8_t p_slot, LogicRuntime &r_runtime)
 core::Status RoundNatives::player_spawned(uint8_t p_slot, uint8_t p_team, bool p_revived, LogicRuntime &r_runtime) {
 	State &s = *state_;
 	if (s.conquest && !p_revived) {
-		s.conquest->respawned(p_slot, p_team);
+		BF3_TRY(s.conquest->respawned(p_slot, p_team, r_runtime));
 	}
 	for (const uint32_t h : s.humans) {
 		BF3_TRY(r_runtime.force_event(h, kOnPlayerSpawned, LogicContext{ int32_t(p_slot), p_team }));
@@ -524,7 +530,7 @@ core::Status RoundNatives::player_spawned(uint8_t p_slot, uint8_t p_team, bool p
 core::Status RoundNatives::player_died(uint8_t p_slot, uint8_t p_team, int p_killer, uint8_t p_killer_team, LogicRuntime &r_runtime) {
 	State &s = *state_;
 	if (s.conquest) {
-		s.conquest->killed(p_team);
+		BF3_TRY(s.conquest->killed(p_team, r_runtime));
 	}
 	for (const uint32_t h : s.humans) {
 		BF3_TRY(r_runtime.force_event(h, kOnPlayerDied, LogicContext{ int32_t(p_slot), p_team }));
@@ -577,7 +583,6 @@ core::Status RoundNatives::kill_undone(uint8_t p_killer_team, LogicRuntime &r_ru
 
 core::Status RoundNatives::tick_round(Tick p_tick, LogicRuntime &r_runtime) {
 	State &s = *state_;
-	s.tick = p_tick;
 	if (s.phase != RoundPhase::PreRound) {
 		return core::Status::success();
 	}
@@ -602,16 +607,39 @@ core::Status RoundNatives::tick_round(Tick p_tick, LogicRuntime &r_runtime) {
 	return core::Status::success();
 }
 
-core::Status RoundNatives::conquest_step(
-		Tick p_tick, std::span<const ConquestPlayerSample> p_players, LogicRuntime &r_runtime) {
+void RoundNatives::attach(LogicRuntime &r_runtime, UnderFireNatives *r_under_fire) {
+	state_->under_fire = r_under_fire;
+	r_runtime.set_native_sink(state_.get());
+}
+
+core::Result<LogicTickStats> RoundNatives::step(std::span<const ConquestPlayerSample> p_players,
+		std::span<const core::Vec3> p_impacts, LogicRuntime &r_runtime) {
 	State &s = *state_;
-	s.tick = p_tick;
-	if (!s.conquest) {
-		return core::Status::success();
+	BF3_TRY(r_runtime.begin_step());
+	const Tick tick = r_runtime.tick();
+	s.tick = tick;
+	// INFERRED: one tick runs PreRound, then UnderFire, then Conquest (its points before its counters).
+	// Settle: notes R10-L-timing B3 (the cross-list order is not found).
+	core::Status st = s.publish_limits(r_runtime);
+	if (st.ok()) {
+		st = tick_round(tick, r_runtime);
 	}
-	// INFERRED: the conquest rules step every 60 Hz tick with its dt; notes M-CQ1 infer a 30 Hz tick. Settle: the
-	// server's tick rate.
-	return s.conquest->step(p_tick, 1.0f / float(kSimHz), p_players, r_runtime);
+	if (st.ok() && s.under_fire != nullptr) {
+		st = s.under_fire->impacts(tick, p_impacts, r_runtime);
+	}
+	// STAND-IN: the conquest rules step every 60 Hz tick with its dt, where notes R10-L-timing B2 update a counter
+	// every 5th 30 Hz tick with dt 5/30 s and a random phase. Settle: build R10-L-timing B2.
+	if (st.ok() && s.conquest) {
+		st = s.conquest->step(tick, 1.0f / float(kSimHz), p_players, r_runtime);
+	}
+	core::Result<LogicTickStats> ended = r_runtime.end_step();
+	if (!st.ok()) {
+		return st.error();
+	}
+	if (ended.ok()) {
+		BF3_TRY(s.timeline_status());
+	}
+	return ended;
 }
 
 ConquestNatives *RoundNatives::conquest() {

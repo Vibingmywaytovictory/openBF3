@@ -98,7 +98,9 @@ public:
 	LogicNativeStubs &operator=(LogicNativeStubs &&) noexcept;
 	~LogicNativeStubs();
 
-	core::Status apply(Tick p_tick, std::span<const LogicEffect> p_effects, LogicRuntime &r_runtime);
+	void attach(LogicRuntime &r_runtime);
+	core::Status native(const LogicEffect &p_effect, LogicRuntime &r_runtime);
+	void release(Tick p_tick);
 
 	core::Status player_enter(uint32_t p_human_player, LogicContext p_player, LogicRuntime &r_runtime);
 

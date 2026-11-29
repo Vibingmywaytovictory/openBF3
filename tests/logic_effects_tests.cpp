@@ -348,12 +348,12 @@ TEST_SUITE("logic-effects") {
 			sim::logic::LogicRuntimeOptions ro;
 			core::Result<sim::logic::LogicRuntime> rt = sim::logic::LogicRuntime::create(server_graph, ro);
 			REQUIRE(rt.ok());
-			REQUIRE(rt->start().ok());
 			sim::logic::UnderFireNatives natives(*params);
+			rt->set_native_sink(&natives);
+			REQUIRE(rt->start().ok());
 			std::vector<sim::logic::LogicNetworkedEvent> sent;
 			for (int t = 0; t < 28 * 60; ++t) {
-				const sim::Tick next = rt->tick() + 1u;
-				natives.apply(next, rt->effects());
+				REQUIRE(rt->begin_step().ok());
 				std::vector<core::Vec3> points;
 				if (t == 30 || t == 31 || t == 4 * 60 || t == 27 * 60) {
 					for (const sim::logic::UnderFireTriggerData &d : (*params)->triggers) {
@@ -365,8 +365,8 @@ TEST_SUITE("logic-effects") {
 						points.push_back(p);
 					}
 				}
-				REQUIRE(natives.impacts(next, points, *rt).ok());
-				REQUIRE(rt->step().ok());
+				REQUIRE(natives.impacts(rt->tick(), points, *rt).ok());
+				REQUIRE(rt->end_step().ok());
 				for (const sim::logic::LogicNetworkedEvent &e : rt->networked()) {
 					sent.push_back(e);
 				}

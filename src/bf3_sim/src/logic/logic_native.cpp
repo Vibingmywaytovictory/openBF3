@@ -128,7 +128,7 @@ std::optional<NativePortBinding> native_port(LogicTypeId p_type, NativePortDir p
 	return std::nullopt;
 }
 
-struct LogicNativeStubs::State {
+struct LogicNativeStubs::State final : LogicNativeSink {
 	std::shared_ptr<const gp::LogicGraph> graph;
 	std::vector<std::optional<NativeStubState>> stubs;
 	std::vector<NativeTimelineEntry> timeline;
@@ -160,6 +160,62 @@ struct LogicNativeStubs::State {
 			s.enabled = p_enabled;
 			note(p_node, NativeTimelineEntry::What::Enabled, p_enabled ? 1 : 0);
 		}
+	}
+
+	// STAND-IN: a native type with no handler keeps only its Enabled, owner and ticket state; its other ports are
+	// recorded and dropped (Objective, GameInteraction, LifeCounter and others). Settle: build those natives.
+	core::Status native(const LogicEffect &p_effect, LogicRuntime &r_runtime) override {
+		const LogicEffect &e = p_effect;
+		tick = r_runtime.tick();
+		const gp::LogicGraph &g = *graph;
+		if (e.node >= stubs.size() || !stubs[e.node]) {
+			return core::make_error(
+					"logic natives: effect into node " + std::to_string(e.node) + ", which is not native");
+		}
+		const LogicTypeId type = g.nodes()[e.node].type;
+		const D dir = e.kind == LogicEffectKind::Property ? D::PropertyIn : D::EventIn;
+		const std::optional<NativePortBinding> b = native_port(type, dir, e.port);
+		const M meaning = b ? b->meaning : M::Recorded;
+		NativeStubState &st = *stubs[e.node];
+		switch (meaning) {
+			case M::Enabled: {
+				const LogicValue &v = e.value;
+				const bool on = v.kind == LogicValue::Kind::Bool
+						? v.b
+						: (v.kind == LogicValue::Kind::Float ? v.f != 0.0 : v.i != 0);
+				set_enabled(e.node, on);
+				break;
+			}
+			case M::Enable:
+				set_enabled(e.node, true);
+				break;
+			case M::Disable:
+				set_enabled(e.node, false);
+				break;
+			// STAND-IN: Spawn answers OnSpawned at once and spawns nothing. Settle: build the spawners.
+			case M::Spawn:
+				++st.spawn_requests;
+				note(e.node, NativeTimelineEntry::What::Spawned, 1);
+				BF3_TRY(r_runtime.force_event(e.node, id("OnSpawned"), e.context));
+				break;
+			case M::Destroy:
+				if (!st.destroyed) {
+					st.destroyed = true;
+					note(e.node, NativeTimelineEntry::What::Destroyed, 1);
+				}
+				break;
+			case M::RoundStarted:
+				note(e.node, NativeTimelineEntry::What::RoundOver, 0);
+				break;
+			default:
+				note(e.node, NativeTimelineEntry::What::Input, e.port);
+				break;
+		}
+		if (timeline_full) {
+			return core::make_error("logic natives: the timeline holds more than " +
+					std::to_string(kMaxNativeTimelineEntries) + " entries");
+		}
+		return core::Status::success();
 	}
 };
 
@@ -204,12 +260,17 @@ core::Result<LogicNativeStubs> LogicNativeStubs::create(std::shared_ptr<const gp
 	return LogicNativeStubs(std::move(state));
 }
 
-// STAND-IN: a native type with no handler keeps only its Enabled, owner and ticket state; its other ports are
-// recorded and dropped (Objective, GameInteraction, LifeCounter and others). Settle: build those natives.
-core::Status LogicNativeStubs::apply(Tick p_tick, std::span<const LogicEffect> p_effects, LogicRuntime &r_runtime) {
+void LogicNativeStubs::attach(LogicRuntime &r_runtime) {
+	r_runtime.set_native_sink(state_.get());
+}
+
+core::Status LogicNativeStubs::native(const LogicEffect &p_effect, LogicRuntime &r_runtime) {
+	return state_->native(p_effect, r_runtime);
+}
+
+void LogicNativeStubs::release(Tick p_tick) {
 	State &s = *state_;
 	s.tick = p_tick;
-
 	std::vector<State::Pending> later;
 	for (const State::Pending &p : s.pending) {
 		if (p.tick <= p_tick) {
@@ -219,56 +280,6 @@ core::Status LogicNativeStubs::apply(Tick p_tick, std::span<const LogicEffect> p
 		}
 	}
 	s.pending.swap(later);
-	const gp::LogicGraph &g = *s.graph;
-	for (const LogicEffect &e : p_effects) {
-		if (e.apply_tick != p_tick) {
-			continue;
-		}
-		if (e.node >= s.stubs.size() || !s.stubs[e.node]) {
-			return core::make_error("logic natives: effect into node " + std::to_string(e.node) + ", which is not native");
-		}
-		const LogicTypeId type = g.nodes()[e.node].type;
-		const D dir = e.kind == LogicEffectKind::Property ? D::PropertyIn : D::EventIn;
-		const std::optional<NativePortBinding> b = native_port(type, dir, e.port);
-		const M meaning = b ? b->meaning : M::Recorded;
-		NativeStubState &st = *s.stubs[e.node];
-		switch (meaning) {
-			case M::Enabled: {
-				const LogicValue &v = e.value;
-				const bool on = v.kind == LogicValue::Kind::Bool ? v.b : (v.kind == LogicValue::Kind::Float ? v.f != 0.0 : v.i != 0);
-				s.set_enabled(e.node, on);
-				break;
-			}
-			case M::Enable:
-				s.set_enabled(e.node, true);
-				break;
-			case M::Disable:
-				s.set_enabled(e.node, false);
-				break;
-			// STAND-IN: Spawn answers OnSpawned at once and spawns nothing. Settle: build the spawners.
-			case M::Spawn:
-				++st.spawn_requests;
-				s.note(e.node, NativeTimelineEntry::What::Spawned, 1);
-				BF3_TRY(r_runtime.force_event(e.node, id("OnSpawned"), e.context));
-				break;
-			case M::Destroy:
-				if (!st.destroyed) {
-					st.destroyed = true;
-					s.note(e.node, NativeTimelineEntry::What::Destroyed, 1);
-				}
-				break;
-			case M::RoundStarted:
-				s.note(e.node, NativeTimelineEntry::What::RoundOver, 0);
-				break;
-			default:
-				s.note(e.node, NativeTimelineEntry::What::Input, e.port);
-				break;
-		}
-	}
-	if (s.timeline_full) {
-		return core::make_error("logic natives: the timeline holds more than " + std::to_string(kMaxNativeTimelineEntries) + " entries");
-	}
-	return core::Status::success();
 }
 
 core::Status LogicNativeStubs::player_enter(uint32_t p_human_player, LogicContext p_player, LogicRuntime &r_runtime) {

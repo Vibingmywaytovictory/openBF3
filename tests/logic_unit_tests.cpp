@@ -372,7 +372,7 @@ TEST_SUITE("logic-unit") {
 		CHECK_FALSE(rt.step().ok());
 	}
 
-	TEST_CASE("logic: effects on natives apply at the next tick") {
+	TEST_CASE("logic: effects on natives act in the tick that fires them (notes R10-L-timing A1-A3)") {
 		G g;
 		const uint32_t s = g.node(LogicTypeId::EventSplitter);
 		const uint32_t spawner = g.node(LogicTypeId::CharacterSpawn);
@@ -384,14 +384,12 @@ TEST_SUITE("logic-unit") {
 		LogicRuntime rt = make_runtime(graph);
 		Result<LogicNativeStubs> stubs = LogicNativeStubs::create(graph);
 		REQUIRE(stubs.ok());
+		stubs->attach(rt);
 		start(rt);
 
 		REQUIRE(rt.effects().size() == 1);
-		CHECK(rt.effects()[0].apply_tick == 1);
 		CHECK(rt.effects()[0].kind == LogicEffectKind::Property);
-		std::vector<LogicEffect> pending(rt.effects().begin(), rt.effects().end());
 		for (Tick t = 1; t <= 5; ++t) {
-			REQUIRE(stubs->apply(t, pending, rt).ok());
 			if (t == 3) {
 				REQUIRE(rt.force_event(s, port::kSplitterOut).ok());
 			}
@@ -399,12 +397,16 @@ TEST_SUITE("logic-unit") {
 			if (t == 3) {
 				REQUIRE(rt.effects().size() == 2);
 				for (const LogicEffect &e : rt.effects()) {
-					CHECK(e.apply_tick == 4);
 					CHECK(e.node == spawner);
 				}
 			}
-			pending.assign(rt.effects().begin(), rt.effects().end());
 		}
+		REQUIRE(rt.begin_step().ok());
+		CHECK(rt.effects().empty());
+		REQUIRE(rt.force_event(s, port::kSplitterOut).ok());
+		REQUIRE(rt.effects().size() == 1);
+		CHECK(rt.effects()[0].port == port::kEnable);
+		REQUIRE(rt.end_step().ok());
 		std::vector<std::pair<Tick, int64_t>> enabled;
 		for (const NativeTimelineEntry &e : stubs->timeline()) {
 			if (e.node == spawner && e.what == NativeTimelineEntry::What::Enabled) {
@@ -412,7 +414,7 @@ TEST_SUITE("logic-unit") {
 			}
 		}
 
-		CHECK(enabled == std::vector<std::pair<Tick, int64_t>>{ { 1, 0 }, { 4, 1 } });
+		CHECK(enabled == std::vector<std::pair<Tick, int64_t>>{ { 0, 0 }, { 3, 1 } });
 	}
 
 	TEST_CASE("logic: init settle is silent, then InitalEvent fires the event matching the settled value") {
@@ -1982,7 +1984,6 @@ TEST_SUITE("logic-unit") {
 		const LogicEffect &e = rt.effects()[0];
 		CHECK(e.node == spawner);
 		CHECK(e.port == port::kEnabled);
-		CHECK(e.apply_tick == 1);
 		CHECK(e.kind == LogicEffectKind::Property);
 		CHECK(e.value.kind == K::Bool);
 		CHECK(e.value.b);
