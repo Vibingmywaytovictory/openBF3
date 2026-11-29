@@ -53,6 +53,10 @@ constexpr VehicleCommand driver_command(const Command &p_command) {
 	c.brake = 0;
 	c.steer = p_command.move_right;
 	c.buttons = handbrake_held(p_command.buttons) ? vehicle_buttons::kHandbrake : uint8_t(0);
+	// SOURCE: notes R9-G1-boost A (the driver's ConceptSprint key reaches the chassis as EIASprint).
+	if ((p_command.buttons & buttons::kSprint) != 0) {
+		c.buttons |= vehicle_buttons::kBoost;
+	}
 	c.flags = vehicle_flags::kDriven;
 	return c;
 }

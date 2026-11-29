@@ -6276,6 +6276,24 @@ TEST_SUITE("host-vehicles-unit") {
 		CHECK(host::disabled_command(c, {}) == c);
 	}
 
+	TEST_CASE("vehicles: the driver's sprint key is the boost (R9-G1-boost A), and a disabled tank's EIASprint Scale 0 "
+			  "clears it (F) while the handbrake stays") {
+		sim::Command soldier;
+		soldier.move_forward = 127;
+		soldier.buttons = sim::buttons::kSprint;
+		const sim::VehicleCommand held = sim::vehicles::driver_command(soldier);
+		CHECK(held.buttons == sim::vehicle_buttons::kBoost);
+		soldier.buttons = 0;
+		CHECK(sim::vehicles::driver_command(soldier).buttons == 0);
+		soldier.buttons = sim::buttons::kSprint | sim::vehicles::seat_buttons::kHandbrake;
+		const sim::VehicleCommand both = sim::vehicles::driver_command(soldier);
+		CHECK(both.buttons == (sim::vehicle_buttons::kBoost | sim::vehicle_buttons::kHandbrake));
+		const std::vector<core::gameplay::VehicleInputModifierDef> tank{ { "EIASprint", 0.0f, 0.0f } };
+		CHECK(host::disabled_command(both, tank).buttons == sim::vehicle_buttons::kHandbrake);
+		const std::vector<core::gameplay::VehicleInputModifierDef> jeep{ { "EIAThrottle", 0.5f, 0.0f } };
+		CHECK(host::disabled_command(both, jeep).buttons == both.buttons);
+	}
+
 	TEST_CASE("vehicles: the client draws turret angles between two received states the short way round") {
 		net::VehicleWire w;
 		w.turret_count = 2;

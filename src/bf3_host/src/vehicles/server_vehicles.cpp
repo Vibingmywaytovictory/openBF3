@@ -907,6 +907,12 @@ sim::VehicleCommand disabled_command(
 			int8_t(throttle >= 0.0f ? scaled("EIAThrottle", throttle, 127.0f) : -scaled("EIABrake", -throttle, 127.0f));
 	c.brake = uint8_t(std::clamp<long>(scaled("EIABrake", float(p_command.brake), 255.0f), 0, 255));
 	c.steer = int8_t(scaled("EIAYaw", float(std::max<int>(p_command.steer, -127)), 127.0f));
+	// SOURCE: notes R9-G1-boost F and R3-G2-turret-input (a digital level holds only at exactly 1, so the disabled
+	// tank's EIASprint Scale 0 clears the boost).
+	if ((c.buttons & sim::vehicle_buttons::kBoost) != 0 &&
+			core::gameplay::apply_input_modifiers(p_modifiers, "EIASprint", 1.0f) != 1.0f) {
+		c.buttons &= uint8_t(~sim::vehicle_buttons::kBoost);
+	}
 	return c;
 }
 
