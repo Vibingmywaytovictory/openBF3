@@ -544,6 +544,31 @@ TEST_SUITE("host-bots-templates") {
 		CHECK(ai::chose_weapon(fired, -1, 25.0f, false, false, false, false) == 1);
 	}
 
+	TEST_CASE("weapon templates: MP_007 ConquestSmall0 and ConquestLarge0: a crew seat's basic strength is its hull's "
+			  "times the seat-to-hull relation of the hull's strength type, the hull seat's its hull's") {
+		CHECK(host::seat_basic_relation(ai::CombatStrengthType::LightArmour) == doctest::Approx(0.75893f));
+		CHECK(host::seat_basic_relation(ai::CombatStrengthType::HeavyArmour) == doctest::Approx(0.38333f));
+		for (tt::TdmLevel *level : { tt::load_conquest_bots_level_once(), tt::load_conquest_large_bots_level_once() }) {
+			if (level == nullptr) {
+				return;
+			}
+			const float soldier = level->shared->gunplay->max_health;
+			for (const host::LevelVehicleKind &kind : level->shared->vehicles->kinds) {
+				const float hull = host::vehicle_basic_strength(kind, soldier);
+				const float relation = host::seat_basic_relation(host::vehicle_strength_type(kind));
+				std::printf("basic strengths: %s: %s hull %.3f, crew seat %.3f (%u seats)\n",
+						level->bots->mode.c_str(), kind.blueprint.c_str(), double(hull),
+						double(host::seat_basic_strength(kind, 1, soldier)), unsigned(kind.seats));
+				CHECK(hull > 0.0f);
+				CHECK(host::seat_basic_strength(kind, 0, soldier) == hull);
+				for (size_t k = 1; k < kind.seats; ++k) {
+					CHECK(host::seat_basic_strength(kind, k, soldier) == doctest::Approx(hull * relation));
+					CHECK(host::seat_basic_strength(kind, k, soldier) < hull);
+				}
+			}
+		}
+	}
+
 	TEST_CASE("weapon templates: MP_007 ConquestSmall0 and ConquestLarge0: the strength table: every weapon's row is "
 			  "its BF2 counterpart class's relation in rifles against infantry, a rifle rates the soldier's top "
 			  "speed, and only the main guns' driver seats rate as BF2's MBT driver with its coaxial MG") {

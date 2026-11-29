@@ -76,10 +76,23 @@ ai::WeaponType weapon_type_of(const GunplayLevel &p_gunplay, uint16_t p_defib_de
 	return ai::WeaponType::Default;
 }
 
-// INFERRED: a unit's basic strength is its full health over a soldier's, as BF3 data has no basicTemp.
-// Settle: BF2's basicTemp values against its vehicles' health.
+// STAND-IN: a hull's basic strength is its full health over a soldier's; vanilla BF2's basicTemp does not follow its
+// hulls' health (every land hull 1000). Settle: BF3 multiplayer AI basic strengths, not in the install.
 float vehicle_basic_strength(const LevelVehicleKind &p_kind, float p_soldier_health) {
 	return p_soldier_health > 0.0f ? sim::vehicles::full_vehicle_health(p_kind.damage) / p_soldier_health : 0.0f;
+}
+
+// STAND-IN: a crew seat's basic over its hull's, the mean over vanilla BF2's land hulls of that strength type of their
+// seats' mean basicTemp over the hull's (light 6 hulls, heavy 9). Settle: BF3 multiplayer AI seat templates.
+float seat_basic_relation(ai::CombatStrengthType p_hull_type) {
+	return p_hull_type == ai::CombatStrengthType::HeavyArmour ? 0.38333f : 0.75893f;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIKnowledge/InformationReal.cpp @c47317b (each object, every seat its own, holds
+// its own template's basicTemp).
+float seat_basic_strength(const LevelVehicleKind &p_kind, size_t p_seat, float p_soldier_health) {
+	const float hull = vehicle_basic_strength(p_kind, p_soldier_health);
+	return p_seat == 0 ? hull : hull * seat_basic_relation(vehicle_strength_type(p_kind));
 }
 
 // STAND-IN: a tracked hull is HeavyArmour and a wheeled one LightArmour; openBF3's own split.
