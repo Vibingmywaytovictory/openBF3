@@ -462,8 +462,8 @@ void StrategyDecisions::distribute_defence(Sai &r_sai) {
 	}
 	for (size_t i = 0; i < areas_.size(); ++i) {
 		const AIStrategicArea &a = areas_[i].area();
-		// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIStrategic/AIStrategicArea.cpp @c47317b (collectSquadResources: an
-		// area collects no more squads once their defence strength meets its resource need).
+		// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicArea.cpp @c47317b (collectSquadResources:
+		// an area collects no more squads once their defence strength meets its resource need).
 		if (!a.is_area_takeable() || a.status(side) != StrategicStatus::Owned || supply(side, i, 1) >= 1.0f ||
 				!(heat(side, i) > 0.0f || a.has_neighbour_with_status(StrategicStatus::Hostile, side))) {
 			continue;
