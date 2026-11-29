@@ -47,6 +47,7 @@ private:
 	std::string shot_path(const char *p_what) const;
 	bool find_arrival(const host::PresentationFrame &p_frame, const BotArrivalInputs &p_in, bool p_lock);
 	int find_exit(const host::PresentationFrame &p_frame, const BotArrivalInputs &p_in);
+	bool drive_sequence(Bf3LevelSession &r_session, const BotArrivalInputs &p_in, double p_delta);
 
 	std::string shots_;
 	Phase phase_ = Phase::Watch;
@@ -65,6 +66,15 @@ private:
 	int out_slot_ = -1;
 	std::vector<uint8_t> crew_;
 	uint32_t arrivals_ = 0;
+	bool sequence_done_ = false;
+	bool sequencing_ = false;
+	double sequence_t_ = 0.0;
+	uint32_t sequence_shots_ = 0;
+	sim::Vec3 sequence_from_{};
+	sim::Vec3 sequence_last_{};
+	int sequence_travel_ = 0;
+	uint32_t sequence_reversals_ = 0;
+	float sequence_path_m_ = 0.0f;
 	uint32_t rows_ = 0;
 	uint32_t failures_ = 0;
 };

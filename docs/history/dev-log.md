@@ -3818,3 +3818,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Bots: a driver whose move-to answers 666 (arrived at the vehicle standing on its goal) reports no wanted move to the drive rows, as the pin's EntryCarMoveTo finishes the move there; no behaviour change.
 * Tests: the drive rows bound each hull's stay in place across its drivers (at most 40 s within 4 m with a goal, 35 commanded forward/reverse alternations and 40 travel reversals there) and each drive's alternations in its own stay.
 * Bots: StrategyDecisions' collectSquadResources SOURCE line names the pin's file where it is (AIStrategicEntity/AIStrategicArea.cpp); comment only.
+* Tests: godot.bot_arrival watches the first bot-driven hull 25 m on its way for 12 s with a shot every 3 s and checks it covers at least 20 m with at most one travel reversal (a bot drive over time, without back-and-forth).

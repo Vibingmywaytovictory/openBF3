@@ -36,6 +36,14 @@ constexpr float kSoldierChest = 1.2f;
 constexpr int kSoldierCameraTries = 8;
 // WHY: the drive rows' bound on a tracked hull's drive; a vehicle taken at a flag's edge has not driven to it.
 constexpr float kDrivenMetres = 25.0f;
+// WHY: a bot drive watched over time, with a shot every 3 s, shows whether the hull goes back and forth.
+constexpr double kSequenceSeconds = 12.0;
+constexpr double kSequenceShotSeconds = 3.0;
+// STAND-IN: a hull on its way covers at least 20 m in the watched 12 s and turns its travel at most once (one
+// backing manoeuvre). Settle: the retail footage of a bot-driven hull on Caspian.
+constexpr float kSequenceMetres = 20.0f;
+constexpr uint32_t kSequenceReversals = 1;
+constexpr float kTravelSpeed = 0.5f;
 constexpr const char *kClassNames[2] = { "tank", "jeep" };
 constexpr size_t kTankClass = 0;
 // SOURCE: VehicleEntityData HudData.MinimapIcon, by bf3dump vehicle: the Abrams and the T90 UIHudIcon_Tank, the
@@ -261,6 +269,71 @@ int BotArrivalCheck::find_exit(const host::PresentationFrame &p_frame, const Bot
 	return -2;
 }
 
+bool BotArrivalCheck::drive_sequence(Bf3LevelSession &r_session, const BotArrivalInputs &p_in, double p_delta) {
+	const host::PresentationFrame &f = r_session.frame();
+	if (!sequencing_) {
+		for (size_t i = 0; i < f.vehicle_count && i < f.vehicles.size(); ++i) {
+			const host::PresentedVehicle &v = f.vehicles[i];
+			const auto from = start_at_.find(v.spawner);
+			if (from == start_at_.end() || hull_class(p_in, v.spawner) < 0 ||
+					flag_at(*p_in.conquest, v.com_position) >= 0 ||
+					!(std::hypot(v.com_position[0] - from->second[0], v.com_position[2] - from->second[2]) >
+							kDrivenMetres)) {
+				continue;
+			}
+			sequencing_ = true;
+			spawner_ = v.spawner;
+			class_ = hull_class(p_in, v.spawner);
+			sequence_t_ = 0.0;
+			sequence_shots_ = 0;
+			sequence_from_ = v.com_position;
+			sequence_last_ = v.com_position;
+			sequence_travel_ = 0;
+			sequence_reversals_ = 0;
+			sequence_path_m_ = 0.0f;
+			break;
+		}
+		if (!sequencing_) {
+			return false;
+		}
+	}
+	if (!follow(f)) {
+		sequencing_ = false;
+		return false;
+	}
+	const sim::Vec3 step{ at_[0] - sequence_last_[0], 0.0f, at_[2] - sequence_last_[2] };
+	const float along =
+			p_delta > 0.0 ? float((step[0] * std::sin(heading_) + step[2] * std::cos(heading_)) / p_delta) : 0.0f;
+	const int travel = along > kTravelSpeed ? 1 : (-kTravelSpeed > along ? -1 : 0);
+	sequence_reversals_ += travel != 0 && sequence_travel_ != 0 && travel != sequence_travel_ ? 1u : 0u;
+	sequence_travel_ = travel != 0 ? travel : sequence_travel_;
+	sequence_path_m_ += std::hypot(step[0], step[2]);
+	sequence_last_ = at_;
+	aim(r_session);
+	sequence_t_ += p_delta;
+	if (sequence_t_ < double(sequence_shots_ + 1u) * kSequenceShotSeconds) {
+		return true;
+	}
+	++sequence_shots_;
+	if (!shots_.empty() && p_in.shot) {
+		const std::string path = shots_ + "/" +
+				fmt("%s_drive%u_spawner%u_%04.1fs.png", kClassNames[class_], sequence_shots_, unsigned(spawner_),
+						sequence_t_);
+		row(std::string(kClassNames[class_]) + "_drive_shot", p_in.shot(path), path);
+	}
+	if (sequence_t_ < kSequenceSeconds) {
+		return true;
+	}
+	const float net = std::hypot(at_[0] - sequence_from_[0], at_[2] - sequence_from_[2]);
+	row(std::string(kClassNames[class_]) + "_drive_sequence",
+			net >= kSequenceMetres && sequence_reversals_ <= kSequenceReversals,
+			fmt("spawner %u watched %.1f s: %.1f m from where the watch began, %.1f m driven, %u travel reversals",
+					unsigned(spawner_), sequence_t_, double(net), double(sequence_path_m_), sequence_reversals_));
+	sequencing_ = false;
+	sequence_done_ = true;
+	return false;
+}
+
 bool BotArrivalCheck::step(Bf3LevelSession &r_session, const BotArrivalInputs &p_in, double p_delta) {
 	const host::PresentationFrame &f = r_session.frame();
 	t_ += p_delta;
@@ -280,6 +353,12 @@ bool BotArrivalCheck::step(Bf3LevelSession &r_session, const BotArrivalInputs &p
 		}
 		phase_ = Phase::Done;
 		return true;
+	}
+	if (phase_ == Phase::Watch && !sequence_done_) {
+		find_arrival(f, p_in, false);
+		if (drive_sequence(r_session, p_in, p_delta)) {
+			return false;
+		}
 	}
 	const bool watching = phase_ == Phase::Watch;
 	if (find_arrival(f, p_in, watching) && watching) {
