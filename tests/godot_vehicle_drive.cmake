@@ -32,12 +32,6 @@ godot_run(SKIP_WITHOUT_INSTALL TIMEOUT ${timeout}
     ARGS --path "${PROJECT_DIR}" --resolution 1280x720 res://scenes/metro_tdm.tscn -- ${level_args}
         --bots=0 --deploy-screen=0 --preround=0 --min-players=1 --vehicle-drive "--vehicle-shots=${shots}" ${netsim}
         "--bf3-cache=${cache}" ${audio_args} ${zoom_args})
-if(BUGGY)
-    godot_require_pass("VEHICLE DRIVE ROW drive PASS")
-    godot_require_pass("VEHICLE DRIVE ROW third_person PASS")
-    godot_require_pass("\\[level\\] install unchanged: yes")
-    return()
-endif()
 godot_require_pass("VEHICLE DRIVE: PASS")
 godot_require_pass("\\[level\\] install unchanged: yes")
 if(NOT out MATCHES "\\[game\\] vehicles built: [^\n]*; ([0-9]+) materials drawn through their shader's program, ([0-9]+) through the resolved look")
