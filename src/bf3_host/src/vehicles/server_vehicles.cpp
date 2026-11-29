@@ -871,6 +871,15 @@ std::optional<sim::Vec3> ServerVehicles::seat_position(size_t p_slot) const {
 	return vehicle_seat_point(kind, seat->seat, s.body.rotation, s.body.origin);
 }
 
+std::optional<sim::Vec3> ServerVehicles::capture_point(size_t p_slot) const {
+	const std::optional<VehicleSeat> seat = seat_of(p_slot);
+	if (!seat) {
+		return std::nullopt;
+	}
+	const sim::VehicleState s = world_->state(sim::VehicleSlot(seat->vehicle));
+	return vehicle_capture_point(s.body.origin, level_->kinds[level_->spawners[seat->vehicle].kind].box);
+}
+
 std::optional<sim::Vec3> ServerVehicles::exit_position(size_t p_slot, const sim::SoldierMotor &p_motor) const {
 	const std::optional<VehicleSeat> seat = seat_of(p_slot);
 	if (!seat) {
@@ -959,6 +968,13 @@ net::VehicleWire ServerVehicles::wire_of(size_t p_vehicle, const sim::VehicleSta
 	w.burning = vehicle_burning(kind.damage, v.health);
 	w.exploded = v.health.exploded;
 	return w;
+}
+
+// SOURCE: notes M-CQ1 1 and its checker (an occupant is tested at the vehicle's own x and z, y raised by the centre
+// height of the vehicle's bounding box).
+// INFERRED: that bounding box is the chassis box. Settle: a note on which box the capture test reads.
+sim::Vec3 vehicle_capture_point(const sim::Vec3 &p_origin, const sim::vehicles::HullBox &p_box) {
+	return { p_origin[0], p_origin[1] + p_box.centre[1], p_origin[2] };
 }
 
 void pack_vehicle_wire(std::vector<net::VehicleStates> &r_out, sim::Tick p_tick, net::VehicleWire &&p_wire) {

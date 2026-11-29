@@ -10,6 +10,7 @@
 #include "bf3/sim/nav_query.h"
 #include "bf3/sim/soldier_motor.h"
 #include "bf3/sim/weapons/weapon_rng.h"
+#include "vehicles/server_vehicles.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1203,11 +1204,14 @@ core::Status TdmRules::step(uint32_t p_tick, const ServerView &p_view, const Gun
 		}
 		std::vector<lg::ConquestPlayerSample> players;
 		if (m.natives->conquest() != nullptr) {
+			const ServerVehicles *vehicles = p_view.server_vehicles();
 			for (size_t i = 0; i < m.slots.size() && i < r_states.size() && i < lg::kConquestSlots; ++i) {
 				const Impl::Slot &s = m.slots[i];
 				if (s.connected) {
+					const std::optional<sim::Vec3> seated =
+							vehicles != nullptr ? vehicles->capture_point(i) : std::nullopt;
 					players.push_back({ uint8_t(i), m.team_of(i), s.alive && state_alive(r_states[i]), s.bot,
-							r_states[i].position });
+							seated.value_or(r_states[i].position) });
 				}
 			}
 		}

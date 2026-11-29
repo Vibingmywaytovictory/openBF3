@@ -106,6 +106,7 @@ float wreck_blast_amount(const sim::weapons::SurfaceMaterialTable *p_materials, 
 sim::VehicleCommand disabled_command(
 		const sim::VehicleCommand &p_command, std::span<const core::gameplay::VehicleInputModifierDef> p_modifiers);
 void pack_vehicle_wire(std::vector<net::VehicleStates> &r_out, sim::Tick p_tick, net::VehicleWire &&p_wire);
+sim::Vec3 vehicle_capture_point(const sim::Vec3 &p_origin, const sim::vehicles::HullBox &p_box);
 
 class ServerVehicles {
 public:
@@ -149,6 +150,7 @@ public:
 	std::optional<VehicleSeat> entry_choice(const sim::Vec3 &p_at, const VehicleRider &p_rider) const;
 	bool seated(size_t p_slot) const { return seat_of(p_slot).has_value(); }
 	std::optional<sim::Vec3> seat_position(size_t p_slot) const;
+	std::optional<sim::Vec3> capture_point(size_t p_slot) const;
 	std::optional<net::OwnSeatWeapon> own_seat_weapon(size_t p_slot) const;
 	std::optional<sim::Vec3> exit_position(size_t p_slot, const sim::SoldierMotor &p_motor) const;
 

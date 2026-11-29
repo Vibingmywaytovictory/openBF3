@@ -307,6 +307,23 @@ void check_seed(uint64_t p_seed) {
 }
 
 TEST_SUITE("host-tdm-conquest-bots-unit") {
+	TEST_CASE(
+			"conquest bots: a seated player is tested at his vehicle's own x and z, raised by its box's centre height "
+			"(notes M-CQ1 1), not at his seat") {
+		sim::logic::CapturePointParams flag;
+		flag.position = { 0.0f, 0.0f, 0.0f };
+		flag.capture_radius = 5.0f;
+		sim::vehicles::HullBox box;
+		box.centre = { 0.0f, 1.2f, -3.0f };
+		const sim::Vec3 origin{ 4.0f, 0.5f, 0.0f };
+		const sim::Vec3 point = host::vehicle_capture_point(origin, box);
+		CHECK(point[0] == 4.0f);
+		CHECK(point[1] == doctest::Approx(1.7f));
+		CHECK(point[2] == 0.0f);
+		const sim::Vec3 rear_seat{ 4.0f, 1.7f, -3.5f };
+		CHECK_FALSE(sim::logic::capture_point_contains(flag, rear_seat));
+		CHECK(sim::logic::capture_point_contains(flag, point));
+	}
 	TEST_CASE("conquest bots: a capture point's owner and take-over counter for the bots' strategic areas") {
 		sim::logic::ConquestPointView held;
 		held.team = 2;
