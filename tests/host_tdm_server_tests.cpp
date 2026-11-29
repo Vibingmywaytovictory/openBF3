@@ -3824,6 +3824,10 @@ TEST_SUITE("host-spotting") {
 
 namespace {
 
+uint8_t parked_side(const host::GameServer &p_server, uint16_t p_spawner) {
+	return p_server.view().server_vehicles()->vehicles()[p_spawner].spawner_team;
+}
+
 const sim::logic::ConquestNatives &conquest_of(const Match &p_match) {
 	const sim::logic::ConquestNatives *c = p_match.rules().natives().conquest();
 	REQUIRE(c != nullptr);
@@ -5200,10 +5204,18 @@ TEST_SUITE("host-vehicles-seats") {
 		const host::LevelVehicles &lv = *level->shared->vehicles;
 		std::unique_ptr<Match> m = start_match(*level, false, 63u, 0, 1);
 		tdm::ScriptedPeer &p = m->join("rider");
-		tdm::ScriptedPeer &q = m->join("passenger");
-		p.ready();
-		q.ready();
+		for (const char *name : { "passenger", "mate" }) {
+			m->join(name);
+		}
+		for (const auto &peer : m->peers) {
+			peer->ready();
+		}
 		REQUIRE(wait_in_round(*m));
+		const uint8_t rider_team = m->rules().team_of(uint8_t(p.slot()));
+		const size_t passenger_script =
+				m->rules().team_of(uint8_t(m->peers[1]->slot())) == rider_team ? size_t(1) : size_t(2);
+		tdm::ScriptedPeer &q = *m->peers[passenger_script];
+		REQUIRE(m->rules().team_of(uint8_t(q.slot())) == rider_team);
 		REQUIRE(m->until([&] { return is_alive(m->state(p.slot())) && is_alive(m->state(q.slot())); }, 600));
 		VehicleWatch watch;
 		float latest_delay = 0.0f;
@@ -5240,7 +5252,7 @@ TEST_SUITE("host-vehicles-seats") {
 			c.buttons |= rider;
 			return c;
 		};
-		m->scripts[1] = [&](sim::Tick p_tick, const sim::SoldierState &p_state) {
+		m->scripts[passenger_script] = [&](sim::Tick p_tick, const sim::SoldierState &p_state) {
 			sim::Command c = sim::idle_command(p_tick, p_state.yaw, p_state.pitch, p_state.target_pose);
 			c.buttons |= passenger;
 			c.move_forward = passenger_forward;
@@ -5325,17 +5337,19 @@ TEST_SUITE("host-vehicles-seats") {
 				p_v[2] + w * tz + (x * ty - y * tx) };
 		};
 		const auto in_vehicle = [&](const core::Vec3 &p_local) {
-			const net::VehicleWire *w = watch.of(spawner);
-			const sim::Vec3 com = rotate(w->state.body.rotation, model.center_of_mass);
-			const sim::Vec3 at = rotate(w->state.body.rotation, p_local);
-			return sim::Vec3{ w->state.body.com_position[0] - com[0] + at[0],
-				w->state.body.com_position[1] - com[1] + at[1], w->state.body.com_position[2] - com[2] + at[2] };
+			const std::optional<sim::VehicleState> w = m->server.vehicle_state(spawner);
+			const sim::Vec3 com = rotate(w->body.rotation, model.center_of_mass);
+			const sim::Vec3 at = rotate(w->body.rotation, p_local);
+			return sim::Vec3{ w->body.com_position[0] - com[0] + at[0], w->body.com_position[1] - com[1] + at[1],
+				w->body.com_position[2] - com[2] + at[2] };
 		};
 		const auto distance = [](const sim::Vec3 &p_a, const sim::Vec3 &p_b) {
 			return std::sqrt((p_a[0] - p_b[0]) * (p_a[0] - p_b[0]) + (p_a[1] - p_b[1]) * (p_a[1] - p_b[1]) +
 					(p_a[2] - p_b[2]) * (p_a[2] - p_b[2]));
 		};
 		REQUIRE(kind.seat_defs.size() >= 3);
+		std::printf("vehicles: the Growler moves at %.3f m/s when the seats are measured\n",
+				double(speed_of(m->server.vehicle_state(spawner)->body.linear_velocity)));
 		const sim::Vec3 driver_seat = in_vehicle(kind.seat_defs[0].transform.trans);
 		const sim::Vec3 rear_seat = in_vehicle(kind.seat_defs[2].transform.trans);
 		const float driver_off = distance(m->state(q.slot())->position, driver_seat);
@@ -6669,8 +6683,9 @@ TEST_SUITE("host-vehicles-damage-team") {
 						if (!parked_upright(w.state.body.rotation, w.state.body.linear_velocity)) {
 							continue;
 						}
-						ours = !ours && w.team == team ? std::optional<uint16_t>(w.spawner) : ours;
-						theirs = !theirs && w.team != team && w.team != 0 ? std::optional<uint16_t>(w.spawner) : theirs;
+						const uint8_t side = parked_side(m->server, w.spawner);
+						ours = !ours && side == team ? std::optional<uint16_t>(w.spawner) : ours;
+						theirs = !theirs && side != team && side != 0 ? std::optional<uint16_t>(w.spawner) : theirs;
 					}
 					return ours.has_value() && theirs.has_value();
 				},
@@ -6695,6 +6710,25 @@ TEST_SUITE("host-vehicles-damage-team") {
 				m->server.stats().vehicle_hits - hits };
 		};
 		const std::pair<uint64_t, uint64_t> own = repair_run(*ours);
+		Script *crew = nullptr;
+		for (int tries = 0; tries < 6 && crew == nullptr; ++tries) {
+			Script *b = m->bot();
+			crew = m->rules().team_of(uint8_t(b->slot)) != team ? b : nullptr;
+		}
+		REQUIRE(crew != nullptr);
+		m->place(crew->slot, beside_hull(*m, *watch.of(*theirs), -2.2f));
+		const sim::Tick use_at = m->now() + 3u;
+		crew->fn = [use_at](sim::Tick p_tick, const sim::SoldierState &p_state) {
+			sim::Command c = sim::idle_command(p_tick, p_state.yaw, p_state.pitch, p_state.target_pose);
+			c.buttons |= p_tick == use_at ? sim::buttons::kUse : 0u;
+			return c;
+		};
+		REQUIRE(m->until(
+				[&] {
+					const uint8_t crewed = m->server.view().server_vehicles()->vehicles()[*theirs].team;
+					return crewed != 0 && crewed != team;
+				},
+				60));
 		const std::pair<uint64_t, uint64_t> enemy = repair_run(*theirs);
 		std::printf("repair: a second of the tool on his team's %s: %llu repairs, %llu hits; on the enemy's %s: %llu "
 					"repairs, %llu hits\n",
@@ -6765,7 +6799,8 @@ TEST_SUITE("host-vehicles-damage-team") {
 						others.push_back(o.state.body.com_position);
 					}
 					for (const net::VehicleWire &w : watch.latest) {
-						if (w.team != other || host::land_tracked(*lv.kinds[lv.spawners[w.spawner].kind].model) ||
+						if (parked_side(m->server, w.spawner) != other ||
+								host::land_tracked(*lv.kinds[lv.spawners[w.spawner].kind].model) ||
 								!parked_upright(w.state.body.rotation, w.state.body.linear_velocity)) {
 							continue;
 						}
@@ -6963,7 +6998,8 @@ TEST_SUITE("host-vehicles-damage-team") {
 				[&] {
 					watch.take(m->out, gunner.peer());
 					for (const net::VehicleWire &w : watch.latest) {
-						if (tank || w.team == team || w.team == 0 || !mbt(w) ||
+						const uint8_t side = parked_side(m->server, w.spawner);
+						if (tank || side == team || side == 0 || !mbt(w) ||
 								!parked_upright(w.state.body.rotation, w.state.body.linear_velocity)) {
 							continue;
 						}
@@ -7498,7 +7534,8 @@ std::optional<TankStand> tank_with_stand(
 				r_watch.take(r_match.out, p_peer);
 				for (const net::VehicleWire &w : r_watch.latest) {
 					const std::string &b = lv.kinds[lv.spawners[w.spawner].kind].blueprint;
-					if (out || !p_team(w.team) || (b != "vehicles/t90/t90" && b != "vehicles/m1a2/m1abrams") ||
+					if (out || !p_team(parked_side(r_match.server, w.spawner)) ||
+							(b != "vehicles/t90/t90" && b != "vehicles/m1a2/m1abrams") ||
 							!parked_upright(w.state.body.rotation, w.state.body.linear_velocity) ||
 							!(r_match.server.vehicle_health(w.spawner).value_or(0.0f) > 0.0f)) {
 						continue;
@@ -7928,7 +7965,7 @@ void park_jeep(tdm::TdmLevel &r_level, ParkedJeep &r_out, bool p_tracked = false
 					others.push_back(o.state.body.com_position);
 				}
 				for (const net::VehicleWire &w : r_out.watch.latest) {
-					if (w.team != team ||
+					if (parked_side(m.server, w.spawner) != team ||
 							host::land_tracked(*lv.kinds[lv.spawners[w.spawner].kind].model) != p_tracked ||
 							!parked_upright(w.state.body.rotation, w.state.body.linear_velocity)) {
 						continue;
@@ -8143,8 +8180,9 @@ struct GuidedWatch final : host::GunplayObserver {
 
 namespace bf3::test::tdm {
 
-std::optional<LockStand> mbt_lock_stand(const host::SharedLevel &p_level, const sim::CollisionWorld &p_world,
-		const sim::SoldierMotor &p_motor, std::span<const net::VehicleWire> p_vehicles, uint8_t p_team) {
+std::optional<LockStand> mbt_lock_stand(const host::GameServer &p_server, const host::SharedLevel &p_level,
+		const sim::CollisionWorld &p_world, const sim::SoldierMotor &p_motor,
+		std::span<const net::VehicleWire> p_vehicles, uint8_t p_team) {
 	const host::LevelVehicles &lv = *p_level.vehicles;
 	const auto mbt = [&](const net::VehicleWire &p_w) {
 		const std::string &b = lv.kinds[lv.spawners[p_w.spawner].kind].blueprint;
@@ -8161,7 +8199,8 @@ std::optional<LockStand> mbt_lock_stand(const host::SharedLevel &p_level, const 
 		return true;
 	};
 	for (const net::VehicleWire &w : p_vehicles) {
-		if (w.team == p_team || w.team == 0 || !mbt(w) ||
+		const uint8_t side = ::parked_side(p_server, w.spawner);
+		if (side == p_team || side == 0 || !mbt(w) ||
 				!parked_upright(w.state.body.rotation, w.state.body.linear_velocity)) {
 			continue;
 		}
@@ -8195,7 +8234,7 @@ std::optional<LockStand> enemy_mbt_taking_flags(host::GameServer &r_server, cons
 	const auto look = [&] {
 		return p_until(
 				[&] {
-					found = mbt_lock_stand(p_level, p_world, p_motor, p_vehicles.latest, p_team);
+					found = mbt_lock_stand(r_server, p_level, p_world, p_motor, p_vehicles.latest, p_team);
 					return found.has_value();
 				},
 				sim::seconds_to_ticks(latest_initial_delay(*p_level.vehicles)) + 600u);
@@ -9548,5 +9587,283 @@ TEST_SUITE("host-vehicles-handling") {
 		}
 		CHECK(kinds.size() >= 6u);
 		tdm::check_install_unchanged(*level);
+	}
+}
+TEST_SUITE("host-vehicles-entry") {
+	TEST_CASE("vehicles: MP_007 ConquestSmall0: an M1A2 with an enemy driver refuses an enemy soldier and an enemy "
+			  "bot at every seat and seats the driver's mates; it spawns neutral, takes its first entrant's team and "
+			  "is neutral again once its crew has left (notes R10-vectors 2a, 2c, 2d, 2e)") {
+		tdm::TdmLevel *level = tdm::load_conquest_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		const host::LevelVehicles &lv = *level->shared->vehicles;
+		std::unique_ptr<Match> m = start_match(*level, false, 67u, 0, 1);
+		for (const char *name : { "a", "b", "c", "d" }) {
+			m->join(name).ready();
+		}
+		REQUIRE(wait_in_round(*m));
+		REQUIRE(m->until(
+				[&] {
+					return std::all_of(m->peers.begin(), m->peers.end(),
+							[&](const auto &p_peer) { return is_alive(m->state(p_peer->slot())); });
+				},
+				900));
+		const uint8_t us = m->rules().team_of(uint8_t(m->peers[0]->slot()));
+		std::optional<size_t> mate, enemy;
+		for (size_t i = 1; i < m->peers.size(); ++i) {
+			const uint8_t team = m->rules().team_of(uint8_t(m->peers[i]->slot()));
+			mate = !mate && team == us ? std::optional<size_t>(i) : mate;
+			enemy = !enemy && team != us && team != 0 ? std::optional<size_t>(i) : enemy;
+		}
+		REQUIRE(mate.has_value());
+		REQUIRE(enemy.has_value());
+		const uint8_t them = m->rules().team_of(uint8_t(m->peers[*enemy]->slot()));
+		std::array<bool, 2> bot_use{};
+		std::array<Script *, 2> bots{};
+		for (int tries = 0; tries < 8 && (bots[0] == nullptr || bots[1] == nullptr); ++tries) {
+			auto source = std::make_unique<Script>();
+			Script *raw = source.get();
+			raw->slot = m->server.add_local_bot(std::move(source), 1);
+			REQUIRE(raw->slot >= 0);
+			const uint8_t team = m->rules().team_of(uint8_t(raw->slot));
+			const size_t side = team == us ? 0u : 1u;
+			if (bots[side] == nullptr) {
+				bots[side] = raw;
+				raw->fn = [&bot_use, side](sim::Tick p_tick, const sim::SoldierState &p_state) {
+					sim::Command c = sim::idle_command(p_tick, p_state.yaw, p_state.pitch, p_state.target_pose);
+					c.buttons |= bot_use[side] && p_tick % 8u < 4u ? sim::buttons::kUse : 0u;
+					return c;
+				};
+			}
+		}
+		REQUIRE(bots[0] != nullptr);
+		REQUIRE(bots[1] != nullptr);
+
+		VehicleWatch watch;
+		const uint32_t watcher = m->peers[0]->peer();
+		std::optional<uint16_t> tank;
+		REQUIRE(m->until(
+				[&] {
+					watch.take(m->out, watcher);
+					for (const net::VehicleWire &w : watch.latest) {
+						if (!tank && lv.kinds[lv.spawners[w.spawner].kind].blueprint == "vehicles/m1a2/m1abrams" &&
+								parked_upright(w.state.body.rotation, w.state.body.linear_velocity)) {
+							tank = w.spawner;
+						}
+					}
+					return tank.has_value();
+				},
+				sim::seconds_to_ticks(tdm::latest_initial_delay(lv)) + 600u));
+		const auto wire = [&] {
+			watch.take(m->out, watcher);
+			return *watch.of(*tank);
+		};
+		const auto hull = [&]() -> const host::ServerVehicle & {
+			return m->server.view().server_vehicles()->vehicles()[*tank];
+		};
+		const auto seat_of = [&](int p_slot) -> std::optional<uint8_t> {
+			const host::ServerVehicle &v = hull();
+			for (uint8_t k = 0; k < v.occupants.size(); ++k) {
+				if (v.occupants[k] == uint8_t(p_slot)) {
+					return k;
+				}
+			}
+			return std::nullopt;
+		};
+		const auto press_use = [&](size_t p_peer) {
+			const sim::Tick at = m->now() + 2u;
+			m->scripts[p_peer] = [at](sim::Tick p_tick, const sim::SoldierState &p_state) {
+				sim::Command c = sim::idle_command(p_tick, p_state.yaw, p_state.pitch, p_state.target_pose);
+				c.buttons |= p_tick == at ? sim::buttons::kUse : 0u;
+				return c;
+			};
+			m->ticks(20);
+			m->scripts[p_peer] = nullptr;
+		};
+		const auto stand_beside = [&](size_t p_peer, float p_side) {
+			m->teleport(*m->peers[p_peer], beside_hull(*m, wire(), p_side));
+			m->ticks(10);
+		};
+		const uint8_t parked_team = hull().team;
+		std::printf("vehicles.entry: M1A2 of spawner %u, spawner team %u, parked team %u; driver team %u, enemy "
+					"team %u\n",
+				unsigned(*tank), unsigned(lv.spawners[*tank].team), unsigned(parked_team), unsigned(us),
+				unsigned(them));
+		CHECK_MESSAGE(parked_team == 0, "R10-E-entry B1: DefaultTeam TeamNeutral, SetTeamOnSpawn false");
+
+		const int driver = m->peers[0]->slot();
+		stand_beside(0, 2.2f);
+		press_use(0);
+		REQUIRE(seat_of(driver) == std::optional<uint8_t>(0));
+		CHECK(hull().team == us);
+
+		const auto seat_key = [&](size_t p_peer, uint8_t p_seat) {
+			const sim::Tick at = m->now() + 2u;
+			m->scripts[p_peer] = [at, p_seat](sim::Tick p_tick, const sim::SoldierState &p_state) {
+				sim::Command c = sim::idle_command(p_tick, p_state.yaw, p_state.pitch, p_state.target_pose);
+				c.buttons = p_tick >= at && p_tick < at + 4u ? sim::vehicles::with_seat_request(c.buttons, p_seat)
+															 : c.buttons;
+				return c;
+			};
+			m->ticks(20);
+			m->scripts[p_peer] = nullptr;
+		};
+		seat_key(0, 1);
+		CHECK(seat_of(driver) == std::optional<uint8_t>(1));
+		CHECK_MESSAGE(hull().team == us, "a sole occupant's seat switch keeps the vehicle's team");
+		seat_key(0, 0);
+		REQUIRE(seat_of(driver) == std::optional<uint8_t>(0));
+
+		m->place(bots[1]->slot, beside_hull(*m, wire(), -2.2f));
+		bot_use[1] = true;
+		bool bot_seated = false;
+		for (int i = 0; i < 60; ++i) {
+			m->tick();
+			bot_seated = bot_seated || seat_of(bots[1]->slot).has_value();
+		}
+		bot_use[1] = false;
+		CHECK_MESSAGE(!bot_seated, "R10-vectors 2e: an enemy bot is refused every seat");
+		if (seat_of(bots[1]->slot).has_value()) {
+			bot_use[1] = true;
+			REQUIRE(m->until([&] { return !seat_of(bots[1]->slot).has_value(); }, 60));
+			bot_use[1] = false;
+		}
+		m->place(bots[1]->slot, beside_hull(*m, wire(), -40.0f));
+
+		const int intruder = m->peers[*enemy]->slot();
+		stand_beside(*enemy, -2.2f);
+		bool enemy_seated = false;
+		for (int i = 0; i < 3; ++i) {
+			press_use(*enemy);
+			enemy_seated = enemy_seated || seat_of(intruder).has_value();
+		}
+		CHECK_MESSAGE(!enemy_seated, "R10-vectors 2a: the team gate refuses the enemy every seat");
+		if (seat_of(intruder).has_value()) {
+			press_use(*enemy);
+		}
+		REQUIRE(!seat_of(intruder).has_value());
+		m->teleport(*m->peers[*enemy], beside_hull(*m, wire(), -40.0f));
+		m->ticks(10);
+
+		const int friend_slot = m->peers[*mate]->slot();
+		stand_beside(*mate, -2.2f);
+		press_use(*mate);
+		CHECK_MESSAGE(seat_of(friend_slot) == std::optional<uint8_t>(1), "R10-vectors 2c: a mate takes seat 1");
+		press_use(*mate);
+		REQUIRE(!seat_of(friend_slot).has_value());
+
+		m->place(bots[0]->slot, beside_hull(*m, wire(), -2.2f));
+		bot_use[0] = true;
+		REQUIRE(m->until([&] { return seat_of(bots[0]->slot).has_value(); }, 60));
+		bot_use[0] = false;
+		CHECK_MESSAGE(seat_of(bots[0]->slot) == std::optional<uint8_t>(1), "a mate bot takes the empty seat 1");
+		CHECK(seat_of(driver) == std::optional<uint8_t>(0));
+		m->ticks(10);
+		bot_use[0] = true;
+		REQUIRE(m->until([&] { return !seat_of(bots[0]->slot).has_value(); }, 60));
+		bot_use[0] = false;
+		m->place(bots[0]->slot, beside_hull(*m, wire(), -40.0f));
+		CHECK(hull().team == us);
+
+		press_use(0);
+		REQUIRE(!seat_of(driver).has_value());
+		m->ticks(20);
+		CHECK_MESSAGE(hull().team == 0, "R10-vectors 2d: the last exit resets the M1A2 to neutral");
+		stand_beside(*enemy, -2.2f);
+		press_use(*enemy);
+		CHECK_MESSAGE(seat_of(intruder) == std::optional<uint8_t>(0), "R10-vectors 2d: the enemy then drives it");
+		CHECK(hull().team == them);
+		CHECK_MESSAGE(m->until([&] { return wire().team == them; }, 120), "the wire carries the server's vehicle team");
+		CHECK(m->rules().stats().runtime_faults == 0u);
+		tdm::check_install_unchanged(*level);
+	}
+}
+
+TEST_SUITE("host-vehicles-entry-unit") {
+	TEST_CASE("vehicles: rule A of notes R10-E-entry over the M1A2's data and R10-vectors 2a, 2c-2e, 2g, 2h and "
+			  "R10-E-entry vector 8") {
+		host::LevelVehicleKind m1;
+		m1.seats = 2;
+		m1.seat_defs.resize(2);
+		m1.default_team = 0;
+		m1.reset_team_on_last_exit = true;
+		host::LevelVehicleSpawner spawner;
+		spawner.team = 1;
+		host::EntryVehicle v;
+		v.live = true;
+		v.occupants.fill(net::kNoVehicleOccupant);
+		const host::VehicleRider us{ 1, false }, ru{ 2, false }, us_bot{ 1, true }, ru_bot{ 2, true };
+
+		v.team = host::spawned_vehicle_team(m1, spawner, spawner.team);
+		CHECK(v.team == 0);
+		CHECK(host::entry_seat(m1, spawner, v, ru) == std::optional<uint8_t>(0));
+		CHECK(host::team_on_entry(v, ru) == std::optional<uint8_t>(2));
+		v.team = 2;
+		v.occupants[0] = 7;
+		CHECK_FALSE(host::team_on_entry(v, ru).has_value());
+		for (uint8_t seat = 0; seat < 2; ++seat) {
+			CHECK_FALSE(host::may_take_seat(m1, spawner, v, seat, us));
+			CHECK_FALSE(host::may_take_seat(m1, spawner, v, seat, us_bot));
+		}
+		CHECK_FALSE(host::entry_seat(m1, spawner, v, us).has_value());
+		CHECK(host::entry_seat(m1, spawner, v, ru) == std::optional<uint8_t>(1));
+		CHECK(host::entry_seat(m1, spawner, v, ru_bot) == std::optional<uint8_t>(1));
+		CHECK_FALSE(host::team_on_last_exit(m1, v).has_value());
+		v.occupants[0] = net::kNoVehicleOccupant;
+		CHECK(host::team_on_last_exit(m1, v) == std::optional<uint8_t>(0));
+		v.team = 0;
+		CHECK(host::entry_seat(m1, spawner, v, us) == std::optional<uint8_t>(0));
+
+		host::LevelVehicleSpawner set_team = spawner;
+		set_team.set_team_on_spawn = true;
+		v.team = host::spawned_vehicle_team(m1, set_team, 1);
+		CHECK(v.team == 1);
+		CHECK_FALSE(host::entry_seat(m1, set_team, v, ru).has_value());
+		CHECK(host::entry_seat(m1, set_team, v, us) == std::optional<uint8_t>(0));
+
+		host::LevelVehicleKind aav = m1;
+		aav.default_team = 1;
+		aav.reset_team_on_last_exit = false;
+		v.team = host::spawned_vehicle_team(aav, spawner, 2);
+		CHECK(v.team == 1);
+		CHECK_FALSE(host::entry_seat(aav, spawner, v, ru).has_value());
+		CHECK_FALSE(host::team_on_last_exit(aav, v).has_value());
+
+		v.team = 0;
+		v.condition = sim::vehicles::VehicleCondition::Destroyed;
+		CHECK_FALSE(host::entry_seat(m1, spawner, v, us).has_value());
+		CHECK_FALSE(host::entry_seat(m1, spawner, v, us_bot).has_value());
+		v.team = 1;
+		v.occupants[1] = 3;
+		CHECK_FALSE(host::team_on_entry(v, ru).has_value());
+		v.occupants[1] = net::kNoVehicleOccupant;
+		CHECK_FALSE(host::team_on_last_exit(m1, v).has_value());
+	}
+
+	TEST_CASE("vehicles: the human-only limits of notes R10-E-entry A4 and MaxPlayersInVehicle of A6c") {
+		host::LevelVehicleKind kind;
+		kind.seats = 3;
+		kind.seat_defs.resize(3);
+		kind.seat_defs[1].forbidden_for_human = true;
+		kind.seat_defs[2].entry_class = 1;
+		host::LevelVehicleSpawner spawner;
+		host::EntryVehicle v;
+		v.live = true;
+		v.occupants.fill(net::kNoVehicleOccupant);
+		v.occupants[0] = 4;
+		const host::VehicleRider human{ 1, false }, bot{ 1, true };
+		CHECK_FALSE(host::may_take_seat(kind, spawner, v, 1, human));
+		CHECK(host::may_take_seat(kind, spawner, v, 1, bot));
+		CHECK(host::may_take_seat(kind, spawner, v, 2, human));
+		spawner.only_primary_entry = true;
+		CHECK_FALSE(host::may_take_seat(kind, spawner, v, 2, human));
+		CHECK(host::may_take_seat(kind, spawner, v, 2, bot));
+		CHECK_FALSE(host::entry_seat(kind, spawner, v, human).has_value());
+		kind.max_players = 1;
+		CHECK_FALSE(host::may_take_seat(kind, spawner, v, 2, bot));
+		kind.max_players = 2;
+		CHECK(host::may_take_seat(kind, spawner, v, 2, bot));
+		CHECK_FALSE(host::may_take_seat(kind, spawner, v, 0, bot));
 	}
 }

@@ -12,6 +12,7 @@
 #include "bf3/sim/vehicles/vehicle_obstacles.h"
 #include "bf3/sim/water.h"
 #include "bf3/sim/weapons/gadgets.h"
+#include "vehicle_entry.h"
 #include "vehicle_gunnery.h"
 #include "vehicle_hits.h"
 #include "vehicle_scope.h"
@@ -68,9 +69,9 @@ inline constexpr sim::Tick kWreckWireTicks = 6;
 
 struct ServerVehicle {
 	bool live = false;
-	// INFERRED: a hull keeps its spawner's team while someone drives it; M-CQ4 lists SetTeamOnSpawn, its effect
-	// not traced. Settle: a note on whether a hull takes its driver's team.
+	// SOURCE: notes R10-E-entry B (DefaultTeam at spawn, the first entrant's team, DefaultTeam again on the last exit).
 	uint8_t team = 0;
+	uint8_t spawner_team = 0;
 	uint8_t generation = 0;
 	uint32_t spawned = 0;
 	sim::Tick due = 0;
@@ -90,6 +91,8 @@ struct ServerVehicle {
 	std::array<std::optional<sim::Tick>, net::kMaxVehicleSeats> player_left{};
 	sim::VehicleState wreck{};
 };
+
+EntryVehicle entry_vehicle(const ServerVehicle &p_vehicle);
 
 struct VehicleSeat {
 	uint16_t vehicle = 0;
@@ -117,7 +120,7 @@ public:
 	void spawn_due(sim::Tick p_tick, const sim::logic::RoundNatives *p_natives);
 	std::vector<uint32_t> take_destroyed_spawners();
 	std::optional<sim::Vec3> use(size_t p_slot, const sim::Command &p_command, const sim::SoldierState &p_soldier,
-			const sim::SoldierMotor &p_motor);
+			const sim::SoldierMotor &p_motor, const VehicleRider &p_rider);
 	void drive(size_t p_slot, const sim::Command &p_command);
 	void leave(size_t p_slot);
 	core::Status step(sim::Tick p_tick, uint64_t p_weapon_seed, const std::function<bool(uint8_t)> &p_bot);
@@ -161,7 +164,7 @@ private:
 	std::optional<uint8_t> spawner_team(size_t p_spawner, const sim::logic::RoundNatives *p_natives) const;
 	void vacate(const VehicleSeat &p_seat);
 	void exit(const VehicleSeat &p_seat);
-	void switch_seat(size_t p_slot, std::optional<uint8_t> p_wanted);
+	void switch_seat(size_t p_slot, std::optional<uint8_t> p_wanted, const VehicleRider &p_rider);
 	core::Status rebuild();
 	void strike(const VehicleStrike &p_strike, Gunplay &r_gunplay);
 	void kill_crew(size_t p_vehicle, uint8_t p_attacker, uint16_t p_def, sim::weapons::SimTime p_time,

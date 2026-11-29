@@ -146,7 +146,7 @@ JeepRun run_jeeps(const tt::TdmLevel &p_level, uint64_t p_seed, bool p_seat_fire
 			}
 			const std::span<const sim::SoldierState> states = view.states();
 			for (uint8_t slot = 0; in_window && j.taken == 0 && slot < states.size() && !j.near_team; ++slot) {
-				j.near_team = view.bot(slot) && view.alive(slot) && view.team(slot) == v.team &&
+				j.near_team = view.bot(slot) && view.alive(slot) && view.team(slot) == v.spawner_team &&
 						tt::distance(states[slot].position, at) <= ai::kHardwareRadius;
 			}
 			for (const uint8_t occupant : v.occupants) {
@@ -325,10 +325,11 @@ TEST_SUITE("host-vehicles-possession") {
 		bool removed = false;
 		const auto is_bot = [&](uint8_t p_slot) { return p_slot == kBot || (p_slot == kRemovedBot && !removed); };
 		const auto press_use = [&](uint8_t p_slot) {
-			(void)sv.use(p_slot, sim::Command{}, soldier, motor);
+			const host::VehicleRider rider{ 1, is_bot(p_slot) };
+			(void)sv.use(p_slot, sim::Command{}, soldier, motor, rider);
 			sim::Command use;
 			use.buttons = sim::buttons::kUse;
-			(void)sv.use(p_slot, use, soldier, motor);
+			(void)sv.use(p_slot, use, soldier, motor, rider);
 			++t;
 			REQUIRE(sv.step(t, 0, is_bot).ok());
 		};

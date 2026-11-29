@@ -281,7 +281,7 @@ std::vector<ai::ChangeVehicle> change_vehicles(
 		c.allowed_by_bots = allowed_by_bots(p_shared, v, i);
 		// INFERRED: a vehicle's side is its first occupant's team, else its spawner's, as BF2's object side follows
 		// its crew. Settle: BF2's vehicle side rule.
-		c.side = v.team;
+		c.side = v.spawner_team;
 		for (const uint8_t occupant : v.occupants) {
 			if (occupant != net::kNoVehicleOccupant) {
 				c.side = view.team(occupant);

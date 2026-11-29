@@ -547,7 +547,7 @@ TEST_SUITE("host-vehicles-exit") {
 		const auto press = [&](sim::Tick p_tick, bool p_use) {
 			sim::Command c = sim::idle_command(p_tick, 0, 0, sim::Pose::Stand);
 			c.buttons = p_use ? sim::buttons::kUse : 0u;
-			return sv.use(0, c, s, motor);
+			return sv.use(0, c, s, motor, host::VehicleRider{ 1, false });
 		};
 		CHECK_FALSE(press(121, true).has_value());
 		REQUIRE(sv.seated(0));

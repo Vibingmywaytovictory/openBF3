@@ -138,7 +138,8 @@ GunneryRun run_gunnery(const tt::TdmLevel &p_level, const std::function<bool(con
 		const host::ServerView &view = r_server.view();
 		const host::ServerVehicles *live = view.server_vehicles();
 		for (size_t i = 0; !vehicle && live != nullptr && i < lv.spawners.size(); ++i) {
-			if (p_kind(lv.kinds[lv.spawners[i].kind]) && live->vehicles()[i].live && live->vehicles()[i].team != 0) {
+			if (p_kind(lv.kinds[lv.spawners[i].kind]) && live->vehicles()[i].live &&
+					live->vehicles()[i].spawner_team != 0) {
 				vehicle = i;
 			}
 		}
@@ -147,7 +148,7 @@ GunneryRun run_gunnery(const tt::TdmLevel &p_level, const std::function<bool(con
 			return;
 		}
 		const host::LevelVehicleKind &kind = lv.kinds[lv.spawners[*vehicle].kind];
-		const int team = int(live->vehicles()[*vehicle].team);
+		const int team = int(live->vehicles()[*vehicle].spawner_team);
 		if (gunner == nullptr) {
 			auto cfg = std::make_shared<host::TdmBotConfig>();
 			bf3::test::use_shipped_bot_ai(*cfg);

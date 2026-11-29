@@ -25,6 +25,10 @@ sim::Vec3 rotate(const std::array<float, 4> &p_q, const sim::Vec3 &p_v) {
 
 }
 
+EntryVehicle entry_vehicle(const ServerVehicle &p_vehicle) {
+	return EntryVehicle{ p_vehicle.live, p_vehicle.team, p_vehicle.health.condition, p_vehicle.occupants };
+}
+
 ServerVehicles::ServerVehicles() {
 	use_held_.fill(0);
 	seat_held_.fill(0);
@@ -163,7 +167,8 @@ void ServerVehicles::spawn_due(sim::Tick p_tick, const sim::logic::RoundNatives 
 		}
 		v.live = true;
 		v.counting = false;
-		v.team = *team;
+		v.team = spawned_vehicle_team(level_->kinds[s.kind], s, *team);
+		v.spawner_team = *team;
 		++v.generation;
 		++v.spawned;
 		v.command = sim::VehicleCommand();
@@ -212,18 +217,23 @@ void ServerVehicles::vacate(const VehicleSeat &p_seat) {
 
 void ServerVehicles::exit(const VehicleSeat &p_seat) {
 	vacate(p_seat);
+	ServerVehicle &v = vehicles_[p_seat.vehicle];
+	if (const std::optional<uint8_t> team =
+					team_on_last_exit(level_->kinds[level_->spawners[p_seat.vehicle].kind], entry_vehicle(v))) {
+		v.team = *team;
+	}
 	++stats_.exits;
 }
 
 std::optional<sim::Vec3> ServerVehicles::use(size_t p_slot, const sim::Command &p_command,
-		const sim::SoldierState &p_soldier, const sim::SoldierMotor &p_motor) {
+		const sim::SoldierState &p_soldier, const sim::SoldierMotor &p_motor, const VehicleRider &p_rider) {
 	if (!on() || p_slot >= net::kMaxSlots) {
 		return std::nullopt;
 	}
 	const bool held = (p_command.buttons & sim::buttons::kUse) != 0;
 	const bool pressed = held && use_held_[p_slot] == 0;
 	use_held_[p_slot] = held ? 1 : 0;
-	switch_seat(p_slot, sim::vehicles::seat_request(p_command.buttons));
+	switch_seat(p_slot, sim::vehicles::seat_request(p_command.buttons), p_rider);
 	if (!pressed) {
 		return std::nullopt;
 	}
@@ -232,8 +242,8 @@ std::optional<sim::Vec3> ServerVehicles::use(size_t p_slot, const sim::Command &
 		exit(*seat);
 		return out;
 	}
-	// STAND-IN: Use enters the nearest live vehicle by centre of mass within its entry radius, in its first free seat.
-	// Settle: a note on the vehicle entry choice.
+	// STAND-IN: Use enters the nearest vehicle by centre of mass within its largest EntryRadius that has a seat rule A
+	// allows. Settle: build notes R10-E-entry C2 and C4 (the scored target search, the per-seat reach and ray test).
 	float best = INFINITY;
 	std::optional<VehicleSeat> chosen;
 	for (size_t i = 0; i < vehicles_.size(); ++i) {
@@ -241,7 +251,8 @@ std::optional<sim::Vec3> ServerVehicles::use(size_t p_slot, const sim::Command &
 		if (!v.live || v.health.condition == sim::vehicles::VehicleCondition::Destroyed) {
 			continue;
 		}
-		const LevelVehicleKind &kind = level_->kinds[level_->spawners[i].kind];
+		const LevelVehicleSpawner &spawner = level_->spawners[i];
+		const LevelVehicleKind &kind = level_->kinds[spawner.kind];
 		const sim::Vec3 centre = world_->state(sim::VehicleSlot(i)).body.com_position;
 		const float dx = centre[0] - p_soldier.position[0], dy = centre[1] - p_soldier.position[1],
 					dz = centre[2] - p_soldier.position[2];
@@ -249,22 +260,23 @@ std::optional<sim::Vec3> ServerVehicles::use(size_t p_slot, const sim::Command &
 		if (!(distance <= kind.entry_radius) || distance >= best) {
 			continue;
 		}
-		for (uint8_t k = 0; k < kind.seats; ++k) {
-			if (v.occupants[k] == net::kNoVehicleOccupant) {
-				best = distance;
-				chosen = VehicleSeat{ uint16_t(i), k };
-				break;
-			}
+		if (const std::optional<uint8_t> seat = entry_seat(kind, spawner, entry_vehicle(v), p_rider)) {
+			best = distance;
+			chosen = VehicleSeat{ uint16_t(i), *seat };
 		}
 	}
 	if (chosen) {
-		vehicles_[chosen->vehicle].occupants[chosen->seat] = uint8_t(p_slot);
+		ServerVehicle &v = vehicles_[chosen->vehicle];
+		if (const std::optional<uint8_t> team = team_on_entry(entry_vehicle(v), p_rider)) {
+			v.team = *team;
+		}
+		v.occupants[chosen->seat] = uint8_t(p_slot);
 		++stats_.entries;
 	}
 	return std::nullopt;
 }
 
-void ServerVehicles::switch_seat(size_t p_slot, std::optional<uint8_t> p_wanted) {
+void ServerVehicles::switch_seat(size_t p_slot, std::optional<uint8_t> p_wanted, const VehicleRider &p_rider) {
 	const uint8_t key = p_wanted ? uint8_t(*p_wanted + 1u) : uint8_t(0);
 	const bool pressed = key != 0 && key != seat_held_[p_slot];
 	seat_held_[p_slot] = key;
@@ -273,8 +285,8 @@ void ServerVehicles::switch_seat(size_t p_slot, std::optional<uint8_t> p_wanted)
 		return;
 	}
 	ServerVehicle &v = vehicles_[seat->vehicle];
-	if (*p_wanted >= level_->kinds[level_->spawners[seat->vehicle].kind].seats ||
-			v.occupants[*p_wanted] != net::kNoVehicleOccupant) {
+	const LevelVehicleSpawner &spawner = level_->spawners[seat->vehicle];
+	if (!may_take_seat(level_->kinds[spawner.kind], spawner, entry_vehicle(v), *p_wanted, p_rider)) {
 		return;
 	}
 	vacate(*seat);

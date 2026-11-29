@@ -302,7 +302,10 @@ struct GameServer::Impl {
 				soldiers.kill(i);
 			}
 			if (was_alive && !s.dummy) {
-				if (const std::optional<sim::Vec3> out = vehicles.use(i, body.last, body.state, motor)) {
+				const VehicleRider rider{ match.on() ? match.rules()->team_of(uint8_t(i))
+													 : uint8_t(std::clamp(s.team, 0, int(net::kMaxTeam))),
+					s.bot };
+				if (const std::optional<sim::Vec3> out = vehicles.use(i, body.last, body.state, motor, rider)) {
 					sim::SoldierState moved = body.state;
 					moved.position = *out;
 					moved.velocity = {};

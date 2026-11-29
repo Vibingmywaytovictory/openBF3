@@ -50,6 +50,8 @@ target_sources(bf3_host PRIVATE
     src/vehicles/level_vehicles.cpp
     src/vehicles/server_vehicles.h
     src/vehicles/server_vehicles.cpp
+    src/vehicles/vehicle_entry.h
+    src/vehicles/vehicle_entry.cpp
     src/vehicles/vehicle_gunnery.h
     src/vehicles/vehicle_gunnery.cpp
     src/vehicles/vehicle_hits.h
