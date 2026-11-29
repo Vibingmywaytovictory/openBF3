@@ -703,8 +703,8 @@ TEST_SUITE("host-bots-templates") {
 	}
 	TEST_CASE(
 			"strategic strengths: MP_007 ConquestSmall0 and ConquestLarge0: each kit relates as the mean of the BF2 "
-			"kits whose weapon classes it carries, a hull as BF2's wheeled or tracked hull, a crew seat as a soldier, "
-			"all times the smallest whole scale") {
+			"kits whose weapon classes it carries, a hull as BF2's carrier or combat hull by its seats, a crew seat as "
+			"a soldier, each row in soldiers rounded half away from zero") {
 		using host::StrengthClass;
 		const struct {
 			const char *kit;
@@ -720,8 +720,10 @@ TEST_SUITE("host-bots-templates") {
 			CHECK(bf2[i].relation[1] == doctest::Approx(kStated[i].defence));
 		}
 		CHECK(host::soldier_strategic_relation() == host::StrategicRelation{ 1.0f, 1.0f });
-		CHECK(host::wheeled_hull_strategic_relation() == host::StrategicRelation{ 1.0f, 0.0f });
-		CHECK(host::tracked_hull_strategic_relation() == host::StrategicRelation{ 3.0f, 3.0f });
+		CHECK(host::carrier_hull_strategic_relation() == host::StrategicRelation{ 1.0f, 0.0f });
+		CHECK(host::combat_hull_strategic_relation() == host::StrategicRelation{ 3.0f, 3.0f });
+		CHECK(host::strategic_row({ 1.5f, 2.5f }) == host::StrategicRow{ 2, 3 });
+		CHECK(host::strategic_row({ 2.0f, 1.0f }) == host::StrategicRow{ 2, 1 });
 		CHECK(host::crew_seat_strategic_relation() == host::StrategicRelation{ 1.0f, 1.0f });
 		uint8_t matches = 0;
 		const StrengthClass medic_and_assault[] = { StrengthClass::Rifle, StrengthClass::GrenadeLauncher,
@@ -746,21 +748,11 @@ TEST_SUITE("host-bots-templates") {
 			const host::StrategicStrengths s = host::derive_strategic_strengths(**table, gl, lv.kinds);
 			std::printf("strategic strengths: %s:\n%s", level->bots->mode.c_str(),
 					host::format_strategic_strengths(s).c_str());
-			REQUIRE(s.scale > 0);
 			const auto check_row = [&](const host::StrategicRow &p_row, const host::StrategicRelation &p_relation) {
 				for (size_t i = 0; i < p_row.size(); ++i) {
-					CHECK(float(p_row[i]) == doctest::Approx(p_relation[i] * float(s.scale)));
+					CHECK(p_row[i] == int(std::lround(p_relation[i])));
 				}
 			};
-			for (int smaller = 1; smaller < s.scale; ++smaller) {
-				bool all_whole = true;
-				for (const host::StrategicRelation &r : s.kit_relations) {
-					for (const float v : r) {
-						all_whole = all_whole && std::fabs(v * float(smaller) - std::round(v * float(smaller))) < 1e-4f;
-					}
-				}
-				CHECK_FALSE(all_whole);
-			}
 			for (uint8_t k = 0; k < host::kKitCount; ++k) {
 				CHECK(s.kit_matches[k] >= 1u);
 				check_row(s.kits[k], s.kit_relations[k]);
@@ -769,14 +761,15 @@ TEST_SUITE("host-bots-templates") {
 			CHECK(assault[0] == doctest::Approx(1.5f));
 			CHECK(assault[1] == doctest::Approx(2.5f));
 			check_row(s.soldier, host::soldier_strategic_relation());
-			check_row(s.wheeled_hull, host::wheeled_hull_strategic_relation());
-			check_row(s.tracked_hull, host::tracked_hull_strategic_relation());
+			check_row(s.carrier_hull, host::carrier_hull_strategic_relation());
+			check_row(s.combat_hull, host::combat_hull_strategic_relation());
 			check_row(s.crew_seat, host::crew_seat_strategic_relation());
 			for (const host::LevelVehicleKind &kind : lv.kinds) {
-				const bool tracked = kind.model != nullptr && host::land_tracked(*kind.model);
-				std::printf("strategic strengths: %s: %s seat 0 %d %d\n", level->bots->mode.c_str(),
-						kind.blueprint.c_str(), s.seat(kind, 0)[0], s.seat(kind, 0)[1]);
-				CHECK(s.seat(kind, 0) == (tracked ? s.tracked_hull : s.wheeled_hull));
+				const bool carrier = kind.seats > 2;
+				std::printf("strategic strengths: %s: %s (%u seats) seat 0 %d %d\n", level->bots->mode.c_str(),
+						kind.blueprint.c_str(), unsigned(kind.seats), s.seat(kind, 0)[0], s.seat(kind, 0)[1]);
+				CHECK(host::is_carrier_hull(kind) == carrier);
+				CHECK(s.seat(kind, 0) == (carrier ? s.carrier_hull : s.combat_hull));
 				if (kind.seats > 1) {
 					CHECK(s.seat(kind, 1) == s.crew_seat);
 				}

@@ -31,23 +31,24 @@ struct Bf2KitRelation {
 
 std::span<const Bf2KitRelation> bf2_kit_relations();
 const StrategicRelation &soldier_strategic_relation();
-const StrategicRelation &wheeled_hull_strategic_relation();
-const StrategicRelation &tracked_hull_strategic_relation();
+const StrategicRelation &carrier_hull_strategic_relation();
+const StrategicRelation &combat_hull_strategic_relation();
 const StrategicRelation &crew_seat_strategic_relation();
 
 struct StrategicStrengths {
-	int scale = 0;
 	std::array<StrategicRelation, kKitCount> kit_relations{};
 	std::array<uint8_t, kKitCount> kit_matches{};
 	std::array<StrategicRow, kKitCount> kits{};
 	StrategicRow soldier{};
-	StrategicRow wheeled_hull{};
-	StrategicRow tracked_hull{};
+	StrategicRow carrier_hull{};
+	StrategicRow combat_hull{};
 	StrategicRow crew_seat{};
 
 	StrategicRow seat(const LevelVehicleKind &p_kind, size_t p_seat) const;
 };
 
+bool is_carrier_hull(const LevelVehicleKind &p_kind);
+StrategicRow strategic_row(const StrategicRelation &p_relation);
 StrategicRelation kit_strategic_relation(std::span<const StrengthClass> p_kit_classes, uint8_t &r_matches);
 StrategicStrengths derive_strategic_strengths(const sim::weapons::WeaponTable &p_table, const GunplayLevel &p_gunplay,
 		std::span<const LevelVehicleKind> p_kinds);
