@@ -1263,6 +1263,7 @@ set_tests_properties(host.vehicles.wheel_roll PROPERTIES SKIP_RETURN_CODE 77 TIM
 add_test(NAME host.vehicles.placed.unit COMMAND test_host_tdm --test-suite=host-vehicles-placed-unit)
 set_tests_properties(host.vehicles.placed.unit PROPERTIES TIMEOUT 60)
 openbf3_cost(host.vehicles.census.all 8 22)
+openbf3_cost(host.vehicles.wheel_roll 3 1)
 add_test(NAME host.vehicles.modes COMMAND test_host_tdm --test-suite=host-vehicles-modes)
 add_test(NAME host.vehicles.drivable COMMAND test_host_tdm --test-suite=host-vehicles-drivable "--test-case=*ConquestSmall0:*")
 add_test(NAME host.vehicles.drivable.large COMMAND test_host_tdm --test-suite=host-vehicles-drivable "--test-case=*ConquestLarge0:*")

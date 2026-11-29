@@ -16,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -45,6 +46,10 @@ constexpr LevelPair kWheelLevels[] = {
 
 constexpr size_t kLandBlueprints = 27;
 
+// STAND-IN: the KLR650 stops under a held reverse throttle and never backs up, though its gearbox has 5 reverse gears.
+// Settle: the bike's reverse in the land drive rules.
+constexpr std::string_view kNoReverse = "vehicles/xp5/klr650/klr650";
+
 enum Drive : size_t { kForward = 0, kReverse = 1 };
 
 constexpr float kRolling = 1.0f;
@@ -60,6 +65,7 @@ struct KindRoll {
 	std::string blueprint;
 	std::string error;
 	uint8_t wheels = 0;
+	uint8_t reverse_gears = 0;
 	WheelTallies drawn{};
 	WheelTallies remote{};
 	std::array<float, 2> top_speed{};
@@ -129,6 +135,7 @@ KindRoll roll_kind(const std::shared_ptr<const sim::StaticWorldShapes> &p_ground
 	out.blueprint = p_kind.blueprint;
 	const sim::VehicleModel &model = *p_kind.model;
 	out.wheels = uint8_t(model.wheel_count);
+	out.reverse_gears = model.land.reverse_gears;
 	sim::VehicleWorldOptions options;
 	options.max_vehicles = 1;
 	options.tuning = p_tuning;
@@ -261,6 +268,8 @@ TEST_SUITE("host-vehicles-wheel-roll") {
 			CHECK(r.top_speed[kForward] > kRolling);
 			const bool reversed = r.top_speed[kReverse] > kRolling;
 			unreversed += reversed ? 0u : 1u;
+			CHECK_MESSAGE((reversed || r.blueprint == kNoReverse),
+					"does not reverse, " << unsigned(r.reverse_gears) << " reverse gears");
 			bool bad = false;
 			std::string line;
 			for (size_t w = 0; w < r.wheels; ++w) {
@@ -280,9 +289,9 @@ TEST_SUITE("host-vehicles-wheel-roll") {
 				line += w + 1 < r.wheels ? " |" : "";
 			}
 			bad_kinds += bad ? 1u : 0u;
-			std::printf("host.vehicles.wheel_roll %-46s %u wheels, top %.1f / %.1f m/s, top spin %.1f rad/s, drawn "
-						"with/against forward,remote then reverse:%s%s%s\n",
-					r.blueprint.c_str(), unsigned(r.wheels), double(r.top_speed[kForward]),
+			std::printf("host.vehicles.wheel_roll %-46s %u wheels, %u reverse gears, top %.1f / %.1f m/s, top spin "
+						"%.1f rad/s, drawn with/against forward,remote then reverse:%s%s%s\n",
+					r.blueprint.c_str(), unsigned(r.wheels), unsigned(r.reverse_gears), double(r.top_speed[kForward]),
 					double(r.top_speed[kReverse]), double(r.top_spin), line.c_str(),
 					reversed ? "" : "  (does not reverse)", bad ? "  WRONG" : "");
 		}
