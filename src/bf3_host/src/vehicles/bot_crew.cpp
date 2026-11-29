@@ -278,7 +278,7 @@ std::vector<ai::ChangeVehicle> change_vehicles(
 		const LevelVehicleKind &kind = p_vehicles.level()->kinds[p_vehicles.level()->spawners[i].kind];
 		const sim::VehicleState s = p_vehicles.world()->state(sim::VehicleSlot(i));
 		c.kind = ai::ChangeUnitKind::Ground;
-		c.allowed_by_bots = allowed_by_bots(p_shared, v, i);
+		c.allowed_by_bots = allowed_by_bots(p_shared, v, i) && team_admits(v.team, view.team(p_slot));
 		// INFERRED: a vehicle's side is its first occupant's team, else its spawner's, as BF2's object side follows
 		// its crew. Settle: BF2's vehicle side rule.
 		c.side = v.spawner_team;

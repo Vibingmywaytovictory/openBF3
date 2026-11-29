@@ -2,7 +2,9 @@
 
 #include "gunplay_fixture.h"
 #include "pipe_transport.h"
+#include "tdm_bot_shared.h"
 #include "tdm_fixture.h"
+#include "vehicles/bot_crew.h"
 #include "vehicles/client_vehicles.h"
 #include "vehicles/server_vehicles.h"
 #include "vehicles/vehicle_gunnery.h"
@@ -9865,5 +9867,106 @@ TEST_SUITE("host-vehicles-entry-unit") {
 		kind.max_players = 2;
 		CHECK(host::may_take_seat(kind, spawner, v, 2, bot));
 		CHECK_FALSE(host::may_take_seat(kind, spawner, v, 0, bot));
+	}
+}
+
+TEST_SUITE("host-vehicles-entry-team") {
+	TEST_CASE("vehicles: MP_007 ConquestSmall0 with SetTeamOnSpawn on the M1A2 spawners: the empty M1A2 keeps its "
+			  "spawner's team, refuses the other team's soldier and leaves the other team's bots' vehicle choice, "
+			  "seats its own team and is neutral after the last exit (notes R10-vectors 2g, R10-E-entry B1 to B3)") {
+		tdm::TdmLevel *level = tdm::load_conquest_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		const host::LevelVehicles &lv = *level->shared->vehicles;
+		auto vehicles = std::make_shared<host::LevelVehicles>(lv);
+		for (host::LevelVehicleSpawner &s : vehicles->spawners) {
+			s.set_team_on_spawn = lv.kinds[s.kind].blueprint == "vehicles/m1a2/m1abrams";
+		}
+		auto shared = std::make_shared<host::SharedLevel>(*level->shared);
+		shared->vehicles = vehicles;
+		std::unique_ptr<Match> m =
+				start_match(*level, false, 71u, 0, 1, [&](host::GameServerConfig &r_cfg) { r_cfg.level = shared; });
+		for (const char *name : { "a", "b", "c" }) {
+			m->join(name).ready();
+		}
+		REQUIRE(wait_in_round(*m));
+		REQUIRE(m->until(
+				[&] {
+					return std::all_of(m->peers.begin(), m->peers.end(),
+							[&](const auto &p_peer) { return is_alive(m->state(p_peer->slot())); });
+				},
+				900));
+		const host::ServerVehicles &sv = *m->server.view().server_vehicles();
+		VehicleWatch watch;
+		const uint32_t watcher = m->peers[0]->peer();
+		std::optional<uint16_t> tank;
+		REQUIRE(m->until(
+				[&] {
+					watch.take(m->out, watcher);
+					for (const net::VehicleWire &w : watch.latest) {
+						if (!tank && lv.kinds[lv.spawners[w.spawner].kind].blueprint == "vehicles/m1a2/m1abrams" &&
+								sv.vehicles()[w.spawner].team != 0 &&
+								parked_upright(w.state.body.rotation, w.state.body.linear_velocity)) {
+							tank = w.spawner;
+						}
+					}
+					return tank.has_value();
+				},
+				sim::seconds_to_ticks(tdm::latest_initial_delay(lv)) + 600u));
+		const auto hull = [&]() -> const host::ServerVehicle & { return sv.vehicles()[*tank]; };
+		const uint8_t owner_team = hull().team;
+		CHECK(owner_team == hull().spawner_team);
+		std::optional<size_t> owner, stranger;
+		for (size_t i = 0; i < m->peers.size(); ++i) {
+			const uint8_t team = m->rules().team_of(uint8_t(m->peers[i]->slot()));
+			owner = !owner && team == owner_team ? std::optional<size_t>(i) : owner;
+			stranger = !stranger && team != owner_team ? std::optional<size_t>(i) : stranger;
+		}
+		REQUIRE(owner.has_value());
+		REQUIRE(stranger.has_value());
+
+		host::TdmShared bots;
+		bots.host.view = &m->server.view();
+		const auto choice = [&](size_t p_peer) {
+			return host::change_vehicles(bots, sv, uint8_t(m->peers[p_peer]->slot()), false)[*tank];
+		};
+		CHECK_MESSAGE(!choice(*stranger).allowed_by_bots, "the other team's bots leave the empty team-1 M1A2 out");
+		CHECK(choice(*owner).allowed_by_bots);
+		CHECK(choice(*owner).side == int(owner_team));
+
+		const auto press_use = [&](size_t p_peer) {
+			const sim::Tick at = m->now() + 2u;
+			m->scripts[p_peer] = [at](sim::Tick p_tick, const sim::SoldierState &p_state) {
+				sim::Command c = sim::idle_command(p_tick, p_state.yaw, p_state.pitch, p_state.target_pose);
+				c.buttons |= p_tick == at ? sim::buttons::kUse : 0u;
+				return c;
+			};
+			m->ticks(20);
+			m->scripts[p_peer] = nullptr;
+		};
+		const auto seated = [&](size_t p_peer) {
+			const host::ServerVehicle &v = hull();
+			return std::find(v.occupants.begin(), v.occupants.end(), uint8_t(m->peers[p_peer]->slot())) !=
+					v.occupants.end();
+		};
+		m->teleport(*m->peers[*stranger], beside_hull(*m, *watch.of(*tank), 2.2f));
+		m->ticks(10);
+		press_use(*stranger);
+		CHECK_MESSAGE(!seated(*stranger), "R10-vectors 2g: the other team is refused the empty M1A2");
+		m->teleport(*m->peers[*stranger], beside_hull(*m, *watch.of(*tank), -40.0f));
+		m->teleport(*m->peers[*owner], beside_hull(*m, *watch.of(*tank), 2.2f));
+		m->ticks(10);
+		press_use(*owner);
+		REQUIRE(seated(*owner));
+		CHECK(hull().team == owner_team);
+		press_use(*owner);
+		REQUIRE(!seated(*owner));
+		CHECK_MESSAGE(hull().team == 0, "ResetTeamOnLastPlayerExits: neutral after the last exit");
+		CHECK(choice(*stranger).allowed_by_bots);
+		CHECK_MESSAGE(
+				choice(*owner).side == int(owner_team), "an empty neutral hull keeps its spawner's side for the bots");
+		CHECK(m->rules().stats().runtime_faults == 0u);
+		tdm::check_install_unchanged(*level);
 	}
 }
