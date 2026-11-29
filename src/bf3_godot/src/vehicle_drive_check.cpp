@@ -539,6 +539,10 @@ bool VehicleDriveRun::fail(const std::string &p_name, const std::string &p_detai
 	return true;
 }
 
+const char *VehicleDriveRun::jeep() const {
+	return jeep_.empty() ? kJeep : jeep_.c_str();
+}
+
 void VehicleDriveRun::hold_boost(InputMapper &r_mapper, bool p_held) {
 	if (boost_) {
 		r_mapper.script_hold(InputAction::Sprint, p_held);
@@ -636,7 +640,7 @@ bool VehicleDriveRun::step(Bf3LevelSession &r_session, const VehicleDriveInputs 
 			return false;
 		}
 		case Phase::Parked: {
-			if (t_ < kPickSettle || parked(f, lv, kJeep) == nullptr) {
+			if (t_ < kPickSettle || parked(f, lv, jeep()) == nullptr) {
 				return t_ > kPickTimeout ? fail("parked", fmt("no parked upright Growler after %.0f s", kPickTimeout))
 										 : false;
 			}
@@ -647,7 +651,7 @@ bool VehicleDriveRun::step(Bf3LevelSession &r_session, const VehicleDriveInputs 
 				++live;
 				const bool rests = sim::vehicles::hull_up_y(v.rotation) > 0.95f && speed(v.linear_velocity) < 0.05f;
 				upright += rests ? 1u : 0u;
-				if (lv.kinds[lv.spawners[v.spawner].kind].blueprint == kJeep &&
+				if (lv.kinds[lv.spawners[v.spawner].kind].blueprint == jeep() &&
 						(lowest == nullptr ||
 								sim::vehicles::hull_up_y(v.rotation) < sim::vehicles::hull_up_y(lowest->rotation))) {
 					lowest = &v;
@@ -702,7 +706,7 @@ bool VehicleDriveRun::step(Bf3LevelSession &r_session, const VehicleDriveInputs 
 			return false;
 		}
 		case Phase::Pick: {
-			const host::PresentedVehicle *best = parked(f, lv, kJeep);
+			const host::PresentedVehicle *best = parked(f, lv, jeep());
 			if (best == nullptr || t_ < kPickSettle) {
 				return t_ > kPickTimeout ? fail("pick", fmt("no parked upright Growler after %.0f s", kPickTimeout))
 										 : false;
@@ -786,7 +790,7 @@ bool VehicleDriveRun::step(Bf3LevelSession &r_session, const VehicleDriveInputs 
 			heading_z_ = forward.z / n;
 			first_wheel_angle_ = v->wheel_count > 0 ? v->wheel_angle[0] : 0.0f;
 			last_wheel_ = view && !view->wheels.empty() ? view->wheels[0] : Transform3D();
-			wheel_frames_ = wheel_turns_ = 0;
+			wheel_frames_ = wheel_turns_ = wheel_rolls_back_ = 0;
 			mapper.script_hold(InputMapper::VehicleAction::Throttle, true);
 			hold_boost(mapper, true);
 			enter(Phase::Drive);
@@ -796,9 +800,14 @@ bool VehicleDriveRun::step(Bf3LevelSession &r_session, const VehicleDriveInputs 
 			sample_boost(f);
 			if (t_ < kThrottle) {
 				if (const std::optional<GameVehicleView> turning = p_in.vehicles->view(spawner_);
-						turning && !turning->wheels.empty() && t_ > 0.5 * kThrottle) {
-					++wheel_frames_;
-					wheel_turns_ += turning->wheels[0].basis.is_equal_approx(last_wheel_.basis) ? 0u : 1u;
+						turning && !turning->wheels.empty()) {
+					if (t_ > 0.5 * kThrottle) {
+						++wheel_frames_;
+						wheel_turns_ += turning->wheels[0].basis.is_equal_approx(last_wheel_.basis) ? 0u : 1u;
+						const Vector3 rim_bottom = turning->wheels[0].basis.xform(
+								last_wheel_.basis.inverse().xform(Vector3(0.0f, -1.0f, 0.0f)));
+						wheel_rolls_back_ += rim_bottom.z > 0.0f ? 1u : 0u;
+					}
 					last_wheel_ = turning->wheels[0];
 				}
 				return false;
@@ -817,12 +826,14 @@ bool VehicleDriveRun::step(Bf3LevelSession &r_session, const VehicleDriveInputs 
 			const Vector3 eye = p_in.camera != nullptr ? p_in.camera->get_global_position() : Vector3();
 			row("drive",
 					seat.has_value() && along > kDriveMetres && off < kOffLine &&
-							view->wheels.size() == v->wheel_count && wheel_frames_ > 0 && wheel_turns_ == wheel_frames_,
+							view->wheels.size() == v->wheel_count && wheel_frames_ > 0 &&
+							wheel_turns_ == wheel_frames_ && wheel_rolls_back_ == 0,
 					fmt("%.1f m along its heading, %.2f m off it, %.1f km/h, gear %d, %zu wheel parts drawn, wheel 0 "
-						"turned %.2f rad and its drawn part turned on %u of %u frames, camera %.2f m from the body",
+						"turned %.2f rad and its drawn part turned on %u of %u frames (%u rolling backwards), camera "
+						"%.2f m from the body",
 							double(along), double(off), double(3.6f * speed(v->linear_velocity)), int(v->gear),
 							view->wheels.size(), double(spun), unsigned(wheel_turns_), unsigned(wheel_frames_),
-							double(eye.distance_to(view->body.origin))));
+							unsigned(wheel_rolls_back_), double(eye.distance_to(view->body.origin))));
 			const host::ClientStats &st = f.stats;
 			const int64_t lead = int64_t(v->tick) - int64_t(f.newest_tick);
 			const int64_t need = std::max<int64_t>(1, int64_t(st.rtt_ms * double(sim::kSimHz) / 1000.0));

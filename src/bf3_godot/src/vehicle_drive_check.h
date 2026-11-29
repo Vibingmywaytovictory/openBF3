@@ -54,8 +54,8 @@ struct VehicleDriveInputs {
 
 class VehicleDriveRun {
 public:
-	VehicleDriveRun(std::string p_shots, bool p_zoom, bool p_ifv, bool p_boost = false) :
-			shots_(std::move(p_shots)), zoom_(p_zoom), ifv_(p_ifv), boost_(p_boost) {}
+	VehicleDriveRun(std::string p_shots, bool p_zoom, bool p_ifv, bool p_boost = false, std::string p_jeep = {}) :
+			shots_(std::move(p_shots)), zoom_(p_zoom), ifv_(p_ifv), boost_(p_boost), jeep_(std::move(p_jeep)) {}
 	bool step(Bf3LevelSession &r_session, const VehicleDriveInputs &p_in, double p_delta);
 	int exit_code() const { return failures_ == 0 && rows_ > 0 ? 0 : 1; }
 
@@ -100,6 +100,7 @@ private:
 	void row(const std::string &p_name, bool p_pass, const std::string &p_detail);
 	void enter(Phase p_phase);
 	bool fail(const std::string &p_name, const std::string &p_detail);
+	const char *jeep() const;
 	void shoot(const VehicleDriveInputs &p_in, const char *p_name);
 	void hud_row(const VehicleDriveInputs &p_in, uint8_t p_seat);
 	void vehicle_screen_row(const VehicleDriveInputs &p_in, const std::string &p_name, std::string_view p_expected);
@@ -118,6 +119,7 @@ private:
 	bool zoom_ = false;
 	bool ifv_ = false;
 	bool boost_ = false;
+	std::string jeep_;
 	uint32_t boost_frames_ = 0;
 	uint32_t boost_seen_ = 0;
 	uint8_t gun_seat_ = 0;
@@ -146,6 +148,7 @@ private:
 	godot::Transform3D last_wheel_;
 	uint32_t wheel_frames_ = 0;
 	uint32_t wheel_turns_ = 0;
+	uint32_t wheel_rolls_back_ = 0;
 	int32_t spawn_mode_ = -1;
 	int32_t spawn_magazine_ = 0;
 	int32_t armed_magazine_ = 0;
