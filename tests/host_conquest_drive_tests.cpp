@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "bf3/ai/vehicle/car_control.h"
 #include "bf3/core/math.h"
 #include "bf3/host/bot_fill.h"
 #include "bf3/host/game_server.h"
@@ -41,9 +42,12 @@ constexpr uint32_t kMostExitsPerBotMinute = 3;
 constexpr float kProgressWindowSeconds = 20.0f;
 // WHY: one progress window marks a hull that cannot get on stuck and a second lets BBChange get its driver out.
 constexpr float kMostStaySeconds = 2.0f * kProgressWindowSeconds;
-// WHY: a hull shuffling in place reverses about once a second at most; more reversals in one stay than the stay bound
-// has seconds is a back-and-forth that the progress window did not end.
+// STAND-IN: a hull shuffling in place reverses about once a second at most, so one reversal per second of the stay
+// bound. Settle: the reversals of a retail bot hull boxed in by vehicles.
 constexpr uint32_t kMostReversalsInPlace = uint32_t(kMostStaySeconds);
+// STAND-IN: two drivers, each turning up to the move-to bound in both progress radii a stay can overlap and once more
+// to be marked stuck, and the turn between them. Settle: the turns of a retail bot hull boxed in by vehicles.
+constexpr uint32_t kMostAlternationsInPlace = 2u * (2u * ai::kMostDirectionTurnsInPlace + 1u) + 1u;
 
 struct Drive {
 	size_t vehicle = 0;
@@ -472,7 +476,15 @@ void check_drives(const char *p_row, tt::TdmLevel *p_level, uint64_t p_seed, uin
 		const std::string which = "vehicle " + std::to_string(d.vehicle) + " by slot " + std::to_string(d.driver);
 		CHECK_MESSAGE(float(double(d.longest_wanting_still) * double(sim::kTickSeconds)) <= kMostStaySeconds, which);
 		CHECK_MESSAGE(d.most_stay_reversals <= kMostReversalsInPlace, which);
+		CHECK_MESSAGE(d.most_stay_alternations <= kMostAlternationsInPlace, which);
 	}
+	const std::string longest = "vehicle " + std::to_string(run.longest_stay.vehicle);
+	CHECK_MESSAGE(
+			float(double(run.longest_stay.wanting_ticks) * double(sim::kTickSeconds)) <= kMostStaySeconds, longest);
+	const std::string alternating = "vehicle " + std::to_string(run.most_alternations.vehicle);
+	CHECK_MESSAGE(run.most_alternations.alternations <= kMostAlternationsInPlace, alternating);
+	const std::string reversing = "vehicle " + std::to_string(run.most_reversals.vehicle);
+	CHECK_MESSAGE(run.most_reversals.reversals <= kMostReversalsInPlace, reversing);
 }
 }
 
