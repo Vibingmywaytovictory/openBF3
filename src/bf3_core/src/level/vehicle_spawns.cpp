@@ -67,7 +67,7 @@ struct SpawnerFields {
 		return float(*v);
 	}
 
-	Result<int> team(std::string_view p_field) const {
+	Result<int> enumeration(std::string_view p_field) const {
 		Result<std::optional<Property>> f = fed(p_field);
 		BF3_TRY(f);
 		if (*f) {
@@ -115,7 +115,7 @@ Result<std::vector<VehicleSpawnerDef>> read_vehicle_spawners(const World &p_worl
 				s.blueprint = to_lower_ascii(*name);
 			}
 		}
-		Result<int> team = read.team("Team");
+		Result<int> team = read.enumeration("Team");
 		BF3_TRY(team);
 		s.team = *team;
 		Result<bool> enabled = read.boolean("Enabled", true);
@@ -127,6 +127,12 @@ Result<std::vector<VehicleSpawnerDef>> read_vehicle_spawners(const World &p_worl
 		Result<bool> initial_auto_spawn = read.boolean("InitialAutoSpawn", true);
 		BF3_TRY(initial_auto_spawn);
 		s.initial_auto_spawn = *initial_auto_spawn;
+		Result<bool> set_team = read.boolean("SetTeamOnSpawn", false);
+		BF3_TRY(set_team);
+		s.set_team_on_spawn = *set_team;
+		Result<int> restriction = read.enumeration("EnterRestriction");
+		BF3_TRY(restriction);
+		s.enter_restriction = *restriction;
 		Result<bool> abandoned = read.boolean("ApplyDamageToAbandonedVehicles", false);
 		BF3_TRY(abandoned);
 		s.apply_damage_to_abandoned = *abandoned;

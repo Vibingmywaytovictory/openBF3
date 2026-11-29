@@ -2652,3 +2652,37 @@ TEST_SUITE("tables") {
 		CHECK(hud_fired(growler, *growler_gunner, false) == Lines{ "vehiclecommongraph.Dot UIGraphPriority_Low" });
 	}
 }
+
+TEST_SUITE("tables-entry") {
+	TEST_CASE("gameplay: a vehicle's team and seat entry data (notes R10-E-entry DATA VALUES)") {
+		Mounted m;
+		if (!open_or_skip(m)) {
+			return;
+		}
+		const std::unique_ptr<EbxLibrary> caspian = open_level(m, "MP_007");
+		for (const char *name : { "vehicles/m1a2/m1abrams", "vehicles/growleritv/growleritv" }) {
+			const VehicleDef v = vehicle(*caspian, name);
+			CAPTURE(name);
+			CHECK(v.default_team == 0);
+			CHECK(v.reset_team_on_last_exit);
+			CHECK(v.max_players == -1);
+			REQUIRE(v.seats.size() >= 2);
+			for (const VehicleSeatDef &seat : v.seats) {
+				CHECK(seat.entry_class == 0);
+				CHECK_FALSE(seat.forbidden_for_human);
+			}
+		}
+		const VehicleDef m1 = vehicle(*caspian, "vehicles/m1a2/m1abrams");
+		CHECK(m1.seats.size() == 2);
+		CHECK(m1.seats[0].entry_radius == Approx(5.0));
+		CHECK(m1.seats[1].entry_radius == Approx(5.0));
+		const VehicleDef growler = vehicle(*caspian, "vehicles/growleritv/growleritv");
+		CHECK(growler.seats[0].entry_radius == Approx(3.0));
+		CHECK(growler.seats[1].entry_radius == Approx(5.0));
+
+		const std::unique_ptr<EbxLibrary> teheran = open_level(m, "MP_003");
+		const VehicleDef aav = vehicle(*teheran, "vehicles/aav-7a1/aav-7a1");
+		CHECK(aav.default_team == 1);
+		CHECK_FALSE(aav.reset_team_on_last_exit);
+	}
+}

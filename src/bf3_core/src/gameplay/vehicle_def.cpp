@@ -369,6 +369,9 @@ Result<VehicleDef> read_vehicle_def(const EbxResolver &p_db, std::string_view p_
 	out.locking_time_multiplier = static_cast<float>(number_or(e, "LockingTimeMultiplier", 1));
 	out.never_report_empty = boolean(e, "NeverReportVehicleAsEmpty").value_or(false);
 	out.use_prediction = boolean(e, "UsePrediction").value_or(false);
+	out.default_team = enum_or(e, "DefaultTeam", 0);
+	out.reset_team_on_last_exit = boolean(e, "ResetTeamOnLastPlayerExits").value_or(false);
+	out.max_players = enum_or(e, "MaxPlayersInVehicle", -1);
 	Result<std::vector<VehicleInputModifierDef>> disabled = read_disabled_input(p_db, blueprint, *entity, budget);
 	if (!disabled) {
 		return make_error("vehicle " + name + ": disabled input: " + disabled.error().message);
@@ -438,6 +441,8 @@ Result<VehicleDef> read_vehicle_def(const EbxResolver &p_db, std::string_view p_
 		seat.seat_type = text(budget, d.data(), "HudData.SeatType");
 		seat.component_type = copy_text(budget, d.type_name());
 		seat.entry_radius = static_cast<float>(number_or(d.data(), "EntryRadius", 0));
+		seat.forbidden_for_human = boolean(d.data(), "ForbiddenForHuman").value_or(false);
+		seat.entry_class = enum_or(d.data(), "EntryClass", 0);
 		seat.shows_soldier = boolean(d.data(), "ShowSoldierInEntry").value_or(false);
 		seat.own_weapon = d.is_a("SoldierEntryComponentData");
 		seat.transform = model_transform(layout.nodes[static_cast<size_t>(node)].frame);

@@ -111,6 +111,8 @@ struct VehicleSeatDef {
 	std::string seat_type;
 	std::string component_type;
 	float entry_radius = 0;
+	bool forbidden_for_human = false;
+	int entry_class = 0;
 	bool shows_soldier = false;
 	bool own_weapon = false;
 	core::Transform transform;
@@ -177,6 +179,9 @@ struct VehicleDef {
 	float locking_time_multiplier = 1;
 	bool never_report_empty = false;
 	bool use_prediction = false;
+	int default_team = 0;
+	bool reset_team_on_last_exit = false;
+	int max_players = -1;
 	Explosion explosion;
 	std::string explosion_effect;
 	std::vector<VehicleInputModifierDef> disabled_input;

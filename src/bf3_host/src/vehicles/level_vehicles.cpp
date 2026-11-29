@@ -215,6 +215,9 @@ core::Result<std::shared_ptr<const LevelVehicles>> load_level_vehicles(
 			k.hud = def->hud;
 			k.weapons = def->weapons;
 			k.name_sid = def->name_sid;
+			k.default_team = uint8_t(std::clamp(def->default_team, 0, int(net::kMaxTeam)));
+			k.reset_team_on_last_exit = def->reset_team_on_last_exit;
+			k.max_players = def->max_players;
 			// INFERRED: a vehicle can be entered within the largest of its seats' EntryRadius from its centre.
 			// Settle: a note on the use key's entry test.
 			for (const core::gameplay::VehicleSeatDef &seat : def->seats) {
@@ -242,6 +245,8 @@ core::Result<std::shared_ptr<const LevelVehicles>> load_level_vehicles(
 		sp.kind = uint16_t(kind - out->kinds.begin());
 		sp.placement = vehicle_spawn_placement(s.transform, kVehicleSpawnLift);
 		sp.team = uint8_t(std::clamp(s.team, 0, int(net::kMaxTeam)));
+		sp.set_team_on_spawn = s.set_team_on_spawn;
+		sp.only_primary_entry = s.enter_restriction == kOnlyPrimaryEntry;
 		sp.enabled = s.enabled;
 		sp.auto_spawn = s.auto_spawn;
 		if (p_graph != nullptr) {

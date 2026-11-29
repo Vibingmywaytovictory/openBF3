@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -38,6 +39,18 @@ inline std::optional<double> number(const EbxStruct &p_object, std::string_view 
 
 inline double number_or(const EbxStruct &p_object, std::string_view p_path, double p_fallback) {
 	return number(p_object, p_path).value_or(p_fallback);
+}
+
+inline int32_t enum_or(const EbxStruct &p_object, std::string_view p_path, int32_t p_fallback) {
+	const std::optional<EbxValue> v = p_object.get_path(p_path);
+	if (!v) {
+		return p_fallback;
+	}
+	if (const std::optional<int32_t> e = v->enum_value()) {
+		return *e;
+	}
+	const std::optional<int64_t> n = v->as_i64();
+	return n && *n >= INT32_MIN && *n <= INT32_MAX ? int32_t(*n) : p_fallback;
 }
 
 inline std::optional<bool> boolean(const EbxStruct &p_object, std::string_view p_path) {

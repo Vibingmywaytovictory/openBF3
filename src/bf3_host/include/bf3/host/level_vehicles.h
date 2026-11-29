@@ -36,6 +36,9 @@ struct LevelVehicleKind {
 	std::shared_ptr<const sim::VehicleModel> model;
 	uint8_t seats = 0;
 	float entry_radius = 0;
+	uint8_t default_team = 0;
+	bool reset_team_on_last_exit = false;
+	int max_players = -1;
 	std::vector<core::gameplay::VehicleSeatDef> seat_defs;
 	std::vector<core::Transform> exit_points;
 	std::vector<std::pair<std::string, core::Transform>> component_meshes;
@@ -65,6 +68,8 @@ struct LevelVehicleSpawner {
 	uint16_t kind = 0;
 	sim::VehiclePlacement placement;
 	uint8_t team = 0;
+	bool set_team_on_spawn = false;
+	bool only_primary_entry = false;
 	bool enabled = true;
 	bool auto_spawn = true;
 	uint32_t logic_node = core::gameplay::kNoLogicIndex;
@@ -105,6 +110,10 @@ bool land_tracked(const sim::VehicleModel &p_model);
 sim::vehicles::VehicleDamageRule vehicle_damage_rule(const core::gameplay::VehicleDef &p_def);
 
 inline constexpr uint16_t kNoVehicleWeapon = 0xFFFF;
+
+// SOURCE: notes R10-E-entry (EntryEnterRestriction_OnlyPrimaryEntry 1, EntryClass ecPrimary 0).
+inline constexpr int kOnlyPrimaryEntry = 1;
+inline constexpr int kPrimaryEntryClass = 0;
 
 core::Result<std::shared_ptr<const LevelVehicles>> load_level_vehicles(const LevelDatabase &p_db,
 		const sim::VehicleTuning &p_tuning, const core::gameplay::LogicGraph *p_graph = nullptr);

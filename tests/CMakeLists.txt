@@ -205,6 +205,8 @@ add_test(NAME core.gameplay.tables.unit COMMAND test_gameplay_tables --test-suit
 add_test(NAME core.gameplay.tables COMMAND test_gameplay_tables --test-suite=tables)
 set_tests_properties(core.gameplay.tables PROPERTIES SKIP_RETURN_CODE 77)
 set_tests_properties(core.gameplay.tables.unit core.gameplay.tables PROPERTIES TIMEOUT 600)
+add_test(NAME core.gameplay.tables.entry COMMAND test_gameplay_tables --test-suite=tables-entry)
+set_tests_properties(core.gameplay.tables.entry PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 if(OPENBF3_ASAN)
     set_tests_properties(core.gameplay.tables.unit PROPERTIES RUN_SERIAL TRUE)
 endif()
