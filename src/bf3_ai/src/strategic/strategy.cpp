@@ -578,6 +578,11 @@ int StrategyDecisions::release_squads_from_object(Sai &, int p_object, int p_sid
 	for (int q = 1; q <= squads_.coordinator_count(p_side); ++q) {
 		SquadCoordinator &squad = squads_.coordinator(p_side, q);
 		const SquadArea *area = squad.squad_strategic_area_assignment();
+		// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadManager.cpp @c47317b (unAssignSquads keeps a squad close to
+		// its non-owned target).
+		if (squad.is_squad_close_to_non_owned_target()) {
+			continue;
+		}
 		if (area != nullptr && area->index() == p_object && squad.mission_status() != SquadMissionStatus::None) {
 			squad.un_assign_squad();
 			++released;

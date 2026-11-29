@@ -203,6 +203,15 @@ bool SquadCoordinator::is_squad_assigned_to_area(int p_area_index) const {
 	return area_ != nullptr && area_->index() == p_area_index;
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (isSquadCloseToNonOwnedTarget).
+bool SquadCoordinator::is_squad_close_to_non_owned_target() const {
+	if (area_ == nullptr || area_->status(side_ + 1) == 0) {
+		return false;
+	}
+	return std::any_of(members_.begin(), members_.end(),
+			[](const std::unique_ptr<SquadMember> &p_member) { return p_member->is_close_to_non_owned_target(); });
+}
+
 int SquadCoordinator::strategic_strength(int p_type) const {
 	float total = 0.0f;
 	if (p_type < 0 || p_type >= kStrategicStrengthCount || services_.information == nullptr) {

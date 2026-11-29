@@ -695,6 +695,24 @@ TEST_SUITE("ai-squad") {
 	}
 
 	TEST_CASE(
+			"SquadCoordinator::isSquadCloseToNonOwnedTarget: a squad on an area its side does not own with one member "
+			"close to that target") {
+		World world;
+		SquadCoordinator squad(world.services(), 0, 0);
+		join_bots(world, squad, { 1, 2 }, { 0.0f, 0.0f, 0.0f });
+		CHECK_FALSE(squad.is_squad_close_to_non_owned_target());
+		Area area;
+		squad.assign_squad(&area, { 50.0f, 0.0f, 50.0f }, SquadOrder::Attack, SquadMissionStatus::Accepted);
+		squad.update(++world.tick);
+		CHECK_FALSE(squad.is_squad_close_to_non_owned_target());
+		world.players[2]->body.where = { 45.0f, 0.0f, 45.0f };
+		squad.update(++world.tick);
+		CHECK(squad.is_squad_close_to_non_owned_target());
+		area.owner_status = 0;
+		CHECK_FALSE(squad.is_squad_close_to_non_owned_target());
+	}
+
+	TEST_CASE(
 			"SquadMember: a squad defending an owned area goes to the area's WPMoveTo goal (moveToGoalPos), keeps it "
 			"while its urgency holds, and at a 9 s path check with the member inside the area orders again; an order "
 			"within 10 m of the goal keeps it (isSameWaypointList), and within 8 m squared of the goto no order goes") {
@@ -2312,6 +2330,14 @@ TEST_SUITE("ai-strategy") {
 		CHECK(squads.coordinator(1, 1).mission_status() == SquadMissionStatus::None);
 		CHECK(decisions.release_squads_from_object(sai, 3, 1) == 1);
 		CHECK(second.mission_status() == SquadMissionStatus::None);
+		SquadCoordinator &held = squads.coordinator(1, 2);
+		Vec3 held_at{};
+		held.squad_position(held_at);
+		held.assign_squad(&decisions.area(3), held_at, SquadOrder::Attack, SquadMissionStatus::Accepted);
+		REQUIRE(held.is_squad_close_to_non_owned_target());
+		CHECK(decisions.release_squads_from_object(sai, 3, 1) == 0);
+		CHECK(held.mission_status() == SquadMissionStatus::Accepted);
+		held.un_assign_squad();
 		CHECK(decisions.changes(1) == 2);
 		manager.force_strategy("Spread", 1);
 		cycle();
