@@ -406,6 +406,24 @@ bool StrategyDecisions::led_by_bot(const SquadCoordinator &p_squad) const {
 	return leader != nullptr && leader->is_bot();
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObject.cpp @c47317b (getAssignedPartOfWanted
+// Strength: the squads' strength sent to an area over its resource need in whole parts; no need is met).
+float StrategyDecisions::supply(int p_side, size_t p_area, int p_type) const {
+	const int need = areas_[p_area].area().resource_need(p_side);
+	if (need == 0) {
+		return 1.0f;
+	}
+	int assigned = 0;
+	for (int q = 1; q <= squads_.coordinator_count(p_side); ++q) {
+		const SquadCoordinator &squad = squads_.coordinator(p_side, q);
+		if (squad.mission_status() != SquadMissionStatus::None &&
+				squad.squad_strategic_area_assignment() == &areas_[p_area]) {
+			assigned += squad.strategic_strength(p_type);
+		}
+	}
+	return float(assigned / need);
+}
+
 bool StrategyDecisions::free_for_mission(const SquadCoordinator &p_squad) const {
 	return p_squad.number_of_squad_members() > 0 && led_by_bot(p_squad) &&
 			p_squad.mission_status() == SquadMissionStatus::None;
@@ -444,7 +462,9 @@ void StrategyDecisions::distribute_defence(Sai &r_sai) {
 	}
 	for (size_t i = 0; i < areas_.size(); ++i) {
 		const AIStrategicArea &a = areas_[i].area();
-		if (!a.is_area_takeable() || a.status(side) != StrategicStatus::Owned || assigned_[size_t(side - 1)][i] != 0 ||
+		// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIStrategic/AIStrategicArea.cpp @c47317b (collectSquadResources: an
+		// area collects no more squads once their defence strength meets its resource need).
+		if (!a.is_area_takeable() || a.status(side) != StrategicStatus::Owned || supply(side, i, 1) >= 1.0f ||
 				!(heat(side, i) > 0.0f || a.has_neighbour_with_status(StrategicStatus::Hostile, side))) {
 			continue;
 		}
@@ -484,7 +504,9 @@ void StrategyDecisions::distribute_attack(Sai &r_sai) {
 			if (!a.is_area_takeable() || a.status(side) == StrategicStatus::Owned) {
 				continue;
 			}
-			const float cost = distance(at, a.order_position(0)) * float(1 + assigned_[size_t(side - 1)][i]);
+			// INFERRED: an area's distance is weighed by how much of its attack need its squads already meet, as the
+			// pin feeds the least supplied area first (sobOrdering). Settle: SAI.cpp's attack ranking on BF3 areas.
+			const float cost = distance(at, a.order_position(0)) * (1.0f + supply(side, i, 0));
 			if (cost < best_cost) {
 				best_cost = cost;
 				best = int(i);

@@ -2402,6 +2402,9 @@ TEST_SUITE("ai-strategy") {
 		objects.post_load_init_areas();
 		objects.strategic_object(0)->set_status(1, StrategicStatus::Owned);
 		objects.strategic_object(2)->set_status(1, StrategicStatus::Hostile);
+		for (uint32_t i = 0; i < 3; ++i) {
+			objects.strategic_object(i)->set_resource_need(1, 1);
+		}
 		form_squad(world, squads, 1, { 1, 2 }, { 10.0f, 0.0f, 0.0f });
 		form_squad(world, squads, 2, { 3, 4 }, { 140.0f, 0.0f, 0.0f });
 		for (int q = 1; q <= 2; ++q) {
@@ -2436,6 +2439,65 @@ TEST_SUITE("ai-strategy") {
 		decisions.distribute_defence(sai);
 		decisions.distribute_attack(sai);
 		CHECK(decisions.stats().missions == 2);
+	}
+
+	TEST_CASE("StrategyDecisions reads the squads' strategic strengths: a free squad attacks the nearer area while the "
+			  "squad sent there falls short of its need, and the farther one once that squad's attack strength meets "
+			  "it") {
+		const auto second_attacks = [](int p_attack, int p_need) {
+			World world;
+			world.squads = 4;
+			Knowledge knowledge;
+			SquadServices services = world.services();
+			services.information = &knowledge.information;
+			SquadManager squads(services);
+			ControlPoints points;
+			points.points = { { 100.0f, 0.0f, 0.0f }, { -150.0f, 0.0f, 0.0f } };
+			StrategicServices strategic;
+			strategic.game = &points;
+			AIStrategicObjectManager objects{ strategic };
+			for (uint32_t i = 0; i < 2; ++i) {
+				REQUIRE(objects.create_from_control_point("f" + std::to_string(i), i, 10.0f, std::string()));
+			}
+			objects.post_load_init_areas();
+			for (uint32_t i = 0; i < 2; ++i) {
+				objects.strategic_object(i)->set_status(1, StrategicStatus::Hostile);
+				objects.strategic_object(i)->set_resource_need(1, p_need);
+			}
+			form_squad(world, squads, 1, { 1, 2 }, { 95.0f, 0.0f, 0.0f });
+			for (const int id : { 1, 2 }) {
+				Soldier &body = world.players[id]->body;
+				body.with_unit = true;
+				body.strategic[0] = p_attack;
+				knowledge.record(body, 1);
+			}
+			squads.coordinator(1, 1).update(++world.tick);
+			StrategyManager manager;
+			StrategyDecisions decisions(manager, squads, objects, nullptr, StrategyTuning{});
+			SaiServices sai_services;
+			sai_services.objects = &objects;
+			sai_services.squads = &squads;
+			sai_services.decisions = &decisions;
+			Sai sai(1, sai_services);
+			decisions.distribute_attack(sai);
+			REQUIRE(squads.coordinator(1, 1).squad_strategic_area_assignment() != nullptr);
+			CHECK(squads.coordinator(1, 1).squad_strategic_area_assignment()->index() == 0);
+			form_squad(world, squads, 2, { 3, 4 }, { 1.0f, 0.0f, 0.0f });
+			for (const int id : { 3, 4 }) {
+				Soldier &body = world.players[id]->body;
+				body.with_unit = true;
+				knowledge.record(body, 1);
+			}
+			squads.coordinator(1, 2).update(++world.tick);
+			decisions.distribute_attack(sai);
+			const SquadArea *second = squads.coordinator(1, 2).squad_strategic_area_assignment();
+			return second != nullptr ? second->index() : -1;
+		};
+		CHECK(second_attacks(0, 4) == 0);
+		CHECK(second_attacks(1, 4) == 0);
+		CHECK(second_attacks(2, 4) == 1);
+		CHECK(second_attacks(4, 4) == 1);
+		CHECK(second_attacks(4, 16) == 0);
 	}
 
 	TEST_CASE("BotSpawner: a member follows its living leader past the draw, never a leader, always a human leader") {

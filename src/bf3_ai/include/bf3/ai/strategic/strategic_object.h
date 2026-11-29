@@ -223,6 +223,7 @@ public:
 	float friendly_battle_strength(int p_side) const { return friendly_battle_strength_[size_t(p_side - 1)]; }
 	float enemy_battle_strength(int p_side) const { return enemy_battle_strength_[size_t(p_side - 1)]; }
 	int resource_need(int p_side) const { return resource_need_[size_t(p_side - 1)]; }
+	void set_resource_need(int p_side, int p_need) { resource_need_[size_t(p_side - 1)] = p_need; }
 	int assigned_squad_strength(int p_side) const { return assigned_squad_strength_[size_t(p_side - 1)]; }
 	float security_sum(int p_side) const { return security_sum_[size_t(p_side - 1)]; }
 	float need_curve_input(int p_side) const { return need_curve_input_[size_t(p_side - 1)]; }
