@@ -104,7 +104,6 @@ struct VehicleWeaponDef {
 	float overheat_drop_multiplier = 1;
 	std::vector<int> stances;
 	uint32_t item_hash = 0;
-	AiWeaponStrengths ai;
 };
 
 struct VehicleSeatDef {

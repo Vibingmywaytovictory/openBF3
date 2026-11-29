@@ -533,7 +533,6 @@ Result<VehicleDef> read_vehicle_def(const EbxResolver &p_db, std::string_view p_
 			w.overheat_drop_multiplier = static_cast<float>(number_or(d, "OverheatDropPerSecondMultiplier", 1));
 			w.stances = valid_stances(budget, layout, at);
 			w.item_hash = static_cast<uint32_t>(number_or(d, "WeaponItemHash", 0));
-			w.ai = ai_weapon_strengths(p_db, d);
 			if (w.seat >= 0) {
 				out.seats[static_cast<size_t>(w.seat)].weapons.push_back(static_cast<int>(out.weapons.size()));
 			}

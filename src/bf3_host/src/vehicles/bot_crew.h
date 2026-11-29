@@ -38,8 +38,6 @@ ai::ChangeBot change_bot(const TdmShared &p_shared, const ServerVehicles &p_vehi
 ai::ChangeStrengths change_strength_scales(const TdmShared &p_shared);
 ai::EquipmentClass seat_equipment(const TdmShared &p_shared, uint8_t p_slot);
 ai::ChangeStrengths change_soldier_strengths(const TdmShared &p_shared, uint8_t p_slot);
-ai::ChangeStrengths change_soldier_battle(const TdmShared &p_shared, uint8_t p_slot);
-ai::ChangeStrengths change_template_strengths(const TdmShared &p_shared, uint16_t p_kind, uint8_t p_seat);
 void ban_vehicle(TdmShared &r_shared, uint8_t p_slot);
 
 class BotCrew {

@@ -97,45 +97,6 @@ void seat_aim(const LevelVehicleKind &p_kind, uint8_t p_seat, ai::ChangeSeat &r_
 	}
 }
 
-// STAND-IN: a weapon with a default-instance AIData rates by its template row in a gadget slot or a seat with no
-// authored weapon (C4, the M1A2's remote HMG), else not (the MP443). Settle: how BF3's AI rates such a weapon.
-void add_battle(ai::ChangeStrengths &r_out, const TdmShared &p_shared, const ai::ChangeStrengths &p_scale,
-		const core::gameplay::AiWeaponStrengths &p_ai, const ai::WeaponTemplate *p_template, bool p_unit_authored) {
-	if (!p_ai.authored && p_unit_authored) {
-		return;
-	}
-	for (size_t i = 0; i < r_out.size(); ++i) {
-		const ai::CombatStrengthType type = ai::CombatStrengthType(i);
-		const float per_minute = p_ai.authored
-				? authored_strength(p_ai, type) * p_shared.weapons->authored_to_template(type)
-				: p_template != nullptr ? float(p_template->strengths[i])
-										: 0.0f;
-		r_out[i] = std::max(r_out[i], per_minute * p_scale[i]);
-	}
-}
-
-ai::ChangeStrengths change_seat_battle(const TdmShared &p_shared, const ai::ChangeStrengths &p_scale, uint16_t p_kind,
-		const LevelVehicleKind &p_model, uint8_t p_seat) {
-	ai::ChangeStrengths out{};
-	if (p_model.armament == nullptr || p_shared.weapons == nullptr) {
-		return out;
-	}
-	const auto seat_weapon = [&](const sim::vehicles::ArmamentWeapon &p_weapon) {
-		return p_weapon.seat == int(p_seat) && sim::vehicles::weapon_in_stance(p_weapon, 0);
-	};
-	const bool authored = std::any_of(p_model.armament->weapons.begin(), p_model.armament->weapons.end(),
-			[&](const sim::vehicles::ArmamentWeapon &p_weapon) {
-				return seat_weapon(p_weapon) && p_weapon.ai.authored;
-			});
-	for (size_t w = 0; w < p_model.armament->weapons.size(); ++w) {
-		const sim::vehicles::ArmamentWeapon &weapon = p_model.armament->weapons[w];
-		if (seat_weapon(weapon)) {
-			add_battle(out, p_shared, p_scale, weapon.ai, p_shared.weapons->seat_weapon(p_kind, w), authored);
-		}
-	}
-	return out;
-}
-
 ai::ChangeSensed sensed_row(const TdmShared &p_shared, const ServerVehicles &p_vehicles,
 		std::span<const ai::ChangeVehicle> p_scene, uint8_t p_slot, const sim::Vec3 &p_at) {
 	ai::ChangeSensed s;
@@ -147,7 +108,7 @@ ai::ChangeSensed sensed_row(const TdmShared &p_shared, const ServerVehicles &p_v
 		s.strength_type = v.strength_type;
 		s.strengths = v.seat[std::min<size_t>(seat->seat, ai::kMaxChangeSeats - 1)].strengths;
 	} else {
-		s.strengths = change_soldier_battle(p_shared, p_slot);
+		s.strengths = change_soldier_strengths(p_shared, p_slot);
 	}
 	return s;
 }
@@ -273,16 +234,16 @@ ai::ChangeStrengths change_strengths(const TdmShared &p_shared, const ai::Change
 	return out;
 }
 
-ai::ChangeStrengths change_template_strengths(const TdmShared &p_shared, uint16_t p_kind, uint8_t p_seat) {
-	return p_shared.weapons != nullptr ? change_strengths(p_shared, p_shared.weapons->seat(p_kind, p_seat).strengths)
-									   : ai::ChangeStrengths{};
-}
-
 ai::ChangeStrengths change_soldier_strengths(const TdmShared &p_shared, uint8_t p_slot) {
 	ai::ChangeStrengths out{};
 	const tdm_bot::BotArms arms(p_shared.host.gunplay, p_slot);
 	for (uint8_t s = 0; s < sim::weapons::kMaxWeaponSlots; ++s) {
 		if (arms.def(s) == nullptr) {
+			continue;
+		}
+		const ai::WeaponType type = tdm_bot::weapon_type(*p_shared.host.gunplay, arms.weapons()->slots[s].def);
+		// WHY: a support weapon's template row counts repairs, heals, refills or revives per minute, not kills.
+		if (type == ai::WeaponType::Heal || type == ai::WeaponType::Ammo || type == ai::WeaponType::Resurrect) {
 			continue;
 		}
 		const ai::WeaponTemplate &weapon = tdm_bot::slot_template(p_shared, arms, s);
@@ -291,35 +252,6 @@ ai::ChangeStrengths change_soldier_strengths(const TdmShared &p_shared, uint8_t 
 		}
 	}
 	return change_strengths(p_shared, out);
-}
-
-ai::ChangeStrengths change_soldier_battle(const TdmShared &p_shared, uint8_t p_slot) {
-	ai::ChangeStrengths out{};
-	if (p_shared.host.gunplay == nullptr || p_shared.weapons == nullptr) {
-		return out;
-	}
-	const ai::ChangeStrengths scale = change_strength_scales(p_shared);
-	const tdm_bot::BotArms arms(p_shared.host.gunplay, p_slot);
-	const std::vector<core::gameplay::WeaponDef> &defs = p_shared.host.gunplay->level().defs;
-	const auto slot_def = [&](uint8_t p_slot_index) {
-		return arms.def(p_slot_index) != nullptr ? arms.weapons()->slots[p_slot_index].def : sim::weapons::kNoWeapon;
-	};
-	bool authored = false;
-	for (uint8_t s = 0; s < sim::weapons::kMaxWeaponSlots; ++s) {
-		authored = authored || (slot_def(s) < defs.size() && defs[slot_def(s)].ai.authored);
-	}
-	for (uint8_t s = 0; s < sim::weapons::kMaxWeaponSlots; ++s) {
-		const bool gadget = std::find(kGadgetSlots.begin(), kGadgetSlots.end(), s) != kGadgetSlots.end();
-		const ai::WeaponType type = tdm_bot::weapon_type(*p_shared.host.gunplay, slot_def(s));
-		// WHY: a support weapon's template row counts repairs, heals, refills or revives per minute, not kills.
-		const bool support =
-				type == ai::WeaponType::Heal || type == ai::WeaponType::Ammo || type == ai::WeaponType::Resurrect;
-		if (slot_def(s) < defs.size() && (defs[slot_def(s)].ai.authored || !support)) {
-			add_battle(out, p_shared, scale, defs[slot_def(s)].ai, &tdm_bot::slot_template(p_shared, arms, s),
-					authored && !gadget);
-		}
-	}
-	return out;
 }
 
 namespace {
@@ -432,7 +364,6 @@ std::vector<ai::ChangeVehicle> change_vehicles(
 	const ServerView &view = *p_shared.host.view;
 	const std::span<const ServerVehicle> live = p_vehicles.vehicles();
 	std::vector<ai::ChangeVehicle> out(live.size());
-	const ai::ChangeStrengths scales = change_strength_scales(p_shared);
 	const std::optional<sim::Vec3> mine = mission_of(p_shared, p_slot);
 	for (size_t i = 0; i < live.size(); ++i) {
 		const ServerVehicle &v = live[i];
@@ -492,7 +423,7 @@ std::vector<ai::ChangeVehicle> change_vehicles(
 				seat.armed = arms.armed;
 				seat.min_range = arms.min_range;
 				seat.max_range = arms.max_range;
-				seat.strengths = change_seat_battle(p_shared, scales, p_vehicles.level()->spawners[i].kind, kind, k);
+				seat.strengths = change_strengths(p_shared, arms.strengths);
 			}
 			seat_aim(kind, k, seat);
 			seat.exposed = kind.exposed[k];
@@ -545,7 +476,7 @@ ai::ChangeBot change_bot(const TdmShared &p_shared, const ServerVehicles &p_vehi
 		b.vehicle = seat->vehicle;
 		b.seat = seat->seat;
 	}
-	b.strengths = change_soldier_battle(p_shared, p_slot);
+	b.strengths = change_soldier_strengths(p_shared, p_slot);
 	b.basic = ai::kSoldierBasicStrength;
 	if (const ai::Sai *sai = p_shared.strategy != nullptr ? p_shared.strategy->sai(b.side) : nullptr) {
 		b.enemy_strengths = change_strengths(p_shared, sai->enemy_strengths());

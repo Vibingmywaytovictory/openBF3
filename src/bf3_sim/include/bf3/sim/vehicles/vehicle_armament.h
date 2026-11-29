@@ -1,6 +1,5 @@
 #pragma once
 
-#include "bf3/core/gameplay/weapon_def.h"
 #include "bf3/core/math.h"
 #include "bf3/core/result.h"
 #include "bf3/sim/vehicles/turret_rules.h"
@@ -48,7 +47,6 @@ struct ArmamentWeapon {
 	float reload_time_multiplier = 1;
 	float overheat_drop_multiplier = 1;
 	uint8_t stance_mask = 0xFF;
-	core::gameplay::AiWeaponStrengths ai;
 };
 
 struct VehicleArmament {

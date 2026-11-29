@@ -326,16 +326,6 @@ struct WeaponAiming {
 	std::vector<ZoomLook> zoom_levels;
 };
 
-struct AiWeaponStrengths {
-	bool authored = false;
-	float infantry = 0;
-	float light_armour = 0;
-	float heavy_armour = 0;
-	float helicopter = 0;
-
-	bool operator==(const AiWeaponStrengths &) const = default;
-};
-
 struct WeaponDef {
 
 	std::string variant;
@@ -372,7 +362,6 @@ struct WeaponDef {
 	GunSway sway;
 	WeaponAiming aiming;
 	LockingWeapon locking;
-	AiWeaponStrengths ai;
 };
 
 const char *fire_logic_name(FireLogic p_logic);

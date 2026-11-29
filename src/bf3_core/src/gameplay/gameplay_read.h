@@ -2,7 +2,6 @@
 
 #include "bf3/core/ebx.h"
 #include "bf3/core/ebx_db.h"
-#include "bf3/core/gameplay/weapon_def.h"
 #include "bf3/core/gameplay/work_budget.h"
 #include "bf3/core/level/level_transform.h"
 #include "bf3/core/result.h"
@@ -166,23 +165,6 @@ inline std::string partition_name(WorkBudget &r_budget, const EbxResolver &p_db,
 inline std::string ref_name(WorkBudget &r_budget, const EbxResolver &p_db, const EbxStruct &p_object, std::string_view p_field) {
 	const std::optional<EbxInstance> target = p_db.follow(p_object, p_field);
 	return target ? partition_name(r_budget, p_db, *target) : std::string();
-}
-
-inline AiWeaponStrengths ai_weapon_strengths(const EbxResolver &p_db, const EbxStruct &p_weapon) {
-	AiWeaponStrengths out;
-	const std::optional<EbxInstance> ai = p_db.follow(p_weapon, "AIData");
-	if (!ai || !ai->is_a("AIWeaponData")) {
-		return out;
-	}
-	const EbxStruct d = ai->data();
-	// INFERRED: a profile is authored when it is a named AIWeaponData asset; a weapon's own unnamed instance is the
-	// type's default. Settle: how BF3's AI treats an unnamed AIData.
-	out.authored = !text_view(d, "Name").empty();
-	out.infantry = static_cast<float>(number_or(d, "Strengths.Infantry", 0));
-	out.light_armour = static_cast<float>(number_or(d, "Strengths.LightArmour", 0));
-	out.heavy_armour = static_cast<float>(number_or(d, "Strengths.HeavyArmour", 0));
-	out.helicopter = static_cast<float>(number_or(d, "Strengths.Helicopter", 0));
-	return out;
 }
 
 inline std::vector<std::pair<std::string, double>> scalars(WorkBudget &r_budget, const EbxInstance &p_object) {

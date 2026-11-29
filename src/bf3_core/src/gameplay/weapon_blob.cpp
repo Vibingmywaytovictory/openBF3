@@ -407,11 +407,6 @@ void io_def(IO &io, WeaponDef &d) {
 	io.v(d.locking.time_object_is_painted);
 	io_locking_controller(io, d.locking.primary);
 	io_locking_controller(io, d.locking.secondary);
-	io.v(d.ai.authored);
-	io.v(d.ai.infantry);
-	io.v(d.ai.light_armour);
-	io.v(d.ai.heavy_armour);
-	io.v(d.ai.helicopter);
 }
 
 class RecordingResolver final : public EbxResolver {

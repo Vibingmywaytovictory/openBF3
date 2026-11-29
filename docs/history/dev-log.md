@@ -3791,3 +3791,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Bots: each vehicle kind's bot max speed is solved once per level (TdmShared::vehicle_max_speed); the Large drive rows are back to under a minute.
 * Bots: a Heal, Ammo or Resurrect weapon's template row (repairs, heals, refills or revives per minute) stays out of BBChange's soldier battle row, so an engineer's repair tool no longer keeps him off an empty jeep.
 * Bots: a disabled, burning vehicle is not entered from outside and is repaired to full, as BF2's bail value and repair stop lie above its burning band and a disabled BF3 hull burns until full (notes R3-G3 B, C); the Large seed 2 get-in/get-out loop is gone.
+* Bots: BBChange no longer reads AIWeaponData or AIData (the owner: single-player data, not multiplayer); every battle strength is the weapon template row on one scale again, and a Heal, Ammo or Resurrect row stays out of the soldier row.

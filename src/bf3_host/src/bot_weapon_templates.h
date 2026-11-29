@@ -22,10 +22,6 @@ namespace bf3::core {
 class Cache;
 }
 
-namespace bf3::core::gameplay {
-struct AiWeaponStrengths;
-}
-
 namespace bf3::host {
 
 struct GunplayLevel;
@@ -110,13 +106,9 @@ public:
 	ai::CombatStrengthType vehicle_type(uint8_t p_property) const;
 	const SeatArms &seat(uint16_t p_kind, uint8_t p_seat) const;
 	const ai::WeaponTemplate *seat_weapon(uint16_t p_kind, size_t p_weapon) const;
-	float authored_to_template(ai::CombatStrengthType p_type) const;
 
 private:
-	void fit_authored_to_template(const GunplayLevel &p_gunplay, const LevelVehicles *p_vehicles);
-
 	WeaponTemplates owned_;
-	std::array<float, ai::kCombatStrengthTypeCount> authored_to_template_{};
 	std::vector<std::vector<const ai::WeaponTemplate *>> defs_;
 	std::vector<std::pair<uint8_t, ai::CombatStrengthType>> vehicle_types_;
 	VehicleSeatArms seats_;
@@ -124,7 +116,6 @@ private:
 };
 
 bool fires_at(const GunplayLevel &p_gunplay, uint16_t p_def, const ai::WeaponTemplate &p_template, bool p_vehicle);
-float authored_strength(const core::gameplay::AiWeaponStrengths &p_ai, ai::CombatStrengthType p_type);
 ai::WeaponChoice template_choice(const ai::WeaponTemplate &p_template, ai::CombatStrengthType p_type,
 		ai::WeaponType p_weapon_type, int32_t p_ammo);
 }
