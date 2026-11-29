@@ -71,6 +71,7 @@ struct ChangeVehicle {
 	float radius = 0.0f;
 	float max_speed = 0.0f;
 	float health = 1.0f;
+	bool decaying = false;
 	float altitude = 0.0f;
 	bool on_nav = true;
 	bool allowed_by_bots = true;

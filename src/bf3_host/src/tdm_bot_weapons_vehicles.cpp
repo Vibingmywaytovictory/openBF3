@@ -57,6 +57,19 @@ float target_basic_strength(const TdmShared &p_shared, uint32_t p_id) {
 	return vehicle_basic_strength(lv.kinds[lv.spawners[spawner].kind], p_shared.host.gunplay->level().max_health);
 }
 
+// SOURCE: notes R3-G3 B and C (a disabled vehicle burns while DecayRate > 0 until repaired to full health).
+bool target_decaying(const TdmShared &p_shared, uint32_t p_id) {
+	const ServerVehicles *vehicles = p_shared.host.view->server_vehicles();
+	const uint32_t spawner = p_id - sim::vehicles::kVehicleTargetIdBase;
+	if (vehicles == nullptr || spawner >= vehicles->level()->spawners.size() ||
+			spawner >= vehicles->vehicles().size()) {
+		return false;
+	}
+	const LevelVehicles &lv = *vehicles->level();
+	return vehicles->vehicles()[spawner].health.condition == sim::vehicles::VehicleCondition::Disabled &&
+			lv.kinds[lv.spawners[spawner].kind].damage.decay_rate > 0.0f;
+}
+
 const sim::vehicles::VehicleTarget *find_vehicle(const TdmShared &p_shared, uint32_t p_id) {
 	for (const sim::vehicles::VehicleTarget &v : p_shared.host.view->vehicle_targets()) {
 		if (v.target.id == p_id) {
@@ -308,7 +321,7 @@ bool BotVehicleWeapons::sense_repair(TdmShared &r_shared, const BotArms &p_arms,
 			own = own || v.crew[k] == p_check.slot;
 			human = human || (v.crew[k] < 0xFF && !view.bot(uint8_t(v.crew[k])));
 		}
-		if (own || !ai::needs_assist(v.health, human)) {
+		if (own || !ai::needs_assist(v.health, human, target_decaying(sh, v.target.id))) {
 			continue;
 		}
 		const float d = distance(p_check.self->position, v.target.bound_center);

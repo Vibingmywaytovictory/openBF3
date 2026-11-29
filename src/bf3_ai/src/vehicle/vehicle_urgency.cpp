@@ -254,6 +254,11 @@ float change_unit_urgency(
 	if (!(bail <= health) && vehicle != nullptr) {
 		return 0.0f;
 	}
+	// INFERRED: the pin's bail value lies above BF2's burning band, so a hull it enters holds its health; a disabled
+	// BF3 hull burns at any health short of full. Settle: how BF3's AI rates a seat in a disabled vehicle.
+	if (vehicle != nullptr && vehicle->decaying && p_unit.vehicle != p_bot.vehicle) {
+		return 0.0f;
+	}
 	urgency *= health;
 	const int side = vehicle != nullptr ? vehicle->side : p_bot.side;
 	if (side == p_bot.side) {

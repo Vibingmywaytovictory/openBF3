@@ -6,8 +6,10 @@
 
 namespace bf3::ai {
 
-bool needs_assist(float p_health, bool p_human) {
-	const float threshold = p_human ? kAssistHumanHealth : kAssistHealth;
+bool needs_assist(float p_health, bool p_human, bool p_decaying) {
+	// INFERRED: the pin's repair stop lies above BF2's burning band, so a hull it leaves holds its health; a disabled
+	// BF3 hull burns until repaired to full. Settle: how BF3's AI repairs a disabled vehicle.
+	const float threshold = p_decaying ? 1.0f : p_human ? kAssistHumanHealth : kAssistHealth;
 	return threshold > p_health && p_health > 0.0f;
 }
 

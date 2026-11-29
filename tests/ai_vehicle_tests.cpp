@@ -398,6 +398,24 @@ TEST_SUITE("ai-vehicle") {
 		CHECK(ai::choose_change(bot, vehicles).get_out);
 	}
 
+	TEST_CASE("a disabled, burning vehicle above the bail value is not entered from outside; its own crew still rates "
+			  "its seats") {
+		ai::ChangeBot bot = fresh_bot();
+		bot.now_s = 200.0;
+		std::vector<ai::ChangeVehicle> vehicles{ jeep(20.0f) };
+		vehicles[0].health = 0.95f;
+		CHECK(ai::change_unit_urgency(bot, vehicles, ai::ChangeTarget{ 0, 0 }, true) > 0.0f);
+		CHECK(ai::choose_change(bot, vehicles).change);
+		vehicles[0].decaying = true;
+		CHECK(ai::change_unit_urgency(bot, vehicles, ai::ChangeTarget{ 0, 0 }, true) == 0.0f);
+		CHECK_FALSE(ai::choose_change(bot, vehicles).change);
+		bot.vehicle = 0;
+		bot.seat = 0;
+		vehicles[0].seat[0].occupant = bot.player_id;
+		CHECK(ai::change_unit_urgency(bot, vehicles, ai::ChangeTarget{ 0, 0 }, false) > 0.0f);
+		CHECK_FALSE(ai::choose_change(bot, vehicles).change);
+	}
+
 	TEST_CASE("the change plan approaches, enters within reach, switches seats and gets out") {
 		std::vector<ai::ChangeVehicle> vehicles{ jeep(20.0f) };
 		ai::ChangeBot bot = fresh_bot();

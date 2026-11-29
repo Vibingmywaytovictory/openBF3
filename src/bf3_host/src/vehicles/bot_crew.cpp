@@ -468,6 +468,8 @@ std::vector<ai::ChangeVehicle> change_vehicles(
 		c.strength_type = int(vehicle_strength_type(kind));
 		const float full = sim::vehicles::full_vehicle_health(kind.damage);
 		c.health = full > 0.0f ? p_vehicles.health(i).value_or(0.0f) / full : 0.0f;
+		// SOURCE: notes R3-G3 B and C (a disabled vehicle burns while DecayRate > 0 until repaired to full health).
+		c.decaying = v.health.condition == sim::vehicles::VehicleCondition::Disabled && kind.damage.decay_rate > 0.0f;
 		c.seats = uint8_t(std::min<size_t>(kind.seats, ai::kMaxChangeSeats));
 		const float basic = p_shared.host.gunplay != nullptr
 				? vehicle_basic_strength(kind, p_shared.host.gunplay->level().max_health)

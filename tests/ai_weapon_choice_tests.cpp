@@ -68,6 +68,9 @@ TEST_SUITE("ai-gadgets") {
 		CHECK(needs_assist(0.9f, true));
 		CHECK_FALSE(needs_assist(0.99f, true));
 		CHECK_FALSE(needs_assist(0.0f, true));
+		CHECK(needs_assist(0.9f, false, true));
+		CHECK(needs_assist(0.995f, true, true));
+		CHECK_FALSE(needs_assist(1.0f, false, true));
 		CHECK(kAssistRadiusMetres == 75.0f);
 		CHECK(assist_score(1.0f, 0.5f, 10.0f) ==
 				doctest::Approx(1.0f / (DecliningSlopeCurve::calculate(0.5f) * 10.0f)));
