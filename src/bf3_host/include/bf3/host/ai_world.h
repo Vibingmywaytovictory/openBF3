@@ -69,6 +69,7 @@ public:
 	void set_control_point(size_t p_area, int p_owner, float p_take_over);
 	void set_battle_strengths(
 			uint8_t p_slot, const std::array<int, ai::kBattleStrengthCount> &p_strengths, int p_strength_type);
+	void set_strategic_strengths(uint8_t p_slot, const std::array<int, ai::kStrategicStrengthCount> &p_strengths);
 
 	const ai::InformationManager &information() const;
 	const ai::AIInformationGrid &grid(int p_side) const;

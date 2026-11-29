@@ -65,22 +65,22 @@ float tdm_area_temperature(TdmShared &r_shared, const BotStrategicArea &p_area, 
 namespace {
 
 using BattleRow = std::array<int, ai::kBattleStrengthCount>;
+using StrategicRow = std::array<int, ai::kStrategicStrengthCount>;
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIInterface/BFKnowledge/AIObjectUnit.cpp @c47317b (a living soldier is a unit his
 // player occupies; every unit's entry radius is 10).
 class SlotUnit final : public ai::AiObjectUnit {
 public:
-	void set(uint8_t p_slot, int p_side, const BattleRow &p_battle) {
+	void set(uint8_t p_slot, int p_side, const BattleRow &p_battle, const StrategicRow &p_strategic) {
 		slot_ = p_slot;
 		side_ = p_side;
 		battle_ = p_battle;
+		strategic_ = p_strategic;
 	}
 
 	// WHY: the host soldier carries no AI armament, so IPIUnit never divides its ammunition by this.
 	int max_ammo() const override { return -1; }
 	const int *battle_strengths() const override { return battle_.data(); }
-	// STAND-IN: no strategic strengths, as BF3 ships no kit AI template; the areas' and squads' needs read none, as
-	// before the soldiers carried a unit. Settle: kit strategic strengths calculated from the BF2 research install.
 	const int *strategic_strengths() const override { return strategic_.data(); }
 	int equipment_type() const override { return int(ai::EquipmentClass::Infantry); }
 	bool use_no_pathfinding_to_get_to_object() const override { return false; }
@@ -105,7 +105,7 @@ private:
 	int side_ = 0;
 	int missile_lock_ = 0;
 	BattleRow battle_{};
-	std::array<int, ai::kStrategicStrengthCount> strategic_{};
+	StrategicRow strategic_{};
 	ai::Vec3 entry_{};
 };
 
@@ -146,8 +146,8 @@ public:
 		slot_ = p_slot;
 		name_ = (p_perceived ? "perceived_" : "soldier_") + std::to_string(p_slot);
 	}
-	void set_unit(const BattleRow &p_battle, int p_strength_type) {
-		unit_.set(slot_, side_, p_battle);
+	void set_unit(const BattleRow &p_battle, int p_strength_type, const StrategicRow &p_strategic) {
+		unit_.set(slot_, side_, p_battle, p_strategic);
 		physical_.set_strength_type(p_strength_type);
 	}
 	// WHY: a seat object answers no physical part, so SquadMember::vehicle_radius keeps reading the seated radius.
@@ -277,6 +277,7 @@ struct HostAiWorld::Impl {
 	std::array<ai::SquadBot *, kMaxAiSlots> squad_bots{};
 	std::array<BattleRow, kMaxAiSlots> battle_rows{};
 	std::array<int, kMaxAiSlots> strength_types{};
+	std::array<StrategicRow, kMaxAiSlots> strategic_rows{};
 	size_t slots = 0;
 	std::array<uint8_t, kMaxAiSlots> alive{};
 	std::array<uint8_t, kMaxAiSlots> teams{};
@@ -497,7 +498,7 @@ void HostAiWorld::step(const ServerView &p_view, std::span<const sim::bots::Hear
 		SlotObject &own = m.soldiers[s];
 		own.set_side(team);
 		own.set_kit(p_view.kit(slot));
-		own.set_unit(m.battle_rows[s], m.strength_types[s]);
+		own.set_unit(m.battle_rows[s], m.strength_types[s], m.strategic_rows[s]);
 		own.place(states[s].position, states[s].yaw, states[s].pose);
 		m.players[s].set(team, m.alive[s] != 0, down[s] != 0, p_view.kit(slot));
 		const bool seated = p_view.server_vehicles() != nullptr && p_view.server_vehicles()->seated(slot);
@@ -581,7 +582,7 @@ void HostAiWorld::step(const ServerView &p_view, std::span<const sim::bots::Hear
 				continue;
 			}
 			proxy.set_side(m.teams[s]);
-			proxy.set_unit(m.battle_rows[s], m.strength_types[s]);
+			proxy.set_unit(m.battle_rows[s], m.strength_types[s], m.strategic_rows[s]);
 			proxy.place(freshest[s]->last_position, kUnperceivedYaw, sim::Pose::Stand);
 			m.know(side, proxy);
 		}
@@ -607,6 +608,13 @@ void HostAiWorld::set_battle_strengths(
 	if (p_slot < kMaxAiSlots) {
 		impl_->battle_rows[p_slot] = p_strengths;
 		impl_->strength_types[p_slot] = p_strength_type;
+	}
+}
+
+void HostAiWorld::set_strategic_strengths(
+		uint8_t p_slot, const std::array<int, ai::kStrategicStrengthCount> &p_strengths) {
+	if (p_slot < kMaxAiSlots) {
+		impl_->strategic_rows[p_slot] = p_strengths;
 	}
 }
 

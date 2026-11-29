@@ -261,6 +261,8 @@ target_sources(bf3_host PRIVATE
     src/bot_weapon_templates.cpp
     src/bot_weapon_relations.h
     src/bot_weapon_relations.cpp
+    src/bot_strategic_strengths.h
+    src/bot_strategic_strengths.cpp
     src/tdm_strategy.h
     src/tdm_strategy.cpp
     src/server_ghosts.h

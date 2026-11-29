@@ -7,6 +7,7 @@
 #include "bf3/sim/bots/walker_brain.h"
 #include "bf3/sim/sim_types.h"
 #include "bf3/sim/soldier_state.h"
+#include "bot_strategic_strengths.h"
 #include "tdm_bot_common.h"
 
 #include <array>
@@ -54,6 +55,7 @@ struct TdmShared {
 	std::shared_ptr<HostAiBots> ai;
 	std::shared_ptr<const BotWeaponTemplates> weapons;
 	std::vector<float> vehicle_max_speeds;
+	StrategicStrengths strategic_strengths;
 
 	sim::Tick scan_tick = UINT32_MAX;
 	std::vector<uint8_t> teams, alive, was_alive, firing;

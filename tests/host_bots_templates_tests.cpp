@@ -7,6 +7,7 @@
 #include "bf3/sim/soldier_motor.h"
 #include "bf3/sim/weapons/surface_materials.h"
 
+#include "bot_strategic_strengths.h"
 #include "bot_weapon_templates.h"
 #include "tdm_fixture.h"
 #include "test_scratch.h"
@@ -21,6 +22,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <span>
 #include <string>
 #include <system_error>
 
@@ -672,6 +674,88 @@ TEST_SUITE("host-bots-templates") {
 			}
 			CHECK(tanks == 2u);
 			CHECK(drivers == tanks);
+		}
+	}
+	TEST_CASE(
+			"strategic strengths: MP_007 ConquestSmall0 and ConquestLarge0: each kit relates as the mean of the BF2 "
+			"kits whose weapon classes it carries, a hull as BF2's wheeled or tracked hull, a crew seat as a soldier, "
+			"all times the smallest whole scale") {
+		using host::StrengthClass;
+		const struct {
+			const char *kit;
+			float attack, defence;
+		} kStated[] = { { "assault", 2.0f, 3.0f }, { "medic", 1.0f, 2.0f }, { "support", 2.0f, 3.0f },
+			{ "engineer", 1.0f, 2.0f }, { "anti-tank", 2.0f, 2.0f }, { "sniper", 2.0f, 1.0f },
+			{ "special-forces", 2.0f, 2.0f } };
+		const std::span<const host::Bf2KitRelation> bf2 = host::bf2_kit_relations();
+		REQUIRE(bf2.size() == std::size(kStated));
+		for (size_t i = 0; i < bf2.size(); ++i) {
+			CHECK(std::string(bf2[i].name) == kStated[i].kit);
+			CHECK(bf2[i].relation[0] == doctest::Approx(kStated[i].attack));
+			CHECK(bf2[i].relation[1] == doctest::Approx(kStated[i].defence));
+		}
+		CHECK(host::soldier_strategic_relation() == host::StrategicRelation{ 1.0f, 1.0f });
+		CHECK(host::wheeled_hull_strategic_relation() == host::StrategicRelation{ 1.0f, 0.0f });
+		CHECK(host::tracked_hull_strategic_relation() == host::StrategicRelation{ 3.0f, 3.0f });
+		CHECK(host::crew_seat_strategic_relation() == host::StrategicRelation{ 1.0f, 1.0f });
+		uint8_t matches = 0;
+		const StrengthClass medic_and_assault[] = { StrengthClass::Rifle, StrengthClass::GrenadeLauncher,
+			StrengthClass::Medkit };
+		const host::StrategicRelation merged = host::kit_strategic_relation(medic_and_assault, matches);
+		CHECK(matches == 2u);
+		CHECK(merged[0] == doctest::Approx(1.5f));
+		CHECK(merged[1] == doctest::Approx(2.5f));
+		const StrengthClass plain[] = { StrengthClass::Rifle, StrengthClass::Pistol };
+		CHECK(host::kit_strategic_relation(plain, matches) == host::soldier_strategic_relation());
+		CHECK(matches == 0u);
+
+		for (tt::TdmLevel *level : { tt::load_conquest_bots_level_once(), tt::load_conquest_large_bots_level_once() }) {
+			if (level == nullptr) {
+				return;
+			}
+			const host::GunplayLevel &gl = *level->shared->gunplay;
+			const host::LevelVehicles &lv = *level->shared->vehicles;
+			core::Result<std::shared_ptr<const sim::weapons::WeaponTable>> table =
+					host::make_match_table(gl, sim::weapons::Mechanics{}, false, false);
+			REQUIRE(table.ok());
+			const host::StrategicStrengths s = host::derive_strategic_strengths(**table, gl, lv.kinds);
+			std::printf("strategic strengths: %s:\n%s", level->bots->mode.c_str(),
+					host::format_strategic_strengths(s).c_str());
+			REQUIRE(s.scale > 0);
+			const auto check_row = [&](const host::StrategicRow &p_row, const host::StrategicRelation &p_relation) {
+				for (size_t i = 0; i < p_row.size(); ++i) {
+					CHECK(float(p_row[i]) == doctest::Approx(p_relation[i] * float(s.scale)));
+				}
+			};
+			for (int smaller = 1; smaller < s.scale; ++smaller) {
+				bool all_whole = true;
+				for (const host::StrategicRelation &r : s.kit_relations) {
+					for (const float v : r) {
+						all_whole = all_whole && std::fabs(v * float(smaller) - std::round(v * float(smaller))) < 1e-4f;
+					}
+				}
+				CHECK_FALSE(all_whole);
+			}
+			for (uint8_t k = 0; k < host::kKitCount; ++k) {
+				CHECK(s.kit_matches[k] >= 1u);
+				check_row(s.kits[k], s.kit_relations[k]);
+			}
+			const host::StrategicRelation &assault = s.kit_relations[uint8_t(host::KitRole::Assault)];
+			CHECK(assault[0] == doctest::Approx(1.5f));
+			CHECK(assault[1] == doctest::Approx(2.5f));
+			check_row(s.soldier, host::soldier_strategic_relation());
+			check_row(s.wheeled_hull, host::wheeled_hull_strategic_relation());
+			check_row(s.tracked_hull, host::tracked_hull_strategic_relation());
+			check_row(s.crew_seat, host::crew_seat_strategic_relation());
+			for (const host::LevelVehicleKind &kind : lv.kinds) {
+				const bool tracked = kind.model != nullptr && host::land_tracked(*kind.model);
+				std::printf("strategic strengths: %s: %s seat 0 %d %d\n", level->bots->mode.c_str(),
+						kind.blueprint.c_str(), s.seat(kind, 0)[0], s.seat(kind, 0)[1]);
+				CHECK(s.seat(kind, 0) == (tracked ? s.tracked_hull : s.wheeled_hull));
+				if (kind.seats > 1) {
+					CHECK(s.seat(kind, 1) == s.crew_seat);
+				}
+			}
 		}
 	}
 }

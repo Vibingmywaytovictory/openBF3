@@ -168,6 +168,9 @@ core::Result<std::shared_ptr<TdmShared>> make_tdm_shared(const TdmBrainHost &p_h
 			return core::error_at("tdm bots", weapons.error());
 		}
 		sh->weapons = std::move(*weapons);
+		sh->strategic_strengths = derive_strategic_strengths(p_host.gunplay->table(), p_host.gunplay->level(),
+				p_host.vehicles != nullptr ? std::span<const LevelVehicleKind>(p_host.vehicles->kinds)
+										   : std::span<const LevelVehicleKind>());
 	}
 	if (p_host.vehicles != nullptr) {
 		for (const LevelVehicleKind &kind : p_host.vehicles->kinds) {

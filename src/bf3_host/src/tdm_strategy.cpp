@@ -280,6 +280,7 @@ void TdmStrategy::sync_units() {
 	for (size_t slot = 0; slot < slots && slot <= UINT8_MAX; ++slot) {
 		world_->set_battle_strengths(uint8_t(slot), unit_battle_strengths(shared_, uint8_t(slot)),
 				unit_strength_type(shared_, uint8_t(slot)));
+		world_->set_strategic_strengths(uint8_t(slot), unit_strategic_strengths(shared_, uint8_t(slot)));
 	}
 }
 
