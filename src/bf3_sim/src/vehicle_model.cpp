@@ -172,18 +172,21 @@ uint64_t digest_of(const VehicleModel &p_m) {
 
 }
 
+// SOURCE: notes R9-G1-wheeled (each wheel's drive - rolling - TransmissionLoss, x 16 Diff / (R k), sums to the drag).
+// INFERRED: no-slip spin and the driven wheels' mean rpm, as R9-G1-wheeled takes them. Settle: a retail top-speed run.
 float land_balance_speed_kmh(const VehicleModel &p_model) {
 	const LandDriveModel &land = p_model.land;
-	const VehicleWheelModel *w = nullptr;
-	for (size_t i = 0; i < p_model.wheel_count && w == nullptr; ++i) {
-		w = p_model.wheels[i].driven != 0 ? &p_model.wheels[i] : nullptr;
+	uint32_t driven = 0;
+	for (size_t i = 0; i < p_model.wheel_count; ++i) {
+		driven += p_model.wheels[i].driven != 0 ? 1u : 0u;
 	}
-	if (w == nullptr || land.forward_gears == 0) {
+	if (driven == 0 || land.forward_gears == 0) {
 		return 0.0f;
 	}
 	const std::span<const float> rpm_points(land.rpm_points.data(), land.curve_points);
 	const std::span<const float> torque_points(land.torque_points.data(), land.curve_points);
 	const std::span<const vehicles::CurvePoint> loss(land.transmission_loss.data(), land.transmission_loss_points);
+	const float linear_kept = vehicles::motion_damping_linear(p_model.motion_damping, kTickSeconds)[2];
 	for (uint32_t step = 1; step < kBalanceSpeedSteps; ++step) {
 		const float kmh = float(step) * kBalanceSpeedStepKmh;
 		int32_t gear = land.forward_gears;
@@ -195,20 +198,42 @@ float land_balance_speed_kmh(const VehicleModel &p_model) {
 		}
 		const float ratio = land_gear_ratio(land, gear);
 		const float v = kmh / vehicles::kKmhPerMs;
-		const float spin = v / w->radius;
-		const float rpm = std::min(vehicles::wheel_rpm(std::span<const float>(&spin, 1), ratio, w->diff_gear_ratio,
-										   land.transmission_efficiency),
-				land.engine.rpm_max);
+		float rpm_sum = 0.0f;
+		for (size_t i = 0; i < p_model.wheel_count; ++i) {
+			const VehicleWheelModel &w = p_model.wheels[i];
+			if (w.driven != 0) {
+				const float spin = v / w.radius;
+				rpm_sum += vehicles::wheel_rpm(
+						std::span<const float>(&spin, 1), ratio, w.diff_gear_ratio, land.transmission_efficiency);
+			}
+		}
+		const float rpm = std::min(rpm_sum / float(driven), land.engine.rpm_max);
 		const float torque = vehicles::torque_curve_at(rpm, rpm_points, torque_points) * land.power_multiplier;
-		const float drive = w->track_steer != 0
-				? vehicles::track_forward_term(torque, ratio)
-				: vehicles::wheel_drive_torque(torque, ratio, w->diff_gear_ratio, land.transmission_efficiency, 1.0f);
-		const float rolling = w->rolling_resistance != 0
-				? vehicles::rolling_resistance(
-						  spin, w->rolling_base, w->rolling_velocity_kmh, w->width, w->mass, p_model.wheel_count)
-				: 0.0f;
-		if (vehicles::transmission_loss_resistance(loss, v, 1.0f, p_model.mass, p_model.wheel_count) + rolling >=
-				drive) {
+		float push = 0.0f;
+		for (size_t i = 0; i < p_model.wheel_count; ++i) {
+			const VehicleWheelModel &w = p_model.wheels[i];
+			const float spin = v / w.radius;
+			float net = 0.0f;
+			if (w.track_steer != 0 && w.side < 2) {
+				net += vehicles::track_forward_term(torque, ratio);
+			} else if (w.driven != 0) {
+				net += vehicles::wheel_drive_torque(
+						torque, ratio, w.diff_gear_ratio, land.transmission_efficiency, 1.0f);
+			}
+			if (w.rolling_resistance != 0) {
+				net -= vehicles::rolling_resistance(
+						spin, w.rolling_base, w.rolling_velocity_kmh, w.width, w.mass, p_model.wheel_count);
+			}
+			if (w.driven != 0) {
+				net -= vehicles::transmission_loss_resistance(loss, v, 1.0f, p_model.mass, p_model.wheel_count);
+			}
+			push += net * vehicles::kReactionDivisor * w.diff_gear_ratio / (w.radius * w.fx_torque_multiplier);
+		}
+		float drag = p_model.mass * v * (1.0f - linear_kept) / kTickSeconds;
+		if (p_model.wind_resistance) {
+			drag += vehicles::wind_drag(p_model.wind, v);
+		}
+		if (push <= drag) {
 			return kmh;
 		}
 	}

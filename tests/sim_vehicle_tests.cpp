@@ -2660,4 +2660,27 @@ TEST_SUITE("sim-vehicle-handling") {
 		CHECK(flagged + 1u >= jeep.size());
 		CHECK(vehicles::boost_available(h->growler->land.boost));
 	}
+
+	TEST_CASE(
+			"sim.vehicle.handling: land_balance_speed_kmh solves R9-G1-wheeled's coupled balance to the next 0.5 km/h: "
+			"Growler 85.67, VDV buggy 98.56, HMMWV 53.31, LAV-25 50.14, M1A2 39.70, T-90 38.69, BMP-2 39.17") {
+		HandlingModels *h = handling_models();
+		if (h == nullptr) {
+			return;
+		}
+		core::Result<std::shared_ptr<const VehicleModel>> humvee = load_vehicle_model(
+				h->bazaar->db(), h->bazaar->mount(), "vehicles/humveearmored/humveearmored", shipped_vehicle_tuning());
+		REQUIRE_MESSAGE(humvee.ok(), (humvee.ok() ? std::string() : humvee.error().message));
+		const std::pair<std::shared_ptr<const VehicleModel>, float> wants[] = { { h->growler, 85.67f },
+			{ h->buggy, 98.56f }, { *humvee, 53.31f }, { h->lav25, 50.14f }, { h->m1a2, 39.70f }, { h->t90, 38.69f },
+			{ h->bmp2, 39.17f } };
+		for (const auto &[model, want] : wants) {
+			CAPTURE(model->blueprint);
+			const float balance = land_balance_speed_kmh(*model);
+			std::printf("sim.vehicle.handling: %s balance %.1f km/h (R9-G1-wheeled / R8-G1-topspeed %.2f)\n",
+					model->blueprint.c_str(), double(balance), double(want));
+			CHECK(balance >= want - 0.01f);
+			CHECK(balance <= want + kBalanceSpeedStepKmh);
+		}
+	}
 }
