@@ -148,6 +148,7 @@ private:
 	godot::Transform3D last_wheel_;
 	uint32_t wheel_frames_ = 0;
 	uint32_t wheel_turns_ = 0;
+	uint32_t wheel_roll_frames_ = 0;
 	uint32_t wheel_rolls_back_ = 0;
 	int32_t spawn_mode_ = -1;
 	int32_t spawn_magazine_ = 0;

@@ -790,7 +790,7 @@ bool VehicleDriveRun::step(Bf3LevelSession &r_session, const VehicleDriveInputs 
 			heading_z_ = forward.z / n;
 			first_wheel_angle_ = v->wheel_count > 0 ? v->wheel_angle[0] : 0.0f;
 			last_wheel_ = view && !view->wheels.empty() ? view->wheels[0] : Transform3D();
-			wheel_frames_ = wheel_turns_ = wheel_rolls_back_ = 0;
+			wheel_frames_ = wheel_turns_ = wheel_roll_frames_ = wheel_rolls_back_ = 0;
 			mapper.script_hold(InputMapper::VehicleAction::Throttle, true);
 			hold_boost(mapper, true);
 			enter(Phase::Drive);
@@ -804,9 +804,18 @@ bool VehicleDriveRun::step(Bf3LevelSession &r_session, const VehicleDriveInputs 
 					if (t_ > 0.5 * kThrottle) {
 						++wheel_frames_;
 						wheel_turns_ += turning->wheels[0].basis.is_equal_approx(last_wheel_.basis) ? 0u : 1u;
-						const Vector3 rim_bottom = turning->wheels[0].basis.xform(
-								last_wheel_.basis.inverse().xform(Vector3(0.0f, -1.0f, 0.0f)));
-						wheel_rolls_back_ += rim_bottom.z > 0.0f ? 1u : 0u;
+						const host::PresentedVehicle *rolling = presented(f, spawner_);
+						const float turned = rolling != nullptr && rolling->wheel_count > 0
+								? float(p_delta) * std::fabs(rolling->wheel_spin[0])
+								: sim::kPi;
+						// WHY: a wheel that turns half a revolution or more between two frames reads as rolling
+						// either way, so only frames under a quarter turn tell its direction.
+						if (turned < 0.5f * sim::kPi) {
+							++wheel_roll_frames_;
+							const Vector3 rim_bottom = turning->wheels[0].basis.xform(
+									last_wheel_.basis.inverse().xform(Vector3(0.0f, -1.0f, 0.0f)));
+							wheel_rolls_back_ += rim_bottom.z > 0.0f ? 1u : 0u;
+						}
 					}
 					last_wheel_ = turning->wheels[0];
 				}
@@ -827,13 +836,14 @@ bool VehicleDriveRun::step(Bf3LevelSession &r_session, const VehicleDriveInputs 
 			row("drive",
 					seat.has_value() && along > kDriveMetres && off < kOffLine &&
 							view->wheels.size() == v->wheel_count && wheel_frames_ > 0 &&
-							wheel_turns_ == wheel_frames_ && wheel_rolls_back_ == 0,
+							wheel_turns_ == wheel_frames_ && wheel_roll_frames_ > 0 && wheel_rolls_back_ == 0,
 					fmt("%.1f m along its heading, %.2f m off it, %.1f km/h, gear %d, %zu wheel parts drawn, wheel 0 "
-						"turned %.2f rad and its drawn part turned on %u of %u frames (%u rolling backwards), camera "
-						"%.2f m from the body",
+						"turned %.2f rad and its drawn part turned on %u of %u frames (%u of the %u under a quarter "
+						"turn rolling backwards), camera %.2f m from the body",
 							double(along), double(off), double(3.6f * speed(v->linear_velocity)), int(v->gear),
 							view->wheels.size(), double(spun), unsigned(wheel_turns_), unsigned(wheel_frames_),
-							unsigned(wheel_rolls_back_), double(eye.distance_to(view->body.origin))));
+							unsigned(wheel_rolls_back_), unsigned(wheel_roll_frames_),
+							double(eye.distance_to(view->body.origin))));
 			const host::ClientStats &st = f.stats;
 			const int64_t lead = int64_t(v->tick) - int64_t(f.newest_tick);
 			const int64_t need = std::max<int64_t>(1, int64_t(st.rtt_ms * double(sim::kSimHz) / 1000.0));
