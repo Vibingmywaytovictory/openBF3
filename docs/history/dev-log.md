@@ -3741,3 +3741,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Wheel roll, window frames: the drive row reads the roll direction only on frames where the wheel turned under a quarter turn, as a half turn or more between two frames reads either way (a hitch or a slow capture); it wants at least one such frame.
 * Wheel roll, buggy row: godot.vehicle_drive.buggy wants the whole drive pass (VEHICLE DRIVE: PASS, the level's material counts, effect lights, exit rows) like the Growler row, not only its drive and third_person rows.
 * Wheel roll, KLR650: the bike's reverse exception names what sets it apart (LimitBackwardThrottle on, BackwardThrottleLimit 7, beside 5 reverse gears) and settles on land_drive.cpp's inferred BackwardThrottleLimit reading.
+* Wheel roll, buggy row budget: godot.vehicle_drive.buggy, a row over 30 s, carries the WHY comment docs/testing.md asks for beside its COST.
