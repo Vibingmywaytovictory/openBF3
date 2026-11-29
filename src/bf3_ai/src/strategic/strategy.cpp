@@ -432,8 +432,10 @@ void StrategyDecisions::send(Sai &r_sai, SquadCoordinator &r_squad, size_t p_are
 	++stats_.missions;
 }
 
-// STAND-IN: no defence goes out while the enemy holds a takeable point, as BF2's SquadCoordinator::update would drop such
-// a Defend at once. Settle: BF2's SAI defence on a map with contested points.
+// STAND-IN: SAI.cpp's distributeDefence ranks owned objects by calculateDefenseNeed and feeds the strategy's defences
+// squads; here each heated owned area takes its nearest free squad. Settle: port it with authored BF3 strategies.
+// STAND-IN: unlike SAI.cpp's, no defence goes out while the enemy holds a takeable point, as SquadCoordinator::update
+// would drop it at once. Settle: whether BF2's SAI sends such a defence and how soon the squad drops it.
 void StrategyDecisions::distribute_defence(Sai &r_sai) {
 	const int side = r_sai.side();
 	if (r_sai.have_any_owned_and_takeable_control_points(3 - side)) {
