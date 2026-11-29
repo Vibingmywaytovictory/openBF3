@@ -36,6 +36,14 @@ constexpr float kTrackedMinMoveMetres = 25.0f;
 constexpr float kStillRadiusMetres = 4.0f;
 // WHY: each exit follows a walk to a seat and a ride; more than three in a minute is a bot getting in and out in place.
 constexpr uint32_t kMostExitsPerBotMinute = 3;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.cpp @c47317b (checkProgress: a vehicle that stays within
+// 4 m for 20 s makes no progress).
+constexpr float kProgressWindowSeconds = 20.0f;
+// WHY: one progress window marks a hull that cannot get on stuck and a second lets BBChange get its driver out.
+constexpr float kMostStaySeconds = 2.0f * kProgressWindowSeconds;
+// WHY: a hull shuffling in place reverses about once a second at most; more reversals in one stay than the stay bound
+// has seconds is a back-and-forth that the progress window did not end.
+constexpr uint32_t kMostReversalsInPlace = uint32_t(kMostStaySeconds);
 
 struct Drive {
 	size_t vehicle = 0;
@@ -396,6 +404,11 @@ void check_drives(const char *p_row, tt::TdmLevel *p_level, uint64_t p_seed, uin
 	CHECK(run.enemy_armour_checks > 0u);
 	uint8_t slot = 0;
 	CHECK(most_exits_in_a_minute(run, slot) <= kMostExitsPerBotMinute);
+	for (const Drive &d : run.drives) {
+		const std::string which = "vehicle " + std::to_string(d.vehicle) + " by slot " + std::to_string(d.driver);
+		CHECK_MESSAGE(float(double(d.longest_wanting_still) * double(sim::kTickSeconds)) <= kMostStaySeconds, which);
+		CHECK_MESSAGE(d.most_stay_reversals <= kMostReversalsInPlace, which);
+	}
 }
 }
 
