@@ -2,12 +2,15 @@
 
 #include "bf3/core/gameplay/logic_graph.h"
 #include "bf3/core/gameplay/logic_types.h"
+#include "bf3/sim/logic/conquest_data.h"
 #include "bf3/sim/logic/logic_native.h"
 #include "bf3/sim/logic/logic_runtime.h"
+#include "bf3/sim/logic/round_natives.h"
 #include "bf3/sim_harness/logic_harness.h"
 #include "logic_test_support.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -2239,5 +2242,158 @@ TEST_SUITE("logic-unit") {
 		REQUIRE(rt2.unhandled().size() == 1);
 		CHECK(rt2.unhandled()[0].type == LogicTypeId::EventAndGate);
 		CHECK(rt2.unhandled()[0].port == port::kIn3);
+	}
+}
+
+namespace {
+
+struct TicketRace {
+	std::optional<LogicRuntime> runtime;
+	std::optional<RoundNatives> natives;
+	std::array<uint32_t, 2> counters{};
+
+	void step(std::span<const ConquestPlayerSample> p_players) {
+		Result<LogicTickStats> st = natives->step(p_players, {}, *runtime);
+		REQUIRE_MESSAGE(st.ok(), (st.ok() ? std::string() : st.error().message));
+	}
+
+	int64_t shown(uint8_t p_team) const {
+		const std::optional<LogicValue> v = runtime->output(counters[p_team - 1u], logic_port_id("Tickets"));
+		REQUIRE(v.has_value());
+		return v->i;
+	}
+};
+
+// SOURCE: notes R10-L-timing C1 and C3 (MP_007 Conquest Small: Tickets <= 0, BoolToEvent OnTrue to the other team's
+// TeamWins and then its own StopTime, OnRoundOver to both counters' Disable).
+TicketRace ticket_race(
+		bool p_team2_first, TicketDecrease p_decrease, std::span<const ConquestPlayerSample> p_players = {}) {
+	G g;
+	const uint32_t pre = g.node(LogicTypeId::PreRound);
+	std::array<uint32_t, 2> counter{}, over{}, to_event{};
+	for (int t = 0; t < 2; ++t) {
+		counter[t] = g.node(LogicTypeId::TicketCounter);
+		over[t] = g.node(LogicTypeId::RoundOver);
+		g.b.add_param(over[t], logic_port_id("Team"), v_int(t + 1));
+		const uint32_t cmp = g.node(LogicTypeId::Compare);
+		g.b.add_param(cmp, logic_port_id("IntIn1"), v_int(0));
+		g.b.add_param(cmp, logic_port_id("Operator"), v_text(g, "CompareOp_LessOrEqual"));
+		g.b.add_property(counter[t], logic_port_id("Tickets"), cmp, logic_port_id("IntIn0"));
+		to_event[t] = g.node(LogicTypeId::BoolToEvent);
+		g.b.add_property(cmp, port::kOut, to_event[t], port::kValue);
+		g.b.add_event(pre, logic_port_id("StartRound"), counter[t], logic_port_id("StartRound"));
+		g.b.add_event(pre, logic_port_id("StartRound"), over[t], logic_port_id("RoundStarted"));
+	}
+	for (int t = 0; t < 2; ++t) {
+		g.b.add_event(to_event[t], port::kOnTrue, over[1 - t], logic_port_id("TeamWins"));
+		g.b.add_event(to_event[t], port::kOnTrue, over[t], logic_port_id("StopTime"));
+		for (int k = 0; k < 2; ++k) {
+			g.b.add_event(over[t], port::kOnRoundOver, counter[k], logic_port_id("Disable"));
+		}
+	}
+	std::shared_ptr<const LogicGraph> graph = g.finish();
+	auto params = std::make_shared<ConquestParams>();
+	for (int k = 0; k < 2; ++k) {
+		const int t = p_team2_first ? 1 - k : k;
+		ConquestCounterData c;
+		c.node = counter[t];
+		c.params.team = uint8_t(t + 1);
+		c.params.initial_ticket_count = 2;
+		c.params.decrease = p_decrease;
+		c.params.loss_when_lost_all = 45.0f;
+		params->counters.push_back(c);
+	}
+	auto round = std::make_shared<RoundNativeParams>();
+	round->conquest = params;
+	RoundNativeConfig config;
+	config.params = round;
+	config.min_players_override = 0;
+	config.preround_override_s = 0.0f;
+	TicketRace r;
+	r.counters = counter;
+	r.runtime.emplace(make_runtime(graph));
+	Result<RoundNatives> natives = RoundNatives::create(graph, config);
+	REQUIRE_MESSAGE(natives.ok(), (natives.ok() ? std::string() : natives.error().message));
+	r.natives.emplace(std::move(*natives));
+	r.natives->attach(*r.runtime);
+	start(*r.runtime);
+	REQUIRE(r.natives->player_spawned(0, 1, false, *r.runtime).ok());
+	REQUIRE(r.natives->player_spawned(1, 2, false, *r.runtime).ok());
+	r.step(p_players);
+	REQUIRE(r.natives->phase() == RoundPhase::InRound);
+	return r;
+}
+
+}
+
+TEST_SUITE("logic-conquest-unit") {
+	TEST_CASE("logic.conquest: both counters cross 0 on one tick; the first listed loses, the other leaves the bleed "
+			  "before its turn and keeps 1 (notes R10-L-timing vectors 3 and 4)") {
+		for (const bool team2_first : { false, true }) {
+			CAPTURE(team2_first);
+			TicketRace r = ticket_race(team2_first, TicketDecrease::OnRespawned);
+			const ConquestNatives &c = *r.natives->conquest();
+			const uint8_t loser = team2_first ? 2 : 1;
+			const uint8_t winner = team2_first ? 1 : 2;
+			int ticks = 0;
+			while (r.natives->phase() == RoundPhase::InRound && ticks < 600) {
+				r.step({});
+				++ticks;
+				CHECK(c.tickets(1) + c.tickets(2) >= 1);
+			}
+			MESSAGE("round over after " << ticks << " ticks of bleed");
+			REQUIRE(r.natives->phase() == RoundPhase::RoundOver);
+			CHECK(r.natives->winner() == winner);
+			CHECK(c.tickets(loser) == 0);
+			CHECK(c.tickets(winner) == 1);
+			for (int i = 0; i < 300; ++i) {
+				r.step({});
+			}
+			CHECK(r.natives->winner() == winner);
+			CHECK(c.tickets(loser) == 0);
+			CHECK(c.tickets(winner) == 1);
+			CHECK(r.shown(loser) == 0);
+			CHECK(r.shown(winner) == 1);
+		}
+	}
+
+	TEST_CASE("logic.conquest: a respawn cost paid between ticks takes RU to 0 in the tick US would bleed below 1; US "
+			  "wins holding 1 (notes R10-vectors case 1b, messages first as take_forced infers)") {
+		const std::vector<ConquestPlayerSample> ru_alive{ { 1, 2, true, true, {} } };
+		const auto run = [&](int p_respawn_at, bool p_team2_first) {
+			TicketRace r = ticket_race(p_team2_first, TicketDecrease::OnRespawned, ru_alive);
+			r.step(ru_alive);
+			REQUIRE(r.natives->player_spawned(1, 2, false, *r.runtime).ok());
+			const ConquestNatives &c = *r.natives->conquest();
+			REQUIRE(c.tickets(2) == 1);
+			int crossed = -1;
+			for (int i = 0; i < 600 && r.natives->phase() == RoundPhase::InRound; ++i) {
+				if (i == p_respawn_at) {
+					REQUIRE(r.natives->player_spawned(1, 2, false, *r.runtime).ok());
+				}
+				r.step(ru_alive);
+				if (crossed < 0 && c.tickets(1) == 0) {
+					crossed = i;
+				}
+			}
+			for (int i = 0; i < 300; ++i) {
+				r.step(ru_alive);
+			}
+			return std::make_tuple(crossed, r.natives->winner(), c.tickets(1), c.tickets(2), r.shown(1), r.shown(2));
+		};
+		for (const bool team2_first : { false, true }) {
+			CAPTURE(team2_first);
+			const int crossing = std::get<0>(run(-1, team2_first));
+			REQUIRE(crossing > 0);
+			const auto [crossed, winner, us, ru, us_shown, ru_shown] = run(crossing, team2_first);
+			MESSAGE("US crosses 0 on bleed tick " << crossing << "; with the RU redeploy just before it: winner "
+												  << int(winner) << ", tickets " << us << " / " << ru);
+			CHECK(crossed == -1);
+			CHECK(winner == 1);
+			CHECK(us == 1);
+			CHECK(ru == 0);
+			CHECK(us_shown == 1);
+			CHECK(ru_shown == 0);
+		}
 	}
 }

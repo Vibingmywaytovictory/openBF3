@@ -18,6 +18,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace bf3;
@@ -292,6 +293,95 @@ TEST_SUITE("logic-conquest") {
 					std::string(logic_type_info(l->graph->nodes()[node].type).ebx_type).c_str());
 		}
 		CHECK(c.stats().unhandled_inputs == 0);
+	}
+
+	TEST_CASE(
+			"logic.conquest: MP_007 ConquestSmall0 through the retail graph: a redeploy between ticks takes RU's last "
+			"ticket in the tick US would bleed below 1; US wins holding 1 (notes R10-vectors case 1b, messages "
+			"first as take_forced infers)") {
+		test::Mounted *mount = test::shared_mount_or_skip();
+		if (mount == nullptr) {
+			return;
+		}
+		const std::optional<ConquestLevel> l = load_conquest(*mount, "MP_007", "ConquestSmall0");
+		const ConquestPointData *us_hq = hq_of(*l->params, 1);
+		const ConquestPointData *ru_hq = hq_of(*l->params, 2);
+		REQUIRE(us_hq != nullptr);
+		REQUIRE(ru_hq != nullptr);
+		ConquestOptions two_tickets;
+		two_tickets.game_mode_counter_modifier = 0.0134;
+		const auto shown = [&](const Match &p_match, uint8_t p_team) {
+			for (const ConquestCounterData &counter : l->params->counters) {
+				if (counter.params.team == p_team) {
+					const std::optional<LogicValue> v = p_match.runtime->output(counter.node, logic_port_id("Tickets"));
+					return v ? v->i : int64_t(-1);
+				}
+			}
+			return int64_t(-1);
+		};
+		const auto run = [&](int p_respawn_at) {
+			Match m = start_match(*l, two_tickets);
+			REQUIRE(m.natives->player_enter_team(0, true, 1, *m.runtime).ok());
+			REQUIRE(m.natives->player_enter_team(1, true, 2, *m.runtime).ok());
+			std::vector<ConquestPlayerSample> players{ { 0, 1, true, true, us_hq->params.position },
+				{ 1, 2, true, true, ru_hq->params.position } };
+			REQUIRE(m.natives->player_spawned(0, 1, false, *m.runtime).ok());
+			REQUIRE(m.natives->player_spawned(1, 2, false, *m.runtime).ok());
+			for (int i = 0; i < 10 && m.natives->phase() != RoundPhase::InRound; ++i) {
+				m.step(players);
+			}
+			REQUIRE(m.natives->phase() == RoundPhase::InRound);
+			const ConquestNatives &c = *m.natives->conquest();
+			REQUIRE(c.tickets(1) == 2);
+			REQUIRE(c.tickets(2) == 2);
+			m.step(players);
+			REQUIRE(m.natives->player_spawned(1, 2, false, *m.runtime).ok());
+			REQUIRE(c.tickets(2) == 1);
+			size_t taken_flags = 0;
+			for (const ConquestPointData &flag : l->params->points) {
+				if (flag.params.type == CapturableType::UnableToChangeTeam || taken_flags == 3) {
+					continue;
+				}
+				++taken_flags;
+				players[1].position = flag.params.position;
+				bool taken = false;
+				for (int i = 0; i < 1300 && !taken; ++i) {
+					m.step(players);
+					for (const ConquestPointView &v : c.points()) {
+						taken |= v.node == flag.node && v.controlled && v.team == 2;
+					}
+				}
+				REQUIRE(taken);
+			}
+			players[1].position = ru_hq->params.position;
+			REQUIRE(c.bleeding(1));
+			int crossed = -1;
+			for (int i = 0; i < 2000 && m.natives->phase() == RoundPhase::InRound; ++i) {
+				if (i == p_respawn_at) {
+					REQUIRE(m.natives->player_spawned(1, 2, false, *m.runtime).ok());
+				}
+				m.step(players);
+				if (crossed < 0 && c.tickets(1) == 0) {
+					crossed = i;
+				}
+			}
+			for (int i = 0; i < 300; ++i) {
+				m.step(players);
+			}
+			return std::make_tuple(crossed, m.natives->winner(), c.tickets(1), c.tickets(2), shown(m, 1), shown(m, 2));
+		};
+		const int crossing = std::get<0>(run(-1));
+		REQUIRE(crossing > 0);
+		const auto [crossed, winner, us, ru, us_shown, ru_shown] = run(crossing);
+		std::printf("logic.conquest: US bleeds below 1 on bleed tick %d; with RU's redeploy just before it the winner "
+					"is %u with tickets %lld / %lld\n",
+				crossing, unsigned(winner), static_cast<long long>(us), static_cast<long long>(ru));
+		CHECK(crossed == -1);
+		CHECK(winner == 1);
+		CHECK(us == 1);
+		CHECK(ru == 0);
+		CHECK(us_shown == 1);
+		CHECK(ru_shown == 0);
 	}
 
 	TEST_CASE("logic.conquest: MP_007 ConquestSmall0 opens only the HQ's spawn points at round start and a flag's "
