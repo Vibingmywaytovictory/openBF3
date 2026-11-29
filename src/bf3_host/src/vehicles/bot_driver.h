@@ -37,6 +37,7 @@ private:
 	void request(TdmShared &r_shared, uint8_t p_slot, const LevelVehicleKind &p_kind, const sim::Vec3 &p_from,
 			float p_radius, const sim::Vec3 &p_goal);
 	void release(float p_forward_speed, sim::Command &r_cmd);
+	bool progressing(sim::Tick p_tick, const sim::Vec3 &p_position, float p_throttle, float p_turn);
 
 	std::optional<sim::Vec3> path_goal_;
 	sim::NavCorridor corridor_;
@@ -49,6 +50,7 @@ private:
 	ai::VehicleMoveMemory memory_;
 	std::vector<ai::VehicleObstacle> obstacles_;
 	ai::CarProgress progress_;
+	sim::Tick checked_ = 0;
 	ai::CarAngleDiff angles_;
 };
 

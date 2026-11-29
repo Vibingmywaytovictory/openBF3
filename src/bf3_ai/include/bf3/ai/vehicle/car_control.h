@@ -158,6 +158,7 @@ public:
 	bool check(double p_now, const Vec3 &p_position, float p_throttle, float p_turn);
 	bool left(const Vec3 &p_position) const;
 	void commanded(int p_direction);
+	void resume(double p_paused_seconds);
 	uint32_t direction_turns() const { return direction_turns_; }
 
 private:

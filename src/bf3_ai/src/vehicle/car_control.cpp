@@ -805,6 +805,11 @@ void CarProgress::clear(double p_now) {
 	direction_turns_ = 0;
 }
 
+void CarProgress::resume(double p_paused_seconds) {
+	no_throttle_ += p_paused_seconds;
+	no_progress_ += p_paused_seconds;
+}
+
 void CarProgress::commanded(int p_direction) {
 	if (p_direction == 0) {
 		return;

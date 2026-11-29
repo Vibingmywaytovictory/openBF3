@@ -951,7 +951,7 @@ TEST_SUITE("ai-vehicle") {
 	}
 
 	TEST_CASE("A vehicle's progress check: more than kMostDirectionTurnsInPlace commanded turns inside the 4 m radius "
-			  "are no progress and a 4 m move forgets them") {
+			  "are no progress, a 4 m move forgets them, and a paused clock does not count") {
 		ai::CarProgress p;
 		p.clear(0.0);
 		const ai::Vec3 at{ 10.0f, 0.0f, 10.0f };
@@ -970,6 +970,10 @@ TEST_SUITE("ai-vehicle") {
 		CHECK_FALSE(p.check(1.1, at, float(-direction), 0.0f));
 		CHECK(p.check(1.2, { 15.0f, 0.0f, 10.0f }, 1.0f, 0.0f));
 		CHECK(p.direction_turns() == 0u);
+		CHECK(p.check(15.0, { 15.0f, 0.0f, 10.0f }, 1.0f, 0.0f));
+		p.resume(30.0);
+		CHECK(p.check(50.0, { 15.0f, 0.0f, 10.0f }, 1.0f, 0.0f));
+		CHECK_FALSE(p.check(51.3, { 15.0f, 0.0f, 10.0f }, 1.0f, 0.0f));
 	}
 
 	TEST_CASE("BotNavigation's largest angle difference: the path legs within max(2 s of speed, 3 m) against the "

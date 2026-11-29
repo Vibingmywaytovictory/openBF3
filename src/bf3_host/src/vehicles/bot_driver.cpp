@@ -154,7 +154,18 @@ void BotDriver::new_life() {
 	stuck_ = false;
 	memory_ = {};
 	progress_ = {};
+	checked_ = 0;
 	angles_ = {};
+}
+
+// STAND-IN: the progress clock runs only on ticks the driver checks it, driving with a goal; the pin's runs on while
+// it follows a path and restarts with each path. Settle: BF2's progress clock for a hull that stops or loses its goal.
+bool BotDriver::progressing(sim::Tick p_tick, const sim::Vec3 &p_position, float p_throttle, float p_turn) {
+	if (checked_ != 0 && p_tick > checked_ + 1u) {
+		progress_.resume(seconds_at(p_tick - checked_ - 1u));
+	}
+	checked_ = p_tick;
+	return progress_.check(seconds_at(p_tick), p_position, p_throttle, p_turn);
 }
 
 void BotDriver::release(float p_forward_speed, sim::Command &r_cmd) {
@@ -237,9 +248,9 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	// INFERRED: a driver repaths once its goal moves more than the walker's 8 m goal-move distance.
 	// Settle: the goal move that restarts BAPAMoveToFinding's vehicle path at the pin.
 	if (!path_goal_ || core::vec::horizontal_distance(*path_goal_, *p_goal) > tdm_bot::kGoalMoveMetres) {
-		// STAND-IN: a repath for a moved goal keeps the progress clock (the pin's initPathfinding clears it), so a
-		// boxed-in hull with a moving squad goal is still marked stuck. Settle: when BAPAMoveToFinding repaths a hull.
-		if (!path_goal_) {
+		// STAND-IN: a new path keeps the progress clock (the pin's initPathfinding clears it), so a boxed-in hull whose
+		// squad goal moves or lapses is still marked stuck. Settle: when BAPAMoveToFinding repaths a hull.
+		if (checked_ == 0) {
 			progress_.clear(now);
 		}
 		path_goal_ = p_goal;
@@ -280,7 +291,7 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 		release(forward_speed, r_cmd);
 		// WHY: a hull off its fresh corridor asks again every tick and never moves; counted as a wanted move, it is
 		// marked stuck like a hull that cannot drive on, and BBChange gets its driver out.
-		stuck_ = !progress_.check(now, position, 1.0f, 0.0f);
+		stuck_ = !progressing(p_tick, position, 1.0f, 0.0f);
 		return true;
 	}
 	std::array<sim::NavCorner, sim::kMaxNavCorners> corners{};
@@ -380,7 +391,7 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 			: ai::car_control_towards_direction(ground, rotational, target_speed, command);
 	mode_ = command.mode > 0.0f ? int8_t(1) : (command.mode < 0.0f ? int8_t(-1) : int8_t(0));
 	progress_.commanded(mode_);
-	stuck_ = !progress_.check(now, position, controls.throttle, controls.turn);
+	stuck_ = !progressing(p_tick, position, controls.throttle, controls.turn);
 	r_cmd.move_forward = sim::quantize_axis(controls.throttle);
 	r_cmd.move_right = sim::quantize_axis(controls.turn);
 	return true;
