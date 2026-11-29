@@ -3789,3 +3789,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Tests: the drive rows print side_owns_control_points for every armed-driver evaluation and how often it alone keeps the driver seated, the pin's closeAndShouldAvoidVehicles rule.
 * Tests: godot.bot_arrival checks a tank reaching a flag and a jeep's crew getting out (the pin keeps an armed tank driver seated), and frames the crew-out capture on the soldier by a clear sight line.
 * Bots: each vehicle kind's bot max speed is solved once per level (TdmShared::vehicle_max_speed); the Large drive rows are back to under a minute.
+* Bots: a Heal, Ammo or Resurrect weapon's template row (repairs, heals, refills or revives per minute) stays out of BBChange's soldier battle row, so an engineer's repair tool no longer keeps him off an empty jeep.

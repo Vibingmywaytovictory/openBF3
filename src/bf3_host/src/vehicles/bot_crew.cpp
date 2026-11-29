@@ -310,7 +310,11 @@ ai::ChangeStrengths change_soldier_battle(const TdmShared &p_shared, uint8_t p_s
 	}
 	for (uint8_t s = 0; s < sim::weapons::kMaxWeaponSlots; ++s) {
 		const bool gadget = std::find(kGadgetSlots.begin(), kGadgetSlots.end(), s) != kGadgetSlots.end();
-		if (slot_def(s) < defs.size()) {
+		const ai::WeaponType type = tdm_bot::weapon_type(*p_shared.host.gunplay, slot_def(s));
+		// WHY: a support weapon's template row counts repairs, heals, refills or revives per minute, not kills.
+		const bool support =
+				type == ai::WeaponType::Heal || type == ai::WeaponType::Ammo || type == ai::WeaponType::Resurrect;
+		if (slot_def(s) < defs.size() && (defs[slot_def(s)].ai.authored || !support)) {
 			add_battle(out, p_shared, scale, defs[slot_def(s)].ai, &tdm_bot::slot_template(p_shared, arms, s),
 					authored && !gadget);
 		}
