@@ -5,6 +5,7 @@ add_library(bf3_present STATIC
     src/vehicle_zoom.cpp
     src/vehicle_turrets.cpp
     src/vehicle_wheels.cpp
+    src/turn_about.h
     include/bf3/present/presentation_events.h
     include/bf3/present/presented.h
     include/bf3/present/effect_seed.h

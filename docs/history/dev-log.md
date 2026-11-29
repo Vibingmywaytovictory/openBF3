@@ -3742,3 +3742,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Wheel roll, buggy row: godot.vehicle_drive.buggy wants the whole drive pass (VEHICLE DRIVE: PASS, the level's material counts, effect lights, exit rows) like the Growler row, not only its drive and third_person rows.
 * Wheel roll, KLR650: the bike's reverse exception names what sets it apart (LimitBackwardThrottle on, BackwardThrottleLimit 7, beside 5 reverse gears) and settles on land_drive.cpp's inferred BackwardThrottleLimit reading.
 * Wheel roll, buggy row budget: godot.vehicle_drive.buggy, a row over 30 s, carries the WHY comment docs/testing.md asks for beside its COST.
+* Wheel roll, shared turn: present::wheel_part_frame turns the wheel through turn_about (bf3_present's src/turn_about.h), the axis-and-pivot rotation vehicle_turrets.cpp already had, not a copy of it.
