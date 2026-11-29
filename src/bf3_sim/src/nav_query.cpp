@@ -426,4 +426,37 @@ NavPolyRef NavCorridor::first_poly() const {
 	return impl_->empty ? 0 : NavPolyRef(impl_->corridor.getFirstPoly());
 }
 
+bool NavCorridor::portal_of(NavQuery &p_query, const NavCorner &p_corner, Vec3 *r_left, Vec3 *r_right) const {
+	const Impl &m = *impl_;
+	if (m.empty || p_corner.poly == 0) {
+		return false;
+	}
+	const dtPolyRef *path = m.corridor.getPath();
+	for (int i = 1; i < m.corridor.getPathCount(); ++i) {
+		if (path[i] != dtPolyRef(p_corner.poly)) {
+			continue;
+		}
+		const dtNavMesh *mesh = p_query.impl().query->getAttachedNavMesh();
+		const dtMeshTile *tile = nullptr;
+		const dtPoly *poly = nullptr;
+		if (mesh == nullptr || dtStatusFailed(mesh->getTileAndPolyByRef(path[i - 1], &tile, &poly))) {
+			return false;
+		}
+		for (unsigned int l = poly->firstLink; l != DT_NULL_LINK; l = tile->links[l].next) {
+			const dtLink &link = tile->links[l];
+			if (link.ref != path[i] || link.edge >= poly->vertCount) {
+				continue;
+			}
+			const float *a = &tile->verts[poly->verts[link.edge] * 3];
+			const float *b = &tile->verts[poly->verts[(link.edge + 1) % poly->vertCount] * 3];
+			const float t0 = link.side != 0xff ? float(link.bmin) / 255.0f : 0.0f;
+			const float t1 = link.side != 0xff ? float(link.bmax) / 255.0f : 1.0f;
+			*r_left = { a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0, a[2] + (b[2] - a[2]) * t0 };
+			*r_right = { a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1, a[2] + (b[2] - a[2]) * t1 };
+			return true;
+		}
+		return false;
+	}
+	return false;
+}
 }

@@ -84,6 +84,7 @@ public:
 	Vec3 position() const;
 	Vec3 goal() const;
 	NavPolyRef first_poly() const;
+	bool portal_of(NavQuery &p_query, const NavCorner &p_corner, Vec3 *r_left, Vec3 *r_right) const;
 
 private:
 	struct Impl;

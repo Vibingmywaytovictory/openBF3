@@ -108,6 +108,29 @@ void gather_obstacles(const ServerVehicles &p_vehicles, const ServerView &p_view
 	}
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.cpp @c47317b (optimizePoints: a path point on its portal
+// edge stays max(0.8 x the smallest radius, 1 m), at most half the edge, from the edge's ends).
+void keep_off_portal_end(
+		sim::NavQuery &r_query, const sim::NavCorridor &p_corridor, float p_margin, sim::NavCorner &r_corner) {
+	sim::Vec3 left{}, right{};
+	if (!p_corridor.portal_of(r_query, r_corner, &left, &right)) {
+		return;
+	}
+	const float length = core::vec::horizontal_distance(left, right);
+	if (!(length > 0.0f)) {
+		return;
+	}
+	const float keep = std::min(p_margin, 0.5f * length);
+	const bool at_left = core::vec::horizontal_distance(r_corner.position, left) <=
+			core::vec::horizontal_distance(r_corner.position, right);
+	const sim::Vec3 &end = at_left ? left : right;
+	const sim::Vec3 &other = at_left ? right : left;
+	if (core::vec::horizontal_distance(r_corner.position, end) >= keep) {
+		return;
+	}
+	r_corner.position = core::vec::add(end, core::vec::scale(core::vec::sub(other, end), keep / length));
+}
+
 ai::VehicleSideRoom side_room(
 		sim::NavQuery &r_query, const sim::Vec3 &p_axis, const ai::VehicleObstacle &p_other, float p_reach) {
 	ai::VehicleSideRoom room;
@@ -266,6 +289,15 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 		release(forward_speed, r_cmd);
 		return true;
 	}
+	const float smallest = change_vehicle_smallest_radius(kind);
+	// INFERRED: Detour's corners stand for the pin's path points, each moved off its portal's ends as optimizePoints
+	// does once per path. Settle: optimizePoints against a BF3 vehicle path.
+	const float margin = std::max(0.8f * smallest, 1.0f);
+	for (uint32_t i = 0; i < count; ++i) {
+		if (!corners[i].end) {
+			keep_off_portal_end(query, corridor_, margin, corners[i]);
+		}
+	}
 	// INFERRED: the squad arrive distance BotDriver gets stands for the vehicle path's arrive distance. Settle: the
 	// arrive distance BAPAMoveToFinding hands initPathfinding for a vehicle @c47317b.
 	const float pass = std::max(p_arrive_m, 1.0f);
@@ -289,7 +321,6 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	const float turn_factor = tracked ? ai::tank_turn_factor(speed, largest) : ai::car_turn_factor(speed, largest);
 
 	gather_obstacles(*vehicles, *r_shared.host.view, seat->vehicle, position, obstacles_);
-	const float smallest = change_vehicle_smallest_radius(kind);
 	const sim::Vec3 ahead{ forward.x, 0.0f, forward.y };
 	const sim::Vec3 right{ normal.x, 0.0f, normal.y };
 	const std::array<sim::Vec3, 3> back_axes{ ahead, diagonal(ahead, right, -kind.box.half[0], kind.box.half[2]),
