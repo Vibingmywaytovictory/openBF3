@@ -20,10 +20,10 @@ struct ChassisVolume {
 	Vec3 unit_inertia{};
 };
 
-// SOURCE: notes R8-G1-inertia rule 2 (density 1; box half extents and cylinder ends and radius grown by the convex
-// radius; translate and transform children moved).
-// INFERRED: list children are summed by volume about their common centroid, overlaps kept (R8-G1-inertia rule 2).
-// Settle: a note that decodes the middleware's list combine.
+// SOURCE: notes R11-G1-bmp rules 1 to 3 (density-1 box, cylinder, sphere, capsule and convex-vertices leaves combined
+// by mass with the parallel axis, overlaps kept; MOPP passes its child on, a compressed mesh adds nothing).
+// STAND-IN: an extended mesh or an unread shape class yields no volume, and the body keeps Jolt's hull inertia.
+// Settle: a note decoding shape types 22 and 28 and the triangle leaf's thickness rule.
 std::optional<ChassisVolume> havok_chassis_volume(const core::res::Shape &p_shape);
 
 // SOURCE: notes R8-G1-inertia rules 3 and 5 (the diagonal scaled to the mass, x RigidBodyData.InertiaModifier, then

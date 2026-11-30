@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -68,6 +69,7 @@ struct PairCensus {
 	std::map<std::string, size_t> placed_by_blueprint;
 	std::map<std::string, std::vector<uint8_t>> human_closed_seats;
 	std::map<std::string, size_t> built_by_blueprint;
+	std::vector<std::string> jolt_inertia;
 	std::vector<std::string> notes;
 };
 
@@ -101,6 +103,11 @@ PairCensus census(
 	}
 	const host::LevelVehicles &lv = **built;
 	c.built = lv.spawners.size();
+	for (const host::LevelVehicleKind &kind : lv.kinds) {
+		if (kind.model != nullptr && !kind.model->chassis_inertia.has_value()) {
+			c.jolt_inertia.push_back(kind.blueprint);
+		}
+	}
 	for (const host::LevelVehicleSpawner &s : lv.spawners) {
 		const host::LevelVehicleKind &kind = lv.kinds[s.kind];
 		++c.built_by_blueprint[kind.blueprint];
@@ -168,6 +175,10 @@ TEST_SUITE("host-vehicles-census") {
 			CHECK_MESSAGE(missing_land(c) == 0, (c.level + " " + c.mode));
 			CHECK_MESSAGE(c.built == c.placed_land, (c.level + " " + c.mode));
 			CHECK(c.built <= sim::kMaxVehicleSlots);
+			for (const std::string &b : c.jolt_inertia) {
+				std::printf("host.vehicles.census   %s keeps Jolt's hull inertia (no R11-G1-bmp volume)\n", b.c_str());
+			}
+			CHECK_MESSAGE(c.jolt_inertia.empty(), (c.level + " " + c.mode));
 		}
 		const core::SnapshotDiff diff = core::diff_snapshots(m.before, m.reader.snapshot());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
@@ -199,6 +210,7 @@ TEST_SUITE("host-vehicles-census-all") {
 		size_t placed = 0, land = 0, built = 0, failed = 0, missing = 0, over = 0, set_team = 0, only_primary = 0;
 		std::map<std::string, std::vector<uint8_t>> human_closed;
 		std::map<std::string, std::pair<size_t, size_t>> by_blueprint;
+		std::set<std::string> jolt_inertia;
 		for (const PairCensus &c : rows) {
 			if (!c.error.empty()) {
 				++failed;
@@ -212,6 +224,7 @@ TEST_SUITE("host-vehicles-census-all") {
 			over += c.built > sim::kMaxVehicleSlots ? 1u : 0u;
 			set_team += c.set_team_on_spawn;
 			only_primary += c.only_primary_entry;
+			jolt_inertia.insert(c.jolt_inertia.begin(), c.jolt_inertia.end());
 			for (const auto &[blueprint, seats] : c.human_closed_seats) {
 				for (const uint8_t k : seats) {
 					std::vector<uint8_t> &closed = human_closed[blueprint];
@@ -254,6 +267,11 @@ TEST_SUITE("host-vehicles-census-all") {
 		CHECK(set_team == 68u);
 		CHECK(only_primary == 410u);
 		CHECK(human_closed.empty());
+		for (const std::string &b : jolt_inertia) {
+			std::printf("host.vehicles.census.all   %s keeps Jolt's hull inertia (no R11-G1-bmp volume)\n", b.c_str());
+		}
+		std::printf("host.vehicles.census.all: %zu land vehicle kinds keep Jolt's hull inertia\n", jolt_inertia.size());
+		CHECK(jolt_inertia.empty());
 		const core::SnapshotDiff diff = core::diff_snapshots(m.before, m.reader.snapshot());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 		std::printf("install.unchanged: %s (%zu files)\n", diff.clean() ? "clean" : diff.summary().c_str(),

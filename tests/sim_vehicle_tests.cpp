@@ -1725,7 +1725,7 @@ struct HandlingModels {
 	std::shared_ptr<core::Install> install;
 	core::InstallSnapshot before;
 	std::unique_ptr<core::level::LoadedLevel> level, large, bazaar;
-	std::shared_ptr<const VehicleModel> m1a2, growler, t90, lav_ad, bmp2, lav25, buggy;
+	std::shared_ptr<const VehicleModel> m1a2, growler, t90, lav_ad, bmp2, lav25, buggy, humvee;
 };
 
 float driven_wheels_rpm(const VehicleModel &p_model, const VehicleState &p_state) {
@@ -1818,7 +1818,8 @@ HandlingModels *handling_models() {
 	REQUIRE_MESSAGE(bazaar.ok(), (bazaar.ok() ? std::string() : bazaar.error().message));
 	h->bazaar = std::move(*bazaar);
 	for (const auto &[slot, blueprint] :
-			{ std::pair{ &h->bmp2, "vehicles/bmp2/bmp2" }, std::pair{ &h->lav25, "vehicles/lav25/lav25" } }) {
+			{ std::pair{ &h->bmp2, "vehicles/bmp2/bmp2" }, std::pair{ &h->lav25, "vehicles/lav25/lav25" },
+					std::pair{ &h->humvee, "vehicles/humveearmored/humveearmored" } }) {
 		core::Result<std::shared_ptr<const VehicleModel>> ifv =
 				load_vehicle_model(h->bazaar->db(), h->bazaar->mount(), blueprint, tuning);
 		REQUIRE_MESSAGE(ifv.ok(), blueprint << ": " << (ifv.ok() ? std::string() : ifv.error().message));
@@ -2402,14 +2403,16 @@ TEST_SUITE("sim-vehicle-handling") {
 		}
 	}
 
-	TEST_CASE("sim.vehicle.handling: the M1A2's and the T-90's chassis bodies carry R8-G1-inertia's diagonal inertia "
-			  "(13198, 41695, 9030) and (25170, 21741, 7966) kg m^2, no product terms") {
+	TEST_CASE("sim.vehicle.handling: the M1A2's, T-90's, BMP-2's, LAV-25's, LAV-AD's, Growler's and HMMWV's chassis "
+			  "bodies carry R8-G1-inertia's and R11-G1-bmp's diagonal inertia, no product terms") {
 		HandlingModels *h = handling_models();
 		if (h == nullptr) {
 			return;
 		}
 		const std::pair<std::shared_ptr<const VehicleModel>, Vec3> tanks[] = { { h->m1a2, { 13198, 41695, 9030 } },
-			{ h->t90, { 25170, 21741, 7966 } } };
+			{ h->t90, { 25170, 21741, 7966 } }, { h->bmp2, { 27124, 42695, 6494 } },
+			{ h->lav25, { 18777, 27573, 5384 } }, { h->lav_ad, { 18777, 27573, 5384 } },
+			{ h->growler, { 1106, 971, 339 } }, { h->humvee, { 3976, 4717, 1365 } } };
 		for (const auto &[model, want] : tanks) {
 			CAPTURE(model->blueprint);
 			std::unique_ptr<VehicleWorld> w = world_at(ground_shapes(false), model, placed(0, 0, -300));
@@ -2418,7 +2421,7 @@ TEST_SUITE("sim-vehicle-handling") {
 			const JPH::Mat44 inverse = lock.GetBody().GetMotionProperties()->GetLocalSpaceInverseInertia();
 			const JPH::Mat44 inertia = inverse.Inversed3x3();
 			std::printf("sim.vehicle.handling: %s chassis inertia (%.0f, %.0f, %.0f) kg m^2, products (%.1f, %.1f, "
-						"%.1f), R8-G1-inertia (%.0f, %.0f, %.0f)\n",
+						"%.1f), R8-G1-inertia / R11-G1-bmp (%.0f, %.0f, %.0f)\n",
 					model->blueprint.c_str(), double(inertia(0, 0)), double(inertia(1, 1)), double(inertia(2, 2)),
 					double(inertia(0, 1)), double(inertia(0, 2)), double(inertia(1, 2)), double(want[0]),
 					double(want[1]), double(want[2]));
@@ -2433,8 +2436,9 @@ TEST_SUITE("sim-vehicle-handling") {
 		}
 	}
 
-	TEST_CASE("sim.vehicle.handling: the M1A2's and the T-90's collision roots read as R8-G1-inertia's boxes and "
-			  "cylinders: volume, centroid and unit-mass diagonal with the convex radius") {
+	TEST_CASE("sim.vehicle.handling: the M1A2's, T-90's, BMP-2's, LAV-25's, LAV-AD's, Growler's, VDV buggy's and "
+			  "HMMWV's collision roots read as R8-G1-inertia's and R11-G1-bmp's leaves: volume, centroid and the shape "
+			  "diagonal at RigidBodyData.Mass") {
 		HandlingModels *h = handling_models();
 		if (h == nullptr) {
 			return;
@@ -2444,9 +2448,16 @@ TEST_SUITE("sim-vehicle-handling") {
 			float volume;
 			Vec3 centroid;
 			Vec3 diagonal;
+			float mass;
 		};
-		const Want tanks[] = { { h->m1a2, 52.90f, { -0.017f, 1.261f, -0.343f }, { 19846, 24031, 6496 } },
-			{ h->t90, 36.00f, { -0.011f, 1.128f, -0.338f }, { 17359, 21741, 6128 } } };
+		const Want tanks[] = { { h->m1a2, 52.90f, { -0.017f, 1.261f, -0.343f }, { 19846, 24031, 6496 }, 5000 },
+			{ h->t90, 36.00f, { -0.011f, 1.128f, -0.338f }, { 17359, 21741, 6128 }, 5000 },
+			{ h->bmp2, 26.414f, { -0.066f, 1.165f, -0.129f }, { 14741, 17078, 3984 }, 5000 },
+			{ h->lav25, 34.022f, { 0.007f, 1.593f, -0.165f }, { 17070, 18382, 4487 }, 5000 },
+			{ h->lav_ad, 34.022f, { 0.007f, 1.593f, -0.165f }, { 17070, 18382, 4487 }, 5000 },
+			{ h->growler, 7.052f, { 0.017f, 1.159f, 0.074f }, { 921, 971, 251 }, 800 },
+			{ h->buggy, 6.568f, { 0.002f, 0.917f, -0.291f }, { 849, 986, 336 }, 1000 },
+			{ h->humvee, 21.567f, { -0.003f, 1.072f, -0.256f }, { 2668, 3124, 910 }, 1500 } };
 		for (const Want &t : tanks) {
 			CAPTURE(t.model->blueprint);
 			REQUIRE(t.model->chassis_volume.has_value());
@@ -2454,12 +2465,12 @@ TEST_SUITE("sim-vehicle-handling") {
 			std::printf("sim.vehicle.handling: %s collision root: volume %.3f m^3, centroid (%.4f, %.4f, %.4f), "
 						"diagonal at %.0f kg (%.0f, %.0f, %.0f)\n",
 					t.model->blueprint.c_str(), double(v.volume), double(v.centroid[0]), double(v.centroid[1]),
-					double(v.centroid[2]), double(t.model->mass), double(v.unit_inertia[0] * t.model->mass),
-					double(v.unit_inertia[1] * t.model->mass), double(v.unit_inertia[2] * t.model->mass));
+					double(v.centroid[2]), double(t.mass), double(v.unit_inertia[0] * t.mass),
+					double(v.unit_inertia[1] * t.mass), double(v.unit_inertia[2] * t.mass));
 			CHECK(v.volume == doctest::Approx(t.volume).epsilon(1e-3));
 			for (size_t i = 0; i < 3; ++i) {
 				CHECK(std::fabs(v.centroid[i] - t.centroid[i]) < 1.5e-3f);
-				CHECK(v.unit_inertia[i] * t.model->mass == doctest::Approx(t.diagonal[i]).epsilon(1e-3));
+				CHECK(v.unit_inertia[i] * t.mass == doctest::Approx(t.diagonal[i]).epsilon(1e-3));
 			}
 		}
 	}
@@ -2700,11 +2711,8 @@ TEST_SUITE("sim-vehicle-handling") {
 		if (h == nullptr) {
 			return;
 		}
-		core::Result<std::shared_ptr<const VehicleModel>> humvee = load_vehicle_model(
-				h->bazaar->db(), h->bazaar->mount(), "vehicles/humveearmored/humveearmored", shipped_vehicle_tuning());
-		REQUIRE_MESSAGE(humvee.ok(), (humvee.ok() ? std::string() : humvee.error().message));
 		const std::pair<std::shared_ptr<const VehicleModel>, float> wants[] = { { h->growler, 85.67f },
-			{ h->buggy, 98.56f }, { *humvee, 53.31f }, { h->lav25, 50.14f }, { h->m1a2, 39.70f }, { h->t90, 38.69f },
+			{ h->buggy, 98.56f }, { h->humvee, 53.31f }, { h->lav25, 50.14f }, { h->m1a2, 39.70f }, { h->t90, 38.69f },
 			{ h->bmp2, 39.17f } };
 		for (const auto &[model, want] : wants) {
 			CAPTURE(model->blueprint);

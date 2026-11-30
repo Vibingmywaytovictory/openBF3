@@ -1,5 +1,7 @@
 #include <doctest/doctest.h>
 
+#include "bf3/core/res/havok.h"
+#include "bf3/sim/vehicles/chassis_mass.h"
 #include "bf3/sim/vehicles/chassis_rules.h"
 #include "bf3/sim/vehicles/land_rules.h"
 #include "bf3/sim/vehicles/land_wheel.h"
@@ -889,6 +891,57 @@ TEST_SUITE("sim-vehicle-rules-unit") {
 				CHECK(r.resistance == doctest::Approx(-2.67499f).epsilon(1e-4));
 				CHECK(r.slip_ratio == doctest::Approx(0.0164317f).epsilon(1e-4));
 			}
+		}
+	}
+
+	TEST_CASE(
+			"sim.vehicles.land_rules: R11-G1-vectors rows 7 and 8: a capsule of r 1 and h 2 holds 10.472 m^3 with unit "
+			"diagonal 0.46 / 1.21, a sphere of r 1 0.4, and convex vertices (0,0,0)..(1,2,3) with radius 0.05 a box of "
+			"half extents 1.05 / 2.05 / 3.05 about (0.5, 1, 1.5)") {
+		bf3::core::res::Shape capsule;
+		capsule.type = bf3::core::res::ShapeType::Capsule;
+		capsule.a = { 0.0f, 0.0f, -1.0f };
+		capsule.b = { 0.0f, 0.0f, 1.0f };
+		capsule.radius = 1.0f;
+		const std::optional<ChassisVolume> c = havok_chassis_volume(capsule);
+		REQUIRE(c.has_value());
+		CHECK(c->volume == doctest::Approx(10.472f).epsilon(1e-4));
+		CHECK(c->unit_inertia[0] == doctest::Approx(1.21f).epsilon(1e-4));
+		CHECK(c->unit_inertia[1] == doctest::Approx(1.21f).epsilon(1e-4));
+		CHECK(c->unit_inertia[2] == doctest::Approx(0.46f).epsilon(1e-4));
+
+		bf3::core::res::Shape sphere;
+		sphere.type = bf3::core::res::ShapeType::Sphere;
+		sphere.radius = 1.0f;
+		const std::optional<ChassisVolume> s = havok_chassis_volume(sphere);
+		REQUIRE(s.has_value());
+		CHECK(s->volume == doctest::Approx(4.18879f).epsilon(1e-5));
+		for (const float i : s->unit_inertia) {
+			CHECK(i == doctest::Approx(0.4f).epsilon(1e-5));
+		}
+
+		bf3::core::res::Shape hull;
+		hull.type = bf3::core::res::ShapeType::ConvexVertices;
+		hull.radius = 0.05f;
+		for (const float x : { 0.0f, 1.0f }) {
+			for (const float y : { 0.0f, 2.0f }) {
+				for (const float z : { 0.0f, 3.0f }) {
+					hull.points.push_back({ x, y, z });
+				}
+			}
+		}
+		bf3::core::res::Shape list;
+		list.type = bf3::core::res::ShapeType::List;
+		list.children.push_back(std::move(hull));
+		const std::optional<ChassisVolume> v = havok_chassis_volume(list);
+		REQUIRE(v.has_value());
+		CHECK(v->volume == doctest::Approx(8.0f * 1.05f * 2.05f * 3.05f).epsilon(1e-5));
+		CHECK(v->volume == doctest::Approx(52.52f).epsilon(1e-4));
+		const std::array<float, 3> half{ 1.05f, 2.05f, 3.05f };
+		for (size_t i = 0; i < 3; ++i) {
+			CHECK(v->centroid[i] == doctest::Approx(0.5f * float(i + 1)).epsilon(1e-5));
+			const float a = half[(i + 1) % 3], b = half[(i + 2) % 3];
+			CHECK(v->unit_inertia[i] == doctest::Approx((a * a + b * b) / 3.0f).epsilon(1e-5));
 		}
 	}
 }

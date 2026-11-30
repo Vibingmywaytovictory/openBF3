@@ -430,8 +430,8 @@ core::Status VehicleWorld::add_vehicle(VehicleSlot p_slot, std::shared_ptr<const
 		mass.mMass = m.mass;
 		mass.mInertia = JPH::Mat44::sScale(to_jolt(*m.chassis_inertia));
 	} else {
-		// STAND-IN: without a root R8-G1-inertia covers (a fixture, or other shape types) the inertia is Jolt's hull
-		// inertia at the chassis mass, each axis times InertiaModifier. Settle: a note on those shapes' volume rule.
+		// STAND-IN: a root R11-G1-bmp's leaves do not cover (a fixture, a mesh) keeps Jolt's hull inertia at the
+		// chassis mass, each axis times InertiaModifier. Settle: a note decoding the mesh shape types' volume rule.
 		mass = (*chassis)->GetMassProperties();
 		mass.ScaleToMass(m.mass);
 		const JPH::Mat44 scale = JPH::Mat44::sScale(JPH::Vec3(
