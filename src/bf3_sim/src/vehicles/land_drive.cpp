@@ -350,7 +350,19 @@ void land_wheel_pass(VehicleWorld::Impl &r_world, VehicleSlot p_slot) {
 			// Settle: compare with R2-G1 B's force from the contact distance.
 			loads[i] = std::max(spring.mStiffness * g.compression - spring.mDamping * extension, 0.0f);
 		}
+		// SOURCE: notes R11-G1-t90 A5 and its checker (the loads after the bars push the chassis at the contact moved
+		// by -CenterOfMassHandlingOffset; Jolt's own push of the spring load at the contact is taken back).
+		const std::array<float, kMaxVehicleWheels> spring_loads = loads;
 		anti_roll_bars(m, loads);
+		// STAND-IN: the push runs along the contact normal, as Jolt's suspension, where A5 reads chassis up.
+		// Settle: a note on the hull's attitude at speed, or a retail top-speed run of a tank on flat ground.
+		for (size_t i = 0; i < m.wheel_count; ++i) {
+			const WheelGeometry &g = geometry[i];
+			if (g.grounded && (loads[i] != spring_loads[i] || handling != JPH::Vec3::sZero())) {
+				body.AddImpulse(g.normal * (loads[i] * dt), g.applied);
+				body.AddImpulse(g.normal * (-spring_loads[i] * dt), g.contact);
+			}
+		}
 
 		std::array<LandWheelDrive, kMaxVehicleWheels> drives{};
 		bool any_drive = false;

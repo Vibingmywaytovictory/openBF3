@@ -2476,7 +2476,8 @@ TEST_SUITE("sim-vehicle-handling") {
 	}
 
 	TEST_CASE("sim.vehicle.handling: R8-G1-vectors on flat ground: the M1A2 and the T-90 settle at R8-G1-topspeed's "
-			  "39.70 and 38.69 km/h at throttle 1, and the M1A2 pivots from rest at full steer as vectors B give, "
+			  "39.70 and 38.69 km/h at throttle 1, the M1A2 pivots from rest at full steer as R8-G1-vectors B give and "
+			  "the T-90 as R11-G1-vectors row 12 gives, with 5 of 6 wheels sliding (its right middle wheel gripping), "
 			  "neither tank's stand-still brake engaging in the pivot") {
 		HandlingModels *h = handling_models();
 		if (h == nullptr) {
@@ -2487,13 +2488,24 @@ TEST_SUITE("sim-vehicle-handling") {
 			float top_kmh;
 			std::array<float, 4> rates;
 			float angle;
+			int8_t steer;
+			uint32_t sliding;
 		};
-		const Want tanks[] = { { h->m1a2, 39.70f, { 0.3368f, 0.5688f, 0.7059f, 0.7337f }, 2.430f },
-			{ h->t90, 38.69f, { 0.5604f, 0.7587f, 0.8243f, 0.8339f }, 2.955f } };
+		const vehicles::InputAxisRule &yaw_rule = h->t90->land.yaw;
+		float shaped = 0.0f;
+		for (const float want : { 0.3515f, 0.5030f, 0.6545f, 0.8061f, 0.9576f, 1.0f, 0.583f, 0.0f }) {
+			shaped = vehicles::shape_inertia(shaped, want >= shaped ? 1.0f : 0.0f, 1.0f / 30.0f, yaw_rule);
+			std::printf("sim.vehicle.handling: T-90 shaped yaw at 30 Hz: %.4f (R11-G1-vectors row 11: %.4f)\n",
+					double(shaped), double(want));
+			CHECK(shaped == doctest::Approx(want).epsilon(1e-3));
+		}
+		// WHY: R11-G1-vectors row 12 pivots at yaw 1, the command's steer -127 (land_drive's steer to yaw reading).
+		const Want tanks[] = { { h->m1a2, 39.70f, { 0.3368f, 0.5688f, 0.7059f, 0.7337f }, 2.430f, 127, 0 },
+			{ h->t90, 38.69f, { 0.454f, 0.713f, 0.780f, 0.795f }, 2.753f, -127, 5 } };
 		// STAND-IN: 0.5 % covers the closed form's level hull against the slope term of our hull's pitch at speed.
 		// Settle: a note on the tanks' attitude at speed, or a retail speed run.
 		constexpr float kTopTolerance = 0.005f;
-		// INFERRED: 2 % on the M1A2's model pivot, the notes' own spread (dropping the 0.05 /s damping moves the 4 s
+		// INFERRED: 2 % on the tanks' model pivots, the notes' own spread (dropping the 0.05 /s damping moves the 4 s
 		// angle 1.6 %). Settle: a retail pivot run.
 		constexpr float kPivotTolerance = 0.02f;
 		const std::shared_ptr<const StaticWorldShapes> flat = ground_shapes(false);
@@ -2523,9 +2535,11 @@ TEST_SUITE("sim-vehicle-handling") {
 			settle(*pivot);
 			float unwrapped = 0.0f, last = yaw_of(pivot->state(0));
 			std::array<float, 4> rates{};
+			std::array<uint32_t, 3> sliding{};
+			std::array<bool, 3> right_middle_grips{};
 			uint32_t standing = 0;
 			for (uint32_t tick = 1; tick <= 4 * kSimHz; ++tick) {
-				step1(*pivot, command(0, 0, 127));
+				step1(*pivot, command(0, 0, want.steer));
 				const VehicleState s = pivot->state(0);
 				const float yaw = yaw_of(s);
 				unwrapped += std::remainder(yaw - last, 2.0f * 3.14159265f);
@@ -2537,21 +2551,41 @@ TEST_SUITE("sim-vehicle-handling") {
 						rates[slot] = std::fabs(s.body.angular_velocity[1]);
 					}
 				}
+				for (const auto &[seconds, slot] : { std::pair{ 1u, 0u }, std::pair{ 2u, 1u }, std::pair{ 4u, 2u } }) {
+					if (tick != seconds * kSimHz) {
+						continue;
+					}
+					right_middle_grips[slot] = false;
+					for (size_t i = 0; i < s.wheel_count; ++i) {
+						const bool slides = s.driver.tyres[i].grip == uint8_t(vehicles::TyreGrip::Slide);
+						sliding[slot] += slides ? 1u : 0u;
+						const Vec3 &at = tank->wheels[i].data_centre;
+						if (at[0] > 0.0f && std::fabs(at[2]) < 1.0f) {
+							right_middle_grips[slot] = !slides;
+						}
+					}
+				}
 			}
 			const float angle = std::fabs(unwrapped);
 			std::printf(
 					"sim.vehicle.handling: %s pivot from rest: yaw rate %.4f / %.4f / %.4f / %.4f rad/s at 0.5 / 1 / "
-					"2 / 4 s, %.3f rad at 4 s, %u ticks under the stand-still brake (R8-G1-vectors B: %.4f / %.4f "
-					"/ %.4f / %.4f, %.3f rad)\n",
+					"2 / 4 s, %.3f rad at 4 s, %u ticks under the stand-still brake, %u / %u / %u wheels sliding at 1 "
+					"/ "
+					"2 / 4 s (want %.4f / %.4f / %.4f / %.4f, %.3f rad)\n",
 					tank->blueprint.c_str(), double(rates[0]), double(rates[1]), double(rates[2]), double(rates[3]),
-					double(angle), standing, double(want.rates[0]), double(want.rates[1]), double(want.rates[2]),
-					double(want.rates[3]), double(want.angle));
+					double(angle), standing, sliding[0], sliding[1], sliding[2], double(want.rates[0]),
+					double(want.rates[1]), double(want.rates[2]), double(want.rates[3]), double(want.angle));
 			CHECK(standing == 0u);
-			if (tank == h->m1a2) {
-				for (size_t i = 0; i < rates.size(); ++i) {
-					CHECK(rates[i] == doctest::Approx(want.rates[i]).epsilon(kPivotTolerance));
+			for (size_t i = 0; i < rates.size(); ++i) {
+				CHECK(rates[i] == doctest::Approx(want.rates[i]).epsilon(kPivotTolerance));
+			}
+			CHECK(angle == doctest::Approx(want.angle).epsilon(kPivotTolerance));
+			if (want.sliding != 0) {
+				for (size_t k = 0; k < sliding.size(); ++k) {
+					CAPTURE(k);
+					CHECK(sliding[k] == want.sliding);
+					CHECK(right_middle_grips[k]);
 				}
-				CHECK(angle == doctest::Approx(want.angle).epsilon(kPivotTolerance));
 			}
 		}
 	}
