@@ -6,6 +6,7 @@
 #include "bf3/sim/nav_query.h"
 #include "bf3/sim/sim_types.h"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -40,6 +41,10 @@ private:
 	void release(float p_forward_speed, sim::Command &r_cmd);
 	void trace(AiDriveRecord *r_trace, AiDriveState p_state, const std::optional<sim::Vec3> &p_goal, float p_arrive_m,
 			float p_to_goal, const sim::Command &p_cmd) const;
+	uint32_t steer_corners(sim::NavQuery &r_query, const LevelVehicleKind &p_kind, const sim::Vec3 &p_position,
+			float p_arrive_m, std::array<sim::NavCorner, sim::kMaxNavCorners> &r_corners, uint32_t &r_first);
+	void trace_path(AiDriveRecord *r_trace, sim::NavQuery &r_query, const LevelVehicleKind &p_kind,
+			const sim::Vec3 &p_position, float p_arrive_m);
 	bool progressing(sim::Tick p_tick, const sim::Vec3 &p_position, float p_throttle, float p_turn);
 
 	std::optional<sim::Vec3> path_goal_;

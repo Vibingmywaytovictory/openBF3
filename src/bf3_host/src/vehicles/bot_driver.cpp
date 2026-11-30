@@ -211,6 +211,57 @@ float drive_slack(const BotNav &p_nav, const LevelVehicleKind &p_kind) {
 	return mesh != nullptr ? std::max(mesh->params().agent_radius, sim::kNavCorridorSlack) : sim::kNavCorridorSlack;
 }
 
+void trace_corners(AiDriveRecord *r_trace, const std::array<sim::NavCorner, sim::kMaxNavCorners> &p_corners,
+		uint32_t p_count, uint32_t p_first) {
+	r_trace->corner_count = uint8_t(p_count);
+	for (uint32_t i = 0; i < p_count; ++i) {
+		r_trace->corners[i] = p_corners[i].position;
+	}
+	r_trace->current = uint8_t(p_first);
+	r_trace->has_target = p_count > 0;
+	r_trace->target = p_count > 0 ? p_corners[p_first].position : sim::Vec3{};
+}
+
+}
+
+uint32_t BotDriver::steer_corners(sim::NavQuery &r_query, const LevelVehicleKind &p_kind, const sim::Vec3 &p_position,
+		float p_arrive_m, std::array<sim::NavCorner, sim::kMaxNavCorners> &r_corners, uint32_t &r_first) {
+	r_first = 0;
+	const uint32_t count = corridor_.corners(r_query, r_corners.data(), uint32_t(r_corners.size()));
+	if (count == 0) {
+		return 0;
+	}
+	// INFERRED: Detour's corners stand for the pin's path points, each moved off its portal's ends as optimizePoints
+	// does once per path. Settle: optimizePoints against a BF3 vehicle path.
+	const float margin = std::max(0.8f * change_vehicle_smallest_radius(p_kind), 1.0f);
+	for (uint32_t i = 0; i < count; ++i) {
+		if (!r_corners[i].end) {
+			keep_off_portal_end(r_query, corridor_, margin, r_corners[i]);
+		}
+	}
+	// INFERRED: the squad arrive distance BotDriver gets stands for the vehicle path's arrive distance. Settle: the
+	// arrive distance BAPAMoveToFinding hands initPathfinding for a vehicle @c47317b.
+	const float pass = std::max(p_arrive_m, 1.0f);
+	// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.cpp @c47317b (checkArrivedAtPoint: a vehicle is at a
+	// path point within that distance, at least 1 m, and 3 m in height; updatePath then takes the next one).
+	r_first = count > 1 && core::vec::horizontal_distance(r_corners[0].position, p_position) < pass &&
+					std::fabs(r_corners[0].position[1] - p_position[1]) <= 3.0f
+			? 1u
+			: 0u;
+	return count;
+}
+
+// WHY: a stopped, stuck or re-asking hull still holds the corridor it was on, and the debugger shows that path; the
+// corner read changes no corridor or query state, so the run plays alike with the debugger on.
+void BotDriver::trace_path(AiDriveRecord *r_trace, sim::NavQuery &r_query, const LevelVehicleKind &p_kind,
+		const sim::Vec3 &p_position, float p_arrive_m) {
+	if (r_trace == nullptr || corridor_.empty()) {
+		return;
+	}
+	std::array<sim::NavCorner, sim::kMaxNavCorners> corners{};
+	uint32_t first = 0;
+	const uint32_t count = steer_corners(r_query, p_kind, p_position, p_arrive_m, corners, first);
+	trace_corners(r_trace, corners, count, first);
 }
 
 sim::bots::PathService &drive_paths(BotNav &r_nav, const LevelVehicleKind &p_kind) {
@@ -301,6 +352,7 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	if (!following_ || to_goal <= p_arrive_m) {
 		stuck_ = false;
 		release(forward_speed, r_cmd);
+		trace_path(r_trace, query, kind, position, p_arrive_m);
 		trace(r_trace, wants_move_ ? AiDriveState::Parked : AiDriveState::Released, p_goal, p_arrive_m, to_goal, r_cmd);
 		return true;
 	}
@@ -312,10 +364,12 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 		if (!stuck_) {
 			progress_.clear(now);
 		}
+		trace_path(r_trace, query, kind, position, p_arrive_m);
 		trace(r_trace, stuck_ ? AiDriveState::Stuck : AiDriveState::Parked, p_goal, p_arrive_m, to_goal, r_cmd);
 		return true;
 	}
 	if (!corridor_.move_position(query, position, drive_slack(*r_shared.nav, kind))) {
+		trace_path(r_trace, query, kind, position, p_arrive_m);
 		request(r_shared, p_slot, kind, position, radius, *p_goal);
 		release(forward_speed, r_cmd);
 		// WHY: a hull off its fresh corridor asks again every tick and never moves; counted as a wanted move, it is
@@ -325,30 +379,14 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 		return true;
 	}
 	std::array<sim::NavCorner, sim::kMaxNavCorners> corners{};
-	const uint32_t count = corridor_.corners(query, corners.data(), uint32_t(corners.size()));
+	uint32_t first = 0;
+	const uint32_t count = steer_corners(query, kind, position, p_arrive_m, corners, first);
 	if (count == 0) {
 		release(forward_speed, r_cmd);
 		trace(r_trace, AiDriveState::Parked, p_goal, p_arrive_m, to_goal, r_cmd);
 		return true;
 	}
 	const float smallest = change_vehicle_smallest_radius(kind);
-	// INFERRED: Detour's corners stand for the pin's path points, each moved off its portal's ends as optimizePoints
-	// does once per path. Settle: optimizePoints against a BF3 vehicle path.
-	const float margin = std::max(0.8f * smallest, 1.0f);
-	for (uint32_t i = 0; i < count; ++i) {
-		if (!corners[i].end) {
-			keep_off_portal_end(query, corridor_, margin, corners[i]);
-		}
-	}
-	// INFERRED: the squad arrive distance BotDriver gets stands for the vehicle path's arrive distance. Settle: the
-	// arrive distance BAPAMoveToFinding hands initPathfinding for a vehicle @c47317b.
-	const float pass = std::max(p_arrive_m, 1.0f);
-	// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.cpp @c47317b (checkArrivedAtPoint: a vehicle is at a
-	// path point within that distance, at least 1 m, and 3 m in height; updatePath then takes the next one).
-	const uint32_t first = count > 1 && core::vec::horizontal_distance(corners[0].position, position) < pass &&
-					std::fabs(corners[0].position[1] - position[1]) <= 3.0f
-			? 1u
-			: 0u;
 	std::array<sim::Vec3, sim::kMaxNavCorners> points{};
 	for (uint32_t i = first; i < count; ++i) {
 		points[i - first] = corners[i].position;
@@ -356,13 +394,7 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	const uint32_t ahead_count = count - first;
 	const sim::Vec3 &target = points[0];
 	if (r_trace != nullptr) {
-		r_trace->corner_count = uint8_t(count);
-		for (uint32_t i = 0; i < count; ++i) {
-			r_trace->corners[i] = corners[i].position;
-		}
-		r_trace->current = uint8_t(first);
-		r_trace->has_target = true;
-		r_trace->target = target;
+		trace_corners(r_trace, corners, count, first);
 	}
 	const sim::Vec3 to_target{ target[0] - position[0], 0.0f, target[2] - position[2] };
 	const float target_distance = std::hypot(to_target[0], to_target[2]);

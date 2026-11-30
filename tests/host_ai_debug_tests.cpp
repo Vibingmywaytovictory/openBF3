@@ -42,6 +42,13 @@ struct DebugRun {
 	std::string vehicle_label;
 	std::string bot_label;
 	std::array<uint32_t, 7> states{};
+	uint32_t stuck_on_corridor = 0;
+	uint32_t stuck_with_path = 0;
+	std::array<uint32_t, 2> parked{};
+	std::array<uint32_t, 2> parked_with_path{};
+	bool stuck_found = false;
+	host::AiDebugBot stuck_driver;
+	std::string stuck_label;
 	uint32_t duplicate_slots = 0;
 	uint32_t after_toggle = 0;
 	uint32_t seats_at_toggle = 0;
@@ -51,6 +58,11 @@ struct DebugRun {
 	std::array<uint32_t, 7> events{};
 	std::vector<std::string> lines;
 };
+
+bool carries_path(const host::AiDriveRecord &p_d) {
+	return p_d.corner_count > 0 && p_d.corner_count <= p_d.corners.size() && p_d.has_target &&
+			p_d.current < p_d.corner_count && p_d.target == p_d.corners[p_d.current];
+}
 
 bool complete(const host::AiDebugBot &p_bot) {
 	const host::AiDriveRecord &d = p_bot.drive;
@@ -148,8 +160,24 @@ DebugRun run_debug(const tt::TdmLevel &p_level, uint64_t p_seed, bool p_debug) {
 			}
 		}
 		for (const host::AiDebugBot &b : snapshot.bots) {
-			if (b.drive.driver) {
-				++out.states[size_t(b.drive.state)];
+			if (!b.drive.driver) {
+				continue;
+			}
+			++out.states[size_t(b.drive.state)];
+			if (b.drive.state == host::AiDriveState::Parked) {
+				++out.parked[b.drive.following ? 1 : 0];
+				out.parked_with_path[b.drive.following ? 1 : 0] += carries_path(b.drive) ? 1u : 0u;
+			}
+			if (b.drive.state == host::AiDriveState::Stuck && b.drive.following) {
+				++out.stuck_on_corridor;
+				out.stuck_with_path += carries_path(b.drive) ? 1u : 0u;
+				if (!out.stuck_found && carries_path(b.drive) && b.drive.has_goal && b.vehicle >= 0) {
+					if (const host::AiDebugVehicle *v = snapshot.vehicle(b.vehicle)) {
+						out.stuck_found = true;
+						out.stuck_driver = b;
+						out.stuck_label = host::ai_debug_vehicle_label(snapshot, *v);
+					}
+				}
 			}
 		}
 		if (out.found) {
@@ -274,6 +302,17 @@ TEST_SUITE("host-tdm-ai-debug") {
 		CHECK(on.events[size_t(host::AiDebugEventKind::PathRequest)] > 0u);
 		CHECK(on.events[size_t(host::AiDebugEventKind::Corner)] > 0u);
 		CHECK(on.events[size_t(host::AiDebugEventKind::Strategy)] > 0u);
+		std::printf(
+				"host.tdm.ai_debug: stuck samples on a live corridor %u, of them carrying the path %u; parked "
+				"samples on a live corridor %u (%u carrying the path), without one %u (%u carrying the path left)\n",
+				on.stuck_on_corridor, on.stuck_with_path, on.parked[1], on.parked_with_path[1], on.parked[0],
+				on.parked_with_path[0]);
+		CHECK(on.stuck_with_path == on.stuck_on_corridor);
+		CHECK(on.parked_with_path[1] == on.parked[1]);
+		REQUIRE(on.stuck_found);
+		std::printf("host.tdm.ai_debug stuck vehicle label:\n%s\n", on.stuck_label.c_str());
+		CHECK(on.stuck_driver.drive.stuck);
+		CHECK(on.stuck_label.find("corners") != std::string::npos);
 		tt::check_install_unchanged(*level);
 	}
 }
