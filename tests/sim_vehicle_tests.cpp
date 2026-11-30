@@ -2757,4 +2757,125 @@ TEST_SUITE("sim-vehicle-handling") {
 			CHECK(balance <= want + kBalanceSpeedStepKmh);
 		}
 	}
+
+	TEST_CASE(
+			"sim.vehicle.handling: R11-G1-vectors rows 15 to 21 on flat ground: the shift rule's thresholds, the "
+			"HMMWV held in gear 1 reaching 16.78 / 37.93 / 52.82 km/h at 1 / 2 / 5 s and settling at 53.31, its front "
+			"wheels at 0.628 rad at full lock and 20 km/h, and its full-lock turn there near 0.94 rad/s with every "
+			"wheel down") {
+		HandlingModels *h = handling_models();
+		if (h == nullptr) {
+			return;
+		}
+		const VehicleModel &hum = *h->humvee;
+		const vehicles::GearboxRule rule = land_gearbox_rule(hum.land);
+		vehicles::GearboxState first;
+		CHECK(vehicles::gearbox_request(rule, first, 1.0f, 0.0f, 53.31f / 3.6f) == vehicles::GearRequest::None);
+		CHECK(vehicles::gearbox_request(rule, first, 1.0f, 0.0f, 69.5f) == vehicles::GearRequest::Up);
+		CHECK(vehicles::gearbox_request(rule, first, 0.05f, 0.0f, 69.5f) == vehicles::GearRequest::None);
+		const vehicles::GearboxRule tank = land_gearbox_rule(h->m1a2->land);
+		CHECK(vehicles::gearbox_request(tank, first, 1.0f, 0.0f, 8.34f) == vehicles::GearRequest::Up);
+		CHECK(vehicles::gearbox_request(tank, first, 1.0f, 0.0f, 8.32f) == vehicles::GearRequest::None);
+		vehicles::GearboxState second;
+		second.gear = 2;
+		CHECK(vehicles::gearbox_request(tank, second, 1.0f, 0.0f, 7.91f) == vehicles::GearRequest::Down);
+		CHECK(vehicles::gearbox_request(tank, second, 1.0f, 0.0f, 7.93f) == vehicles::GearRequest::None);
+
+		const auto kmh = [](const VehicleState &p_s) {
+			return std::hypot(p_s.body.linear_velocity[0], p_s.body.linear_velocity[2]) * vehicles::kKmhPerMs;
+		};
+		const std::shared_ptr<const StaticWorldShapes> flat = ground_shapes(false);
+		std::unique_ptr<VehicleWorld> run = world_at(flat, h->humvee, placed(0, 0, -300));
+		settle(*run);
+		std::array<float, 4> speeds{};
+		int32_t top_gear = 0, low_gear = 99;
+		for (uint32_t tick = 1; tick <= 10 * kSimHz; ++tick) {
+			VehicleCommand c = command(127, 0, 0);
+			c.flags = vehicle_flags::kDriven;
+			step1(*run, c);
+			const VehicleState s = run->state(0);
+			top_gear = std::max(top_gear, s.driver.gearbox.gear);
+			low_gear = std::min(low_gear, s.driver.gearbox.gear);
+			for (const auto &[seconds, slot] :
+					{ std::pair{ 1u, 0u }, std::pair{ 2u, 1u }, std::pair{ 5u, 2u }, std::pair{ 10u, 3u } }) {
+				if (tick == seconds * kSimHz) {
+					speeds[slot] = kmh(s);
+				}
+			}
+		}
+		std::printf(
+				"sim.vehicle.handling: HMMWV throttle 1 from rest: %.2f / %.2f / %.2f / %.2f km/h at 1 / 2 / 5 / 10 "
+				"s, gears %d..%d (R11-G1-vectors row 17: 16.78 / 37.93 / 52.82 / 53.31, gear 1)\n",
+				double(speeds[0]), double(speeds[1]), double(speeds[2]), double(speeds[3]), low_gear, top_gear);
+		CHECK(low_gear == 1);
+		CHECK(top_gear == 1);
+		// INFERRED: 2 % on the notes' planar model at 1, 2 and 5 s, as the tanks' pivots.
+		// Settle: a retail HMMWV speed run.
+		constexpr float kModelTolerance = 0.02f;
+		// STAND-IN: 0.5 %, the tanks' allowance for our hull's pitch against the closed form's level hull.
+		// Settle: a note on the hull's attitude at speed, or a retail speed run.
+		constexpr float kTopTolerance = 0.005f;
+		const std::array<float, 3> model{ 16.78f, 37.93f, 52.82f };
+		for (size_t i = 0; i < model.size(); ++i) {
+			CAPTURE(i);
+			CHECK(speeds[i] == doctest::Approx(model[i]).epsilon(kModelTolerance));
+		}
+		CHECK(speeds[3] == doctest::Approx(53.31f).epsilon(kTopTolerance));
+
+		CHECK(std::fabs(vehicles::steer_angle(1.0f, vehicle_steer_sensitivity(hum, 20.0f / 3.6f))) ==
+				doctest::Approx(0.628f).epsilon(1e-3));
+		std::unique_ptr<VehicleWorld> turn = world_at(flat, h->humvee, placed(0, 0, -300));
+		settle(*turn);
+		constexpr float kHoldKmh = 20.2f;
+		uint32_t ticks = 0;
+		while (kmh(turn->state(0)) < kHoldKmh && ticks < 10 * kSimHz) {
+			VehicleCommand c = command(127, 0, 0);
+			c.flags = vehicle_flags::kDriven;
+			step1(*turn, c);
+			++ticks;
+		}
+		REQUIRE(kmh(turn->state(0)) >= kHoldKmh);
+		std::array<float, 3> steer_in{};
+		double steady = 0.0, held = 0.0;
+		uint32_t steady_samples = 0, lifted = 0;
+		float roll = 0.0f;
+		for (uint32_t tick = 1; tick <= 5 * kSimHz; ++tick) {
+			// WHY: row 20 holds the speed near 20 km/h by a throttle hold that is a test device, not a game rule.
+			const float under = std::clamp(kHoldKmh - kmh(turn->state(0)), 0.0f, 1.0f);
+			VehicleCommand c = command(int8_t(std::lround(127.0f * under)), 0, 127);
+			c.flags = vehicle_flags::kDriven;
+			step1(*turn, c);
+			const VehicleState s = turn->state(0);
+			for (const auto &[tenths, slot] : { std::pair{ 2u, 0u }, std::pair{ 5u, 1u }, std::pair{ 10u, 2u } }) {
+				if (10 * tick == tenths * kSimHz) {
+					steer_in[slot] = std::fabs(s.body.angular_velocity[1]);
+				}
+			}
+			if (tick > 3 * kSimHz) {
+				steady += std::fabs(double(s.body.angular_velocity[1]));
+				held += double(kmh(s));
+				++steady_samples;
+				for (size_t i = 0; i < s.wheel_count; ++i) {
+					lifted += s.wheels[i].in_contact != 0 ? 0u : 1u;
+				}
+				const std::array<float, 4> &q = s.body.rotation;
+				roll = std::max(
+						roll, std::fabs(std::asin(std::clamp(2.0f * (q[0] * q[1] + q[3] * q[2]), -1.0f, 1.0f))));
+			}
+		}
+		const float rate = float(steady / double(steady_samples));
+		std::printf(
+				"sim.vehicle.handling: HMMWV full lock at %.1f km/h: %.3f / %.3f / %.3f rad/s at 0.2 / 0.5 / 1 s, "
+				"%.3f rad/s over 3..5 s at %.1f km/h, roll up to %.4f rad, %u wheel-off wheel-ticks (R11-G1-vectors "
+				"row 20: 0.34 / 0.65 / 0.89, steady 0.94; row 21: roll 0.0089 rad, no wheel lifts)\n",
+				double(kHoldKmh), double(steer_in[0]), double(steer_in[1]), double(steer_in[2]), double(rate),
+				held / double(steady_samples), double(roll), lifted);
+		// INFERRED: the notes' hold gains give 0.88 to 0.94 rad/s (R11-G1-hmmwv checker), with the tanks' 2 % model
+		// allowance. Settle: a retail HMMWV full-lock run.
+		CHECK(rate >= 0.88f * (1.0f - kModelTolerance));
+		CHECK(rate <= 0.94f * (1.0f + kModelTolerance));
+		CHECK(lifted == 0u);
+		const core::SnapshotDiff diff = core::diff_snapshots(h->before, h->reader->snapshot());
+		CHECK(diff.clean());
+	}
 }
