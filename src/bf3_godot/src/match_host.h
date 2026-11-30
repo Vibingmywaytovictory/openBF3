@@ -2,6 +2,7 @@
 
 #include "bf3/core/cache/disk_cache.h"
 #include "bf3/core/install_reader.h"
+#include "bf3/host/ai_debug.h"
 #include "bf3/host/client_session.h"
 #include "bf3/host/map_list.h"
 #include "bf3/host/prediction_tally.h"
@@ -55,6 +56,7 @@ public:
 	bool last_level() const { return level_index_ >= levels_to_play_; }
 
 	std::shared_ptr<GameSettings> settings() const;
+	std::shared_ptr<bf3::host::AiDebugChannel> ai_debug() const { return ai_debug_; }
 	void keep_settings(std::shared_ptr<GameSettings> p_settings);
 	void level_done(const Bf3LevelSession &p_session);
 
@@ -116,6 +118,7 @@ private:
 	std::string worker_error_;
 	bf3::host::ServerSessionConfig server_config_;
 	std::unique_ptr<bf3::host::ServerSession> server_;
+	std::shared_ptr<bf3::host::AiDebugChannel> ai_debug_;
 	bf3::core::InstallReader install_;
 	std::shared_ptr<GameSettings> settings_;
 	std::shared_ptr<bf3::core::Cache> cache_;

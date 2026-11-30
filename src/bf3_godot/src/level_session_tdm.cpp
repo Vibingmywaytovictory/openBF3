@@ -624,6 +624,7 @@ bool Bf3LevelSession::tdm_rules(host::ServerRules &r_rules) const {
 	r_rules.respawn_s = g.respawn_s;
 	r_rules.dev_commands = true;
 	r_rules.seed = seed_;
+	r_rules.ai_debug = ai_debug_channel_;
 	return true;
 }
 

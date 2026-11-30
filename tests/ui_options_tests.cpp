@@ -12,6 +12,7 @@
 #include "bf3/core/ui/settings_store.h"
 #include "bf3/core/ui/ui_graph.h"
 #include "bf3/core/ui/ui_input.h"
+#include "bf3/host/ai_debug.h"
 #include "test_support.h"
 #include "ui_retail_support.h"
 
@@ -888,6 +889,36 @@ TEST_SUITE("ui-options") {
 		Result<UiInputBindings> ui = read_ui_input_bindings(*l->lib);
 		REQUIRE(ui.ok());
 		CHECK(ui_input_bindings_with(*ui, *t).bindings == ui->bindings);
+	}
+
+	TEST_CASE("key bindings: the AI debugger's keys are bound in no input map and no UI concept of the install") {
+		OptionsLevel *l = options_level_or_skip();
+		if (l == nullptr) {
+			return;
+		}
+		Result<KeyBindingMaps> maps = read_key_binding_maps(*l->lib);
+		REQUIRE(maps.ok());
+		Result<UiInputBindings> ui = read_ui_input_bindings(*l->lib);
+		REQUIRE(ui.ok());
+		size_t inputs = 0;
+		for (const std::string_view key :
+				{ bf3::host::kAiDebugToggleKey, bf3::host::kAiDebugFocusKey, bf3::host::kAiDebugNavKey }) {
+			for (const InputActionMap &m : maps->maps) {
+				for (const InputConcept &c : m.concepts) {
+					for (const ConceptInput &in : c.inputs) {
+						++inputs;
+						CHECK_MESSAGE(in.input != key, (m.id + " " + c.id + " binds " + std::string(key)));
+					}
+				}
+			}
+			for (const UiKeyBinding &b : ui->bindings) {
+				CHECK_MESSAGE(b.key != key, (b.ui_concept + " binds " + std::string(key)));
+			}
+		}
+		std::printf("ui.options ai debug keys %s %s %s: free in %zu map inputs and %zu UI bindings\n",
+				std::string(bf3::host::kAiDebugToggleKey).c_str(), std::string(bf3::host::kAiDebugFocusKey).c_str(),
+				std::string(bf3::host::kAiDebugNavKey).c_str(), inputs / 3, ui->bindings.size());
+		CHECK(inputs > 0u);
 	}
 
 	TEST_CASE("settings effects: every game action's concept is a key binding row with the install's inputs") {

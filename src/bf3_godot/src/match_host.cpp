@@ -464,6 +464,10 @@ bool Bf3MatchHost::prepare_listen_server() {
 	rules.bot_tuning_cfg = options.bot_tuning_cfg;
 	rules.dev_commands = true;
 	rules.seed = seed_;
+	if (has_user_arg("ai-debug")) {
+		ai_debug_ = std::make_shared<host::AiDebugChannel>();
+		rules.ai_debug = ai_debug_;
+	}
 	server_config_.prebake = false;
 	server_config_.load = host::kOwnClientLoadDeadlines;
 	if (has_user_arg("bind")) {

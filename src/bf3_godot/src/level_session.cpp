@@ -290,6 +290,12 @@ void Bf3LevelSession::_ready() {
 	timings_.process_start_to_ready_s = seconds_since_process_creation();
 	parse_args();
 	headless_ = DisplayServer::get_singleton()->get_name() == String("headless");
+	ai_debug_ = has_user_arg("ai-debug");
+	if (ai_debug_ && match_ != nullptr) {
+		ai_debug_channel_ = match_->ai_debug();
+	} else if (ai_debug_ && connect_host_.empty()) {
+		ai_debug_channel_ = std::make_shared<host::AiDebugChannel>();
+	}
 
 	scene_ = !headless_ && !m1_check_;
 
@@ -1070,6 +1076,7 @@ void Bf3LevelSession::_unhandled_input(const Ref<InputEvent> &p_event) {
 		if (k->is_pressed() && !k->is_echo() && k->get_keycode() == KEY_F9) {
 			toggle_net_overlay();
 		}
+		ai_debug_key(k);
 	}
 	if (const InputEventMouseButton *mb = Object::cast_to<InputEventMouseButton>(p_event.ptr())) {
 		if (mb->is_pressed() && mapper_.free_camera()) {

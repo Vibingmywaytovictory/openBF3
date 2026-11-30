@@ -265,6 +265,8 @@ private:
 	void report_bots(uint64_t p_now_ns);
 	uint32_t bots_ = 0;
 	bool nav_overlay_ = false;
+	bool ai_debug_ = false;
+	std::shared_ptr<bf3::host::AiDebugChannel> ai_debug_channel_;
 	std::string connect_host_;
 	uint16_t connect_port_ = 0;
 	bool refusal_reported_ = false;
@@ -292,6 +294,8 @@ private:
 	bool game_frame(double p_delta, uint64_t p_now_ns);
 	void game_shutdown();
 	void toggle_net_overlay();
+	void ai_debug_key(const godot::InputEvent *p_event);
+	std::string ai_debug_log_path() const;
 
 	void tdm_parse_args(std::string &r_error);
 	void tdm_follow_server();

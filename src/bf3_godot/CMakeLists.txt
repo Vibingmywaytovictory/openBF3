@@ -388,6 +388,8 @@ if(OPENBF3_BUILD_CHECKS)
         src/bot_arrival_check.h
         src/bot_vehicles_check.cpp
         src/bot_vehicles_check.h
+        src/ai_debug_check.cpp
+        src/ai_debug_check.h
     )
     target_link_libraries(bf3_godot PRIVATE bf3_sim_harness)
     target_include_directories(bf3_godot PRIVATE ${PROJECT_SOURCE_DIR}/tests)
@@ -404,6 +406,8 @@ target_link_libraries(bf3_godot PRIVATE dxgi)
 target_sources(bf3_godot PRIVATE
     src/net_overlay.cpp
     src/net_overlay.h
+    src/ai_debug_view.cpp
+    src/ai_debug_view.h
 )
 target_sources(bf3_godot PRIVATE
     src/fx_trace.cpp

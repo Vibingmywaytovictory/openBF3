@@ -42,9 +42,12 @@
 #include <godot_cpp/classes/input_map.hpp>
 #include <godot_cpp/classes/label.hpp>
 #include <godot_cpp/classes/node2d.hpp>
+#include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/classes/standard_material3d.hpp>
+#include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/viewport.hpp>
+#include <godot_cpp/classes/world3d.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include <algorithm>
@@ -329,6 +332,9 @@ void Bf3LevelSession::game_parse_args() {
 	}
 	if (has_check_arg("bot-arrival")) {
 		g.bot_arrival = std::make_unique<BotArrivalCheck>(user_arg_value("bot-arrival-shots"));
+	}
+	if (has_check_arg("ai-debug-check")) {
+		g.ai_debug_check = std::make_unique<AiDebugCheck>(user_arg_value("ai-debug-shots"));
 	}
 	if (has_check_arg("net-overlay-check")) {
 		g.net_overlay_check = std::make_unique<NetOverlayCheck>(user_arg_value("net-overlay-shots"));
@@ -1259,6 +1265,21 @@ void Bf3LevelSession::toggle_net_overlay() {
 	}
 }
 
+void Bf3LevelSession::ai_debug_key(const InputEvent *p_event) {
+	const InputEventKey *key = Object::cast_to<InputEventKey>(p_event);
+	if (game_ && key != nullptr) {
+		game_->ai_debug.handle_key(*key, get_viewport()->get_camera_3d());
+	}
+}
+
+std::string Bf3LevelSession::ai_debug_log_path() const {
+	if (has_user_arg("ai-debug-log")) {
+		return to_std(ProjectSettings::get_singleton()->globalize_path(to_godot(user_arg_value("ai-debug-log"))));
+	}
+	const std::string stamp = to_std(Time::get_singleton()->get_datetime_string_from_system().replace(":", "-"));
+	return to_std(ProjectSettings::get_singleton()->globalize_path("user://ai_debug")) + "/ai-debug-" + stamp + ".log";
+}
+
 bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 	if (!game_) {
 		return false;
@@ -1315,6 +1336,17 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 	g.net_overlay.update(double(p_now_ns) * 1e-9, f.net, [&g]() {
 		return g.audio != nullptr ? std::optional<bf3::audio::SoundFateTotals>(g.audio->sound_fates()) : std::nullopt;
 	});
+	if (ai_debug_ && !g.ai_debug.attached()) {
+		const std::shared_ptr<const host::BotLevel> bots = bot_level_;
+		g.ai_debug.attach(
+				this, get_world_3d()->get_scenario(), ai_debug_channel_, ai_debug_log_path(), [bots](uint8_t p_hull) {
+					return bots != nullptr && p_hull < bots->vehicle_navs.size()
+							? bots->vehicle_navs[p_hull]
+							: std::shared_ptr<const sim::NavWorld>();
+				});
+		g.ai_debug.set_shown(true);
+	}
+	g.ai_debug.update(get_viewport()->get_camera_3d());
 #if OPENBF3_BUILD_CHECKS
 	if (g.net_overlay_check != nullptr && !g.finished) {
 		NetOverlayCheckIo io;
@@ -1759,6 +1791,27 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 			UtilityFunctions::print(
 					to_godot(std::string("BOT ARRIVAL: ") + (g.bot_arrival->exit_code() == 0 ? "PASS" : "FAIL")));
 			finish(g.bot_arrival->exit_code());
+			return true;
+		}
+	}
+	if (g.ai_debug_check != nullptr && !g.finished) {
+		AiDebugCheckInputs in;
+		in.shot = [this](const std::string &p_path) { return save_screenshot(p_path); };
+		in.view = &g.ai_debug;
+		in.key = [this](Key p_key, bool p_shift) {
+			Ref<InputEventKey> e;
+			e.instantiate();
+			e->set_keycode(p_key);
+			e->set_physical_keycode(p_key);
+			e->set_shift_pressed(p_shift);
+			e->set_pressed(true);
+			_unhandled_input(e);
+		};
+		if (g.ai_debug_check->step(*this, in, p_delta)) {
+			g.finished = true;
+			UtilityFunctions::print(
+					to_godot(std::string("AI DEBUG: ") + (g.ai_debug_check->exit_code() == 0 ? "PASS" : "FAIL")));
+			finish(g.ai_debug_check->exit_code());
 			return true;
 		}
 	}

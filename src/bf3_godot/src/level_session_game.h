@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ai_debug_check.h"
+#include "ai_debug_view.h"
 #include "audio_areas_check.h"
 #include "bot_arrival_check.h"
 #include "bot_vehicles_check.h"
@@ -274,6 +276,7 @@ struct Bf3LevelSession::Game : GameState {
 	bool vm_built = false;
 	bf3::render::LoadProgress vm_progress;
 	NetOverlay net_overlay;
+	AiDebugView ai_debug;
 
 	std::thread crowd_loader;
 	std::string crowd_body_error;
@@ -295,6 +298,7 @@ struct Bf3LevelSession::Game : GameState {
 	std::unique_ptr<BotArrivalCheck> bot_arrival;
 	std::unique_ptr<AudioAreasCheck> audio_areas;
 	std::unique_ptr<NetOverlayCheck> net_overlay_check;
+	std::unique_ptr<AiDebugCheck> ai_debug_check;
 #endif
 	bool finished = false;
 };

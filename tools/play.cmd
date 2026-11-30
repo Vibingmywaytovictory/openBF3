@@ -34,6 +34,9 @@ echo   --name=NAME   your player name on the scoreboard, the kill feed and the n
 echo           a listen game with --master also registers its server under it
 echo   --bf3-install=DIR   the retail install ^(default: OPENBF3_INSTALL, then C:\Program Files\EA Games\Battlefield 3^); both PCs need the same install
 echo   --maplist=file   this game's own server rotates the map list ^(try bf3-opensource\config\maplist.cfg^); without it a round restarts in place
+echo   --ai-debug   the AI debugger: bot drivers' paths, goals, steer targets and controls drawn in the world, a label over each bot and
+echo           bot-driven vehicle within 60 m, the last 20 AI events on screen and in user://ai_debug/ai-debug-^<time^>.log ^(--ai-debug-log=FILE^);
+echo           F11 shows or hides it, F12 focuses the next bot-driven vehicle ^(Shift+F12 the nearest^), End draws the focused hull's vehicle mesh
 echo With --tdm the match state prints as "[tdm] match: ..." console lines ^(no TDM HUD in the firefight scene^).
 echo At exit the console prints the prediction line: corrections and those over 1 mm per predicted minute, motor_hash_mismatch,
 echo and apart from the corrections the server-ordered moves ^(dev teleports^).
