@@ -394,8 +394,8 @@ core::Result<std::shared_ptr<const VehicleModel>> build_vehicle_model(const core
 		w.spring_damping = c.spring_damping;
 		w.progressive_start = c.spring_progressive_start_ratio;
 		w.progressive_exponent = c.spring_progressive_exponent;
-		// INFERRED: the data's wheel centre is the wheel at rest under the standing load (R5-G1-2 2's balance with 3
-		// substeps), and the attachment sits that compression above it. Settle: a resting retail vehicle's wheel heights.
+		// STAND-IN: the attachment sits R5-G1-2 2's standing compression above the composed mount, not at R11-G1-t90 A2's
+		// mount + AttachOffsetY + Length. Settle: an analyst rerun of R11-G1-vectors row 17 with A2's ray geometry.
 		w.rest_compression = std::min(m->mass * p_tuning.gravity * m->gravity_factor /
 						(float(wheel_count) * standing_substep_factor * w.spring_constant),
 				c.spring_length - w.suspension_min);
