@@ -2874,6 +2874,9 @@ TEST_SUITE("sim-vehicle-handling") {
 		// allowance. Settle: a retail HMMWV full-lock run.
 		CHECK(rate >= 0.88f * (1.0f - kModelTolerance));
 		CHECK(rate <= 0.94f * (1.0f + kModelTolerance));
+		CHECK(steer_in[0] < steer_in[1]);
+		CHECK(steer_in[1] < steer_in[2]);
+		CHECK(steer_in[2] == doctest::Approx(0.89f).epsilon(kModelTolerance));
 		CHECK(lifted == 0u);
 		const core::SnapshotDiff diff = core::diff_snapshots(h->before, h->reader->snapshot());
 		CHECK(diff.clean());
