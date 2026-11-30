@@ -17,10 +17,33 @@
 #include <cmath>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace bf3::host {
 
 using namespace tdm_bot;
+
+namespace {
+
+std::string_view change_step_name(ai::ChangeStep p_step) {
+	switch (p_step) {
+		case ai::ChangeStep::None:
+			return "none";
+		case ai::ChangeStep::Approach:
+			return "approach";
+		case ai::ChangeStep::Enter:
+			return "enter";
+		case ai::ChangeStep::SelectSeat:
+			return "select seat";
+		case ai::ChangeStep::GetOut:
+			return "get out";
+		case ai::ChangeStep::Hold:
+			return "hold";
+	}
+	return "none";
+}
+
+}
 
 TdmBotActivity tdm_activity(ai::InfantryActivity p_activity) {
 	switch (p_activity) {
@@ -450,7 +473,7 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 		AiDriveRecord drive_trace;
 		const auto debug_record = [&] {
 			if (debug != nullptr) {
-				debug->record_bot(debug_bot(p_state, drive_trace));
+				debug->record_bot(p_tick, debug_bot(p_state, drive_trace));
 			}
 		};
 		if (crew.command(body, *frame, cmd)) {
@@ -523,6 +546,13 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 			b.change.booked_seat = booked->seat;
 		}
 		b.drive = p_drive;
+		if (crew.target() && crew.step() != ai::ChangeStep::None) {
+			b.change.step = std::string(change_step_name(crew.step()));
+			if (b.seat == 0) {
+				b.drive.driver = true;
+				b.drive.state = AiDriveState::Changing;
+			}
+		}
 		return b;
 	}
 };

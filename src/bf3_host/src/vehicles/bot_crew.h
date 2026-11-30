@@ -55,6 +55,7 @@ public:
 	void settle(TdmShared &r_shared, uint8_t p_slot, bool p_chosen, float p_chosen_urgency);
 	bool command(tdm_bot::BotBody &r_body, const tdm_bot::BotFrame &p_frame, sim::Command &r_cmd);
 	const std::optional<ai::ChangeTarget> &target() const { return target_; }
+	ai::ChangeStep step() const { return step_; }
 
 private:
 	void book(TdmShared &r_shared, uint8_t p_slot, std::optional<ai::ChangeTarget> p_target);
@@ -63,6 +64,7 @@ private:
 	std::optional<ai::ChangeTarget> target_;
 	std::optional<ai::ChangeChoice> evaluated_;
 	bool use_down_ = false;
+	ai::ChangeStep step_ = ai::ChangeStep::None;
 };
 
 }

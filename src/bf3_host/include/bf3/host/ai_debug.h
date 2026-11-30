@@ -28,7 +28,7 @@ inline constexpr size_t kAiDebugEventRing = 4096;
 // WHY: the drive rows' stay radius, so the seconds a hull stands with a goal read as the reviewers count them.
 inline constexpr float kAiDebugStillMetres = 4.0f;
 
-enum class AiDriveState : uint8_t { Off, Driving, Reversing, Released, Stuck, Parked };
+enum class AiDriveState : uint8_t { Off, Driving, Reversing, Released, Stuck, Parked, Changing };
 std::string_view ai_drive_state_name(AiDriveState p_state);
 
 struct AiDriveRecord {
@@ -67,6 +67,7 @@ struct AiChangeRecord {
 	bool booked = false;
 	int booked_vehicle = -1;
 	uint8_t booked_seat = 0;
+	std::string step;
 };
 
 struct AiDebugBot {
@@ -130,7 +131,7 @@ public:
 	void set_enabled(bool p_on) { enabled_.store(p_on, std::memory_order_release); }
 	bool enabled() const { return enabled_.load(std::memory_order_acquire); }
 
-	void record_bot(AiDebugBot p_bot);
+	void record_bot(sim::Tick p_tick, AiDebugBot p_bot);
 	void record_event(sim::Tick p_tick, uint8_t p_slot, AiDebugEventKind p_kind, std::string p_text);
 	void publish(sim::Tick p_tick, const ServerView &p_view);
 
@@ -142,7 +143,7 @@ private:
 	struct Hull {
 		bool anchored = false;
 		sim::Vec3 anchor{};
-		sim::Tick anchored_at = 0;
+		uint32_t wanting_ticks = 0;
 		int8_t mode = 0;
 		std::deque<sim::Tick> flips;
 	};
@@ -153,10 +154,12 @@ private:
 	std::atomic<bool> enabled_{ false };
 	std::atomic<uint64_t> published_{ 0 };
 	std::vector<AiDebugBot> building_;
+	sim::Tick building_tick_ = 0;
 	std::vector<AiDebugEvent> pending_;
 	AiDebugSnapshot last_;
 	std::vector<Hull> hulls_;
 	uint64_t next_seq_ = 1;
+	bool last_recorded_ = false;
 
 	mutable std::mutex mutex_;
 	AiDebugSnapshot shared_;

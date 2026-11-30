@@ -84,6 +84,8 @@ Rgba state_color(host::AiDriveState p_state) {
 			return { 1.0f, 0.15f, 0.15f, 1.0f };
 		case host::AiDriveState::Parked:
 			return { 1.0f, 0.25f, 1.0f, 1.0f };
+		case host::AiDriveState::Changing:
+			return { 0.35f, 0.55f, 1.0f, 1.0f };
 		case host::AiDriveState::Off:
 			break;
 	}

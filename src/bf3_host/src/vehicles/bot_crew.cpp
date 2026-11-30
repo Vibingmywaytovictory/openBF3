@@ -687,6 +687,7 @@ bool BotCrew::command(tdm_bot::BotBody &r_body, const tdm_bot::BotFrame &p_frame
 		return false;
 	}
 	const bool seated = vehicles->seated(r_body.slot);
+	step_ = ai::ChangeStep::None;
 	if (!target_) {
 		return seated;
 	}
@@ -697,6 +698,7 @@ bool BotCrew::command(tdm_bot::BotBody &r_body, const tdm_bot::BotFrame &p_frame
 	}
 	const ai::ChangeBot bot = change_bot(sh, *vehicles, r_body.slot, p_frame.self, false, false);
 	const ai::ChangeOrder order = ai::change_plan_step(bot, scene, *target_);
+	step_ = order.step;
 	switch (order.step) {
 		case ai::ChangeStep::None:
 			book(sh, r_body.slot, std::nullopt);

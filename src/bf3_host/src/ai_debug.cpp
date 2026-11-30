@@ -37,11 +37,12 @@ std::string change_text(const AiChangeRecord &p_change) {
 	if (!p_change.evaluated) {
 		return "BBChange not evaluated";
 	}
-	return fmt("BBChange current %.2f, best %s %.2f, get-out %.2f%s%s", double(p_change.current),
+	return fmt("BBChange current %.2f, best %s %.2f, get-out %.2f%s%s%s", double(p_change.current),
 			target_text(p_change).c_str(), double(p_change.best), double(p_change.get_out_score),
 			p_change.get_out ? ", get-out wins" : "",
 			p_change.booked ? fmt(", booked v%d s%u", p_change.booked_vehicle, unsigned(p_change.booked_seat)).c_str()
-							: "");
+							: "",
+			p_change.step.empty() ? "" : (", step " + p_change.step).c_str());
 }
 
 std::string at_text(const sim::Vec3 &p_at) {
@@ -68,6 +69,8 @@ std::string_view ai_drive_state_name(AiDriveState p_state) {
 			return "stuck";
 		case AiDriveState::Parked:
 			return "parked with a goal";
+		case AiDriveState::Changing:
+			return "changing seats";
 	}
 	return "off";
 }
@@ -151,7 +154,11 @@ std::string ai_debug_event_line(const AiDebugEvent &p_event) {
 			std::string(ai_debug_event_kind_name(p_event.kind)).c_str(), p_event.text.c_str());
 }
 
-void AiDebugChannel::record_bot(AiDebugBot p_bot) {
+void AiDebugChannel::record_bot(sim::Tick p_tick, AiDebugBot p_bot) {
+	if (building_tick_ != p_tick) {
+		building_.clear();
+		building_tick_ = p_tick;
+	}
 	building_.push_back(std::move(p_bot));
 }
 
@@ -223,11 +230,16 @@ void AiDebugChannel::diff_events(sim::Tick p_tick, const AiDebugSnapshot &p_now)
 void AiDebugChannel::publish(sim::Tick p_tick, const ServerView &p_view) {
 	AiDebugSnapshot now;
 	now.tick = p_tick;
-	now.bots = std::move(building_);
+	const bool recorded = building_tick_ == p_tick;
+	if (recorded) {
+		now.bots = std::move(building_);
+	}
 	building_.clear();
 	std::sort(now.bots.begin(), now.bots.end(),
 			[](const AiDebugBot &p_a, const AiDebugBot &p_b) { return p_a.slot < p_b.slot; });
-	const bool continuous = last_.revision != 0 && last_.tick + 1u == p_tick;
+	// WHY: the tick a debugger switches the channel on publishes no bots, and diffing against it would log every
+	// seated bot as entering its seat.
+	const bool continuous = last_.revision != 0 && last_.tick + 1u == p_tick && last_recorded_ && recorded;
 	if (!continuous) {
 		hulls_.clear();
 	}
@@ -262,22 +274,20 @@ void AiDebugChannel::publish(sim::Tick p_tick, const ServerView &p_view) {
 			const AiDebugBot *bot = d.bot_driven ? now.bot(d.driver) : nullptr;
 			const AiDriveRecord *drive = bot != nullptr && bot->drive.driver ? &bot->drive : nullptr;
 			const bool wanting = drive != nullptr && drive->wants_move;
-			if (!wanting || !h.anchored || core::vec::horizontal_distance(h.anchor, d.position) > kAiDebugStillMetres) {
-				h.anchored = wanting;
+			if (!h.anchored || core::vec::horizontal_distance(h.anchor, d.position) > kAiDebugStillMetres) {
+				h.anchored = true;
 				h.anchor = d.position;
-				h.anchored_at = p_tick;
+				h.wanting_ticks = 0;
 			}
-			d.still_with_goal_s = wanting ? ai_debug_seconds(p_tick - h.anchored_at) : 0.0;
 			const int8_t mode = drive != nullptr ? drive->mode : int8_t(0);
-			if (!d.bot_driven) {
-				h.mode = 0;
-				h.flips.clear();
-			} else if (mode != 0) {
-				if (h.mode != 0 && mode != h.mode) {
+			if (wanting) {
+				++h.wanting_ticks;
+				if (mode != 0 && h.mode != 0 && mode != h.mode) {
 					h.flips.push_back(p_tick);
 				}
-				h.mode = mode;
+				h.mode = mode != 0 ? mode : h.mode;
 			}
+			d.still_with_goal_s = ai_debug_seconds(h.wanting_ticks);
 			while (!h.flips.empty() && p_tick - h.flips.front() > window) {
 				h.flips.pop_front();
 			}
@@ -290,6 +300,7 @@ void AiDebugChannel::publish(sim::Tick p_tick, const ServerView &p_view) {
 	}
 	now.revision = last_.revision + 1u;
 	last_ = now;
+	last_recorded_ = recorded;
 	{
 		std::lock_guard lock(mutex_);
 		shared_ = std::move(now);

@@ -11,6 +11,7 @@
 #include "test_support.h"
 #include "vehicles/server_vehicles.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -25,6 +26,9 @@ namespace {
 
 // WHY: two minutes of Caspian Conquest Small give the bots time to board, path and drive a few hulls.
 constexpr float kRunSeconds = 120.0f;
+// WHY: the on run switches the debugger off for two seconds half a minute in, as F11 does in game.
+constexpr float kOffAtSeconds = 30.0f;
+constexpr float kOffForSeconds = 2.0f;
 
 struct DebugRun {
 	std::string error;
@@ -37,7 +41,13 @@ struct DebugRun {
 	host::AiDebugBot driver;
 	std::string vehicle_label;
 	std::string bot_label;
-	std::array<uint32_t, 6> states{};
+	std::array<uint32_t, 7> states{};
+	uint32_t duplicate_slots = 0;
+	uint32_t after_toggle = 0;
+	uint32_t seats_at_toggle = 0;
+	double most_still_s = 0.0;
+	uint32_t most_alternations = 0;
+	double most_still_at_stuck_s = 0.0;
 	std::array<uint32_t, 7> events{};
 	std::vector<std::string> lines;
 };
@@ -100,14 +110,39 @@ DebugRun run_debug(const tt::TdmLevel &p_level, uint64_t p_seed, bool p_debug) {
 				}
 			}
 		}
+		if (p_debug && in_round != 0) {
+			const sim::Tick off = in_round + sim::seconds_to_ticks(kOffAtSeconds);
+			if (p_tick == off) {
+				channel->set_enabled(false);
+			} else if (p_tick == off + sim::seconds_to_ticks(kOffForSeconds)) {
+				channel->set_enabled(true);
+			}
+		}
 		if (!p_debug || !channel->copy_snapshot(snapshot)) {
 			return;
 		}
 		++out.snapshots;
+		if (in_round != 0 && p_tick > in_round + sim::seconds_to_ticks(kOffAtSeconds + kOffForSeconds)) {
+			++out.after_toggle;
+		}
+		for (size_t i = 1; i < snapshot.bots.size(); ++i) {
+			out.duplicate_slots += snapshot.bots[i].slot <= snapshot.bots[i - 1].slot ? 1u : 0u;
+		}
+		for (const host::AiDebugVehicle &v : snapshot.vehicles) {
+			out.most_still_s = std::max(out.most_still_s, v.still_with_goal_s);
+			out.most_alternations = std::max(out.most_alternations, v.alternations);
+		}
 		std::vector<host::AiDebugEvent> fresh;
 		seen = channel->copy_events(seen, fresh);
 		for (const host::AiDebugEvent &e : fresh) {
 			++out.events[size_t(e.kind)];
+			const sim::Tick back_on = in_round + sim::seconds_to_ticks(kOffAtSeconds + kOffForSeconds);
+			out.seats_at_toggle +=
+					e.kind == host::AiDebugEventKind::Seat && e.tick >= back_on && e.tick <= back_on + 2u ? 1u : 0u;
+			const host::AiDebugBot *stuck = e.kind == host::AiDebugEventKind::Stuck ? snapshot.bot(e.slot) : nullptr;
+			if (const host::AiDebugVehicle *v = stuck != nullptr ? snapshot.vehicle(stuck->vehicle) : nullptr) {
+				out.most_still_at_stuck_s = std::max(out.most_still_at_stuck_s, v->still_with_goal_s);
+			}
 			if (out.lines.size() < 40) {
 				out.lines.push_back(host::ai_debug_event_line(e));
 			}
@@ -192,10 +227,14 @@ TEST_SUITE("host-tdm-ai-debug") {
 		check_same("on against off: the debugger changes nothing", off, on);
 		CHECK(off.snapshots == 0u);
 		CHECK(on.snapshots > 0u);
-		std::printf("host.tdm.ai_debug: %u snapshots; drive states off %u driving %u reversing %u released %u stuck %u "
-					"parked %u; events seat %u get-out %u stuck %u path %u path-failed %u corner %u strategy %u\n",
-				on.snapshots, on.states[0], on.states[1], on.states[2], on.states[3], on.states[4], on.states[5],
-				on.events[0], on.events[1], on.events[2], on.events[3], on.events[4], on.events[5], on.events[6]);
+		std::printf(
+				"host.tdm.ai_debug: %u snapshots (%u after the off-on toggle); drive states off %u driving %u "
+				"reversing %u released %u stuck %u parked %u changing %u; events seat %u get-out %u stuck %u path %u "
+				"path-failed %u corner %u strategy %u; most still with a goal %.1f s (%.1f s at a stuck mark), most "
+				"alternations in 10 s %u\n",
+				on.snapshots, on.after_toggle, on.states[0], on.states[1], on.states[2], on.states[3], on.states[4],
+				on.states[5], on.states[6], on.events[0], on.events[1], on.events[2], on.events[3], on.events[4],
+				on.events[5], on.events[6], on.most_still_s, on.most_still_at_stuck_s, on.most_alternations);
 		for (const std::string &l : on.lines) {
 			std::printf("host.tdm.ai_debug event %s\n", l.c_str());
 		}
@@ -224,6 +263,13 @@ TEST_SUITE("host-tdm-ai-debug") {
 			CHECK_MESSAGE(on.bot_label.find(field) != std::string::npos, field);
 		}
 		CHECK(on.states[size_t(host::AiDriveState::Driving)] > 0u);
+		CHECK(on.duplicate_slots == 0u);
+		CHECK(on.after_toggle > 0u);
+		CHECK(on.seats_at_toggle == 0u);
+		CHECK(on.most_still_s > 0.0);
+		if (on.events[size_t(host::AiDebugEventKind::Stuck)] > 0u) {
+			CHECK(on.most_still_at_stuck_s >= 1.0);
+		}
 		CHECK(on.events[size_t(host::AiDebugEventKind::Seat)] > 0u);
 		CHECK(on.events[size_t(host::AiDebugEventKind::PathRequest)] > 0u);
 		CHECK(on.events[size_t(host::AiDebugEventKind::Corner)] > 0u);
