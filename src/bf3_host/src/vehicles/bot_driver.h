@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bf3/ai/vehicle/car_control.h"
+#include "bf3/host/ai_debug.h"
 #include "bf3/sim/command.h"
 #include "bf3/sim/nav_query.h"
 #include "bf3/sim/sim_types.h"
@@ -28,7 +29,7 @@ class BotDriver {
 public:
 	void new_life();
 	bool drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, const std::optional<sim::Vec3> &p_goal,
-			float p_arrive_m, sim::Command &r_cmd);
+			float p_arrive_m, sim::Command &r_cmd, AiDriveRecord *r_trace = nullptr);
 	bool stuck() const { return stuck_; }
 	bool wants_move() const { return wants_move_; }
 	int8_t mode() const { return mode_; }
@@ -37,6 +38,8 @@ private:
 	void request(TdmShared &r_shared, uint8_t p_slot, const LevelVehicleKind &p_kind, const sim::Vec3 &p_from,
 			float p_radius, const sim::Vec3 &p_goal);
 	void release(float p_forward_speed, sim::Command &r_cmd);
+	void trace(AiDriveRecord *r_trace, AiDriveState p_state, const std::optional<sim::Vec3> &p_goal, float p_arrive_m,
+			float p_to_goal, const sim::Command &p_cmd) const;
 	bool progressing(sim::Tick p_tick, const sim::Vec3 &p_position, float p_throttle, float p_turn);
 
 	std::optional<sim::Vec3> path_goal_;
@@ -52,6 +55,8 @@ private:
 	ai::CarProgress progress_;
 	sim::Tick checked_ = 0;
 	ai::CarAngleDiff angles_;
+	uint32_t path_requests_ = 0;
+	uint32_t path_failures_ = 0;
 };
 
 }

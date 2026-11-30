@@ -1,5 +1,6 @@
 #include "bf3/host/ai_bot_source.h"
 
+#include "bf3/host/ai_debug.h"
 #include "bf3/host/ai_world.h"
 #include "bf3/host/server_view.h"
 #include "bf3/sim/command.h"
@@ -13,7 +14,9 @@
 #include "vehicles/bot_gunner.h"
 #include "vehicles/server_vehicles.h"
 
+#include <cmath>
 #include <optional>
+#include <string>
 
 namespace bf3::host {
 
@@ -61,6 +64,7 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 	bool seat_aim = false;
 	bool seat_fire_held = false;
 	std::optional<sim::Vec3> drive_goal;
+	std::optional<ai::ChangeChoice> last_change;
 	TdmBotActivity planned = TdmBotActivity::Roam;
 	bool lost = false;
 	sim::Tick plan_tick = UINT32_MAX;
@@ -161,6 +165,7 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 		const ai::ChangeChoice c = crew.evaluate(*body.shared, body.slot, bot->bot_id(), *state, stuck,
 				bot->behaviour() == ai::InfantryBehaviour::Idle, body.awareness.perception(),
 				body.vehicles.sensed_enemy(*body.shared));
+		last_change = c;
 		if (stuck && bot->equipment() != ai::EquipmentClass::Infantry) {
 			bot->set_bot_stuck(false);
 		}
@@ -390,6 +395,7 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 			driver.new_life();
 			gunner.new_life();
 			drive_goal.reset();
+			last_change.reset();
 			sensed = ai::InfantrySenses{};
 			planned = TdmBotActivity::Roam;
 			release();
@@ -440,10 +446,17 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 			body.restricted(p_tick, cmd);
 			return cmd;
 		}
+		AiDebugChannel *const debug = body.shared->debugging();
+		AiDriveRecord drive_trace;
+		const auto debug_record = [&] {
+			if (debug != nullptr) {
+				debug->record_bot(debug_bot(p_state, drive_trace));
+			}
+		};
 		if (crew.command(body, *frame, cmd)) {
 			if (!crew.target() &&
-					driver.drive(
-							*body.shared, body.slot, p_tick, drive_goal, body.cfg().behaviours.squad_arrive_m, cmd)) {
+					driver.drive(*body.shared, body.slot, p_tick, drive_goal, body.cfg().behaviours.squad_arrive_m, cmd,
+							debug != nullptr ? &drive_trace : nullptr)) {
 				if (cmd.move_forward != 0) {
 					body.shared->count(&TdmBotStats::vehicle_drive_ticks);
 				}
@@ -459,6 +472,7 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 			if (!crew.target() && seat_aim) {
 				gunner.command(body, p_tick, seat_fire_held, cmd);
 			}
+			debug_record();
 			return cmd;
 		}
 		if (bot->has_plan()) {
@@ -473,7 +487,43 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 		}
 		const bool aligned = body.turn(*frame, i);
 		body.compose(*frame, planned, i, aligned, cmd);
+		debug_record();
 		return cmd;
+	}
+
+	AiDebugBot debug_bot(const sim::SoldierState &p_state, const AiDriveRecord &p_drive) const {
+		AiDebugBot b;
+		b.slot = body.slot;
+		b.team = view().team(body.slot);
+		b.position = p_state.position;
+		b.speed = std::hypot(p_state.velocity[0], p_state.velocity[2]);
+		if (const ServerVehicles *vehicles = view().server_vehicles()) {
+			if (const std::optional<VehicleSeat> seat = vehicles->seat_of(body.slot)) {
+				b.vehicle = int(seat->vehicle);
+				b.seat = int(seat->seat);
+			}
+		}
+		b.behaviour = std::string(ai::infantry_behaviour_kind(bot->behaviour()));
+		b.behaviour_score = bot->chosen_urgency();
+		if (last_change) {
+			const ai::ChangeChoice &c = *last_change;
+			b.change.evaluated = true;
+			b.change.target_vehicle = c.best_target.vehicle;
+			b.change.target_seat = c.best_target.seat;
+			b.change.change = c.change;
+			b.change.get_out = c.get_out;
+			b.change.best = c.best;
+			b.change.current = c.current;
+			b.change.get_out_score = c.get_out_urgency;
+			b.change.urgency = c.urgency;
+		}
+		if (const std::optional<ai::ChangeTarget> &booked = crew.target()) {
+			b.change.booked = true;
+			b.change.booked_vehicle = booked->vehicle;
+			b.change.booked_seat = booked->seat;
+		}
+		b.drive = p_drive;
+		return b;
 	}
 };
 

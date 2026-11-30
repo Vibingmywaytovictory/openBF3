@@ -3,6 +3,7 @@
 #include "bot_weapon_templates.h"
 #include "vehicles/bot_crew.h"
 
+#include "bf3/host/ai_debug.h"
 #include "bf3/host/gunplay.h"
 #include "bf3/host/level_vehicles.h"
 #include "bf3/host/server_view.h"
@@ -61,8 +62,15 @@ sim::Vec3 TdmShared::heat_centre(int p_cell) const {
 	return { host.heat_origin[0] + (float(p_cell % kHeatCells) + 0.5f) * cell, 0.0f, host.heat_origin[2] + (float(p_cell / kHeatCells) + 0.5f) * cell };
 }
 
+AiDebugChannel *TdmShared::debugging() const {
+	return ai_debug != nullptr && ai_debug->enabled() ? ai_debug : nullptr;
+}
+
 void TdmShared::begin_tick(sim::Tick p_tick) {
 	if (time_tick != p_tick) {
+		if (AiDebugChannel *debug = debugging(); debug != nullptr && time_tick != UINT32_MAX) {
+			debug->publish(time_tick, *host.view);
+		}
 		time_tick = p_tick;
 		perception_ns = brains_ns = 0;
 	}
@@ -160,6 +168,7 @@ core::Result<std::shared_ptr<TdmShared>> make_tdm_shared(const TdmBrainHost &p_h
 	sh->config = std::move(p_config);
 	sh->stats = sh->config->stats.get();
 	sh->observer = sh->config->observer.get();
+	sh->ai_debug = sh->config->ai_debug.get();
 	sh->walker = p_host.walker;
 	if (p_host.gunplay != nullptr) {
 		core::Result<std::shared_ptr<const BotWeaponTemplates>> weapons = BotWeaponTemplates::create(

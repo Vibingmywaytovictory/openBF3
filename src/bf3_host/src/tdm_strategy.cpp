@@ -4,6 +4,8 @@
 #include "tdm_bot_shared.h"
 #include "vehicles/bot_crew.h"
 
+#include "bf3/core/util/format.h"
+#include "bf3/host/ai_debug.h"
 #include "bf3/host/game_server.h"
 #include "bf3/host/server_view.h"
 #include "bf3/host/squads.h"
@@ -30,6 +32,33 @@ net::SquadOrderKind wire_order(ai::SquadOrder p_order) {
 	return net::SquadOrderKind::None;
 }
 
+const char *order_name(ai::SquadOrder p_order) {
+	switch (p_order) {
+		case ai::SquadOrder::Attack:
+			return "attack";
+		case ai::SquadOrder::Defend:
+			return "defend";
+		case ai::SquadOrder::Move:
+			return "move";
+		case ai::SquadOrder::None:
+			break;
+	}
+	return "none";
+}
+
+const char *status_name(ai::StrategicStatus p_status) {
+	switch (p_status) {
+		case ai::StrategicStatus::Owned:
+			return "owned";
+		case ai::StrategicStatus::Hostile:
+			return "hostile";
+		case ai::StrategicStatus::Neutral:
+			return "neutral";
+		case ai::StrategicStatus::Unknown:
+			break;
+	}
+	return "unknown";
+}
 }
 
 ControlPointState control_point_state(const sim::logic::ConquestPointView &p_point) {
@@ -217,6 +246,35 @@ void TdmStrategy::squad_order(int p_side, int p_squad, ai::SquadOrder p_order, i
 	order.position = p_position;
 	(void)server_.set_squad_order(uint8_t(p_side), uint8_t(p_squad), order);
 	shared_.count(&TdmBotStats::squad_orders, uint64_t(p_order != ai::SquadOrder::None ? 1u : 0u));
+	if (AiDebugChannel *debug = shared_.debugging()) {
+		debug->record_event(
+				tick_, 0xFF, AiDebugEventKind::Strategy, order_text(p_side, p_squad, p_order, p_area, p_position));
+	}
+}
+
+std::string TdmStrategy::order_text(
+		int p_side, int p_squad, ai::SquadOrder p_order, int p_area, const ai::Vec3 &p_position) const {
+	std::string out = core::fmt("side %d squad %d %s at (%.0f, %.0f)", p_side, p_squad, order_name(p_order),
+			double(p_position.x), double(p_position.z));
+	if (p_side != 1 && p_side != 2) {
+		return out;
+	}
+	for (const ai::AIStrategicObject *object : world_->strategic().strategic_objects()) {
+		const auto *const area = object->type() == 0 ? static_cast<const ai::AIStrategicArea *>(object) : nullptr;
+		if (area == nullptr || area->index() != p_area) {
+			continue;
+		}
+		out += core::fmt(
+				": area %d %s, %s, %s, priority %d, temperature %.2f, battle strength friendly %.1f enemy %.1f, "
+				"need %d, assigned strength %d, assigned part of wanted %.2f",
+				p_area, area->name().c_str(), status_name(area->status(p_side)),
+				area->is_attack(p_side) ? "attack side" : "defend side", area->priority(p_side),
+				double(area->temperature(p_side)), double(area->friendly_battle_strength(p_side)),
+				double(area->enemy_battle_strength(p_side)), area->resource_need(p_side),
+				area->assigned_squad_strength(p_side), double(area->assigned_part_of_wanted_strength(p_side)));
+		break;
+	}
+	return out;
 }
 
 int TdmStrategy::tickets(int p_side) const {

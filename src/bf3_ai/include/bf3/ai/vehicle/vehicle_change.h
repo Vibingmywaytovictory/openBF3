@@ -138,8 +138,10 @@ struct ChangeChoice {
 	bool change = false;
 	bool same_vehicle = false;
 	bool get_out = false;
+	ChangeTarget best_target;
 	float best = 0.0f;
 	float current = 0.0f;
+	float get_out_urgency = 0.0f;
 	// WHY: the urgency comes back before the behaviour weight, which BotMain applies when it merges.
 	float urgency = 0.0f;
 };

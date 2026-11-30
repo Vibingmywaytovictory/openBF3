@@ -19,6 +19,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace bf3::host {
@@ -86,6 +87,8 @@ private:
 	void sync_units();
 	void sync_control_points();
 	void draw_spawn(uint8_t p_slot);
+	std::string order_text(
+			int p_side, int p_squad, ai::SquadOrder p_order, int p_area, const ai::Vec3 &p_position) const;
 	void choose_spawns();
 
 	GameServer &server_;

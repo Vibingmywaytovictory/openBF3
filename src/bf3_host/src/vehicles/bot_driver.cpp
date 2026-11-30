@@ -173,6 +173,28 @@ void BotDriver::release(float p_forward_speed, sim::Command &r_cmd) {
 	r_cmd.move_forward = sim::quantize_axis(ai::car_reset_throttle(p_forward_speed));
 }
 
+void BotDriver::trace(AiDriveRecord *r_trace, AiDriveState p_state, const std::optional<sim::Vec3> &p_goal,
+		float p_arrive_m, float p_to_goal, const sim::Command &p_cmd) const {
+	if (r_trace == nullptr) {
+		return;
+	}
+	r_trace->driver = true;
+	r_trace->state = p_state;
+	r_trace->has_goal = p_goal.has_value();
+	r_trace->goal = p_goal.value_or(sim::Vec3{});
+	r_trace->arrive_m = p_arrive_m;
+	r_trace->to_goal_m = p_to_goal;
+	r_trace->throttle = sim::axis_value(p_cmd.move_forward);
+	r_trace->steer = sim::axis_value(p_cmd.move_right);
+	r_trace->mode = mode_;
+	r_trace->requested = requested_;
+	r_trace->following = following_;
+	r_trace->stuck = stuck_;
+	r_trace->wants_move = wants_move_;
+	r_trace->path_requests = path_requests_;
+	r_trace->path_failures = path_failures_;
+}
+
 // WHY: a hull class without a mesh (no land kind of it, or the bake switched off) paths on the infantry mesh.
 sim::NavQuery &drive_query(BotNav &r_nav, const LevelVehicleKind &p_kind) {
 	const std::unique_ptr<sim::NavQuery> &query = r_nav.vehicle_queries[size_t(hull_class(p_kind))];
@@ -206,13 +228,16 @@ void BotDriver::request(TdmShared &r_shared, uint8_t p_slot, const LevelVehicleK
 			query.nearest(p_goal, extent, &goal, &goal_at) && goal != 0;
 	following_ = false;
 	corridor_.clear();
+	++path_requests_;
 	if (requested_) {
 		drive_paths(*r_shared.nav, p_kind).request(kVehiclePathKey + p_slot, start, start_at, goal, goal_at);
+	} else {
+		++path_failures_;
 	}
 }
 
 bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, const std::optional<sim::Vec3> &p_goal,
-		float p_arrive_m, sim::Command &r_cmd) {
+		float p_arrive_m, sim::Command &r_cmd, AiDriveRecord *r_trace) {
 	wants_move_ = false;
 	mode_ = 0;
 	const ServerVehicles *const vehicles = r_shared.host.view->server_vehicles();
@@ -243,6 +268,7 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 		path_goal_.reset();
 		corridor_.clear();
 		release(forward_speed, r_cmd);
+		trace(r_trace, AiDriveState::Released, p_goal, p_arrive_m, 0.0f, r_cmd);
 		return true;
 	}
 	// INFERRED: a driver repaths once its goal moves more than the walker's 8 m goal-move distance.
@@ -267,6 +293,7 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 			requested_ = following_;
 		} else if (st == sim::NavPathStatus::Failed) {
 			requested_ = false;
+			++path_failures_;
 		}
 	}
 	const float to_goal = core::vec::horizontal_distance(*p_goal, position);
@@ -274,6 +301,7 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	if (!following_ || to_goal <= p_arrive_m) {
 		stuck_ = false;
 		release(forward_speed, r_cmd);
+		trace(r_trace, wants_move_ ? AiDriveState::Parked : AiDriveState::Released, p_goal, p_arrive_m, to_goal, r_cmd);
 		return true;
 	}
 	if (stuck_) {
@@ -284,6 +312,7 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 		if (!stuck_) {
 			progress_.clear(now);
 		}
+		trace(r_trace, stuck_ ? AiDriveState::Stuck : AiDriveState::Parked, p_goal, p_arrive_m, to_goal, r_cmd);
 		return true;
 	}
 	if (!corridor_.move_position(query, position, drive_slack(*r_shared.nav, kind))) {
@@ -292,12 +321,14 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 		// WHY: a hull off its fresh corridor asks again every tick and never moves; counted as a wanted move, it is
 		// marked stuck like a hull that cannot drive on, and BBChange gets its driver out.
 		stuck_ = !progressing(p_tick, position, 1.0f, 0.0f);
+		trace(r_trace, stuck_ ? AiDriveState::Stuck : AiDriveState::Parked, p_goal, p_arrive_m, to_goal, r_cmd);
 		return true;
 	}
 	std::array<sim::NavCorner, sim::kMaxNavCorners> corners{};
 	const uint32_t count = corridor_.corners(query, corners.data(), uint32_t(corners.size()));
 	if (count == 0) {
 		release(forward_speed, r_cmd);
+		trace(r_trace, AiDriveState::Parked, p_goal, p_arrive_m, to_goal, r_cmd);
 		return true;
 	}
 	const float smallest = change_vehicle_smallest_radius(kind);
@@ -324,6 +355,15 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	}
 	const uint32_t ahead_count = count - first;
 	const sim::Vec3 &target = points[0];
+	if (r_trace != nullptr) {
+		r_trace->corner_count = uint8_t(count);
+		for (uint32_t i = 0; i < count; ++i) {
+			r_trace->corners[i] = corners[i].position;
+		}
+		r_trace->current = uint8_t(first);
+		r_trace->has_target = true;
+		r_trace->target = target;
+	}
 	const sim::Vec3 to_target{ target[0] - position[0], 0.0f, target[2] - position[2] };
 	const float target_distance = std::hypot(to_target[0], to_target[2]);
 	const float speed = core::vec::length(velocity);
@@ -378,6 +418,7 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 		// and finishes the move).
 		wants_move_ = false;
 		release(forward_speed, r_cmd);
+		trace(r_trace, AiDriveState::Released, p_goal, p_arrive_m, to_goal, r_cmd);
 		return true;
 	}
 	const float approach = tracked ? ai::tank_approach_factor(target_distance, smallest)
@@ -397,7 +438,8 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	stuck_ = !progressing(p_tick, position, controls.throttle, controls.turn);
 	r_cmd.move_forward = sim::quantize_axis(controls.throttle);
 	r_cmd.move_right = sim::quantize_axis(controls.turn);
+	trace(r_trace, stuck_ ? AiDriveState::Stuck : (mode_ < 0 ? AiDriveState::Reversing : AiDriveState::Driving), p_goal,
+			p_arrive_m, to_goal, r_cmd);
 	return true;
 }
-
 }

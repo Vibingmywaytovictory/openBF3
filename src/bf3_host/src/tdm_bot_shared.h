@@ -49,6 +49,7 @@ struct TdmShared {
 	std::shared_ptr<const TdmBotConfig> config;
 	TdmBotStats *stats = nullptr;
 	TdmBotObserver *observer = nullptr;
+	AiDebugChannel *ai_debug = nullptr;
 	std::unique_ptr<BotNav> nav;
 	sim::bots::WalkerParams walker;
 	std::shared_ptr<TdmStrategy> strategy;
@@ -93,6 +94,7 @@ struct TdmShared {
 	sim::Vec3 heat_centre(int p_cell) const;
 
 	void begin_tick(sim::Tick p_tick);
+	AiDebugChannel *debugging() const;
 	float vehicle_max_speed(const LevelVehicleKind &p_kind) const;
 };
 

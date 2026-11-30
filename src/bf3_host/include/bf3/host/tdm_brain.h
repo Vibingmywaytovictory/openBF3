@@ -29,6 +29,7 @@ struct BotLevel;
 struct LevelVehicles;
 class Gunplay;
 class ServerView;
+class AiDebugChannel;
 
 enum class TdmBotActivity : uint8_t {
 	Dead = 0,
@@ -187,6 +188,7 @@ struct TdmBotConfig {
 	std::string tuning_cfg;
 	std::shared_ptr<TdmBotStats> stats;
 	std::shared_ptr<TdmBotObserver> observer;
+	std::shared_ptr<AiDebugChannel> ai_debug;
 };
 
 inline constexpr size_t kMaxBotTuningBytes = 64 * 1024;

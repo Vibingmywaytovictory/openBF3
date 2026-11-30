@@ -19,6 +19,7 @@ class Install;
 namespace bf3::host {
 
 struct BotLevel;
+class AiDebugChannel;
 
 struct LevelEntry {
 	std::string level;
@@ -85,6 +86,7 @@ struct ServerRules {
 	bool bot_squads = true;
 	sim::logic::ConquestOptions conquest;
 	bool only_squad_leader_spawn = false;
+	std::shared_ptr<AiDebugChannel> ai_debug;
 };
 
 GameServerConfig tdm_game_server_config(const ServerLevel &p_level, const ServerRules &p_rules);

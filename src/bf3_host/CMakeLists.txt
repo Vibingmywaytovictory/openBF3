@@ -278,6 +278,8 @@ target_sources(bf3_host PRIVATE
     src/tdm_bot_body.cpp
     include/bf3/host/ai_bot_source.h
     src/ai_bot_source.cpp
+    include/bf3/host/ai_debug.h
+    src/ai_debug.cpp
 )
 
 target_sources(bf3_host PRIVATE

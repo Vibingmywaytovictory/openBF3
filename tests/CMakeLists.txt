@@ -1319,6 +1319,12 @@ add_test(NAME host.tdm.conquest_large_drive COMMAND test_host_tdm --test-suite=h
 add_test(NAME host.tdm.conquest_large_drive.seed2 COMMAND test_host_tdm --test-suite=host-tdm-conquest-drive "--test-case=conquest large drive seed 2:*")
 add_test(NAME host.tdm.conquest_large_drive.seed3 COMMAND test_host_tdm --test-suite=host-tdm-conquest-drive "--test-case=conquest large drive seed 3:*")
 set_tests_properties(host.tdm.conquest_drive host.tdm.conquest_drive.seed2 host.tdm.conquest_drive.seed3 host.tdm.conquest_large_drive host.tdm.conquest_large_drive.seed2 host.tdm.conquest_large_drive.seed3 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+target_sources(test_host_tdm PRIVATE host_ai_debug_tests.cpp)
+# WHY: the row plays two minutes of Caspian Conquest Small three times (debugger off, off again, on) after the level
+# load and the vehicle bakes, the three in parallel, to compare their hashes.
+add_test(NAME host.tdm.ai_debug COMMAND test_host_tdm --test-suite=host-tdm-ai-debug)
+set_tests_properties(host.tdm.ai_debug PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+openbf3_cost(host.tdm.ai_debug 3 25)
 add_test(NAME host.vehicles.possession COMMAND test_host_tdm --test-suite=host-vehicles-possession)
 set_tests_properties(host.vehicles.possession PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 add_test(NAME host.tdm.conquest_vehicles.unit COMMAND test_host_tdm --test-suite=host-tdm-conquest-vehicles-unit)

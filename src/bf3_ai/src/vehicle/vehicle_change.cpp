@@ -116,6 +116,7 @@ ChangeChoice choose_change(const ChangeBot &p_bot, std::span<const ChangeVehicle
 		if (0.001f > current) {
 			candidate = kGetOutUrgency;
 		}
+		out.get_out_urgency = candidate;
 		if (candidate > best.urgency) {
 			get_out = true;
 			best = Pick{ ChangeTarget{}, candidate };
@@ -164,6 +165,7 @@ ChangeChoice choose_change(const ChangeBot &p_bot, std::span<const ChangeVehicle
 		}
 	}
 
+	out.best_target = best.target;
 	out.best = best.urgency;
 	out.current = current;
 	if (best.target == equipment) {

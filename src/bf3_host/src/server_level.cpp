@@ -125,6 +125,7 @@ GameServerConfig tdm_game_server_config(const ServerLevel &p_level, const Server
 		bots->tuning_cfg = p_rules.bot_tuning_cfg;
 		bots->squads = p_rules.bot_squads;
 		bots->stats = std::make_shared<TdmBotStats>();
+		bots->ai_debug = p_rules.ai_debug;
 		c.tdm_bots = bots;
 	}
 	return c;
