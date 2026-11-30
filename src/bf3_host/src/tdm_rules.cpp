@@ -114,8 +114,12 @@ bool same_state(const net::MatchState &p_a, const net::MatchState &p_b) {
 			p_a.restrict_until_tick == p_b.restrict_until_tick && p_a.restrict_mask == p_b.restrict_mask;
 }
 
+// WHY: a row's padding bytes are never set, so a byte compare sees stack garbage and resends the list at random ticks.
 bool same_row(const net::PlayerRow &p_a, const net::PlayerRow &p_b) {
-	return std::memcmp(&p_a, &p_b, sizeof(net::PlayerRow)) == 0;
+	return p_a.slot == p_b.slot && p_a.team == p_b.team && p_a.kit == p_b.kit && p_a.bot == p_b.bot &&
+			p_a.alive == p_b.alive && p_a.name_bytes == p_b.name_bytes && p_a.ping_ms == p_b.ping_ms &&
+			p_a.kills == p_b.kills && p_a.deaths == p_b.deaths && p_a.score == p_b.score && p_a.name == p_b.name &&
+			p_a.squad == p_b.squad && p_a.leader == p_b.leader;
 }
 
 using Key = core::KeyDef<TdmTuning>;
