@@ -43,6 +43,7 @@ private:
 	bool find_crew(const host::PresentationFrame &p_frame, const BotVehiclesInputs &p_in);
 	void see_boarding(const host::PresentationFrame &p_frame, const BotVehiclesInputs &p_in);
 	bool find_enemy_hull(const host::PresentationFrame &p_frame);
+	bool find_friendly_hull(const host::PresentationFrame &p_frame);
 	bool board_enemy_hull(Bf3LevelSession &r_session, const BotVehiclesInputs &p_in, double p_delta);
 
 	std::string shots_;
@@ -75,6 +76,7 @@ private:
 	bool enemy_near_ = false;
 	float enemy_press_near_ = 0.0f;
 	uint32_t enemy_deaths_ = 0;
+	bool friendly_ = false;
 	uint32_t request_id_ = 0;
 	uint32_t rows_ = 0;
 	uint32_t failures_ = 0;

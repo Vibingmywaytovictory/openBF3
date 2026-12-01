@@ -1265,6 +1265,8 @@ add_test(NAME host.vehicles.entry.bot_seat COMMAND test_host_tdm --test-suite=ho
 set_tests_properties(host.vehicles.entry.bot_seat PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 add_test(NAME host.vehicles.entry.cooldown COMMAND test_host_tdm --test-suite=host-vehicles-entry-cooldown)
 set_tests_properties(host.vehicles.entry.cooldown PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+add_test(NAME host.vehicles.entry.reach COMMAND test_host_tdm --test-suite=host-vehicles-entry-reach)
+set_tests_properties(host.vehicles.entry.reach PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 target_sources(test_host_tdm PRIVATE host_vehicles_placed_tests.cpp)
 add_test(NAME host.vehicles.census COMMAND test_host_tdm --test-suite=host-vehicles-census)
 add_test(NAME host.vehicles.census.all COMMAND test_host_tdm --test-suite=host-vehicles-census-all)

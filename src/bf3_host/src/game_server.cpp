@@ -757,6 +757,7 @@ core::Status GameServer::init(const GameServerConfig &p_config) {
 	m.motor.set_obstacles(m.vehicles.on() ? &m.vehicles.obstacles() : nullptr);
 	m.motor.set_water(p_config.level->water.get());
 	m.vehicles.set_water(p_config.level->water.get());
+	m.vehicles.set_collision(m.world.get());
 	m.handshake.configure(p_config.game_build.value_or(net::game_build()), *p_config.level, p_config.max_slots);
 	m.loads.configure(p_config.max_slots, p_config.load, p_config.round_id);
 	for (size_t i = 0; i < m.slots.size(); ++i) {

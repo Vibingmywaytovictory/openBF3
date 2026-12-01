@@ -1,8 +1,37 @@
 #include "vehicle_entry.h"
 
+#include "bf3/sim/command.h"
+
 #include <algorithm>
+#include <cmath>
 
 namespace bf3::host {
+
+// INFERRED: the eye is the feet plus the pose's eye height, and the body faces the view yaw on the ground plane.
+// Settle: a note on the soldier eye point and body facing of the enter search.
+EnterView enter_view(const sim::SoldierState &p_soldier, float p_eye_height) {
+	EnterView out;
+	out.eye = { p_soldier.position[0], p_soldier.position[1] + p_eye_height, p_soldier.position[2] };
+	const float yaw = sim::yaw_radians(p_soldier.yaw);
+	const float pitch = sim::pitch_radians(p_soldier.pitch);
+	const float sy = std::sin(yaw), cy = std::cos(yaw), sp = std::sin(pitch), cp = std::cos(pitch);
+	out.aim_forward = { sy * cp, sp, cy * cp };
+	out.aim_up = { -sy * sp, cp, -cy * sp };
+	out.body_forward = { sy, 0.0f, cy };
+	return out;
+}
+
+// SOURCE: notes R10-E-entry C2 and its checker (score = K / d + 2.5 (f . u + 1) + 5 (1 - |n . u|), K 10).
+// INFERRED: every vehicle takes K 10, as the class that takes 15 is not identified. Settle: that entity class.
+float enter_score(const EnterView &p_view, const sim::Vec3 &p_centre) {
+	const sim::Vec3 v = { p_centre[0] - p_view.eye[0], p_centre[1] - p_view.eye[1], p_centre[2] - p_view.eye[2] };
+	const float d = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+	if (!(d > 0.0f)) {
+		return 0.0f;
+	}
+	const auto dot = [&](const sim::Vec3 &p_a) { return (p_a[0] * v[0] + p_a[1] * v[1] + p_a[2] * v[2]) / d; };
+	return 10.0f / d + 2.5f * (dot(p_view.aim_forward) + 1.0f) + 5.0f * (1.0f - std::fabs(dot(p_view.aim_up)));
+}
 
 // SOURCE: notes R10-E-entry A2 (a neutral vehicle or one of the rider's team).
 bool team_admits(uint8_t p_vehicle_team, uint8_t p_rider_team) {

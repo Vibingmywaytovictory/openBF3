@@ -2,6 +2,7 @@
 
 #include "bf3/host/level_vehicles.h"
 #include "bf3/net/protocol.h"
+#include "bf3/sim/soldier_state.h"
 #include "bf3/sim/vehicles/vehicle_damage.h"
 
 #include <array>
@@ -22,6 +23,22 @@ struct EntryVehicle {
 	std::array<uint8_t, net::kMaxVehicleSeats> occupants{};
 	std::array<bool, net::kMaxVehicleSeats> ai_occupants{};
 };
+
+// SOURCE: notes R10-E-entry C2 (vehicles within 20 m, at most 10, searched every 0.2 s, here 6 ticks of 30 Hz).
+inline constexpr float kEnterSearchRadius = 20.0f;
+inline constexpr size_t kEnterSearchVehicles = 10;
+inline constexpr sim::Tick kEnterSearchTicks = 6;
+
+struct EnterView {
+	sim::Vec3 eye{};
+	sim::Vec3 aim_forward{};
+	sim::Vec3 aim_up{};
+	sim::Vec3 body_forward{};
+};
+
+EnterView enter_view(const sim::SoldierState &p_soldier, float p_eye_height);
+
+float enter_score(const EnterView &p_view, const sim::Vec3 &p_centre);
 
 bool team_admits(uint8_t p_vehicle_team, uint8_t p_rider_team);
 

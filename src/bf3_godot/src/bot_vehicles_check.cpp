@@ -34,6 +34,9 @@ constexpr float kQuarterTurn = 1.5707964f;
 constexpr double kCrewTimeout = 120.0;
 constexpr double kEnemyTimeout = 120.0;
 constexpr double kEnemyRetry = 1.0;
+// WHY: the server searches for the enter target every 0.2 s (notes R10-E-entry C2), so Use waits past a search after
+// the teleport lands.
+constexpr double kEnemyPressAfter = 0.6;
 constexpr double kEnemyKeyHold = 0.3;
 constexpr double kEnemySettle = 0.6;
 constexpr float kEnemyReachShare = 0.6f;
@@ -177,18 +180,36 @@ bool BotVehiclesCheck::find_enemy_hull(const host::PresentationFrame &p_frame) {
 	return false;
 }
 
+bool BotVehiclesCheck::find_friendly_hull(const host::PresentationFrame &p_frame) {
+	for (size_t i = 0; i < p_frame.vehicle_count && i < p_frame.vehicles.size(); ++i) {
+		const host::PresentedVehicle &v = p_frame.vehicles[i];
+		const bool free_seat = std::any_of(v.occupants.begin(),
+				v.occupants.begin() + std::min<size_t>(v.seat_count, v.occupants.size()),
+				[](uint8_t p_slot) { return p_slot == net::kNoVehicleOccupant; });
+		if (!v.exploded && free_seat && v.team == p_frame.own_team) {
+			spawner_ = v.spawner;
+			return true;
+		}
+	}
+	return false;
+}
+
 bool BotVehiclesCheck::board_enemy_hull(Bf3LevelSession &r_session, const BotVehiclesInputs &p_in, double p_delta) {
 	const host::PresentationFrame &f = r_session.frame();
 	InputMapper &mapper = r_session.mapper();
+	const char *name = friendly_ ? "friendly_hull_entered" : "enemy_hull_refused";
 	enemy_wait_ += p_delta;
 	enemy_step_ += p_delta;
 	const bool live = follow(f);
 	aim(r_session);
+	// WHY: aim() turns the view along the hull for the free camera, and Use enters only a hull the soldier faces
+	// (notes R10-E-entry C2, C4), so a refusal is the team gate's alone.
+	mapper.script_face(f.own_curr.position, at_);
 	const host::LevelVehicles *lv = p_in.vehicles != nullptr ? p_in.vehicles->level() : nullptr;
 	host::ClientSession *client = r_session.client();
 	if (!live || lv == nullptr || client == nullptr || spawner_ >= lv->spawners.size()) {
 		mapper.script_hold(InputMapper::VehicleAction::Use, false);
-		row("enemy_hull_refused", false, !live ? "the enemy hull went away" : "no level vehicles or client");
+		row(name, false, !live ? "the hull went away" : "no level vehicles or client");
 		phase_ = Phase::Done;
 		return true;
 	}
@@ -200,7 +221,7 @@ bool BotVehiclesCheck::board_enemy_hull(Bf3LevelSession &r_session, const BotVeh
 			request_id_ = 0;
 			return false;
 		}
-		if (request_id_ != 0 && near < reach - kEnemyReachSlack && enemy_step_ > 0.2) {
+		if (request_id_ != 0 && near < reach - kEnemyReachSlack && enemy_step_ > kEnemyPressAfter) {
 			mapper.script_hold(InputMapper::VehicleAction::Use, true);
 			enemy_near_ = true;
 			enemy_press_near_ = near;
@@ -209,7 +230,7 @@ bool BotVehiclesCheck::board_enemy_hull(Bf3LevelSession &r_session, const BotVeh
 			return false;
 		}
 		if (enemy_wait_ > kEnemyTimeout) {
-			row("enemy_hull_refused", false,
+			row(name, false,
 					fmt("never within %.1f m of spawner %u in %.0f s", double(reach), unsigned(spawner_),
 							kEnemyTimeout));
 			phase_ = Phase::Done;
@@ -253,17 +274,30 @@ bool BotVehiclesCheck::board_enemy_hull(Bf3LevelSession &r_session, const BotVeh
 					(target && v.occupants[k] != net::kNoVehicleOccupant && slot_team(f, v.occupants[k]) != f.own_team);
 		}
 	}
-	row("enemy_hull_refused", enemy_near_ && enemy_crew && !aboard && p_in.own_slot != 0xFF,
+	const bool pass = friendly_ ? enemy_near_ && aboard && team == f.own_team
+								: enemy_near_ && enemy_crew && !aboard && p_in.own_slot != 0xFF;
+	row(name, pass,
 			fmt("use key %.1f m from spawner %u, %.1f m at the check (entry radius %.1f m, hull team %u, enemy crew "
 				"%s, own team %u), alive %.1f s after it (%u deaths before): %s",
 					double(enemy_press_near_), unsigned(spawner_), double(near), double(reach), unsigned(team),
 					enemy_crew ? "yes" : "no", unsigned(f.own_team), enemy_step_, enemy_deaths_,
 					aboard ? "seated" : "still on foot"));
 	if (!shots_.empty() && p_in.shot) {
-		row("enemy_shot", p_in.shot(shots_ + "/enemy_hull_refused.png"), shots_ + "/enemy_hull_refused.png");
+		const std::string shot = shots_ + "/" + name + ".png";
+		row(friendly_ ? "friendly_shot" : "enemy_shot", p_in.shot(shot), shot);
 	}
-	phase_ = Phase::Done;
-	return true;
+	mapper.script_hold(InputMapper::VehicleAction::Use, false);
+	if (friendly_) {
+		phase_ = Phase::Done;
+		return true;
+	}
+	friendly_ = true;
+	request_id_ = 0;
+	enemy_wait_ = 0.0;
+	enemy_near_ = false;
+	enemy_deaths_ = 0;
+	phase_ = Phase::Enemy;
+	return false;
 }
 
 bool BotVehiclesCheck::step(Bf3LevelSession &r_session, const BotVehiclesInputs &p_in, double p_delta) {
@@ -434,11 +468,15 @@ bool BotVehiclesCheck::step(Bf3LevelSession &r_session, const BotVehiclesInputs 
 		}
 		case Phase::Enemy:
 		case Phase::EnemyUse:
-			if (phase_ == Phase::Enemy && request_id_ == 0 && !find_enemy_hull(f)) {
+			if (phase_ == Phase::Enemy && request_id_ == 0 &&
+					!(friendly_ ? find_friendly_hull(f) : find_enemy_hull(f))) {
 				enemy_wait_ += p_delta;
 				if (enemy_wait_ > kEnemyTimeout) {
-					row("enemy_hull_refused", false,
-							fmt("no vehicle with an enemy crew and a free seat within %.0f s", kEnemyTimeout));
+					row(friendly_ ? "friendly_hull_entered" : "enemy_hull_refused", false,
+							fmt("no %s within %.0f s",
+									friendly_ ? "own-team vehicle with a free seat"
+											  : "vehicle with an enemy crew and a free seat",
+									kEnemyTimeout));
 					phase_ = Phase::Done;
 					return true;
 				}

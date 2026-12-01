@@ -1274,6 +1274,10 @@ struct VehicleMatch {
 	bool board(StreamClient &r_client, uint16_t p_spawner, uint8_t p_slot) {
 		bool seated = false;
 		for (uint32_t waited = 0; waited < 240 && !seated; ++waited) {
+			if (const host::PresentedVehicle *v = vehicle(*r_client.frame, p_spawner)) {
+				const sim::Vec3 &own = r_client.frame->own_curr.position;
+				r_client.input.yaw = std::atan2(v->com_position[0] - own[0], v->com_position[2] - own[2]);
+			}
 			r_client.input.held_buttons = (waited / 8u) % 2u == 0u ? sim::buttons::kUse : 0u;
 			tick();
 			const host::PresentedVehicle *v = vehicle(*r_client.frame, p_spawner);
@@ -2495,6 +2499,7 @@ TEST_SUITE("host-vehicles-exit-weapons") {
 		teleport.position = *beside;
 		rider.loop.send_debug(teleport);
 		m.ticks(30);
+		rider.input.yaw = std::atan2(jeep->com_position[0] - (*beside)[0], jeep->com_position[2] - (*beside)[2]);
 		const auto in_seat = [&] {
 			const host::PresentedVehicle *v = VehicleMatch::vehicle(*rider.frame, spawner);
 			return v != nullptr && v->occupants[0] == slot;

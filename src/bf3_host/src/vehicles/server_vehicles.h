@@ -71,6 +71,7 @@ inline constexpr sim::Tick kWreckWireTicks = 6;
 
 // SOURCE: notes R10-E-entry C5 (vehicle-interact-cooldown-time 0.5 s), 15 ticks of 30 Hz.
 inline constexpr sim::Tick kUseCooldownTicks = 15;
+inline constexpr uint16_t kNoEnterTarget = 0xFFFF;
 
 struct ServerVehicle {
 	bool live = false;
@@ -139,6 +140,10 @@ public:
 			std::span<const core::gameplay::WeaponDef> p_soldier_defs);
 	void step_health(sim::Tick p_tick, std::span<const sim::Vec3> p_soldiers);
 	void set_water(const sim::WaterSurface *p_water) { water_ = p_water; }
+	void set_collision(const sim::CollisionWorld *p_world) { collision_ = p_world; }
+	std::optional<uint16_t> enter_target(
+			const sim::SoldierState &p_soldier, const sim::SoldierMotor &p_motor, const VehicleRider &p_rider) const;
+	std::optional<uint16_t> stored_enter_target(size_t p_slot) const;
 	std::vector<uint8_t> take_thrown_out();
 	std::vector<std::pair<uint8_t, sim::Vec3>> take_put_out();
 	void take_hits(Gunplay &r_gunplay, std::vector<sim::weapons::DamageEvent> &r_damage);
@@ -179,6 +184,8 @@ private:
 			const VehicleSeat &p_seat, size_t p_slot, const VehicleRider &p_rider, const sim::SoldierMotor &p_motor);
 	std::optional<sim::Vec3> human_use(size_t p_slot, const sim::Command &p_command, const sim::SoldierState &p_soldier,
 			const sim::SoldierMotor &p_motor, const VehicleRider &p_rider);
+	bool reachable(size_t p_vehicle, const EnterView &p_view, const VehicleRider &p_rider) const;
+	bool clear_line(size_t p_vehicle, const sim::Vec3 &p_from, const sim::Vec3 &p_to) const;
 	core::Status rebuild();
 	void strike(const VehicleStrike &p_strike, Gunplay &r_gunplay);
 	void kill_crew(size_t p_vehicle, uint8_t p_attacker, uint16_t p_def, sim::weapons::SimTime p_time,
@@ -206,6 +213,9 @@ private:
 	std::array<uint8_t, net::kMaxSlots> seat_held_{};
 	std::array<uint8_t, net::kMaxSlots> use_latch_{};
 	std::array<sim::Tick, net::kMaxSlots> use_ready_{};
+	std::array<uint16_t, net::kMaxSlots> enter_target_{};
+	std::array<sim::Tick, net::kMaxSlots> enter_search_{};
+	const sim::CollisionWorld *collision_ = nullptr;
 	ServerVehicleStats stats_;
 	VehicleGunnery gunnery_;
 	VehicleDamageSource gunnery_source_;

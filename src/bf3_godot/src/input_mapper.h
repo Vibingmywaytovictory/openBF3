@@ -91,6 +91,7 @@ public:
 	void script_hold(InputAction p_action, bool p_held);
 	void script_press(InputAction p_action);
 	void script_view(float p_yaw, float p_pitch);
+	void script_face(const sim::Vec3 &p_eye, const sim::Vec3 &p_at);
 	void release_all();
 
 	void adopt(const bf3::host::PresentationFrame &p_frame);

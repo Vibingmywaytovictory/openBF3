@@ -60,6 +60,15 @@ constexpr double kSwitchTimeout = 4.0;
 constexpr double kSwitchHold = 1.0;
 constexpr double kBoostSettle = 0.5;
 
+// WHY: Use enters only a vehicle the soldier faces with a seat in reach (notes R10-E-entry C2, C4), and a teleport
+// leaves the client's view where it was, so the check turns the view to the hull before it presses Use.
+void face_hull(InputMapper &r_mapper, const host::PresentationFrame &p_frame, const host::PresentedVehicle &p_vehicle,
+		const godot::Camera3D *p_camera) {
+	const sim::Vec3 &own = p_frame.own_curr.position;
+	const float eye = p_camera != nullptr ? float(p_camera->get_global_position().y) : own[1];
+	r_mapper.script_face({ own[0], eye, own[2] }, p_vehicle.com_position);
+}
+
 float heading(const std::array<float, 4> &p_q) {
 	return std::atan2(2.0f * (p_q[0] * p_q[2] + p_q[3] * p_q[1]), 1.0f - 2.0f * (p_q[0] * p_q[0] + p_q[1] * p_q[1]));
 }
@@ -387,6 +396,7 @@ bool VehicleDriveRun::guns(Bf3LevelSession &r_session, const VehicleDriveInputs 
 			if (v == nullptr) {
 				return fail("ifv_walk", "the BMP-2 went away");
 			}
+			face_hull(mapper, f, *v, p_in.camera);
 			const float dx = f.own_curr.position[0] - v->com_position[0],
 						dz = f.own_curr.position[2] - v->com_position[2];
 			const float reach = lv.kinds[lv.spawners[spawner_].kind].entry_radius;
@@ -736,6 +746,7 @@ bool VehicleDriveRun::step(Bf3LevelSession &r_session, const VehicleDriveInputs 
 			if (v == nullptr) {
 				return fail("walk", "the Growler went away");
 			}
+			face_hull(mapper, f, *v, p_in.camera);
 			const float dx = f.own_curr.position[0] - v->com_position[0],
 						dz = f.own_curr.position[2] - v->com_position[2];
 			const float reach = lv.kinds[lv.spawners[spawner_].kind].entry_radius;
@@ -978,6 +989,7 @@ bool VehicleDriveRun::step(Bf3LevelSession &r_session, const VehicleDriveInputs 
 			if (v == nullptr) {
 				return fail("tank_walk", "the M1A2 went away");
 			}
+			face_hull(mapper, f, *v, p_in.camera);
 			const float dx = f.own_curr.position[0] - v->com_position[0],
 						dz = f.own_curr.position[2] - v->com_position[2];
 			const float reach = lv.kinds[lv.spawners[spawner_].kind].entry_radius;

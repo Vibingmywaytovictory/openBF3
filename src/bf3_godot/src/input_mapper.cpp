@@ -257,6 +257,11 @@ void InputMapper::script_view(float p_yaw, float p_pitch) {
 	v.pitch = free_camera_ ? clamp_pitch(p_pitch) : clamp_view_pitch(p_pitch);
 }
 
+void InputMapper::script_face(const sim::Vec3 &p_eye, const sim::Vec3 &p_at) {
+	const float dx = p_at[0] - p_eye[0], dz = p_at[2] - p_eye[2];
+	script_view(std::atan2(dx, dz), std::atan2(p_at[1] - p_eye[1], std::sqrt(dx * dx + dz * dz)));
+}
+
 void InputMapper::release_all() {
 	held_.fill(false);
 	vehicle_.held.fill(false);

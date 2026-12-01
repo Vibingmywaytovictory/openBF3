@@ -1,9 +1,11 @@
 #include "server_vehicles.h"
 
 #include "bf3/host/gunplay.h"
+#include "bf3/sim/collision_world.h"
 #include "bf3/sim/logic/round_natives.h"
 #include "bf3/sim/vehicles/vehicle_input.h"
 #include "bf3/sim/vehicles/vehicle_spawning.h"
+#include "bf3/sim/vehicles/vehicle_targets.h"
 #include "bf3/sim/weapons/spread_recoil.h"
 
 #include <algorithm>
@@ -31,6 +33,7 @@ EntryVehicle entry_vehicle(const ServerVehicle &p_vehicle) {
 }
 
 ServerVehicles::ServerVehicles() {
+	enter_target_.fill(kNoEnterTarget);
 	use_held_.fill(0);
 	seat_held_.fill(0);
 }
@@ -64,6 +67,8 @@ core::Status ServerVehicles::rebuild() {
 	put_out_.clear();
 	use_latch_.fill(0);
 	use_ready_.fill(0);
+	enter_target_.fill(kNoEnterTarget);
+	enter_search_.fill(0);
 	use_held_.fill(0);
 	seat_held_.fill(0);
 	sent_tick_.reset();
@@ -263,22 +268,145 @@ std::optional<sim::Vec3> ServerVehicles::human_use(size_t p_slot, const sim::Com
 	if (!held) {
 		use_latch_[p_slot] = 0;
 	}
+	const std::optional<VehicleSeat> seat = seat_of(p_slot);
+	if (seat) {
+		enter_target_[p_slot] = kNoEnterTarget;
+	} else if (p_command.tick >= enter_search_[p_slot]) {
+		enter_target_[p_slot] = enter_target(p_soldier, p_motor, p_rider).value_or(kNoEnterTarget);
+		enter_search_[p_slot] = p_command.tick + kEnterSearchTicks;
+	}
 	if (!held || use_latch_[p_slot] != 0 || p_command.tick < use_ready_[p_slot]) {
 		return std::nullopt;
 	}
-	if (const std::optional<VehicleSeat> seat = seat_of(p_slot)) {
+	if (seat) {
 		const std::optional<sim::Vec3> out = exit_position(p_slot, p_motor);
 		exit(*seat);
 		use_latch_[p_slot] = 1;
 		use_ready_[p_slot] = p_command.tick + kUseCooldownTicks;
 		return out;
 	}
-	if (const std::optional<VehicleSeat> chosen = entry_choice(p_soldier.position, p_rider)) {
-		take_seat(*chosen, p_slot, p_rider, p_motor);
+	const uint16_t target = enter_target_[p_slot];
+	if (target >= vehicles_.size() || !vehicles_[target].live) {
+		return std::nullopt;
+	}
+	const LevelVehicleSpawner &spawner = level_->spawners[target];
+	if (const std::optional<uint8_t> chosen =
+					entry_seat(level_->kinds[spawner.kind], spawner, entry_vehicle(vehicles_[target]), p_rider)) {
+		take_seat(VehicleSeat{ target, *chosen }, p_slot, p_rider, p_motor);
 		use_latch_[p_slot] = 1;
 		use_ready_[p_slot] = p_command.tick + kUseCooldownTicks;
+		enter_target_[p_slot] = kNoEnterTarget;
 	}
 	return std::nullopt;
+}
+
+std::optional<uint16_t> ServerVehicles::stored_enter_target(size_t p_slot) const {
+	if (p_slot >= enter_target_.size() || enter_target_[p_slot] == kNoEnterTarget) {
+		return std::nullopt;
+	}
+	return enter_target_[p_slot];
+}
+
+// SOURCE: notes R10-E-entry C2 and its checker (the best score among the vehicles within 20 m of the feet, at the box
+// centre in x and z and the origin's height; only that vehicle's reach is tested).
+// INFERRED: the 10 considered are the nearest by origin. Settle: the order of the server's vehicle query.
+std::optional<uint16_t> ServerVehicles::enter_target(
+		const sim::SoldierState &p_soldier, const sim::SoldierMotor &p_motor, const VehicleRider &p_rider) const {
+	if (!on()) {
+		return std::nullopt;
+	}
+	const EnterView view = enter_view(p_soldier, p_motor.eye_height(p_soldier));
+	std::vector<std::pair<float, size_t>> near;
+	for (size_t i = 0; i < vehicles_.size(); ++i) {
+		if (!vehicles_[i].live) {
+			continue;
+		}
+		const sim::Vec3 at = hull(i).trans;
+		const float dx = at[0] - p_soldier.position[0], dy = at[1] - p_soldier.position[1],
+					dz = at[2] - p_soldier.position[2];
+		const float d2 = dx * dx + dy * dy + dz * dz;
+		if (d2 <= kEnterSearchRadius * kEnterSearchRadius) {
+			near.emplace_back(d2, i);
+		}
+	}
+	std::stable_sort(near.begin(), near.end(), [](const auto &p_a, const auto &p_b) { return p_a.first < p_b.first; });
+	near.resize(std::min(near.size(), kEnterSearchVehicles));
+	std::optional<size_t> best;
+	float best_score = 0.0f;
+	for (const auto &[d2, i] : near) {
+		const core::Transform h = hull(i);
+		sim::Vec3 centre = h.transform_point(level_->kinds[level_->spawners[i].kind].box.centre);
+		centre[1] = h.trans[1];
+		const float score = enter_score(view, centre);
+		if (score > best_score) {
+			best_score = score;
+			best = i;
+		}
+	}
+	if (!best || !reachable(*best, view, p_rider)) {
+		return std::nullopt;
+	}
+	return uint16_t(*best);
+}
+
+// SOURCE: notes R10-E-entry C4 and its checker (a seat P may take; then per seat in order: the seat point not behind
+// the body, within its EntryRadius and a clear eye ray, with one second ray to the box centre per vehicle).
+// INFERRED: the seat's box centre is the entry's transform with turrets at rest. Settle: the entry box's reader.
+bool ServerVehicles::reachable(size_t p_vehicle, const EnterView &p_view, const VehicleRider &p_rider) const {
+	const LevelVehicleSpawner &spawner = level_->spawners[p_vehicle];
+	const LevelVehicleKind &kind = level_->kinds[spawner.kind];
+	if (!entry_seat(kind, spawner, entry_vehicle(vehicles_[p_vehicle]), p_rider)) {
+		return false;
+	}
+	const sim::VehicleState s = world_->state(sim::VehicleSlot(p_vehicle));
+	bool second_ray = true;
+	for (uint8_t k = 0; k < kind.seats && k < kind.seat_defs.size(); ++k) {
+		const sim::Vec3 at = vehicle_seat_point(kind, k, s.body.rotation, s.body.origin);
+		const sim::Vec3 w = { at[0] - p_view.eye[0], at[1] - p_view.eye[1], at[2] - p_view.eye[2] };
+		const float reach = kind.seat_defs[k].entry_radius;
+		if (p_view.body_forward[0] * w[0] + p_view.body_forward[1] * w[1] + p_view.body_forward[2] * w[2] < 0.0f ||
+				!(w[0] * w[0] + w[1] * w[1] + w[2] * w[2] <= reach * reach)) {
+			continue;
+		}
+		if (clear_line(p_vehicle, p_view.eye, at)) {
+			return true;
+		}
+		if (second_ray) {
+			second_ray = false;
+			if (clear_line(p_vehicle, p_view.eye, hull_centre(p_vehicle))) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+// SOURCE: notes R10-E-entry C4 checker (clear when the ray hits nothing or first hits the vehicle itself; the level's
+// geometry and any other object block it).
+// INFERRED: the ray meets the level's Collision and Raycast bodies and the vehicles' hull boxes, not soldiers.
+// Settle: the enter ray's collision filter.
+bool ServerVehicles::clear_line(size_t p_vehicle, const sim::Vec3 &p_from, const sim::Vec3 &p_to) const {
+	float blocked = 1.0f;
+	if (collision_ != nullptr) {
+		sim::StaticHit hit;
+		const sim::Vec3 delta = { p_to[0] - p_from[0], p_to[1] - p_from[1], p_to[2] - p_from[2] };
+		if (collision_->ray(p_from, delta, sim::query_mask::kProjectile, &hit)) {
+			blocked = std::min(blocked, hit.fraction);
+		}
+	}
+	std::optional<float> own;
+	for (const sim::vehicles::VehicleTarget &t : targets_) {
+		sim::weapons::TargetHit hit;
+		if (!sim::weapons::segment_target(p_from, p_to, t.target, hit)) {
+			continue;
+		}
+		if (t.target.id == sim::vehicles::kVehicleTargetIdBase + uint32_t(p_vehicle)) {
+			own = hit.fraction;
+		} else {
+			blocked = std::min(blocked, hit.fraction);
+		}
+	}
+	return blocked >= 1.0f || (own && *own <= blocked);
 }
 
 // SOURCE: notes R10-E-entry D4 (a human entering a bot's seat from outside moves the bot to its next allowed seat, or
@@ -319,8 +447,8 @@ std::vector<std::pair<uint8_t, sim::Vec3>> ServerVehicles::take_put_out() {
 	return out;
 }
 
-// STAND-IN: Use enters the nearest vehicle by centre of mass within its largest EntryRadius that has a seat rule A
-// allows. Settle: build notes R10-E-entry C2 and C4 (the scored target search, the per-seat reach and ray test).
+// STAND-IN: a bot's Use enters the nearest vehicle by centre of mass within its largest EntryRadius with a seat rule A
+// allows; notes R10-E-entry E find no AI entry routine in BF3 MP. Settle: the bot AI port's own entry choice.
 std::optional<VehicleSeat> ServerVehicles::entry_choice(const sim::Vec3 &p_at, const VehicleRider &p_rider) const {
 	float best = INFINITY;
 	std::optional<VehicleSeat> chosen;
