@@ -6,6 +6,7 @@
 #include <godot_cpp/variant/basis.hpp>
 #include <godot_cpp/variant/transform3d.hpp>
 
+#include <algorithm>
 #include <cstdio>
 
 namespace bf3::godot_side {
@@ -37,6 +38,9 @@ void TreeBridge::free_all() {
 		}
 	}
 	skeletons_.clear();
+	first_pose_.clear();
+	travel_.clear();
+	fed_level_ = false;
 	instance_of_tree_.clear();
 	forest_.reset();
 	plan_.reset();
@@ -54,6 +58,8 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 		forest_ = std::make_unique<render::TreeForest>(plan_->trees.rigs, plan_->trees.trees);
 		instance_of_tree_.assign(plan_->trees.trees.size(), UINT32_MAX);
 		skeletons_.assign(plan_->trees.trees.size(), RID());
+		first_pose_.assign(plan_->trees.trees.size(), {});
+		travel_.assign(plan_->trees.trees.size(), -1.0f);
 		for (size_t i = 0; i < plan_->instances.size(); ++i) {
 			const uint32_t tree = plan_->instances[i].tree;
 			if (tree < instance_of_tree_.size()) {
@@ -69,6 +75,8 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 	const std::optional<render::LevelWind> level = p_look != nullptr
 			? std::optional<render::LevelWind>(render::LevelWind{ p_look->wind_direction, p_look->wind_strength })
 			: std::nullopt;
+	fed_level_ = level.has_value();
+	fed_ = level.value_or(render::LevelWind{});
 	forest_->frame(
 			float(p_delta), { float(p_camera.x), float(p_camera.y), float(p_camera.z) }, render::tree_wind({}, level));
 	RenderingServer *rs = RenderingServer::get_singleton();
@@ -92,6 +100,18 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 		for (size_t b = 0; b < offsets.size(); ++b) {
 			rs->skeleton_bone_set_transform(skeletons_[t], int32_t(b), bone_transform(offsets[b]));
 		}
+		const float scale = forest_->placement(t).transform.axis_scales().x;
+		std::vector<bf3::core::Vec3> &first = first_pose_[t];
+		if (first.empty()) {
+			for (const bf3::core::Transform &f : sim->frames()) {
+				first.push_back(f.trans);
+			}
+			travel_[t] = 0.0f;
+		}
+		for (size_t b = 0; b < first.size(); ++b) {
+			const float moved = bf3::core::vec::length(bf3::core::vec::sub(sim->frames()[b].trans, first[b])) * scale;
+			travel_[t] = std::max(travel_[t], moved);
+		}
 		++posed_;
 	}
 }
@@ -101,10 +121,21 @@ std::string TreeBridge::describe() const {
 	for (const RID &s : skeletons_) {
 		skeletons += s.is_valid() ? 1 : 0;
 	}
-	char line[256];
-	std::snprintf(line, sizeof(line), "[trees] %zu trees, %zu active, %zu posed skeletons, %llu steps, %llu poses",
+	std::vector<float> travel;
+	for (const float t : travel_) {
+		if (t >= 0.0f) {
+			travel.push_back(t);
+		}
+	}
+	std::sort(travel.begin(), travel.end());
+	char line[512];
+	std::snprintf(line, sizeof(line),
+			"[trees] %zu trees, %zu active, %zu posed skeletons, %llu steps, %llu poses; wind fed %s %.3f degrees at "
+			"%.2f; bone travel since first posed over %zu trees: median %.3f m, largest %.3f m",
 			forest_ != nullptr ? forest_->trees() : size_t(0), forest_ != nullptr ? forest_->active() : size_t(0),
-			skeletons, (unsigned long long)(forest_ != nullptr ? forest_->steps() : 0), (unsigned long long)posed_);
+			skeletons, (unsigned long long)(forest_ != nullptr ? forest_->steps() : 0), (unsigned long long)posed_,
+			fed_level_ ? "level" : "none", double(fed_.direction_degrees), double(fed_.strength), travel.size(),
+			travel.empty() ? 0.0 : double(travel[travel.size() / 2]), travel.empty() ? 0.0 : double(travel.back()));
 	return line;
 }
 

@@ -449,8 +449,9 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
         "-DVIEWS=water_e@-17.9,7,-12,30,-35|water_w@-17.9,7,-12,-30,-35|water_n@-17.9,7,-12,60,-35"
         -DMIN_MATERIALS=19 -DMIN_INSTANCES=131)
     set_tests_properties(godot.look_programs.palace PROPERTIES RUN_SERIAL TRUE)
+    # SOURCE: notes R12-VG-wind TV1: MP_007's WindComponentData, 91.485 degrees at strength 2.0.
     openbf3_godot_row(godot.trees_wind godot_trees_wind.cmake WINDOW TIMEOUT 400
-        ARGS -DSETTLE=2 -DMIN_POSED=1 -DMIN_STEPS=1
+        ARGS -DSETTLE=2 -DMIN_POSED=1 -DMIN_STEPS=1 "-DWIND=91.485 at 2.00"
         "-DVIEWS=linden_a@-52.6,148,100,0,-12|linden_b@-52.6,148,100,0,-12|linden_c@-52.6,148,100,0,-12")
     set_tests_properties(godot.trees_wind PROPERTIES RUN_SERIAL TRUE)
     openbf3_godot_row(godot.surface_decals godot_surface_decals.cmake WINDOW TIMEOUT 900

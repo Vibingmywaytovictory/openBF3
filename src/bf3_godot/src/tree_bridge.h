@@ -34,6 +34,10 @@ private:
 	std::unique_ptr<bf3::render::TreeForest> forest_;
 	std::vector<uint32_t> instance_of_tree_;
 	std::vector<godot::RID> skeletons_;
+	std::vector<std::vector<bf3::core::Vec3>> first_pose_;
+	std::vector<float> travel_;
+	bf3::render::LevelWind fed_{};
+	bool fed_level_ = false;
 	uint64_t posed_ = 0;
 };
 
