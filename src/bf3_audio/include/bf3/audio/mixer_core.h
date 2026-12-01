@@ -73,6 +73,7 @@ enum class MixerCommandType : uint8_t {
 	SetMasterPreset,
 	SetReverbSlot,
 	AudioUpdate,
+	SetStateLowPass,
 };
 
 struct MixerCommand {
@@ -121,6 +122,7 @@ struct MixerStats {
 	std::atomic<float> window_energy{ 0.0f };
 	std::atomic<float> window_release_s{ 0.0f };
 	std::atomic<float> listener_occlusion{ 0.0f };
+	std::atomic<float> state_low_pass_hz{ 0.0f };
 };
 
 struct MixerFeedback {

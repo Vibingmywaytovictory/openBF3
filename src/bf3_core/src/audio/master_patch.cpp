@@ -501,6 +501,8 @@ Result<MasterMixData> read_master_mix(
 							step.values[l.attribute] = l.port.connected() && l.port.reg < g.regs.size()
 									? g.regs[l.port.reg]
 									: l.port.constant;
+							step.state_low_pass = step.state_low_pass ||
+									(l.attribute == 0 && l.port.connected() && l.port.reg == low_pass_reg);
 						}
 					}
 					if (step.kind == MasterStepKind::Send || step.kind == MasterStepKind::Route) {

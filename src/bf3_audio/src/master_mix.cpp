@@ -123,7 +123,9 @@ void MasterMixer::process(
 				case ca::MasterStepKind::LowShelf:
 				case ca::MasterStepKind::Peaking: {
 					BiquadCoefficients c;
-					const float f = s.values[0];
+					// INFERRED: the states' cutoff feeds the master's state low-pass receive, as Default's does at
+					// load. Settle: notes R12-VS-drops' untraced place where the cutoff is applied.
+					const float f = s.state_low_pass && state_low_pass_hz_ > 0.0f ? state_low_pass_hz_ : s.values[0];
 					switch (s.kind) {
 						case ca::MasterStepKind::HighPass:
 							c = BiquadCoefficients::design(BiquadShape::HighPass, float(rate_), f, iir2_q_, 0.0f);

@@ -404,6 +404,8 @@ target_sources(bf3_core PRIVATE
     src/audio/master_patch.cpp
     src/audio/sound_scope.cpp
     src/audio/vo_constants.cpp
+    include/bf3/core/audio/sound_states.h
+    src/audio/sound_states.cpp
 )
 
 target_sources(bf3_core PRIVATE

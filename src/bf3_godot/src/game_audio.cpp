@@ -12,6 +12,7 @@
 #endif
 #include "bf3/client_audio/game_audio_frame.h"
 #include "bf3/client_audio/kit_audio.h"
+#include "bf3/client_audio/sound_state_audio.h"
 #include "bf3/client_audio/vehicle_sounds.h"
 #include "bf3/client_audio/vehicle_trigger_sounds.h"
 #include "bf3/core/audio/wave_bank.h"
@@ -94,6 +95,7 @@ template <class Impl>
 void capture_end(Impl &r_m);
 template <class Impl> void drain_mixer_events(Impl &r_m, const Bf3GameAudio &p_audio);
 template <class Impl> void print_sound_fates(Impl &r_m, bool p_always);
+template <class Impl> void step_sound_states(Impl &r_m, const ba::ListenerState &p_listener, float p_dt);
 
 namespace {
 
@@ -159,6 +161,12 @@ struct Bf3GameAudio::Impl {
 	std::shared_ptr<const host::LevelVehicles> level_vehicles;
 	std::unique_ptr<ba::VehicleAudio> vehicles;
 	std::unique_ptr<ba::VehicleTriggerSounds> vehicle_triggers;
+	std::shared_ptr<const ba::SoundStateAudioAssets> state_assets;
+	ba::SoundStateAudio states;
+	const host::SoundStateFeed *state_feed = nullptr;
+	const host::SoundStateFeed *state_feed_bound = nullptr;
+	uint64_t state_cursor = 0;
+	float state_low_pass_sent = 0.0f;
 	std::vector<ba::VehicleSoundSource> vehicle_sources;
 	ba::VehicleSoundMemory vehicle_memory;
 	std::vector<ba::FootstepSoldier> step_soldiers;
@@ -264,6 +272,15 @@ core::Status Bf3GameAudio::load(const GameLoadInputs &p_in, std::span<const std:
 	} else {
 		m.report.push_back("area beds: NOT LOADED (" + beds.error().message + ")");
 	}
+	m.state_assets.reset();
+	if (core::Result<std::shared_ptr<const ba::SoundStateAudioAssets>> states =
+					ba::load_sound_state_audio(*p_in.db->install, *p_in.db->level, p_in.threads)) {
+		m.state_assets = *states;
+		m.report.push_back("sound states: " + std::to_string((*states)->settings.states.size()) + " states, " +
+				std::to_string((*states)->failures) + " bypass sound failures");
+	} else {
+		m.report.push_back("sound states: NOT LOADED (" + states.error().message + ")");
+	}
 	m.a3 = load_a3(p_in.db->level->db(), m);
 	m.impulses = load_impulses(*p_in.db->level, m);
 	m.loaded.store(true, std::memory_order_release);
@@ -347,6 +364,9 @@ bool Bf3GameAudio::build(godot::Node *p_parent, std::string *r_error) {
 		m.vehicles = std::make_unique<ba::VehicleAudio>(m.vehicle_assets->programs, m.bank, m.tuning);
 	}
 	m.beds.set_assets(m.bed_assets);
+	m.states.set_assets(m.state_assets);
+	m.state_feed_bound = nullptr;
+	m.state_low_pass_sent = 0.0f;
 	if (m.vehicles) {
 		m.vehicle_triggers = std::make_unique<ba::VehicleTriggerSounds>(m.vehicle_assets->programs, m.bank, m.tuning);
 	}
@@ -437,6 +457,7 @@ void Bf3GameAudio::step(const GameFrame &p_frame, std::span<const fx::ImpactSoun
 	}
 	m.area_feed.step(*m.mixer, m.areas);
 	m.beds.step(*m.mixer, m.areas, m.tuning, in.listener);
+	step_sound_states(m, in.listener, float(p_frame.dt));
 	m.areas = nullptr;
 	m.ir_feed.step(*m.mixer, m.reverbs, m.impulses.get());
 	m.reverbs = nullptr;
@@ -676,6 +697,14 @@ void Bf3GameAudio::set_ir_reverbs(const sim::logic::IrReverbNatives *p_reverbs) 
 	impl_->reverbs = p_reverbs;
 }
 
+void Bf3GameAudio::set_sound_states(const host::SoundStateFeed *p_feed) {
+	impl_->state_feed = p_feed;
+}
+
+const audio::SoundStateAudio &Bf3GameAudio::sound_states() const {
+	return impl_->states;
+}
+
 const audio::IrReverbFeedStats &Bf3GameAudio::ir_feed() const {
 	return impl_->ir_feed.stats();
 }
@@ -828,6 +857,9 @@ void Bf3GameAudio::shutdown() {
 	m.deaths.reset();
 	m.vehicles.reset();
 	m.vehicle_triggers.reset();
+	m.states.set_assets(m.state_assets);
+	m.state_feed = nullptr;
+	m.state_feed_bound = nullptr;
 	m.clock.reset();
 	m.mixer.reset();
 	m.pool.reset();
@@ -954,6 +986,7 @@ template <class Impl> void drain_mixer_events(Impl &r_m, const Bf3GameAudio &p_a
 			const ba::MixerCutEvent &e = r_m.cut_batch[i];
 			r_m.ledger.note(e, p_audio.scope_name(e.scope));
 			r_m.beds.on_cut(e);
+			r_m.states.on_cut(e);
 			if (r_m.vehicle_triggers) {
 				r_m.vehicle_triggers->on_cut(e);
 			}
@@ -976,6 +1009,35 @@ template <class Impl> void drain_mixer_events(Impl &r_m, const Bf3GameAudio &p_a
 		}
 		if (n < r_m.cut_batch.size()) {
 			return;
+		}
+	}
+}
+
+template <class Impl> void step_sound_states(Impl &r_m, const ba::ListenerState &p_listener, float p_dt) {
+	if (r_m.state_feed != r_m.state_feed_bound) {
+		r_m.states.stop_all(*r_m.mixer);
+		r_m.state_feed_bound = r_m.state_feed;
+		r_m.state_cursor = 0;
+	}
+	if (r_m.state_feed != nullptr) {
+		for (const host::SoundStateEvent &e : r_m.state_feed->since(r_m.state_cursor)) {
+			const std::string_view name = r_m.state_feed->state_of(e.node);
+			if (e.enter) {
+				r_m.states.enable(*r_m.mixer, name, r_m.tuning, p_listener);
+			} else {
+				r_m.states.disable(name);
+			}
+		}
+		r_m.state_cursor = r_m.state_feed->end();
+	}
+	r_m.states.step(*r_m.mixer, p_dt);
+	const float low_pass = r_m.states.low_pass_hz();
+	if (low_pass != r_m.state_low_pass_sent) {
+		ba::MixerCommand c;
+		c.type = ba::MixerCommandType::SetStateLowPass;
+		c.value = low_pass;
+		if (r_m.mixer->push(c)) {
+			r_m.state_low_pass_sent = low_pass;
 		}
 	}
 }

@@ -30,6 +30,11 @@ target_sources(bf3_client_audio PRIVATE
 )
 
 target_sources(bf3_client_audio PRIVATE
+    src/sound_state_audio.cpp
+    include/bf3/client_audio/sound_state_audio.h
+)
+
+target_sources(bf3_client_audio PRIVATE
     src/vehicle_trigger_sounds.cpp
     include/bf3/client_audio/vehicle_trigger_sounds.h
 )

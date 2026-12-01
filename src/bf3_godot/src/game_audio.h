@@ -31,6 +31,11 @@ class Node;
 
 namespace bf3::audio {
 class MovementFoley;
+class SoundStateAudio;
+}
+
+namespace bf3::host {
+class SoundStateFeed;
 }
 
 namespace bf3::godot_side {
@@ -104,6 +109,8 @@ public:
 	void set_sound_areas(const sim::logic::SoundAreaNatives *p_areas);
 	const audio::AreaFeedStats &area_feed() const;
 	void set_ir_reverbs(const sim::logic::IrReverbNatives *p_reverbs);
+	void set_sound_states(const host::SoundStateFeed *p_feed);
+	const audio::SoundStateAudio &sound_states() const;
 	const audio::IrReverbFeedStats &ir_feed() const;
 	const audio::AreaBeds &area_beds() const;
 	std::optional<float> mixer_value(uint32_t p_name_hash) const;
