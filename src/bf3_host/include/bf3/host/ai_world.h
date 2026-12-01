@@ -38,6 +38,8 @@ struct AiWorldConfig {
 	std::shared_ptr<const BotLevel> level;
 	sim::bots::PerceptionParams perception;
 	float eye_heights[3] = { 1.6f, 1.0f, 0.3f };
+	float soldier_radius = 0.0f;
+	float pose_heights[3] = {};
 	// STAND-IN: standard gravity for the AI's physics queries. Settle: the gravity BF3's soldier physics uses.
 	float gravity = 9.81f;
 	// STAND-IN: 32 information grid cells a side, as in the BF2 research install. Settle: a size for BF3's map sizes.

@@ -120,7 +120,9 @@ core::Result<std::unique_ptr<TdmStrategy>> TdmStrategy::create(GameServer &r_ser
 	}
 	for (size_t i = 0; i < 3; ++i) {
 		config.eye_heights[i] = r_shared.host.eye_heights[i];
+		config.pose_heights[i] = r_shared.host.pose_heights[i];
 	}
+	config.soldier_radius = r_shared.host.soldier_radius;
 	core::Result<std::unique_ptr<HostAiWorld>> world = HostAiWorld::create(config);
 	if (!world) {
 		return core::error_at("tdm strategy", world.error());

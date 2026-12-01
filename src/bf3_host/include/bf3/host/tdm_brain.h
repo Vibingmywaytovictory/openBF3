@@ -220,6 +220,8 @@ struct TdmBrainHost {
 	sim::bots::WalkerParams walker;
 	// SOURCE: bf3dump soldier (stand, crouch and prone eye 1.6, 1.0 and 0.3 m), kept until add_tdm_bots reads the motor.
 	float eye_heights[3] = { 1.6f, 1.0f, 0.3f };
+	float soldier_radius = 0.0f;
+	float pose_heights[3] = {};
 	float soldier_max_speed = 0.0f;
 	uint64_t match_seed = 0;
 	bool rules = false;

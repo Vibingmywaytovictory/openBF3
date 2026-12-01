@@ -81,6 +81,7 @@ public:
 
 	void reset();
 	const std::map<uint32_t, SensedObject *> &sensed_objects() const { return sensed_objects_; }
+	const SenseServices &services() const { return services_; }
 	SensedObject *sensed_object(uint32_t p_handle) const;
 
 	void see(double p_slice);

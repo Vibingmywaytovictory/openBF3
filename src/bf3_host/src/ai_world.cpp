@@ -152,17 +152,20 @@ class SlotPhysical final : public ai::AiObjectPhysical {
 public:
 	void set_strength_type(int p_type) { strength_type_ = p_type; }
 	void set_health(float p_share) { health_ = p_share; }
+	void set_radius(float p_radius) { radius_ = p_radius; }
 
 	// INFERRED: BF2's physical health is a share of the maximum, as IPIPhysicalReal's strength curve takes it unscaled.
 	// Settle: BF2's AIObjectPhysical health range.
 	float health() const override { return health_; }
 	float max_health() const override { return 1.0f; }
-	// STAND-IN: a host soldier's body is a point with no armour. Settle: the soldier's collision and armour data.
+	// STAND-IN: a host soldier's body has no mass, volume or armour. Settle: the soldier's collision and armour data.
 	float mass() const override { return 0.0f; }
 	float volume() const override { return 0.0f; }
 	float armour(const ai::Vec3 &) const override { return 0.0f; }
 	float best_armour() const override { return 0.0f; }
-	float radius() const override { return 0.0f; }
+	// INFERRED: a soldier's physical radius is his CharacterPhysicsData PhysicalRadius, where BF2's is its physics
+	// object's. Settle: a note on the radius BF3's AI reads for a soldier.
+	float radius() const override { return radius_; }
 	ai::Vec3 sphere_local_offset() const override { return {}; }
 	float smallest_radius() const override { return 0.0f; }
 	void sub_spheres_2d(std::vector<ai::Vec2> &) const override {}
@@ -178,6 +181,7 @@ public:
 private:
 	int strength_type_ = int(ai::CombatStrengthType::Infantry);
 	float health_ = 1.0f;
+	float radius_ = 0.0f;
 };
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (update reads a soldier's weapons' activation
@@ -316,6 +320,7 @@ public:
 		radius_ = p_radius;
 		unit_.set_cull_distance(p_cull_distance);
 	}
+	void set_physical_radius(float p_radius) { physical_.set_radius(p_radius); }
 	uint32_t &handle(int p_side) { return handles_[size_t(std::clamp(p_side, 1, 2) - 1)]; }
 
 	const std::string &name() const override { return name_; }
@@ -433,10 +438,10 @@ private:
 	const ai::AiTimer &game_;
 };
 
-// STAND-IN: a soldier's bounding sphere spans his standing eye height and his unit's cull distance is the host
-// perception's range, where BF2 reads both from the object's template. Settle: BF3's soldier bounds and view range.
-float sensed_soldier_radius(const AiWorldConfig &p_config) {
-	return p_config.eye_heights[0] * 0.5f;
+// INFERRED: a soldier's bounding sphere is the one round his pose's capsule (PhysicalRadius and the pose's height),
+// where BF2's comes from its mesh. Settle: a note on the bounds BF3's AI reads for a soldier.
+float sensed_soldier_radius(const AiWorldConfig &p_config, sim::Pose p_pose) {
+	return std::max(p_config.soldier_radius, 0.5f * p_config.pose_heights[size_t(p_pose)]);
 }
 
 struct HostAiWorld::Impl {
@@ -719,7 +724,10 @@ void HostAiWorld::step(const ServerView &p_view, std::span<const sim::bots::Hear
 		m.arm(s, p_view.weapons(slot), m.alive[s] != 0);
 		own.set_unit(m.battle_rows[s], m.strength_types[s], m.strategic_rows[s]);
 		own.place(states[s].position, states[s].yaw, states[s].pose);
-		own.set_sensed_body(true, sensed_soldier_radius(m.config), m.config.perception.max_range_m);
+		// STAND-IN: a soldier's unit cull distance is the host perception's range, where BF2 reads it from the object's
+		// template. Settle: BF3's soldier view range.
+		own.set_sensed_body(true, sensed_soldier_radius(m.config, states[s].pose), m.config.perception.max_range_m);
+		own.set_physical_radius(m.config.soldier_radius);
 		m.seats[s].set_sensed_body(false, 0.0f, m.config.perception.max_range_m);
 		m.players[s].set(team, m.alive[s] != 0, down[s] != 0, p_view.kit(slot));
 		const bool seated = p_view.server_vehicles() != nullptr && p_view.server_vehicles()->seated(slot);

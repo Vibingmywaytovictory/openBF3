@@ -296,7 +296,9 @@ core::Status add_tdm_bots(GameServer &r_server, const GameServerConfig &p_config
 		if (p_config.level->motor.poses[i].eye_height > 0.0f) {
 			host.eye_heights[i] = p_config.level->motor.poses[i].eye_height;
 		}
+		host.pose_heights[i] = p_config.level->motor.poses[i].height;
 	}
+	host.soldier_radius = p_config.level->motor.radius;
 	if (p_config.bots != nullptr && p_config.bots->level != nullptr) {
 		host.nav = p_config.bots->level;
 		host.walker = p_config.bots->walker;

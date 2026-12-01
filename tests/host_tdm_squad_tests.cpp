@@ -1,6 +1,9 @@
 #include <doctest/doctest.h>
 
 #include "bf3/ai/bot/bot_main.h"
+#include "bf3/ai/bot/bot_senses.h"
+#include "bf3/ai/knowledge/information.h"
+#include "bf3/ai/knowledge/information_factory.h"
 #include "bf3/ai/squad/bot_squad.h"
 #include "bf3/core/thread_pool.h"
 #include "bf3/core/util/percentile.h"
@@ -347,8 +350,18 @@ struct Holds {
 };
 
 struct SenseLog final : host::TdmBotObserver {
+	explicit SenseLog(const sim::MotorParams &p_motor) : motor(p_motor) {}
+	const sim::MotorParams &motor;
 	uint64_t samples = 0, sensing = 0, records = 0, direct = 0, max_records = 0;
+	uint64_t bodies = 0, bodies_off = 0, own_radii = 0, own_radii_off = 0;
 	std::array<uint64_t, kSlots> new_enemies{};
+
+	float body_radius(ai::SoldierPose p_pose) const {
+		const sim::Pose pose = p_pose == ai::SoldierPose::Crouching ? sim::Pose::Crouch
+				: p_pose == ai::SoldierPose::Lying					? sim::Pose::Prone
+																	: sim::Pose::Stand;
+		return std::max(motor.radius, 0.5f * motor.poses[size_t(pose)].height);
+	}
 
 	void urgencies(sim::Tick, uint8_t p_bot, const ai::BotMain &p_bot_main) override {
 		if (p_bot >= kSlots) {
@@ -363,8 +376,21 @@ struct SenseLog final : host::TdmBotObserver {
 		const uint64_t n = senses->sensed_objects().size();
 		records += n;
 		max_records = std::max(max_records, n);
+		const ai::InformationManager &information = *senses->services().information;
 		for (const auto &[handle, object] : senses->sensed_objects()) {
 			direct += (object->flags & ai::kSenseSeen) != 0 && (object->flags & ai::kSenseIndirect) == 0 ? 1u : 0u;
+			const ai::Information *sensed = information.information(handle);
+			const ai::AiObject *body = sensed != nullptr ? sensed->ai_object() : nullptr;
+			if (body != nullptr && body->is_of_type(ai::InformationType::Soldier)) {
+				++bodies;
+				bodies_off += body->bounding_radius() != body_radius(body->soldier_pose()) ? 1u : 0u;
+			}
+		}
+		const ai::Information *own = information.information(p_bot_main.sense_equipment());
+		const ai::AiObject *own_body = own != nullptr ? own->ai_object() : nullptr;
+		if (own_body != nullptr && own_body->physical() != nullptr) {
+			++own_radii;
+			own_radii_off += own_body->physical()->radius() != motor.radius ? 1u : 0u;
 		}
 		new_enemies[p_bot] = p_bot_main.stats().seen_new_enemies;
 	}
@@ -372,6 +398,7 @@ struct SenseLog final : host::TdmBotObserver {
 
 struct Senses {
 	uint64_t samples = 0, sensing = 0, records = 0, direct = 0, max_records = 0, new_enemies = 0;
+	uint64_t bodies = 0, bodies_off = 0, own_radii = 0, own_radii_off = 0;
 	tt::TdmRunResult result;
 	std::string error;
 };
@@ -380,7 +407,7 @@ Senses run_senses(const tt::TdmLevel &p_level, uint64_t p_seed) {
 	Senses out;
 	tt::TdmRunConfig c = bots_only(p_seed, 50);
 	c.max_ticks = 60 * 60;
-	const auto log = std::make_shared<SenseLog>();
+	const auto log = std::make_shared<SenseLog>(p_level.shared->motor);
 	c.configure_bots = [log](host::TdmBotConfig &r_bots) {
 		r_bots.tuning_cfg = OPENBF3_BOT_TUNING_CFG;
 		r_bots.observer = log;
@@ -396,6 +423,10 @@ Senses run_senses(const tt::TdmLevel &p_level, uint64_t p_seed) {
 	out.records = log->records;
 	out.direct = log->direct;
 	out.max_records = log->max_records;
+	out.bodies = log->bodies;
+	out.bodies_off = log->bodies_off;
+	out.own_radii = log->own_radii;
+	out.own_radii_off = log->own_radii_off;
 	for (const uint64_t n : log->new_enemies) {
 		out.new_enemies += n;
 	}
@@ -609,7 +640,8 @@ TEST_SUITE("host-tdm-hold") {
 
 TEST_SUITE("host-tdm-senses") {
 	TEST_CASE("bots-only TDM through AiBotSource, seed 1, 60 s: every bot senses through BotSenses, which holds seen "
-			  "enemies with contacts and reports new enemies") {
+			  "enemies with contacts and reports new enemies; a sensed soldier's sphere is the one round his pose's "
+			  "capsule and a bot's own physical radius is the soldier's PhysicalRadius") {
 		tt::TdmLevel *level = tt::load_tdm_level_once();
 		if (level == nullptr) {
 			return;
@@ -628,6 +660,15 @@ TEST_SUITE("host-tdm-senses") {
 		CHECK(run.direct > 0u);
 		CHECK(run.max_records > 0u);
 		CHECK(run.new_enemies > 0u);
+		std::printf(
+				"host.tdm.senses: PhysicalRadius %.3f; %llu sensed soldiers (%llu off), %llu own radii (%llu off)\n",
+				double(level->shared->motor.radius), (unsigned long long)run.bodies, (unsigned long long)run.bodies_off,
+				(unsigned long long)run.own_radii, (unsigned long long)run.own_radii_off);
+		CHECK(level->shared->motor.radius > 0.0f);
+		CHECK(run.bodies > 0u);
+		CHECK(run.bodies_off == 0u);
+		CHECK(run.own_radii > 0u);
+		CHECK(run.own_radii_off == 0u);
 	}
 	TEST_CASE("host-tdm-senses: install unchanged") {
 		tt::TdmLevel *level = tt::load_tdm_level_once();
