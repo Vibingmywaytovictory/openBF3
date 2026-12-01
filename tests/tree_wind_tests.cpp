@@ -4,9 +4,12 @@
 #include "bf3/core/level/level.h"
 #include "bf3/core/level/world.h"
 #include "bf3/core/util/text.h"
+#include "bf3/render/dxbc.h"
 #include "bf3/render/level_scene.h"
 #include "bf3/render/look_environment.h"
+#include "bf3/render/look_materials.h"
 #include "bf3/render/mesh_cache.h"
+#include "bf3/render/shader_database.h"
 #include "bf3/render/tree_wind.h"
 #include "test_support.h"
 
@@ -15,6 +18,7 @@
 #include <cmath>
 #include <cstdio>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -860,7 +864,8 @@ TEST_SUITE("render-trees") {
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 	}
 
-	TEST_CASE("render.trees: MP_007's scene plan skins every VegetationTree instance's mesh to its own tree bones") {
+	TEST_CASE("render.trees: MP_007's scene plan skins every VegetationTree instance's mesh to its own tree bones, and "
+			  "no tree vertex program moves its vertices by vegetationWiggle or the time") {
 		test::Mounted m;
 		if (!test::open_or_skip(m)) {
 			return;
@@ -919,6 +924,84 @@ TEST_SUITE("render-trees") {
 					"vertices\n",
 				tree_instances, plan->trees.rigs.size(), requests.size(), skinned_vertices);
 		CHECK(skinned_vertices > 0);
+
+		std::set<std::string> shaders;
+		for (const render::SceneInstancePlan &inst : plan->instances) {
+			if (inst.tree == render::kNoSceneTree || inst.mesh >= plan->meshes.size()) {
+				continue;
+			}
+			for (const uint32_t mat : plan->meshes[inst.mesh].surface_materials) {
+				if (mat < plan->materials.size() && !plan->materials[mat].slot.shader.empty()) {
+					shaders.insert(core::to_lower_ascii(plan->materials[mat].slot.shader));
+				}
+			}
+		}
+		size_t still_instances = 0;
+		std::set<std::string> still_meshes;
+		for (const render::SceneInstancePlan &inst : plan->instances) {
+			if (inst.tree != render::kNoSceneTree || inst.mesh >= plan->meshes.size()) {
+				continue;
+			}
+			bool tree_shader = false;
+			for (const uint32_t mat : plan->meshes[inst.mesh].surface_materials) {
+				tree_shader = tree_shader ||
+						(mat < plan->materials.size() &&
+								shaders.count(core::to_lower_ascii(plan->materials[mat].slot.shader)) != 0);
+			}
+			if (tree_shader) {
+				++still_instances;
+				still_meshes.insert(census->meshes[plan->meshes[inst.mesh].census_mesh].name);
+			}
+		}
+		std::printf("render.trees MP_007 plan: %zu instances outside the tree simulation draw a VegetationTree shader, "
+					"through %zu meshes:",
+				still_instances, still_meshes.size());
+		for (const std::string &name : still_meshes) {
+			std::printf(" %s", name.c_str());
+		}
+		std::printf("\n");
+		CHECK(still_instances == 0);
+		const std::unique_ptr<render::LookResolver> resolver = render::LookResolver::open((*loaded)->mount());
+		REQUIRE(resolver != nullptr);
+		size_t programs = 0, time_programs = 0;
+		for (const std::string &name : shaders) {
+			const render::SurfaceShader *shader = resolver->shaders().by_name(name);
+			REQUIRE_MESSAGE(shader != nullptr, name);
+			for (const render::ShaderSolution &solution : shader->solutions) {
+				if (!solution.vertex_program) {
+					continue;
+				}
+				core::Result<render::dxbc::Program> vs = render::dxbc::parse(solution.vertex_program->bytes);
+				REQUIRE_MESSAGE(vs.ok(), name);
+				++programs;
+				for (const render::dxbc::ConstantBuffer &cb : vs->constant_buffers) {
+					for (const render::dxbc::Variable &v : cb.variables) {
+						CHECK_MESSAGE(v.name != "vegetationWiggle", name);
+					}
+				}
+				const render::dxbc::Variable *time = vs->variable("viewConstants", "time");
+				const render::dxbc::Binding *view =
+						vs->binding(render::dxbc::BindingType::ConstantBuffer, std::string_view("viewConstants"));
+				if (time == nullptr || view == nullptr) {
+					continue;
+				}
+				++time_programs;
+				const uint32_t reg = time->offset / 16;
+				for (const render::dxbc::Instruction &ins : vs->code) {
+					for (const render::dxbc::Operand &op : ins.operands) {
+						const bool reads = op.is(render::dxbc::OperandType::ConstantBuffer) &&
+								op.index[0] == view->bind_point && (op.index[1] == reg || op.relative);
+						CHECK_MESSAGE(!reads, name << ": " << render::dxbc::format_instruction(ins));
+					}
+				}
+			}
+		}
+		std::printf(
+				"render.trees MP_007: %zu VegetationTree mesh shaders, %zu vertex programs, %zu of them declare the "
+				"view time; none reads vegetationWiggle or the time\n",
+				shaders.size(), programs, time_programs);
+		CHECK(!shaders.empty());
+		CHECK(programs > 0);
 		const core::SnapshotDiff diff = core::diff_snapshots(m.before, m.reader.snapshot());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 	}

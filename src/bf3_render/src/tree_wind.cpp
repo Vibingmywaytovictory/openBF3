@@ -344,7 +344,8 @@ void TreeSim::rebuild(uint32_t p_parent) {
 }
 
 // SOURCE: notes R6-VG2-bones S2 1 and 2: the wind push on node 1's subtree, then the free nodes integrated.
-// STAND-IN: no detached or frozen nodes, local influences or shader wiggle (notes R5-VG2 A5). Settle: those built.
+// STAND-IN: no detached or frozen nodes or local influences. Settle: those built.
+// SOURCE: bf3dump looks MP_007: no tree mesh's vertex program reads vegetationWiggle (notes R5-VG2 A5) or the time.
 void TreeSim::step(const Vec3 &p_local_force) {
 	const TreeRig &r = *rig_;
 	for (const uint32_t j : r.driven) {
