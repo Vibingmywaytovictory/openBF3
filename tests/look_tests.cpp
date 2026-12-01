@@ -1105,10 +1105,14 @@ TEST_SUITE("render-look") {
 			const char *mode;
 			LookTonemap method;
 			float middle_gray, min_exposure, max_exposure, adjust_time, view_distance, wind_direction, wind_strength;
+			std::array<float, 3> translucency;
 		};
+		// SOURCE: notes R5-VG1 MP_007 test vector: keyColor (4.1, 3.996, 3.788) x TranslucencyAmbient 0.05.
 		const Expected expected[] = {
-			{ "MP_007", "ConquestSmall0", LookTonemap::FilmicNeutral, 0.12f, 1.1f, 3.0f, 0.8f, 0.0f, 91.485f, 2.0f },
-			{ "MP_018", "TeamDeathMatch0", LookTonemap::Filmic, 0.25f, 1.25f, 3.0f, 0.5f, 20000.0f, 211.258f, 2.0f },
+			{ "MP_007", "ConquestSmall0", LookTonemap::FilmicNeutral, 0.12f, 1.1f, 3.0f, 0.8f, 0.0f, 91.485f, 2.0f,
+					{ 0.205f, 0.1998f, 0.1894f } },
+			{ "MP_018", "TeamDeathMatch0", LookTonemap::Filmic, 0.25f, 1.25f, 3.0f, 0.5f, 20000.0f, 211.258f, 2.0f,
+					{ -1.0f, -1.0f, -1.0f } },
 		};
 		for (const Expected &e : expected) {
 			Result<std::unique_ptr<level::LoadedLevel>> loaded = level::load_level(*install, e.level, e.mode);
@@ -1126,6 +1130,11 @@ TEST_SUITE("render-look") {
 			CHECK(env->base.wind);
 			CHECK(near(env->base.wind_direction, e.wind_direction));
 			CHECK(near(env->base.wind_strength, e.wind_strength));
+			std::printf("render.look %s: leaf translucency multiplier %.4f %.4f %.4f\n", e.level,
+					double(f.translucency[0]), double(f.translucency[1]), double(f.translucency[2]));
+			for (size_t c = 0; c < 3 && e.translucency[c] >= 0.0f; ++c) {
+				CHECK(near(f.translucency[c], e.translucency[c]));
+			}
 			CHECK(env->base.tonemap);
 			CHECK(f.tonemap == e.method);
 			CHECK(near(f.middle_gray, e.middle_gray));

@@ -282,6 +282,13 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 				to_godot(std::string(render::kTranslucencyGlobal)),
 				Vector3(p_f.translucency[0], p_f.translucency[1], p_f.translucency[2]));
 		s.translucency = p_f.translucency;
+		if (first) {
+			char line[128];
+			std::snprintf(line, sizeof(line), "[look] %s set to %.3f %.3f %.3f",
+					std::string(render::kTranslucencyGlobal).c_str(), double(p_f.translucency[0]),
+					double(p_f.translucency[1]), double(p_f.translucency[2]));
+			UtilityFunctions::print(line);
+		}
 	}
 
 	if (first || s.sun_shadow_distance != p_f.sun_shadow_distance) {
