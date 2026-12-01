@@ -2,6 +2,7 @@
 
 #include "ai_bot_fake.h"
 #include "bf3/ai/behaviour/curves.h"
+#include "bf3/ai/bot/communication_agent.h"
 #include "bf3/ai/commander/commander.h"
 #include "bf3/ai/knowledge/information_factory.h"
 #include "bf3/ai/knowledge/information_grid.h"
@@ -198,12 +199,28 @@ struct Player final : SquadPlayer {
 	float seated_vehicle_radius() const override { return seat != nullptr ? seat_radius : 0.0f; }
 };
 
+struct AllVoices final : RadioVoices {
+	bool settings(int p_type, RadioMessageSettings &r_settings) const override {
+		r_settings = RadioMessageSettings{ p_type, 1.0f, 30.0f, 0.0f };
+		return true;
+	}
+};
+
+struct RadioLog final : RadioComm {
+	std::vector<std::pair<int, RadioMessage>> sent;
+	void send_radio_message(int p_sender, int, const RadioMessage &p_message) override {
+		sent.emplace_back(p_sender, p_message);
+	}
+};
+
 struct FakeBot final : SquadBot {
 	SquadMember *member = nullptr;
 	int squad = 0;
 	SquadGoal goal;
 	int goals = 0;
 	std::function<bool(int)> on_join;
+	std::unique_ptr<CommunicationAgent> radio;
+	CommunicationAgent *communication() const override { return radio.get(); }
 	void set_squad_member(SquadMember *p_member) override { member = p_member; }
 	bool join_squad(int p_squad) override {
 		squad = p_squad;
@@ -1100,6 +1117,99 @@ TEST_SUITE("ai-squad") {
 		REQUIRE(member->waypoints()->goal_point(goal));
 		CHECK(goal == Vec3{ 100.0f, 32.0f, 200.0f });
 		CHECK(member->waypoints()->radius() == doctest::Approx(5.0f));
+	}
+
+	TEST_CASE(
+			"Squad radio: a bot answers a human leader's order once with message 6 on channel 3 2 s later or 7 when "
+			"it cannot go, hears his 12 and rejoins him, and an idle bot leader asks for orders with 14 on channel 4") {
+		World world;
+		world.squads = 2;
+		AllVoices voices;
+		RadioLog log;
+		AIRandom random(AIRandom::seed_for(5, 1));
+		random.init();
+		PatrolArea area;
+		PatrolWaypointAreas areas;
+		areas.area = &area;
+		SquadServices services = world.services();
+		services.random = &random;
+		services.waypoint_areas = &areas;
+		SquadManager manager(services);
+		world.add(1, false, { 50.0f, 0.0f, 20.0f });
+		manager.add_squad_member(1, 1);
+		for (const int id : { 2, 3 }) {
+			world.add(id, true, { 50.0f, 0.0f, 25.0f });
+			world.bots[id]->radio = std::make_unique<CommunicationAgent>(voices, log);
+			manager.add_squad_member(id, 1);
+		}
+		SquadCoordinator &squad = manager.coordinator(1, 1);
+		REQUIRE(squad.squad_leader()->player_id() == 1);
+		squad.assign_squad(&area, { 50.0f, 0.0f, 50.0f }, SquadOrder::Defend, SquadMissionStatus::Accepted);
+		for (int k = 0; k < 3; ++k) {
+			squad.update(++world.tick);
+		}
+		CHECK(world.bots[2]->radio->queued() + world.bots[3]->radio->queued() == 0u);
+
+		const auto drain = [&](int p_id) {
+			std::vector<RadioMessage> out;
+			RadioMessage message;
+			while (world.bots[p_id]->radio->dequeue_radio_message(message)) {
+				out.push_back(message);
+			}
+			return out;
+		};
+		world.order_at = { 10.0f, 0.0f, 10.0f };
+		manager.set_squad_received_order(2, 1);
+		squad.update(++world.tick);
+		std::vector<RadioMessage> heard = drain(2);
+		const std::vector<RadioMessage> other = drain(3);
+		heard.insert(heard.end(), other.begin(), other.end());
+		REQUIRE(heard.size() == 1u);
+		CHECK(heard[0].type == kRadioPositionAcknowledged);
+		CHECK(heard[0].channel == kRadioChannelSquad);
+		CHECK(heard[0].priority == 3);
+		CHECK(heard[0].send_time == doctest::Approx(double(world.tick) * double(sim::kTickSeconds) + 2.0));
+		CHECK_FALSE(squad.roger_that_position_message());
+		squad.update(++world.tick);
+		CHECK(drain(2).empty());
+		CHECK(drain(3).empty());
+
+		world.invalid_x = 5.0f;
+		world.order_at = { 20.0f, 0.0f, 12.0f };
+		manager.set_squad_received_order(2, 1);
+		squad.update(++world.tick);
+		heard = drain(2);
+		const std::vector<RadioMessage> refused = drain(3);
+		heard.insert(heard.end(), refused.begin(), refused.end());
+		REQUIRE(heard.size() == 1u);
+		CHECK(heard[0].type == kRadioPositionUnreachable);
+		world.invalid_x = 1.0e9f;
+
+		REQUIRE(squad.formation().should_leave_squad_leader());
+		RadioMessageSettings rejoin{ kRadioRejoinLeader, 1.0f, 30.0f, 0.0f };
+		world.bots[2]->radio->receive_radio_message(rejoin, 1, false, double(world.tick) * double(sim::kTickSeconds));
+		squad.update(++world.tick);
+		CHECK_FALSE(squad.formation().should_leave_squad_leader());
+		heard = drain(2);
+		REQUIRE(heard.size() == 1u);
+		CHECK(heard[0].type == kRadioPositionAcknowledged);
+
+		World commanded;
+		commanded.commander = true;
+		SquadCoordinator bots(commanded.services(), 1, 0);
+		join_bots(commanded, bots, { 7 }, { 0.0f, 0.0f, 0.0f });
+		commanded.bots[7]->radio = std::make_unique<CommunicationAgent>(voices, log);
+		REQUIRE(bots.squad_leader() != nullptr);
+		bots.update(++commanded.tick);
+		RadioMessage asked;
+		CHECK_FALSE(commanded.bots[7]->radio->peek_radio_message(asked));
+		commanded.tick += sim::seconds_to_ticks(21.0f);
+		bots.update(commanded.tick);
+		REQUIRE(commanded.bots[7]->radio->dequeue_radio_message(asked));
+		CHECK(asked.type == kRadioNeedOrders);
+		CHECK(asked.channel == kRadioChannelLeader);
+		CHECK(asked.send_time == doctest::Approx(double(commanded.tick) * double(sim::kTickSeconds) + 1.0));
+		CHECK_FALSE(commanded.bots[7]->radio->peek_radio_message(asked));
 	}
 
 	TEST_CASE("SquadMember::isTakingFlag: a live member on its squad's non-owned area's control point, within the "

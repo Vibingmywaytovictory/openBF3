@@ -19,6 +19,15 @@ inline constexpr int kRadioCallForRepair = 4;
 inline constexpr int kRadioChannelInfantry = 0;
 inline constexpr int kRadioChannelVehicle = 6;
 inline constexpr unsigned kRadioCallPriority = 5;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp and SquadCoordinator.cpp @c47317b (the squad radio: types
+// 6 and 7 on channel 3 after a move order, 12 heard from a human leader, 14 on channel 4; priority 3), the 7 below.
+inline constexpr int kRadioPositionAcknowledged = 6;
+inline constexpr int kRadioPositionUnreachable = 7;
+inline constexpr int kRadioRejoinLeader = 12;
+inline constexpr int kRadioNeedOrders = 14;
+inline constexpr int kRadioChannelSquad = 3;
+inline constexpr int kRadioChannelLeader = 4;
+inline constexpr unsigned kRadioSquadPriority = 3;
 
 struct RadioMessageSettings {
 	int type = 0;

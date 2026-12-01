@@ -1,6 +1,7 @@
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b
 #include "bf3/ai/squad/squad_coordinator.h"
 
+#include "bf3/ai/bot/communication_agent.h"
 #include "bf3/ai/knowledge/information_factory.h"
 #include "bf3/ai/knowledge/plug_ins.h"
 
@@ -16,7 +17,10 @@ constexpr float kShooterMovedSq = 25.0f;
 constexpr float kLeaderNearGotoSq = 225.0f;
 constexpr float kNoGotoDistanceSq = 1000.0f;
 constexpr float kSquadPositionSetSq = 0.001f;
-
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (message 14's 1 s and message 6's 2 s
+// delay).
+constexpr float kNeedOrdersRadioDelay = 1.0f;
+constexpr float kRejoinRadioDelay = 2.0f;
 }
 
 SquadCoordinator::SquadCoordinator(const SquadServices &p_services, int p_side, int p_squad_index) :
@@ -26,8 +30,8 @@ SquadCoordinator::SquadCoordinator(const SquadServices &p_services, int p_side, 
 	reset_need_order_message_timer(services_.world != nullptr ? services_.world->game_tick() : 0);
 }
 
-// STAND-IN: the pin's updateSquadManeuver and updateIncomingMessages are left out. Settle: follow
-// SquadCoordinator::update @c47317b once squad maneuvers and the squad radio are ported.
+// STAND-IN: the pin's updateSquadManeuver is left out. Settle: follow SquadCoordinator::update @c47317b once squad
+// maneuvers are ported.
 void SquadCoordinator::update(sim::Tick p_tick) {
 	now_ = p_tick;
 	const SquadStrategy *const strategy = services_.strategy;
@@ -71,6 +75,7 @@ void SquadCoordinator::update(sim::Tick p_tick) {
 	update_shots_fired();
 	update_repair_request(p_tick);
 	update_need_orders_message(p_tick);
+	update_incoming_messages();
 }
 
 void SquadCoordinator::update_squad_position() {
@@ -147,8 +152,6 @@ void SquadCoordinator::update_repair_request(sim::Tick p_tick) {
 	}
 }
 
-// STAND-IN: the leader does not queue the pin's radio message 14 with the request. Settle: follow
-// updateNeedOrdersMessage @c47317b.
 void SquadCoordinator::update_need_orders_message(sim::Tick p_tick) {
 	const SquadStrategy *const strategy = services_.strategy;
 	if (strategy != nullptr && strategy->is_player_commander(side_ + 1) && !is_squad_taking_flag() &&
@@ -169,10 +172,42 @@ void SquadCoordinator::update_need_orders_message(sim::Tick p_tick) {
 				if (services_.squads != nullptr) {
 					services_.squads->request_new_commander_order(squad_index_ + 1, leader->player());
 				}
+				if (CommunicationAgent *const radio = leader->bot()->communication()) {
+					radio->enqueue_radio_message(kRadioNeedOrders, kRadioChannelLeader, kRadioSquadPriority,
+							kNeedOrdersRadioDelay, 0, double(p_tick) * double(sim::kTickSeconds));
+				}
 			}
 		}
 	}
 	reset_need_order_message_timer(p_tick);
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (updateIncomingMessages: the first live bot
+// hears the human leader's message 12, the formation rejoins him and the bot answers with message 6).
+void SquadCoordinator::update_incoming_messages() {
+	const SquadMember *const leader = squad_leader();
+	if (leader == nullptr || leader->is_bot() || !formation_->should_leave_squad_leader()) {
+		return;
+	}
+	const SquadMember *member = nullptr;
+	for (const std::unique_ptr<SquadMember> &candidate : members_) {
+		if (candidate->is_bot() && candidate->player().is_alive()) {
+			member = candidate.get();
+			break;
+		}
+	}
+	CommunicationAgent *const radio = member != nullptr ? member->bot()->communication() : nullptr;
+	if (radio == nullptr) {
+		return;
+	}
+	const std::list<ReceivedRadioMessage> &messages = radio->received_messages(kRadioRejoinLeader);
+	if (messages.empty() || messages.front().sender != leader->player_id()) {
+		return;
+	}
+	formation_->join_squad_leader();
+	radio->enqueue_radio_message(kRadioPositionAcknowledged, kRadioChannelSquad, kRadioSquadPriority, kRejoinRadioDelay,
+			0, double(now_) * double(sim::kTickSeconds));
+	update_squad_paths();
 }
 
 bool SquadCoordinator::is_squad_taking_flag() const {

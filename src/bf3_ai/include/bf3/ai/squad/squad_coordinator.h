@@ -36,6 +36,7 @@ public:
 	void update_shots_fired();
 	void update_repair_request(sim::Tick p_tick);
 	void update_need_orders_message(sim::Tick p_tick);
+	void update_incoming_messages();
 	bool is_squad_taking_flag() const;
 	void update_squad_paths();
 	int side() const { return side_; }

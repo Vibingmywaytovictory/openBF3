@@ -2,6 +2,7 @@
 // 0.01, 30 m formation distance, radius squared + 5, getValidSaPos)
 #include "bf3/ai/squad/squad_member.h"
 
+#include "bf3/ai/bot/communication_agent.h"
 #include "bf3/ai/knowledge/information_factory.h"
 
 #include "bf3/ai/squad/squad_coordinator.h"
@@ -31,6 +32,8 @@ constexpr float kAircraftAltitude = 70.0f;
 constexpr float kAircraftRadius = 30.0f;
 constexpr float kHelicopterAltitude = 20.0f;
 constexpr float kHelicopterRadius = 5.0f;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (acknowledgePosition's 2 s delay).
+constexpr float kAcknowledgeDelay = 2.0f;
 
 bool seated(const SquadPlayer &p_player) {
 	const AiObject *const vehicle = p_player.current_vehicle();
@@ -309,6 +312,7 @@ bool SquadMember::follow_squad_leader() {
 	}
 	const WaypointAreas *const areas = squad_->services().waypoint_areas;
 	if (areas == nullptr || !valid_position(goal)) {
+		acknowledge_position(kRadioPositionUnreachable);
 		return false;
 	}
 	have_path_ = true;
@@ -317,6 +321,7 @@ bool SquadMember::follow_squad_leader() {
 	waypoints_ = std::make_unique<WPMoveTo>(0.0f, kStepRadius, goals, *areas);
 	waypoints_area_ = -1;
 	ordered_ = goal;
+	acknowledge_position(kRadioPositionAcknowledged);
 	return true;
 }
 
@@ -332,10 +337,22 @@ void SquadMember::fly_to(const Vec3 &p_goal) {
 	waypoints_ = std::make_unique<WPAltitudeMoveTo>(radius, radius, altitude, std::vector<Vec3>{ raised });
 	waypoints_area_ = -1;
 	ordered_ = p_goal;
+	acknowledge_position(kRadioPositionAcknowledged);
 }
 
-// STAND-IN: the pin's radio acknowledgements are not here. Settle: follow moveToGoalPos @c47317b once the radio
-// reaches the members.
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (acknowledgePosition: a bot tells the squad once
+// per order, 2 s after it, as the roger-that flag allows).
+void SquadMember::acknowledge_position(int p_message) {
+	if (!squad_->roger_that_position_message() || bot_ == nullptr) {
+		return;
+	}
+	if (CommunicationAgent *const radio = bot_->communication()) {
+		radio->enqueue_radio_message(p_message, kRadioChannelSquad, kRadioSquadPriority, kAcknowledgeDelay, 0,
+				double(squad_->last_update()) * double(sim::kTickSeconds));
+	}
+	squad_->set_roger_that_position_message(false);
+}
+
 void SquadMember::move_to_goal_pos() {
 	if (!is_mobile() || squad_->mission_status() != SquadMissionStatus::Accepted || bot_ == nullptr) {
 		return;
@@ -354,6 +371,7 @@ void SquadMember::move_to_goal_pos() {
 		return;
 	}
 	if (!valid_position(goal)) {
+		acknowledge_position(kRadioPositionUnreachable);
 		return;
 	}
 	have_path_ = true;
@@ -378,6 +396,9 @@ void SquadMember::move_to_goal_pos() {
 		goals.emplace_back(goal, -1);
 		if (set_waypoints(goals, 0.0f)) {
 			ordered_ = goal;
+			if (area == nullptr) {
+				acknowledge_position(kRadioPositionAcknowledged);
+			}
 		}
 		return;
 	}
@@ -387,6 +408,7 @@ void SquadMember::move_to_goal_pos() {
 	goal.y = area->height();
 	ordered_ = goal;
 	set_waypoints(goals, radius);
+	acknowledge_position(kRadioPositionAcknowledged);
 }
 
 bool SquadMember::set_waypoints(const SquadOrderGoals &p_goals, float p_radius) {

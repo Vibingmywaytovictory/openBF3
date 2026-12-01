@@ -12,6 +12,7 @@
 namespace bf3::ai {
 
 class AIRandom;
+class CommunicationAgent;
 class InformationManager;
 class SquadMember;
 class WaypointAreas;
@@ -59,6 +60,7 @@ public:
 	virtual void set_squad_member(SquadMember *p_member) = 0;
 	virtual bool join_squad(int p_squad) = 0;
 	virtual void set_squad_goal(const SquadGoal &p_goal) = 0;
+	virtual CommunicationAgent *communication() const { return nullptr; }
 };
 
 class SquadService {

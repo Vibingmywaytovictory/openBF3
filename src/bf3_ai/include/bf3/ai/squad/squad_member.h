@@ -61,6 +61,7 @@ private:
 	bool is_of_type(InformationType p_type) const;
 	bool follow_squad_leader();
 	void fly_to(const Vec3 &p_goal);
+	void acknowledge_position(int p_message);
 	bool set_waypoints(const SquadOrderGoals &p_goals, float p_radius);
 	float waypoint_urgency();
 	Vec3 waypoint_goal(const Vec3 &p_fallback);
