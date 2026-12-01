@@ -130,6 +130,7 @@ core::Result<std::unique_ptr<TdmStrategy>> TdmStrategy::create(GameServer &r_ser
 	squad_services.squads = s->service_.get();
 	squad_services.strategy = s.get();
 	squad_services.information = &s->world_->information();
+	squad_services.settings = &s->settings_;
 	s->squads_ = std::make_unique<ai::SquadManager>(squad_services);
 	s->decisions_ = std::make_unique<ai::StrategyDecisions>(
 			s->manager_, *s->squads_, s->world_->strategic(), s.get(), s->tuning_);
@@ -205,7 +206,9 @@ std::optional<sim::Vec3> TdmStrategy::mission(uint8_t p_slot) const {
 	}
 	for (int side = 1; side <= 2; ++side) {
 		const ai::SquadCoordinator *squad = squads_->squad_from_player(p_slot, side);
-		if (squad != nullptr && squad->mission_status() == ai::SquadMissionStatus::Accepted) {
+		// WHY: a squad whose commander's order waits for acceptMission already shows the order's goto, so its bots keep
+		// heading for it, as when the order was taken in the tick it was given.
+		if (squad != nullptr && squad->mission_status() != ai::SquadMissionStatus::None) {
 			return squad->squad_goto_position();
 		}
 	}
@@ -299,6 +302,18 @@ int TdmStrategy::spawn_kit(int p_player_id) const {
 
 bool TdmStrategy::is_player_commander(int) const {
 	return false;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp @c47317b (getClosestObject: the
+// object of most gravity, read as an area).
+const ai::SquadArea *TdmStrategy::closest_area(const ai::Vec3 &p_position, int p_side) const {
+	const ai::AIStrategicObject *const closest = world_->strategic().closest_object(p_position, p_side);
+	for (size_t i = 0; decisions_ != nullptr && closest != nullptr && i < decisions_->area_count(); ++i) {
+		if (static_cast<const ai::AIStrategicObject *>(&decisions_->area(i).area()) == closest) {
+			return &decisions_->area(i);
+		}
+	}
+	return nullptr;
 }
 
 // STAND-IN: the control-point area holding the bot (most gravity first) stands for the SAI's present-unit tracking

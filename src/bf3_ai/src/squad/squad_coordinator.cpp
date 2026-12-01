@@ -4,6 +4,8 @@
 #include "bf3/ai/bot/communication_agent.h"
 #include "bf3/ai/knowledge/information_factory.h"
 #include "bf3/ai/knowledge/plug_ins.h"
+#include "bf3/ai/main/ai_random.h"
+#include "bf3/ai/main/ai_settings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -21,6 +23,18 @@ constexpr float kSquadPositionSetSq = 0.001f;
 // delay).
 constexpr float kNeedOrdersRadioDelay = 1.0f;
 constexpr float kRejoinRadioDelay = 2.0f;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (acceptMission: a valid point within 30 m,
+// radio 7 2 s and 6 2.5 s on channel 4, the order's message 2 s on channel 3; getRandomValidPosition's 8 draws).
+constexpr float kAcceptRadius = 30.0f;
+constexpr float kDeclineRadioDelay = 2.0f;
+constexpr float kCommanderAckRadioDelay = 2.5f;
+constexpr float kOrderRadioDelay = 2.0f;
+constexpr int kRandomPositionTries = 8;
+constexpr float kRandomUnit = 2.3283064e-10f;
+
+int order_code(SquadOrder p_order) {
+	return int(p_order);
+}
 }
 
 SquadCoordinator::SquadCoordinator(const SquadServices &p_services, int p_side, int p_squad_index) :
@@ -55,10 +69,7 @@ void SquadCoordinator::update(sim::Tick p_tick) {
 			}
 		}
 	}
-	if (defend_window && !defend_window_ && services_.patrol != nullptr) {
-		++services_.patrol->windows;
-	}
-	defend_window_ = defend_window;
+	set_defend_window(defend_window);
 
 	if (members_.empty()) {
 		return;
@@ -232,8 +243,6 @@ bool SquadCoordinator::is_squad_taking_flag() const {
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (requestMission's squad-leader arm: a
 // changed position beyond FLT_EPSILON per axis from a human leader).
-// STAND-IN: a commander's order reaches a squad through assign_squad, not the pin's request record. Settle: follow
-// requestMission's commander arm and acceptMission @c47317b once SquadOrders gives way to them.
 void SquadCoordinator::request_squad_leader_mission(const Vec3 &p_position) {
 	if (members_.empty()) {
 		return;
@@ -250,6 +259,159 @@ void SquadCoordinator::request_squad_leader_mission(const Vec3 &p_position) {
 	leader_goto_position_ = p_position;
 	update_squad_paths();
 	formation_->leave_squad_leader();
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (requestMission's commander arm: taken with
+// a player commander, else only by a squad without a mission that is not close to a non-owned target).
+void SquadCoordinator::request_mission(SquadOrder p_order, const Vec3 &p_position, const SquadArea *p_target) {
+	const SquadStrategy *const strategy = services_.strategy;
+	const bool commander = strategy != nullptr && strategy->is_player_commander(side_ + 1);
+	if (((!commander && is_squad_close_to_non_owned_target()) || mission_status_ != SquadMissionStatus::None) &&
+			!commander) {
+		return;
+	}
+	mission_status_ = SquadMissionStatus::Issued;
+	request_position_ = p_position;
+	request_order_ = p_order;
+	// STAND-IN: while the order waits the squad shows the commander's target area and position, as StrategyDecisions
+	// counts squads by their area; the pin's SAI keeps its own record. Settle: port the SAI's mission bookkeeping.
+	area_ = p_target;
+	goto_position_ = p_position;
+	update_squad_paths();
+}
+
+bool SquadCoordinator::random_valid_position(const SquadMember &p_member, Vec3 &r_position, float p_radius) {
+	if (p_member.valid_position(r_position)) {
+		return true;
+	}
+	AIRandom *const random = services_.random;
+	if (random == nullptr) {
+		return false;
+	}
+	for (int attempt = 0; attempt < kRandomPositionTries; ++attempt) {
+		Vec3 candidate{};
+		const float low_x = r_position.x - p_radius;
+		candidate.x = float(double(random->next()) * double(kRandomUnit) * 2.0 * double(p_radius) + double(low_x));
+		const float low_z = r_position.z - p_radius;
+		candidate.z = float(double(random->next()) * double(kRandomUnit) * 2.0 * double(p_radius) + double(low_z));
+		// INFERRED: the host's terrain altitude (the top of the level's collision) stands for BF2's heightfield height.
+		// Settle: a BF3 ground-height query for stacked floors.
+		candidate.y = services_.world != nullptr ? services_.world->terrain_altitude(candidate.x, candidate.z) : 0.0f;
+		if (p_member.valid_position(candidate)) {
+			r_position = candidate;
+			return true;
+		}
+	}
+	return false;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (acceptMission: the closest area when the
+// goal is inside it, or within the ignore-commander distance plus its size and not owned; its centre the goto).
+bool SquadCoordinator::accept_mission(SquadMember &r_member) {
+	const SquadStrategy *const strategy = services_.strategy;
+	const bool commander = strategy != nullptr && strategy->is_player_commander(side_ + 1);
+	const int side = side_ + 1;
+	const double now = double(now_) * double(sim::kTickSeconds);
+	bool accepted = false;
+	area_ = nullptr;
+	const SquadArea *const closest = strategy != nullptr ? strategy->closest_area(request_position_, side) : nullptr;
+	if (!commander && closest != nullptr && request_order_ == SquadOrder::Attack && closest->status(side) == 0) {
+		un_assign_squad();
+		return false;
+	}
+	if (!commander && order_ == request_order_ && area_ == closest) {
+		return true;
+	}
+	if (closest != nullptr) {
+		const Vec2 at = closest->position(side);
+		// STAND-IN: the centre takes the area's height where the pin reads the terrain under it, as BF3 levels stack
+		// floors under the terrain (MP_Subway's TDM is underground). Settle: the height BF3 gives an order position.
+		const Vec3 centre{ at.x, closest->height(), at.y };
+		const float slack = services_.settings != nullptr ? services_.settings->ignore_commander_distance_m : 0.0f;
+		bool take = closest->inside(request_position_);
+		if (!take) {
+			take = !(slack + closest->size(side) <= distance(request_position_, centre)) && closest->status(side) != 0;
+		}
+		if (take) {
+			request_position_ = centre;
+			goto_position_ = centre;
+			mission_status_ = SquadMissionStatus::Accepted;
+			order_ = request_order_;
+			area_ = closest;
+			accepted = true;
+		}
+	}
+	if (area_ == nullptr) {
+		Vec3 position = request_position_;
+		if (random_valid_position(r_member, position, kAcceptRadius)) {
+			request_position_ = position;
+			mission_status_ = SquadMissionStatus::Accepted;
+			goto_position_ = position;
+			order_ = request_order_;
+			accepted = true;
+		} else if (r_member.is_bot()) {
+			if (CommunicationAgent *const radio = r_member.bot()->communication()) {
+				radio->enqueue_radio_message(kRadioPositionUnreachable, kRadioChannelLeader, kRadioSquadPriority,
+						kDeclineRadioDelay, 0, now);
+			}
+			if (r_member.is_squad_leader() && services_.squads != nullptr && request_order_ != SquadOrder::None) {
+				services_.squads->decline_commander_order(
+						squad_index_ + 1, order_code(request_order_), r_member.player());
+			}
+			un_assign_squad();
+			update_squad_paths();
+		}
+	}
+	if (!accepted) {
+		return false;
+	}
+	const SquadMember *const leader = squad_leader();
+	// STAND-IN: a human leader gets no commander message on acceptance, as no commander message is ported.
+	// Settle: port SquadManager's commander messages.
+	if (leader != nullptr && leader->is_bot()) {
+		CommunicationAgent *const radio = leader->bot()->communication();
+		if (commander && radio != nullptr) {
+			radio->enqueue_radio_message(kRadioPositionAcknowledged, kRadioChannelLeader, kRadioSquadPriority,
+					kCommanderAckRadioDelay, 0, now);
+		}
+		int message = -1;
+		if (order_ == SquadOrder::Attack) {
+			message = kRadioAttackAccepted;
+		} else if (order_ == SquadOrder::Defend) {
+			message = kRadioDefendAccepted;
+		} else if (order_ == SquadOrder::Move) {
+			message = kRadioMoveAccepted;
+		}
+		if (message != -1) {
+			if (services_.squads != nullptr) {
+				services_.squads->issue_squad_order(squad_index_ + 1, side, order_code(order_), goto_position_);
+				services_.squads->accept_commander_order(squad_index_ + 1, order_code(order_), r_member.player());
+			}
+			if (radio != nullptr) {
+				radio->enqueue_radio_message(
+						message, kRadioChannelSquad, kRadioSquadPriority, kOrderRadioDelay, 0, now);
+			}
+		}
+	}
+	update_squad_paths();
+	// WHY: acceptMission runs inside update's member loop, after the defend window was set, so the window follows the
+	// new mission at once.
+	set_defend_window(defend_window_now());
+	return true;
+}
+
+bool SquadCoordinator::defend_window_now() const {
+	const SquadStrategy *const strategy = services_.strategy;
+	return mission_status_ == SquadMissionStatus::Accepted && strategy != nullptr &&
+			!strategy->is_player_commander(side_ + 1) && order_ == SquadOrder::Defend && area_ != nullptr &&
+			area_->status(side_ + 1) == 0 && !strategy->have_any_owned_and_takeable_control_points((side_ == 0) + 1);
+}
+
+void SquadCoordinator::set_defend_window(bool p_window) {
+	if (p_window && !defend_window_ && services_.patrol != nullptr) {
+		++services_.patrol->windows;
+	}
+	defend_window_ = p_window;
 }
 
 void SquadCoordinator::update_squad_paths() {

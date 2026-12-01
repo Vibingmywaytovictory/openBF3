@@ -136,6 +136,7 @@ public:
 	// INFERRED: an area made from a control point carries BF2's ControlPoint type flag, which openBF3 does not set.
 	// Settle: BF2's area type flags for a Conquest flag area.
 	bool is_control_point() const override { return area_->from_control_point(); }
+	Vec2 position(int p_side) const override { return area_->position(p_side); }
 	Vec3 order_position(int p_map) const override { return area_->order_position(p_map); }
 	float size(int p_side) const override { return area_->size(p_side); }
 	bool inside(const Vec3 &p_position) const override { return area_->is_inside(p_position); }

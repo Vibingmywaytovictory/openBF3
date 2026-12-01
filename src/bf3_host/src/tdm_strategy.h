@@ -70,6 +70,7 @@ public:
 	bool own_all_takeable_control_points(int p_side) const override;
 	bool have_any_owned_and_takeable_control_points(int p_side) const override;
 	int bot_current_area(int p_player_id, int p_side) const override;
+	const ai::SquadArea *closest_area(const ai::Vec3 &p_position, int p_side) const override;
 
 	const ai::StrategyManager &manager() const { return manager_; }
 	const ai::StrategyDecisions &decisions() const { return *decisions_; }

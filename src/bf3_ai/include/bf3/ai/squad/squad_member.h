@@ -53,6 +53,7 @@ public:
 	void move_without_formation();
 	float vehicle_radius() const;
 	bool avoid_artillery(const Vec3 &p_position, int p_side);
+	bool valid_position(const Vec3 &p_position) const;
 	void switch_to_primary_weapon();
 
 private:
@@ -60,7 +61,6 @@ private:
 	void move_to_goal_pos();
 	bool valid_sa_pos(Vec3 &r_position) const;
 	bool valid_sa_pos(const SquadArea &p_area, Vec3 &r_position) const;
-	bool valid_position(const Vec3 &p_position) const;
 	bool is_of_type(InformationType p_type) const;
 	bool follow_squad_leader();
 	void fly_to(const Vec3 &p_goal);

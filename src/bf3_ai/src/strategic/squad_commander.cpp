@@ -32,8 +32,7 @@ void SquadCommanderGame::issue_commander_order(
 		++stats_.refused;
 		return;
 	}
-	squads_.coordinator(p_side, p_squad)
-			.assign_squad(&decisions_.area(area), p_position, squad_order_of(p_order), SquadMissionStatus::Issued);
+	squads_.coordinator(p_side, p_squad).request_mission(squad_order_of(p_order), p_position, &decisions_.area(area));
 	++stats_.orders;
 }
 

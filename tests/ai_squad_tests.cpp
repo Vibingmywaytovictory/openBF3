@@ -301,6 +301,14 @@ struct World final : SquadWorld, SquadService, SquadStrategy {
 		return found != rosters.end() && !found->second.empty() && found->second.front() == p_player.id();
 	}
 	void request_new_commander_order(int, const SquadPlayer &) override {}
+	int accepted_orders = 0;
+	int declined_orders = 0;
+	int declined_commander_orders = 0;
+	std::vector<int> issued_orders;
+	void accept_squad_order(int, const SquadPlayer &) override { ++accepted_orders; }
+	void decline_squad_order(int, const SquadPlayer &) override { ++declined_orders; }
+	void issue_squad_order(int, int, int p_order, const Vec3 &) override { issued_orders.push_back(p_order); }
+	void decline_commander_order(int, int, const SquadPlayer &) override { ++declined_commander_orders; }
 
 	bool is_player_commander(int) const override { return commander; }
 	bool own_all_takeable_control_points(int) const override { return false; }
@@ -374,8 +382,12 @@ struct Region final : SquadArea {
 	Vec3 low{};
 	Vec3 high{};
 	Vec3 order{};
+	Vec2 centre{};
+	int owner = 0;
 	int index() const override { return 6; }
-	int status(int) const override { return 0; }
+	int status(int) const override { return owner; }
+	Vec2 position(int) const override { return centre; }
+	float height() const override { return 2.0f; }
 	bool is_takeable() const override { return true; }
 	bool control_point(Vec3 &, float &) const override { return false; }
 	Vec3 order_position(int) const override { return order; }
@@ -1360,6 +1372,100 @@ TEST_SUITE("ai-squad") {
 		CHECK(presses() == slot_two);
 		player.kit = 0;
 		CHECK(presses() == slot_two);
+	}
+
+	TEST_CASE(
+			"SquadCoordinator::acceptMission from SquadMember::update: a commander's attack on an owned area is "
+			"declined, an order inside or near an area not owned takes it with its centre at its height, else a valid "
+			"point within 30 m, else a bot answers 7 and the squad is unassigned; a bot leader answers 16, 15 or 17") {
+		World world;
+		AllVoices voices;
+		RadioLog log;
+		AIRandom random(AIRandom::seed_for(5, 1));
+		random.init();
+		AiSettings settings;
+		settings.ignore_commander_distance_m = 30.0f;
+		SquadServices services = world.services();
+		services.random = &random;
+		services.settings = &settings;
+		SquadCoordinator squad(services, 0, 0);
+		join_bots(world, squad, { 1, 2 }, { 0.0f, 0.0f, 0.0f });
+		for (const int id : { 1, 2 }) {
+			world.bots[id]->radio = std::make_unique<CommunicationAgent>(voices, log);
+		}
+		REQUIRE(squad.squad_leader() != nullptr);
+		REQUIRE(squad.squad_leader()->player_id() == 1);
+		Region region;
+		region.low = { 0.0f, 0.0f, 0.0f };
+		region.high = { 30.0f, 0.0f, 30.0f };
+		region.centre = { 15.0f, 15.0f };
+		world.closest = &region;
+		const auto heard = [&](int p_id) {
+			std::vector<RadioMessage> out;
+			RadioMessage message;
+			while (world.bots[p_id]->radio->dequeue_radio_message(message)) {
+				out.push_back(message);
+			}
+			return out;
+		};
+
+		squad.request_mission(SquadOrder::Attack, { 10.0f, 0.0f, 10.0f }, &region);
+		CHECK(squad.mission_status() == SquadMissionStatus::Issued);
+		CHECK(squad.requested_order() == SquadOrder::Attack);
+		squad.update(++world.tick);
+		CHECK(squad.mission_status() == SquadMissionStatus::None);
+		CHECK(squad.squad_strategic_area_assignment() == nullptr);
+		CHECK(world.declined_orders == 1);
+		CHECK(world.accepted_orders == 0);
+
+		squad.request_mission(SquadOrder::Defend, { 10.0f, 0.0f, 10.0f }, &region);
+		squad.update(++world.tick);
+		CHECK(squad.mission_status() == SquadMissionStatus::Accepted);
+		CHECK(squad.order() == SquadOrder::Defend);
+		CHECK(squad.squad_strategic_area_assignment() == &region);
+		CHECK(squad.squad_goto_position() == Vec3{ 15.0f, 2.0f, 15.0f });
+		CHECK(world.accepted_orders == 1);
+		REQUIRE(world.issued_orders.size() == 1u);
+		CHECK(world.issued_orders[0] == int(SquadOrder::Defend));
+		std::vector<RadioMessage> said = heard(1);
+		REQUIRE(said.size() == 1u);
+		CHECK(said[0].type == kRadioDefendAccepted);
+		CHECK(said[0].channel == kRadioChannelSquad);
+		CHECK(said[0].send_time == doctest::Approx(double(world.tick) * double(sim::kTickSeconds) + 2.0));
+		CHECK(heard(2).empty());
+
+		squad.un_assign_squad();
+		region.owner = 1;
+		squad.request_mission(SquadOrder::Attack, { 40.0f, 0.0f, 15.0f }, &region);
+		squad.update(++world.tick);
+		CHECK(squad.squad_strategic_area_assignment() == &region);
+		CHECK(squad.squad_goto_position() == Vec3{ 15.0f, 2.0f, 15.0f });
+		said = heard(1);
+		REQUIRE(said.size() == 1u);
+		CHECK(said[0].type == kRadioAttackAccepted);
+
+		squad.un_assign_squad();
+		squad.request_mission(SquadOrder::Move, { 60.0f, 0.0f, 15.0f }, &region);
+		squad.update(++world.tick);
+		CHECK(squad.mission_status() == SquadMissionStatus::Accepted);
+		CHECK(squad.squad_strategic_area_assignment() == nullptr);
+		CHECK(squad.squad_goto_position() == Vec3{ 60.0f, 0.0f, 15.0f });
+		said = heard(1);
+		REQUIRE(said.size() == 1u);
+		CHECK(said[0].type == kRadioMoveAccepted);
+
+		squad.un_assign_squad();
+		world.closest = nullptr;
+		world.invalid_x = -1.0e9f;
+		squad.request_mission(SquadOrder::Move, { 5.0f, 0.0f, 5.0f }, nullptr);
+		squad.update(++world.tick);
+		CHECK(squad.mission_status() == SquadMissionStatus::None);
+		CHECK(world.declined_commander_orders == 1);
+		said = heard(1);
+		REQUIRE(said.size() == 1u);
+		CHECK(said[0].type == kRadioPositionUnreachable);
+		CHECK(said[0].channel == kRadioChannelLeader);
+		world.invalid_x = 1.0e9f;
 	}
 
 	TEST_CASE("SquadMember::isTakingFlag: a live member on its squad's non-owned area's control point, within the "
@@ -2703,7 +2809,7 @@ TEST_SUITE("ai-strategy") {
 		REQUIRE(first.squad_strategic_area_assignment() != nullptr);
 		REQUIRE(second.squad_strategic_area_assignment() != nullptr);
 		CHECK(first.mission_status() == SquadMissionStatus::Issued);
-		CHECK(first.order() == SquadOrder::Move);
+		CHECK(first.requested_order() == SquadOrder::Move);
 		CHECK(first.squad_strategic_area_assignment()->index() == 1);
 		CHECK(second.squad_strategic_area_assignment()->index() == 2);
 		CHECK(first.squad_goto_position().x == 100.0f);
@@ -2833,9 +2939,9 @@ TEST_SUITE("ai-strategy") {
 		const SquadCoordinator &second = squads.coordinator(1, 2);
 		REQUIRE(first.squad_strategic_area_assignment() != nullptr);
 		REQUIRE(second.squad_strategic_area_assignment() != nullptr);
-		CHECK(first.order() == SquadOrder::Defend);
+		CHECK(first.requested_order() == SquadOrder::Defend);
 		CHECK(first.squad_strategic_area_assignment()->index() == 0);
-		CHECK(second.order() == SquadOrder::Attack);
+		CHECK(second.requested_order() == SquadOrder::Attack);
 		CHECK(second.squad_strategic_area_assignment()->index() == 1);
 		CHECK(second.squad_goto_position().x == 150.0f);
 		CHECK(decisions.stats().defend_missions == 1);

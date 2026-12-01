@@ -11,6 +11,7 @@
 
 namespace bf3::ai {
 
+struct AiSettings;
 class AIRandom;
 class CommunicationAgent;
 class InformationManager;
@@ -75,6 +76,13 @@ public:
 	virtual bool is_squad_leader(int p_squad, const SquadPlayer &p_player) const = 0;
 	virtual void request_new_commander_order(int p_squad, const SquadPlayer &p_player) = 0;
 	virtual bool squad_order_position(int, int, Vec3 &) const { return false; }
+	// STAND-IN: the game's answers to a commander's order below are empty in the host, where SquadOrders passes an
+	// accepted order down to the bots and the HUD. Settle: BF3's squad-order messages (analyst question Q-a).
+	virtual void accept_squad_order(int, const SquadPlayer &) {}
+	virtual void decline_squad_order(int, const SquadPlayer &) {}
+	virtual void issue_squad_order(int, int, int, const Vec3 &) {}
+	virtual void accept_commander_order(int, int, const SquadPlayer &) {}
+	virtual void decline_commander_order(int, int, const SquadPlayer &) {}
 };
 
 struct SquadOrderRequest {
@@ -93,6 +101,7 @@ public:
 	virtual int status(int p_side) const = 0;
 	virtual bool is_takeable() const = 0;
 	virtual bool control_point(Vec3 &r_position, float &r_radius) const = 0;
+	virtual Vec2 position(int) const { return {}; }
 	virtual bool is_control_point() const { return false; }
 	virtual Vec3 order_position(int) const { return {}; }
 	virtual float size(int) const { return 0.0f; }
@@ -158,6 +167,7 @@ struct SquadServices {
 	const WaypointAreas *waypoint_areas = nullptr;
 	SquadPatrolCounts *patrol = nullptr;
 	SquadArtillery *artillery = nullptr;
+	const AiSettings *settings = nullptr;
 	FormationTuning formation;
 };
 

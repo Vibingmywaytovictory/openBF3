@@ -52,8 +52,8 @@ bool BotSquad::is_squad_leader() const {
 	return player != nullptr && squads_ != nullptr && squad_id_ != 0 && squads_->is_squad_leader(squad_id_, *player);
 }
 
-// STAND-IN: issuing, receiving, accepting and declining orders as order weights, and SquadOrders below, are openBF3's
-// own; the pin requests a mission and accepts it in acceptMission. Settle: follow BotSquad and SquadCoordinator @c47317b.
+// STAND-IN: issuing and receiving orders as order weights, and SquadOrders below passing an order acceptMission took
+// down to the squad's bots, are openBF3's own. Settle: follow BotSquad @c47317b.
 bool BotSquad::able() const {
 	const SquadPlayer *const player = world_->player(bot_->player_id());
 	return player != nullptr && player->is_alive() && !player->is_man_down();
@@ -169,6 +169,7 @@ SquadOrders::SquadOrders(
 	for (int side = 1; side <= 2; ++side) {
 		sent_[size_t(side - 1)].assign(size_t(squads_.coordinator_count(side)), SquadOrder::None);
 		arrived_[size_t(side - 1)].assign(size_t(squads_.coordinator_count(side)), 0);
+		status_[size_t(side - 1)].assign(size_t(squads_.coordinator_count(side)), SquadMissionStatus::None);
 	}
 }
 
@@ -315,20 +316,13 @@ void SquadOrders::update(sim::Tick p_tick, float p_near_m, SquadCohesion &r_cohe
 			const SquadMember *const leader = squad.squad_leader();
 			BotSquad *const lead = leader != nullptr && leader->is_bot() ? bot_squad(leader->player_id()) : nullptr;
 			sim::Tick &since = arrived_[size_t(side - 1)][size_t(q - 1)];
-			bool issued = false;
-			if (squad.mission_status() == SquadMissionStatus::Issued) {
+			SquadMissionStatus &was = status_[size_t(side - 1)][size_t(q - 1)];
+			const SquadMissionStatus status = squad.mission_status();
+			if (was != status &&
+					(status == SquadMissionStatus::Accepted ||
+							(was == SquadMissionStatus::Issued && status == SquadMissionStatus::None))) {
 				++stats_.issued;
-				if (lead == nullptr) {
-					squad.un_assign_squad();
-				} else if (squad.order() == SquadOrder::Attack) {
-					lead->recieve_attack_commander_order(squad, sink_);
-				} else if (squad.order() == SquadOrder::Defend) {
-					lead->recieve_defend_commander_order(squad, sink_);
-				} else {
-					lead->recieve_move_commander_order(squad, sink_);
-				}
-				issued = squad.mission_status() == SquadMissionStatus::Accepted;
-				++(issued ? stats_.accepted : stats_.declined);
+				++(status == SquadMissionStatus::Accepted ? stats_.accepted : stats_.declined);
 				since = 0;
 			} else if (squad.mission_status() == SquadMissionStatus::Accepted &&
 					(lead == nullptr || (arrived(squad, p_tick, since) && !held_until_taken(squad)))) {
@@ -336,11 +330,17 @@ void SquadOrders::update(sim::Tick p_tick, float p_near_m, SquadCohesion &r_cohe
 				++stats_.completed;
 				since = 0;
 			}
-			const SquadOrder order = squad.number_of_squad_members() > 0 ? table_order(squad) : SquadOrder::None;
+			was = squad.mission_status();
 			SquadOrder &sent = sent_[size_t(side - 1)][size_t(q - 1)];
+			// WHY: while a commander's order waits for acceptMission the squad keeps its last order, as BF2's game
+			// changes a squad's order only when acceptMission issues the new one.
+			SquadOrder order = squad.number_of_squad_members() > 0 ? table_order(squad) : SquadOrder::None;
+			if (squad.mission_status() == SquadMissionStatus::Issued) {
+				order = sent;
+			}
 			if (order != sent) {
 				sent = order;
-				if (sink_ != nullptr && !issued) {
+				if (sink_ != nullptr) {
 					const SquadArea *area = squad.squad_strategic_area_assignment();
 					sink_->squad_order(
 							side, q, order, area != nullptr ? area->index() : -1, squad.squad_goto_position());

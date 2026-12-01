@@ -101,7 +101,6 @@ void SquadMember::set_have_path(bool p_have_path) {
 	needs_path_ = !p_have_path;
 }
 
-// STAND-IN: of the pin's update, acceptMission is not here (SquadOrders accepts). Settle: port it.
 void SquadMember::update(sim::Tick p_tick) {
 	update_member_pos();
 	if (p_tick > path_check_tick_ + kPathCheckTicks) {
@@ -141,6 +140,24 @@ void SquadMember::update(sim::Tick p_tick) {
 	}
 	if (bot_ != nullptr && !bot_->is_firing()) {
 		switch_to_primary_weapon();
+	}
+	if (squad_->mission_status() == SquadMissionStatus::Issued) {
+		SquadMember *member = squad_->squad_leader();
+		if (member == nullptr || !member->player().is_alive() || member->player().is_man_down()) {
+			member = this;
+			if (!player_->is_alive() || player_->is_man_down()) {
+				member = nullptr;
+			}
+		}
+		if (member != nullptr) {
+			SquadService *const engine = squad_->services().squads;
+			const bool accepted = squad_->accept_mission(*member);
+			if (engine != nullptr && accepted) {
+				engine->accept_squad_order(squad_index_ + 1, *player_);
+			} else if (engine != nullptr) {
+				engine->decline_squad_order(squad_index_ + 1, *player_);
+			}
+		}
 	}
 	if (squad_->formation().is_in_formation(member_index_)) {
 		move_with_formation();

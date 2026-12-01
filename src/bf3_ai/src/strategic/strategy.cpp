@@ -436,8 +436,13 @@ void StrategyDecisions::send(Sai &r_sai, SquadCoordinator &r_squad, size_t p_are
 	const Vec3 at = areas_[p_area].area().order_position(0);
 	Commander *const commander = r_sai.services().commander;
 	const uint16_t target = uint16_t(p_area + 1u);
+	// WHY: requestMission takes no order for a squad that has a mission, and the Hunt re-tasks such a squad, so it is
+	// let go first.
+	if (r_squad.mission_status() != SquadMissionStatus::None) {
+		r_squad.un_assign_squad();
+	}
 	if (commander == nullptr) {
-		r_squad.assign_squad(&areas_[p_area], at, p_order, SquadMissionStatus::Issued);
+		r_squad.request_mission(p_order, at, &areas_[p_area]);
 	} else if (p_order == SquadOrder::Attack) {
 		commander->give_attack_order(at, r_squad.squad_id() + 1, r_sai.side(), target);
 	} else if (p_order == SquadOrder::Defend) {

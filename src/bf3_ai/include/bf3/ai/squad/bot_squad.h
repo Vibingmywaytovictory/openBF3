@@ -119,6 +119,7 @@ private:
 	sim::Tick wait_ticks_ = 0;
 	std::array<std::vector<SquadOrder>, 2> sent_;
 	std::array<std::vector<sim::Tick>, 2> arrived_;
+	std::array<std::vector<SquadMissionStatus>, 2> status_;
 	SquadOrderStats stats_;
 };
 

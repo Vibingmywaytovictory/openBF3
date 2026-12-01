@@ -58,6 +58,11 @@ public:
 	bool roger_that_position_message() const { return roger_that_position_message_; }
 	void set_roger_that_position_message(bool p_roger) { roger_that_position_message_ = p_roger; }
 	void request_squad_leader_mission(const Vec3 &p_position);
+	void request_mission(SquadOrder p_order, const Vec3 &p_position, const SquadArea *p_target);
+	bool accept_mission(SquadMember &r_member);
+	bool random_valid_position(const SquadMember &p_member, Vec3 &r_position, float p_radius);
+	SquadOrder requested_order() const { return request_order_; }
+	const Vec3 &requested_position() const { return request_position_; }
 	void add_squad_member(SquadPlayer &r_player);
 	bool remove_squad_member(int p_player_id);
 	void update_squad_leader();
@@ -82,6 +87,8 @@ public:
 
 private:
 	void on_leader_changed();
+	bool defend_window_now() const;
+	void set_defend_window(bool p_window);
 
 	SquadServices services_;
 	std::vector<std::unique_ptr<SquadMember>> members_;
@@ -104,6 +111,8 @@ private:
 	sim::Tick need_order_message_tick_ = 0;
 	Vec3 leader_goto_position_{};
 	bool roger_that_position_message_ = false;
+	Vec3 request_position_{};
+	SquadOrder request_order_ = SquadOrder::None;
 };
 
 }

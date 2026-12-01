@@ -29,6 +29,12 @@ inline constexpr int kRadioNeedOrders = 14;
 inline constexpr int kRadioChannelSquad = 3;
 inline constexpr int kRadioChannelLeader = 4;
 inline constexpr unsigned kRadioSquadPriority = 3;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (acceptMission's types 16, 15 and 17 on
+// channel 3 for an accepted attack, defend and move order).
+// INFERRED: the names are read off where the pin sends each number. Settle: BF2's radio message names.
+inline constexpr int kRadioAttackAccepted = 16;
+inline constexpr int kRadioDefendAccepted = 15;
+inline constexpr int kRadioMoveAccepted = 17;
 
 struct RadioMessageSettings {
 	int type = 0;
