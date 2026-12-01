@@ -25,9 +25,8 @@ bool may_take_seat(const LevelVehicleKind &p_kind, const LevelVehicleSpawner &p_
 	if (!team_admits(p_vehicle.team, p_rider.team)) {
 		return false;
 	}
-	// STAND-IN: an occupied seat refuses everyone, where notes R10-E-entry A3 and D4 let a human take a bot's seat
-	// and move the bot on. Settle: build D4's displacement.
-	if (p_vehicle.occupants[p_seat] != net::kNoVehicleOccupant) {
+	// SOURCE: notes R10-E-entry A3 (an empty seat, or a human taking a bot's seat).
+	if (p_vehicle.occupants[p_seat] != net::kNoVehicleOccupant && (p_rider.ai || !p_vehicle.ai_occupants[p_seat])) {
 		return false;
 	}
 	const core::gameplay::VehicleSeatDef &seat = p_kind.seat_defs[p_seat];
@@ -52,6 +51,18 @@ bool may_take_seat(const LevelVehicleKind &p_kind, const LevelVehicleSpawner &p_
 std::optional<uint8_t> entry_seat(const LevelVehicleKind &p_kind, const LevelVehicleSpawner &p_spawner,
 		const EntryVehicle &p_vehicle, const VehicleRider &p_rider) {
 	for (uint8_t k = 0; k < p_kind.seats; ++k) {
+		if (may_take_seat(p_kind, p_spawner, p_vehicle, k, p_rider)) {
+			return k;
+		}
+	}
+	return std::nullopt;
+}
+
+// SOURCE: notes R10-E-entry D2 (the next seat after the current one in entry order that passes rule A, wrapping).
+std::optional<uint8_t> next_entry_seat(const LevelVehicleKind &p_kind, const LevelVehicleSpawner &p_spawner,
+		const EntryVehicle &p_vehicle, uint8_t p_from, const VehicleRider &p_rider) {
+	for (uint8_t step = 1; step < p_kind.seats; ++step) {
+		const uint8_t k = uint8_t((p_from + step) % p_kind.seats);
 		if (may_take_seat(p_kind, p_spawner, p_vehicle, k, p_rider)) {
 			return k;
 		}

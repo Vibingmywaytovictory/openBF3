@@ -393,6 +393,14 @@ struct GameServer::Impl {
 				soldiers.teleport(slot, moved);
 			}
 		}
+		for (const auto &[slot, at] : vehicles.take_put_out()) {
+			if (slot < slots.size() && slots[slot].used && soldiers.alive(slot)) {
+				sim::SoldierState moved = soldiers[slot].state;
+				moved.position = at;
+				moved.velocity = {};
+				soldiers.teleport(slot, moved);
+			}
+		}
 		for (const uint32_t node : vehicles.take_destroyed_spawners()) {
 			if (TdmRules *rules = match.rules()) {
 				rules->vehicle_spawner_destroyed(node);

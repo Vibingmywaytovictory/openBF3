@@ -26,7 +26,8 @@ sim::Vec3 rotate(const std::array<float, 4> &p_q, const sim::Vec3 &p_v) {
 }
 
 EntryVehicle entry_vehicle(const ServerVehicle &p_vehicle) {
-	return EntryVehicle{ p_vehicle.live, p_vehicle.team, p_vehicle.health.condition, p_vehicle.occupants };
+	return EntryVehicle{ p_vehicle.live, p_vehicle.team, p_vehicle.health.condition, p_vehicle.occupants,
+		p_vehicle.occupant_ai };
 }
 
 ServerVehicles::ServerVehicles() {
@@ -60,6 +61,7 @@ core::Status ServerVehicles::rebuild() {
 	obstacles_.clear();
 	wrecks_.clear();
 	destroyed_spawners_.clear();
+	put_out_.clear();
 	use_held_.fill(0);
 	seat_held_.fill(0);
 	sent_tick_.reset();
@@ -243,14 +245,47 @@ std::optional<sim::Vec3> ServerVehicles::use(size_t p_slot, const sim::Command &
 		return out;
 	}
 	if (const std::optional<VehicleSeat> chosen = entry_choice(p_soldier.position, p_rider)) {
-		ServerVehicle &v = vehicles_[chosen->vehicle];
-		if (const std::optional<uint8_t> team = team_on_entry(entry_vehicle(v), p_rider)) {
-			v.team = *team;
-		}
-		v.occupants[chosen->seat] = uint8_t(p_slot);
-		++stats_.entries;
+		take_seat(*chosen, p_slot, p_rider, p_motor);
 	}
 	return std::nullopt;
+}
+
+// SOURCE: notes R10-E-entry D4 (a human entering a bot's seat from outside moves the bot to its next allowed seat, or
+// puts it out when it has none).
+void ServerVehicles::take_seat(
+		const VehicleSeat &p_seat, size_t p_slot, const VehicleRider &p_rider, const sim::SoldierMotor &p_motor) {
+	ServerVehicle &v = vehicles_[p_seat.vehicle];
+	if (const std::optional<uint8_t> team = team_on_entry(entry_vehicle(v), p_rider)) {
+		v.team = *team;
+	}
+	const uint8_t bot = v.occupants[p_seat.seat];
+	const std::optional<sim::Vec3> bot_exit =
+			bot != net::kNoVehicleOccupant ? exit_position(bot, p_motor) : std::nullopt;
+	v.occupants[p_seat.seat] = uint8_t(p_slot);
+	v.occupant_ai[p_seat.seat] = p_rider.ai;
+	++stats_.entries;
+	if (bot == net::kNoVehicleOccupant) {
+		return;
+	}
+	const LevelVehicleSpawner &spawner = level_->spawners[p_seat.vehicle];
+	if (const std::optional<uint8_t> next = next_entry_seat(
+				level_->kinds[spawner.kind], spawner, entry_vehicle(v), p_seat.seat, VehicleRider{ v.team, true })) {
+		v.occupants[*next] = bot;
+		v.occupant_ai[*next] = true;
+		++stats_.bots_moved_on;
+		return;
+	}
+	if (bot_exit) {
+		put_out_.emplace_back(bot, *bot_exit);
+	}
+	++stats_.bots_put_out;
+	++stats_.exits;
+}
+
+std::vector<std::pair<uint8_t, sim::Vec3>> ServerVehicles::take_put_out() {
+	std::vector<std::pair<uint8_t, sim::Vec3>> out;
+	out.swap(put_out_);
+	return out;
 }
 
 // STAND-IN: Use enters the nearest vehicle by centre of mass within its largest EntryRadius that has a seat rule A
@@ -292,8 +327,16 @@ void ServerVehicles::switch_seat(size_t p_slot, std::optional<uint8_t> p_wanted,
 	if (!may_take_seat(level_->kinds[spawner.kind], spawner, entry_vehicle(v), *p_wanted, p_rider)) {
 		return;
 	}
+	const uint8_t bot = v.occupants[*p_wanted];
 	vacate(*seat);
 	v.occupants[*p_wanted] = uint8_t(p_slot);
+	v.occupant_ai[*p_wanted] = p_rider.ai;
+	// SOURCE: notes R10-E-entry D4 checker (a seat key onto a bot's seat swaps the bot into the mover's old seat).
+	if (bot != net::kNoVehicleOccupant) {
+		v.occupants[seat->seat] = bot;
+		v.occupant_ai[seat->seat] = true;
+		++stats_.bots_moved_on;
+	}
 	++stats_.seat_switches;
 }
 

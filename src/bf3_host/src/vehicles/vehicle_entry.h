@@ -20,6 +20,7 @@ struct EntryVehicle {
 	uint8_t team = 0;
 	sim::vehicles::VehicleCondition condition = sim::vehicles::VehicleCondition::Healthy;
 	std::array<uint8_t, net::kMaxVehicleSeats> occupants{};
+	std::array<bool, net::kMaxVehicleSeats> ai_occupants{};
 };
 
 bool team_admits(uint8_t p_vehicle_team, uint8_t p_rider_team);
@@ -31,6 +32,9 @@ bool may_take_seat(const LevelVehicleKind &p_kind, const LevelVehicleSpawner &p_
 
 std::optional<uint8_t> entry_seat(const LevelVehicleKind &p_kind, const LevelVehicleSpawner &p_spawner,
 		const EntryVehicle &p_vehicle, const VehicleRider &p_rider);
+
+std::optional<uint8_t> next_entry_seat(const LevelVehicleKind &p_kind, const LevelVehicleSpawner &p_spawner,
+		const EntryVehicle &p_vehicle, uint8_t p_from, const VehicleRider &p_rider);
 
 uint8_t spawned_vehicle_team(
 		const LevelVehicleKind &p_kind, const LevelVehicleSpawner &p_spawner, uint8_t p_spawner_team);

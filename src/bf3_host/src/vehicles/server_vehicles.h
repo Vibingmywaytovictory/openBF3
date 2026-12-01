@@ -40,6 +40,8 @@ struct ServerVehicleStats {
 	uint64_t entries = 0;
 	uint64_t exits = 0;
 	uint64_t seat_switches = 0;
+	uint64_t bots_moved_on = 0;
+	uint64_t bots_put_out = 0;
 	uint64_t step_failures = 0;
 	uint64_t spawn_failures = 0;
 	uint64_t restart_failures = 0;
@@ -78,6 +80,7 @@ struct ServerVehicle {
 	bool counting = false;
 	uint32_t spawn_requests = 0;
 	std::array<uint8_t, net::kMaxVehicleSeats> occupants{};
+	std::array<bool, net::kMaxVehicleSeats> occupant_ai{};
 	sim::VehicleCommand command;
 	std::array<sim::Command, net::kMaxVehicleSeats> seat_commands{};
 	sim::vehicles::ArmamentState armament;
@@ -134,6 +137,7 @@ public:
 	void step_health(sim::Tick p_tick, std::span<const sim::Vec3> p_soldiers);
 	void set_water(const sim::WaterSurface *p_water) { water_ = p_water; }
 	std::vector<uint8_t> take_thrown_out();
+	std::vector<std::pair<uint8_t, sim::Vec3>> take_put_out();
 	void take_hits(Gunplay &r_gunplay, std::vector<sim::weapons::DamageEvent> &r_damage);
 	void run_over(sim::Tick p_tick, size_t p_slot, std::span<const sim::ObstacleContact> p_contacts);
 	const sim::VehicleObstacles &obstacles() const { return obstacles_; }
@@ -168,6 +172,8 @@ private:
 	void vacate(const VehicleSeat &p_seat);
 	void exit(const VehicleSeat &p_seat);
 	void switch_seat(size_t p_slot, std::optional<uint8_t> p_wanted, const VehicleRider &p_rider);
+	void take_seat(
+			const VehicleSeat &p_seat, size_t p_slot, const VehicleRider &p_rider, const sim::SoldierMotor &p_motor);
 	core::Status rebuild();
 	void strike(const VehicleStrike &p_strike, Gunplay &r_gunplay);
 	void kill_crew(size_t p_vehicle, uint8_t p_attacker, uint16_t p_def, sim::weapons::SimTime p_time,
@@ -187,6 +193,7 @@ private:
 	std::shared_ptr<const sim::StaticWorldShapes> shapes_;
 	const sim::WaterSurface *water_ = nullptr;
 	std::vector<uint8_t> thrown_out_;
+	std::vector<std::pair<uint8_t, sim::Vec3>> put_out_;
 	float modifier_ = 1.0f;
 	std::unique_ptr<sim::VehicleWorld> world_;
 	std::vector<ServerVehicle> vehicles_;
