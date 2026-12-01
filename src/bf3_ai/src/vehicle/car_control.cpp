@@ -2,6 +2,8 @@
 // EntryCarMoveTo.cpp, EntryTankMoveTo.cpp and AIBot/BotNavigation.cpp (checkProgress) @c47317b
 #include "bf3/ai/vehicle/car_control.h"
 
+#include "bf3/ai/actionplan/action_inline.h"
+
 #include "bf3/core/math.h"
 
 #include <algorithm>
@@ -28,18 +30,6 @@ float sign_of(float p_value) {
 
 float dot2(const Vec2 &p_a, const Vec2 &p_b) {
 	return p_a.x * p_b.x + p_a.y * p_b.y;
-}
-
-Vec2 normalised(Vec2 p_v) {
-	const float length_sq = dot2(p_v, p_v);
-	if (std::fabs(length_sq - 1.0f) < 1.1920929e-07f) {
-		return p_v;
-	}
-	if (std::fabs(length_sq) < 1.4210855e-14f) {
-		return {};
-	}
-	const float inverse = 1.0f / std::sqrt(length_sq);
-	return { p_v.x * inverse, p_v.y * inverse };
 }
 
 float unsigned_angle(const Vec2 &p_from, const Vec2 &p_to) {
@@ -805,7 +795,8 @@ float CarAngleDiff::largest(
 		const Vec3 &from = i == 0 ? p_position : p_points[i - 1];
 		const Vec3 &to = p_points[i];
 		covered += length(from, to);
-		const Vec2 leg = normalised({ to[0] - from[0], to[2] - from[2] });
+		Vec2 leg{ to[0] - from[0], to[2] - from[2] };
+		normalize(leg);
 		out = std::max(out, unsigned_angle(p_facing, leg));
 	}
 	largest_ = out;

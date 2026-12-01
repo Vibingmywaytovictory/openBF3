@@ -1,7 +1,9 @@
 #include <doctest/doctest.h>
 
+#include "ai_knowledge_fakes.h"
 #include "bf3/ai/actionplan/conditions.h"
 #include "bf3/ai/actionplan/flow_control.h"
+#include "bf3/ai/actionplan/object_conditions.h"
 
 #include <memory>
 #include <string>
@@ -27,6 +29,19 @@ struct ClockBot final : PlanBot {
 	BotLodLevel lod_level() const override { return BotLodLevel::Full; }
 	double game_time() const override { return now; }
 	InfantryBody *infantry() override { return nullptr; }
+};
+
+struct KnowingBot final : PlanBot {
+	DirectInterpreter interpreter;
+	uint32_t equipment = kNoHandle;
+	const InformationManager *known = nullptr;
+	const PlanInterpreter &plan_interpreter() const override { return interpreter; }
+	bool is_just_spawned() override { return false; }
+	BotLodLevel lod_level() const override { return BotLodLevel::Full; }
+	double game_time() const override { return 0.0; }
+	InfantryBody *infantry() override { return nullptr; }
+	uint32_t current_equipment() const override { return equipment; }
+	const InformationManager *information() const override { return known; }
 };
 
 struct Step final : BAPStatement {
@@ -83,6 +98,67 @@ Result run(BAPStatement &r_statement, PlanBot &r_bot) {
 }
 
 TEST_SUITE("ai-actionplan") {
+	TEST_CASE("BAPConObject and BAPConPoint conditions: distance in 3-D, flat and outside, exists, health, speed, man "
+			  "down, moved, in front, behind, point in front, point distance and object-to-point distance") {
+		test::Knowledge knowledge;
+		test::FakeObject me;
+		test::FakeObject them;
+		them.where = { 0.0f, 4.0f, 3.0f };
+		KnowingBot bot;
+		bot.equipment = knowledge.soldier(me, 1);
+		bot.known = &knowledge.information;
+		const uint32_t target = knowledge.soldier(them, 1);
+
+		CHECK(BAPConObjectDistance(target, 5.01f, false, false, false).evaluate(bot));
+		CHECK_FALSE(BAPConObjectDistance(target, 4.99f, false, false, false).evaluate(bot));
+		CHECK(BAPConObjectDistance(target, 3.01f, false, true, false).evaluate(bot));
+		CHECK(BAPConObjectDistance(target, 4.0f, false, false, true).evaluate(bot));
+		CHECK_FALSE(BAPConObjectDistance(target, 5.5f, 6.0f, false, false).evaluate(bot));
+		BAPConObjectDistance measured(target, 10.0f, false, false, false);
+		measured.evaluate(bot);
+		CHECK(measured.last_distance_sq() == doctest::Approx(25.0f));
+		CHECK(BAPConObjectDistance(kNoHandle, 1.0f, false, false, false).evaluate(bot));
+
+		CHECK(BAPConObjectExists(target).evaluate(bot));
+		CHECK_FALSE(BAPConObjectExists(kNoHandle).evaluate(bot));
+		CHECK_FALSE(BAPConObjectHealth(target, 0.5f).evaluate(bot));
+		them.body.hp = 40.0f;
+		CHECK(BAPConObjectHealth(target, 0.5f).evaluate(bot));
+		CHECK(BAPConObjectSpeed(target, 7.0f).evaluate(bot));
+		CHECK_FALSE(BAPConObjectSpeed(target, 5.0f).evaluate(bot));
+		CHECK_FALSE(BAPConObjectSpeed(kNoHandle, 5.0f).evaluate(bot));
+		CHECK_FALSE(BAPConObjectManDown(target).evaluate(bot));
+		them.body.down = true;
+		CHECK(BAPConObjectManDown(target).evaluate(bot));
+
+		BAPConObjectMoved moved(target, 2.0f);
+		CHECK(moved.evaluate(bot));
+		CHECK_FALSE(moved.evaluate(bot));
+		them.where = { 0.0f, 4.0f, 6.0f };
+		CHECK(moved.evaluate(bot));
+
+		CHECK(BAPConObjectInFront(target, 0.0f, 0.5f).evaluate(bot));
+		CHECK_FALSE(BAPConObjectInFront(target, 0.0f, 0.9f).evaluate(bot));
+		CHECK(BAPConObjectBehind(target, 0.0f, false).evaluate(bot));
+		CHECK_FALSE(BAPConObjectBehind(target, -1.5f, false).evaluate(bot));
+		CHECK(BAPConPointInFront({ 0.0f, 0.0f, 10.0f }, 1.0f, 0.9f).evaluate(bot));
+		CHECK_FALSE(BAPConPointInFront({ 10.0f, 0.0f, 0.0f }, 1.0f, 0.9f).evaluate(bot));
+		CHECK(BAPConPointInFront({ 0.0f, 0.0f, 10.0f }, 1.0f, 0.9f).condition_type() ==
+				BAPConditionType::ObjectInFront);
+
+		CHECK(BAPConPointDistance({ 3.0f, 0.0f, 4.0f }, 5.0f, false).evaluate(bot));
+		CHECK(BAPConPointDistance({ 3.0f, 9.0f, 4.0f }, 5.0f, true).evaluate(bot));
+		CHECK_FALSE(BAPConPointDistance({ 3.0f, 9.0f, 4.0f }, 5.0f, false).evaluate(bot));
+		CHECK_FALSE(BAPConPointDistance({ 3.0f, 0.0f, 4.0f }, 5.5f, 9.0f, false).evaluate(bot));
+		CHECK(BAPConObjectDistanceToPoint({ 0.0f, 4.0f, 0.0f }, target, 6.5f, false, false).evaluate(bot));
+		CHECK(BAPConObjectDistanceToPoint({ 0.0f, 100.0f, 0.0f }, target, 6.5f, false, true).evaluate(bot));
+		CHECK_FALSE(BAPConObjectDistanceToPoint({ 0.0f, 4.0f, 0.0f }, target, 7.0f, 9.0f, false, false).evaluate(bot));
+
+		KnowingBot blind;
+		CHECK_FALSE(BAPConObjectExists(target).evaluate(blind));
+		CHECK(BAPConObjectDistance(target, 1.0f, false, false, false).evaluate(blind));
+	}
+
 	TEST_CASE("serial combiner: a child runs until it finishes, then the next; the last one finishes the combiner") {
 		ClockBot bot;
 		std::vector<std::string> log;

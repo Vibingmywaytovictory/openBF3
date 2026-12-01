@@ -118,6 +118,7 @@ enum class BAPConditionType : int {
 };
 
 class InfantryBody;
+class InformationManager;
 class PlanInterpreter;
 
 class PlanBot {
@@ -128,6 +129,8 @@ public:
 	virtual BotLodLevel lod_level() const = 0;
 	virtual double game_time() const = 0;
 	virtual InfantryBody *infantry() = 0;
+	virtual uint32_t current_equipment() const { return kNoHandle; }
+	virtual const InformationManager *information() const { return nullptr; }
 };
 
 class BotScript {
