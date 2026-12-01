@@ -1,10 +1,12 @@
 #pragma once
 
+#include "bf3/ai/actionplan/vehicle_actions.h"
 #include "bf3/ai/vehicle/car_control.h"
 #include "bf3/host/ai_debug.h"
 #include "bf3/sim/command.h"
 #include "bf3/sim/nav_query.h"
 #include "bf3/sim/sim_types.h"
+#include "bot_vehicle_plan.h"
 
 #include <array>
 #include <cstdint>
@@ -38,7 +40,7 @@ public:
 private:
 	void request(TdmShared &r_shared, uint8_t p_slot, const LevelVehicleKind &p_kind, const sim::Vec3 &p_from,
 			float p_radius, const sim::Vec3 &p_goal);
-	void release(float p_forward_speed, sim::Command &r_cmd);
+	void release(TdmShared &r_shared, sim::Command &r_cmd);
 	void trace(AiDriveRecord *r_trace, AiDriveState p_state, const std::optional<sim::Vec3> &p_goal, float p_arrive_m,
 			float p_to_goal, const sim::Command &p_cmd) const;
 	uint32_t steer_corners(sim::NavQuery &r_query, const LevelVehicleKind &p_kind, const sim::Vec3 &p_position,
@@ -62,6 +64,8 @@ private:
 	ai::CarAngleDiff angles_;
 	uint32_t path_requests_ = 0;
 	uint32_t path_failures_ = 0;
+	VehiclePlanBot plan_;
+	ai::BAPAResetControls stop_{ true, false, false, 0 };
 };
 
 }

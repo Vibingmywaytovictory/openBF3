@@ -4,6 +4,7 @@
 #include "../tdm_bot_body.h"
 #include "../tdm_bot_common.h"
 #include "../tdm_bot_shared.h"
+#include "bf3/ai/actionplan/misc_actions.h"
 #include "bf3/ai/main/bot_skill.h"
 #include "bf3/core/math.h"
 #include "bf3/host/gunplay.h"
@@ -15,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 namespace bf3::host {
 
@@ -35,6 +37,18 @@ struct Seated {
 	VehicleSeat seat;
 	uint16_t kind = 0;
 	const LevelVehicleKind *model = nullptr;
+};
+
+// STAND-IN: an automatic seat weapon's hold starts on this gunner's precision test, where the pin's fire plan starts
+// it on BAPCConPrecision over the seat's AI weapon. Settle: an AI armament on the host's seats.
+class SeatPrecision final : public ai::BAPCondition {
+public:
+	explicit SeatPrecision(bool p_precise) : precise_(p_precise) {}
+	bool evaluate(ai::PlanBot &) override { return precise_; }
+	ai::BAPConditionType condition_type() const override { return ai::BAPConditionType::Precision; }
+
+private:
+	bool precise_ = false;
 };
 
 std::optional<Seated> seated_in(const TdmShared &p_shared, uint8_t p_slot) {
@@ -283,14 +297,29 @@ bool BotGunner::command(tdm_bot::BotBody &r_body, sim::Tick p_tick, bool p_fire,
 	// STAND-IN: the precision is the pin's WeaponTemplate default allowedDeviation (0.5 m), as BF3 data has none, and
 	// BBPFireInfantery's 1 m for a vehicle's splash weapon at a soldier. Settle: a per-weapon precision from BF3 data.
 	const float precision = soldier && t->explosion_radius != 0.0f ? kSplashSoldierPrecision : t->allowed_deviation;
-	if (!ai::fire_precise(vec::normalize(frame.forward), aim, range, precision, close_vehicle)) {
-		return true;
-	}
-	// STAND-IN: a single-shot or burst seat weapon has its trigger let go every other tick, openBF3's own press rule.
-	// Settle: BF2's Trigger and TriggerContinously entries for a single-shot weapon.
+	const bool precise = ai::fire_precise(vec::normalize(frame.forward), aim, range, precision, close_vehicle);
 	const bool automatic =
 			table->defs[def].mode_count > 0 && table->defs[def].modes[0].logic == core::gameplay::FireLogic::Automatic;
-	if (automatic || p_tick % 2u == 0u) {
+	// STAND-IN: a single-shot or burst seat weapon has its trigger let go every other tick, openBF3's own press rule.
+	// Settle: BF2's Trigger entry for a single-shot weapon on a host seat.
+	bool press = precise && !automatic && p_tick % 2u == 0u;
+	if (automatic) {
+		VehiclePlanBot::Hull plan_hull;
+		plan_hull.transform = hull;
+		plan_hull.velocity = vehicle_velocity(vehicles, in->seat.vehicle);
+		plan_hull.side = int(view.team(slot));
+		const bool tracked = in->model->model != nullptr && land_tracked(*in->model->model);
+		plan_.place(tracked ? ai::PlanVehicle::Tank : ai::PlanVehicle::Car, p_tick, plan_hull);
+		ai::BAPATriggerContinously hold(ai::PlayerInputMap::Fire, std::make_unique<SeatPrecision>(precise), nullptr,
+				nullptr, 0, 0, plan_.game_time(), 0.0);
+		bool ok = false;
+		bool finished = false;
+		if (plan_.run(hold, ok, finished) && ok) {
+			r_shared.count(&TdmBotStats::vehicle_trigger_entries);
+		}
+		press = ok && plan_.controls().input(ai::PlayerInputMap::Fire) != 0.0f;
+	}
+	if (press) {
 		r_cmd.buttons |= sim::buttons::kFire;
 		r_shared.count(&TdmBotStats::vehicle_fire_ticks);
 	}

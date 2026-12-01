@@ -61,7 +61,9 @@ target_sources(bf3_host PRIVATE
     src/vehicles/bot_crew.h
     src/vehicles/bot_crew.cpp
     src/vehicles/bot_driver.h
+    src/vehicles/bot_vehicle_plan.h
     src/vehicles/bot_driver.cpp
+    src/vehicles/bot_vehicle_plan.cpp
     src/vehicles/bot_gunner.h
     src/vehicles/bot_gunner.cpp
     src/vehicles/vehicle_nav.h

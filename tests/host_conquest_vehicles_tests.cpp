@@ -67,6 +67,8 @@ struct JeepRun {
 	uint64_t get_outs = 0;
 	uint64_t class_switches = 0;
 	uint64_t fire_ticks = 0;
+	uint64_t reset_entries = 0;
+	uint64_t trigger_entries = 0;
 	uint64_t seat_shots = 0;
 	uint64_t seat_hits = 0;
 	sim::Tick first_fire = 0;
@@ -183,6 +185,8 @@ JeepRun run_jeeps(const tt::TdmLevel &p_level, uint64_t p_seed, bool p_seat_fire
 	out.get_outs = stats->vehicle_get_outs.load();
 	out.class_switches = stats->vehicle_class_switches.load();
 	out.fire_ticks = stats->vehicle_fire_ticks.load();
+	out.reset_entries = stats->vehicle_reset_entries.load();
+	out.trigger_entries = stats->vehicle_trigger_entries.load();
 	if (out.foot_decisions > 0) {
 		out.foot_stay = double(stats->vehicle_foot_stay_milli.load()) / 1000.0 / double(out.foot_decisions);
 	}
@@ -266,6 +270,10 @@ void check_jeeps(tt::TdmLevel *p_level, uint64_t p_seed, bool p_seat_fire) {
 	CHECK(run.foot_stay > 10.0 * double(sprint));
 	CHECK(run.change_won > 0u);
 	CHECK(run.class_switches > 0u);
+	std::printf("host.tdm.conquest_vehicles: seed %llu: %llu drive resets through a vehicle interpreter's "
+				"ResetControls entry, %llu automatic seat weapon ticks through its TriggerContinously entry\n",
+			(unsigned long long)p_seed, (unsigned long long)run.reset_entries, (unsigned long long)run.trigger_entries);
+	CHECK(run.reset_entries > 0u);
 	if (p_seat_fire) {
 		CHECK(run.fire_ticks > 0u);
 		CHECK(run.seat_shots > 0u);

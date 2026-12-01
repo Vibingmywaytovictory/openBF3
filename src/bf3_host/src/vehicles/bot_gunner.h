@@ -6,6 +6,7 @@
 #include "bf3/sim/bots/perception.h"
 #include "bf3/sim/command.h"
 #include "bf3/sim/sim_types.h"
+#include "bot_vehicle_plan.h"
 
 #include <cstdint>
 #include <optional>
@@ -44,6 +45,7 @@ private:
 	std::vector<size_t> weapon_index_;
 	std::vector<ai::SeatFireTarget> targets_;
 	std::vector<uint8_t> target_slots_;
+	VehiclePlanBot plan_;
 };
 
 }

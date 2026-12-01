@@ -168,9 +168,15 @@ bool BotDriver::progressing(sim::Tick p_tick, const sim::Vec3 &p_position, float
 	return progress_.check(seconds_at(p_tick), p_position, p_throttle, p_turn);
 }
 
-void BotDriver::release(float p_forward_speed, sim::Command &r_cmd) {
-	r_cmd.move_right = 0;
-	r_cmd.move_forward = sim::quantize_axis(ai::car_reset_throttle(p_forward_speed));
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/EntryCarMoveTo.cpp and EntryTankMoveTo.cpp @c47317b (a move
+// that stops resets the drive controls through the vehicle's reset with the forward speed).
+void BotDriver::release(TdmShared &r_shared, sim::Command &r_cmd) {
+	bool ok = false;
+	bool finished = false;
+	if (plan_.run(stop_, ok, finished) && ok) {
+		r_shared.count(&TdmBotStats::vehicle_reset_entries);
+	}
+	plan_.drive(r_cmd);
 }
 
 void BotDriver::trace(AiDriveRecord *r_trace, AiDriveState p_state, const std::optional<sim::Vec3> &p_goal,
@@ -310,6 +316,18 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	const float forward_speed = core::vec::dot(velocity, hull.forward);
 	const double now = seconds_at(p_tick);
 	const float radius = change_vehicle_radius(kind);
+	const bool tracked = kind.model != nullptr && land_tracked(*kind.model);
+	VehiclePlanBot::Hull plan_hull;
+	plan_hull.transform = hull;
+	plan_hull.velocity = velocity;
+	plan_hull.angular_velocity = state.body.angular_velocity;
+	plan_hull.radius = radius;
+	plan_hull.smallest_radius = change_vehicle_smallest_radius(kind);
+	plan_hull.max_speed = r_shared.vehicle_max_speed(kind);
+	plan_hull.side = int(r_shared.host.view->team(p_slot));
+	// INFERRED: a tracked hull runs BF2's Tank interpreter and a wheeled one its Car interpreter. Settle: the BF2
+	// vehicle type a BF3 hull class stands for.
+	plan_.place(tracked ? ai::PlanVehicle::Tank : ai::PlanVehicle::Car, p_tick, plan_hull);
 	if (!p_goal) {
 		stuck_ = false;
 		following_ = false;
@@ -318,7 +336,7 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 		requested_ = false;
 		path_goal_.reset();
 		corridor_.clear();
-		release(forward_speed, r_cmd);
+		release(r_shared, r_cmd);
 		trace(r_trace, AiDriveState::Released, p_goal, p_arrive_m, 0.0f, r_cmd);
 		return true;
 	}
@@ -351,13 +369,13 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	wants_move_ = to_goal > p_arrive_m;
 	if (!following_ || to_goal <= p_arrive_m) {
 		stuck_ = false;
-		release(forward_speed, r_cmd);
+		release(r_shared, r_cmd);
 		trace_path(r_trace, query, kind, position, p_arrive_m);
 		trace(r_trace, wants_move_ ? AiDriveState::Parked : AiDriveState::Released, p_goal, p_arrive_m, to_goal, r_cmd);
 		return true;
 	}
 	if (stuck_) {
-		release(forward_speed, r_cmd);
+		release(r_shared, r_cmd);
 		// STAND-IN: a stuck hull stays stopped and marked until it leaves its progress radius; the pin's restamps after
 		// 0.5 s stopped and drives the same spot again. Settle: BF2's plan after a failed vehicle move.
 		stuck_ = !progress_.left(position);
@@ -371,7 +389,7 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	if (!corridor_.move_position(query, position, drive_slack(*r_shared.nav, kind))) {
 		trace_path(r_trace, query, kind, position, p_arrive_m);
 		request(r_shared, p_slot, kind, position, radius, *p_goal);
-		release(forward_speed, r_cmd);
+		release(r_shared, r_cmd);
 		// WHY: a hull off its fresh corridor asks again every tick and never moves; counted as a wanted move, it is
 		// marked stuck like a hull that cannot drive on, and BBChange gets its driver out.
 		stuck_ = !progressing(p_tick, position, 1.0f, 0.0f);
@@ -382,7 +400,7 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	uint32_t first = 0;
 	const uint32_t count = steer_corners(query, kind, position, p_arrive_m, corners, first);
 	if (count == 0) {
-		release(forward_speed, r_cmd);
+		release(r_shared, r_cmd);
 		trace(r_trace, AiDriveState::Parked, p_goal, p_arrive_m, to_goal, r_cmd);
 		return true;
 	}
@@ -400,7 +418,6 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	const float target_distance = std::hypot(to_target[0], to_target[2]);
 	const float speed = core::vec::length(velocity);
 	const float largest = angles_.largest(now, position, forward, speed, std::span(points.data(), ahead_count));
-	const bool tracked = kind.model != nullptr && land_tracked(*kind.model);
 	const float turn_factor = tracked ? ai::tank_turn_factor(speed, largest) : ai::car_turn_factor(speed, largest);
 
 	gather_obstacles(*vehicles, *r_shared.host.view, seat->vehicle, position, obstacles_);
@@ -449,7 +466,7 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 		// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/EntryCarMoveTo.cpp @c47317b (666 resets the controls
 		// and finishes the move).
 		wants_move_ = false;
-		release(forward_speed, r_cmd);
+		release(r_shared, r_cmd);
 		trace(r_trace, AiDriveState::Released, p_goal, p_arrive_m, to_goal, r_cmd);
 		return true;
 	}
