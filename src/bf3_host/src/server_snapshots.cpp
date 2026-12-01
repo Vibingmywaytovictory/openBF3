@@ -99,6 +99,9 @@ void SnapshotWriter::send(sim::Tick p_tick, uint64_t p_now_ns, GameServerTickTim
 		combat_.fill_snapshot(i, snap);
 		if (snap.own && vehicles_ != nullptr) {
 			snap.own_seat_weapon = vehicles_->own_seat_weapon(i);
+			if (own.state.health > 0.0f) {
+				snap.own_enter_target = vehicles_->stored_enter_target(i);
+			}
 		}
 
 		const int64_t budget = ghosts_.open_interval(i, outbox_.sent_bytes(s.peer));

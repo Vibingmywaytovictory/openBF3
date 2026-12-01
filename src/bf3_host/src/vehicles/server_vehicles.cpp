@@ -300,8 +300,12 @@ std::optional<sim::Vec3> ServerVehicles::human_use(size_t p_slot, const sim::Com
 	return std::nullopt;
 }
 
+// SOURCE: notes R12-U-hud D2 (the server's stored enter target is what the client's prompt shows).
+// INFERRED: the target is written every time, as the input-action mask for EIAChangeVehicle is not found (notes
+// R12-U-hud NOT FOUND). Settle: who sets that mask and its default.
 std::optional<uint16_t> ServerVehicles::stored_enter_target(size_t p_slot) const {
-	if (p_slot >= enter_target_.size() || enter_target_[p_slot] == kNoEnterTarget) {
+	if (p_slot >= enter_target_.size() || enter_target_[p_slot] >= vehicles_.size() ||
+			!vehicles_[enter_target_[p_slot]].live || seat_of(p_slot)) {
 		return std::nullopt;
 	}
 	return enter_target_[p_slot];

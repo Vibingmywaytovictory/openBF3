@@ -69,13 +69,13 @@ struct StreamHashes {
 	uint64_t stats = 0;
 };
 
-constexpr StreamHashes kAlpha{ 0xec6d58df73151d34ull, 0xac227e12a480add8ull, 0x9c379c641b41b62aull,
-	0xd7b68790cb2e766cull, 0x153a1f41ee6f6bcaull, 0xa7017bc810b2bec2ull };
-constexpr StreamHashes kBravo{ 0xf2b0e58490d5ebbfull, 0x8b0a506d454b47caull, 0xbf97aee1584622f3ull,
-	0x236286ee50a2256cull, 0x11c7194aad362114ull, 0x5f681fbffb58d57aull };
-constexpr StreamHashes kCharlie{ 0x1b529023627d440eull, 0x0d042d562bfe5336ull, 0x0d042d562bfe5336ull,
+constexpr StreamHashes kAlpha{ 0x1dd5770f234ae1daull, 0x9d05ee65b3303be9ull, 0xf03127cc68777815ull,
+	0xc34676e692a8292aull, 0x153a1f41ee6f6bcaull, 0x10484eaa5ac7e1bfull };
+constexpr StreamHashes kBravo{ 0x17cac7cfa2618f5eull, 0x772514b3a609fe7aull, 0xbf97aee1584622f3ull,
+	0x236286ee50a2256cull, 0x11c7194aad362114ull, 0x326cbf185d63731aull };
+constexpr StreamHashes kCharlie{ 0x7214fcf58a502edfull, 0x0d042d562bfe5336ull, 0x0d042d562bfe5336ull,
 	0x0d042d562bfe5336ull, 0x0d042d562bfe5336ull, 0xd4bbb61a31c1220aull };
-constexpr StreamHashes kDelta{ 0x5b4d12c772549918ull, 0x40ab0e0b2d925e99ull, 0xf272ee659e051d24ull,
+constexpr StreamHashes kDelta{ 0x455bb5dd66d209e1ull, 0x40ab0e0b2d925e99ull, 0xf272ee659e051d24ull,
 	0x9d73df418acd8dacull, 0x1a19ab8ca4e37d79ull, 0xfeb81668a201e17aull };
 
 constexpr uint32_t kTdmTicks = 1500;
@@ -2440,6 +2440,68 @@ TEST_SUITE("host-vehicles-hud") {
 		CHECK(gunner.locked >= 1u);
 		CHECK(gunner.heat_falls >= 1u);
 		tt::check_install_unchanged(*level);
+	}
+}
+
+TEST_SUITE("host-vehicles-enter-target") {
+	TEST_CASE("vehicles: MP_007 ConquestSmall0: each client's frame carries the server's stored enter target, the "
+			  "M1A2 the soldier faces in reach; none while he looks away, sits in it or is of the team that holds "
+			  "it (notes R12-U-hud D2, D5)") {
+		tt::TdmLevel *level = tt::load_conquest_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		const host::LevelVehicles &lv = *level->shared->vehicles;
+		VehicleMatch m(*level, 75);
+		StreamClient &a = m.add("driver", 1u, "lat=20,seed=6");
+		StreamClient &b = m.add("enemy", 2u, "lat=20,seed=7");
+		m.ticks(sim::seconds_to_ticks(tt::latest_initial_delay(lv)) + 300u);
+		REQUIRE(VehicleMatch::alive(a));
+		REQUIRE(VehicleMatch::alive(b));
+		REQUIRE(a.frame->own_team != 0u);
+		REQUIRE(b.frame->own_team != 0u);
+		REQUIRE(a.frame->own_team != b.frame->own_team);
+		const host::PresentedVehicle *parked = m.parked(*a.frame, "vehicles/m1a2/m1abrams");
+		REQUIRE(parked != nullptr);
+		const uint16_t spawner = parked->spawner;
+		const sim::Vec3 com = parked->com_position;
+		const std::optional<sim::Vec3> beside = m.beside(com, lv.kinds[lv.spawners[spawner].kind].entry_radius);
+		REQUIRE(beside.has_value());
+		uint32_t request = 0;
+		const auto teleport = [&](StreamClient &r_c, const sim::Vec3 &p_at) {
+			net::DebugRequest q;
+			q.kind = net::DebugKind::Teleport;
+			q.id = ++request;
+			q.position = p_at;
+			r_c.loop.send_debug(q);
+			m.ticks(30);
+		};
+		const auto face = [&](StreamClient &r_c, float p_turn) {
+			const sim::Vec3 &own = r_c.frame->own_curr.position;
+			r_c.input.yaw = std::atan2(com[0] - own[0], com[2] - own[2]) + p_turn;
+			m.ticks(30);
+		};
+		const std::optional<uint16_t> want(spawner);
+
+		const sim::Vec3 b_home = b.frame->own_curr.position;
+		teleport(b, *beside);
+		face(b, 0.0f);
+		CHECK_MESSAGE(b.frame->own_enter_target == want, "the empty M1A2 is any team's target");
+		teleport(b, b_home);
+
+		teleport(a, *beside);
+		face(a, sim::kPi);
+		CHECK_MESSAGE(!a.frame->own_enter_target.has_value(), "looking away gives no target");
+		face(a, 0.0f);
+		CHECK_MESSAGE(a.frame->own_enter_target == want, "facing the M1A2 in reach makes it the target");
+		REQUIRE(m.board(a, spawner, a.frame->stats.slot));
+		m.ticks(30);
+		CHECK_MESSAGE(!a.frame->own_enter_target.has_value(), "a seated soldier has no enter target");
+
+		teleport(b, *beside);
+		face(b, 0.0f);
+		CHECK_MESSAGE(!b.frame->own_enter_target.has_value(), "D5: the hull the other team holds is no target");
+		m.close();
 	}
 }
 

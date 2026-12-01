@@ -329,6 +329,7 @@ struct PresentationFrame {
 	float own_suppression = 0.0f;
 	net::OwnLock own_lock;
 	std::optional<net::OwnSeatWeapon> own_seat_weapon;
+	std::optional<uint16_t> own_enter_target;
 	std::array<net::SpotRow, net::kMaxSlots> spots = kNoSpots;
 	ReceivedOrder own_order;
 	bool conquest_valid = false;

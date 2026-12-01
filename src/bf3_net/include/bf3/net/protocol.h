@@ -27,7 +27,7 @@
 
 namespace bf3::net {
 
-inline constexpr uint16_t kProtocolVersion = 23;
+inline constexpr uint16_t kProtocolVersion = 24;
 inline constexpr uint8_t kChannelUnreliable = 0;
 inline constexpr uint8_t kChannelReliable = 1;
 inline constexpr uint8_t kChannelBulk = 2;
@@ -418,6 +418,7 @@ struct Snapshot {
 	std::optional<OwnSuppression> own_suppression;
 	std::optional<OwnLock> own_lock;
 	std::optional<OwnSeatWeapon> own_seat_weapon;
+	std::optional<uint16_t> own_enter_target;
 };
 
 inline constexpr uint8_t kMaxBaselineBack = 31;

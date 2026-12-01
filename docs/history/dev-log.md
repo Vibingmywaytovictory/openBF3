@@ -3950,3 +3950,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Vehicles: Use enters the best-scoring vehicle within 20 m only when a seat point is in front, within EntryRadius and on a clear eye ray (R10-E-entry C2, C4); bots keep the nearest-hull choice; host.vehicles.entry.reach.
 * Gameplay: unlock_held / unlock_bit apply R12-U-unlocks A and B5 to the install's unlock facts; a fresh player on a default server holds neither the M1A2 commander seat nor a coax gun, as the loader does; core.gameplay.tables.unlocks.
 * UI: the seat weapon feed of UIWeaponComp is tagged with R12-U-hud C; tank and IFV screens bind no ammo count (A), only RDY / WAIT and heat.
+* Net, host: protocol 24 carries the server's stored enter target in the own block (R12-U-hud D2); each client frame shows the M1A2 it faces in reach, none looking away, seated or for the holding team's enemy (D5); host.vehicles.enter_target.

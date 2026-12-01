@@ -1105,6 +1105,7 @@ template <class A, MaybeConst<Snapshot> M> void serialize(A &r_a, M &r_m, Snapsh
 			r_a.bits(r_seat.heat, 8);
 			r_a.bits(r_seat.reloading, 1);
 		});
+		r_a.optional(r_m.own_enter_target, [&](auto &r_target) { r_a.bits(r_target, 16); });
 	});
 	r_ctx.list.cap = kMaxSlots;
 	r_ctx.list.allow_removed = true;

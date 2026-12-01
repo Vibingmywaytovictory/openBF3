@@ -158,6 +158,7 @@ private:
 	sim::weapons::SuppressionState suppression_;
 	std::optional<net::OwnLock> own_lock_;
 	std::optional<net::OwnSeatWeapon> own_seat_weapon_;
+	std::optional<uint16_t> own_enter_target_;
 	LockGuidance guidance_;
 	std::vector<sim::weapons::LockCandidate> lock_candidates_;
 	uint64_t lock_stripped_fire_ = 0;
