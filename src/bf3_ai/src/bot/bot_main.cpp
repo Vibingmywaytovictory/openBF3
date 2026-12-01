@@ -119,6 +119,35 @@ void BotMain::reset() {
 	}
 	decided_senses_ = InfantrySenses{};
 	ordered_behaviour_ = -1;
+	if (senses_ != nullptr) {
+		senses_->reset();
+	}
+	pose_test_target_ = -1;
+}
+
+void BotMain::attach_senses(const SenseServices &p_services) {
+	senses_ = std::make_unique<BotSenses>(*this, p_services);
+}
+
+bool BotMain::sense_camera(Transform &r_camera) const {
+	if (!sense_.camera_valid) {
+		return false;
+	}
+	r_camera = sense_.camera;
+	return true;
+}
+
+void BotMain::set_pose_status(int p_pose, uint32_t p_handle, bool p_visible, bool p_hit) {
+	pose_test_target_ = int(p_handle);
+	const size_t first = p_pose == int(SoldierPose::Crouching) ? 0 : 2;
+	pose_test_results_[first] = p_visible;
+	pose_test_results_[first + 1] = p_hit;
+}
+
+void BotMain::heard_object(uint32_t p_information) {
+	if (senses_ != nullptr) {
+		senses_->event_heard_object(p_information);
+	}
 }
 
 void BotMain::attach_communication(const RadioVoices &p_voices, RadioComm &r_hub) {
@@ -161,14 +190,22 @@ void BotMain::update_bot(bool p_alive, bool p_new_life) {
 	}
 }
 
-void BotMain::see(double) {
+// STAND-IN: the host body's perception still runs beside BotSenses and answers the behaviours' situations. Settle: the
+// faithful urgencies read BotSenses alone.
+void BotMain::see(double p_slice) {
 	body_.see();
+	if (senses_ != nullptr) {
+		senses_->see(p_slice);
+	}
 }
 
-// STAND-IN: a plan whose senses changed counts as a default plan, so the unplanned queue takes the bot; BF2's
-// updateSensing only forwards to the senses. Settle: port BotSenses and SensingAgent.
-void BotMain::update_sensing(double) {
+// STAND-IN: a plan whose body senses changed counts as a default plan, so the unplanned queue takes the bot; BF2's
+// updateSensing only forwards to the senses. Settle: port SensingAgent.
+void BotMain::update_sensing(double p_slice) {
 	body_.update_sensing();
+	if (senses_ != nullptr) {
+		senses_->update_sensing(p_slice);
+	}
 	if (!plan_invalid_ && body_.senses() != decided_senses_) {
 		has_default_plan_ = true;
 	}

@@ -5,6 +5,7 @@
 #include "bf3/ai/behaviour/curves.h"
 #include "bf3/ai/behaviour/urgency_merger.h"
 #include "bf3/ai/bot/bot_memory.h"
+#include "bf3/ai/bot/bot_senses.h"
 #include "bf3/ai/bot/communication_agent.h"
 #include "bf3/ai/bot/infantry.h"
 #include "bf3/ai/interpreter/bot_plan.h"
@@ -30,6 +31,19 @@ public:
 	uint8_t behaviour = 0;
 };
 
+// STAND-IN: the host fills what BotSenses asks of its bot each tick, where BF2's BotMain answers it from its player
+// and plans. Settle: port those BotMain parts.
+struct SenseState {
+	Transform camera;
+	bool camera_valid = false;
+	float view_distance = 0.0f;
+	double last_fire = -1000.0;
+	int requested_pose = int(SoldierPose::Standing);
+	uint32_t firing_target = kNoHandle;
+	bool going_for_flag = false;
+	uint32_t equipment = kNoHandle;
+};
+
 struct BotMainStats {
 	uint64_t decisions = 0;
 	uint64_t planned = 0;
@@ -37,9 +51,12 @@ struct BotMainStats {
 	uint64_t refusals = 0;
 	uint64_t plan_failures = 0;
 	std::array<uint64_t, kBotBehaviourCount> chosen{};
+	uint64_t seen_new_enemies = 0;
+	uint64_t quads_seen = 0;
+	uint64_t sensed_new_objects = 0;
 };
 
-class BotMain final : public Bot, public SquadBot {
+class BotMain final : public Bot, public SquadBot, public SensesOwner {
 public:
 	BotMain(uint32_t p_bot_id, int p_player_id, int p_side, InfantryBody &r_body, const BehaviourTuning &p_tuning,
 			const float *p_personality = nullptr);
@@ -79,8 +96,7 @@ public:
 	void set_bot_stuck(bool p_stuck) override { bot_stuck_ = p_stuck; }
 	void see(double p_slice) override;
 	void update_sensing(double p_slice) override;
-	// STAND-IN: event_heardObject is dropped, as BotSenses is not ported. Settle: port BotSenses.
-	void heard_object(uint32_t) override {}
+	void heard_object(uint32_t p_information) override;
 	void update_communication() override;
 	CommunicationAgent *communication() const override { return communication_.get(); }
 	// STAND-IN: the path search and navigation calls below do nothing; the host's walker paths the bot's plan.
@@ -116,6 +132,25 @@ public:
 	bool is_firing() const override;
 	void set_input(int p_input, float p_value) override;
 
+	uint32_t sense_equipment() const override { return sense_.equipment; }
+	bool sense_camera(Transform &r_camera) const override;
+	float sense_view_distance() const override { return sense_.view_distance; }
+	double time_of_last_fire() const override { return sense_.last_fire; }
+	int requested_soldier_pose() const override { return sense_.requested_pose; }
+	uint32_t firing_target() const override { return sense_.firing_target; }
+	void set_pose_status(int p_pose, uint32_t p_handle, bool p_visible, bool p_hit) override;
+	bool going_for_flag() const override { return sense_.going_for_flag; }
+	void set_seen_new_enemy(const Information &) override { ++stats_.seen_new_enemies; }
+	void set_quad_seen() override { ++stats_.quads_seen; }
+	void set_sensed_new_object() override { ++stats_.sensed_new_objects; }
+
+	void attach_senses(const SenseServices &p_services);
+	void detach_senses() { senses_.reset(); }
+	BotSenses *senses() const { return senses_.get(); }
+	void set_sense_state(const SenseState &p_state) { sense_ = p_state; }
+	const SenseState &sense_state() const { return sense_; }
+	int pose_test_target() const { return pose_test_target_; }
+	const std::array<bool, 4> &pose_test_results() const { return pose_test_results_; }
 	void attach_communication(const RadioVoices &p_voices, RadioComm &r_hub);
 	void call_for_medic();
 	void update_bot(bool p_alive, bool p_new_life);
@@ -204,6 +239,9 @@ private:
 	SquadGoal squad_goal_;
 	int squad_ = 0;
 	BotMainStats stats_;
+	SenseState sense_;
+	std::unique_ptr<BotSenses> senses_;
+	int pose_test_target_ = -1;
+	std::array<bool, 4> pose_test_results_{};
 };
-
 }

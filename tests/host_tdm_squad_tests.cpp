@@ -346,6 +346,62 @@ struct Holds {
 	std::string error;
 };
 
+struct SenseLog final : host::TdmBotObserver {
+	uint64_t samples = 0, sensing = 0, records = 0, direct = 0, max_records = 0;
+	std::array<uint64_t, kSlots> new_enemies{};
+
+	void urgencies(sim::Tick, uint8_t p_bot, const ai::BotMain &p_bot_main) override {
+		if (p_bot >= kSlots) {
+			return;
+		}
+		++samples;
+		const ai::BotSenses *senses = p_bot_main.senses();
+		if (senses == nullptr) {
+			return;
+		}
+		++sensing;
+		const uint64_t n = senses->sensed_objects().size();
+		records += n;
+		max_records = std::max(max_records, n);
+		for (const auto &[handle, object] : senses->sensed_objects()) {
+			direct += (object->flags & ai::kSenseSeen) != 0 && (object->flags & ai::kSenseIndirect) == 0 ? 1u : 0u;
+		}
+		new_enemies[p_bot] = p_bot_main.stats().seen_new_enemies;
+	}
+};
+
+struct Senses {
+	uint64_t samples = 0, sensing = 0, records = 0, direct = 0, max_records = 0, new_enemies = 0;
+	tt::TdmRunResult result;
+	std::string error;
+};
+
+Senses run_senses(const tt::TdmLevel &p_level, uint64_t p_seed) {
+	Senses out;
+	tt::TdmRunConfig c = bots_only(p_seed, 50);
+	c.max_ticks = 60 * 60;
+	const auto log = std::make_shared<SenseLog>();
+	c.configure_bots = [log](host::TdmBotConfig &r_bots) {
+		r_bots.tuning_cfg = OPENBF3_BOT_TUNING_CFG;
+		r_bots.observer = log;
+	};
+	core::Result<tt::TdmRunResult> r = tt::run_tdm(p_level, c);
+	if (!r) {
+		out.error = r.error().message;
+		return out;
+	}
+	out.result = std::move(*r);
+	out.samples = log->samples;
+	out.sensing = log->sensing;
+	out.records = log->records;
+	out.direct = log->direct;
+	out.max_records = log->max_records;
+	for (const uint64_t n : log->new_enemies) {
+		out.new_enemies += n;
+	}
+	return out;
+}
+
 Holds run_holds(const tt::TdmLevel &p_level, uint64_t p_seed) {
 	Holds out;
 	tt::TdmRunConfig c = bots_only(p_seed, 50);
@@ -544,6 +600,36 @@ TEST_SUITE("host-tdm-hold") {
 		}
 	}
 	TEST_CASE("host-tdm-hold: install unchanged") {
+		tt::TdmLevel *level = tt::load_tdm_level_once();
+		if (level != nullptr) {
+			tt::check_install_unchanged(*level);
+		}
+	}
+}
+
+TEST_SUITE("host-tdm-senses") {
+	TEST_CASE("bots-only TDM through AiBotSource, seed 1, 60 s: every bot senses through BotSenses, which holds seen "
+			  "enemies with contacts and reports new enemies") {
+		tt::TdmLevel *level = tt::load_tdm_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		const Senses run = run_senses(*level, 1);
+		REQUIRE_MESSAGE(run.error.empty(), run.error);
+		std::printf(
+				"host.tdm.senses: %llu decision samples, %llu with senses; %llu sensed records (%llu seen directly), "
+				"at most %llu at once; %llu new enemies reported; kills %d / %d\n",
+				(unsigned long long)run.samples, (unsigned long long)run.sensing, (unsigned long long)run.records,
+				(unsigned long long)run.direct, (unsigned long long)run.max_records,
+				(unsigned long long)run.new_enemies, run.result.kills[1], run.result.kills[2]);
+		CHECK(run.result.failure.empty());
+		CHECK(run.samples > 0u);
+		CHECK(run.sensing == run.samples);
+		CHECK(run.direct > 0u);
+		CHECK(run.max_records > 0u);
+		CHECK(run.new_enemies > 0u);
+	}
+	TEST_CASE("host-tdm-senses: install unchanged") {
 		tt::TdmLevel *level = tt::load_tdm_level_once();
 		if (level != nullptr) {
 			tt::check_install_unchanged(*level);

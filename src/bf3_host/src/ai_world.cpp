@@ -9,6 +9,7 @@
 #include "bf3/ai/behaviour/weapon_choice.h"
 #include "bf3/ai/knowledge/information.h"
 #include "bf3/ai/knowledge/plug_ins.h"
+#include "bf3/ai/main/ai_random.h"
 #include "bf3/ai/strategic/bot_spawner.h"
 #include "bf3/host/kits.h"
 #include "bf3/host/server_view.h"
@@ -33,6 +34,9 @@ constexpr float kProbeBelow = 400.0f;
 // STAND-IN: a perceived enemy's Information faces yaw 0, as the perception keeps no orientation.
 // Settle: keep the seen yaw in the perception.
 constexpr uint16_t kUnperceivedYaw = 0;
+// STAND-IN: a sensed soldier's knowledge degenerates over the senses' 60 s memory, where BF2 reads the time from
+// the AI template. Settle: BF3's knowledge degeneration time.
+constexpr float kSensedDegenerationSeconds = 60.0f;
 // STAND-IN: hand-picked nav search box (m) for a position's polygon. Settle: BF2's polygon lookup tolerance.
 const sim::Vec3 kPolygonExtents{ 2.0f, 4.0f, 2.0f };
 
@@ -118,8 +122,9 @@ public:
 	bool has_exposed_soldier() const override { return false; }
 	bool always_target_soldier() const override { return false; }
 	bool is_occupied() const override { return true; }
-	float cull_distance() const override { return 0.0f; }
-	float cull_distance_sqr() const override { return 0.0f; }
+	void set_cull_distance(float p_metres) { cull_ = p_metres; }
+	float cull_distance() const override { return cull_; }
+	float cull_distance_sqr() const override { return cull_ * cull_; }
 	float entry_radius() const override { return 10.0f; }
 	ai::AiObject *occupier() const override { return nullptr; }
 	ai::AiObject *occupied_object() const override { return nullptr; }
@@ -135,6 +140,7 @@ private:
 	uint8_t slot_ = 0;
 	int side_ = 0;
 	int missile_lock_ = 0;
+	float cull_ = 0.0f;
 	BattleRow battle_{};
 	StrategicRow strategic_{};
 	ai::Vec3 entry_{};
@@ -305,6 +311,11 @@ public:
 	void set_side(int p_side) { side_ = p_side; }
 	void set_kit(int p_kit) { kit_ = p_kit; }
 	void set_health(float p_share) { physical_.set_health(p_share); }
+	void set_sensed_body(bool p_soldier, float p_radius, float p_cull_distance) {
+		soldier_ = p_soldier;
+		radius_ = p_radius;
+		unit_.set_cull_distance(p_cull_distance);
+	}
 	uint32_t &handle(int p_side) { return handles_[size_t(std::clamp(p_side, 1, 2) - 1)]; }
 
 	const std::string &name() const override { return name_; }
@@ -340,9 +351,15 @@ public:
 	ai::AiObject *object_spawner() const override { return nullptr; }
 	bool is_root_object() const override { return true; }
 	int player_id() const override { return slot_; }
+	bool is_of_type(ai::InformationType p_type) const override {
+		return soldier_ && p_type == ai::InformationType::Soldier;
+	}
+	float bounding_radius() const override { return radius_; }
 
 private:
 	uint8_t slot_ = 0;
+	bool soldier_ = false;
+	float radius_ = 0.0f;
 	std::string name_;
 	std::string type_name_ = "Soldier";
 	ai::Vec3 position_{};
@@ -403,6 +420,25 @@ private:
 };
 }
 
+// STAND-IN: the senses' slice clock stands still inside a tick, so each sensing call finishes its pass, where BF2
+// spends a wall-clock slice. Settle: BF2's sensing budget per bot.
+class SenseClock final : public ai::AiTimer {
+public:
+	explicit SenseClock(const ai::AiTimer &p_game) : game_(p_game) {}
+	sim::Tick game_tick() const override { return game_.game_tick(); }
+	double tick_seconds() const override { return game_.tick_seconds(); }
+	double update_time() const override { return double(game_.game_tick()) * game_.tick_seconds(); }
+
+private:
+	const ai::AiTimer &game_;
+};
+
+// STAND-IN: a soldier's bounding sphere spans his standing eye height and his unit's cull distance is the host
+// perception's range, where BF2 reads both from the object's template. Settle: BF3's soldier bounds and view range.
+float sensed_soldier_radius(const AiWorldConfig &p_config) {
+	return p_config.eye_heights[0] * 0.5f;
+}
+
 struct HostAiWorld::Impl {
 	AiWorldConfig config;
 	std::unique_ptr<sim::CollisionWorld> owned_collision;
@@ -429,6 +465,11 @@ struct HostAiWorld::Impl {
 	std::vector<uint8_t> bots;
 	std::array<std::unique_ptr<sim::bots::Perception>, kMaxAiSlots> perceptions;
 	std::array<const sim::bots::Perception *, kMaxAiSlots> perception_sources{};
+	std::array<ai::BotMain *, kMaxAiSlots> sensing{};
+	std::array<std::unique_ptr<ai::AIRandom>, kMaxAiSlots> sense_randoms;
+	std::array<sim::Tick, kMaxAiSlots> last_fire{};
+	std::array<uint8_t, kMaxAiSlots> fired{};
+	std::unique_ptr<SenseClock> sense_clock;
 
 	const sim::bots::Perception *perception_of(uint8_t p_slot) const {
 		return perceptions[p_slot] != nullptr ? perceptions[p_slot].get() : perception_sources[p_slot];
@@ -537,6 +578,7 @@ core::Result<std::unique_ptr<HostAiWorld>> HostAiWorld::create(const AiWorldConf
 	}
 	std::unique_ptr<HostAiWorld> world(new HostAiWorld(std::move(impl)));
 	Impl &m = *world->impl_;
+	m.sense_clock = std::make_unique<SenseClock>(*world);
 	ai::KnowledgeContext context;
 	context.information = &m.information;
 	context.weapons = &m.weapons;
@@ -677,6 +719,8 @@ void HostAiWorld::step(const ServerView &p_view, std::span<const sim::bots::Hear
 		m.arm(s, p_view.weapons(slot), m.alive[s] != 0);
 		own.set_unit(m.battle_rows[s], m.strength_types[s], m.strategic_rows[s]);
 		own.place(states[s].position, states[s].yaw, states[s].pose);
+		own.set_sensed_body(true, sensed_soldier_radius(m.config), m.config.perception.max_range_m);
+		m.seats[s].set_sensed_body(false, 0.0f, m.config.perception.max_range_m);
 		m.players[s].set(team, m.alive[s] != 0, down[s] != 0, p_view.kit(slot));
 		const bool seated = p_view.server_vehicles() != nullptr && p_view.server_vehicles()->seated(slot);
 		// INFERRED: a seated player's current vehicle is a per-slot seat object carrying his soldier's Information, as
@@ -694,15 +738,49 @@ void HostAiWorld::step(const ServerView &p_view, std::span<const sim::bots::Hear
 			const LevelVehicleKind &kind = vehicles.level()->kinds[vehicles.level()->spawners[in->vehicle].kind];
 			m.players[s].set_vehicle_body(
 					change_vehicle_radius(kind), m.vehicle_query != nullptr ? kVehicleNavMap : kInfantryNavMap);
+			m.seats[s].set_sensed_body(false, change_vehicle_radius(kind), m.config.perception.max_range_m);
 		}
 		for (int side = 1; side <= 2; ++side) {
+			// WHY: the other side's information of a living soldier is what its bots' senses made of him, kept until he
+			// dies or changes side.
 			if (m.alive[s] != 0 && team == side) {
 				m.know(side, own);
-			} else {
+			} else if (team == side || m.alive[s] == 0) {
 				m.forget(side, own);
 			}
 			m.seats[s].handle(side) = own.handle(side);
 		}
+		if (s < p_firing.size() && p_firing[s] != 0) {
+			m.last_fire[s] = p_tick;
+			m.fired[s] = 1;
+		}
+	}
+	for (size_t s = 0; s < n; ++s) {
+		ai::BotMain *const bot = m.sensing[s];
+		if (bot == nullptr) {
+			continue;
+		}
+		ai::SenseState sense;
+		const int team = int(m.teams[s]);
+		if (m.alive[s] != 0 && (team == 1 || team == 2)) {
+			const sim::SoldierState &self = states[s];
+			const size_t pose = std::min<size_t>(size_t(self.pose), 2);
+			// STAND-IN: the senses' camera is the soldier's eye looking level along his yaw. Settle: his camera's
+			// pitch.
+			const float yaw = sim::yaw_radians(self.yaw);
+			sense.camera.forward = { std::sin(yaw), 0.0f, std::cos(yaw) };
+			sense.camera.right = { std::cos(yaw), 0.0f, -std::sin(yaw) };
+			sense.camera.up = { 0.0f, 1.0f, 0.0f };
+			sense.camera.trans = { self.position.x, self.position.y + m.config.eye_heights[pose], self.position.z };
+			sense.camera_valid = true;
+			sense.equipment = m.soldiers[s].handle(team);
+			sense.requested_pose = self.target_pose == sim::Pose::Crouch ? int(ai::SoldierPose::Crouching)
+					: self.target_pose == sim::Pose::Prone				 ? int(ai::SoldierPose::Lying)
+																		 : int(ai::SoldierPose::Standing);
+		}
+		sense.view_distance = m.config.perception.max_range_m;
+		sense.last_fire = m.fired[s] != 0 ? double(m.last_fire[s]) * double(sim::kTickSeconds) : -1000.0;
+		bot->set_sense_state(sense);
 	}
 	m.shots.clear();
 	for (const sim::bots::HeardShot &shot : p_shots) {
@@ -804,6 +882,9 @@ const ai::AIInformationGrid &HostAiWorld::grid(int p_side) const {
 }
 
 uint32_t HostAiWorld::information_of(int p_side, uint8_t p_slot) const {
+	if (p_slot < kMaxAiSlots && (p_side == 1 || p_side == 2) && int(impl_->teams[p_slot]) != p_side) {
+		return impl_->perceived[size_t(p_side - 1)][p_slot].information(p_side);
+	}
 	if (p_slot >= kMaxAiSlots || (p_side != 1 && p_side != 2)) {
 		return ai::kNoHandle;
 	}
@@ -981,11 +1062,77 @@ bool HostAiWorld::soldier_sense_position(
 	return true;
 }
 
-// STAND-IN: an object answers only the information it already has, where BF2 creates the side's knowledge of it.
-// Settle: create it once BotSenses runs in the host.
-uint32_t HostAiWorld::force_information(ai::AiObject &r_object, int p_side, bool) {
-	return r_object.information(p_side);
+uint32_t HostAiWorld::force_information(ai::AiObject &r_object, int p_side, bool p_add_to_grid) {
+	Impl &m = *impl_;
+	const uint32_t id = r_object.object_id();
+	const uint32_t known = r_object.information(p_side);
+	if (known != ai::kNoHandle || (p_side != 1 && p_side != 2) || id >= m.slots ||
+			(&r_object != &m.soldiers[id] && &r_object != &m.seats[id])) {
+		return known;
+	}
+	SlotObject &soldier = m.soldiers[id];
+	const uint32_t types = 1u << uint32_t(ai::InformationType::Soldier);
+	// STAND-IN: a sensed soldier's knowledge takes the host soldiers' basic temperature and time difference, where
+	// BF2 reads both from the AI template. Settle: BF3 values.
+	const uint32_t handle = m.factory->request_information_known(
+			ai::kNoHandle, &soldier, types, m.tick, kSensedDegenerationSeconds, 1.0f, 0, p_side);
+	if (handle == ai::kNoHandle) {
+		return handle;
+	}
+	m.factory->request_information_plug_in(handle, ai::PlugInRequest::Unit, false);
+	m.factory->request_information_plug_in(handle, ai::PlugInRequest::Physical, false);
+	soldier.handle(p_side) = handle;
+	m.seats[id].handle(p_side) = handle;
+	if (p_add_to_grid) {
+		add_information_to_grid(soldier, p_side);
+	}
+	return handle;
 }
+
+void HostAiWorld::set_sensing_bot(uint8_t p_slot, ai::BotMain *p_bot) {
+	Impl &m = *impl_;
+	if (p_slot >= kMaxAiSlots) {
+		return;
+	}
+	if (m.sensing[p_slot] != nullptr && m.sensing[p_slot] != p_bot) {
+		m.sensing[p_slot]->detach_senses();
+	}
+	m.sensing[p_slot] = p_bot;
+	if (p_bot == nullptr) {
+		return;
+	}
+	if (m.sense_randoms[p_slot] == nullptr) {
+		// STAND-IN: each bot's senses draw from their own generator, where BF2's draw from the one AIRandom, so the
+		// senses leave the other AI draws as they were. Settle: one generator once nothing pins the draw order.
+		m.sense_randoms[p_slot] = std::make_unique<ai::AIRandom>(ai::AIRandom::seed_for(m.config.seed, p_slot));
+		m.sense_randoms[p_slot]->init();
+	}
+	ai::SenseServices services;
+	services.information = &m.information;
+	services.timer = m.sense_clock.get();
+	services.objects = this;
+	services.world = this;
+	services.random = m.sense_randoms[p_slot].get();
+	p_bot->attach_senses(services);
+}
+
+ai::BotSenses *HostAiWorld::senses_of(const ai::AiObject &p_object) const {
+	const Impl &m = *impl_;
+	const uint32_t id = p_object.object_id();
+	if (id >= kMaxAiSlots || m.sensing[id] == nullptr || (&p_object != &m.soldiers[id] && &p_object != &m.seats[id])) {
+		return nullptr;
+	}
+	return m.sensing[id]->senses();
+}
+
+// WHY: every host bot runs at the full level of detail, which BotSenses does not count as an active bot.
+bool HostAiWorld::is_active_bot(const ai::AiObject &) const {
+	return false;
+}
+
+// STAND-IN: the side's grid keeps the host perception's proxies, so BotSenses' sightings are not added to it.
+// Settle: the proxies give way to BotSenses' knowledge.
+void HostAiWorld::add_information_to_grid(const ai::AiObject &, int) {}
 
 std::span<const ai::AiShot> HostAiWorld::recent_shots() const {
 	return impl_->shots;
