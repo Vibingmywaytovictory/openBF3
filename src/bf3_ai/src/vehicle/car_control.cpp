@@ -408,6 +408,26 @@ CarControls tank_control_towards_direction(const Vec2 &p_velocity, float p_speed
 	return out;
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/TankControl.cpp @c47317b (turnTowardsDirection: rotationTweak
+// 2, maxOffsetAngle 0.6, the angle's 0.05 bias, tweak_velocityLimitModifier 0.3, tweak_lowThrottle 0.5 and High 1).
+TankTurn tank_turn_towards_direction(float p_angle, bool p_forward, const Vec2 &p_velocity) {
+	constexpr float kRotationTweak = 2.0f;
+	constexpr float kMaxOffsetAngle = 0.6f;
+	constexpr float kOffsetBias = 0.05f;
+	constexpr float kVelocityLimitModifier = 0.3f;
+	constexpr float kLowThrottle = 0.5f;
+	constexpr float kHighThrottle = 1.0f;
+	TankTurn out;
+	const float velocity = std::sqrt(dot2(p_velocity, p_velocity));
+	const float direction = p_forward ? 1.0f : -1.0f;
+	const float velocity_limit = std::min(p_angle * p_angle * kVelocityLimitModifier, 1.0f);
+	out.controls.turn = -sign_of(p_angle) * direction;
+	const float offset = std::min((std::fabs(p_angle) + kOffsetBias) / kMaxOffsetAngle, 1.0f);
+	out.rotational_speed = offset * out.controls.turn * kRotationTweak;
+	out.controls.throttle = direction * (velocity > velocity_limit ? kLowThrottle : kHighThrottle);
+	return out;
+}
+
 float car_reset_throttle(float p_forward_speed) {
 	const float brake = -std::clamp(p_forward_speed, -kMaxResetThrottle, kMaxResetThrottle);
 	if (!(std::fabs(brake) > 0.05f)) {

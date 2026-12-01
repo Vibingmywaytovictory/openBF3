@@ -857,6 +857,25 @@ TEST_SUITE("ai-vehicle") {
 		CHECK(memory.slow_down_target == 7u);
 	}
 
+	TEST_CASE("TankControl::turnTowardsDirection: full turn against the angle's sign, the yaw rate it strives for, and "
+			  "low throttle above angle squared x 0.3 m/s, high below") {
+		ai::TankTurn t = ai::tank_turn_towards_direction(0.25f, true, { 0.0f, 0.5f });
+		CHECK(t.controls.turn == -1.0f);
+		CHECK(t.rotational_speed == doctest::Approx(-(0.3f / 0.6f) * 2.0f));
+		CHECK(t.rotational_speed_step == doctest::Approx(0.05f));
+		CHECK(t.controls.throttle == doctest::Approx(0.5f));
+		t = ai::tank_turn_towards_direction(0.25f, true, { 0.0f, 0.01f });
+		CHECK(t.controls.throttle == doctest::Approx(1.0f));
+		t = ai::tank_turn_towards_direction(-1.0f, false, { 0.0f, 0.5f });
+		CHECK(t.controls.turn == -1.0f);
+		CHECK(t.rotational_speed == doctest::Approx(-2.0f));
+		CHECK(t.controls.throttle == doctest::Approx(-0.5f));
+		t = ai::tank_turn_towards_direction(0.0f, true, {});
+		CHECK(t.controls.turn == 0.0f);
+		CHECK(t.rotational_speed == 0.0f);
+		CHECK(t.controls.throttle == doctest::Approx(1.0f));
+	}
+
 	TEST_CASE("TankControl turns only once the hull moves, at the squared speed ratio up to 2 m/s, throttles by the "
 			  "target speed over 15 plus the signed squared response and turns on the spot without throttle") {
 		ai::CarCommand c;

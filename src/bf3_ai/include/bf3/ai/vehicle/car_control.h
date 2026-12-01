@@ -29,6 +29,16 @@ struct CarControls {
 	bool operator==(const CarControls &) const = default;
 };
 
+// STAND-IN: the yaw rate turnTowardsDirection strives for through BF2's physics (striveForRotationalSpeed) is returned,
+// not applied; the host drives hulls through VehicleCommand inputs only. Settle: a BF3 physics hook for it, if any.
+struct TankTurn {
+	CarControls controls;
+	float rotational_speed = 0.0f;
+	// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/TankControl.cpp @c47317b (striveForRotationalSpeed's
+	// step).
+	float rotational_speed_step = 0.05f;
+};
+
 struct CarCommand {
 	float mode = 1.0f;
 	float angle = 0.0f;
@@ -134,6 +144,7 @@ VehicleSlowDown vehicle_check_slow_down(
 CarControls car_control_towards_direction(
 		const Vec2 &p_velocity, const Vec3 &p_rotational_speed, float p_speed, const CarCommand &p_command);
 CarControls tank_control_towards_direction(const Vec2 &p_velocity, float p_speed, const CarCommand &p_command);
+TankTurn tank_turn_towards_direction(float p_angle, bool p_forward, const Vec2 &p_velocity);
 float car_reset_throttle(float p_forward_speed);
 float car_turn_factor(float p_speed_magnitude, std::optional<float> p_largest_angle);
 float car_approach_factor(float p_remaining, float p_smallest_radius);
