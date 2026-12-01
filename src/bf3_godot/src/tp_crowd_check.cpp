@@ -53,14 +53,18 @@ struct Kill {
 	core::gameplay::DeathHitDirection direction;
 	bool explosion;
 	const char *name;
+	const char *clip;
 };
 
+// INFERRED: a still soldier at RandomValue 2^-24 takes the threshold-0 clip (notes R12-DT-clips D3 to D5, TV3).
+// Settle: LinearSignalChooserPolicyAsset's pick traced (D5 leaves the threshold rule open).
 constexpr Kill kKills[] = {
-	{ 9, 3, core::gameplay::DeathHitDirection::Front, false, "standing, shot from the front" },
-	{ 1, 6, core::gameplay::DeathHitDirection::Front, false, "crouching" },
-	{ 2, 7, core::gameplay::DeathHitDirection::Front, false, "prone" },
-	{ 10, 0, core::gameplay::DeathHitDirection::Back, false, "standing, shot from behind" },
-	{ 4, kThrower, core::gameplay::DeathHitDirection::Left, true, "standing, killed by an explosion" },
+	{ 9, 3, core::gameplay::DeathHitDirection::Front, false, "standing, shot from the front", "Death_StandRightLeg" },
+	{ 1, 6, core::gameplay::DeathHitDirection::Front, false, "crouching", "Death_Crouch_Bwd" },
+	{ 2, 7, core::gameplay::DeathHitDirection::Front, false, "prone", "Death_Prone1" },
+	{ 10, 0, core::gameplay::DeathHitDirection::Back, false, "standing, shot from behind", "Death_StandBack1" },
+	{ 4, kThrower, core::gameplay::DeathHitDirection::Left, true, "standing, killed by an explosion",
+			"Explosion_Death_Stand1" },
 };
 
 bool killed(size_t p_k) {
@@ -347,24 +351,25 @@ void Bf3TpCrowdCheck::check_at(double p_t) {
 	} else if (std::fabs(p_t - 2.4) < kStep * 0.5) {
 		row("t 2.4 s: the dying soldiers still drawn", st.soldiers == 12, fmt("%u", st.soldiers));
 		const GameCrowdCorpse front = crowd_.corpse_of(soldiers[kKills[0].victim].slot);
-		row("t 2.4 s: the soldier shot from the front is a ragdoll", front.in_world && st.ragdoll_failures == 0,
-				fmt("in the world %d, %u ragdolls, %llu started, %llu failed", int(front.in_world), st.ragdolls,
-						(unsigned long long)st.ragdolls_started, (unsigned long long)st.ragdoll_failures));
+		row("t 2.4 s: the soldier shot from the front still plays his clip, no ragdoll yet",
+				front.active && !front.in_world && front.controller == kKills[0].clip && st.ragdoll_failures == 0,
+				fmt("clip %s, in the world %d, %u ragdolls, %llu started, %llu failed", front.controller.c_str(),
+						int(front.in_world), st.ragdolls, (unsigned long long)st.ragdolls_started,
+						(unsigned long long)st.ragdoll_failures));
 	} else if (std::fabs(p_t - 3.2) < kStep * 0.5) {
 		for (const Kill &kill : kKills) {
 			const GameCrowdCorpse c = crowd_.corpse_of(soldiers[kill.victim].slot);
-			const bool clip = c.clip != anim::kNoCrowdDeathClip;
 			const bool sequence = c.start_age >= 0.0f && c.start_age == c.rise_age;
 			const bool first_frame = c.start_age <= float(kStep * 1.5);
-			const bool ok = clip ? sequence && c.start_weight < 1.0f && (first_frame || c.start_speed > 0.0f)
-								 : sequence && first_frame && c.start_weight == 1.0f;
-			row(fmt("t 3.2 s: %s: %s", kill.name,
-						clip ? "its death clip, blended into a ragdoll as the clip's RagdollBlend rises"
-							 : "no death clip (AQ-DT-1), all ragdoll on the first frame"),
-					c.active && ok,
-					fmt("clip %u, RagdollBlend rose at %.3f s, ragdoll from %.3f s at weight %.3f and %.2f m/s",
-							unsigned(c.clip), double(c.rise_age), double(c.start_age), double(c.start_weight),
-							double(c.start_speed)));
+			const float tag = c.ragdoll_tick / anim::kAntTicksPerSecond;
+			const bool on_tag = c.ragdoll_tick >= 0.0f && c.rise_age >= tag && c.rise_age <= tag + float(kStep * 1.5);
+			const bool ok = c.controller == kill.clip && on_tag && sequence && c.start_weight < 1.0f &&
+					(first_frame || c.start_speed > 0.0f);
+			row(fmt("t 3.2 s: %s: %s, then a ragdoll from its RagdollBlend tag", kill.name, kill.clip), c.active && ok,
+					fmt("clip %s, tag at %.3f s, RagdollBlend rose at %.3f s, ragdoll from %.3f s at weight %.3f and "
+						"%.2f m/s",
+							c.controller.c_str(), double(tag), double(c.rise_age), double(c.start_age),
+							double(c.start_weight), double(c.start_speed)));
 		}
 		bool handed_off = false;
 		for (const Kill &kill : kKills) {

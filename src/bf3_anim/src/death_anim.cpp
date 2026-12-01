@@ -4,13 +4,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <span>
 
 namespace bf3::anim {
 
 using bf3::core::fmt;
 
-// INFERRED: the graph's RagdollBlend (notes R5-DT1 E) is the largest RagdollBlendValue tag of the playing death clip.
-// Settle: a note on how the death clips drive RagdollBlend.
+// SOURCE: notes R12-DT-clips D6 and its checker: a death sequence's RagdollBlendValue tag is RagdollBlend.
 float CrowdDeathClip::ragdoll_target(float p_seconds) const {
 	const float tick = p_seconds * kAntTicksPerSecond;
 	float target = 0.0f;
@@ -32,26 +33,46 @@ CrowdDeathNode CrowdDeathClips::node(const CrowdDeathChoice &p_choice) const {
 	return CrowdDeathNode::Stand;
 }
 
+namespace {
+
+// INFERRED: a death chooser takes the last Threshold at or below RandomValue, else its first entry (notes R12-DT-clips
+// D5 leaves the rule open). Settle: LinearSignalChooserPolicyAsset's pick traced.
+uint8_t threshold_pick(const CrowdDeathPicks &p_picks, float p_random_value) {
+	uint8_t chosen = p_picks.empty() ? kNoCrowdDeathClip : p_picks.front().second;
+	for (const auto &[threshold, clip] : p_picks) {
+		if (threshold <= p_random_value) {
+			chosen = clip;
+		}
+	}
+	return chosen;
+}
+
+}
+
+size_t CrowdDeathTable::row(const CrowdDeathChoice &p_choice) const {
+	const auto flag = [](bool p_b) { return p_b ? 1.0f : 0.0f; };
+	const AntSignalValue values[] = { { kDeathProneSignal, flag(p_choice.prone) },
+		{ kDeathCrouchSignal, flag(p_choice.crouch) }, { kDeathSpeedSignal, p_choice.speed },
+		{ kDeathDirectionSignal, p_choice.direction }, { kDeathHitFrontSignal, flag(p_choice.hit_front) },
+		{ kDeathHitBackSignal, flag(p_choice.hit_back) }, { kDeathHitLeftSignal, flag(p_choice.hit_left) },
+		{ kDeathHitRightSignal, flag(p_choice.hit_right) } };
+	return table.pick(values);
+}
+
 uint8_t CrowdDeathClips::choose(const CrowdDeathChoice &p_choice) const {
 	switch (node(p_choice)) {
 		case CrowdDeathNode::Prone:
 			return prone;
-		case CrowdDeathNode::Crouch: {
-			// INFERRED: the crouch chooser takes the last Threshold at or below RandomValue, else its first entry.
-			// Settle: a note on LinearSignalChooserPolicyAsset.
-			uint8_t chosen = crouch.empty() ? kNoCrowdDeathClip : crouch.front().second;
-			for (const auto &[threshold, clip] : crouch) {
-				if (threshold <= p_choice.random_value) {
-					chosen = clip;
-				}
-			}
-			return chosen;
+		case CrowdDeathNode::Crouch:
+			return threshold_pick(crouch, p_choice.random_value);
+		case CrowdDeathNode::Explosion:
+		case CrowdDeathNode::Stand: {
+			const CrowdDeathTable &t = node(p_choice) == CrowdDeathNode::Explosion ? explosion : stand;
+			const size_t r = t.row(p_choice);
+			return r < t.rows.size() ? threshold_pick(t.rows[r], p_choice.random_value) : kNoCrowdDeathClip;
 		}
-		default:
-			// STAND-IN: the explosion and stand nodes play no clip (their ContextDatabases are not evaluated).
-			// Settle: a note on how a ContextDatabase matches.
-			return kNoCrowdDeathClip;
 	}
+	return kNoCrowdDeathClip;
 }
 
 namespace {
@@ -118,16 +139,37 @@ core::Result<CrowdDeathClips> load_crowd_death_clips(
 	}
 	out.prone = uint8_t(out.clips.size());
 	out.clips.push_back(std::move(*prone));
-	for (const AntLinearPick &p : flow->crouch) {
-		if (out.clips.size() >= kNoCrowdDeathClip) {
-			return core::make_error(fmt("death flow: more than %u clips", unsigned(kNoCrowdDeathClip)));
+	std::map<uint32_t, uint8_t> loaded;
+	const auto add_picks = [&](std::span<const AntLinearPick> p_picks, CrowdDeathPicks &r_out) -> core::Status {
+		for (const AntLinearPick &p : p_picks) {
+			const auto seen = loaded.find(p.source);
+			if (seen != loaded.end()) {
+				r_out.emplace_back(p.threshold, seen->second);
+				continue;
+			}
+			if (out.clips.size() >= kNoCrowdDeathClip) {
+				return core::make_error(fmt("death flow: more than %u clips", unsigned(kNoCrowdDeathClip)));
+			}
+			core::Result<CrowdDeathClip> c = death_clip(p_set, p_library, p.route);
+			if (!c) {
+				return c.error();
+			}
+			loaded.emplace(p.source, uint8_t(out.clips.size()));
+			r_out.emplace_back(p.threshold, uint8_t(out.clips.size()));
+			out.clips.push_back(std::move(*c));
 		}
-		core::Result<CrowdDeathClip> c = death_clip(p_set, p_library, p.route);
-		if (!c) {
-			return c.error();
+		return {};
+	};
+	BF3_TRY(add_picks(flow->crouch, out.crouch));
+	for (auto [from, to] : { std::pair{ &flow->stand, &out.stand }, std::pair{ &flow->explosion, &out.explosion } }) {
+		to->table = std::move(*from);
+		for (const AntContextRow &row : to->table.rows) {
+			if (row.choice.picks.size() > 1 && row.choice.signal != kDeathRandomValueSignal) {
+				return core::make_error("death flow: " + row.choice.name + " reads " + row.choice.signal);
+			}
+			to->rows.emplace_back();
+			BF3_TRY(add_picks(row.choice.picks, to->rows.back()));
 		}
-		out.crouch.emplace_back(p.threshold, uint8_t(out.clips.size()));
-		out.clips.push_back(std::move(*c));
 	}
 	return out;
 }

@@ -3904,3 +3904,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Tests: audio.vehicles.census counts BulletImpact and the view-switch sounds as played on their triggers (checked wired) and names R12-VS-triggers' open items for the stance and warning gaps.
 * Tests: the game prints its vehicle trigger counts at shutdown; godot.vehicle_drive.tank_audio requires the zoom and unzoom to play and start two M1A2 view-switch sounds.
 * Sound states: kMaxSoundStates and kSoundStateFeedCapacity carry STAND-IN tags.
+* Deaths: a soldier killed standing or by a blast plays R12-DT-clips' table clip (MP_StandStance / MP_ExplosionDeath context databases: lowest all-column match, else row 0, then RandomValue) and turns ragdoll at its RagdollBlend tag instead of collapsing on the first frame; anim.death checks TV1, TV3-TV8, TV10 and godot.m2a_tp_crowd the five deaths' clips and tag times.

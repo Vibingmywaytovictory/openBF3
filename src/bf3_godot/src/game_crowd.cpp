@@ -146,7 +146,8 @@ struct Bf3GameCrowd::Impl {
 	void step_ragdolls(double p_dt);
 	void begin_revive(Corpse &r_c, const anim::CrowdSoldierInput &p_in);
 	void revive_roots();
-	uint8_t death_clip_of(const core::gameplay::DeathRecord &p_record, uint8_t p_pose) const;
+	uint8_t death_clip_of(
+			const core::gameplay::DeathRecord &p_record, uint8_t p_pose, const anim::Vec3 &p_velocity) const;
 	anim::CrowdConfig config;
 	std::array<std::vector<anim::CrowdWeapon>, 2> views;
 	std::vector<anim::CrowdTeam> teams;
@@ -534,7 +535,7 @@ void Bf3GameCrowd::Impl::apply(const Pending &p_e) {
 				s.dead = true;
 				s.revived = false;
 				s.dead_seconds = 0.0;
-				s.death_clip = death_clip_of(p_e.record, s.input.pose);
+				s.death_clip = death_clip_of(p_e.record, s.input.pose, s.input.velocity);
 			}
 			break;
 		case host::PresentKind::Spawn:
@@ -1284,6 +1285,11 @@ GameCrowdCorpse Bf3GameCrowd::corpse_of(uint8_t p_slot) const {
 	r.in_world = c.in_world;
 	r.frozen = c.in_world && m.ragdoll_world->frozen(index);
 	r.clip = c.clip;
+	if (c.clip < m.death_clips.clips.size()) {
+		const anim::CrowdDeathClip &clip = m.death_clips.clips[c.clip];
+		r.controller = clip.controller;
+		r.ragdoll_tick = clip.ragdoll.empty() ? -1.0f : clip.ragdoll.front().tick;
+	}
 	r.age = c.active ? float(c.age) : -1.0f;
 	r.weight = c.blend.weight();
 	r.reviving = c.active && c.blend.blending_out();
@@ -1394,15 +1400,25 @@ void Bf3GameCrowd::set_corpse_seconds(float p_seconds) {
 	m.corpses_kept = true;
 }
 
-uint8_t Bf3GameCrowd::Impl::death_clip_of(const core::gameplay::DeathRecord &p_record, uint8_t p_pose) const {
+uint8_t Bf3GameCrowd::Impl::death_clip_of(
+		const core::gameplay::DeathRecord &p_record, uint8_t p_pose, const anim::Vec3 &p_velocity) const {
 	if (!have_death_clips || !p_record.valid) {
 		return anim::kNoCrowdDeathClip;
 	}
+	using core::gameplay::DeathHitDirection;
 	anim::CrowdDeathChoice choice;
 	choice.explosion = p_record.explosion;
 	choice.crouch = p_pose == uint8_t(sim::Pose::Crouch);
 	choice.prone = p_pose == uint8_t(sim::Pose::Prone);
 	choice.random_value = p_record.random_value();
+	// INFERRED: OutMovementSpeed_SIG is the horizontal speed in metres per Ant tick, as move group velocities are.
+	// Settle: the signal's unit (notes R12-DT-clips Not found).
+	choice.speed = std::sqrt(p_velocity.x * p_velocity.x + p_velocity.z * p_velocity.z) / anim::kAntTicksPerSecond;
+	choice.direction = float(p_record.forward_speed);
+	choice.hit_front = p_record.hit(DeathHitDirection::Front);
+	choice.hit_back = p_record.hit(DeathHitDirection::Back);
+	choice.hit_left = p_record.hit(DeathHitDirection::Left);
+	choice.hit_right = p_record.hit(DeathHitDirection::Right);
 	return death_clips.choose(choice);
 }
 
@@ -1631,7 +1647,8 @@ bool Bf3GameCrowd::Impl::cam_event(const host::PresentEvent &p_e, const GameFram
 	c.input.target_pose = uint8_t(std::min<uint32_t>(uint32_t(st.target_pose), 2));
 	c.input.team = team;
 	c.input.dead = true;
-	c.input.death_clip = death_clip_of(present::death_record_of(p_e), c.input.pose);
+	c.input.death_clip = death_clip_of(
+			present::death_record_of(p_e), c.input.pose, anim::Vec3{ st.velocity.x, st.velocity.y, st.velocity.z });
 	c.input.weapon = 0;
 	if (f->own_weapons_valid && f->own_weapons_curr.active < f->own_weapons_curr.slots.size()) {
 		const uint16_t def = f->own_weapons_curr.slots[f->own_weapons_curr.active].def;

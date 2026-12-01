@@ -1215,6 +1215,214 @@ const AntLinearPick *linear_pick(std::span<const AntLinearPick> p_picks, float p
 	return chosen != nullptr || p_picks.empty() ? chosen : &p_picks.front();
 }
 
+float AntContextTable::value_of(const AntContextField &p_field, std::span<const AntSignalValue> p_values) const {
+	for (const AntSignalValue &v : p_values) {
+		if (v.signal == p_field.signal) {
+			return v.value;
+		}
+	}
+	return p_field.fallback;
+}
+
+// SOURCE: notes R12-DT-clips D2 and its checker: a row matches only when every column matches.
+// INFERRED: bool cells 0 false, 1 true, 2 any; a bitmap cell holds bit 1 << value; a range compares the value and its
+// ends quantised to 256 steps over [FloatMin, FloatMax], inclusive, the value clamped. Settle: the insert step traced.
+bool AntContextTable::matches(size_t p_row, std::span<const AntSignalValue> p_values) const {
+	const AntContextRow &row = rows[p_row];
+	for (size_t f = 0; f < fields.size() && f < row.cells.size(); ++f) {
+		const AntContextField &field = fields[f];
+		const AntContextCell &cell = row.cells[f];
+		const float v = value_of(field, p_values);
+		if (field.type == AntContextFieldType::Bool) {
+			if (cell.value != 2 && (cell.value != 0) != (v != 0.0f)) {
+				return false;
+			}
+		} else if (field.type == AntContextFieldType::Bitmap) {
+			const long e = std::lround(v);
+			if (e < 0 || e > 62 || (cell.value & (int64_t(1) << e)) == 0) {
+				return false;
+			}
+		} else {
+			const auto step = [&](float p_x) {
+				return std::lround(std::clamp((p_x - field.min) / (field.max - field.min), 0.0f, 1.0f) * 255.0f);
+			};
+			const long x = step(v);
+			if (x < step(cell.low) || x > step(cell.high)) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+// SOURCE: notes R12-DT-clips D2 and its checker: the lowest matching row plays, and row 0 when no row matches.
+size_t AntContextTable::pick(std::span<const AntSignalValue> p_values) const {
+	for (size_t r = 0; r < rows.size(); ++r) {
+		if (matches(r, p_values)) {
+			return r;
+		}
+	}
+	return 0;
+}
+
+namespace {
+
+// SOURCE: notes R12-DT-clips D3 to D5: a death chooser is a LinearSignalChooserPolicyAsset over one signal, and a
+// table row may instead name one sequence.
+core::Result<AntLinearChoice> read_linear_choice(const AntLibrary &p_library, const AntPackage &p_stat,
+		const GdGuid &p_controller, const ChooserIndices &p_indices) {
+	auto resolve = [&](const GdGuid &p_g) { return p_g.is_null() ? GdStruct() : p_library.resolve(p_stat, p_g); };
+	const GdStruct chooser = resolve(p_controller);
+	if (!chooser.valid()) {
+		return core::make_error("controller " + hex(p_controller.index()) + " does not resolve");
+	}
+	AntLinearChoice out;
+	out.name = std::string(chooser.name());
+	if (chooser.type_name() != "ChooserControllerAsset") {
+		core::Result<AntClipRoute> r = route_ant_controller(p_library, p_stat, p_controller, p_indices);
+		if (!r) {
+			return core::error_at(label(chooser), r.error());
+		}
+		AntLinearPick pick;
+		pick.source = p_controller.index();
+		pick.route = std::move(*r);
+		out.picks.push_back(std::move(pick));
+		return out;
+	}
+	GdGuid pg;
+	const GdStruct policy = chooser.read_guid("PolicyAsset", pg) ? resolve(pg) : GdStruct();
+	if (!policy.valid() || policy.type_name() != "LinearSignalChooserPolicyAsset") {
+		return core::make_error(label(chooser) + " is not a linear signal chooser");
+	}
+	const GdArray picks = chooser.array("EntryAssetList");
+	if (!picks.valid() || picks.empty() || picks.size() > kMaxChooserEntries) {
+		return core::make_error(label(chooser) + " has " + std::to_string(picks.size()) + " entries");
+	}
+	for (uint32_t k = 0; k < picks.size(); ++k) {
+		GdGuid eg, sig, ctl;
+		const GdStruct e = picks.read_guid(k, eg) ? resolve(eg) : GdStruct();
+		AntLinearPick pick;
+		if (!e.valid() || e.type_name() != "LinearSignalChooserEntryAsset" ||
+				!e.read_float("Threshold", pick.threshold) || !finite(pick.threshold) ||
+				!e.read_guid("SignalAsset", sig) || !e.read_guid("ControllerAsset", ctl) || ctl.is_null()) {
+			return core::make_error(label(chooser) + " entry " + std::to_string(k) + " is not a linear signal entry");
+		}
+		const GdStruct signal = resolve(sig);
+		const std::string signal_name = signal.valid() ? std::string(signal.name()) : std::string();
+		if (k == 0) {
+			out.signal = signal_name;
+		} else if (signal_name != out.signal || !(pick.threshold > out.picks.back().threshold)) {
+			return core::make_error(
+					label(chooser) + " entry " + std::to_string(k) + " breaks the ascending thresholds of one signal");
+		}
+		core::Result<AntClipRoute> r = route_ant_controller(p_library, p_stat, ctl, p_indices);
+		if (!r) {
+			return core::error_at(label(chooser), r.error());
+		}
+		pick.source = ctl.index();
+		pick.route = std::move(*r);
+		out.picks.push_back(std::move(pick));
+	}
+	return out;
+}
+
+// SOURCE: notes R12-DT-clips D2 to D4 and its checker: FieldType 0 is a bool, 2 a bitmap enum, 3 a float range, each
+// field driven by one game state, and each EntryAsset holds one CellAsset per field and the row's controller.
+core::Result<AntContextTable> read_context_table(const AntLibrary &p_library, const AntPackage &p_stat,
+		const GdGuid &p_wrapper, const ChooserIndices &p_indices) {
+	auto resolve = [&](const GdGuid &p_g) { return p_g.is_null() ? GdStruct() : p_library.resolve(p_stat, p_g); };
+	const GdStruct wrapper = resolve(p_wrapper);
+	GdGuid dg;
+	const GdStruct db = wrapper.valid() && wrapper.type_name() == "ContextDatabaseChooserWrapperAsset" &&
+					wrapper.read_guid("ContextDatabaseAsset", dg)
+			? resolve(dg)
+			: GdStruct();
+	if (!db.valid() || db.type_name() != "ContextDatabaseAsset") {
+		return core::make_error("subject " + hex(p_wrapper.index()) + " is not a context database wrapper");
+	}
+	AntContextTable table;
+	table.name = std::string(db.name());
+	const GdArray fields = db.array("FieldDescriptionAssets");
+	if (!fields.valid() || fields.empty() || fields.size() > kMaxContextFields) {
+		return core::make_error(label(db) + " has " + std::to_string(fields.size()) + " fields");
+	}
+	for (uint32_t f = 0; f < fields.size(); ++f) {
+		const GdStruct fd = fields.element(f);
+		AntContextField field;
+		std::string_view name;
+		int64_t type = -1;
+		bool shift = false;
+		GdGuid sg;
+		if (!fd.valid() || !fd.read_string("FieldName", name) || !fd.read_int("FieldType", type) ||
+				!fd.read_float("FloatMin", field.min) || !fd.read_float("FloatMax", field.max) ||
+				!read_flag(fd, "AutoShiftEnumsForBitmap", shift) || !fd.read_guid("GameStateDriverAsset0", sg)) {
+			return core::make_error(label(db) + " field " + std::to_string(f) + " is not a field description");
+		}
+		field.name = std::string(name);
+		if (type == int64_t(AntContextFieldType::Bool) && !shift) {
+			field.type = AntContextFieldType::Bool;
+		} else if (type == int64_t(AntContextFieldType::Bitmap) && shift) {
+			field.type = AntContextFieldType::Bitmap;
+		} else if (type == int64_t(AntContextFieldType::Range) && field.max > field.min) {
+			field.type = AntContextFieldType::Range;
+		} else {
+			return core::make_error(label(db) + " field " + field.name + " has FieldType " + std::to_string(type) +
+					" (a bool, a shifted bitmap enum or a float range is read)");
+		}
+		const GdStruct driver = resolve(sg);
+		bool flag = false;
+		int64_t number = 0;
+		if (!driver.valid()) {
+			return core::make_error(label(db) + " field " + field.name + " has no game-state driver");
+		}
+		field.signal = std::string(driver.name());
+		const bool is_bool = driver.type_name() == "BoolAsset";
+		const bool is_float = driver.type_name() == "FloatAsset";
+		const bool read = is_bool ? read_flag(driver, "Default", flag)
+				: is_float		  ? driver.read_float("Default", field.fallback)
+								  : driver.read_int("Default", number);
+		if (!read) {
+			return core::make_error(label(db) + " field " + field.name + ": " + label(driver) + " has no Default");
+		}
+		if (!is_float) {
+			field.fallback = is_bool ? (flag ? 1.0f : 0.0f) : float(number);
+		}
+		table.fields.push_back(std::move(field));
+	}
+	const GdArray entries = db.array("EntryAssets");
+	if (!entries.valid() || entries.empty() || entries.size() > kMaxChooserEntries) {
+		return core::make_error(label(db) + " has " + std::to_string(entries.size()) + " entries");
+	}
+	for (uint32_t e = 0; e < entries.size(); ++e) {
+		const GdStruct entry = entries.element(e);
+		const GdArray cells = entry.valid() ? entry.array("Cells") : GdArray();
+		GdGuid ag;
+		if (!cells.valid() || cells.size() != table.fields.size() || !entry.read_guid("Asset", ag)) {
+			return core::make_error(label(db) + " entry " + std::to_string(e) + " has no cell per field and Asset");
+		}
+		AntContextRow row;
+		for (uint32_t c = 0; c < cells.size(); ++c) {
+			const GdStruct cell = cells.element(c);
+			AntContextCell out;
+			if (!cell.valid() || !cell.read_int("Int0", out.value) || !cell.read_float("Float0", out.low) ||
+					!cell.read_float("Float1", out.high)) {
+				return core::make_error(label(db) + " entry " + std::to_string(e) + " cell " + std::to_string(c) +
+						" has no Int0, Float0 and Float1");
+			}
+			row.cells.push_back(out);
+		}
+		core::Result<AntLinearChoice> choice = read_linear_choice(p_library, p_stat, ag, p_indices);
+		if (!choice) {
+			return core::error_at(label(db) + " entry " + std::to_string(e), choice.error());
+		}
+		row.choice = std::move(*choice);
+		table.rows.push_back(std::move(row));
+	}
+	return table;
+}
+
+}
+
 core::Result<AntDeathFlow> read_death_flow(const AntLibrary &p_library, const ChooserIndices &p_indices) {
 	core::gameplay::WorkBudget budget;
 	const AntPackage *stat = p_library.static_package();
@@ -1283,7 +1491,18 @@ core::Result<AntDeathFlow> read_death_flow(const AntLibrary &p_library, const Ch
 		GdGuid sg;
 		const GdStruct subject = node.read_guid("SubjectController", sg) ? resolve(sg) : GdStruct();
 		n.subject = subject.valid() ? label(subject) : std::string();
+		if (n.name == kDeathStandNode || n.name == kDeathExplosionNode) {
+			core::Result<AntContextTable> table = read_context_table(p_library, *stat, sg, p_indices);
+			if (!table) {
+				return core::error_at("death flow " + n.name, table.error());
+			}
+			(n.name == kDeathStandNode ? flow.stand : flow.explosion) = std::move(*table);
+		}
 		flow.nodes.push_back(std::move(n));
+	}
+	if (flow.stand.rows.empty() || flow.explosion.rows.empty()) {
+		return core::make_error("death flow: " + label(entry) + " leads to no " + std::string(kDeathStandNode) +
+				" or " + std::string(kDeathExplosionNode));
 	}
 	GdGuid prone_subject;
 	if (!prone->read_guid("SubjectController", prone_subject) || prone_subject.is_null()) {
@@ -1294,42 +1513,17 @@ core::Result<AntDeathFlow> read_death_flow(const AntLibrary &p_library, const Ch
 		return core::error_at("death flow " + std::string(kDeathProneNode), prone_route.error());
 	}
 	flow.prone = std::move(*prone_route);
-	GdGuid cg, pg;
+	GdGuid cg;
 	const GdStruct chooser = crouch->read_guid("SubjectController", cg) ? resolve(cg) : GdStruct();
-	const GdStruct policy = chooser.valid() && chooser.read_guid("PolicyAsset", pg) ? resolve(pg) : GdStruct();
-	if (!chooser.valid() || chooser.type_name() != "ChooserControllerAsset" || !policy.valid() ||
-			policy.type_name() != "LinearSignalChooserPolicyAsset") {
+	if (!chooser.valid() || chooser.type_name() != "ChooserControllerAsset") {
 		return core::make_error("death flow: " + label(*crouch) + " is not a linear signal chooser");
 	}
-	const GdArray picks = chooser.array("EntryAssetList");
-	if (!picks.valid() || picks.empty() || picks.size() > kMaxChooserEntries) {
-		return core::make_error("death flow: " + label(chooser) + " has " + std::to_string(picks.size()) + " entries");
+	core::Result<AntLinearChoice> choice = read_linear_choice(p_library, *stat, cg, p_indices);
+	if (!choice) {
+		return core::error_at("death flow", choice.error());
 	}
-	for (uint32_t k = 0; k < picks.size(); ++k) {
-		GdGuid eg, sig, ctl;
-		const GdStruct e = picks.read_guid(k, eg) ? resolve(eg) : GdStruct();
-		AntLinearPick pick;
-		if (!e.valid() || e.type_name() != "LinearSignalChooserEntryAsset" ||
-				!e.read_float("Threshold", pick.threshold) || !finite(pick.threshold) ||
-				!e.read_guid("SignalAsset", sig) || !e.read_guid("ControllerAsset", ctl) || ctl.is_null()) {
-			return core::make_error(
-					"death flow: " + label(chooser) + " entry " + std::to_string(k) + " is not a linear signal entry");
-		}
-		const GdStruct signal = resolve(sig);
-		const std::string signal_name = signal.valid() ? std::string(signal.name()) : std::string();
-		if (k == 0) {
-			flow.crouch_signal = signal_name;
-		} else if (signal_name != flow.crouch_signal || !(pick.threshold > flow.crouch.back().threshold)) {
-			return core::make_error("death flow: " + label(chooser) + " entry " + std::to_string(k) +
-					" breaks the ascending thresholds of one signal");
-		}
-		core::Result<AntClipRoute> r = route_ant_controller(p_library, *stat, ctl, p_indices);
-		if (!r) {
-			return core::error_at("death flow " + label(chooser), r.error());
-		}
-		pick.route = std::move(*r);
-		flow.crouch.push_back(std::move(pick));
-	}
+	flow.crouch_signal = std::move(choice->signal);
+	flow.crouch = std::move(choice->picks);
 	return flow;
 }
 }

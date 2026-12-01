@@ -137,17 +137,16 @@ TEST_SUITE("anim-death") {
 		}
 		bf3::core::Result<CrowdDeathClips> clips = load_crowd_death_clips(d->clips, *d->library, ChooserIndices{});
 		REQUIRE_MESSAGE(clips.ok(), (clips.ok() ? "" : clips.error().message));
-		CHECK(clips->clips.size() == 8);
 		CHECK(clips->order ==
 				std::vector<CrowdDeathNode>{ CrowdDeathNode::Explosion, CrowdDeathNode::Prone, CrowdDeathNode::Crouch,
 						CrowdDeathNode::Stand });
 		CrowdDeathChoice c;
 		CHECK(clips->node(c) == CrowdDeathNode::Stand);
-		CHECK(clips->choose(c) == kNoCrowdDeathClip);
+		CHECK(clips->choose(c) != kNoCrowdDeathClip);
 		c.prone = true;
 		c.explosion = true;
 		CHECK(clips->node(c) == CrowdDeathNode::Explosion);
-		CHECK(clips->choose(c) == kNoCrowdDeathClip);
+		CHECK(clips->choose(c) != kNoCrowdDeathClip);
 		c.explosion = false;
 		REQUIRE(clips->choose(c) == clips->prone);
 		const CrowdDeathClip &prone = clips->clips[clips->prone];
@@ -167,6 +166,99 @@ TEST_SUITE("anim-death") {
 		for (const CrowdDeathClip &k : clips->clips) {
 			CHECK(k.clip.mask.size() == d->clips.rig.size());
 			CHECK(k.ragdoll.size() == 1);
+		}
+	}
+
+	TEST_CASE("death clips: the standing and explosion tables pick R12-DT-clips' rows and clips, and each clip hands "
+			  "over to the ragdoll at its RagdollBlend tag") {
+		DeathData *d = death_or_skip();
+		if (d == nullptr) {
+			return;
+		}
+		bf3::core::Result<CrowdDeathClips> clips = load_crowd_death_clips(d->clips, *d->library, ChooserIndices{});
+		REQUIRE_MESSAGE(clips.ok(), (clips.ok() ? "" : clips.error().message));
+		const AntContextTable &stand = clips->stand.table;
+		const AntContextTable &explosion = clips->explosion.table;
+		CHECK(stand.name == "MP_StandStance_ContextDatabase");
+		CHECK(explosion.name == "MP_ExplosionDeath_ContextDatabase");
+		std::vector<std::string> signals;
+		for (const AntContextField &f : stand.fields) {
+			signals.push_back(f.signal);
+		}
+		CHECK(signals ==
+				std::vector<std::string>{ "OutMovementSpeed_SIG", "Game.Character.IsHeadshot",
+						"Game.Character.Death.HitDirectionBack", "Game.Character.Death.HitDirectionRight",
+						"Game.Character.Death.Direction", "WeaponDamageTypeEnum_Gamestate", "Game.Character.Hit.Front",
+						"Game.Character.Hit.Left" });
+		REQUIRE(stand.rows.size() == 11);
+		REQUIRE(explosion.rows.size() == 6);
+		CHECK(stand.fields[5].type == AntContextFieldType::Bitmap);
+		CHECK(stand.fields[5].fallback == 3.0f);
+		CHECK(stand.rows[0].cells[5].value == 495);
+		CHECK(stand.rows[3].cells[5].value == 16);
+		CHECK(stand.rows[0].choice.name == "MP_StandDeath_Front_RandomChooser");
+		CHECK(stand.rows[0].choice.picks.size() == 22);
+		CHECK(stand.rows[5].choice.name == "MP_StandDeathRun_RandomChooser");
+		CHECK(explosion.rows[0].choice.picks.size() == 12);
+		CHECK(explosion.rows[3].choice.picks.size() == 1);
+		std::printf("anim.death: %zu death clips loaded for the prone, crouch, standing and explosion nodes\n",
+				clips->clips.size());
+		CHECK(clips->clips.size() == 76);
+
+		struct Case {
+			const char *name;
+			CrowdDeathChoice choice;
+			size_t row;
+			const char *clip;
+			float sequence_ticks;
+			float tag_tick;
+		};
+		const auto make = [](bool p_explosion, bool p_prone, float p_speed, float p_direction, int p_hit, float p_r) {
+			CrowdDeathChoice c;
+			c.explosion = p_explosion;
+			c.prone = p_prone;
+			c.speed = p_speed;
+			c.direction = p_direction;
+			c.hit_front = p_hit == 0;
+			c.hit_right = p_hit == 1;
+			c.hit_left = p_hit == 2;
+			c.hit_back = p_hit == 3;
+			c.random_value = p_r;
+			return c;
+		};
+		const Case cases[] = {
+			{ "TV1 still, shot from behind", make(false, false, 0.0f, 0.0f, 3, 0.6f), 1, "Death_StandBack3", 110, 80 },
+			{ "TV3 still, shot from the front", make(false, false, 0.0f, 0.0f, 0, 0.2f), 0, "Death_Standing2", 75, 44 },
+			{ "still, shot from the left", make(false, false, 0.0f, 0.0f, 2, 0.2f), 0, "Death_Standing2", 75, 44 },
+			{ "still, shot from the right", make(false, false, 0.0f, 0.0f, 1, 0.2f), 9, "Death_Standing2", 75, 44 },
+			{ "TV4 running forward", make(false, false, 0.1f, 1.0f, 0, 0.05f), 5, "Death_RunFwd2", 56, 35 },
+			{ "TV5 backpedalling", make(false, false, 0.1f, -1.0f, 0, 0.5f), 6, "Death_Stand_Front_RightLeg1", 56, 22 },
+			{ "strafing", make(false, false, 0.1f, 0.0f, 1, 0.5f), 0, "Death_Stand_Front_RightLeg1", 56, 22 },
+			{ "TV10 speed 0.04, forward, from behind", make(false, false, 0.04f, 1.0f, 3, 0.6f), 1, "Death_StandBack3",
+					110, 80 },
+			{ "TV6 grenade, still", make(true, false, 0.0f, 0.0f, 2, 0.5f), 0, "Explosion_Death_Stand6", 71, 27 },
+			{ "TV7 explosion, running, from behind", make(true, false, 0.1f, 1.0f, 3, 0.7f), 2,
+					"Explosion_Death_Moving5_DirectionBwd", 40, 17 },
+			{ "TV8 explosion, prone, from behind", make(true, true, 0.0f, 0.0f, 3, 0.7f), 3, "Death_ExplosionProne", 28,
+					8 },
+			{ "TV8 explosion, prone, from the front", make(true, true, 0.0f, 0.0f, 0, 0.1f), 0,
+					"Explosion_Death_Stand2", 51, 22 },
+		};
+		for (const Case &k : cases) {
+			CAPTURE(k.name);
+			const bool blast = clips->node(k.choice) == CrowdDeathNode::Explosion;
+			CHECK(clips->node(k.choice) == (blast ? CrowdDeathNode::Explosion : CrowdDeathNode::Stand));
+			CHECK((blast ? clips->explosion : clips->stand).row(k.choice) == k.row);
+			const uint8_t chosen = clips->choose(k.choice);
+			REQUIRE(chosen < clips->clips.size());
+			const CrowdDeathClip &clip = clips->clips[chosen];
+			CHECK(clip.controller == k.clip);
+			REQUIRE(clip.ragdoll.size() == 1);
+			CHECK(clip.ragdoll.front().tick == k.tag_tick);
+			CHECK(clip.ragdoll.front().ticks == 15.0f);
+			CHECK(clip.ragdoll_target((k.tag_tick - 0.5f) / kAntTicksPerSecond) == 0.0f);
+			CHECK(clip.ragdoll_target((k.tag_tick + 15.0f) / kAntTicksPerSecond) == 1.0f);
+			CHECK(std::fabs(clip.play.seconds() - k.sequence_ticks / kAntTicksPerSecond) < 0.5f / kAntTicksPerSecond);
 		}
 	}
 

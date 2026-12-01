@@ -134,7 +134,53 @@ struct AntDeathNode {
 
 struct AntLinearPick {
 	float threshold = 0.0f;
+	uint32_t source = 0;
 	AntClipRoute route;
+};
+
+inline constexpr std::string_view kDeathStandNode = "General_StandDeathNode";
+inline constexpr std::string_view kDeathExplosionNode = "General_ExplosionDeathNode";
+inline constexpr size_t kMaxContextFields = 16;
+
+enum class AntContextFieldType : uint8_t { Bool = 0, Bitmap = 2, Range = 3 };
+
+struct AntContextField {
+	std::string name;
+	std::string signal;
+	AntContextFieldType type = AntContextFieldType::Bool;
+	float min = 0.0f, max = 0.0f;
+	float fallback = 0.0f;
+};
+
+struct AntContextCell {
+	int64_t value = 0;
+	float low = 0.0f, high = 0.0f;
+};
+
+struct AntLinearChoice {
+	std::string name;
+	std::string signal;
+	std::vector<AntLinearPick> picks;
+};
+
+struct AntContextRow {
+	std::vector<AntContextCell> cells;
+	AntLinearChoice choice;
+};
+
+struct AntSignalValue {
+	std::string_view signal;
+	float value = 0.0f;
+};
+
+struct AntContextTable {
+	std::string name;
+	std::vector<AntContextField> fields;
+	std::vector<AntContextRow> rows;
+
+	float value_of(const AntContextField &p_field, std::span<const AntSignalValue> p_values) const;
+	bool matches(size_t p_row, std::span<const AntSignalValue> p_values) const;
+	size_t pick(std::span<const AntSignalValue> p_values) const;
 };
 
 struct AntDeathFlow {
@@ -142,6 +188,8 @@ struct AntDeathFlow {
 	AntClipRoute prone;
 	std::string crouch_signal;
 	std::vector<AntLinearPick> crouch;
+	AntContextTable stand;
+	AntContextTable explosion;
 };
 
 core::Result<AntDeathFlow> read_death_flow(const core::ant::AntLibrary &p_library, const ChooserIndices &p_indices);

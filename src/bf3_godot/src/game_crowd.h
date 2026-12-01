@@ -60,6 +60,8 @@ struct GameCrowdCorpse {
 	float root_fraction = 1.0f;
 	float root_offset = -1.0f;
 	float hips_height = -1.0f;
+	std::string controller;
+	float ragdoll_tick = -1.0f;
 };
 
 class Bf3GameCrowd {

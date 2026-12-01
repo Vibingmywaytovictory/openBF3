@@ -22,6 +22,12 @@ inline constexpr std::string_view kDeathExplosionSignal = "Game.Character.Death.
 inline constexpr std::string_view kDeathProneSignal = "Game.Character.Prone";
 inline constexpr std::string_view kDeathCrouchSignal = "Game.Character.Crouch";
 inline constexpr std::string_view kDeathRandomValueSignal = "Game.Character.Death.RandomValue";
+inline constexpr std::string_view kDeathSpeedSignal = "OutMovementSpeed_SIG";
+inline constexpr std::string_view kDeathDirectionSignal = "Game.Character.Death.Direction";
+inline constexpr std::string_view kDeathHitFrontSignal = "Game.Character.Death.HitDirectionFront";
+inline constexpr std::string_view kDeathHitBackSignal = "Game.Character.Death.HitDirectionBack";
+inline constexpr std::string_view kDeathHitLeftSignal = "Game.Character.Death.HitDirectionLeft";
+inline constexpr std::string_view kDeathHitRightSignal = "Game.Character.Death.HitDirectionRight";
 inline constexpr uint8_t kNoCrowdDeathClip = 0xFF;
 
 struct CrowdDeathClip {
@@ -40,13 +46,30 @@ struct CrowdDeathChoice {
 	bool prone = false;
 	bool crouch = false;
 	float random_value = 1.0f;
+	float speed = 0.0f;
+	float direction = 0.0f;
+	bool hit_front = false;
+	bool hit_back = false;
+	bool hit_left = false;
+	bool hit_right = false;
+};
+
+using CrowdDeathPicks = std::vector<std::pair<float, uint8_t>>;
+
+struct CrowdDeathTable {
+	AntContextTable table;
+	std::vector<CrowdDeathPicks> rows;
+
+	size_t row(const CrowdDeathChoice &p_choice) const;
 };
 
 struct CrowdDeathClips {
 	std::vector<CrowdDeathClip> clips;
 	std::vector<CrowdDeathNode> order;
 	uint8_t prone = kNoCrowdDeathClip;
-	std::vector<std::pair<float, uint8_t>> crouch;
+	CrowdDeathPicks crouch;
+	CrowdDeathTable stand;
+	CrowdDeathTable explosion;
 
 	CrowdDeathNode node(const CrowdDeathChoice &p_choice) const;
 	uint8_t choose(const CrowdDeathChoice &p_choice) const;
