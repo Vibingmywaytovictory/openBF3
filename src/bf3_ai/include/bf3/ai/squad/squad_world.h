@@ -118,6 +118,7 @@ public:
 	virtual bool is_valid_position_on(const Vec3 &p_position, int p_map) const {
 		return p_map == 0 && is_valid_position(p_position);
 	}
+	virtual float terrain_altitude(float, float) const { return 0.0f; }
 };
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadFormation.cpp @c47317b (setLineFormation's spacing 1.0).

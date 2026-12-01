@@ -282,6 +282,8 @@ struct World final : SquadWorld, SquadService, SquadStrategy {
 	bool have_any_owned_and_takeable_control_points(int) const override { return enemy_takeable; }
 	int bot_current_area(int, int) const override { return current_area; }
 	const SquadArea *closest_area(const Vec3 &, int) const override { return closest; }
+	float terrain_altitude(float, float) const override { return ground; }
+	float ground = 0.0f;
 	bool squad_order_position(int, int, Vec3 &r_position) const override {
 		r_position = order_at;
 		return true;
@@ -1062,6 +1064,42 @@ TEST_SUITE("ai-squad") {
 		manager.set_squad_received_order(2, 7);
 		CHECK_FALSE(bots.roger_that_position_message());
 		CHECK_FALSE(bots.formation().should_leave_squad_leader());
+	}
+
+	TEST_CASE(
+			"SquadMember::moveToGoalPos: a member in an aircraft flies a WPAltitudeMoveTo 70 m over the terrain under "
+			"the squad goal with radius 30, in a helicopter 20 m and 5") {
+		World world;
+		world.ground = 12.0f;
+		Knowledge knowledge;
+		SquadServices services = world.services();
+		services.information = &knowledge.information;
+		SquadCoordinator squad(services, 0, 0);
+		join_bots(world, squad, { 1 }, { 0.0f, 0.0f, 0.0f });
+		Soldier jet;
+		jet.where = { 0.0f, 100.0f, 0.0f };
+		knowledge.record(jet, 1, (1u << uint32_t(InformationType::Air)) | 1u);
+		world.players[1]->seat = &jet;
+		squad.assign_squad(nullptr, { 100.0f, 0.0f, 200.0f }, SquadOrder::Move, SquadMissionStatus::Accepted);
+		squad.update(++world.tick);
+		const SquadMember *const member = squad.squad_member(0);
+		REQUIRE(member->waypoints() != nullptr);
+		CHECK(member->waypoints()->kind() == WaypointKind::AltitudeMoveTo);
+		CHECK(member->waypoints()->radius() == doctest::Approx(30.0f));
+		Vec3 goal{};
+		REQUIRE(member->waypoints()->goal_point(goal));
+		CHECK(goal == Vec3{ 100.0f, 82.0f, 200.0f });
+		CHECK(member->ordered_goal() == Vec3{ 100.0f, 0.0f, 200.0f });
+		CHECK(world.bots[1]->goal.position == Vec3{ 100.0f, 82.0f, 200.0f });
+
+		Soldier helicopter;
+		knowledge.record(helicopter, 1,
+				(1u << uint32_t(InformationType::Air)) | (1u << uint32_t(InformationType::Helicopter)) | 1u);
+		world.players[1]->seat = &helicopter;
+		squad.update(++world.tick);
+		REQUIRE(member->waypoints()->goal_point(goal));
+		CHECK(goal == Vec3{ 100.0f, 32.0f, 200.0f });
+		CHECK(member->waypoints()->radius() == doctest::Approx(5.0f));
 	}
 
 	TEST_CASE("SquadMember::isTakingFlag: a live member on its squad's non-owned area's control point, within the "

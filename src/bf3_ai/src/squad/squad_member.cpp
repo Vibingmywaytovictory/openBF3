@@ -25,19 +25,25 @@ constexpr float kSameListSq = 100.0f;
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (updateMemberPos: moved over 0.1 m since the last
 // update).
 constexpr float kMovedSq = 0.01f;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (moveToGoalPos's aircraft arm, the 4 constants
+// below).
+constexpr float kAircraftAltitude = 70.0f;
+constexpr float kAircraftRadius = 30.0f;
+constexpr float kHelicopterAltitude = 20.0f;
+constexpr float kHelicopterRadius = 5.0f;
 
 bool seated(const SquadPlayer &p_player) {
 	const AiObject *const vehicle = p_player.current_vehicle();
 	return vehicle != nullptr && vehicle != p_player.soldier();
 }
 
-bool same_waypoint_list(const WPMoveTo *p_current, const WPMoveTo &p_candidate) {
-	if (p_current == nullptr) {
+bool same_waypoint_list(const WaypointList *p_current, const WPMoveTo &p_candidate) {
+	if (p_current == nullptr || p_current->kind() != WaypointKind::MoveTo) {
 		return false;
 	}
 	std::vector<Vec3> a;
 	std::vector<Vec3> b;
-	p_current->coords(a);
+	static_cast<const WPMoveTo *>(p_current)->coords(a);
 	p_candidate.coords(b);
 	if (a.empty() || a.size() != b.size()) {
 		return false;
@@ -314,8 +320,22 @@ bool SquadMember::follow_squad_leader() {
 	return true;
 }
 
-// STAND-IN: the pin's aircraft arm and its radio acknowledgements are not here. Settle: follow moveToGoalPos @c47317b
-// once air bots and the radio reach the members.
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (moveToGoalPos's aircraft arm: a WPAltitudeMoveTo
+// at the terrain height under the goal plus 70 m and radius 30 m, a helicopter's 20 m and 5 m; no path flag).
+void SquadMember::fly_to(const Vec3 &p_goal) {
+	const bool helicopter = is_of_type(InformationType::Helicopter);
+	const float altitude = helicopter ? kHelicopterAltitude : kAircraftAltitude;
+	const float radius = helicopter ? kHelicopterRadius : kAircraftRadius;
+	const SquadWorld *const world = squad_->services().world;
+	Vec3 raised = p_goal;
+	raised.y = (world != nullptr ? world->terrain_altitude(p_goal.x, p_goal.z) : 0.0f) + altitude;
+	waypoints_ = std::make_unique<WPAltitudeMoveTo>(radius, radius, altitude, std::vector<Vec3>{ raised });
+	waypoints_area_ = -1;
+	ordered_ = p_goal;
+}
+
+// STAND-IN: the pin's radio acknowledgements are not here. Settle: follow moveToGoalPos @c47317b once the radio
+// reaches the members.
 void SquadMember::move_to_goal_pos() {
 	if (!is_mobile() || squad_->mission_status() != SquadMissionStatus::Accepted || bot_ == nullptr) {
 		return;
@@ -329,6 +349,10 @@ void SquadMember::move_to_goal_pos() {
 	const int map = player_->vehicle_number();
 	Vec3 goal = squad_->squad_goto_position();
 	valid_sa_pos(goal);
+	if (is_of_type(InformationType::Air)) {
+		fly_to(goal);
+		return;
+	}
 	if (!valid_position(goal)) {
 		return;
 	}

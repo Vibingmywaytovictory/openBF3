@@ -37,7 +37,7 @@ public:
 	bool needs_path() const { return needs_path_; }
 	float formation_distance_sq() const { return formation_distance_sq_; }
 	const SquadGoal &goal() const { return goal_; }
-	const WPMoveTo *waypoints() const { return waypoints_.get(); }
+	const WaypointList *waypoints() const { return waypoints_.get(); }
 	const Vec3 &ordered_goal() const { return ordered_; }
 
 	void update(sim::Tick p_tick);
@@ -60,6 +60,7 @@ private:
 	bool valid_position(const Vec3 &p_position) const;
 	bool is_of_type(InformationType p_type) const;
 	bool follow_squad_leader();
+	void fly_to(const Vec3 &p_goal);
 	bool set_waypoints(const SquadOrderGoals &p_goals, float p_radius);
 	float waypoint_urgency();
 	Vec3 waypoint_goal(const Vec3 &p_fallback);
@@ -82,7 +83,7 @@ private:
 	Vec3 path_goal_{};
 	SquadGoal goal_;
 	Vec3 ordered_{};
-	std::unique_ptr<WPMoveTo> waypoints_;
+	std::unique_ptr<WaypointList> waypoints_;
 	int waypoints_area_ = -1;
 };
 
