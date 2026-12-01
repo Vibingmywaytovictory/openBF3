@@ -1544,6 +1544,8 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
     set_tests_properties(godot.audio_areas.metro godot.audio_areas.seine PROPERTIES RUN_SERIAL TRUE)
     openbf3_cost(godot.audio_areas.metro 1 13)
     openbf3_cost(godot.audio_areas.seine 1 11)
+    openbf3_godot_row(godot.audio_spawn_screen godot_audio_spawn_screen.cmake WINDOW TIMEOUT 300)
+    set_tests_properties(godot.audio_spawn_screen PROPERTIES RUN_SERIAL TRUE)
     openbf3_godot_row(godot.loading_screen godot_loading_screen.cmake WINDOW TIMEOUT 240)
     set_tests_properties(godot.loading_screen PROPERTIES RUN_SERIAL TRUE)
     openbf3_cost(godot.loading_screen 1 24)

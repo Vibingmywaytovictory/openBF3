@@ -1116,6 +1116,11 @@ void capture_end(Impl &r_m) {
 	UtilityFunctions::print(String::utf8(("[audio] audio health: " + ba::format_mixer_cuts(r_m.mixer->cut_stats()) +
 			line + "; " + r_m.ledger.format(r_m.ledger.totals()))
 					.c_str()));
+	const ba::SoundStateAudioStats &ss = r_m.states.stats();
+	UtilityFunctions::print(String::utf8(("[audio] sound states: " + std::to_string(ss.enables) + " enabled, " +
+			std::to_string(ss.disables) + " disabled, " + std::to_string(ss.bypass_starts) +
+			" bypass sounds started, " + std::to_string(ss.unknown_names) + " unknown names")
+					.c_str()));
 	if (r_m.router) {
 		const ba::WeaponAudioStats &rs = r_m.router->stats();
 		UtilityFunctions::print(String::utf8(("[audio] weapon foley: " + std::to_string(rs.reloads) + " reloads, " + std::to_string(rs.foley) + " foley one-shots, " +
