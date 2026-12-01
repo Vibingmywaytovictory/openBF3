@@ -229,6 +229,8 @@ struct Bf3GameCrowd::Impl {
 	std::vector<anim::CrowdSoldierInput> inputs;
 	std::vector<Transform3D> roots;
 	std::vector<anim::Xform> root_x;
+	// WHY: the eval draws the inputs kicked a frame earlier, so a root must follow the seated state of the drawn pose.
+	std::array<uint8_t, kCrowdSoldiers> kicked_seated{}, posed_seated{};
 	std::vector<fx::MuzzleSample> muzzles;
 	GameCrowdStats stats;
 	SkinUploadStats upload_stats;
@@ -713,6 +715,10 @@ void Bf3GameCrowd::Impl::build_inputs(const GameFrame &p_frame) {
 			kit_of[index] = s.kit;
 		}
 		const anim::Xform root{ in.seated ? s.seat_rotation : yaw_quat(in.yaw), in.position };
+		// WHY: on the frame a soldier sits down or gets out, the drawn pose is still the old one, so is the root.
+		if (in.seated != (posed_seated[index] != 0)) {
+			continue;
+		}
 		root_x[index] = root;
 		const Vector3 at(in.position.x, in.position.y, in.position.z);
 		roots[index] = in.seated ? Transform3D(Basis(Quaternion(root.q.x, root.q.y, root.q.z, root.q.w)), at)
@@ -1164,6 +1170,7 @@ void Bf3GameCrowd::step(const GameFrame &p_frame) {
 	if (!m.built || m.shut_down) {
 		return;
 	}
+	m.posed_seated = m.kicked_seated;
 	m.build_inputs(p_frame);
 	m.eval->wait_and_publish(*m.lanes);
 	m.step_ragdolls(std::clamp(p_frame.dt, 0.0, 0.25));
@@ -1177,6 +1184,10 @@ void Bf3GameCrowd::step(const GameFrame &p_frame) {
 	m.eval->set_inputs(m.inputs, std::clamp(p_frame.dt, 0.0, 0.25));
 	if (!m.eval->kick(*m.lanes)) {
 		++m.stats.frozen_frames;
+	} else {
+		for (size_t i = 0; i < m.kicked_seated.size() && i < m.inputs.size(); ++i) {
+			m.kicked_seated[i] = m.inputs[i].seated ? 1 : 0;
+		}
 	}
 	++m.stats.frames;
 }
@@ -1218,7 +1229,8 @@ bool Bf3GameCrowd::seated_hips_at(uint8_t p_slot, sim::Vec3 &r_hips) const {
 	const Impl::Slot &s = m.slots[p_slot];
 	const uint32_t index = uint32_t(s.team) * kSlotsPerTeam + p_slot + uint32_t(s.lane) * kCamLaneOffset;
 	const std::span<const anim::Xform> model = m.eval->model(index);
-	if (!m.inputs[index].seated || !m.eval->drawn(index) || m.hips_joint < 0 || size_t(m.hips_joint) >= model.size()) {
+	if (m.posed_seated[index] == 0 || !m.eval->drawn(index) || m.hips_joint < 0 ||
+			size_t(m.hips_joint) >= model.size()) {
 		return false;
 	}
 	r_hips = anim::xform_mul(m.root_x[index], model[size_t(m.hips_joint)]).t;

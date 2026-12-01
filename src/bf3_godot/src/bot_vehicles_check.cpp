@@ -282,7 +282,7 @@ bool BotVehiclesCheck::step(Bf3LevelSession &r_session, const BotVehiclesInputs 
 			row("bots_seated", true,
 					fmt("%u bots in %u vehicles after %.1f s; framed spawner %u at %.1f %.1f %.1f", seated_, vehicles_,
 							t_ - framed_, unsigned(spawner_), double(at_[0]), double(at_[1]), double(at_[2])));
-			row("bot_drawn_seated", on_entry_ > 0 && drawn_off_ >= 0.0f && drawn_off_ < kSeatHipsMetres,
+			row("bot_drawn_seated", on_entry_ > 0 && on_entry_ == drawn_,
 					fmt("%u of %u bot-frames seated with the hips on the entry; last %.4f m, worst %.4f m off",
 							on_entry_, drawn_, double(drawn_off_), double(worst_off_)));
 			if (!shots_.empty() && p_in.shot) {
@@ -366,7 +366,7 @@ bool BotVehiclesCheck::step(Bf3LevelSession &r_session, const BotVehiclesInputs 
 			if (live && framed_ < kFrameSeconds) {
 				return false;
 			}
-			row("bot_drawn_crew", live && on_entry_ > 0 && drawn_off_ >= 0.0f && drawn_off_ < kSeatHipsMetres,
+			row("bot_drawn_crew", live && on_entry_ > 0 && on_entry_ == drawn_,
 					fmt("slot %d in seat %zu of spawner %u: %u of %u bot-frames seated with the hips on the entry; "
 						"last %.4f m, worst %.4f m off",
 							crew_slot_, crew_seat_, unsigned(spawner_), on_entry_, drawn_, double(drawn_off_),
