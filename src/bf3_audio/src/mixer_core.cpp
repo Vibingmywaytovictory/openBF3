@@ -555,12 +555,6 @@ void MixerCore::Impl::render_block(MixerStats &stats) {
 					m.publish_master();
 				}
 				break;
-			case MixerCommandType::SetStateLowPass:
-				if (std::isfinite(cmd.value) && cmd.value > 0.0f) {
-					m.master.set_state_low_pass(cmd.value);
-					stats.state_low_pass_hz.store(cmd.value, std::memory_order_relaxed);
-				}
-				break;
 			case MixerCommandType::SetReverbSlot:
 				if (cmd.name_hash < kIrSlots && m.reverb.set_slot(cmd.name_hash, cmd.impulse, cmd.value)) {
 					const IrSlot seen = m.reverb.slot(cmd.name_hash);

@@ -60,7 +60,6 @@ public:
 	bool active(std::string_view p_name) const;
 	float cutoff_hz(std::string_view p_name) const;
 	InstanceHandle bypass_of(std::string_view p_name) const;
-	float low_pass_hz() const;
 	const SoundStateAudioStats &stats() const { return stats_; }
 	const SoundStateAudioAssets *assets() const { return assets_.get(); }
 

@@ -240,8 +240,8 @@ MixerA3Assets load_mixer_a3(const core::EbxResolver &p_db, std::span<const std::
 	} else {
 		out.notes += "A3: no HDR window (fixed window kept): " + hdr.error().message + "\n";
 	}
-	// SOURCE: notes R12-VS-drops Rule 3a (the state low-pass starts at the Default state's cutoff; the states the client
-	// logic enables move it at run time, SoundStateAudio).
+	// STAND-IN: only the Default state's cutoff reaches the master's low-pass; SoundStateAudio's cutoffs are not
+	// applied. Settle: notes R12-VS-drops' untraced place where a state's cutoff is applied and how states combine.
 	const core::Result<float> low_pass = core::audio::read_sound_state_low_pass(p_db, "Default");
 	const core::Result<core::ui::ProfileOptions> options = core::ui::read_profile_options(p_db);
 	const core::ui::ProfileOption *system = options ? options->find("YourSoundSystem") : nullptr;

@@ -41,7 +41,6 @@ struct MasterStep {
 	std::array<float, kMasterAttributes> values{};
 	uint16_t to_voice = kNoRegister;
 	std::array<int8_t, kSpeakerRoles> map{};
-	bool state_low_pass = false;
 };
 
 struct MasterVoice {

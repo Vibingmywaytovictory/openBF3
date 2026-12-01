@@ -243,14 +243,4 @@ InstanceHandle SoundStateAudio::bypass_of(std::string_view p_name) const {
 	return i >= 0 ? states_[size_t(i)].bypass : kNoInstance;
 }
 
-// INFERRED: with several states on, the lowest cutoff wins. Settle: notes R12-VS-drops' untraced combination of
-// enabled states.
-float SoundStateAudio::low_pass_hz() const {
-	float out = kSoundStateOpenHz;
-	for (const State &st : states_) {
-		out = st.active ? std::min(out, st.cutoff_hz) : out;
-	}
-	return out;
-}
-
 }

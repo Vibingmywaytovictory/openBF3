@@ -171,7 +171,7 @@ TEST_SUITE("audio-states") {
 		host::UiGameState game;
 		game.joined = true;
 		game.phase = net::MatchPhase::InRound;
-		double menu_on_s = -1.0, menu_600_s = -1.0, menu_off_s = -1.0, open_again_s = -1.0;
+		double menu_on_s = -1.0, menu_600_s = -1.0, menu_off_s = -1.0, open_again_s = -1.0, exit_s = -1.0;
 		float drone_rms_peak = 0.0f;
 		ba::InstanceHandle loop = ba::kNoInstance, shot = ba::kNoInstance;
 		const auto tick = [&](int p_tick) {
@@ -182,6 +182,7 @@ TEST_SUITE("audio-states") {
 				if (e.enter) {
 					states.enable(mixer, name, f->tuning, listener);
 				} else {
+					exit_s = exit_s < 0.0 && name == "Menu" ? double(p_tick) / 60.0 : exit_s;
 					states.disable(name);
 				}
 			}
@@ -196,10 +197,6 @@ TEST_SUITE("audio-states") {
 				}
 			}
 			states.step(mixer, 1.0f / 60.0f);
-			ba::MixerCommand lp;
-			lp.type = ba::MixerCommandType::SetStateLowPass;
-			lp.value = states.low_pass_hz();
-			REQUIRE(mixer.push(lp));
 			ba::MixerCommand listen;
 			listen.type = ba::MixerCommandType::SetListener;
 			listen.listener = listener;
@@ -230,8 +227,7 @@ TEST_SUITE("audio-states") {
 				}
 				drone_rms_peak = std::max(drone_rms_peak, peak);
 			}
-			if (menu_off_s >= 0.0 && open_again_s < 0.0 &&
-					mixer.stats().state_low_pass_hz.load() >= ba::kSoundStateOpenHz) {
+			if (exit_s >= 0.0 && open_again_s < 0.0 && states.cutoff_hz("Menu") >= ba::kSoundStateOpenHz) {
 				open_again_s = s;
 			}
 		};
@@ -282,13 +278,14 @@ TEST_SUITE("audio-states") {
 		}
 		std::printf(
 				"audio.states.spawn_screen: sound states %s; Menu on at %.3f s, 600 Hz at %.3f s, off at %.3f s, the "
-				"master low-pass open again at %.3f s; drone peak %.4f before the loop resumes, %zu suspends; the far "
+				"Menu cutoff open again at %.3f s; drone peak %.4f before the loop resumes, %zu suspends; the far "
 				"loop resumed at %.3f s; "
 				"the far one-shot culled at %.3f s\n  spawn screen: %s\n  after deploy: %s\n",
 				sequence.c_str(), menu_on_s, menu_600_s, menu_off_s, open_again_s, double(drone_rms_peak),
 				drone_suspends, first(loop, ba::MixerCutKind::Resume), first(shot, ba::MixerCutKind::Cull),
 				on_screen_line.c_str(), ledger.format(ledger.totals()).c_str());
 
+		CHECK(sequence == "Menu Enter, Menu Enter, Menu Exit");
 		CHECK(menu_on_s > 0.0);
 		CHECK(menu_on_s < 0.5);
 		CHECK(menu_600_s - menu_on_s == doctest::Approx(0.27).epsilon(0.08));
@@ -302,7 +299,7 @@ TEST_SUITE("audio-states") {
 		CHECK(on_screen.other_drops() == 0);
 		CHECK(on_screen.held() == 1);
 		CHECK(menu_off_s > 4.0);
-		CHECK(open_again_s >= menu_off_s);
+		CHECK(open_again_s - exit_s == doctest::Approx(1.0).epsilon(0.05));
 		CHECK(first(drone, ba::MixerCutKind::Finish) > 4.0);
 		CHECK(states.stats().unknown_names == 0);
 		const core::SnapshotDiff diff = core::diff_snapshots(f->mount.before, f->mount.reader.snapshot());

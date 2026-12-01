@@ -29,7 +29,6 @@ public:
 	bool select(uint32_t p_stereo_mode, uint32_t p_preset);
 	bool active() const { return plan_ != nullptr; }
 	void attach_reverb(IrReverb *p_reverb) { reverb_ = p_reverb; }
-	void set_state_low_pass(float p_hz) { state_low_pass_hz_ = p_hz; }
 	const core::audio::MasterMixPlan *plan() const { return plan_; }
 
 	void process(const BusBuffers &p_buses, const float *p_bus_gain, float *r_interleaved_stereo, uint32_t p_frames);
@@ -49,7 +48,6 @@ private:
 	uint32_t rate_ = 48000;
 	float iir2_q_ = 0.70710678f;
 	float ceiling_ = 0.0f;
-	float state_low_pass_hz_ = 0.0f;
 	IrReverb *reverb_ = nullptr;
 	std::vector<RoleBuffer> buffers_;
 	std::vector<std::array<uint8_t, core::audio::kSpeakerRoles>> live_;

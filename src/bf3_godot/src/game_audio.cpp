@@ -166,7 +166,6 @@ struct Bf3GameAudio::Impl {
 	const host::SoundStateFeed *state_feed = nullptr;
 	const host::SoundStateFeed *state_feed_bound = nullptr;
 	uint64_t state_cursor = 0;
-	float state_low_pass_sent = 0.0f;
 	std::vector<ba::VehicleSoundSource> vehicle_sources;
 	ba::VehicleSoundMemory vehicle_memory;
 	std::vector<ba::FootstepSoldier> step_soldiers;
@@ -366,7 +365,6 @@ bool Bf3GameAudio::build(godot::Node *p_parent, std::string *r_error) {
 	m.beds.set_assets(m.bed_assets);
 	m.states.set_assets(m.state_assets);
 	m.state_feed_bound = nullptr;
-	m.state_low_pass_sent = 0.0f;
 	if (m.vehicles) {
 		m.vehicle_triggers =
 				std::make_unique<ba::VehicleTriggerSounds>(m.vehicle_assets->programs, m.bank, m.tuning, *m.pool);
@@ -1033,15 +1031,6 @@ template <class Impl> void step_sound_states(Impl &r_m, const ba::ListenerState 
 		r_m.state_cursor = r_m.state_feed->end();
 	}
 	r_m.states.step(*r_m.mixer, p_dt);
-	const float low_pass = r_m.states.low_pass_hz();
-	if (low_pass != r_m.state_low_pass_sent) {
-		ba::MixerCommand c;
-		c.type = ba::MixerCommandType::SetStateLowPass;
-		c.value = low_pass;
-		if (r_m.mixer->push(c)) {
-			r_m.state_low_pass_sent = low_pass;
-		}
-	}
 }
 
 template <class Impl> void print_sound_fates(Impl &r_m, bool p_always) {
