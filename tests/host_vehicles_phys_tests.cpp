@@ -553,7 +553,7 @@ TEST_SUITE("host-vehicles-exit") {
 		REQUIRE(sv.seated(0));
 		CHECK_FALSE(press(122, false).has_value());
 		const sim::VehicleBodyState body = sv.world()->state(sim::VehicleSlot(0)).body;
-		const std::optional<sim::Vec3> exited = press(123, true);
+		const std::optional<sim::Vec3> exited = press(121 + host::kUseCooldownTicks, true);
 		REQUIRE(exited.has_value());
 		CHECK_FALSE(sv.seated(0));
 		const sim::MotorParams &p = motor.params();

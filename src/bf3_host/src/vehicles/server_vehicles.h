@@ -69,6 +69,9 @@ struct ServerVehicleStats {
 // BF3 keeps a wreck's ghost.
 inline constexpr sim::Tick kWreckWireTicks = 6;
 
+// SOURCE: notes R10-E-entry C5 (vehicle-interact-cooldown-time 0.5 s), 15 ticks of 30 Hz.
+inline constexpr sim::Tick kUseCooldownTicks = 15;
+
 struct ServerVehicle {
 	bool live = false;
 	// SOURCE: notes R10-E-entry B (DefaultTeam at spawn, the first entrant's team, DefaultTeam again on the last exit).
@@ -174,6 +177,8 @@ private:
 	void switch_seat(size_t p_slot, std::optional<uint8_t> p_wanted, const VehicleRider &p_rider);
 	void take_seat(
 			const VehicleSeat &p_seat, size_t p_slot, const VehicleRider &p_rider, const sim::SoldierMotor &p_motor);
+	std::optional<sim::Vec3> human_use(size_t p_slot, const sim::Command &p_command, const sim::SoldierState &p_soldier,
+			const sim::SoldierMotor &p_motor, const VehicleRider &p_rider);
 	core::Status rebuild();
 	void strike(const VehicleStrike &p_strike, Gunplay &r_gunplay);
 	void kill_crew(size_t p_vehicle, uint8_t p_attacker, uint16_t p_def, sim::weapons::SimTime p_time,
@@ -199,6 +204,8 @@ private:
 	std::vector<ServerVehicle> vehicles_;
 	std::array<uint8_t, net::kMaxSlots> use_held_{};
 	std::array<uint8_t, net::kMaxSlots> seat_held_{};
+	std::array<uint8_t, net::kMaxSlots> use_latch_{};
+	std::array<sim::Tick, net::kMaxSlots> use_ready_{};
 	ServerVehicleStats stats_;
 	VehicleGunnery gunnery_;
 	VehicleDamageSource gunnery_source_;

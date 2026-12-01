@@ -62,6 +62,8 @@ core::Status ServerVehicles::rebuild() {
 	wrecks_.clear();
 	destroyed_spawners_.clear();
 	put_out_.clear();
+	use_latch_.fill(0);
+	use_ready_.fill(0);
 	use_held_.fill(0);
 	seat_held_.fill(0);
 	sent_tick_.reset();
@@ -236,6 +238,9 @@ std::optional<sim::Vec3> ServerVehicles::use(size_t p_slot, const sim::Command &
 	const bool pressed = held && use_held_[p_slot] == 0;
 	use_held_[p_slot] = held ? 1 : 0;
 	switch_seat(p_slot, sim::vehicles::seat_request(p_command.buttons), p_rider);
+	if (!p_rider.ai) {
+		return human_use(p_slot, p_command, p_soldier, p_motor, p_rider);
+	}
 	if (!pressed) {
 		return std::nullopt;
 	}
@@ -246,6 +251,32 @@ std::optional<sim::Vec3> ServerVehicles::use(size_t p_slot, const sim::Command &
 	}
 	if (const std::optional<VehicleSeat> chosen = entry_choice(p_soldier.position, p_rider)) {
 		take_seat(*chosen, p_slot, p_rider, p_motor);
+	}
+	return std::nullopt;
+}
+
+// SOURCE: notes R10-E-entry C1, C3, C5 and C6 (a latch set by an enter or exit and cleared while Use is up; enter and
+// exit wait out a 0.5 s cooldown that both set). AI players skip this routine.
+std::optional<sim::Vec3> ServerVehicles::human_use(size_t p_slot, const sim::Command &p_command,
+		const sim::SoldierState &p_soldier, const sim::SoldierMotor &p_motor, const VehicleRider &p_rider) {
+	const bool held = (p_command.buttons & sim::buttons::kUse) != 0;
+	if (!held) {
+		use_latch_[p_slot] = 0;
+	}
+	if (!held || use_latch_[p_slot] != 0 || p_command.tick < use_ready_[p_slot]) {
+		return std::nullopt;
+	}
+	if (const std::optional<VehicleSeat> seat = seat_of(p_slot)) {
+		const std::optional<sim::Vec3> out = exit_position(p_slot, p_motor);
+		exit(*seat);
+		use_latch_[p_slot] = 1;
+		use_ready_[p_slot] = p_command.tick + kUseCooldownTicks;
+		return out;
+	}
+	if (const std::optional<VehicleSeat> chosen = entry_choice(p_soldier.position, p_rider)) {
+		take_seat(*chosen, p_slot, p_rider, p_motor);
+		use_latch_[p_slot] = 1;
+		use_ready_[p_slot] = p_command.tick + kUseCooldownTicks;
 	}
 	return std::nullopt;
 }

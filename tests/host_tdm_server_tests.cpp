@@ -10096,3 +10096,77 @@ TEST_SUITE("host-vehicles-entry-bot-seat") {
 		tdm::check_install_unchanged(*level);
 	}
 }
+
+TEST_SUITE("host-vehicles-entry-cooldown") {
+	TEST_CASE(
+			"vehicles: MP_007 ConquestSmall0: a soldier's Use waits out the 0.5 s cooldown after an enter or exit, a "
+			"held Use fires once the cooldown ends and the latch then waits for Use to come up (notes R10-E-entry C1, "
+			"C3, C5, C6, vector 7)") {
+		tdm::TdmLevel *level = tdm::load_conquest_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		const host::LevelVehicles &lv = *level->shared->vehicles;
+		std::unique_ptr<Match> m = start_match(*level, false, 79u, 0, 1);
+		m->join("a").ready();
+		REQUIRE(wait_in_round(*m));
+		REQUIRE(m->until([&] { return is_alive(m->state(m->peers[0]->slot())); }, 900));
+		VehicleWatch watch;
+		const uint32_t watcher = m->peers[0]->peer();
+		std::optional<uint16_t> tank;
+		REQUIRE(m->until(
+				[&] {
+					watch.take(m->out, watcher);
+					for (const net::VehicleWire &w : watch.latest) {
+						if (!tank && lv.kinds[lv.spawners[w.spawner].kind].blueprint == "vehicles/m1a2/m1abrams" &&
+								parked_upright(w.state.body.rotation, w.state.body.linear_velocity)) {
+							tank = w.spawner;
+						}
+					}
+					return tank.has_value();
+				},
+				sim::seconds_to_ticks(tdm::latest_initial_delay(lv)) + 600u));
+		const net::VehicleWire parked = *watch.of(*tank);
+		const int a = m->peers[0]->slot();
+		const auto seated = [&] {
+			const host::ServerVehicle &v = m->server.view().server_vehicles()->vehicles()[*tank];
+			return std::find(v.occupants.begin(), v.occupants.end(), uint8_t(a)) != v.occupants.end();
+		};
+		m->teleport(*m->peers[0], beside_hull(*m, parked, 2.2f));
+		m->ticks(10);
+		const sim::Tick t0 = m->now() + 8u;
+		const sim::Vec3 centre = parked.state.body.com_position;
+		const auto down = [t0](sim::Tick p_tick) {
+			return p_tick == t0 || p_tick == t0 + 5u || (p_tick >= t0 + 8u && p_tick < t0 + 30u) || p_tick == t0 + 40u;
+		};
+		m->scripts[0] = [&m, centre, down](sim::Tick p_tick, const sim::SoldierState &p_state) {
+			return aim_command(
+					*m, p_tick, p_state, centre, p_state.target_pose, down(p_tick) ? sim::buttons::kUse : 0u);
+		};
+		std::optional<sim::Tick> entered, left, again;
+		bool second_press_ignored = false;
+		while (m->now() < t0 + 50u) {
+			m->tick();
+			const bool in = seated();
+			if (!entered && in) {
+				entered = m->now();
+			} else if (entered && !left && !in) {
+				left = m->now();
+			} else if (left && !again && in) {
+				again = m->now();
+			}
+			if (m->now() == t0 + 7u) {
+				second_press_ignored = in;
+			}
+		}
+		m->scripts[0] = nullptr;
+		REQUIRE(entered.has_value());
+		CHECK(*entered == t0);
+		CHECK_MESSAGE(second_press_ignored, "vector 7: a press 5 ticks after the entry is ignored");
+		REQUIRE(left.has_value());
+		CHECK_MESSAGE(*left == t0 + 15u, "C5: the held Use exits once the 0.5 s cooldown ends");
+		CHECK_MESSAGE(again == std::optional<sim::Tick>(t0 + 40u), "C1: the latch holds until Use comes up");
+		CHECK(m->rules().stats().runtime_faults == 0u);
+		tdm::check_install_unchanged(*level);
+	}
+}

@@ -356,11 +356,14 @@ TEST_SUITE("host-vehicles-possession") {
 		const auto is_bot = [&](uint8_t p_slot) { return p_slot == kBot || (p_slot == kRemovedBot && !removed); };
 		const auto press_use = [&](uint8_t p_slot) {
 			const host::VehicleRider rider{ 1, is_bot(p_slot) };
-			(void)sv.use(p_slot, sim::Command{}, soldier, motor, rider);
+			sim::Command up;
+			up.tick = t;
+			(void)sv.use(p_slot, up, soldier, motor, rider);
 			sim::Command use;
+			use.tick = t;
 			use.buttons = sim::buttons::kUse;
 			(void)sv.use(p_slot, use, soldier, motor, rider);
-			++t;
+			t += host::kUseCooldownTicks;
 			REQUIRE(sv.step(t, 0, is_bot).ok());
 		};
 		const auto stamps = [&]() {
