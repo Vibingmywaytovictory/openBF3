@@ -62,6 +62,9 @@ public:
 	virtual bool join_squad(int p_squad) = 0;
 	virtual void set_squad_goal(const SquadGoal &p_goal) = 0;
 	virtual CommunicationAgent *communication() const { return nullptr; }
+	virtual uint32_t current_equipment() const { return kNoHandle; }
+	virtual bool is_firing() const { return false; }
+	virtual void set_input(int, float) {}
 };
 
 class SquadService {

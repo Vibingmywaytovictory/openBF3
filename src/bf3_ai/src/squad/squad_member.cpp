@@ -3,13 +3,17 @@
 #include "bf3/ai/squad/squad_member.h"
 
 #include "bf3/ai/actionplan/action_inline.h"
+#include "bf3/ai/behaviour/weapon_choice.h"
 #include "bf3/ai/bot/communication_agent.h"
 #include "bf3/ai/knowledge/information_factory.h"
+#include "bf3/ai/knowledge/plug_ins.h"
+#include "bf3/ai/knowledge/weapon_info.h"
 #include "bf3/ai/main/ai_random.h"
 
 #include "bf3/ai/squad/squad_coordinator.h"
 #include "bf3/ai/squad/squad_formation.h"
 #include "bf3/ai/squad/squad_manager.h"
+#include "bf3/ai/strategic/bot_spawner.h"
 
 #include <cmath>
 
@@ -41,6 +45,14 @@ constexpr int kFleeTries = 4;
 constexpr float kFleeMargin = 5.0f;
 constexpr float kFleeSwingBase = 0.6f;
 constexpr float kFleeSwingRange = 0.2f;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (update's idle soldier: the medic keeps a heal
+// weapon at no more than 95 % health, kit 3 its ammo weapon while his other ammunition is at most 90 %, slot 2).
+constexpr int kAmmoKit = 3;
+constexpr int kHealWeapon = int(WeaponType::Heal);
+constexpr int kAmmoWeapon = int(WeaponType::Ammo);
+constexpr float kMedicKeepHealth = 0.95f;
+constexpr float kAmmoKeepShare = 0.9f;
+constexpr int kPrimaryWeaponSlot = 2;
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (acknowledgePosition's 2 s delay).
 constexpr float kAcknowledgeDelay = 2.0f;
 
@@ -89,8 +101,7 @@ void SquadMember::set_have_path(bool p_have_path) {
 	needs_path_ = !p_have_path;
 }
 
-// STAND-IN: of the pin's update, the idle soldier's switch to slot 2 (the host's BotWeapons picks the weapon) and
-// acceptMission (SquadOrders accepts) are not here. Settle: port them.
+// STAND-IN: of the pin's update, acceptMission is not here (SquadOrders accepts). Settle: port it.
 void SquadMember::update(sim::Tick p_tick) {
 	update_member_pos();
 	if (p_tick > path_check_tick_ + kPathCheckTicks) {
@@ -127,6 +138,9 @@ void SquadMember::update(sim::Tick p_tick) {
 		} else {
 			avoiding_artillery_ = false;
 		}
+	}
+	if (bot_ != nullptr && !bot_->is_firing()) {
+		switch_to_primary_weapon();
 	}
 	if (squad_->formation().is_in_formation(member_index_)) {
 		move_with_formation();
@@ -182,6 +196,57 @@ bool SquadMember::avoid_artillery(const Vec3 &p_position, int p_side) {
 		artillery->set_valid_flee_position(*this, candidate);
 	}
 	return true;
+}
+
+void SquadMember::switch_to_primary_weapon() {
+	const InformationManager *const information = squad_->services().information;
+	const uint32_t handle = bot_->current_equipment();
+	const Information *const info =
+			information != nullptr && (handle & kHandleIndexMask) != 0 ? information->information(handle) : nullptr;
+	const IPIArmament *const armament = info != nullptr ? info->armament() : nullptr;
+	const WeaponInfoManager *const weapons = info != nullptr ? info->context().weapons : nullptr;
+	// STAND-IN: a soldier without a physical part keeps his weapon; the pin reads the part unguarded.
+	// Settle: every soldier Information carrying a physical part.
+	if (info == nullptr || !info->is_of_type(InformationType::Soldier) || armament == nullptr || weapons == nullptr ||
+			info->physical() == nullptr || armament->active_weapon() == -1) {
+		return;
+	}
+	const WeaponInfo *const active = weapons->information(armament->weapon(armament->active_weapon()));
+	if (active == nullptr) {
+		return;
+	}
+	const IPIPhysical *const physical = info->physical();
+	bool keep = false;
+	if (player_->spawn_kit() == kKitMedic && active->weapon_type() == kHealWeapon &&
+			!(physical->health() > kMedicKeepHealth)) {
+		keep = true;
+	} else {
+		if (player_->spawn_kit() == kAmmoKit && active->weapon_type() == kAmmoWeapon) {
+			float ratio = 1.0f;
+			for (const uint32_t carried : armament->weapons()) {
+				const WeaponInfo *const weapon = weapons->information(carried);
+				if (weapon != nullptr && weapon->weapon_type() != kHealWeapon && weapon->weapon_type() != kAmmoWeapon &&
+						weapon->ammo() != -1 && weapon->max_ammo() != 0) {
+					ratio = (float(weapon->current_ammo()) / float(weapon->max_ammo())) * ratio;
+				}
+			}
+			keep = ratio <= kAmmoKeepShare;
+		}
+		// WHY: the pin asks isFiring again here, inside the not-firing arm, so this clause never keeps a weapon.
+		if (!keep && active->weapon_type() != kHealWeapon && active->weapon_type() != kAmmoWeapon &&
+				bot_->is_firing()) {
+			keep = true;
+		}
+	}
+	// STAND-IN: a soldier carrying fewer than three weapons has no slot 2; the pin reads it unguarded.
+	// Settle: BF3's soldier armament always filling slot 2.
+	if (armament->weapons().size() <= size_t(kPrimaryWeaponSlot)) {
+		return;
+	}
+	const WeaponInfo *const primary = weapons->information(armament->weapon(kPrimaryWeaponSlot));
+	if (primary != nullptr && !keep && active != primary) {
+		bot_->set_input(primary->weapon_activate(), 1.0f);
+	}
 }
 
 void SquadMember::update_formation_status() {

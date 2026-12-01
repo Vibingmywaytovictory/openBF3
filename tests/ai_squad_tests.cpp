@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "ai_bot_fake.h"
+#include "ai_knowledge_fakes.h"
 #include "bf3/ai/behaviour/curves.h"
 #include "bf3/ai/bot/communication_agent.h"
 #include "bf3/ai/commander/commander.h"
@@ -221,7 +222,13 @@ struct FakeBot final : SquadBot {
 	int goals = 0;
 	std::function<bool(int)> on_join;
 	std::unique_ptr<CommunicationAgent> radio;
+	uint32_t equipment = kNoHandle;
+	bool firing = false;
+	std::vector<std::pair<int, float>> inputs;
 	CommunicationAgent *communication() const override { return radio.get(); }
+	uint32_t current_equipment() const override { return equipment; }
+	bool is_firing() const override { return firing; }
+	void set_input(int p_input, float p_value) override { inputs.emplace_back(p_input, p_value); }
 	void set_squad_member(SquadMember *p_member) override { member = p_member; }
 	bool join_squad(int p_squad) override {
 		squad = p_squad;
@@ -1299,6 +1306,60 @@ TEST_SUITE("ai-squad") {
 		ours.update(++world.tick);
 		CHECK_FALSE(first->is_avoiding_artillery());
 		CHECK_FALSE(second->is_avoiding_artillery());
+	}
+
+	TEST_CASE("SquadMember::update: an idle bot soldier presses weapon slot 2's activation, not while firing or "
+			  "holding it, a medic (kit 5) keeps weapon type 1 at no more than 95 % health and an engineer (kit 3) "
+			  "type 2 while his other ammunition is at most 90 %") {
+		World world;
+		bf3::ai::test::Knowledge k;
+		bf3::ai::test::FakeObject gear;
+		bf3::ai::test::FakeWeapon third;
+		third.activation = 7;
+		gear.rifle.activation = 3;
+		gear.arms.list = { &gear.rifle, &gear.pistol, &third };
+		const uint32_t handle = k.factory.request_information_real(
+				kNoHandle, &gear, 1u << uint32_t(InformationType::Soldier), 0.5f, k.timer.tick, 30);
+		REQUIRE(k.factory.request_information_plug_in(handle, PlugInRequest::Physical, true));
+		REQUIRE(k.factory.request_information_plug_in(handle, PlugInRequest::Armament, true));
+		SquadServices services = world.services();
+		services.information = &k.information;
+		SquadCoordinator squad(services, 0, 0);
+		join_bots(world, squad, { 1 }, { 0.0f, 0.0f, 0.0f });
+		FakeBot &bot = *world.bots[1];
+		Player &player = *world.players[1];
+		const auto presses = [&]() {
+			bot.inputs.clear();
+			squad.update(++world.tick);
+			return bot.inputs;
+		};
+		CHECK(presses().empty());
+		bot.equipment = handle;
+		const std::vector<std::pair<int, float>> slot_two{ { 7, 1.0f } };
+		CHECK(presses() == slot_two);
+		bot.firing = true;
+		CHECK(presses().empty());
+		bot.firing = false;
+		gear.arms.active = 2;
+		CHECK(presses().empty());
+		gear.arms.active = 0;
+
+		player.kit = 5;
+		gear.rifle.kind = 1;
+		gear.body.hp = 95.0f;
+		CHECK(presses().empty());
+		gear.body.hp = 100.0f;
+		CHECK(presses() == slot_two);
+
+		player.kit = 3;
+		gear.rifle.kind = 2;
+		gear.pistol.rounds = 90;
+		third.rounds = 81;
+		CHECK(presses().empty());
+		third.rounds = 82;
+		CHECK(presses() == slot_two);
+		player.kit = 0;
+		CHECK(presses() == slot_two);
 	}
 
 	TEST_CASE("SquadMember::isTakingFlag: a live member on its squad's non-owned area's control point, within the "

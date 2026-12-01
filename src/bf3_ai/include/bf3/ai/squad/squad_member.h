@@ -53,6 +53,7 @@ public:
 	void move_without_formation();
 	float vehicle_radius() const;
 	bool avoid_artillery(const Vec3 &p_position, int p_side);
+	void switch_to_primary_weapon();
 
 private:
 	void hand_goal(const SquadGoal &p_goal);

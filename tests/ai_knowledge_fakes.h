@@ -24,10 +24,12 @@ struct FakeWeapon final : AiWeapon {
 	std::string label = "M16A4";
 	Transform transform;
 	Vec3 where{};
+	int kind = 0;
+	int activation = 1;
 	const Transform &absolute_transformation() const override { return transform; }
 	const Vec3 &position() const override { return where; }
 	const Transform &projectile_origin() const override { return transform; }
-	int weapon_activate() const override { return 1; }
+	int weapon_activate() const override { return activation; }
 	int weapon_fire() const override { return 0; }
 	int weapon_zoom() const override { return 0; }
 	int weapon_alt_fire() const override { return 0; }
@@ -56,7 +58,7 @@ struct FakeWeapon final : AiWeapon {
 	int number_of_mags() const override { return 3; }
 	bool has_auto_reload() const override { return true; }
 	float reload_time() const override { return 2.0f; }
-	int weapon_type() const override { return 0; }
+	int weapon_type() const override { return kind; }
 	int weapon_guiding_system() const override { return 0; }
 	sim::Tick time_of_firing() const override { return 0; }
 	bool burst() const override { return false; }
@@ -78,8 +80,9 @@ struct FakeWeapon final : AiWeapon {
 
 struct FakeArmament final : AiObjectArmament {
 	std::vector<AiWeapon *> list;
+	int active = 0;
 	int is_anti_aircraft() const override { return 0; }
-	int active_weapon() const override { return 0; }
+	int active_weapon() const override { return active; }
 	void set_active_weapon(int, int) override {}
 	AiWeapon *last_fired_weapon() const override { return list.empty() ? nullptr : list.front(); }
 	const std::vector<AiWeapon *> &weapons() const override { return list; }
