@@ -11,6 +11,7 @@
 #include "bf3/ai/bot/communication_agent.h"
 #include "bf3/ai/bot/waypoints.h"
 #include "bf3/ai/interpreter/bot_plan.h"
+#include "bf3/ai/main/ai_random.h"
 #include "bf3/ai/squad/squad_world.h"
 #include "bf3/ai/vehicle/vehicle_change.h"
 
@@ -121,6 +122,44 @@ TEST_SUITE("ai-behaviour") {
 		CHECK(merger.update_active_urgency(nullptr) == 0.0f);
 		CHECK(merger.chosen_generator() == nullptr);
 		a.value = -1.0f;
+		CHECK(merger.update_active_urgency(nullptr) == 0.0f);
+		CHECK(merger.chosen_generator() == nullptr);
+	}
+
+	TEST_CASE("RandomSquareMerger: a draw over the squared urgencies walks the plain ones; a walk run through keeps "
+			  "the last generator above a 0.01 share") {
+		Generator a, b, c;
+		AIRandom random(AIRandom::seed_for(11, 2));
+		random.init();
+		RandomSquareMerger merger({ &a, nullptr, &b, &c }, random);
+		a.value = 3.0f;
+		b.value = 1.0f;
+		int first = 0;
+		int second = 0;
+		for (int i = 0; i < 2000; ++i) {
+			const float u = merger.update_active_urgency(nullptr);
+			if (merger.chosen_generator() == &a) {
+				CHECK(u == 3.0f);
+				++first;
+			} else {
+				REQUIRE(merger.chosen_generator() == &b);
+				CHECK(u == 1.0f);
+				++second;
+			}
+		}
+		CHECK(first + second == 2000);
+		CHECK(first > 500);
+		CHECK(first < 700);
+		AIRandom replay(AIRandom::seed_for(11, 2));
+		replay.init();
+		int replayed = 0;
+		for (int i = 0; i < 2000; ++i) {
+			if (float(replay.next()) * 2.3283064e-10f * 10.0f <= 3.0f) {
+				++replayed;
+			}
+		}
+		CHECK(first == replayed);
+		a.value = b.value = 0.0f;
 		CHECK(merger.update_active_urgency(nullptr) == 0.0f);
 		CHECK(merger.chosen_generator() == nullptr);
 	}
