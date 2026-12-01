@@ -80,8 +80,8 @@ void SquadMember::set_have_path(bool p_have_path) {
 	needs_path_ = !p_have_path;
 }
 
-// STAND-IN: of the pin's update, artillery, the idle soldier's switch to slot 2 and the mission acceptance are not
-// here. Settle: follow AIBot/SquadMember.cpp update @c47317b once artillery zones and squad orders reach the members.
+// STAND-IN: of the pin's update, the artillery flight (the host raises no artillery), the idle soldier's switch to slot
+// 2 (the host's BotWeapons picks the weapon) and acceptMission (SquadOrders accepts) are not here. Settle: port them.
 void SquadMember::update(sim::Tick p_tick) {
 	update_member_pos();
 	if (p_tick > path_check_tick_ + kPathCheckTicks) {

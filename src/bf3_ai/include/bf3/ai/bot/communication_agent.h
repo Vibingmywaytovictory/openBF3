@@ -21,6 +21,7 @@ inline constexpr int kRadioChannelVehicle = 6;
 inline constexpr unsigned kRadioCallPriority = 5;
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp and SquadCoordinator.cpp @c47317b (the squad radio: types
 // 6 and 7 on channel 3 after a move order, 12 heard from a human leader, 14 on channel 4; priority 3), the 7 below.
+// INFERRED: the names are read off where the pin sends each number (its enum names are lost). Settle: BF2 names.
 inline constexpr int kRadioPositionAcknowledged = 6;
 inline constexpr int kRadioPositionUnreachable = 7;
 inline constexpr int kRadioRejoinLeader = 12;
