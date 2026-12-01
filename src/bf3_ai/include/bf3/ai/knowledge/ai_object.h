@@ -5,6 +5,7 @@
 #include "bf3/core/math.h"
 #include "bf3/sim/sim_types.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -124,8 +125,8 @@ public:
 	virtual bool projectile_speed(Vec3 &r_out) const = 0;
 };
 
-// STAND-IN: openBF3's own numbering of the 33 inputs the AI names; BF2's io::PlayerInputMap numbers them differently
-// (PIFire 8, PILie 37). Settle: BF2's numbering if a script or control mask needs its values.
+// SOURCE: OpenBF2 Code/BF2/IO/Input/Input.h @c47317b (io::PlayerInputMap, the numbering the AI's control masks and
+// numbered setInput calls use).
 enum class PlayerInputMap : uint8_t {
 	Yaw = 0,
 	Pitch = 1,
@@ -133,35 +134,67 @@ enum class PlayerInputMap : uint8_t {
 	Throttle = 3,
 	MouseLookX = 4,
 	MouseLookY = 5,
-	Fire = 6,
-	Action = 7,
-	Use = 8,
-	MouseLook = 9,
-	Sprint = 10,
-	WeaponSelect1 = 11,
-	WeaponSelect2 = 12,
-	WeaponSelect3 = 13,
-	WeaponSelect4 = 14,
-	WeaponSelect5 = 15,
-	WeaponSelect6 = 16,
-	WeaponSelect7 = 17,
-	WeaponSelect8 = 18,
-	WeaponSelect9 = 19,
-	PositionSelect1 = 20,
-	PositionSelect2 = 21,
-	PositionSelect3 = 22,
-	PositionSelect4 = 23,
-	PositionSelect5 = 24,
-	PositionSelect6 = 25,
-	PositionSelect7 = 26,
-	PositionSelect8 = 27,
-	AltFire = 28,
-	Reload = 29,
-	Lie = 30,
-	Crouch = 31,
-	FlareFire = 32,
+	CameraX = 6,
+	CameraY = 7,
+	Fire = 8,
+	Action = 9,
+	Use = 10,
+	MouseLook = 11,
+	AltSprint = 12,
+	Sprint = 13,
+	WeaponSelect1 = 14,
+	WeaponSelect2 = 15,
+	WeaponSelect3 = 16,
+	WeaponSelect4 = 17,
+	WeaponSelect5 = 18,
+	WeaponSelect6 = 19,
+	WeaponSelect7 = 20,
+	WeaponSelect8 = 21,
+	WeaponSelect9 = 22,
+	PositionSelect1 = 23,
+	PositionSelect2 = 24,
+	PositionSelect3 = 25,
+	PositionSelect4 = 26,
+	PositionSelect5 = 27,
+	PositionSelect6 = 28,
+	PositionSelect7 = 29,
+	PositionSelect8 = 30,
+	AltFire = 31,
+	Reload = 32,
+	SelectFunc = 33,
+	Drop = 34,
+	ToggleCameraMode = 35,
+	ToggleCamera = 36,
+	Lie = 37,
+	Crouch = 38,
+	CameraMode1 = 39,
+	CameraMode2 = 40,
+	CameraMode3 = 41,
+	CameraMode4 = 42,
+	SelectPrimWeapon = 43,
+	SelectSecWeapon = 44,
+	ToggleWeapon = 45,
+	ToggleFireRate = 46,
+	FlareFire = 47,
+	Radio1 = 48,
+	Radio2 = 49,
+	Radio3 = 50,
+	Radio4 = 51,
+	Radio5 = 52,
+	Radio6 = 53,
+	Radio7 = 54,
+	Radio8 = 55,
+	ScreenShot = 56,
+	ToolTip = 57,
+	SayAll = 58,
+	SayTeam = 59,
+	NextItem = 60,
+	PrevItem = 61,
+	Communication = 62,
+	ShowScoreBoard = 63,
 	None = 64
 };
+inline constexpr size_t kPlayerInputCount = 64;
 
 class AiObjectControlInfo {
 public:

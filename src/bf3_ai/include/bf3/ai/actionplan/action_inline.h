@@ -2,7 +2,10 @@
 // Code/BF2/Math/Vec3.cpp (rotateXZ) @c47317b
 #pragma once
 
+#include "bf3/ai/actionplan/statement.h"
 #include "bf3/ai/knowledge/ai_object.h"
+#include "bf3/ai/knowledge/handle_pool.h"
+#include "bf3/ai/knowledge/information_factory.h"
 
 #include <cmath>
 
@@ -48,4 +51,13 @@ inline Vec3 rotate_xz(const Vec3 &p_in, float p_radians) {
 	return { p_in.x * c - p_in.z * s, 0.0f, s * p_in.x + c * p_in.z };
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotActionPlan/BAPActionInline.h @c47317b (info: the information manager's
+// handle lookup).
+inline Information *plan_information(const PlanBot &p_bot, uint32_t p_handle) {
+	const InformationManager *const information = p_bot.information();
+	if (information == nullptr || (p_handle & kHandleIndexMask) == 0) {
+		return nullptr;
+	}
+	return information->information(p_handle);
+}
 }

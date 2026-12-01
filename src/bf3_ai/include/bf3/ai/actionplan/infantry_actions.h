@@ -12,8 +12,9 @@ namespace bf3::ai {
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotActionPlan/BAPASoldierPose.cpp @c47317b (bits 37 and 38, BF2's PILie and
 // PICrouch).
-// WHY: the bits are in BF2's input numbering, not PlayerInputMap's.
-inline constexpr uint64_t kSoldierPoseControls = 0x6000000000ull;
+inline constexpr uint64_t kSoldierPoseControls =
+		(uint64_t(1) << unsigned(PlayerInputMap::Lie)) | (uint64_t(1) << unsigned(PlayerInputMap::Crouch));
+static_assert(kSoldierPoseControls == 0x6000000000ull);
 
 // STAND-IN: the move and object actions carry the host walker's goal kind and point, where BF2's carry information
 // handles and the soldier inputs. Settle: port BF2's action bodies once the host's objects carry AI handles.

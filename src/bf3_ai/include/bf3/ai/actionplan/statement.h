@@ -2,6 +2,8 @@
 // and AIPlanInterpreter/PlanInterpreter.h @c47317b
 #pragma once
 
+#include "bf3/ai/actionplan/plan_input.h"
+#include "bf3/ai/actionplan/plan_world.h"
 #include "bf3/ai/main/bot.h"
 
 #include <cstdint>
@@ -117,6 +119,9 @@ enum class BAPConditionType : int {
 	TriggerableActive = 58,
 };
 
+class AIRandom;
+class AIStrategicObject;
+class CommunicationAgent;
 class InfantryBody;
 class InformationManager;
 class PlanInterpreter;
@@ -131,6 +136,41 @@ public:
 	virtual InfantryBody *infantry() = 0;
 	virtual uint32_t current_equipment() const { return kNoHandle; }
 	virtual const InformationManager *information() const { return nullptr; }
+	virtual PlanInput *input() { return nullptr; }
+	virtual int side() const { return 0; }
+	virtual double time_increase() const { return 0.0; }
+	virtual int player_id() const { return -1; }
+	virtual const PlanWorld *world() const { return nullptr; }
+	// WHY: BotSenses and SensingAgent are not ported; a bot's plan reads its sensed record through this hook.
+	virtual const PlanSensed *sensed_object(uint32_t) const { return nullptr; }
+	virtual PlanFireState *fire_state() { return nullptr; }
+	virtual bool fire_allowed() const { return false; }
+	virtual const Transform *camera() const { return nullptr; }
+	virtual float view_distance() const { return 0.0f; }
+	virtual int spawn_kit() const { return -1; }
+	virtual bool in_landing_zone(const Vec3 &) const { return false; }
+	virtual Vec3 pose_camera_position(SoldierPose) const { return {}; }
+	virtual PlanSensing *sensing() { return nullptr; }
+	virtual CommunicationAgent *communication() { return nullptr; }
+	virtual AIRandom *random() { return nullptr; }
+	virtual bool request_soldier_pose(SoldierPose, bool) { return false; }
+	virtual bool c4_placed() const { return false; }
+	virtual void place_c4(int, const Vec3 &, const AIStrategicObject *) {}
+	virtual void remove_c4() {}
+	virtual void set_update_current_equipment() {}
+	virtual void honk_horn(uint32_t) {}
+	virtual void set_change_target(uint32_t) {}
+	virtual void set_plan_lock(bool) {}
+	virtual void set_is_firing(bool) {}
+	virtual void set_firing_target(uint32_t) {}
+	virtual void set_squad_member_idle(bool) {}
+	virtual void set_mine_target(uint32_t) {}
+	virtual double time_of_grenade_thrown() const { return -1000.0; }
+	virtual float bot_skill() const { return 0.0f; }
+	virtual uint32_t firing_target() const { return kNoHandle; }
+	virtual sim::Tick firing_target_time() const { return 0; }
+	virtual bool in_pose_transition() const { return false; }
+	virtual bool is_bot_object(const AiObject *) const { return false; }
 };
 
 class BotScript {

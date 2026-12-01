@@ -14,11 +14,7 @@ namespace bf3::ai {
 namespace {
 
 const Information *info(const PlanBot &p_bot, uint32_t p_handle) {
-	const InformationManager *const information = p_bot.information();
-	if (information == nullptr || (p_handle & kHandleIndexMask) == 0) {
-		return nullptr;
-	}
-	return information->information(p_handle);
+	return plan_information(p_bot, p_handle);
 }
 
 Vec3 estimate_or_position(const Information &p_object) {

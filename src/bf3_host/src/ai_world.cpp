@@ -1461,7 +1461,9 @@ std::unique_ptr<ai::Bot> HostAiBots::create_bot(
 	if (seat.body == nullptr || seat.tuning == nullptr) {
 		return nullptr;
 	}
-	return std::make_unique<ai::BotMain>(p_bot_id, p_player_id, p_side, *seat.body, *seat.tuning, p_personality);
+	auto bot = std::make_unique<ai::BotMain>(p_bot_id, p_player_id, p_side, *seat.body, *seat.tuning, p_personality);
+	bot->set_plan_information(&impl_->information);
+	return bot;
 }
 
 namespace {

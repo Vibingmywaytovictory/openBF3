@@ -176,6 +176,8 @@ target_sources(bf3_ai PRIVATE
     src/interpreter/bap_interpreter.cpp
     src/interpreter/infantry_entries.cpp
     src/interpreter/bot_plan.cpp
+    include/bf3/ai/actionplan/plan_input.h
+    include/bf3/ai/actionplan/plan_world.h
 )
 
 target_sources(bf3_ai PRIVATE

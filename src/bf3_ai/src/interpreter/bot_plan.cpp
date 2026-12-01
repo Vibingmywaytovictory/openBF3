@@ -96,4 +96,15 @@ double BotPlan::game_time() const {
 	return double(body_.tick()) * sim::kTickSeconds;
 }
 
+uint32_t BotPlan::current_equipment() const {
+	return bot_ != nullptr ? bot_->current_equipment() : kNoHandle;
+}
+
+int BotPlan::side() const {
+	return bot_ != nullptr ? bot_->side() : 0;
+}
+
+double BotPlan::time_increase() const {
+	return sim::kTickSeconds;
+}
 }

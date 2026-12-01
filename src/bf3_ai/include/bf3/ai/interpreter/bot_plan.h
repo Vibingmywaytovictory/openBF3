@@ -37,11 +37,19 @@ public:
 	BotLodLevel lod_level() const override;
 	double game_time() const override;
 	InfantryBody *infantry() override { return &body_; }
+	uint32_t current_equipment() const override;
+	const InformationManager *information() const override { return information_; }
+	PlanInput *input() override { return &input_; }
+	int side() const override;
+	double time_increase() const override;
+	void set_information(const InformationManager *p_information) { information_ = p_information; }
 
 private:
 	InfantryBody &body_;
 	const PlanInterpreter &interpreter_;
 	Bot *bot_ = nullptr;
+	const InformationManager *information_ = nullptr;
+	PlanInput input_;
 	std::unique_ptr<BAPCombinerParallel> root_;
 	BAPContext context_;
 	InfantryActivity activity_ = InfantryActivity::Idle;

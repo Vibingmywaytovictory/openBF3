@@ -134,8 +134,7 @@ constexpr std::array<std::string_view, kCombatStrengthTypeCount> kStrengthTypeNa
 constexpr std::array<std::string_view, 5> kSoldierPoseNames{ "NotAvailable", "Standing", "Crouching", "Lying",
 	"Swimming" };
 
-// STAND-IN: the 33 inputs the AI tree names, in openBF3's own PlayerInputMap order, not BF2's io::PlayerInputMap
-// numbering. Settle: BF2's numbering if a script or control mask needs its values.
+// WHY: a script names only these 33 of BF2's 64 inputs; the others read as PINone.
 constexpr std::array<std::pair<std::string_view, PlayerInputMap>, 33> kPlayerInputNames{ {
 		{ "PIYaw", PlayerInputMap::Yaw },
 		{ "PIPitch", PlayerInputMap::Pitch },

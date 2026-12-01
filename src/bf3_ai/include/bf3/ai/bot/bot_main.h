@@ -134,6 +134,7 @@ public:
 	InfantryBehaviour behaviour() const;
 	InfantryActivity activity() const { return plan_.activity(); }
 	const BotPlan &plan() const { return plan_; }
+	void set_plan_information(const InformationManager *p_information) { plan_.set_information(p_information); }
 	const BotMainStats &stats() const { return stats_; }
 	size_t behaviour_count() const { return behaviour_count_; }
 	float weighted_urgency(InfantryBehaviour p_behaviour) const;
