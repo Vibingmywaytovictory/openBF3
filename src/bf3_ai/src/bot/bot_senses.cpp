@@ -456,6 +456,7 @@ void BotSenses::update_hearing(double p_slice) {
 			object->set(kSenseHeardNow);
 			object->last_sensed_time = t;
 			known = information(known->primary_object(side));
+			// WHY: the pin uses the primary's information unchecked; one without it is kept and heard again later.
 			if (known == nullptr) {
 				heard_.emplace_back(t, object);
 				continue;
@@ -667,6 +668,7 @@ void BotSenses::event_heard_object(uint32_t p_handle) {
 		object->last_position = known->position();
 		object->last_position_time = t;
 		object->last_sensed_time = t;
+		// WHY: the pin uses the primary's information unchecked; without one only the record is refreshed.
 		if (Information *const primary = information(known->primary_object(side))) {
 			primary->set_time(tick(), weight);
 		}
@@ -756,6 +758,7 @@ float BotSenses::hear(uint32_t, Information &r_information) {
 			? (1.0f - fraction) * listener->hearing_probability_min() + listener->hearing_probability_max() * fraction
 			: 1.0f;
 	const float threshold = (1.0f - moving) * probability;
+	// WHY: without a generator every draw passes, so the senses hear what is in range.
 	const float draw = services_.random != nullptr ? services_.random->next_float() : 1.0f;
 	return draw > threshold ? probability : 0.0f;
 }

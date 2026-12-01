@@ -140,6 +140,8 @@ public:
 	uint32_t firing_target() const override { return sense_.firing_target; }
 	void set_pose_status(int p_pose, uint32_t p_handle, bool p_visible, bool p_hit) override;
 	bool going_for_flag() const override { return sense_.going_for_flag; }
+	// STAND-IN: the senses' new enemies, seen quadrants and new objects are counted, where BF2 tells its communication
+	// and sensing agents. Settle: port CommunicationAgent::setSeenNewEnemy and SensingAgent.
 	void set_seen_new_enemy(const Information &) override { ++stats_.seen_new_enemies; }
 	void set_quad_seen() override { ++stats_.quads_seen; }
 	void set_sensed_new_object() override { ++stats_.sensed_new_objects; }
