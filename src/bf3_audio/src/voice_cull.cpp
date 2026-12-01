@@ -37,8 +37,9 @@ struct Culler {
 
 	bool kept(size_t i) const { return out[i] == CullVerdict::Keep; }
 
-	// STAND-IN: a culled loop parks and a culled one-shot is dropped at once, where notes R4-D3 2 leave a sound that is
-	// not level-audible unstarted. Settle: build R4-D3 2's deferred start.
+	// SOURCE: notes R12-VS-drops Checker (a fresh one-shot below the window is dropped at its first update; a loop
+	// stays pending, unstarted).
+	// STAND-IN: a loop or one-shot culled by scope or the voice cap is treated the same way. Settle: notes R4-D4.
 	void cull(size_t i, CullVerdict p_drop) {
 		if (v[i].looping) {
 			if (i < park.size()) {
@@ -141,9 +142,10 @@ void cull_voices(std::span<const CullVoice> p_voices, const ScopeTable *p_scopes
 	}
 	Culler c{ p_voices, r_verdicts, r_counts, r_park_reasons };
 
+	// SOURCE: notes R12-VS-drops Rule 1 and R4-D3 Checker (an IsPersistent patch is started at once, audible or not).
 	for (size_t i = 0; i < n; ++i) {
 		const CullVoice &v = p_voices[i];
-		if (v.starting && v.hdr && !(std::max(v.loudness_db, v.direct_audible_db) >= p_precull_db)) {
+		if (v.starting && v.hdr && !v.persistent && !(std::max(v.loudness_db, v.direct_audible_db) >= p_precull_db)) {
 			c.cull(i, CullVerdict::Precull);
 		}
 	}

@@ -28,6 +28,7 @@ struct CullVoice {
 	float distance_m = 0.0f;
 	uint64_t start_frame = 0;
 	bool looping = false;
+	bool persistent = false;
 	bool starting = false;
 	bool hdr = true;
 	uint32_t voices = 1;

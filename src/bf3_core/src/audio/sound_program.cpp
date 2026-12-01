@@ -792,6 +792,7 @@ struct Compiler {
 			prog.doppler_factor = read_float(pd, "DopplerFactor");
 			prog.ai_loudness = read_float(pd, "AILoudness");
 			prog.is_looping = read_bool(pd, "IsLooping");
+			prog.is_persistent = read_bool(pd, "IsPersistent");
 			for (auto [field, out] : { std::pair{ "DefaultStartEvent", &prog.start_event }, std::pair{ "DefaultStopEvent", &prog.stop_event } }) {
 				if (std::optional<EbxValue> e = pd.get(field)) {
 					Result<std::optional<EbxInstance>> ei = internal(*e);

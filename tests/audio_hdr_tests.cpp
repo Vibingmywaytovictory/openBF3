@@ -123,6 +123,8 @@ struct Source {
 	float hf_occlusion = 0.0f;
 	float obstruction_scale = 1.0f;
 	float bypass = 0.0f;
+	int8_t patch_looping = -1;
+	bool persistent = false;
 };
 
 std::shared_ptr<const SoundProgram> source_program(const ToneWave &p_wave, const Source &p_src) {
@@ -131,7 +133,8 @@ std::shared_ptr<const SoundProgram> source_program(const ToneWave &p_wave, const
 	uint8_t guid[16] = { 0xA3, 0xA3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, p_src.id };
 	p.partition = Guid::from_bytes(guid);
 	p.loudness_db = p_src.loudness_db;
-	p.is_looping = p_src.looping;
+	p.is_looping = p_src.patch_looping < 0 ? p_src.looping : p_src.patch_looping != 0;
+	p.is_persistent = p_src.persistent;
 	p.start_event = kStartHash;
 	p.stop_event = kStopHash;
 	const uint16_t trig = uint16_t(p.registers++);
@@ -589,6 +592,56 @@ TEST_SUITE("audio-hdr") {
 		const double first_db = alone.rec.rms_db(32 + delay, 32 + delay + 480);
 		MESSAGE("shot: first block " << first_db << " dBFS, steady " << shot_db << " dBFS; footstep " << foot_db << " dBFS");
 		CHECK(std::fabs(first_db - shot_db) < 0.03);
+	}
+
+	TEST_CASE("R12-VS-drops Rule 1: past R4-D3's blocked grace under a loud loop only a quiet looping, non-persistent "
+			  "patch is suspended; a quiet one-shot patch and a quiet persistent loop keep sounding") {
+		const auto suspended_with = [](Source p_quiet) {
+			Rig rig(hdr_config());
+			rig.start(Source{ 110.0f, true, true, 2 });
+			rig.step(8);
+			p_quiet.id = 3;
+			rig.start(p_quiet);
+			rig.step(8 + kBlockedGraceBlocks);
+			CHECK(rig.mixer->stats().active_instances.load() == 2);
+			return rig.mixer->stats().suspended.load();
+		};
+		Source loop{ 57.0f, true, true };
+		Source one_shot = loop;
+		one_shot.patch_looping = 0;
+		Source persistent = loop;
+		persistent.persistent = true;
+		CHECK(suspended_with(loop) == 1);
+		CHECK(suspended_with(one_shot) == 0);
+		CHECK(suspended_with(persistent) == 0);
+	}
+
+	TEST_CASE("R12-VS-drops Checker: a fresh one-shot below the window is dropped at its first update, a loop is held "
+			  "unstarted, a persistent loop is started at once") {
+		const auto first_update = [](Source p_src) {
+			Rig rig(hdr_config());
+			rig.mixer->record_cuts(true);
+			p_src.slope_db_per_m = 1.0f;
+			const ba::InstanceHandle h = rig.start(p_src, 400.0f);
+			rig.step(4);
+			std::array<ba::MixerCutEvent, 64> cuts{};
+			const size_t n = rig.mixer->poll_cuts(cuts);
+			std::string kinds;
+			for (size_t i = 0; i < n; ++i) {
+				if (cuts[i].handle == h && cuts[i].kind != ba::MixerCutKind::Request) {
+					kinds += std::string(kinds.empty() ? "" : ",") + ba::mixer_cut_kind_name(cuts[i].kind);
+				}
+			}
+			return kinds;
+		};
+		Source loop{ 57.0f, true, true };
+		Source one_shot = loop;
+		one_shot.patch_looping = 0;
+		Source persistent = loop;
+		persistent.persistent = true;
+		CHECK(first_update(one_shot) == "cull");
+		CHECK(first_update(loop) == "park");
+		CHECK(first_update(persistent) == "start");
 	}
 
 	TEST_CASE(
