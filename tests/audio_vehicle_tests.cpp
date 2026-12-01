@@ -3399,20 +3399,30 @@ TEST_SUITE("audio-vehicles-census") {
 			ba::kHashZoomLevel, ba::kHashOwnerSameTeam, ba::kHashOwnerLocal, ba::kHashWeaponFlag,
 			ba::kHashIsFirstPerson, ba::kHashReload, ba::kHashAreaType, ba::kHashAction, ba::kHashActionType,
 			ba::kHashBolt, ba::kHashIsShortReload, ba::kHashMelee };
-		const std::pair<const char *, const char *> field_gaps[] = {
+		const std::pair<const char *, const char *> field_played[] = {
 			{ "VehicleSoundData.BulletImpact",
-					"R9-VS-other Rule 4: its trigger inside the audio vehicle object not found" },
+					"on the local occupant's health drop (R12-VS-triggers Rule 1; its orientation a STAND-IN)" },
 			{ "CameraComponentSoundData.",
-					"R9-VS-other Rule 3: the writer of the view restart and alternate flags not located" },
+					"on the alternate-view toggle (R12-VS-triggers Rule 4; the dispatch per zoom toggle INFERRED)" },
+		};
+		// SOURCE: notes R12-VS-triggers "Not found" and Checker (the open items each warning slot and the stance sound
+		// wait on).
+		const std::pair<const char *, const char *> field_gaps[] = {
 			{ "EntryComponentSoundData",
-					"R9-VS-other Rule 2: the writer of the stance restart flag and stances not located" },
-			{ "WarningSystemComponentData.", "R9-VS-other Rule 5: the warning component's sound path not found" },
+					"R12-VS-triggers Rule 3: the callers of the stance-change virtual not found; no seat stances" },
+			{ "WarningSystemComponentData.AimWarnSoundEffect", "R12-VS-triggers Rule 2: the Aim source not found" },
+			{ "WarningSystemComponentData.MissileWarnSoundEffect",
+					"R12-VS-triggers Rule 2: the slot spawn helper unconfirmed; no client missile state" },
+			{ "WarningSystemComponentData.LockingWarnSoundEffect",
+					"R12-VS-triggers Rule 2: the lock-state producer not found" },
+			{ "WarningSystemComponentData.LockedWarnSoundEffect",
+					"R12-VS-triggers Rule 2: the lock-state producer not found" },
 		};
 		const char *levels[] = { "MP_001", "MP_003", "MP_007", "MP_011", "MP_012", "MP_013", "MP_017", "MP_018",
 			"XP1_001", "XP1_002", "XP1_003", "XP1_004", "XP3_Desert", "XP3_Alborz", "XP3_Shield", "XP3_Valley",
 			"XP4_Quake", "XP4_FD", "XP4_Parl", "XP4_Rubble", "XP5_001", "XP5_002", "XP5_003", "XP5_004" };
 		std::vector<std::string> blueprints, engine_patches, weapon_patches;
-		size_t driven = 0, stand_in = 0, gaps = 0, silent = 0;
+		size_t driven = 0, stand_in = 0, gaps = 0, silent = 0, played = 0;
 		std::vector<std::pair<const char *, const char *>> level_modes;
 		for (const char *name : levels) {
 			for (const char *mode : { "ConquestLarge0", "ConquestAssaultLarge0", "RushLarge0" }) {
@@ -3511,7 +3521,32 @@ TEST_SUITE("audio-vehicles-census") {
 				if (!def.bullet_impact.empty()) {
 					fields.push_back(cg::VehicleSoundField{ "VehicleSoundData.BulletImpact", def.bullet_impact, 0 });
 				}
+				const auto played_by = [&](const cg::VehicleSoundField &p_field) -> const char * {
+					for (const auto &[prefix, how] : field_played) {
+						if (p_field.field.rfind(prefix, 0) != 0) {
+							continue;
+						}
+						if (p_field.field == "VehicleSoundData.BulletImpact") {
+							return assets->bullet_impact_program[k] != ba::kNoVehicleProgram ? how : nullptr;
+						}
+						const bool alternate = p_field.field == "CameraComponentSoundData.SwitchToAlternateViewSound";
+						for (const ba::VehicleViewSounds &v : assets->view_sounds[k]) {
+							const uint16_t p = alternate ? v.alternate : v.normal;
+							if (v.camera == p_field.component && p != ba::kNoVehicleProgram &&
+									assets->programs[p]->name == p_field.patch) {
+								return how;
+							}
+						}
+						return nullptr;
+					}
+					return nullptr;
+				};
 				for (const cg::VehicleSoundField &s : fields) {
+					if (const char *how = played_by(s)) {
+						std::printf("  %s %s: played %s\n", s.field.c_str(), s.patch.c_str(), how);
+						++played;
+						continue;
+					}
 					const char *why = gap_of(s.field);
 					std::printf("  %s %s: not played (gap: %s)\n", s.field.c_str(), s.patch.c_str(),
 							why != nullptr ? why : "NONE");
@@ -3548,13 +3583,16 @@ TEST_SUITE("audio-vehicles-census") {
 						unset.empty() ? "" : "; SILENT:", unset.c_str());
 			}
 		}
-		std::printf("census over %zu levels (the first of their Conquest Large, Conquest Assault Large and Rush Large "
-					"modes): %zu land-vehicle blueprints, %zu engine patches, %zu seat-weapon "
-					"patches; engine inputs %zu "
-					"driven, %zu driven by a stand-in, %zu note gaps, %zu silent\n",
-				opened, blueprints.size(), engine_patches.size(), weapon_patches.size(), driven, stand_in, gaps,
-				silent);
+		std::printf(
+				"census over %zu levels (the first of their Conquest Large, Conquest Assault Large and Rush Large "
+				"modes): %zu land-vehicle blueprints, %zu engine patches, %zu seat-weapon "
+				"patches; engine inputs %zu "
+				"driven, %zu driven by a stand-in, %zu note gaps, %zu silent; %zu other sound fields played on their "
+				"triggers\n",
+				opened, blueprints.size(), engine_patches.size(), weapon_patches.size(), driven, stand_in, gaps, silent,
+				played);
 		CHECK(silent == 0);
+		CHECK(played > 0);
 		check_unchanged(*f);
 	}
 }

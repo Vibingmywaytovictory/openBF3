@@ -3901,3 +3901,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Tests: godot.audio_spawn_screen carries its COST (73 s, measured in its window run).
 * Sound: the sound fate line prints how many requested sounds started ("of N requested, S started"), so the spawn-screen row can account for every request; audio.router.unit checks the count.
 * Tests: godot.audio_spawn_screen checks the sound line against R12-VS-drops (nothing outside the data's rules, data drops only one-shots below the window or loops suspended after a start, every request started, held, cancelled or dropped).
+* Tests: audio.vehicles.census counts BulletImpact and the view-switch sounds as played on their triggers (checked wired) and names R12-VS-triggers' open items for the stance and warning gaps.
