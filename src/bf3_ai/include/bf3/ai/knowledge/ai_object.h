@@ -356,6 +356,10 @@ public:
 	virtual AiObject *object_spawner() const = 0;
 	virtual bool is_root_object() const = 0;
 	virtual int player_id() const = 0;
+	// STAND-IN: an object answers no type flag and no bounding radius unless it says otherwise, where every BF2 object
+	// answers its template's. Settle: the host objects answering theirs.
+	virtual bool is_of_type(InformationType) const { return false; }
+	virtual float bounding_radius() const { return 0.0f; }
 };
 
 }

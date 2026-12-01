@@ -30,12 +30,29 @@ public:
 	virtual bool inside_combat_area(const Vec3 &p_position) const = 0;
 };
 
+class AiObjectPredicate {
+public:
+	virtual ~AiObjectPredicate() = default;
+	virtual bool predicate(const AiObject &p_object) const = 0;
+};
+
 class AiObjectEnvironment {
 public:
 	virtual ~AiObjectEnvironment() = default;
 	virtual void world_player_ids(std::vector<int> &r_out) const = 0;
 	virtual AiObject *player_object(int p_player_id) const = 0;
 	virtual bool collide_line_with_world(const Vec3 &p_from, const Vec3 &p_to, Vec3 *r_hit) const = 0;
+	virtual void world_player_occupied_objects(
+			std::vector<AiObject *> &r_out, const AiObjectPredicate *p_filter) const = 0;
+	virtual bool collide_line_with_world(const Vec3 &p_from, const Vec3 &p_to,
+			std::span<const AiObject *const> p_ignore, bool p_active_bot, float p_width, bool p_transparent,
+			bool &r_hit) const = 0;
+	virtual void pick_random_sense_position(
+			Vec3 &r_position, Vec3 &r_local, const Vec3 &p_hint, const AiObject &p_object) = 0;
+	virtual bool pick_soldier_random_sense_position(
+			Vec3 &r_position, Vec3 &r_local, const AiObject &p_object, uint32_t &r_part) = 0;
+	virtual bool soldier_sense_position(Vec3 &r_position, Vec3 &r_local, const AiObject &p_object, uint32_t p_part) = 0;
+	virtual uint32_t force_information(AiObject &r_object, int p_side, bool p_add_to_grid) = 0;
 };
 
 // STAND-IN: the host's recent shots stand in for BF2's per-projectile fire and damage calls of IBFCollisionHandler.

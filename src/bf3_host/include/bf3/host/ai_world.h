@@ -104,6 +104,18 @@ public:
 	void world_player_ids(std::vector<int> &r_out) const override;
 	ai::AiObject *player_object(int p_player_id) const override;
 	bool collide_line_with_world(const ai::Vec3 &p_from, const ai::Vec3 &p_to, ai::Vec3 *r_hit) const override;
+	void world_player_occupied_objects(
+			std::vector<ai::AiObject *> &r_out, const ai::AiObjectPredicate *p_filter) const override;
+	bool collide_line_with_world(const ai::Vec3 &p_from, const ai::Vec3 &p_to,
+			std::span<const ai::AiObject *const> p_ignore, bool p_active_bot, float p_width, bool p_transparent,
+			bool &r_hit) const override;
+	void pick_random_sense_position(
+			ai::Vec3 &r_position, ai::Vec3 &r_local, const ai::Vec3 &p_hint, const ai::AiObject &p_object) override;
+	bool pick_soldier_random_sense_position(
+			ai::Vec3 &r_position, ai::Vec3 &r_local, const ai::AiObject &p_object, uint32_t &r_part) override;
+	bool soldier_sense_position(
+			ai::Vec3 &r_position, ai::Vec3 &r_local, const ai::AiObject &p_object, uint32_t p_part) override;
+	uint32_t force_information(ai::AiObject &r_object, int p_side, bool p_add_to_grid) override;
 	std::span<const ai::AiShot> recent_shots() const override;
 	const ai::NavClusterMap *create_graph() const override;
 	bool control_point_info(uint32_t p_id, ai::Vec3 &r_position, float &r_radius, bool &r_active) const override;

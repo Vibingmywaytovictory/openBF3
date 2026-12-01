@@ -1,14 +1,215 @@
 #include <doctest/doctest.h>
 
 #include "ai_knowledge_fakes.h"
+#include "bf3/ai/ai_world.h"
+#include "bf3/ai/bot/bot_senses.h"
 #include "bf3/ai/bot/bot_sub_objects.h"
+#include "bf3/ai/bot/sensed_object.h"
+#include "bf3/ai/knowledge/information.h"
+#include "bf3/ai/main/ai_random.h"
+
+#include <cmath>
+#include <map>
+#include <memory>
+#include <vector>
 
 using namespace bf3;
 using namespace bf3::ai;
+using bf3::ai::test::FakeArmament;
+using bf3::ai::test::FakeMobile;
 using bf3::ai::test::FakeObject;
+using bf3::ai::test::FakePhysical;
+using bf3::ai::test::FakeUnit;
 using bf3::ai::test::Knowledge;
 
+namespace {
+
+constexpr uint32_t kSoldierType = 1u << uint32_t(InformationType::Soldier);
+
+struct Soldier final : AiObject {
+	std::string label = "soldier";
+	FakePhysical body;
+	FakeUnit squad_unit;
+	FakeMobile legs;
+	FakeArmament arms;
+	Vec3 where{};
+	Transform transform;
+	int team = 1;
+	float radius = 0.5f;
+	std::map<int, uint32_t> handles;
+
+	const std::string &name() const override { return label; }
+	const std::string &ai_name() const override { return label; }
+	const std::string &object_type_name() const override { return label; }
+	AiObjectArmament *armament() const override { return const_cast<FakeArmament *>(&arms); }
+	AiObjectCover *cover() const override { return nullptr; }
+	AiObjectMobile *mobile() const override { return const_cast<FakeMobile *>(&legs); }
+	AiObjectPhysical *physical() const override { return const_cast<FakePhysical *>(&body); }
+	AiObjectUnit *unit() const override { return const_cast<FakeUnit *>(&squad_unit); }
+	uint32_t information(int p_side) const override {
+		const auto found = handles.find(p_side);
+		return found != handles.end() ? found->second : kNoHandle;
+	}
+	const Vec3 &position() const override { return where; }
+	const Transform &transformation() const override { return transform; }
+	uint32_t object_id() const override { return 9; }
+	SoldierPose soldier_pose() const override { return SoldierPose::Standing; }
+	int kit_type() const override { return 0; }
+	bool is_primary() const override { return true; }
+	AiObject *primary_object() const override { return const_cast<Soldier *>(this); }
+	AiObject *secondary_object(int &r_iterator) const override {
+		r_iterator = -1;
+		return nullptr;
+	}
+	AiObject *first_secondary_object(int &r_iterator) const override {
+		r_iterator = -1;
+		return nullptr;
+	}
+	int first_secondary_object_iterator() const override { return -1; }
+	int side() const override { return team; }
+	bool object_spawner_holding() const override { return false; }
+	AiObject *object_spawner() const override { return nullptr; }
+	bool is_root_object() const override { return true; }
+	int player_id() const override { return 4; }
+	bool is_of_type(InformationType p_type) const override { return p_type == InformationType::Soldier; }
+	float bounding_radius() const override { return radius; }
+};
+
+struct Owner final : SensesOwner {
+	int team = 1;
+	uint32_t equipment = kNoHandle;
+	Transform camera;
+	float view = 200.0f;
+	double last_fire = -100.0;
+	int quad_seen = 0;
+	int sensed_new = 0;
+	int new_enemies = 0;
+	int side() const override { return team; }
+	uint32_t sense_equipment() const override { return equipment; }
+	bool sense_camera(Transform &r_camera) const override {
+		r_camera = camera;
+		return true;
+	}
+	float sense_view_distance() const override { return view; }
+	double time_of_last_fire() const override { return last_fire; }
+	int requested_soldier_pose() const override { return int(SoldierPose::Standing); }
+	uint32_t firing_target() const override { return kNoHandle; }
+	void set_pose_status(int, uint32_t, bool, bool) override {}
+	bool going_for_flag() const override { return false; }
+	void set_seen_new_enemy(const Information &) override { ++new_enemies; }
+	void set_quad_seen() override { ++quad_seen; }
+	void set_sensed_new_object() override { ++sensed_new; }
+};
+
+struct Environment final : AiObjectEnvironment, SenseWorld {
+	std::vector<AiObject *> objects;
+	bool blocked = false;
+	int rays = 0;
+	std::map<const AiObject *, BotSenses *> senses;
+	int grid_adds = 0;
+
+	void world_player_ids(std::vector<int> &) const override {}
+	AiObject *player_object(int) const override { return nullptr; }
+	bool collide_line_with_world(const Vec3 &, const Vec3 &, Vec3 *) const override { return blocked; }
+	void world_player_occupied_objects(
+			std::vector<AiObject *> &r_out, const AiObjectPredicate *p_filter) const override {
+		for (AiObject *const o : objects) {
+			if (p_filter == nullptr || p_filter->predicate(*o)) {
+				r_out.push_back(o);
+			}
+		}
+	}
+	bool collide_line_with_world(const Vec3 &, const Vec3 &, std::span<const AiObject *const>, bool, float, bool,
+			bool &r_hit) const override {
+		++const_cast<Environment *>(this)->rays;
+		r_hit = true;
+		return blocked;
+	}
+	void pick_random_sense_position(Vec3 &r_position, Vec3 &r_local, const Vec3 &, const AiObject &p_object) override {
+		r_position = p_object.position();
+		r_local = {};
+	}
+	bool pick_soldier_random_sense_position(
+			Vec3 &r_position, Vec3 &r_local, const AiObject &p_object, uint32_t &) override {
+		r_position = p_object.position();
+		r_local = { 0.0f, 1.6f, 0.0f };
+		return true;
+	}
+	bool soldier_sense_position(Vec3 &r_position, Vec3 &r_local, const AiObject &p_object, uint32_t) override {
+		r_position = p_object.position();
+		r_local = { 0.0f, 1.6f, 0.0f };
+		return true;
+	}
+	uint32_t force_information(AiObject &r_object, int p_side, bool) override { return r_object.information(p_side); }
+	BotSenses *senses_of(const AiObject &p_object) const override {
+		const auto found = senses.find(&p_object);
+		return found != senses.end() ? found->second : nullptr;
+	}
+	bool is_active_bot(const AiObject &) const override { return false; }
+	void add_information_to_grid(const AiObject &, int) override { ++grid_adds; }
+};
+
+struct Scene {
+	Knowledge k;
+	Soldier self;
+	Soldier enemy;
+	Environment env;
+	Owner owner;
+	AIRandom random{ AIRandom::seed_for(5, 1) };
+	std::unique_ptr<BotSenses> senses;
+	uint32_t enemy_info = kNoHandle;
+
+	Scene() {
+		k.timer.step = 0.0;
+		random.init();
+		self.team = 1;
+		enemy.team = 2;
+		enemy.where = { 0.0f, 0.0f, 30.0f };
+		const uint32_t own = k.factory.request_information_real(kNoHandle, &self, kSoldierType, 0.5f, k.timer.tick, 0);
+		self.handles[1] = own;
+		k.factory.request_information_plug_in(own, PlugInRequest::Physical, true);
+		k.factory.request_information_plug_in(own, PlugInRequest::Mobile, true);
+		k.factory.request_information_plug_in(own, PlugInRequest::Armament, true);
+		enemy_info =
+				k.factory.request_information_known(kNoHandle, &enemy, kSoldierType, k.timer.tick, 10.0f, 0.5f, 0, 1);
+		enemy.handles[1] = enemy_info;
+		k.factory.request_information_plug_in(enemy_info, PlugInRequest::Physical, false);
+		k.factory.request_information_plug_in(enemy_info, PlugInRequest::Mobile, false);
+		k.factory.request_information_plug_in(enemy_info, PlugInRequest::Unit, false);
+		owner.equipment = own;
+		env.objects = { &self, &enemy };
+		SenseServices services;
+		services.information = &k.information;
+		services.timer = &k.timer;
+		services.objects = &env;
+		services.world = &env;
+		services.random = &random;
+		senses = std::make_unique<BotSenses>(owner, services);
+		env.senses[&self] = senses.get();
+	}
+
+	void advance(double p_seconds) { k.timer.tick += sim::Tick(std::llround(p_seconds * 60.0)); }
+	Information &enemy_known() { return *k.information.information(enemy_info); }
+};
+
+}
+
 TEST_SUITE("ai-senses") {
+	TEST_CASE("SensedObject: a seen record is SEEN, a heard one "
+			  "HEARD|INDIRECT|HEARD_NOW, a sided one SIDED; the last sense is SEEN and no attack is known") {
+		const SensedObject seen(3, true, false);
+		CHECK(seen.flags == kSenseSeen);
+		CHECK(seen.last_sense == int(kSenseSeen));
+		CHECK(seen.last_attack_time == -1000.0);
+		CHECK_FALSE(seen.has_contact);
+		const SensedObject heard(4, false, true);
+		CHECK(heard.flags == (kSenseHeard | kSenseSided | kSenseIndirect | kSenseHeardNow));
+		SensedObject marked(5, true, true);
+		marked.set(kSenseFlag40);
+		CHECK(marked.flags == (kSenseSeen | kSenseSided | kSenseFlag40));
+		CHECK(marked.last_sense == int(kSenseFlag40));
+	}
+
 	TEST_CASE("FireCorrectionData: a new target arms the correction, clears the correction vector and names the "
 			  "target's object") {
 		Knowledge k;
@@ -27,5 +228,137 @@ TEST_SUITE("ai-senses") {
 		CHECK(data.shot_target == &target);
 		data.new_target(kNoHandle, k.information);
 		CHECK(data.shot_target == nullptr);
+	}
+
+	TEST_CASE("BotSenses::see: an enemy in the frustum with a clear ray becomes a seen record with a contact; the "
+			  "scan, sort and test states end in the done state, which marks the quadrants seen next call") {
+		Scene s;
+		s.senses->see(1.0);
+		CHECK(s.senses->see_state() == 3);
+		REQUIRE(s.senses->sensed_object(s.enemy_info) != nullptr);
+		const SensedObject &o = *s.senses->sensed_object(s.enemy_info);
+		CHECK((o.flags & kSenseSeen) != 0);
+		CHECK((o.flags & kSenseIndirect) == 0);
+		CHECK(o.has_contact);
+		CHECK(s.enemy_known().has_contact());
+		CHECK(s.owner.new_enemies == 1);
+		CHECK(s.senses->seen_count() == 1);
+		CHECK(s.env.grid_adds >= 1);
+		s.senses->see(1.0);
+		CHECK(s.owner.quad_seen == 1);
+	}
+
+	TEST_CASE("BotSenses::see: a blocked ray, an enemy behind the camera or beyond the view distance is not seen") {
+		Scene blocked;
+		blocked.env.blocked = true;
+		blocked.senses->see(1.0);
+		CHECK(blocked.senses->sensed_objects().empty());
+		CHECK(blocked.env.rays == 1);
+		Scene behind;
+		behind.enemy.where = { 0.0f, 0.0f, -30.0f };
+		behind.senses->see(1.0);
+		CHECK(behind.senses->sensed_objects().empty());
+		CHECK(behind.env.rays == 0);
+		Scene close;
+		close.enemy.where = { 0.0f, 0.0f, -1.0f };
+		close.senses->see(1.0);
+		CHECK(close.senses->sensed_objects().size() == 1);
+		Scene far;
+		far.owner.view = 20.0f;
+		far.senses->see(1.0);
+		CHECK(far.senses->sensed_objects().empty());
+	}
+
+	TEST_CASE("BotSenses::updateSeeing: a lost enemy turns indirect, drops its contact after 2 s and is forgotten "
+			  "after 60 s; seen again it is direct") {
+		Scene s;
+		s.senses->see(1.0);
+		REQUIRE(s.senses->seen_count() == 1);
+		s.env.blocked = true;
+		s.advance(0.5);
+		s.senses->update_seeing(1.0);
+		const SensedObject *o = s.senses->sensed_object(s.enemy_info);
+		REQUIRE(o != nullptr);
+		CHECK((o->flags & kSenseIndirect) != 0);
+		CHECK(o->has_contact);
+		s.advance(2.5);
+		s.senses->update_seeing(1.0);
+		CHECK_FALSE(o->has_contact);
+		CHECK_FALSE(s.enemy_known().has_contact());
+		s.env.blocked = false;
+		s.advance(1.0);
+		s.senses->update_seeing(1.0);
+		CHECK((o->flags & kSenseIndirect) == 0);
+		CHECK(o->has_contact);
+		s.env.blocked = true;
+		s.senses->update_seeing(1.0);
+		s.advance(61.0);
+		s.senses->update_seeing(1.0);
+		CHECK(s.senses->sensed_objects().empty());
+		CHECK(s.senses->seen_count() == 0);
+	}
+
+	TEST_CASE("BotSenses: hearing needs 1.5 s since the bot's own shot and the sound radius; a heard record expires "
+			  "after 30 s unheard") {
+		Scene s;
+		s.enemy.where = { 0.0f, 0.0f, -5.0f };
+		s.enemy_known().set_time(s.k.timer.tick);
+		s.owner.last_fire = game_time(&s.k.timer) - 1.0;
+		s.senses->event_heard_object(s.enemy_info);
+		CHECK(s.senses->sensed_objects().empty());
+		s.owner.last_fire = -100.0;
+		s.senses->event_heard_object(s.enemy_info);
+		REQUIRE(s.senses->sensed_object(s.enemy_info) != nullptr);
+		CHECK((s.senses->sensed_object(s.enemy_info)->flags & kSenseHeard) != 0);
+		CHECK(s.senses->heard_count() == 1);
+		CHECK(s.owner.sensed_new == 1);
+		s.enemy.where = { 0.0f, 0.0f, -50.0f };
+		s.advance(1.0);
+		s.senses->update_hearing(1.0);
+		CHECK(s.senses->heard_count() == 1);
+		s.advance(29.0);
+		s.senses->update_hearing(1.0);
+		CHECK(s.senses->heard_count() == 1);
+		s.advance(2.0);
+		s.senses->update_hearing(1.0);
+		CHECK(s.senses->heard_count() == 0);
+		CHECK(s.senses->sensed_objects().empty());
+	}
+
+	TEST_CASE("BotSenses: a shot from an enemy is incoming fire, its shooter an attacker and seen; old shots age out") {
+		Scene s;
+		const std::array<float, kBattleStrengthCount> strengths{ 2.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+		s.senses->event_projectile(
+				std::make_unique<FireObject>(s.enemy.where, Vec3{}, strengths, true, s.k.timer.tick, 30.0f),
+				s.enemy_info);
+		CHECK(s.senses->seen_count() == 1);
+		REQUIRE(s.senses->sensed_object(s.enemy_info) != nullptr);
+		CHECK((s.senses->sensed_object(s.enemy_info)->flags & kSenseIndirect) != 0);
+		s.senses->update_fire_objects(1.0);
+		CHECK(s.senses->incoming_fire_total_strength() > 0.0f);
+		CHECK(s.senses->attacker_strength() > 0.0f);
+		double when = 0.0;
+		CHECK(s.senses->is_attacking(s.enemy_info, when));
+		s.advance(20.0);
+		s.senses->update_fire_objects(1.0);
+		CHECK(s.senses->is_attacking(s.enemy_info, when));
+		CHECK(s.senses->incoming_fire().size() == 1);
+		s.advance(11.0);
+		s.senses->update_fire_objects(1.0);
+		CHECK_FALSE(s.senses->is_attacking(s.enemy_info, when));
+		CHECK(when == -1000.0);
+		CHECK(s.senses->incoming_fire().size() == 1);
+		s.senses->update_fire_objects(1.0);
+		CHECK(s.senses->incoming_fire().empty());
+	}
+
+	TEST_CASE("BotSenses::reset drops every record and releases its contacts") {
+		Scene s;
+		s.senses->see(1.0);
+		REQUIRE(s.enemy_known().has_contact());
+		s.senses->reset();
+		CHECK(s.senses->sensed_objects().empty());
+		CHECK_FALSE(s.enemy_known().has_contact());
+		CHECK(s.senses->see_state() == 0);
 	}
 }

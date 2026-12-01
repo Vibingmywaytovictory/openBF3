@@ -929,6 +929,64 @@ bool HostAiWorld::collide_line_with_world(const ai::Vec3 &p_from, const ai::Vec3
 	return true;
 }
 
+// STAND-IN: the occupied objects are the living soldiers, a seated one as his seat object, where BF2 lists each
+// vehicle's primary object once. Settle: give each host vehicle its own AI object.
+void HostAiWorld::world_player_occupied_objects(
+		std::vector<ai::AiObject *> &r_out, const ai::AiObjectPredicate *p_filter) const {
+	Impl &m = *impl_;
+	for (size_t s = 0; s < m.slots; ++s) {
+		if (m.alive[s] == 0) {
+			continue;
+		}
+		ai::AiObject *const object = m.players[s].current_vehicle();
+		if (object != nullptr && (p_filter == nullptr || p_filter->predicate(*object))) {
+			r_out.push_back(object);
+		}
+	}
+}
+
+// STAND-IN: the sight ray is the host's projectile ray through the static world, so the ignore list, the bot flag and
+// the width go unused and no hit part is reported. Settle: BF2's collideLineWithObjects over the host's bodies.
+bool HostAiWorld::collide_line_with_world(const ai::Vec3 &p_from, const ai::Vec3 &p_to,
+		std::span<const ai::AiObject *const>, bool, float, bool, bool &r_hit) const {
+	r_hit = false;
+	return collide_line_with_world(p_from, p_to, nullptr);
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIInterface/BFKnowledge/BFObjectEnvironment.cpp @c47317b (an object without a collision
+// mesh is sensed at its position).
+void HostAiWorld::pick_random_sense_position(
+		ai::Vec3 &r_position, ai::Vec3 &r_local, const ai::Vec3 &, const ai::AiObject &p_object) {
+	r_local = {};
+	r_position = p_object.position();
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIInterface/BFKnowledge/BFObjectEnvironment.cpp @c47317b (a soldier is sensed at his
+// first camera, whatever the part).
+bool HostAiWorld::pick_soldier_random_sense_position(
+		ai::Vec3 &r_position, ai::Vec3 &r_local, const ai::AiObject &p_object, uint32_t &r_part) {
+	return soldier_sense_position(r_position, r_local, p_object, r_part);
+}
+
+bool HostAiWorld::soldier_sense_position(
+		ai::Vec3 &r_position, ai::Vec3 &r_local, const ai::AiObject &p_object, uint32_t) {
+	if (!p_object.is_of_type(ai::InformationType::Soldier)) {
+		return false;
+	}
+	const ai::SoldierPose pose = p_object.soldier_pose();
+	const size_t index = pose == ai::SoldierPose::Lying ? 2 : pose == ai::SoldierPose::Crouching ? 1 : 0;
+	r_local = { 0.0f, impl_->config.eye_heights[index], 0.0f };
+	const ai::Vec3 &at = p_object.position();
+	r_position = { at.x, at.y + r_local.y, at.z };
+	return true;
+}
+
+// STAND-IN: an object answers only the information it already has, where BF2 creates the side's knowledge of it.
+// Settle: create it once BotSenses runs in the host.
+uint32_t HostAiWorld::force_information(ai::AiObject &r_object, int p_side, bool) {
+	return r_object.information(p_side);
+}
+
 std::span<const ai::AiShot> HostAiWorld::recent_shots() const {
 	return impl_->shots;
 }
