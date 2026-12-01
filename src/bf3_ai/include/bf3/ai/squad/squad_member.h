@@ -39,6 +39,7 @@ public:
 	const SquadGoal &goal() const { return goal_; }
 	const WaypointList *waypoints() const { return waypoints_.get(); }
 	const Vec3 &ordered_goal() const { return ordered_; }
+	bool is_avoiding_artillery() const { return avoiding_artillery_; }
 
 	void update(sim::Tick p_tick);
 	void update_formation_status();
@@ -51,6 +52,7 @@ public:
 	void move_with_formation();
 	void move_without_formation();
 	float vehicle_radius() const;
+	bool avoid_artillery(const Vec3 &p_position, int p_side);
 
 private:
 	void hand_goal(const SquadGoal &p_goal);
@@ -86,6 +88,8 @@ private:
 	Vec3 ordered_{};
 	std::unique_ptr<WaypointList> waypoints_;
 	int waypoints_area_ = -1;
+	bool avoiding_artillery_ = false;
+	Vec3 flee_{};
 };
 
 }

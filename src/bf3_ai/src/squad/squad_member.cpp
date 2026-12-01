@@ -2,11 +2,14 @@
 // 0.01, 30 m formation distance, radius squared + 5, getValidSaPos)
 #include "bf3/ai/squad/squad_member.h"
 
+#include "bf3/ai/actionplan/action_inline.h"
 #include "bf3/ai/bot/communication_agent.h"
 #include "bf3/ai/knowledge/information_factory.h"
+#include "bf3/ai/main/ai_random.h"
 
 #include "bf3/ai/squad/squad_coordinator.h"
 #include "bf3/ai/squad/squad_formation.h"
+#include "bf3/ai/squad/squad_manager.h"
 
 #include <cmath>
 
@@ -32,6 +35,12 @@ constexpr float kAircraftAltitude = 70.0f;
 constexpr float kAircraftRadius = 30.0f;
 constexpr float kHelicopterAltitude = 20.0f;
 constexpr float kHelicopterRadius = 5.0f;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (avoidArtillery: five tries at the safe distance
+// plus 5 m, the swing's random step in [0.6, 0.8) rad).
+constexpr int kFleeTries = 4;
+constexpr float kFleeMargin = 5.0f;
+constexpr float kFleeSwingBase = 0.6f;
+constexpr float kFleeSwingRange = 0.2f;
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (acknowledgePosition's 2 s delay).
 constexpr float kAcknowledgeDelay = 2.0f;
 
@@ -80,8 +89,8 @@ void SquadMember::set_have_path(bool p_have_path) {
 	needs_path_ = !p_have_path;
 }
 
-// STAND-IN: of the pin's update, the artillery flight (the host raises no artillery), the idle soldier's switch to slot
-// 2 (the host's BotWeapons picks the weapon) and acceptMission (SquadOrders accepts) are not here. Settle: port them.
+// STAND-IN: of the pin's update, the idle soldier's switch to slot 2 (the host's BotWeapons picks the weapon) and
+// acceptMission (SquadOrders accepts) are not here. Settle: port them.
 void SquadMember::update(sim::Tick p_tick) {
 	update_member_pos();
 	if (p_tick > path_check_tick_ + kPathCheckTicks) {
@@ -100,11 +109,79 @@ void SquadMember::update(sim::Tick p_tick) {
 		}
 		path_check_tick_ = p_tick;
 	}
+	SquadArtillery *const artillery = squad_->services().artillery;
+	Vec3 at{};
+	if (bot_ != nullptr && player_->is_alive() && artillery != nullptr && position(at)) {
+		sim::Tick since = 0;
+		int striking = 0;
+		if (is_mobile() && artillery->is_in_danger_zone(at, side_ + 1, since, striking)) {
+			if (avoid_artillery(at, striking)) {
+				// STAND-IN: the flight hands its bot the WPMoveTo's goal as a SquadGoal, as move_with_formation does.
+				// Settle: as there, once bots take waypoint lists.
+				SquadGoal goal;
+				goal.kind = SquadGoalKind::SquadTarget;
+				goal.position = waypoint_goal(flee_);
+				hand_goal(goal);
+				return;
+			}
+		} else {
+			avoiding_artillery_ = false;
+		}
+	}
 	if (squad_->formation().is_in_formation(member_index_)) {
 		move_with_formation();
 	} else {
 		move_without_formation();
 	}
+}
+
+bool SquadMember::avoid_artillery(const Vec3 &p_position, int p_side) {
+	if (avoiding_artillery_) {
+		return true;
+	}
+	SquadArtillery *const artillery = squad_->services().artillery;
+	const WaypointAreas *const areas = squad_->services().waypoint_areas;
+	AIRandom *const random = squad_->services().random;
+	if (artillery == nullptr || areas == nullptr || random == nullptr || bot_ == nullptr) {
+		return false;
+	}
+	const Vec3 target = artillery->target_position(p_side);
+	Vec3 away{ p_position.x - target.x, p_position.y - target.y, p_position.z - target.z };
+	normalize(away);
+	const float radius = artillery->safe_distance() + kFleeMargin;
+	Vec3 direction = away;
+	Vec3 candidate{};
+	float angle = 0.0f;
+	bool found = false;
+	for (int tries = 0; tries <= kFleeTries;) {
+		candidate = Vec3{ radius * direction.x + target.x, radius * direction.y + target.y,
+			radius * direction.z + target.z };
+		if (valid_position(candidate)) {
+			found = true;
+			break;
+		}
+		++tries;
+		if (0.0f < angle) {
+			angle = (angle - (angle + angle)) - (random->next_float() * kFleeSwingRange + kFleeSwingBase);
+		} else {
+			angle = (angle + angle + angle) + (random->next_float() * kFleeSwingRange + kFleeSwingBase);
+		}
+		direction = rotate_xz(away, angle);
+	}
+	if (!found && !artillery->have_valid_flee_position(*this, candidate)) {
+		return false;
+	}
+	have_path_ = true;
+	avoiding_artillery_ = true;
+	SquadOrderGoals goals;
+	goals.emplace_back(candidate, -1);
+	waypoints_ = std::make_unique<WPMoveTo>(0.0f, kStepRadius, goals, *areas);
+	waypoints_area_ = -1;
+	flee_ = candidate;
+	if (found) {
+		artillery->set_valid_flee_position(*this, candidate);
+	}
+	return true;
 }
 
 void SquadMember::update_formation_status() {

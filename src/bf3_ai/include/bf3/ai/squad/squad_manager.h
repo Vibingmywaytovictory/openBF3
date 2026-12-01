@@ -12,6 +12,38 @@
 namespace bf3::ai {
 
 inline constexpr int kSquadSplitSize = 3;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadManager.cpp @c47317b (the artillery safe distance 40 m and the 25 s
+// strike, whose warning the other side hears after a random delay in [12.5 s, 25 s)).
+inline constexpr float kArtillerySafeDistance = 40.0f;
+inline constexpr double kArtilleryStrikeSeconds = 25.0;
+
+class SquadArtillery {
+public:
+	explicit SquadArtillery(const SquadServices &p_services) : services_(p_services) {}
+
+	void incoming(const Vec3 &p_position, int p_side);
+	bool is_in_danger_zone(const Vec3 &p_position, int p_side, sim::Tick &r_since, int &r_artillery_side) const;
+	bool expire(int p_side, sim::Tick p_tick);
+	bool is_incoming(int p_side) const { return sides_[size_t(p_side - 1)].incoming; }
+	const Vec3 &target_position(int p_side) const { return sides_[size_t(p_side - 1)].position; }
+	float safe_distance() const { return kArtillerySafeDistance; }
+	bool have_valid_flee_position(const SquadMember &p_member, Vec3 &r_position) const;
+	void set_valid_flee_position(const SquadMember &p_member, const Vec3 &p_position);
+
+private:
+	struct Side {
+		bool incoming = false;
+		sim::Tick start = 0;
+		Vec3 position{};
+		sim::Tick delay = 0;
+		std::array<bool, 2> valid_flee{};
+		std::array<Vec3, 2> flee{};
+	};
+	int flee_slot(const SquadMember &p_member) const;
+
+	const SquadServices &services_;
+	std::array<Side, 2> sides_{};
+};
 
 class SquadManager final : public SquadUpdater {
 public:
@@ -24,6 +56,9 @@ public:
 	void player_joins_squad(int p_player_id, int p_squad, int p_side) override;
 
 	void set_squad_received_order(int p_type, int p_player_id) override;
+	void incoming_artillery(int p_side, const Vec2 &p_position) override;
+	void update_artillery_status(sim::Tick p_tick);
+	SquadArtillery &artillery() { return artillery_; }
 	void update_human_players(sim::Tick p_tick);
 	void set_player_on_valid_position(const SquadPlayer &p_player, bool p_valid, sim::Tick p_tick);
 	void add_squad_member(int p_player_id, int p_side);
@@ -43,6 +78,7 @@ private:
 	void join(SquadCoordinator &r_squad, SquadPlayer &r_player);
 
 	SquadServices services_;
+	SquadArtillery artillery_{ services_ };
 	std::array<std::vector<std::unique_ptr<SquadCoordinator>>, 2> coordinators_;
 	size_t squad_cursor_ = 0;
 	int side_cursor_ = 1;

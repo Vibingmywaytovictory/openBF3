@@ -9,6 +9,7 @@
 #include "bf3/ai/main/ai_random.h"
 #include "bf3/ai/main/ai_settings.h"
 #include "bf3/ai/main/bot.h"
+#include "bf3/ai/main/event_courier.h"
 #include "bf3/ai/path/cluster_graph.h"
 #include "bf3/ai/path/map_properties.h"
 #include "bf3/ai/squad/squad_manager.h"
@@ -1210,6 +1211,94 @@ TEST_SUITE("ai-squad") {
 		CHECK(asked.channel == kRadioChannelLeader);
 		CHECK(asked.send_time == doctest::Approx(double(commanded.tick) * double(sim::kTickSeconds) + 1.0));
 		CHECK_FALSE(commanded.bots[7]->radio->peek_radio_message(asked));
+	}
+
+	TEST_CASE("SquadMember::avoidArtillery: within 40 m of its side's strike a bot flees at once to 45 m from the "
+			  "impact away through itself, of the other side's only after its warning delay, a later bot takes the "
+			  "side's remembered flee point, and the strike's end after 25 s ends the flight") {
+		World world;
+		world.squads = 2;
+		world.ground = 3.0f;
+		Knowledge knowledge;
+		AIRandom random(AIRandom::seed_for(5, 1));
+		random.init();
+		PatrolArea area;
+		PatrolWaypointAreas areas;
+		areas.area = &area;
+		SquadServices services = world.services();
+		services.random = &random;
+		services.waypoint_areas = &areas;
+		services.information = &knowledge.information;
+		SquadManager manager(services);
+		const auto soldier = [&](int p_id, int p_side, Vec3 p_where) -> Player & {
+			Player &player = world.add(p_id, true, p_where);
+			player.team = p_side;
+			player.body.with_unit = true;
+			knowledge.record(player.body, p_side, 1u << uint32_t(InformationType::Soldier));
+			manager.add_squad_member(p_id, p_side);
+			return player;
+		};
+		soldier(1, 1, { 50.0f, 3.0f, 25.0f });
+		Player &late = soldier(2, 1, { 60.0f, 3.0f, 30.0f });
+		late.alive = false;
+		soldier(5, 2, { 50.0f, 3.0f, 25.0f });
+		SquadCoordinator &ours = manager.coordinator(1, 1);
+		SquadCoordinator &theirs = manager.coordinator(2, 1);
+		int index = 0;
+		const SquadMember *const first = ours.squad_member(1, index);
+		const SquadMember *const second = ours.squad_member(2, index);
+		const SquadMember *const enemy = theirs.squad_member(5, index);
+		REQUIRE(first != nullptr);
+		REQUIRE(second != nullptr);
+		REQUIRE(enemy != nullptr);
+
+		AIEventCourier courier;
+		AiEventServices events;
+		events.squads = &manager;
+		courier.attach(events);
+		const sim::Tick start = world.tick;
+		courier.event_incoming_artillery(1, Vec2{ 50.0f, 30.0f });
+		CHECK(manager.artillery().is_incoming(1));
+		CHECK(manager.artillery().target_position(1) == Vec3{ 50.0f, 3.0f, 30.0f });
+
+		ours.update(++world.tick);
+		theirs.update(world.tick);
+		CHECK(first->is_avoiding_artillery());
+		CHECK(first->have_path());
+		Vec3 goal{};
+		REQUIRE(first->waypoints() != nullptr);
+		REQUIRE(first->waypoints()->goal_point(goal));
+		CHECK(goal == Vec3{ 50.0f, 3.0f, -15.0f });
+		CHECK(world.bots[1]->goal.kind == SquadGoalKind::SquadTarget);
+		CHECK(world.bots[1]->goal.position == Vec3{ 50.0f, 3.0f, -15.0f });
+		CHECK_FALSE(second->is_avoiding_artillery());
+		CHECK_FALSE(enemy->is_avoiding_artillery());
+
+		late.alive = true;
+		world.invalid_x = -1.0e9f;
+		ours.update(++world.tick);
+		CHECK(second->is_avoiding_artillery());
+		REQUIRE(second->waypoints()->goal_point(goal));
+		CHECK(goal == Vec3{ 50.0f, 3.0f, -15.0f });
+		world.invalid_x = 1.0e9f;
+
+		world.tick = start + sim::seconds_to_ticks(12.5f);
+		theirs.update(world.tick);
+		CHECK_FALSE(enemy->is_avoiding_artillery());
+		world.tick = start + sim::seconds_to_ticks(25.0f);
+		theirs.update(world.tick);
+		CHECK(enemy->is_avoiding_artillery());
+		REQUIRE(enemy->waypoints()->goal_point(goal));
+		CHECK(goal == Vec3{ 50.0f, 3.0f, -15.0f });
+
+		manager.update_artillery_status(world.tick);
+		CHECK(manager.artillery().is_incoming(1));
+		manager.update_artillery_status(++world.tick);
+		CHECK_FALSE(manager.artillery().is_incoming(1));
+		CHECK_FALSE(first->have_path());
+		ours.update(++world.tick);
+		CHECK_FALSE(first->is_avoiding_artillery());
+		CHECK_FALSE(second->is_avoiding_artillery());
 	}
 
 	TEST_CASE("SquadMember::isTakingFlag: a live member on its squad's non-owned area's control point, within the "

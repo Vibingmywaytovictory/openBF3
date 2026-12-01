@@ -14,6 +14,7 @@ namespace bf3::ai {
 class AIRandom;
 class CommunicationAgent;
 class InformationManager;
+class SquadArtillery;
 class SquadMember;
 class WaypointAreas;
 
@@ -153,6 +154,7 @@ struct SquadServices {
 	AIRandom *random = nullptr;
 	const WaypointAreas *waypoint_areas = nullptr;
 	SquadPatrolCounts *patrol = nullptr;
+	SquadArtillery *artillery = nullptr;
 	FormationTuning formation;
 };
 

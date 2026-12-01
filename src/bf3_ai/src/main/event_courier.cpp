@@ -190,6 +190,12 @@ void AIEventCourier::event_received_repair_squad_order(int p_player_id) {
 	}
 }
 
+void AIEventCourier::event_incoming_artillery(int p_side, const Vec2 &p_position) {
+	if (services_.squads != nullptr) {
+		services_.squads->incoming_artillery(p_side, p_position);
+	}
+}
+
 void AIEventCourier::event_bot_team_killed(int p_player_id, int) {
 	if (services_.main != nullptr) {
 		services_.main->bot_manager().set_bot_team_killed(p_player_id);

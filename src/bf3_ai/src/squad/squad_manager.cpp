@@ -1,9 +1,13 @@
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadManager.cpp @c47317b
 #include "bf3/ai/squad/squad_manager.h"
 
+#include "bf3/ai/knowledge/information_factory.h"
+#include "bf3/ai/main/ai_random.h"
+
 namespace bf3::ai {
 
 SquadManager::SquadManager(const SquadServices &p_services) : services_(p_services) {
+	services_.artillery = &artillery_;
 	const int squads = services_.world != nullptr ? services_.world->max_number_of_squads() : 1;
 	for (int index = 0; index + 1 < squads; ++index) {
 		coordinators_[0].push_back(std::make_unique<SquadCoordinator>(services_, 0, index));
@@ -11,9 +15,10 @@ SquadManager::SquadManager(const SquadServices &p_services) : services_(p_servic
 	}
 }
 
-// STAND-IN: the pin's updateArtilleryStatus and updateCommanderMessages are left out. Settle: follow
-// SquadManager::update @c47317b once commander messages and artillery are ported.
+// STAND-IN: the pin's updateCommanderMessages is left out. Settle: follow SquadManager::update @c47317b once
+// commander messages are ported.
 void SquadManager::update(sim::Tick p_tick) {
+	update_artillery_status(p_tick);
 	side_cursor_ = side_cursor_ == 0;
 	if (coordinators_[0].empty()) {
 		return;
@@ -27,6 +32,110 @@ void SquadManager::update(sim::Tick p_tick) {
 			update_human_players(p_tick);
 		}
 	}
+}
+
+void SquadManager::update_artillery_status(sim::Tick p_tick) {
+	for (int side = 1; side <= 2; ++side) {
+		if (!artillery_.expire(side, p_tick)) {
+			continue;
+		}
+		for (const std::vector<std::unique_ptr<SquadCoordinator>> &coordinators : coordinators_) {
+			for (const std::unique_ptr<SquadCoordinator> &coordinator : coordinators) {
+				coordinator->update_squad_paths();
+			}
+		}
+	}
+}
+
+// WHY: the pin's courier reads the terrain under the strike before the call; here the manager holds the world.
+void SquadManager::incoming_artillery(int p_side, const Vec2 &p_position) {
+	if (p_side < 1 || p_side > 2) {
+		return;
+	}
+	const float height =
+			services_.world != nullptr ? services_.world->terrain_altitude(p_position.x, p_position.y) : 0.0f;
+	artillery_.incoming(Vec3{ p_position.x, height, p_position.y }, p_side);
+}
+
+// INFERRED: the strike's warning delay in game seconds becomes the nearest 60 Hz tick, where the pin keeps x87
+// seconds. Settle: compare a strike's warning time with BF2's game clock.
+void SquadArtillery::incoming(const Vec3 &p_position, int p_side) {
+	Side &own = sides_[size_t(p_side - 1)];
+	Side &other = sides_[size_t(2 - p_side)];
+	const double half = 0.5 * kArtilleryStrikeSeconds;
+	own.incoming = true;
+	own.start = services_.world != nullptr ? services_.world->game_tick() : 0;
+	own.position = p_position;
+	// STAND-IN: without the AI's random the delay is its lower bound. Settle: SquadServices always carries AIRandom.
+	const uint32_t r = services_.random != nullptr ? services_.random->next() : 0u;
+	own.valid_flee = {};
+	const double delay = half + (double(r) * double(2.3283064e-10f)) * half;
+	own.delay = sim::Tick(delay * double(sim::kSimHz) + 0.5);
+	other.valid_flee = {};
+}
+
+bool SquadArtillery::is_in_danger_zone(
+		const Vec3 &p_position, int p_side, sim::Tick &r_since, int &r_artillery_side) const {
+	const Side &own = sides_[size_t(p_side - 1)];
+	const Side &other = sides_[size_t(2 - p_side)];
+	const sim::Tick now = services_.world != nullptr ? services_.world->game_tick() : 0;
+	const float safe = kArtillerySafeDistance * kArtillerySafeDistance;
+	r_since = 0;
+	r_artillery_side = 0;
+	if (own.incoming && distance_sq(own.position, p_position) < safe) {
+		r_since = now - own.start;
+		r_artillery_side = p_side;
+		return true;
+	}
+	if (other.incoming && distance_sq(other.position, p_position) < safe && other.start + other.delay < now) {
+		r_since = now - other.start;
+		r_artillery_side = 3 - p_side;
+		return true;
+	}
+	return false;
+}
+
+bool SquadArtillery::expire(int p_side, sim::Tick p_tick) {
+	Side &side = sides_[size_t(p_side - 1)];
+	if (!side.incoming || p_tick <= side.start + sim::seconds_to_ticks(float(kArtilleryStrikeSeconds))) {
+		return false;
+	}
+	side.incoming = false;
+	return true;
+}
+
+int SquadArtillery::flee_slot(const SquadMember &p_member) const {
+	const AiObject *const vehicle = p_member.player().current_vehicle();
+	const InformationManager *const information = services_.information;
+	if (vehicle == nullptr || information == nullptr) {
+		return -1;
+	}
+	const uint32_t handle = vehicle->information(p_member.side() + 1);
+	const Information *const info = (handle & kHandleIndexMask) != 0 ? information->information(handle) : nullptr;
+	if (info == nullptr || info->unit() == nullptr) {
+		return -1;
+	}
+	return info->is_of_type(InformationType::Soldier) ? 0 : 1;
+}
+
+bool SquadArtillery::have_valid_flee_position(const SquadMember &p_member, Vec3 &r_position) const {
+	const int slot = flee_slot(p_member);
+	const Side &side = sides_[size_t(p_member.side())];
+	if (slot < 0 || !side.valid_flee[size_t(slot)]) {
+		return false;
+	}
+	r_position = side.flee[size_t(slot)];
+	return true;
+}
+
+void SquadArtillery::set_valid_flee_position(const SquadMember &p_member, const Vec3 &p_position) {
+	const int slot = flee_slot(p_member);
+	if (slot < 0) {
+		return;
+	}
+	Side &side = sides_[size_t(p_member.side())];
+	side.valid_flee[size_t(slot)] = true;
+	side.flee[size_t(slot)] = p_position;
 }
 
 void SquadManager::set_player_on_valid_position(const SquadPlayer &p_player, bool p_valid, sim::Tick p_tick) {
