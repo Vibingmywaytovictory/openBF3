@@ -51,6 +51,10 @@ public:
 	void event_resign_as_commander(int p_player_id, int p_side);
 	void event_new_squad_leader(int p_side, int p_squad);
 	void event_joined_squad(int p_player_id, int p_squad, int p_side);
+	void event_recieved_attack_squad_order(int p_player_id);
+	void event_recieved_defend_squad_order(int p_player_id);
+	void event_recieved_move_squad_order(int p_player_id);
+	void event_received_repair_squad_order(int p_player_id);
 	void event_bot_team_killed(int p_player_id, int p_victim);
 	void event_level_loaded();
 	void event_bot_switch_sides(int p_side);

@@ -54,6 +54,9 @@ public:
 	virtual void set_player_is_commander(bool p_commander) = 0;
 };
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/Main/AIEventCourier.cpp @c47317b (event_receivedRepairSquadOrder's type 3).
+inline constexpr int kSquadReceivedRepairOrder = 3;
+
 class SquadUpdater {
 public:
 	virtual ~SquadUpdater() = default;
@@ -61,6 +64,7 @@ public:
 	virtual void new_squad_leader(int p_side, int p_squad) = 0;
 	virtual void player_joins_squad(int p_player_id, int p_squad, int p_side) = 0;
 	virtual bool remove_squad_member(int p_player_id, int p_side) = 0;
+	virtual void set_squad_received_order(int, int) {}
 };
 
 class LevelListener {

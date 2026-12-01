@@ -164,6 +164,32 @@ void AIEventCourier::event_joined_squad(int p_player_id, int p_squad, int p_side
 	}
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/Main/AIEventCourier.cpp @c47317b (setSquadReceivedOrder's types 0 to 3 for a
+// squad leader's order).
+void AIEventCourier::event_recieved_attack_squad_order(int p_player_id) {
+	if (services_.squads != nullptr) {
+		services_.squads->set_squad_received_order(0, p_player_id);
+	}
+}
+
+void AIEventCourier::event_recieved_defend_squad_order(int p_player_id) {
+	if (services_.squads != nullptr) {
+		services_.squads->set_squad_received_order(1, p_player_id);
+	}
+}
+
+void AIEventCourier::event_recieved_move_squad_order(int p_player_id) {
+	if (services_.squads != nullptr) {
+		services_.squads->set_squad_received_order(2, p_player_id);
+	}
+}
+
+void AIEventCourier::event_received_repair_squad_order(int p_player_id) {
+	if (services_.squads != nullptr) {
+		services_.squads->set_squad_received_order(kSquadReceivedRepairOrder, p_player_id);
+	}
+}
+
 void AIEventCourier::event_bot_team_killed(int p_player_id, int) {
 	if (services_.main != nullptr) {
 		services_.main->bot_manager().set_bot_team_killed(p_player_id);

@@ -23,6 +23,7 @@ public:
 	void new_squad_leader(int p_side, int p_squad) override;
 	void player_joins_squad(int p_player_id, int p_squad, int p_side) override;
 
+	void set_squad_received_order(int p_type, int p_player_id) override;
 	void update_human_players(sim::Tick p_tick);
 	void set_player_on_valid_position(const SquadPlayer &p_player, bool p_valid, sim::Tick p_tick);
 	void add_squad_member(int p_player_id, int p_side);

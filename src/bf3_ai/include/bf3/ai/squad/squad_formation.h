@@ -38,6 +38,7 @@ public:
 	bool should_squad_move_out() const { return move_out_; }
 	bool has_formation_moved() const { return moved_; }
 	void join_squad_leader();
+	void leave_squad_leader();
 	float formation_max_speed() const { return formation_max_speed_; }
 	void update_formation_max_speed();
 	void set_formation();

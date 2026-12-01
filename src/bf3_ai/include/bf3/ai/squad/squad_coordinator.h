@@ -53,6 +53,10 @@ public:
 	SquadFormation &formation() { return *formation_; }
 	const SquadFormation &formation() const { return *formation_; }
 	const Vec3 &squad_goto_position() const { return goto_position_; }
+	const Vec3 &squad_leader_goto_position() const { return leader_goto_position_; }
+	bool roger_that_position_message() const { return roger_that_position_message_; }
+	void set_roger_that_position_message(bool p_roger) { roger_that_position_message_ = p_roger; }
+	void request_squad_leader_mission(const Vec3 &p_position);
 	void add_squad_member(SquadPlayer &r_player);
 	bool remove_squad_member(int p_player_id);
 	void update_squad_leader();
@@ -97,6 +101,8 @@ private:
 	sim::Tick repair_deadline_ = 0;
 	bool repair_confirmed_ = false;
 	sim::Tick need_order_message_tick_ = 0;
+	Vec3 leader_goto_position_{};
+	bool roger_that_position_message_ = false;
 };
 
 }

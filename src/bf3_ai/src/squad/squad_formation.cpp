@@ -185,6 +185,12 @@ void SquadFormation::join_squad_leader() {
 	update_movement_flag(true);
 }
 
+void SquadFormation::leave_squad_leader() {
+	joined_squad_leader_ = false;
+	leave_squad_leader_ = true;
+	update_movement_flag(true);
+}
+
 void SquadFormation::update_formation() {
 	SquadMember *const leader = coordinator_->squad_leader();
 	if (leader == nullptr) {

@@ -56,6 +56,10 @@ private:
 	void hand_goal(const SquadGoal &p_goal);
 	void move_to_goal_pos();
 	bool valid_sa_pos(Vec3 &r_position) const;
+	bool valid_sa_pos(const SquadArea &p_area, Vec3 &r_position) const;
+	bool valid_position(const Vec3 &p_position) const;
+	bool is_of_type(InformationType p_type) const;
+	bool follow_squad_leader();
 	bool set_waypoints(const SquadOrderGoals &p_goals, float p_radius);
 	float waypoint_urgency();
 	Vec3 waypoint_goal(const Vec3 &p_fallback);

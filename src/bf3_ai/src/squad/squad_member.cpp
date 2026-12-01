@@ -2,6 +2,8 @@
 // 0.01, 30 m formation distance, radius squared + 5, getValidSaPos)
 #include "bf3/ai/squad/squad_member.h"
 
+#include "bf3/ai/knowledge/information_factory.h"
+
 #include "bf3/ai/squad/squad_coordinator.h"
 #include "bf3/ai/squad/squad_formation.h"
 
@@ -256,10 +258,69 @@ bool SquadMember::valid_sa_pos(Vec3 &r_position) const {
 	return true;
 }
 
-// STAND-IN: the pin's follow-the-leader arm, its aircraft arm and its radio acknowledgements are not here.
-// Settle: follow moveToGoalPos @c47317b once shouldLeaveSquadLeader, air bots and the radio reach the members.
+bool SquadMember::valid_sa_pos(const SquadArea &p_area, Vec3 &r_position) const {
+	if (!is_mobile()) {
+		return false;
+	}
+	r_position = p_area.order_position(player_->vehicle_number());
+	return true;
+}
+
+bool SquadMember::valid_position(const Vec3 &p_position) const {
+	const SquadWorld *const world = squad_->services().world;
+	return world == nullptr || world->is_valid_position_on(p_position, player_->vehicle_number());
+}
+
+bool SquadMember::is_of_type(InformationType p_type) const {
+	const AiObject *const vehicle = player_->current_vehicle();
+	const InformationManager *const information = squad_->services().information;
+	if (vehicle == nullptr || information == nullptr) {
+		return false;
+	}
+	const uint32_t handle = vehicle->information(side_ + 1);
+	const Information *const info = (handle & kHandleIndexMask) != 0 ? information->information(handle) : nullptr;
+	return info != nullptr && info->is_of_type(p_type);
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (moveToGoalPos's follow-the-leader arm: a ground
+// member follows to the leader's goto position, snapped to the order position of the closest area holding it).
+bool SquadMember::follow_squad_leader() {
+	if (is_of_type(InformationType::Air) || !squad_->formation().should_leave_squad_leader() ||
+			squad_->is_squad_close_to_non_owned_target()) {
+		return false;
+	}
+	const SquadArea *const area = squad_->squad_strategic_area_assignment();
+	Vec3 goal = squad_->squad_leader_goto_position();
+	if (area != nullptr && area->inside(goal)) {
+		return false;
+	}
+	if (area != nullptr) {
+		const SquadStrategy *const strategy = squad_->services().strategy;
+		const SquadArea *const closest = strategy != nullptr ? strategy->closest_area(goal, side_ + 1) : nullptr;
+		if (closest != nullptr && closest->inside(goal)) {
+			valid_sa_pos(*closest, goal);
+		}
+	}
+	const WaypointAreas *const areas = squad_->services().waypoint_areas;
+	if (areas == nullptr || !valid_position(goal)) {
+		return false;
+	}
+	have_path_ = true;
+	SquadOrderGoals goals;
+	goals.emplace_back(goal, -1);
+	waypoints_ = std::make_unique<WPMoveTo>(0.0f, kStepRadius, goals, *areas);
+	waypoints_area_ = -1;
+	ordered_ = goal;
+	return true;
+}
+
+// STAND-IN: the pin's aircraft arm and its radio acknowledgements are not here. Settle: follow moveToGoalPos @c47317b
+// once air bots and the radio reach the members.
 void SquadMember::move_to_goal_pos() {
 	if (!is_mobile() || squad_->mission_status() != SquadMissionStatus::Accepted || bot_ == nullptr) {
+		return;
+	}
+	if (follow_squad_leader()) {
 		return;
 	}
 	const SquadArea *const area = squad_->squad_strategic_area_assignment();
@@ -268,7 +329,7 @@ void SquadMember::move_to_goal_pos() {
 	const int map = player_->vehicle_number();
 	Vec3 goal = squad_->squad_goto_position();
 	valid_sa_pos(goal);
-	if (services.world != nullptr && !services.world->is_valid_position_on(goal, map)) {
+	if (!valid_position(goal)) {
 		return;
 	}
 	have_path_ = true;

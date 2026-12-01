@@ -281,8 +281,15 @@ struct World final : SquadWorld, SquadService, SquadStrategy {
 	bool own_all_takeable_control_points(int) const override { return false; }
 	bool have_any_owned_and_takeable_control_points(int) const override { return enemy_takeable; }
 	int bot_current_area(int, int) const override { return current_area; }
+	const SquadArea *closest_area(const Vec3 &, int) const override { return closest; }
+	bool squad_order_position(int, int, Vec3 &r_position) const override {
+		r_position = order_at;
+		return true;
+	}
 	bool enemy_takeable = false;
 	int current_area = -1;
+	const SquadArea *closest = nullptr;
+	Vec3 order_at{};
 
 	SquadServices services() {
 		SquadServices out;
@@ -334,6 +341,20 @@ struct PatrolArea final : SquadArea {
 	}
 	mutable int orders = 0;
 	mutable SquadOrderRequest last_request;
+};
+
+struct Region final : SquadArea {
+	Vec3 low{};
+	Vec3 high{};
+	Vec3 order{};
+	int index() const override { return 6; }
+	int status(int) const override { return 0; }
+	bool is_takeable() const override { return true; }
+	bool control_point(Vec3 &, float &) const override { return false; }
+	Vec3 order_position(int) const override { return order; }
+	bool inside(const Vec3 &p_at) const override {
+		return p_at.x >= low.x && p_at.x <= high.x && p_at.z >= low.z && p_at.z <= high.z;
+	}
 };
 
 struct PatrolWaypointAreas final : WaypointAreas {
@@ -956,6 +977,91 @@ TEST_SUITE("ai-squad") {
 		}
 		CHECK(counts.spots == 1u);
 		CHECK(member->waypoints() != nullptr);
+	}
+
+	TEST_CASE(
+			"SquadMember::moveToGoalPos: after a human leader's squad order a bot member follows to the leader's goto "
+			"position, snapped to the order position of the closest area holding it, and a bot leader's is ignored") {
+		World world;
+		world.squads = 2;
+		AIRandom random(AIRandom::seed_for(5, 1));
+		random.init();
+		PatrolArea area;
+		PatrolWaypointAreas areas;
+		areas.area = &area;
+		SquadServices services = world.services();
+		services.random = &random;
+		services.waypoint_areas = &areas;
+		SquadManager manager(services);
+		world.add(1, false, { 50.0f, 0.0f, 20.0f });
+		manager.add_squad_member(1, 1);
+		for (const int id : { 2, 3 }) {
+			world.add(id, true, { 50.0f, 0.0f, 25.0f });
+			manager.add_squad_member(id, 1);
+		}
+		SquadCoordinator &squad = manager.coordinator(1, 1);
+		REQUIRE(squad.number_of_squad_members() == 3);
+		REQUIRE(squad.squad_leader() != nullptr);
+		REQUIRE(squad.squad_leader()->player_id() == 1);
+		squad.assign_squad(&area, { 50.0f, 0.0f, 50.0f }, SquadOrder::Defend, SquadMissionStatus::Accepted);
+		int index = 0;
+		const SquadMember *const member = squad.squad_member(2, index);
+		for (int k = 0; k < 4; ++k) {
+			squad.update(++world.tick);
+		}
+		REQUIRE(member->waypoints() != nullptr);
+		Vec3 goal{};
+		REQUIRE(member->waypoints()->goal_point(goal));
+		CHECK(area.inside(goal));
+		CHECK_FALSE(squad.formation().should_leave_squad_leader());
+
+		world.order_at = { 10.0f, 0.0f, 10.0f };
+		manager.set_squad_received_order(2, 1);
+		CHECK(squad.roger_that_position_message());
+		CHECK(squad.squad_leader_goto_position() == Vec3{ 10.0f, 0.0f, 10.0f });
+		CHECK(squad.formation().should_leave_squad_leader());
+		CHECK_FALSE(member->have_path());
+		for (int k = 0; k < 2; ++k) {
+			squad.update(++world.tick);
+		}
+		REQUIRE(member->waypoints()->goal_point(goal));
+		CHECK(goal == Vec3{ 10.0f, 0.0f, 10.0f });
+		CHECK(member->ordered_goal() == Vec3{ 10.0f, 0.0f, 10.0f });
+
+		Region region;
+		region.low = { 0.0f, 0.0f, 0.0f };
+		region.high = { 30.0f, 0.0f, 30.0f };
+		region.order = { 15.0f, 0.0f, 12.0f };
+		world.closest = &region;
+		world.order_at = { 20.0f, 0.0f, 20.0f };
+		manager.set_squad_received_order(1, 1);
+		for (int k = 0; k < 2; ++k) {
+			squad.update(++world.tick);
+		}
+		REQUIRE(member->waypoints()->goal_point(goal));
+		CHECK(goal == Vec3{ 15.0f, 0.0f, 12.0f });
+
+		world.order_at = { 50.0f, 0.0f, 45.0f };
+		manager.set_squad_received_order(0, 1);
+		for (int k = 0; k < 2; ++k) {
+			squad.update(++world.tick);
+		}
+		REQUIRE(member->waypoints()->goal_point(goal));
+		CHECK(area.inside(goal));
+
+		world.order_at = { 5.0f, 0.0f, 5.0f };
+		manager.set_squad_received_order(kSquadReceivedRepairOrder, 1);
+		CHECK(squad.is_repair_requested());
+		CHECK(squad.repair_request_position() == Vec3{ 5.0f, 0.0f, 5.0f });
+		CHECK(squad.squad_leader_goto_position() == Vec3{ 50.0f, 0.0f, 45.0f });
+
+		SquadCoordinator &bots = manager.coordinator(2, 1);
+		world.add(7, true, { 0.0f, 0.0f, 0.0f });
+		manager.add_squad_member(7, 2);
+		world.order_at = { 1.0f, 0.0f, 1.0f };
+		manager.set_squad_received_order(2, 7);
+		CHECK_FALSE(bots.roger_that_position_message());
+		CHECK_FALSE(bots.formation().should_leave_squad_leader());
 	}
 
 	TEST_CASE("SquadMember::isTakingFlag: a live member on its squad's non-owned area's control point, within the "

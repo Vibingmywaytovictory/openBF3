@@ -165,6 +165,29 @@ SquadCoordinator *SquadManager::squad_from_player(int p_player_id, int p_side) c
 	return nullptr;
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadManager.cpp @c47317b (setSquadReceivedOrder's squad-leader arm: side
+// 1 searched first, getSquadOrder's position, type 3 a repair request).
+void SquadManager::set_squad_received_order(int p_type, int p_player_id) {
+	int side = 1;
+	SquadCoordinator *squad = squad_from_player(p_player_id, side);
+	if (squad == nullptr) {
+		side = 2;
+		squad = squad_from_player(p_player_id, side);
+	}
+	if (squad == nullptr) {
+		return;
+	}
+	Vec3 position{};
+	if (services_.squads != nullptr) {
+		services_.squads->squad_order_position(side, squad->squad_id() + 1, position);
+	}
+	if (p_type == kSquadReceivedRepairOrder) {
+		squad->request_repair(position, services_.world != nullptr ? services_.world->game_tick() : 0);
+	} else {
+		squad->request_squad_leader_mission(position);
+	}
+}
+
 void SquadManager::player_joins_squad(int p_player_id, int p_squad, int p_side) {
 	if (p_squad == 0 || p_side < 1 || p_side > 2 || p_squad > coordinator_count(p_side) ||
 			squad_member(p_player_id, p_side) != nullptr || services_.world == nullptr) {

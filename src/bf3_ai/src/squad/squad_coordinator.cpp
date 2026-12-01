@@ -5,6 +5,8 @@
 #include "bf3/ai/knowledge/plug_ins.h"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 
 namespace bf3::ai {
 
@@ -191,6 +193,28 @@ bool SquadCoordinator::is_squad_taking_flag() const {
 		}
 	}
 	return false;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (requestMission's squad-leader arm: a
+// changed position beyond FLT_EPSILON per axis from a human leader).
+// STAND-IN: a commander's order reaches a squad through assign_squad, not the pin's request record. Settle: follow
+// requestMission's commander arm and acceptMission @c47317b once SquadOrders gives way to them.
+void SquadCoordinator::request_squad_leader_mission(const Vec3 &p_position) {
+	if (members_.empty()) {
+		return;
+	}
+	const float epsilon = std::numeric_limits<float>::epsilon();
+	const bool same = std::fabs(p_position.x - leader_goto_position_.x) <= epsilon &&
+			std::fabs(p_position.y - leader_goto_position_.y) <= epsilon &&
+			std::fabs(p_position.z - leader_goto_position_.z) <= epsilon;
+	const SquadMember *const leader = squad_leader();
+	if (same || leader == nullptr || leader->is_bot()) {
+		return;
+	}
+	roger_that_position_message_ = true;
+	leader_goto_position_ = p_position;
+	update_squad_paths();
+	formation_->leave_squad_leader();
 }
 
 void SquadCoordinator::update_squad_paths() {

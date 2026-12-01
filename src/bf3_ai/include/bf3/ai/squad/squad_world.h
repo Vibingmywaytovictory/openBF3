@@ -68,6 +68,7 @@ public:
 	virtual bool exit_squad(int p_squad, const SquadPlayer &p_player) = 0;
 	virtual bool is_squad_leader(int p_squad, const SquadPlayer &p_player) const = 0;
 	virtual void request_new_commander_order(int p_squad, const SquadPlayer &p_player) = 0;
+	virtual bool squad_order_position(int, int, Vec3 &) const { return false; }
 };
 
 struct SquadOrderRequest {
@@ -101,6 +102,7 @@ public:
 	virtual bool own_all_takeable_control_points(int p_side) const = 0;
 	virtual bool have_any_owned_and_takeable_control_points(int p_side) const = 0;
 	virtual int bot_current_area(int, int) const { return -1; }
+	virtual const SquadArea *closest_area(const Vec3 &, int) const { return nullptr; }
 };
 
 class SquadWorld {
