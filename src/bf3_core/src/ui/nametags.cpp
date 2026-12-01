@@ -122,10 +122,15 @@ TagRelation tag_relation(const NametagViewer &p_viewer, uint8_t p_team, uint8_t 
 
 // INFERRED: the look-at radius in stage units runs from MaxLookAtThreshold at 0 m to MinLookAtThreshold at
 // MinLookAtThresholdDistance and beyond. Settle: a note on UINametagComp's look-at test.
-float look_at_threshold(const NametagStyle &p_style, float p_distance_m) {
-	const float span = p_style.min_look_at_threshold_distance;
+float look_at_threshold(float p_min_threshold, float p_max_threshold, float p_min_distance, float p_distance_m) {
+	const float span = p_min_distance;
 	const float t = span > 0.0f && std::isfinite(p_distance_m) ? std::clamp(p_distance_m / span, 0.0f, 1.0f) : 1.0f;
-	return p_style.max_look_at_threshold + (p_style.min_look_at_threshold - p_style.max_look_at_threshold) * t;
+	return p_max_threshold + (p_min_threshold - p_max_threshold) * t;
+}
+
+float look_at_threshold(const NametagStyle &p_style, float p_distance_m) {
+	return look_at_threshold(p_style.min_look_at_threshold, p_style.max_look_at_threshold,
+			p_style.min_look_at_threshold_distance, p_distance_m);
 }
 
 NametagDecision decide_nametag(const NametagStyle &p_style, const NametagViewer &p_viewer, const NametagSubject &p_subject) {

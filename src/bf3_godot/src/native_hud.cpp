@@ -656,6 +656,7 @@ void Bf3NativeHud::step(double p_seconds) {
 		tags_->update_orders(world_camera_, world_show_ && is_visible_in_tree(), ui_stage(this), world_tags_);
 		tags_->update_capture_points(world_camera_, world_show_ && is_visible_in_tree(), ui_stage(this), model_,
 				client_.localise_hash, world_tags_);
+		tags_->update_interaction(world_camera_, world_show_ && is_visible_in_tree(), ui_stage(this), world_tags_);
 	} else {
 		world_tags_.tags.clear();
 	}
@@ -789,7 +790,7 @@ std::optional<NativeHudClipState> Bf3NativeHud::clip_state(size_t p_view, std::s
 	if (!c.exists()) {
 		return std::nullopt;
 	}
-	return NativeHudClipState{ c.x(), c.y(), c.xscale(), c.alpha(), c.visible(), c.current_frame() };
+	return NativeHudClipState{ c.x(), c.y(), c.xscale(), c.alpha(), c.visible(), c.current_frame(), c.text() };
 }
 
 std::optional<ui::SwfRect> Bf3NativeHud::window_bounds(size_t p_view, std::string_view p_path) const {

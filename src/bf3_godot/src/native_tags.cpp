@@ -2,6 +2,7 @@
 
 #include "commo_frame.h"
 #include "godot_util.h"
+#include "input_mapper.h"
 #include "level_session.h"
 
 #include "bf3/core/ebx_db.h"
@@ -13,11 +14,18 @@
 #include "bf3/core/util/elapsed.h"
 #include "bf3/core/util/text.h"
 #include "bf3/host/hud_feed.h"
+#include "bf3/host/level_load.h"
+#include "bf3/host/level_vehicles.h"
 #include "bf3/net/loopback_ping.h"
 #include "bf3/sim/collision_world.h"
 #include "bf3/sim/static_world.h"
+#include "bf3/sim/vehicles/vehicle_armament.h"
 
 #include <godot_cpp/classes/camera3d.hpp>
+#include <godot_cpp/classes/input_event_key.hpp>
+#include <godot_cpp/classes/input_map.hpp>
+#include <godot_cpp/classes/os.hpp>
+#include <godot_cpp/classes/viewport.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 
@@ -63,6 +71,8 @@ struct NativeTags::Loaded {
 	ui::Icon3dStyle alert_style;
 	ui::Icon3dStyle marker_style;
 	ui::Icon3dStyle capture_style;
+	ui::Icon3dStyle interaction_style;
+	ui::InteractionLookAt interaction_look;
 	std::array<std::string, 4> kit_icons;
 	std::string notes;
 	double seconds = 0.0;
@@ -119,6 +129,17 @@ void NativeTags::run_loader() {
 				out->capture_style = *s;
 			} else {
 				notes += " capture point tag style: " + s.error().message + ";";
+			}
+			if (core::Result<ui::Icon3dStyle> s =
+							ui::read_icon3d_style(**lib, ui::kInteractionCompPartition, &budget)) {
+				out->interaction_style = *s;
+			} else {
+				notes += " interaction tag style: " + s.error().message + ";";
+			}
+			if (core::Result<ui::InteractionLookAt> s = ui::read_interaction_look_at(**lib, &budget)) {
+				out->interaction_look = *s;
+			} else {
+				notes += " interaction look-at: " + s.error().message + ";";
 			}
 			if (const core::EbxPartition *team = (*lib)->partition_by_name("gameplay/teams/us")) {
 				if (core::Result<core::gameplay::TeamDef> td = core::gameplay::read_team_data(**lib, team->primary(), &budget)) {
@@ -177,6 +198,8 @@ void NativeTags::apply_loaded() {
 	alert_style_ = l->alert_style;
 	marker_style_ = l->marker_style;
 	capture_style_ = l->capture_style;
+	interaction_style_ = l->interaction_style;
+	interaction_look_ = l->interaction_look;
 	kit_icons_ = l->kit_icons;
 	char line[512];
 	std::snprintf(line, sizeof(line),
@@ -321,6 +344,67 @@ void NativeTags::update_alerts(
 				r_tags.tags.back().id, g.slot, g.shot_index, { at.x, at.y, at.z }, distance, in_front, p });
 		++stats_.alert_tags;
 	}
+}
+
+void NativeTags::update_interaction(
+		const Camera3D *p_camera, bool p_show, const ui::UiStage &p_stage, ui::HudWorldTags &r_tags) {
+	interaction_.reset();
+	if (session_ == nullptr || !applied_ || !p_show || p_camera == nullptr || !p_camera->is_inside_tree() ||
+			!(p_stage.scale > 0.0f)) {
+		return;
+	}
+	const host::PresentationFrame &f = session_->frame();
+	const std::shared_ptr<const host::SharedLevel> level = session_->shared_level();
+	const host::LevelVehicles *lv = level != nullptr ? level->vehicles.get() : nullptr;
+	if (!f.valid || !f.own_enter_target || lv == nullptr || *f.own_enter_target >= lv->spawners.size()) {
+		return;
+	}
+	const host::PresentedVehicle *v = nullptr;
+	for (size_t i = 0; i < f.vehicle_count && i < f.vehicles.size(); ++i) {
+		v = f.vehicles[i].spawner == *f.own_enter_target ? &f.vehicles[i] : v;
+	}
+	const host::LevelVehicleKind &kind = lv->kinds[lv->spawners[*f.own_enter_target].kind];
+	if (v == nullptr || kind.model == nullptr) {
+		return;
+	}
+	sim::VehicleBodyState body;
+	body.com_position = v->com_position;
+	body.rotation = v->rotation;
+	// SOURCE: notes R12-U-hud D3 (the tag sits at the vehicle's transform moved by its InteractionOffset).
+	// INFERRED: the offset turns with the hull about the body origin. Settle: the tag builder's position math.
+	const sim::Vec3 at = sim::vehicles::hull_transform(v->rotation, host::vehicle_body_origin(*kind.model, body))
+								 .transform_point(kind.interaction_offset);
+	NativeInteraction out;
+	out.spawner = *f.own_enter_target;
+	out.position = { at[0], at[1] + interaction_style_.vertical_offset, at[2] };
+	bool in_front = false;
+	const Vector3 where(out.position[0], out.position[1], out.position[2]);
+	out.placement = place(*p_camera, interaction_style_, p_stage, where, out.distance_m, in_front);
+	const Vector2 window = p_camera->get_viewport()->get_visible_rect().size;
+	out.crosshair_stage =
+			in_front ? (p_camera->unproject_position(where) - window * 0.5f).length() / p_stage.scale : INFINITY;
+	// INFERRED: the tag is looked at within the nametags' look-at radius, from UIInteractionCompData's thresholds.
+	// Settle: a note on UIInteractionComp's look-at test.
+	out.looking_at = out.crosshair_stage <= ui::look_at_threshold(interaction_look_.min_look_at_threshold,
+													interaction_look_.max_look_at_threshold,
+													interaction_look_.min_look_at_threshold_distance, out.distance_m);
+	// INFERRED: the button shows the key bound to Use, as input concept 46 reads as the enter and exit concept (notes
+	// R12-U-hud D3). Settle: the meaning of input concept 46.
+	const StringName use = InputMapper::vehicle_action_name(InputMapper::VehicleAction::Use);
+	InputMap *map = InputMap::get_singleton();
+	const auto events = map->has_action(use) ? map->action_get_events(use) : decltype(map->action_get_events(use))();
+	for (int64_t i = 0; i < events.size() && out.button.empty(); ++i) {
+		const Ref<InputEventKey> key = events[i];
+		if (key.is_valid()) {
+			const Key code = key->get_physical_keycode() != KEY_NONE ? key->get_physical_keycode() : key->get_keycode();
+			out.button = to_std(OS::get_singleton()->get_keycode_string(code));
+		}
+	}
+	if (out.placement.shown) {
+		r_tags.tags.push_back(ui::vehicle_interaction_tag(
+				kInteractionTagId + out.spawner, out.placement, out.looking_at, out.button));
+	}
+	interaction_ = out;
 }
 
 std::string_view need_icon_name(int32_t p_icon) {

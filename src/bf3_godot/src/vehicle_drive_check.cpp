@@ -4,6 +4,7 @@
 #include "game_vehicles.h"
 #include "level_session.h"
 #include "native_hud.h"
+#include "native_tags.h"
 #include "ui_screen_records.h"
 #include "vehicle_hud_screens.h"
 #include "viewmodel.h"
@@ -36,6 +37,7 @@ constexpr double kPickSettle = 3.0;
 constexpr float kParkedLookMetres = 7.0f;
 constexpr double kWalkTimeout = 5.0;
 constexpr double kKeyHold = 0.3;
+constexpr double kPromptSettle = 0.5;
 constexpr double kSeatTimeout = 3.0;
 constexpr double kSettle = 1.0;
 constexpr double kThrottle = 1.5;
@@ -129,6 +131,37 @@ std::optional<float> first_person_zoom(const host::LevelVehicleKind &p_kind, uin
 	const core::gameplay::VehicleCameraDef *c = first_person_camera(p_kind, p_seat);
 	return c != nullptr ? c->zoom_field_of_view : std::nullopt;
 }
+}
+
+std::optional<std::string> VehicleDriveRun::enter_prompt(const VehicleDriveInputs &p_in) const {
+	if (p_in.hud == nullptr || frame_ == nullptr || frame_->own_enter_target != std::optional<uint16_t>(spawner_)) {
+		return std::nullopt;
+	}
+	const std::string tag = "instance1.InteractionManager_01.tag" + std::to_string(kInteractionTagId + spawner_);
+	for (size_t view = 0; view < kNativeHudViews; ++view) {
+		const std::optional<NativeHudClipState> root = p_in.hud->clip_state(view, tag);
+		if (!root || !root->visible) {
+			continue;
+		}
+		const auto text = [&](const char *p_path) {
+			const std::optional<NativeHudClipState> s = p_in.hud->clip_state(view, tag + p_path);
+			return s ? s->text : std::string();
+		};
+		const auto shown = [&](const char *p_path) {
+			const std::optional<NativeHudClipState> s = p_in.hud->clip_state(view, tag + p_path);
+			return s && s->visible;
+		};
+		const std::string left = text(".leftTxt.txt.txt"), key = text(".button.icon.label");
+		if (left.empty() || left.starts_with("ID_") || key.empty() || !shown(".button")) {
+			return std::nullopt;
+		}
+		const std::optional<NativeHudClipState> middle = p_in.hud->clip_state(view, tag + ".middleTxt");
+		return fmt("server enter target spawner %u; tag at (%.0f, %.0f): left '%s', button '%s', right '%s', middle "
+				   "'%s' on frame %u",
+				unsigned(spawner_), double(root->x), double(root->y), left.c_str(), key.c_str(),
+				text(".rightTxt.txt.txt").c_str(), text(".middleTxt.txt.txt").c_str(), middle ? middle->frame : 0u);
+	}
+	return std::nullopt;
 }
 
 void VehicleDriveRun::hud_row(const VehicleDriveInputs &p_in, uint8_t p_seat) {
@@ -756,6 +789,18 @@ bool VehicleDriveRun::step(Bf3LevelSession &r_session, const VehicleDriveInputs 
 								  fmt("not within %.2f m of the Growler after %.0f s", double(reach), kWalkTimeout))
 						: false;
 			}
+			const std::optional<std::string> prompt = enter_prompt(p_in);
+			prompt_since_ = !prompt ? -1.0 : prompt_since_ < 0.0 ? t_ : prompt_since_;
+			if (!prompt || t_ - prompt_since_ < kPromptSettle) {
+				return t_ > kWalkTimeout
+						? fail("enter_prompt",
+								  fmt("no enter prompt for spawner %u after %.0f s (server target %s)",
+										  unsigned(spawner_), kWalkTimeout,
+										  f.own_enter_target ? std::to_string(*f.own_enter_target).c_str() : "none"))
+						: false;
+			}
+			row("enter_prompt", true, *prompt);
+			shoot(p_in, "enter_prompt");
 			mapper.script_hold(InputMapper::VehicleAction::Use, true);
 			enter(Phase::Enter);
 			return false;
@@ -775,6 +820,8 @@ bool VehicleDriveRun::step(Bf3LevelSession &r_session, const VehicleDriveInputs 
 			if (t_ < kSettle) {
 				return false;
 			}
+			row("enter_prompt_gone", !f.own_enter_target && !enter_prompt(p_in),
+					fmt("seated: server enter target %s", f.own_enter_target ? "still set" : "none"));
 			const std::optional<GameVehicleView> view = p_in.vehicles->view(spawner_);
 			const Vector3 eye = p_in.camera != nullptr ? p_in.camera->get_global_position() : Vector3();
 			const float inside = view ? eye.distance_to(view->body.origin) : 1e9f;

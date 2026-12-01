@@ -2257,6 +2257,9 @@ TEST_SUITE("tables") {
 
 		const VehicleDef m1 = vehicle(*lib, "vehicles/m1a2/m1abrams");
 		check_mbt_health(m1);
+		CHECK(m1.interaction_offset[0] == Approx(0.0));
+		CHECK(m1.interaction_offset[1] == Approx(1.5));
+		CHECK(m1.interaction_offset[2] == Approx(0.0));
 		CHECK(m1.critical_damage_time == Approx(0.01));
 		CHECK(m1.pre_explosion_time == Approx(0.01));
 		CHECK(m1.regeneration_delay_multiplier == Approx(1));

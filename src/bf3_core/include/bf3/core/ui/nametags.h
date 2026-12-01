@@ -92,6 +92,7 @@ struct NametagDecision {
 TagRelation tag_relation(const NametagViewer &p_viewer, uint8_t p_team, uint8_t p_squad);
 
 float look_at_threshold(const NametagStyle &p_style, float p_distance_m);
+float look_at_threshold(float p_min_threshold, float p_max_threshold, float p_min_distance, float p_distance_m);
 NametagDecision decide_nametag(const NametagStyle &p_style, const NametagViewer &p_viewer, const NametagSubject &p_subject);
 
 std::array<float, 4> tag_tint(const NametagStyle &p_style, TagRelation p_relation);

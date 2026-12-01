@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -103,6 +104,7 @@ private:
 	const char *jeep() const;
 	void shoot(const VehicleDriveInputs &p_in, const char *p_name);
 	void hud_row(const VehicleDriveInputs &p_in, uint8_t p_seat);
+	std::optional<std::string> enter_prompt(const VehicleDriveInputs &p_in) const;
 	void vehicle_screen_row(const VehicleDriveInputs &p_in, const std::string &p_name, std::string_view p_expected);
 	void sample_seat_weapon(const VehicleDriveInputs &p_in, const bf3::host::PresentationFrame &p_frame);
 	void seat_weapon_row(const std::string &p_name, float p_heat_per_bullet, bool p_one_per_reload, bool p_magazine);
@@ -140,6 +142,7 @@ private:
 	Phase phase_ = Phase::WaitScreen;
 	double t_ = 0.0;
 	double next_press_ = 0.0;
+	double prompt_since_ = -1.0;
 	uint16_t spawner_ = 0xFFFF;
 	uint32_t request_id_ = 0;
 	float start_x_ = 0, start_z_ = 0, heading_x_ = 0, heading_z_ = 0;

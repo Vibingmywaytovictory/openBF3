@@ -5,6 +5,7 @@
 #include "bf3/sim/commo.h"
 
 #include "bf3/core/ui/icon3d_placement.h"
+#include "bf3/core/ui/interaction_tag.h"
 #include "bf3/core/ui/nametags.h"
 #include "bf3/core/ui/squad_order_marks.h"
 #include "bf3/core/ui/ui_stage.h"
@@ -49,6 +50,7 @@ inline constexpr double kNativeTagsSummaryEveryS = 30.0;
 inline constexpr float kAlertBehindReach = 4096.0f;
 inline constexpr uint32_t kOrderTagId = 0xFF000000u;
 inline constexpr uint32_t kCaptureTagId = 0xFE000000u;
+inline constexpr uint32_t kInteractionTagId = 0xFD000000u;
 
 struct NativeAlert {
 	uint32_t id = 0;
@@ -66,6 +68,16 @@ struct NativeOrderMark {
 	std::array<float, 3> position{};
 	float distance_m = 0.0f;
 	bool in_front = false;
+	core::ui::Icon3dPlacement placement;
+};
+
+struct NativeInteraction {
+	uint16_t spawner = 0;
+	std::array<float, 3> position{};
+	float distance_m = 0.0f;
+	float crosshair_stage = 0.0f;
+	bool looking_at = false;
+	std::string button;
 	core::ui::Icon3dPlacement placement;
 };
 
@@ -127,6 +139,9 @@ public:
 			core::ui::HudWorldTags &r_tags);
 	void update_orders(const godot::Camera3D *p_camera, bool p_show, const core::ui::UiStage &p_stage,
 			core::ui::HudWorldTags &r_tags);
+	void update_interaction(const godot::Camera3D *p_camera, bool p_show, const core::ui::UiStage &p_stage,
+			core::ui::HudWorldTags &r_tags);
+	const std::optional<NativeInteraction> &interaction() const { return interaction_; }
 	const core::ui::Icon3dStyle &marker_style() const { return marker_style_; }
 	const std::optional<NativeOrderMark> &order_mark() const { return order_; }
 
@@ -158,6 +173,9 @@ private:
 	core::ui::Icon3dStyle alert_style_;
 	core::ui::Icon3dStyle marker_style_;
 	core::ui::Icon3dStyle capture_style_;
+	core::ui::Icon3dStyle interaction_style_;
+	core::ui::InteractionLookAt interaction_look_;
+	std::optional<NativeInteraction> interaction_;
 	std::optional<NativeOrderMark> order_;
 	std::vector<NativeAlert> alerts_;
 	std::array<std::string, 4> kit_icons_;

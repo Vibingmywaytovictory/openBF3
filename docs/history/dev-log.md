@@ -3952,3 +3952,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * UI: the seat weapon feed of UIWeaponComp is tagged with R12-U-hud C; tank and IFV screens bind no ammo count (A), only RDY / WAIT and heat.
 * Net, host: protocol 24 carries the server's stored enter target in the own block (R12-U-hud D2); each client frame shows the M1A2 it faces in reach, none looking away, seated or for the holding team's enemy (D5); host.vehicles.enter_target.
 * UI: hudscreen's InteractionManager attaches the AS2 InteractionTag (ported) for a vehicle target: icon 9, ID_H_TO_ENTER_VEHICLE, the Use key's button, PRESS (R12-U-hud D1, D3); ui.hud.screen.interaction.
+* Godot: the native HUD draws the enter prompt at the target hull moved by VehicleEntityData.InteractionOffset, looked at by UIInteractionCompData's thresholds, with the Use key; godot.vehicle_drive enter_prompt and enter_prompt_gone.

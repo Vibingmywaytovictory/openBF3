@@ -51,6 +51,7 @@ struct NativeHudClipState {
 	float alpha = 100.0f;
 	bool visible = false;
 	uint32_t frame = 0;
+	std::string text;
 };
 inline constexpr std::array<std::string_view, kNativeHudViews> kNativeHudPartitions =
 		bf3::core::ui::kHudDrawnPartitions;
