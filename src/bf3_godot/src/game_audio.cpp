@@ -13,6 +13,7 @@
 #include "bf3/client_audio/game_audio_frame.h"
 #include "bf3/client_audio/kit_audio.h"
 #include "bf3/client_audio/vehicle_sounds.h"
+#include "bf3/client_audio/vehicle_trigger_sounds.h"
 #include "bf3/core/audio/wave_bank.h"
 #include "bf3/core/level/level.h"
 #include "bf3/core/util/elapsed.h"
@@ -157,6 +158,7 @@ struct Bf3GameAudio::Impl {
 	std::optional<ba::VehicleAudioAssets> vehicle_assets;
 	std::shared_ptr<const host::LevelVehicles> level_vehicles;
 	std::unique_ptr<ba::VehicleAudio> vehicles;
+	std::unique_ptr<ba::VehicleTriggerSounds> vehicle_triggers;
 	std::vector<ba::VehicleSoundSource> vehicle_sources;
 	ba::VehicleSoundMemory vehicle_memory;
 	std::vector<ba::FootstepSoldier> step_soldiers;
@@ -345,6 +347,9 @@ bool Bf3GameAudio::build(godot::Node *p_parent, std::string *r_error) {
 		m.vehicles = std::make_unique<ba::VehicleAudio>(m.vehicle_assets->programs, m.bank, m.tuning);
 	}
 	m.beds.set_assets(m.bed_assets);
+	if (m.vehicles) {
+		m.vehicle_triggers = std::make_unique<ba::VehicleTriggerSounds>(m.vehicle_assets->programs, m.bank, m.tuning);
+	}
 	m.stream.instantiate();
 	m.stream->set_mixer(m.mixer);
 	m.player = memnew(AudioStreamPlayer);
@@ -457,6 +462,14 @@ void Bf3GameAudio::step(const GameFrame &p_frame, std::span<const fx::ImpactSoun
 		ba::vehicle_sound_sources(
 				presented, *m.level_vehicles, *m.vehicle_assets, view, m.vehicle_memory, m.vehicle_sources);
 		m.vehicles->step(*m.mixer, m.vehicle_sources, in.listener, float(p_frame.dt));
+		if (m.vehicle_triggers) {
+			ba::VehicleTriggerView trigger_view;
+			trigger_view.listener = in.listener;
+			trigger_view.own_slot = p_frame.own_slot;
+			trigger_view.own_camera = p_frame.own_vehicle_camera;
+			trigger_view.own_alternate_view = p_frame.own_vehicle_alternate_view;
+			m.vehicle_triggers->step(*m.mixer, presented, *m.level_vehicles, *m.vehicle_assets, trigger_view);
+		}
 	}
 	if (m.own_hit) {
 		m.own_hit->on_events(p_frame.events, p_frame.others, in.listener, m.clock->earliest_frame());
@@ -814,6 +827,7 @@ void Bf3GameAudio::shutdown() {
 	m.movement.reset();
 	m.deaths.reset();
 	m.vehicles.reset();
+	m.vehicle_triggers.reset();
 	m.clock.reset();
 	m.mixer.reset();
 	m.pool.reset();
@@ -940,6 +954,9 @@ template <class Impl> void drain_mixer_events(Impl &r_m, const Bf3GameAudio &p_a
 			const ba::MixerCutEvent &e = r_m.cut_batch[i];
 			r_m.ledger.note(e, p_audio.scope_name(e.scope));
 			r_m.beds.on_cut(e);
+			if (r_m.vehicle_triggers) {
+				r_m.vehicle_triggers->on_cut(e);
+			}
 			if (r_m.movement) {
 				r_m.movement->on_cut(e);
 			}

@@ -12,6 +12,7 @@
 #include "bf3/client_audio/game_audio_frame.h"
 #include "bf3/client_audio/kit_audio.h"
 #include "bf3/client_audio/vehicle_sounds.h"
+#include "bf3/client_audio/vehicle_trigger_sounds.h"
 #include "bf3/core/audio/sound_ports.h"
 #include "bf3/core/audio/sound_program.h"
 #include "bf3/core/audio/wave_bank.h"
@@ -27,6 +28,7 @@
 #include "bf3/host/level_vehicles.h"
 #include "bf3/host/presented_vehicle.h"
 #include "bf3/sim/vehicles/vehicle_armament.h"
+#include "bf3/sim/vehicles/vehicle_damage.h"
 
 #include <doctest/doctest.h>
 
@@ -313,7 +315,16 @@ TEST_SUITE("audio-vehicles-install") {
 					"0,1,2,3,4,5,7,8,9,10,11,12,14,15,16" },
 		};
 		REQUIRE(f->level->kinds.size() == 4);
-		CHECK(f->assets.programs.size() == 5);
+		std::vector<uint16_t> engine_and_turret(f->assets.engine_program.begin(), f->assets.engine_program.end());
+		for (const auto &turrets : f->assets.turret_programs) {
+			for (const auto &[turret, program] : turrets) {
+				engine_and_turret.push_back(program);
+			}
+		}
+		std::sort(engine_and_turret.begin(), engine_and_turret.end());
+		engine_and_turret.erase(
+				std::unique(engine_and_turret.begin(), engine_and_turret.end()), engine_and_turret.end());
+		CHECK(engine_and_turret.size() == 5);
 		for (const Expect &e : expect) {
 			const std::optional<uint16_t> kind = kind_of(*f->level, e.blueprint);
 			REQUIRE_MESSAGE(kind.has_value(), e.blueprint);
@@ -3619,6 +3630,187 @@ TEST_SUITE("audio-vehicles-sound") {
 					double(p->loudness_db));
 			CHECK_FALSE(p->outputs.empty());
 		}
+		check_unchanged(*f);
+	}
+}
+
+namespace {
+
+struct TriggerRig {
+	std::unique_ptr<ba::MixerCore> mixer;
+	std::unique_ptr<ba::VehicleTriggerSounds> triggers;
+	std::vector<float> buffer = std::vector<float>(size_t(kFrames) * 2);
+	std::vector<ba::MixerCutEvent> cuts;
+
+	explicit TriggerRig(const VehicleFixture &p_f) {
+		const ba::GameMixerSizes sizes = ba::game_mixer_sizes(p_f.tuning);
+		ba::MixerConfig mc = ba::game_mixer_config(p_f.tuning, sizes, 8192);
+		ba::apply_mixer_a3(p_f.a3, mc);
+		mixer = std::make_unique<ba::MixerCore>(mc);
+		mixer->record_cuts(true);
+		triggers = std::make_unique<ba::VehicleTriggerSounds>(p_f.assets.programs, p_f.bank, p_f.tuning);
+	}
+
+	void frame(const VehicleFixture &p_f, const host::PresentedVehicle &p_v, const ba::VehicleTriggerView &p_view) {
+		const host::PresentedVehicle one[1] = { p_v };
+		triggers->step(*mixer, one, *p_f.level, p_f.assets, p_view);
+		mixer->mix(buffer.data(), kFrames);
+		std::array<ba::MixerCutEvent, 64> batch;
+		for (size_t n = mixer->poll_cuts(batch); n > 0; n = mixer->poll_cuts(batch)) {
+			for (size_t i = 0; i < n; ++i) {
+				triggers->on_cut(batch[i]);
+				cuts.push_back(batch[i]);
+			}
+		}
+	}
+
+	std::vector<std::string> requests() const {
+		std::vector<std::string> out;
+		for (const ba::MixerCutEvent &e : cuts) {
+			if (e.kind == ba::MixerCutKind::Request) {
+				out.emplace_back(e.program);
+			}
+		}
+		return out;
+	}
+};
+
+ba::VehicleTriggerView trigger_view(const host::PresentedVehicle &p_v, uint8_t p_own_slot) {
+	ba::VehicleTriggerView view;
+	view.own_slot = p_own_slot;
+	view.listener.position = p_v.com_position;
+	return view;
+}
+
+}
+
+TEST_SUITE("audio-vehicles-triggers") {
+	TEST_CASE("R12-VS-triggers Rule 1: the M1A2's BulletImpact plays on each presented health drop for its local "
+			  "occupant with the health points lost, at the vehicle; a rise, a remote vehicle and a player outside "
+			  "play nothing") {
+		VehicleFixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
+		const std::optional<uint16_t> kind = kind_of(*f->level, "vehicles/m1a2/m1abrams");
+		REQUIRE(kind.has_value());
+		const std::optional<uint16_t> spawner = spawner_of(*f->level, *kind);
+		REQUIRE(spawner.has_value());
+		REQUIRE(*kind < f->assets.bullet_impact_program.size());
+		const uint16_t program = f->assets.bullet_impact_program[*kind];
+		REQUIRE(program != ba::kNoVehicleProgram);
+		const ca::SoundProgram &patch = *f->assets.programs[program];
+		CHECK(patch.name.find("vehicle_interior_projectile_impact") != std::string::npos);
+		CHECK(patch.input_register(ba::kHashBulletImpactAmount).has_value());
+		const float full = sim::vehicles::full_vehicle_health(f->level->kinds[*kind].damage);
+		REQUIRE(full > 0.0f);
+
+		TriggerRig rig(*f);
+		host::PresentedVehicle v = parked(*f->level, *spawner);
+		v.occupants[1] = 7;
+		const ba::VehicleTriggerView inside = trigger_view(v, 7);
+		const ba::VehicleTriggerView outside = trigger_view(v, 9);
+		const auto health = [&](float p_ratio, const ba::VehicleTriggerView &p_view) {
+			v.health = p_ratio;
+			rig.frame(*f, v, p_view);
+		};
+		health(1.0f, inside);
+		health(1.0f, inside);
+		CHECK(rig.triggers->stats().bullet_impacts == 0);
+		health(0.975f, inside);
+		CHECK(rig.triggers->stats().bullet_impacts == 1);
+		CHECK(rig.triggers->stats().last_impact_hp == doctest::Approx(0.025f * full).epsilon(1e-4));
+		health(1.0f, inside);
+		CHECK(rig.triggers->stats().bullet_impacts == 1);
+		health(0.98f, inside);
+		health(0.89f, inside);
+		CHECK(rig.triggers->stats().bullet_impacts == 3);
+		CHECK(rig.triggers->stats().last_impact_hp == doctest::Approx(0.09f * full).epsilon(1e-3));
+		health(0.8f, outside);
+		CHECK(rig.triggers->stats().bullet_impacts == 3);
+		for (int i = 0; i < 240; ++i) {
+			health(0.8f, inside);
+		}
+		const std::vector<std::string> requests = rig.requests();
+		CHECK(requests.size() == 3);
+		for (const std::string &r : requests) {
+			CHECK(r == patch.name);
+		}
+		CHECK(rig.triggers->stats().releases == 3);
+		CHECK(rig.triggers->stats().live == 0);
+		std::printf(
+				"audio.vehicles.triggers: M1A2 full health %.0f HP; %llu BulletImpact sounds, the last for %.1f HP\n",
+				double(full), (unsigned long long)rig.triggers->stats().bullet_impacts,
+				double(rig.triggers->stats().last_impact_hp));
+		check_unchanged(*f);
+	}
+
+	TEST_CASE(
+			"R9-VS-other Rule 3: the local occupant's alternate-view toggle plays SwitchToAlternateViewSound into the "
+			"alternate view and SwitchToNormalViewSound out of it; a camera change and a remote occupant play "
+			"nothing") {
+		VehicleFixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
+		const std::optional<uint16_t> kind = kind_of(*f->level, "vehicles/m1a2/m1abrams");
+		REQUIRE(kind.has_value());
+		const std::optional<uint16_t> spawner = spawner_of(*f->level, *kind);
+		REQUIRE(spawner.has_value());
+		REQUIRE(*kind < f->assets.view_sounds.size());
+		const ba::VehicleViewSounds *viewed = nullptr;
+		for (const ba::VehicleViewSounds &s : f->assets.view_sounds[*kind]) {
+			const auto name = [&](uint16_t p) {
+				return p == ba::kNoVehicleProgram ? std::string("-") : f->assets.programs[p]->name;
+			};
+			std::printf("M1A2 camera %u: alternate %s, normal %s\n", s.camera, name(s.alternate).c_str(),
+					name(s.normal).c_str());
+			viewed = s.alternate != ba::kNoVehicleProgram && s.normal != ba::kNoVehicleProgram ? &s : viewed;
+		}
+		REQUIRE(viewed != nullptr);
+		CHECK(f->assets.programs[viewed->alternate]->name.find("stancesandweaponviews") != std::string::npos);
+		CHECK(f->assets.programs[viewed->normal]->name.find("stancesandweaponviews") != std::string::npos);
+		size_t seat = SIZE_MAX;
+		uint32_t other_camera = cg::kNoVehicleCamera;
+		for (size_t s = 0; s < f->level->kinds[*kind].seat_defs.size(); ++s) {
+			for (const cg::VehicleCameraDef &c : f->level->kinds[*kind].seat_defs[s].cameras) {
+				seat = c.instance == viewed->camera ? s : seat;
+			}
+		}
+		REQUIRE(seat != SIZE_MAX);
+		for (const cg::VehicleCameraDef &c : f->level->kinds[*kind].seat_defs[seat].cameras) {
+			other_camera = c.instance != viewed->camera ? c.instance : other_camera;
+		}
+
+		TriggerRig rig(*f);
+		host::PresentedVehicle v = parked(*f->level, *spawner);
+		v.occupants[seat] = 7;
+		ba::VehicleTriggerView view = trigger_view(v, 7);
+		view.own_camera = viewed->camera;
+		const auto toggle = [&](bool p_alternate) {
+			view.own_alternate_view = p_alternate;
+			rig.frame(*f, v, view);
+		};
+		toggle(false);
+		toggle(true);
+		toggle(true);
+		toggle(false);
+		CHECK(rig.triggers->stats().view_switches == 2);
+		const std::vector<std::string> requests = rig.requests();
+		REQUIRE(requests.size() == 2);
+		CHECK(requests[0] == f->assets.programs[viewed->alternate]->name);
+		CHECK(requests[1] == f->assets.programs[viewed->normal]->name);
+		CHECK(rig.triggers->stats().view_cuts == 1);
+		if (other_camera != cg::kNoVehicleCamera) {
+			view.own_camera = other_camera;
+			toggle(true);
+			CHECK(rig.triggers->stats().view_switches == 2);
+		}
+		view.own_camera = viewed->camera;
+		view.own_slot = 9;
+		toggle(false);
+		toggle(true);
+		CHECK(rig.triggers->stats().view_switches == 2);
 		check_unchanged(*f);
 	}
 }

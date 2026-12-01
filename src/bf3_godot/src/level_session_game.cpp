@@ -1156,6 +1156,7 @@ void step_game_parts(Node3D &r_parent, GameState &r_game, const host::Presentati
 	mf.own_slot = r_game.own_slot;
 	mf.own_team = r_game.own_team;
 	mf.own_vehicle_camera = r_game.vehicle_view_camera;
+	mf.own_vehicle_alternate_view = r_game.vehicle_alternate_view;
 	if (p_own_vm != nullptr && p_own_vm->is_visible() && r_game.alive && !p_free_camera) {
 		const bf3::anim::ViewmodelOutput &vo = p_own_vm->output();
 		mf.own_step_tags = std::span<const int32_t>(

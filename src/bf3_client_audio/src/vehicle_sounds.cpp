@@ -53,6 +53,23 @@ core::Result<VehicleAudioAssets> load_vehicle_audio(
 			}
 		}
 		a.turret_programs.push_back(std::move(turrets));
+		a.bullet_impact_program.push_back(
+				def->bullet_impact.empty() ? kNoVehicleProgram : program_of(def->bullet_impact, "bullet impact"));
+		std::vector<VehicleViewSounds> views;
+		for (const core::gameplay::VehicleSoundField &o : def->others) {
+			const bool alternate = o.field == "CameraComponentSoundData.SwitchToAlternateViewSound";
+			if (!alternate && o.field != "CameraComponentSoundData.SwitchToNormalViewSound") {
+				continue;
+			}
+			auto view = std::find_if(
+					views.begin(), views.end(), [&](const VehicleViewSounds &v) { return v.camera == o.component; });
+			if (view == views.end()) {
+				views.push_back(VehicleViewSounds{ o.component });
+				view = views.end() - 1;
+			}
+			(alternate ? view->alternate : view->normal) = program_of(o.patch, "view switch");
+		}
+		a.view_sounds.push_back(std::move(views));
 		// SOURCE: notes R5-VS1 Rule 2 item 19 (DisabledDamageThreshold over the vehicle's maximum health).
 		// INFERRED: the maximum health is the largest zone MaxHealth, as R5-VS1 infers. Settle: a note on that getter.
 		float full = 0.0f;
@@ -64,8 +81,8 @@ core::Result<VehicleAudioAssets> load_vehicle_audio(
 		a.defs.push_back(std::move(*def));
 	}
 	r_report.push_back("vehicle sounds: " + std::to_string(p_level.kinds.size()) + " kinds, " +
-			std::to_string(a.programs.size()) + " engine and turret patches, " + std::to_string(failures) +
-			" failures");
+			std::to_string(a.programs.size()) + " engine, turret, bullet impact and view switch patches, " +
+			std::to_string(failures) + " failures");
 	return a;
 }
 

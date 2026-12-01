@@ -19,12 +19,20 @@
 
 namespace bf3::audio {
 
+struct VehicleViewSounds {
+	uint32_t camera = core::gameplay::kNoVehicleCamera;
+	uint16_t alternate = kNoVehicleProgram;
+	uint16_t normal = kNoVehicleProgram;
+};
+
 struct VehicleAudioAssets {
 	std::vector<core::gameplay::VehicleSoundDef> defs;
 	std::vector<std::shared_ptr<const core::audio::SoundProgram>> programs;
 	std::vector<uint16_t> engine_program;
 	std::vector<float> disabled_fraction;
 	std::vector<std::vector<std::pair<int8_t, uint16_t>>> turret_programs;
+	std::vector<uint16_t> bullet_impact_program;
+	std::vector<std::vector<VehicleViewSounds>> view_sounds;
 };
 
 core::Result<VehicleAudioAssets> load_vehicle_audio(
