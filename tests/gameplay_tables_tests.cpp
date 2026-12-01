@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "bf3/core/audio/vo_constants.h"
 #include "bf3/core/ebx.h"
 #include "bf3/core/ebx_db.h"
 #include "bf3/core/gameplay/kit_def.h"
@@ -2082,6 +2083,24 @@ TEST_SUITE("tables") {
 			REQUIRE(cql.tickets(1) != nullptr);
 			CHECK(cql.tickets(1)->initial_tickets == 300);
 			CHECK(cql.flag_area_value().value_or(-1) == Approx(34));
+		}
+	}
+
+	TEST_CASE("audio: the voice-over system's global constants (sound/vo/vo_system, notes R13-SO-b data)") {
+		Mounted m;
+		if (!open_or_skip(m)) {
+			return;
+		}
+		for (const char *level : { "MP_001", "MP_007" }) {
+			CAPTURE(level);
+			const std::unique_ptr<EbxLibrary> lib = open_level(m, level);
+			const Result<audio::VoGlobalConstants> vo = audio::read_vo_global_constants(*lib);
+			REQUIRE_MESSAGE(vo, vo.error().message);
+			CHECK(vo->number("IntervalDefault").value_or(-1.0f) == Approx(4.0));
+			CHECK(vo->number("IntervalSelf").value_or(-1.0f) == Approx(2.0));
+			CHECK(vo->number("DistanceDefault").value_or(-1.0f) == Approx(110.0));
+			CHECK(vo->number("DistanceRadioCulling").value_or(-1.0f) == Approx(350.0));
+			CHECK_FALSE(vo->number("NoSuchConstant").has_value());
 		}
 	}
 

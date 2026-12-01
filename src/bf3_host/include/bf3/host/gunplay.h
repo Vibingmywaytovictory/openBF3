@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bf3/core/audio/vo_constants.h"
 #include "bf3/core/gameplay/capsule_pose_table.h"
 #include "bf3/core/gameplay/material_grid.h"
 #include "bf3/core/gameplay/soldier_def.h"
@@ -146,6 +147,7 @@ struct GunplayLevel {
 	core::gameplay::WeaponSwitching switching;
 	float sprint_recover_seconds = 0.12f;
 	float max_health = 100.0f;
+	core::audio::VoGlobalConstants vo;
 	uint64_t level_hash = 0;
 	double seconds_weapons = 0, seconds_kits = 0, seconds_capsules = 0;
 };

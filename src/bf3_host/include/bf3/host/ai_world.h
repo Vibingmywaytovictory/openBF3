@@ -7,6 +7,7 @@
 #include "bf3/ai/main/ai_main.h"
 #include "bf3/ai/main/ai_script.h"
 #include "bf3/ai/main/communication_hub.h"
+#include "bf3/core/audio/vo_constants.h"
 #include "bf3/core/result.h"
 #include "bf3/host/bot_fill.h"
 #include "bf3/host/squads.h"
@@ -133,12 +134,14 @@ public:
 	virtual void acted(sim::Tick p_tick) = 0;
 };
 
+ai::RadioReplyTiming radio_reply_timing(const core::audio::VoGlobalConstants &p_vo);
+
 class HostAiBots final : public ai::AiTimer, public ai::AiGame, public ai::BotFactory, public ai::RadioComm {
 public:
 	using MedicCall = std::function<std::optional<uint8_t>(uint8_t p_caller)>;
 
 	HostAiBots(const ServerView &r_view, float p_view_distance, float p_call_seconds, MedicCall p_medic_call,
-			const ai::AiSettings &p_settings = {});
+			const ai::AiSettings &p_settings = {}, ai::RadioReplyTiming p_reply = {});
 	~HostAiBots() override;
 	HostAiBots(const HostAiBots &) = delete;
 	HostAiBots &operator=(const HostAiBots &) = delete;

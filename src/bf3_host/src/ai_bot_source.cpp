@@ -2,6 +2,7 @@
 
 #include "bf3/host/ai_debug.h"
 #include "bf3/host/ai_world.h"
+#include "bf3/host/gunplay.h"
 #include "bf3/host/server_view.h"
 #include "bf3/sim/command.h"
 #include "tdm_bot_body.h"
@@ -612,9 +613,11 @@ void AiBotSource::admitted(uint8_t p_slot) {
 		return;
 	}
 	if (sh->ai == nullptr) {
+		const ai::RadioReplyTiming reply =
+				sh->host.gunplay != nullptr ? radio_reply_timing(sh->host.gunplay->level().vo) : ai::RadioReplyTiming{};
 		sh->ai = std::make_shared<HostAiBots>(
 				*sh->host.view, sh->config->perception.max_range_m, sh->config->behaviours.call_s,
-				[sh](uint8_t p_caller) { return ask_medic(*sh, p_caller); }, sh->config->ai);
+				[sh](uint8_t p_caller) { return ask_medic(*sh, p_caller); }, sh->config->ai, reply);
 	}
 	m.bot = sh->ai->admit(p_slot, m, m.body.cfg().behaviours, &m);
 	if (m.bot == nullptr) {

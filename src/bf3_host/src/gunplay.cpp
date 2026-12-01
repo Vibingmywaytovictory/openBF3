@@ -250,6 +250,11 @@ core::Result<std::shared_ptr<const GunplayLevel>> load_gunplay_level(std::shared
 		return core::error_at(where + ": weapon switching", switching.error());
 	}
 	level->switching = std::move(*switching);
+	if (core::Result<core::audio::VoGlobalConstants> vo = core::audio::read_vo_global_constants(db)) {
+		level->vo = std::move(*vo);
+	} else {
+		level->notes.push_back("voice-over constants: " + vo.error().message + " (none)");
+	}
 	std::vector<gp::KitDef> kits;
 	std::set<std::string> variants;
 	for (const gp::TeamDef &t : mode->teams) {

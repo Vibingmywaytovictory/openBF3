@@ -16,6 +16,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <optional>
 #include <string>
 
 namespace bf3::host {
@@ -955,8 +956,8 @@ struct HostAiBots::Impl {
 		bool down = false;
 	};
 
-	Impl(const ServerView &r_view, float p_call_seconds, MedicCall p_medic_call) :
-			view(r_view), voices(p_call_seconds), medic_call(std::move(p_medic_call)) {}
+	Impl(const ServerView &r_view, float p_call_seconds, MedicCall p_medic_call, ai::RadioReplyTiming p_reply) :
+			view(r_view), voices(p_call_seconds, p_reply), medic_call(std::move(p_medic_call)) {}
 
 	const ServerView &view;
 	ai::CallRadioVoices voices;
@@ -981,9 +982,21 @@ struct HostAiBots::Impl {
 	}
 };
 
+// SOURCE: notes R2-E2 B (a rose command shows on its receiver for 10.0 s).
+// STAND-IN: a bot keeps a heard yes or no that long and sends one no more often than its listeners' VO interval
+// (sound/vo/vo_system IntervalDefault, notes R13-SO-b C). Settle: BF3 has no bot; a playtest of the replies.
+ai::RadioReplyTiming radio_reply_timing(const core::audio::VoGlobalConstants &p_vo) {
+	constexpr float kRoseCommandShownSeconds = 10.0f;
+	const std::optional<float> interval = p_vo.number("IntervalDefault");
+	if (!interval.has_value() || *interval < 0.0f) {
+		return {};
+	}
+	return ai::RadioReplyTiming{ kRoseCommandShownSeconds, *interval };
+}
+
 HostAiBots::HostAiBots(const ServerView &r_view, float p_view_distance, float p_call_seconds, MedicCall p_medic_call,
-		const ai::AiSettings &p_settings) :
-		impl_(std::make_unique<Impl>(r_view, p_call_seconds, std::move(p_medic_call))) {
+		const ai::AiSettings &p_settings, ai::RadioReplyTiming p_reply) :
+		impl_(std::make_unique<Impl>(r_view, p_call_seconds, std::move(p_medic_call), p_reply)) {
 	Impl &m = *impl_;
 	m.view_distance = p_view_distance;
 	m.settings = p_settings;
@@ -1238,9 +1251,42 @@ std::unique_ptr<ai::Bot> HostAiBots::create_bot(
 	return std::make_unique<ai::BotMain>(p_bot_id, p_player_id, p_side, *seat.body, *seat.tuning, p_personality);
 }
 
+namespace {
+
+std::optional<sim::commo::OrderType> radio_rose_command(int p_type) {
+	switch (p_type) {
+		case ai::kRadioPositionAcknowledged:
+		case ai::kRadioAttackAccepted:
+		case ai::kRadioDefendAccepted:
+		case ai::kRadioMoveAccepted:
+			return sim::commo::OrderType::RogerThat;
+		case ai::kRadioPositionUnreachable:
+			return sim::commo::OrderType::Negative;
+		default:
+			return std::nullopt;
+	}
+}
+
+}
+
 void HostAiBots::send_radio_message(int p_sender, int, const ai::RadioMessage &p_message) {
 	Impl &m = *impl_;
-	if (p_message.type != ai::kRadioCallForMedic || !m.medic_call || p_sender < 0 || size_t(p_sender) >= kMaxAiSlots) {
+	if (p_sender < 0 || size_t(p_sender) >= kMaxAiSlots) {
+		return;
+	}
+	// INFERRED: a bot's yes or no is the rose command a player would choose, sent to every teammate with a soldier
+	// (notes R13-SO-b B1); BF3 raises no reply of its own (R13-SO-b A). Settle: BF2's names of the pin's types.
+	if (const std::optional<sim::commo::OrderType> rose = radio_rose_command(p_message.type)) {
+		const uint8_t sender = uint8_t(p_sender);
+		const size_t slots = std::min(m.view.states().size(), kMaxAiSlots);
+		for (size_t t = 0; t < slots; ++t) {
+			if (t != sender && m.view.team(uint8_t(t)) == m.view.team(sender) && m.view.alive(uint8_t(t))) {
+				m.view.post_order(sender, net::OrderRequest{ *rose, uint8_t(t) });
+			}
+		}
+		return;
+	}
+	if (p_message.type != ai::kRadioCallForMedic || !m.medic_call) {
 		return;
 	}
 	const std::optional<uint8_t> medic = m.medic_call(uint8_t(p_sender));

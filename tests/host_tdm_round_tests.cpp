@@ -40,6 +40,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace bf3;
@@ -137,6 +138,10 @@ struct FakeView final : host::ServerView {
 	net::MatchPhase phase() const override { return phase_; }
 	bool input_restricted() const override { return restricted; }
 	uint8_t kit(uint8_t p_slot) const override { return p_slot < kits.size() ? kits[p_slot] : 0; }
+	mutable std::vector<std::pair<uint8_t, net::OrderRequest>> posted;
+	void post_order(uint8_t p_slot, const net::OrderRequest &p_request) const override {
+		posted.push_back({ p_slot, p_request });
+	}
 };
 
 struct Recorder final : host::TdmBotObserver {
@@ -903,6 +908,49 @@ TEST_SUITE("host-tdm-bots-unit") {
 		REQUIRE(medic->communication() != nullptr);
 		CHECK(medic->communication()->received_message_exists(ai::kRadioCallForMedic, 0));
 		CHECK_FALSE(caller->communication()->received_message_exists(ai::kRadioCallForMedic, 0));
+	}
+
+	TEST_CASE("bots through AIMain: a bot's squad yes (radio 6, 15, 16, 17) and no (7) go out as the rose commands "
+			  "RogerThat and Negative to every live teammate, one order each (notes R13-SO-b B1)") {
+		std::unique_ptr<sim::CollisionWorld> world = wall_world();
+		m2b_fake::FakeView view;
+		view.world_ = world.get();
+		view.teams = { 1, 1, 1, 2 };
+		view.slots = { soldier_at({ 0, 0, 0 }), soldier_at({ 5, 0, 0 }), soldier_at({ 9, 0, 0 }),
+			soldier_at({ 12, 0, 0 }) };
+		view.slots[2].flags = 0;
+		core::audio::VoGlobalConstants vo;
+		CHECK(host::radio_reply_timing(vo).time_to_live == 0.0f);
+		vo.floats.emplace_back("IntervalDefault", 4.0f);
+		const ai::RadioReplyTiming reply = host::radio_reply_timing(vo);
+		CHECK(reply.time_to_live == 10.0f);
+		CHECK(reply.send_period == 4.0f);
+		host::HostAiBots bots(view, 100.0f, 4.0f, [](uint8_t) { return std::optional<uint8_t>(); }, {}, reply);
+		ai::test::FakeBody body;
+		const ai::BehaviourTuning tuning = bf3::test::shipped_behaviour_tuning();
+		ai::BotMain *const bot = bots.admit(0, body, tuning);
+		REQUIRE(bot != nullptr);
+		bots.observe(0, view.slots[0], true, 600);
+		REQUIRE(bot->communication() != nullptr);
+		const auto said = [&](int p_type, sim::Tick p_from) {
+			view.posted.clear();
+			bot->communication()->enqueue_radio_message(p_type, ai::kRadioChannelSquad, ai::kRadioSquadPriority, 0.0f,
+					-1, double(p_from) * sim::kTickSeconds);
+			for (sim::Tick t = p_from; t < p_from + 120 && view.posted.empty(); ++t) {
+				body.now = t;
+				bot->update_communication();
+			}
+			std::vector<std::tuple<uint8_t, sim::commo::OrderType, uint8_t>> out;
+			for (const auto &[slot, order] : view.posted) {
+				out.push_back({ slot, order.order, order.target });
+			}
+			return out;
+		};
+		using Posted = std::vector<std::tuple<uint8_t, sim::commo::OrderType, uint8_t>>;
+		CHECK(said(ai::kRadioPositionAcknowledged, 600) == Posted{ { 0, sim::commo::OrderType::RogerThat, 1 } });
+		CHECK(said(ai::kRadioAttackAccepted, 900) == Posted{ { 0, sim::commo::OrderType::RogerThat, 1 } });
+		CHECK(said(ai::kRadioPositionUnreachable, 1200) == Posted{ { 0, sim::commo::OrderType::Negative, 1 } });
+		CHECK(said(ai::kRadioNeedOrders, 1500).empty());
 	}
 
 	TEST_CASE("bots through AIMain: a bot takes its side's standard personality from the AI scripts once its side is "

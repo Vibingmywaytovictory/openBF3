@@ -49,15 +49,22 @@ public:
 	virtual bool settings(int p_type, RadioMessageSettings &r_settings) const = 0;
 };
 
-// STAND-IN: only the call for a medic is voiced, its time to live and send period both bb.call_s and its modifier 1,
-// in place of BF2's AIRadioMessages.ai. Settle: values from BF2's AIRadioMessages.ai or retail radio timings.
+struct RadioReplyTiming {
+	float time_to_live = 0.0f;
+	float send_period = 0.0f;
+};
+
+// STAND-IN: only the call for a medic and the squad's yes and no are voiced; the pin gives every radio type settings.
+// Settle: BF3's own radio timings for a rose command.
 class CallRadioVoices final : public RadioVoices {
 public:
-	explicit CallRadioVoices(float p_call_seconds) : call_seconds_(p_call_seconds) {}
+	explicit CallRadioVoices(float p_call_seconds, RadioReplyTiming p_reply = {}) :
+			call_seconds_(p_call_seconds), reply_(p_reply) {}
 	bool settings(int p_type, RadioMessageSettings &r_settings) const override;
 
 private:
 	float call_seconds_ = 0.0f;
+	RadioReplyTiming reply_;
 };
 
 struct RadioMessage {

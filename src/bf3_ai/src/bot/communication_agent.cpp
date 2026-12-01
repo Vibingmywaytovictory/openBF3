@@ -3,14 +3,21 @@
 
 namespace bf3::ai {
 
-// STAND-IN: only the call for a medic is voiced, modifier 1 and bb.call_s for its send period and time to live; the pin
-// reads each type's settings through its voice (AIRadioMessages.ai). Settle: radio settings from BF3 data.
+// STAND-IN: the call for a medic takes modifier 1 and bb.call_s for its send period and time to live; the pin reads
+// each type's settings through its voice. Settle: radio settings from BF3 data.
 bool CallRadioVoices::settings(int p_type, RadioMessageSettings &r_settings) const {
-	if (p_type != kRadioCallForMedic) {
-		return false;
+	if (p_type == kRadioCallForMedic) {
+		r_settings = RadioMessageSettings{ p_type, 1.0f, call_seconds_, call_seconds_ };
+		return true;
 	}
-	r_settings = RadioMessageSettings{ p_type, 1.0f, call_seconds_, call_seconds_ };
-	return true;
+	// WHY: no reader takes a reply's modifier, so it keeps the settings' 1.0; a host without reply timings voices none.
+	if ((p_type == kRadioPositionAcknowledged || p_type == kRadioPositionUnreachable ||
+				p_type == kRadioAttackAccepted || p_type == kRadioDefendAccepted || p_type == kRadioMoveAccepted) &&
+			reply_.time_to_live > 0.0f) {
+		r_settings = RadioMessageSettings{ p_type, 1.0f, reply_.time_to_live, reply_.send_period };
+		return true;
+	}
+	return false;
 }
 
 CommunicationAgent::CommunicationAgent(const RadioVoices &p_voices, RadioComm &r_hub) : voices_(p_voices), hub_(r_hub) {
