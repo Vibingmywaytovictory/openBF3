@@ -1,3 +1,5 @@
+// SOURCE: OpenBF2 Code/BF2/AI/AIInterface/BFKnowledge/BFGame.h and AIDLL/AI/Main/AIEventCourier.cpp @c47317b (the game
+// and squad calls the courier and the AI make)
 #pragma once
 
 #include "bf3/ai/knowledge/ai_object.h"
