@@ -3949,3 +3949,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Vehicles: a soldier's Use keeps BF3's latch and 0.5 s enter and exit cooldown (R10-E-entry C1, C3, C5, C6); a held Use exits 15 ticks after the entry; host.vehicles.entry.cooldown.
 * Vehicles: Use enters the best-scoring vehicle within 20 m only when a seat point is in front, within EntryRadius and on a clear eye ray (R10-E-entry C2, C4); bots keep the nearest-hull choice; host.vehicles.entry.reach.
 * Gameplay: unlock_held / unlock_bit apply R12-U-unlocks A and B5 to the install's unlock facts; a fresh player on a default server holds neither the M1A2 commander seat nor a coax gun, as the loader does; core.gameplay.tables.unlocks.
+* UI: the seat weapon feed of UIWeaponComp is tagged with R12-U-hud C; tank and IFV screens bind no ammo count (A), only RDY / WAIT and heat.

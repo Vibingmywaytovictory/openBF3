@@ -1016,8 +1016,9 @@ private:
 
 namespace {
 
-// INFERRED: while seated, UIWeaponComp's Reloading, Heat and Ammo are the seat weapon's; notes R5-UI2 D leaves the two
-// key sets unassigned. Settle: a note assigning UIWeaponComp's key sets.
+// SOURCE: notes R12-U-hud C (a player who does not control his own soldier gets UIWeaponComp's keys from the first
+// weapon of his entry; tank and IFV screens bind Reloading and Heat, helicopter and MFD screens Ammo too, A).
+// STAND-IN: the list is the stance-0 weapons, where the note presumes the active stance's. Settle: the list filter.
 std::optional<As2Value> hud_seat_weapon_source(const HudVehicle &p_vehicle, int32_t p_key) {
 	if (!p_vehicle.in_vehicle || !p_vehicle.seat_weapon) {
 		return std::nullopt;
