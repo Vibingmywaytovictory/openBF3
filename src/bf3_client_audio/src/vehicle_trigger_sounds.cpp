@@ -11,48 +11,34 @@
 namespace bf3::audio {
 
 VehicleTriggerSounds::VehicleTriggerSounds(std::vector<std::shared_ptr<const core::audio::SoundProgram>> p_programs,
-		std::shared_ptr<const core::audio::WaveBank> p_bank, const AudioTuning &p_tuning) :
-		programs_(std::move(p_programs)), bank_(std::move(p_bank)), tuning_(p_tuning) {}
+		std::shared_ptr<const core::audio::WaveBank> p_bank, const AudioTuning &p_tuning, OneShotPool &r_pool) :
+		programs_(std::move(p_programs)), bank_(std::move(p_bank)), tuning_(p_tuning), pool_(r_pool) {}
 
+// WHY: a BulletImpact for under 10 HP triggers no sampler, and only the pool's ageing ends such a one-shot in our
+// mixer.
 InstanceHandle VehicleTriggerSounds::play(MixerCore &r_mixer, uint16_t p_program, const EmitterState &p_emitter,
-		const ListenerState &p_listener, uint32_t p_param, float p_value) {
+		const ListenerState &p_listener, uint32_t p_param, float p_value, uint64_t p_frame) {
 	if (p_program >= programs_.size() || !programs_[p_program]) {
 		return kNoInstance;
 	}
-	const std::shared_ptr<const core::audio::SoundProgram> &program = programs_[p_program];
-	core::Result<std::unique_ptr<PatchInstance>> inst = PatchInstance::create(
-			program, bank_, tuning_, core::splitmix64(0x7A16E7u ^ (uint64_t(p_program) << 32) ^ seeds_++), kMixRate);
-	if (!inst) {
+	OneShotOptions options;
+	if (p_param != 0) {
+		options.before_start = [p_param, p_value](PatchInstance &r_instance, InstanceHandle) {
+			r_instance.set_parameter(p_param, p_value);
+		};
+	}
+	const uint64_t seed = core::splitmix64(0x7A16E7u ^ (uint64_t(p_program) << 32) ^ seeds_++);
+	if (!pool_.start(r_mixer, programs_[p_program], bank_, tuning_, seed, p_emitter, p_listener, p_frame, options)) {
 		++stats_.create_failures;
 		return kNoInstance;
 	}
-	(*inst)->set_geometry(p_emitter, p_listener);
-	if (p_param != 0) {
-		(*inst)->set_parameter(p_param, p_value);
-	}
-	const InstanceHandle handle = r_mixer.next_handle();
-	MixerCommand start;
-	start.type = MixerCommandType::Start;
-	start.handle = handle;
-	start.instance = inst->get();
-	if (!r_mixer.push(start)) {
-		++stats_.push_failures;
-		return kNoInstance;
-	}
-	(void)inst->release();
-	if (program->start_event != 0) {
-		MixerCommand ev;
-		ev.type = MixerCommandType::PostEvent;
-		ev.handle = handle;
-		ev.name_hash = program->start_event;
-		stats_.push_failures += r_mixer.push(ev) ? 0 : 1;
-	}
-	last_handle_ = handle;
-	return handle;
+	last_handle_ = pool_.last_handle();
+	return last_handle_;
 }
 
 void VehicleTriggerSounds::step(MixerCore &r_mixer, std::span<const host::PresentedVehicle> p_vehicles,
-		const host::LevelVehicles &p_level, const VehicleAudioAssets &p_assets, const VehicleTriggerView &p_view) {
+		const host::LevelVehicles &p_level, const VehicleAudioAssets &p_assets, const VehicleTriggerView &p_view,
+		uint64_t p_frame) {
 	for (Health &h : health_) {
 		h.seen = false;
 	}
@@ -84,13 +70,11 @@ void VehicleTriggerSounds::step(MixerCore &r_mixer, std::span<const host::Presen
 		}
 		for (Placed &p : impacts_) {
 			if (p.handle != kNoInstance && p.spawner == v.spawner && p.generation == v.generation) {
-				MixerCommand em;
-				em.type = MixerCommandType::SetEmitter;
-				em.handle = p.handle;
-				em.emitter.position = hull.trans;
-				em.emitter.forward = hull.forward;
-				em.emitter.velocity = v.linear_velocity;
-				stats_.push_failures += r_mixer.push(em) ? 0 : 1;
+				EmitterState e;
+				e.position = hull.trans;
+				e.forward = hull.forward;
+				e.velocity = v.linear_velocity;
+				stats_.push_failures += pool_.set_emitter(r_mixer, p.handle, e) ? 0 : 1;
 			}
 		}
 		// SOURCE: notes R12-VS-triggers Rule 1 (on a health drop, for the local player's own vehicle in any seat, the
@@ -110,7 +94,8 @@ void VehicleTriggerSounds::step(MixerCore &r_mixer, std::span<const host::Presen
 		e.position = hull.trans;
 		e.forward = hull.forward;
 		e.velocity = v.linear_velocity;
-		const InstanceHandle handle = play(r_mixer, program, e, p_view.listener, kHashBulletImpactAmount, lost);
+		const InstanceHandle handle =
+				play(r_mixer, program, e, p_view.listener, kHashBulletImpactAmount, lost, p_frame);
 		if (handle != kNoInstance) {
 			impacts_.push_back(Placed{ handle, v.spawner, v.generation });
 			++stats_.bullet_impacts;
@@ -146,7 +131,7 @@ void VehicleTriggerSounds::step(MixerCore &r_mixer, std::span<const host::Presen
 			EmitterState e;
 			e.position = p_view.listener.position;
 			if (program != kNoVehicleProgram) {
-				view_handle_ = play(r_mixer, program, e, p_view.listener, 0, 0.0f);
+				view_handle_ = play(r_mixer, program, e, p_view.listener, 0, 0.0f, p_frame);
 				stats_.view_switches += view_handle_ != kNoInstance ? 1 : 0;
 			}
 		}
@@ -177,10 +162,7 @@ void VehicleTriggerSounds::on_cut(const MixerCutEvent &p_event) {
 
 void VehicleTriggerSounds::stop_all(MixerCore &r_mixer) {
 	for (Placed &p : impacts_) {
-		MixerCommand c;
-		c.type = MixerCommandType::Stop;
-		c.handle = p.handle;
-		stats_.push_failures += r_mixer.push(c) ? 0 : 1;
+		stats_.push_failures += pool_.stop(r_mixer, p.handle) ? 0 : 1;
 	}
 	impacts_.clear();
 	health_.clear();

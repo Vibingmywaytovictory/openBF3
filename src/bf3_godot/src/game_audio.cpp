@@ -368,7 +368,8 @@ bool Bf3GameAudio::build(godot::Node *p_parent, std::string *r_error) {
 	m.state_feed_bound = nullptr;
 	m.state_low_pass_sent = 0.0f;
 	if (m.vehicles) {
-		m.vehicle_triggers = std::make_unique<ba::VehicleTriggerSounds>(m.vehicle_assets->programs, m.bank, m.tuning);
+		m.vehicle_triggers =
+				std::make_unique<ba::VehicleTriggerSounds>(m.vehicle_assets->programs, m.bank, m.tuning, *m.pool);
 	}
 	m.stream.instantiate();
 	m.stream->set_mixer(m.mixer);
@@ -489,7 +490,8 @@ void Bf3GameAudio::step(const GameFrame &p_frame, std::span<const fx::ImpactSoun
 			trigger_view.own_slot = p_frame.own_slot;
 			trigger_view.own_camera = p_frame.own_vehicle_camera;
 			trigger_view.own_alternate_view = p_frame.own_vehicle_alternate_view;
-			m.vehicle_triggers->step(*m.mixer, presented, *m.level_vehicles, *m.vehicle_assets, trigger_view);
+			m.vehicle_triggers->step(
+					*m.mixer, presented, *m.level_vehicles, *m.vehicle_assets, trigger_view, m.clock->earliest_frame());
 		}
 	}
 	if (m.own_hit) {

@@ -3638,6 +3638,7 @@ namespace {
 
 struct TriggerRig {
 	std::unique_ptr<ba::MixerCore> mixer;
+	ba::OneShotPool pool;
 	std::unique_ptr<ba::VehicleTriggerSounds> triggers;
 	std::vector<float> buffer = std::vector<float>(size_t(kFrames) * 2);
 	std::vector<ba::MixerCutEvent> cuts;
@@ -3648,13 +3649,22 @@ struct TriggerRig {
 		ba::apply_mixer_a3(p_f.a3, mc);
 		mixer = std::make_unique<ba::MixerCore>(mc);
 		mixer->record_cuts(true);
-		triggers = std::make_unique<ba::VehicleTriggerSounds>(p_f.assets.programs, p_f.bank, p_f.tuning);
+		triggers = std::make_unique<ba::VehicleTriggerSounds>(p_f.assets.programs, p_f.bank, p_f.tuning, pool);
 	}
 
 	void frame(const VehicleFixture &p_f, const host::PresentedVehicle &p_v, const ba::VehicleTriggerView &p_view) {
 		const host::PresentedVehicle one[1] = { p_v };
-		triggers->step(*mixer, one, *p_f.level, p_f.assets, p_view);
+		triggers->step(*mixer, one, *p_f.level, p_f.assets, p_view, mixer->clock());
 		mixer->mix(buffer.data(), kFrames);
+		std::array<ba::MixerFeedback, 64> fb;
+		for (size_t n = mixer->poll_feedback(fb); n > 0; n = mixer->poll_feedback(fb)) {
+			for (size_t i = 0; i < n; ++i) {
+				if (fb[i].finished) {
+					pool.on_finished(fb[i].handle);
+				}
+			}
+		}
+		pool.update(*mixer);
 		std::array<ba::MixerCutEvent, 64> batch;
 		for (size_t n = mixer->poll_cuts(batch); n > 0; n = mixer->poll_cuts(batch)) {
 			for (size_t i = 0; i < n; ++i) {
@@ -3722,8 +3732,8 @@ TEST_SUITE("audio-vehicles-triggers") {
 		CHECK(rig.triggers->stats().last_impact_hp == doctest::Approx(0.025f * full).epsilon(1e-4));
 		health(1.0f, inside);
 		CHECK(rig.triggers->stats().bullet_impacts == 1);
-		health(0.98f, inside);
-		health(0.89f, inside);
+		health(0.99f, inside);
+		health(0.9f, inside);
 		CHECK(rig.triggers->stats().bullet_impacts == 3);
 		CHECK(rig.triggers->stats().last_impact_hp == doctest::Approx(0.09f * full).epsilon(1e-3));
 		health(0.8f, outside);
@@ -3742,6 +3752,39 @@ TEST_SUITE("audio-vehicles-triggers") {
 				"audio.vehicles.triggers: M1A2 full health %.0f HP; %llu BulletImpact sounds, the last for %.1f HP\n",
 				double(full), (unsigned long long)rig.triggers->stats().bullet_impacts,
 				double(rig.triggers->stats().last_impact_hp));
+		check_unchanged(*f);
+	}
+
+	TEST_CASE("R12-VS-triggers Rule 1: forty BulletImpact sounds for hits of 1 to 9 HP each end, and the mixer holds "
+			  "none "
+			  "of them afterwards") {
+		VehicleFixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
+		const std::optional<uint16_t> kind = kind_of(*f->level, "vehicles/m1a2/m1abrams");
+		REQUIRE(kind.has_value());
+		const std::optional<uint16_t> spawner = spawner_of(*f->level, *kind);
+		REQUIRE(spawner.has_value());
+		TriggerRig rig(*f);
+		host::PresentedVehicle v = parked(*f->level, *spawner);
+		v.occupants[0] = 7;
+		const ba::VehicleTriggerView inside = trigger_view(v, 7);
+		rig.frame(*f, v, inside);
+		for (int i = 0; i < 40; ++i) {
+			v.health -= float(1 + i % 9) / 1000.0f;
+			rig.frame(*f, v, inside);
+		}
+		CHECK(rig.triggers->stats().bullet_impacts == 40);
+		for (int i = 0; i < 600; ++i) {
+			rig.frame(*f, v, inside);
+		}
+		std::printf("audio.vehicles.triggers: 40 small hits: %llu released, %u live, %u mixer instances\n",
+				(unsigned long long)rig.triggers->stats().releases, rig.triggers->stats().live,
+				rig.mixer->stats().active_instances.load());
+		CHECK(rig.triggers->stats().releases == 40);
+		CHECK(rig.triggers->stats().live == 0);
+		CHECK(rig.mixer->stats().active_instances.load() == 0);
 		check_unchanged(*f);
 	}
 
