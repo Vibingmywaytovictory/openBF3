@@ -3948,3 +3948,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Vehicles: a human takes a bot's seat (R10-E-entry A3); the bot moves to its next allowed seat or is put out, and a seat key swaps it into the human's old seat (D4); host.vehicles.entry.bot_seat.
 * Vehicles: a soldier's Use keeps BF3's latch and 0.5 s enter and exit cooldown (R10-E-entry C1, C3, C5, C6); a held Use exits 15 ticks after the entry; host.vehicles.entry.cooldown.
 * Vehicles: Use enters the best-scoring vehicle within 20 m only when a seat point is in front, within EntryRadius and on a clear eye ray (R10-E-entry C2, C4); bots keep the nearest-hull choice; host.vehicles.entry.reach.
+* Gameplay: unlock_held / unlock_bit apply R12-U-unlocks A and B5 to the install's unlock facts; a fresh player on a default server holds neither the M1A2 commander seat nor a coax gun, as the loader does; core.gameplay.tables.unlocks.

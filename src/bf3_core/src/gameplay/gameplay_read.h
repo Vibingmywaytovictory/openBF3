@@ -97,8 +97,12 @@ inline Result<level::LevelTransform> component_transform(const EbxInstance &p_co
 inline constexpr size_t kMaxVehicleComponents = 8192;
 inline constexpr size_t kMaxVehicleComponentDepth = 32;
 
-// STAND-IN: an UnlockComponentData subtree counts only with InvertUnlockTest, as for a player who owns no unlock; no
-// vehicle loadout chooses one. Settle: a vehicle loadout with the unlock test.
+// SOURCE: notes R12-U-unlocks D (with no stored stats on an unranked server in the default mode a player holds no
+// coax gun), so only InvertUnlockTest keeps such a subtree.
+// INFERRED: the M1A2 commander seat is not held either, as a listed unlock's bit starts clear (notes R12-U-unlocks
+// checker B2). Settle: when the ServerUnlockSystem is created relative to the players.
+// STAND-IN: every other UnlockComponentData counts as not held, and the server's unlock mode is not read here.
+// Settle: the unlock test per occupant, once R12-U-unlocks' registry condition and R12-U-seat's "off" are found.
 inline bool active_component(const EbxInstance &p_component) {
 	if (!p_component.is_a("ComponentData") || boolean(p_component.data(), "Excluded").value_or(false)) {
 		return false;

@@ -7,6 +7,7 @@
 #include "bf3/core/gameplay/logic_world.h"
 #include "bf3/core/gameplay/mode_def.h"
 #include "bf3/core/gameplay/soldier_def.h"
+#include "bf3/core/gameplay/unlock_rules.h"
 #include "bf3/core/gameplay/vehicle_def.h"
 #include "bf3/core/gameplay/vehicle_drive.h"
 #include "bf3/core/gameplay/weapon_switching.h"
@@ -2702,5 +2703,97 @@ TEST_SUITE("tables-entry") {
 		const VehicleDef aav = vehicle(*teheran, "vehicles/aav-7a1/aav-7a1");
 		CHECK(aav.default_team == 1);
 		CHECK_FALSE(aav.reset_team_on_last_exit);
+	}
+}
+
+TEST_SUITE("tables-unlocks") {
+	TEST_CASE("gameplay: the M1A2 commander seat and the coax guns a fresh player holds under each unlock mode and "
+			  "console value (notes R12-U-unlocks A to D and their test vectors)") {
+		Mounted m;
+		if (!open_or_skip(m)) {
+			return;
+		}
+		const std::unique_ptr<EbxLibrary> lib = open_level(m, "MP_007");
+		const Result<UnlockProgression> progression = read_unlock_progression(*lib);
+		REQUIRE(progression.ok());
+		const auto facts = [&](const char *p_name) {
+			const EbxPartition *part = lib->partition_by_name(std::string("persistence/unlocks/vehicles/") + p_name);
+			REQUIRE_MESSAGE(part != nullptr, p_name);
+			const Result<UnlockFacts> f = read_unlock_facts(part->primary(), *progression);
+			REQUIRE_MESSAGE(f.ok(), (f.ok() ? std::string() : f.error().message));
+			std::printf("unlocks: %s: DebugUnlockId %s, AutoAvailable %d, AvailableForPlayer %d, listed %d, "
+						"licence-free %d\n",
+					p_name, f->debug_id.c_str(), int(f->auto_available), int(f->available), int(f->listed),
+					int(f->licence_free));
+			return *f;
+		};
+		const UnlockFacts commander = facts("mbttankcommander");
+		const std::vector<UnlockFacts> coax = { facts("mbtcoaxlmg"), facts("mbtcoaxhmg"), facts("ifvcoax") };
+		CHECK(commander.auto_available);
+		CHECK(commander.available == UnlockAvailability::All);
+		CHECK(commander.listed);
+		CHECK(commander.licence_free);
+		for (const UnlockFacts &c : coax) {
+			CHECK_FALSE(c.auto_available);
+			CHECK(c.available == UnlockAvailability::All);
+			CHECK(c.listed);
+			CHECK(c.licence_free);
+		}
+		const UnlockHolder human{ false, false }, bot{ true, false }, picked{ false, true };
+		const auto coax_held = [&](const ServerUnlockSettings &p_settings, const UnlockHolder &p_holder) {
+			return std::all_of(coax.begin(), coax.end(),
+					[&](const UnlockFacts &p_c) { return unlock_held(p_settings, p_c, p_holder); });
+		};
+		const auto coax_none = [&](const ServerUnlockSettings &p_settings, const UnlockHolder &p_holder) {
+			return std::none_of(coax.begin(), coax.end(),
+					[&](const UnlockFacts &p_c) { return unlock_held(p_settings, p_c, p_holder); });
+		};
+
+		const ServerUnlockSettings fresh;
+		CHECK_MESSAGE(fresh.mode == UnlockMode::Stats, "C1: no UnlockList.txt leaves mode stats");
+		CHECK_MESSAGE(!unlock_held(fresh, commander, human), "vector 1: no stored stats, no commander seat");
+		CHECK_FALSE(unlock_held(fresh, commander, bot));
+		CHECK_MESSAGE(coax_none(fresh, picked), "D: a selected coax needs its bit too");
+
+		ServerUnlockSettings all;
+		all.mode = UnlockMode::All;
+		CHECK_MESSAGE(unlock_held(all, commander, human), "vector 2: mode all opens the commander seat");
+		CHECK(unlock_held(all, commander, bot));
+		CHECK_MESSAGE(coax_none(all, human), "vector 2: a coax the client did not select stays off");
+		CHECK_MESSAGE(coax_held(all, picked), "vector 2: a selected coax is kept");
+		ServerUnlockSettings common = all;
+		common.mode = UnlockMode::Common;
+		CHECK_MESSAGE(unlock_held(common, commander, human), "vector 3");
+		CHECK(coax_held(common, picked));
+		ServerUnlockSettings none = all;
+		none.mode = UnlockMode::None;
+		CHECK_FALSE(unlock_held(none, commander, human));
+		CHECK(coax_none(none, picked));
+		ServerUnlockSettings ranked = all;
+		ranked.ranked = true;
+		CHECK_MESSAGE(!unlock_held(ranked, commander, human), "B5: ranked takes the stats path");
+
+		ServerUnlockSettings list;
+		list.mode = UnlockMode::List;
+		list.list = { commander.debug_id };
+		CHECK_MESSAGE(unlock_held(list, commander, human), "vector 4: the listed commander seat opens");
+		CHECK_MESSAGE(coax_none(list, picked), "vector 4: a selected coax is rejected");
+		ServerUnlockSettings blacklist = list;
+		blacklist.mode = UnlockMode::Blacklist;
+		CHECK_MESSAGE(!unlock_held(blacklist, commander, human), "vector 5");
+		CHECK(coax_held(blacklist, picked));
+
+		ServerUnlockSettings enable_all;
+		enable_all.enable_all = true;
+		CHECK_MESSAGE(unlock_held(enable_all, commander, human), "vector 6: Player.EnableAllUnlocks");
+		CHECK_MESSAGE(coax_held(enable_all, human), "vector 6: both coax guns without a selection");
+		ServerUnlockSettings disabled = enable_all;
+		disabled.disable_all = true;
+		CHECK_MESSAGE(!unlock_held(disabled, commander, human), "A a: Player.DisableAllUnlocks wins");
+		ServerUnlockSettings specified;
+		specified.enable_specified = { coax[0].debug_id };
+		CHECK(unlock_held(specified, coax[0], human));
+		CHECK_FALSE(unlock_held(specified, coax[1], human));
+		CHECK_FALSE(unlock_held(specified, commander, human));
 	}
 }

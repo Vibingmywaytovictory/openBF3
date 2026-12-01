@@ -170,6 +170,7 @@ target_sources(bf3_core PRIVATE
     src/gameplay/logic_world.cpp
     src/gameplay/soldier_def.cpp
     src/gameplay/kit_def.cpp
+    src/gameplay/unlock_rules.cpp
     src/gameplay/weapon_switching.cpp
     src/gameplay/mode_def.cpp
     src/gameplay/eor_timeline.cpp

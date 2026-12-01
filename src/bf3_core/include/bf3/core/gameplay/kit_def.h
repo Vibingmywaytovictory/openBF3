@@ -8,6 +8,7 @@
 #include <array>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -26,6 +27,7 @@ const char *unlock_gate_name(UnlockGate p_gate);
 struct UnlockProgression {
 
 	std::map<Guid, UnlockGate> gates;
+	std::set<Guid> licensed;
 	size_t tables = 0;
 
 	bool known() const { return tables != 0; }

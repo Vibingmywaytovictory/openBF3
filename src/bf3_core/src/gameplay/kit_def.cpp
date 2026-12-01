@@ -20,23 +20,28 @@ constexpr ProgressionTable kProgressionTables[] = {
 	{ "persistence/scoring/scoring", UnlockGate::ScoringBucket },
 };
 
-void add_unlock_info(UnlockProgression &r_progression, const EbxValue &p_info, UnlockGate p_gate) {
+void add_unlock_info(
+		WorkBudget &r_budget, UnlockProgression &r_progression, const EbxValue &p_info, UnlockGate p_gate) {
 	const std::optional<EbxValue> guid = p_info.get("UnlockGuid");
 	if (const std::optional<Guid> g = guid ? guid->as_guid() : std::nullopt) {
 		r_progression.gates.emplace(*g, p_gate);
+		if (const OptionalEbxArray licences = array_of(r_budget, p_info.get("Licenses"));
+				licences && licences->size() > 0) {
+			r_progression.licensed.insert(*g);
+		}
 	}
 }
 
 void add_instance(WorkBudget &r_budget, UnlockProgression &r_progression, const EbxInstance &p_instance, UnlockGate p_gate) {
 	if (const OptionalEbxArray array = array_of(r_budget, p_instance.get("UnlockInfos"))) {
 		for (const EbxValue info : *array) {
-			add_unlock_info(r_progression, info, p_gate);
+			add_unlock_info(r_budget, r_progression, info, p_gate);
 		}
 	}
 	if (const OptionalEbxArray array = array_of(r_budget, p_instance.get("Unlocks"))) {
 		for (const EbxValue entry : *array) {
 			if (const std::optional<EbxValue> info = entry.get("UnlockInfo")) {
-				add_unlock_info(r_progression, *info, p_gate);
+				add_unlock_info(r_budget, r_progression, *info, p_gate);
 			}
 		}
 	}
