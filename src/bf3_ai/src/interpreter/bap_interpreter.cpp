@@ -2,8 +2,12 @@
 #include "bf3/ai/interpreter/bap_interpreter.h"
 
 #include "bf3/ai/interpreter/infantry_entries.h"
+#include "bf3/ai/interpreter/turret_entries.h"
+#include "bf3/ai/interpreter/vehicle_entries.h"
 
 #include <algorithm>
+#include <iterator>
+#include <optional>
 #include <vector>
 
 namespace bf3::ai {
@@ -14,17 +18,17 @@ using T = BAPStatementType;
 using D = AiDomain;
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/Main/AIConsole.cpp @c47317b (the 42 entries in its registration order).
-// STAND-IN: the domain and body columns are openBF3's; only the 7 marked entries have a body. Settle: port the rest.
+// STAND-IN: the domain and body columns are openBF3's; only the marked entries have a body. Settle: port the rest.
 constexpr PlanEntryKind kKinds[] = {
 	{ "EntryTankMoveTo", T::MoveTo, D::Vehicle },
 	{ "EntryTankMoveToObject", T::MoveToObject, D::Vehicle },
 	{ "EntryTankMoveToDirection", T::MoveToDirection, D::Vehicle },
-	{ "EntryTankResetControls", T::ResetControls, D::Vehicle },
-	{ "EntryTankTurnTo", T::Turn, D::Vehicle },
+	{ "EntryTankResetControls", T::ResetControls, D::Vehicle, true },
+	{ "EntryTankTurnTo", T::Turn, D::Vehicle, true },
 	{ "EntryCarMoveTo", T::MoveTo, D::Vehicle },
 	{ "EntryCarMoveToDirection", T::MoveToDirection, D::Vehicle, true },
 	{ "EntryCarMoveToObject", T::MoveToObject, D::Vehicle },
-	{ "EntryCarResetControls", T::ResetControls, D::Vehicle },
+	{ "EntryCarResetControls", T::ResetControls, D::Vehicle, true },
 	{ "EntryPlaneMoveTo", T::MoveTo, D::Air },
 	{ "EntryPlaneMoveToDirection", T::MoveToDirection, D::Air },
 	{ "EntryPlaneMoveToObject", T::MoveToObject, D::Air },
@@ -37,12 +41,12 @@ constexpr PlanEntryKind kKinds[] = {
 	{ "EntryInfanteryMoveTo", T::MoveTo, D::Infantry, true },
 	{ "EntryInfanteryMoveToObject", T::MoveToObject, D::Infantry, true },
 	{ "EntryInfanteryMoveToDirection", T::MoveToDirection, D::Infantry, true },
-	{ "EntryInfanteryResetControls", T::ResetControls, D::Infantry },
+	{ "EntryInfanteryResetControls", T::ResetControls, D::Infantry, true },
 	{ "EntryTrigger", T::Trigger, D::Any, true },
-	{ "EntryTriggerContinously", T::TriggerContinously, D::Any },
-	{ "EntryKeyTurretAimAt", T::AimAt, D::Vehicle },
-	{ "EntryMouseTurretAimAt", T::AimAt, D::Vehicle },
-	{ "EntryMouseTurretLookAt", T::LookAt, D::Vehicle },
+	{ "EntryTriggerContinously", T::TriggerContinously, D::Any, true },
+	{ "EntryKeyTurretAimAt", T::AimAt, D::Vehicle, true },
+	{ "EntryMouseTurretAimAt", T::AimAt, D::Vehicle, true },
+	{ "EntryMouseTurretLookAt", T::LookAt, D::Vehicle, true },
 	{ "EntrySense", T::Sense, D::Any, true },
 	{ "EntrySoldierPose", T::SoldierPose, D::Infantry, true },
 	{ "EntryMoveToMedium", T::MoveTo, D::Any },
@@ -51,7 +55,7 @@ constexpr PlanEntryKind kKinds[] = {
 	{ "EntryMoveToObjectMedium", T::MoveToObject, D::Any },
 	{ "EntryMoveToObjectMediumBoat", T::MoveToObject, D::Vehicle },
 	{ "EntryMoveToObjectMediumSoldier", T::MoveToObject, D::Infantry },
-	{ "EntryInfoWrapper", T::InfoWrapper, D::Any },
+	{ "EntryInfoWrapper", T::InfoWrapper, D::Any, true },
 	{ "EntryHeliMoveTo", T::MoveTo, D::Air },
 	{ "EntryHeliMoveToDirection", T::MoveToDirection, D::Air },
 	{ "EntryHeliMoveToObject", T::MoveToObject, D::Air },
@@ -93,6 +97,99 @@ struct InfantryInterpreter {
 	}
 };
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotActionPlan/ @c47317b: the 27 statements whose hasDefault answers true.
+constexpr BAPStatementType kSelfExecutingTypes[] = { T::Parallel, T::Serial, T::PlanEnd, T::If, T::Wait, T::While,
+	T::Idle, T::InfoWrapper, T::AimingWrapper, T::FinishedWrapper, T::WeaponWrapper, T::LookAtWrapper, T::UpdateVehicle,
+	T::ChangeWeapon, T::ICChangeVehicle, T::ICTurnLock, T::Evaluate, T::NotifyBot, T::PhysicsEnable,
+	T::SetSensingAgentFocus, T::MergeSoldierInputs, T::SendRadioMessage, T::ForgetTarget, T::UseFlareOnMissileLock,
+	T::HonkHorn, T::EvaluateCondition, T::Revive };
+
+struct EntryFamily {
+	std::string_view prefix;
+	PlanVehicle vehicle;
+};
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/ @c47317b: each Entry<Family> drives its family's control
+// class (TankControl, CarControl, BoatControl, HeliControl, PlaneControl, InfanteryControl).
+constexpr EntryFamily kFamilies[] = { { "EntryTank", PlanVehicle::Tank }, { "EntryCar", PlanVehicle::Car },
+	{ "EntryBoat", PlanVehicle::Boat }, { "EntryHeli", PlanVehicle::Heli }, { "EntryPlane", PlanVehicle::Plane },
+	{ "EntryInfantery", PlanVehicle::Infantery }, { "EntrySoldierPose", PlanVehicle::Infantery } };
+
+bool ends_with(std::string_view p_text, std::string_view p_end) {
+	return p_text.size() >= p_end.size() && p_text.substr(p_text.size() - p_end.size()) == p_end;
+}
+
+bool medium_entry(std::string_view p_name) {
+	return p_name.starts_with("EntryMoveToMedium") || p_name.starts_with("EntryMoveToObjectMedium") ||
+			p_name.starts_with("EntryTurnToMedium");
+}
+
+// INFERRED: a Medium entry without a suffix serves the land hulls, the Boat and Soldier ones their family.
+// Settle: the vehicle a BF2 .ai file registers EntryMoveToMedium for, as a rule of BF3 or of openBF3.
+bool medium_entry_serves(std::string_view p_name, PlanVehicle p_vehicle) {
+	if (ends_with(p_name, "Boat")) {
+		return p_vehicle == PlanVehicle::Boat;
+	}
+	if (ends_with(p_name, "Soldier")) {
+		return p_vehicle == PlanVehicle::Infantery;
+	}
+	return p_vehicle == PlanVehicle::Tank || p_vehicle == PlanVehicle::Car;
+}
+
+enum class EntryRank : uint8_t { Medium, Family, Free, Keyboard };
+
+EntryRank rank_of(std::string_view p_name) {
+	if (medium_entry(p_name)) {
+		return EntryRank::Medium;
+	}
+	if (p_name.starts_with("EntryKey")) {
+		return EntryRank::Keyboard;
+	}
+	return plan_entry_family(p_name).has_value() ? EntryRank::Family : EntryRank::Free;
+}
+
+bool serves(std::string_view p_name, PlanVehicle p_vehicle) {
+	if (medium_entry(p_name)) {
+		return medium_entry_serves(p_name, p_vehicle);
+	}
+	const std::optional<PlanVehicle> family = plan_entry_family(p_name);
+	return !family.has_value() || *family == p_vehicle;
+}
+
+struct VehicleInterpreters {
+	std::vector<std::unique_ptr<BAPEntry>> entries;
+	std::array<BAPInterpreter, kPlanVehicleCount> interpreters;
+
+	// INFERRED: Medium moves at Medium LOD, then the family's entries, then the free ones (mouse turret before key, as
+	// BF3 seats aim with the mouse). Settle: a BF3 rule for which entry each vehicle class's statements take.
+	VehicleInterpreters() {
+		AiSettings settings;
+		settings.enable_vehicle_ai = true;
+		settings.enable_air_ai = true;
+		for (size_t v = 0; v < kPlanVehicleCount; ++v) {
+			const PlanVehicle vehicle = PlanVehicle(v);
+			for (const EntryRank rank :
+					{ EntryRank::Medium, EntryRank::Family, EntryRank::Free, EntryRank::Keyboard }) {
+				for (const PlanEntryKind &kind : kKinds) {
+					if (rank_of(kind.name) == rank && serves(kind.name, vehicle)) {
+						add(v, kind.name, rank == EntryRank::Medium ? BotLodLevel::Medium : BotLodLevel::Full,
+								settings);
+					}
+				}
+			}
+			for (const BAPStatementType type : kSelfExecutingTypes) {
+				interpreters[v].activate_entry(type);
+			}
+		}
+	}
+
+	void add(size_t p_vehicle, std::string_view p_name, BotLodLevel p_lod, const AiSettings &p_settings) {
+		std::unique_ptr<BAPEntry> entry = create_plan_entry(p_name, p_settings);
+		if (entry != nullptr && interpreters[p_vehicle].add_entry(*entry, p_lod)) {
+			entries.push_back(std::move(entry));
+		}
+	}
+};
 }
 
 bool BAPInterpreter::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r_ok, bool &r_finished) const {
@@ -169,6 +266,15 @@ const BAPEntry *BAPInterpreter::entry(BAPStatementType p_type, BotLodLevel p_lod
 	return valid(p_type) ? entries_[size_t(p_type)][size_t(p_lod)] : nullptr;
 }
 
+std::optional<PlanVehicle> plan_entry_family(std::string_view p_name) {
+	for (const EntryFamily &family : kFamilies) {
+		if (p_name.starts_with(family.prefix)) {
+			return family.vehicle;
+		}
+	}
+	return std::nullopt;
+}
+
 std::span<const PlanEntryKind> plan_entry_kinds() {
 	return kKinds;
 }
@@ -205,6 +311,33 @@ std::unique_ptr<BAPEntry> create_plan_entry(std::string_view p_name, const AiSet
 	if (kind->name == "EntrySense") {
 		return std::make_unique<EntrySense>();
 	}
+	if (kind->name == "EntryMouseTurretAimAt") {
+		return std::make_unique<EntryMouseTurretAimAt>();
+	}
+	if (kind->name == "EntryMouseTurretLookAt") {
+		return std::make_unique<EntryMouseTurretLookAt>();
+	}
+	if (kind->name == "EntryKeyTurretAimAt") {
+		return std::make_unique<EntryKeyTurretAimAt>();
+	}
+	if (kind->name == "EntryTriggerContinously") {
+		return std::make_unique<EntryTriggerContinously>();
+	}
+	if (kind->name == "EntryInfoWrapper") {
+		return std::make_unique<EntryInfoWrapper>();
+	}
+	if (kind->name == "EntryTankTurnTo") {
+		return std::make_unique<EntryTankTurnTo>();
+	}
+	if (kind->name == "EntryTankResetControls") {
+		return std::make_unique<EntryTankResetControls>();
+	}
+	if (kind->name == "EntryCarResetControls") {
+		return std::make_unique<EntryCarResetControls>();
+	}
+	if (kind->name == "EntryInfanteryResetControls") {
+		return std::make_unique<EntryInfanteryResetControls>();
+	}
 	return nullptr;
 }
 
@@ -213,4 +346,8 @@ const BAPInterpreter &infantry_interpreter() {
 	return s_infantry.interpreter;
 }
 
+const BAPInterpreter &vehicle_interpreter(PlanVehicle p_vehicle) {
+	static const VehicleInterpreters s_vehicles;
+	return s_vehicles.interpreters[size_t(p_vehicle)];
+}
 }

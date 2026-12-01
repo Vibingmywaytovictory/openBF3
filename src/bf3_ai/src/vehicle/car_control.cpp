@@ -494,6 +494,47 @@ float car_reset_throttle(float p_forward_speed) {
 	return sign_of(brake) * std::max(std::fabs(brake), 0.4f);
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/CarControl.cpp @c47317b (resetControls: move releases inputs
+// 0, 2 and 1 and brakes input 3; look releases 4 and 5; trigger releases 8, 31, 14..30, 38, 37, 10 and 32).
+bool car_reset_controls(PlanInput &r_input, bool p_move, bool p_look, bool p_trigger, float p_forward_speed) {
+	if (p_move) {
+		r_input.set_input(PlayerInputMap::Yaw, 0.0f);
+		r_input.set_input(PlayerInputMap::Roll, 0.0f);
+		r_input.set_input(PlayerInputMap::Pitch, 0.0f);
+		r_input.set_input(PlayerInputMap::Throttle, car_reset_throttle(p_forward_speed));
+	}
+	if (p_look) {
+		r_input.set_input(PlayerInputMap::MouseLookX, 0.0f);
+		r_input.set_input(PlayerInputMap::MouseLookY, 0.0f);
+	}
+	if (p_trigger) {
+		r_input.set_input(PlayerInputMap::Fire, 0.0f);
+		r_input.set_input(PlayerInputMap::AltFire, 0.0f);
+		for (unsigned i = unsigned(PlayerInputMap::WeaponSelect1); i <= unsigned(PlayerInputMap::PositionSelect8);
+				++i) {
+			r_input.set_input(PlayerInputMap(i), 0.0f);
+		}
+		r_input.set_input(PlayerInputMap::Crouch, 0.0f);
+		r_input.set_input(PlayerInputMap::Lie, 0.0f);
+		r_input.set_input(PlayerInputMap::Use, 0.0f);
+		r_input.set_input(PlayerInputMap::Reload, 0.0f);
+	}
+	return true;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/TankControl.cpp @c47317b (resetControls is the car's body with
+// its own 0.7 maxThrottle).
+bool tank_reset_controls(PlanInput &r_input, bool p_move, bool p_look, bool p_trigger, float p_forward_speed) {
+	return car_reset_controls(r_input, p_move, p_look, p_trigger, p_forward_speed);
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/TankControl.cpp @c47317b (turnTowardsDirection writes the turn
+// and the throttle on the drive controls).
+void tank_apply_turn(const TankTurn &p_turn, const AiObjectControlInfo &p_controls, PlanInput &r_input) {
+	r_input.set_input(p_controls.drive_turn_control(), p_turn.controls.turn);
+	r_input.set_input(p_controls.drive_throttle_control(), p_turn.controls.throttle);
+}
+
 float car_turn_factor(float p_speed_magnitude, std::optional<float> p_largest_angle) {
 	if (!(std::fabs(p_speed_magnitude) > 1.0f) || !p_largest_angle) {
 		return 1.0f;

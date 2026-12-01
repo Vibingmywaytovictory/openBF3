@@ -176,15 +176,16 @@ TEST_SUITE("ai-interpreter") {
 	TEST_CASE("infantry interpreter: OpenBF2's entries with a body drive the body in plan order, every LOD") {
 		const BAPInterpreter &interpreter = infantry_interpreter();
 		for (BotLodLevel lod : { BotLodLevel::Full, BotLodLevel::Medium, BotLodLevel::Light }) {
-			for (BAPStatementType type :
-					{ BAPStatementType::MoveTo, BAPStatementType::MoveToObject, BAPStatementType::MoveToDirection,
-							BAPStatementType::SoldierPose, BAPStatementType::Trigger, BAPStatementType::Sense }) {
+			for (BAPStatementType type : { BAPStatementType::MoveTo, BAPStatementType::MoveToObject,
+						 BAPStatementType::MoveToDirection, BAPStatementType::SoldierPose, BAPStatementType::Trigger,
+						 BAPStatementType::Sense, BAPStatementType::InfoWrapper, BAPStatementType::ResetControls,
+						 BAPStatementType::TriggerContinously }) {
 				REQUIRE(interpreter.entry(type, lod) != nullptr);
 				CHECK(interpreter.entry(type, lod)->target_id() == type);
 			}
 			for (BAPStatementType type : { BAPStatementType::Parallel, BAPStatementType::Serial, BAPStatementType::If,
 						 BAPStatementType::While, BAPStatementType::Wait, BAPStatementType::PlanEnd,
-						 BAPStatementType::Idle, BAPStatementType::InfoWrapper, BAPStatementType::FinishedWrapper,
+						 BAPStatementType::Idle, BAPStatementType::FinishedWrapper,
 						 BAPStatementType::EvaluateCondition }) {
 				CHECK(interpreter.is_active(type, lod));
 				CHECK(interpreter.entry(type, lod) == nullptr);

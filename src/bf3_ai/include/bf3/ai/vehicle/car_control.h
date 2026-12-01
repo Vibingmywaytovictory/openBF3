@@ -2,6 +2,7 @@
 // EntryCarMoveTo.h, EntryTankMoveTo.h and AIBot/BotNavigation.h @c47317b
 #pragma once
 
+#include "bf3/ai/actionplan/plan_input.h"
 #include "bf3/ai/knowledge/ai_object.h"
 
 #include <cstdint>
@@ -156,6 +157,9 @@ TankTurnTo tank_turn_to(const Vec2 &p_forward, const Vec2 &p_right, const Vec2 &
 Vec2 tank_centre_of_facing_side(
 		const Vec2 &p_origin, const Vec2 &p_minimum, const Vec2 &p_maximum, const Vec2 &p_facing);
 float car_reset_throttle(float p_forward_speed);
+bool car_reset_controls(PlanInput &r_input, bool p_move, bool p_look, bool p_trigger, float p_forward_speed);
+bool tank_reset_controls(PlanInput &r_input, bool p_move, bool p_look, bool p_trigger, float p_forward_speed);
+void tank_apply_turn(const TankTurn &p_turn, const AiObjectControlInfo &p_controls, PlanInput &r_input);
 float car_turn_factor(float p_speed_magnitude, std::optional<float> p_largest_angle);
 float car_approach_factor(float p_remaining, float p_smallest_radius);
 float tank_turn_factor(float p_speed_magnitude, std::optional<float> p_largest_angle);

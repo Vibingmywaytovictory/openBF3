@@ -298,7 +298,7 @@ TEST_SUITE("ai-port") {
 		for (const PlanEntryKind &kind : plan_entry_kinds()) {
 			bodies += kind.has_body ? 1 : 0;
 		}
-		CHECK(bodies == 7);
+		CHECK(bodies == 16);
 		CHECK(find_plan_entry_kind("EntryHeliMoveAwayFromObject")->target == BAPStatementType::MoveAwayFromObject);
 		CHECK(find_plan_entry_kind("EntryPlaneAimAt")->domain == AiDomain::Air);
 		settings.enable_vehicle_ai = true;

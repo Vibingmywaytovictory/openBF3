@@ -18,7 +18,8 @@ public:
 	BAPStatementType target_id() const override { return BAPStatementType::MoveToObject; }
 };
 
-// STAND-IN: the two direction-move entries run nothing; no plan issues a direction move. Settle: port their bodies.
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/EntryInfanteryMoveToDirection.cpp and
+// EntryCarMoveToDirection.cpp @c47317b (both retail bodies only succeed).
 class EntryInfanteryMoveToDirection final : public BAPEntry {
 public:
 	bool execute(BAPStatement &, PlanBot &, bool &, bool &) const override { return true; }

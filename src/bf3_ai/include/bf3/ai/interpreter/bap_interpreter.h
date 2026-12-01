@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -49,4 +50,10 @@ const PlanEntryKind *find_plan_entry_kind(std::string_view p_name);
 std::unique_ptr<BAPEntry> create_plan_entry(std::string_view p_name, const AiSettings &p_settings);
 const BAPInterpreter &infantry_interpreter();
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/ @c47317b: the six control classes the entries drive.
+// WHY: AISettings keeps one interpreter per vehicle type; openBF3 keeps one per control family.
+enum class PlanVehicle : uint8_t { Infantery, Tank, Car, Boat, Heli, Plane };
+inline constexpr size_t kPlanVehicleCount = 6;
+std::optional<PlanVehicle> plan_entry_family(std::string_view p_name);
+const BAPInterpreter &vehicle_interpreter(PlanVehicle p_vehicle);
 }

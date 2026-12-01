@@ -179,6 +179,12 @@ target_sources(bf3_ai PRIVATE
     include/bf3/ai/actionplan/plan_input.h
     include/bf3/ai/actionplan/vehicle_actions.h
     src/actionplan/vehicle_actions.cpp
+    include/bf3/ai/interpreter/vehicle_entries.h
+    src/interpreter/vehicle_entries.cpp
+    include/bf3/ai/interpreter/control_functions.h
+    src/interpreter/control_functions.cpp
+    include/bf3/ai/interpreter/turret_entries.h
+    src/interpreter/turret_entries.cpp
     include/bf3/ai/actionplan/plan_world.h
     include/bf3/ai/actionplan/aim_actions.h
     src/actionplan/aim_actions.cpp
