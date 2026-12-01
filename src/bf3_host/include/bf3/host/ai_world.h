@@ -28,6 +28,12 @@ namespace bf3::host {
 class ServerView;
 class TdmRules;
 
+// INFERRED: BF2's soldier armament lists the knife, the pistol and the primary weapon first, then the kit items; BF3's
+// slots 7, 1 and 0, then 2 to 6. Settle: BF2's soldier weapon slot order.
+inline constexpr std::array<uint8_t, 8> kBf2ArmamentSlots{ 7, 1, 0, 2, 3, 4, 5, 6 };
+std::optional<uint8_t> armament_slot_of_input(ai::PlayerInputMap p_input);
+int bf2_kit_bin(uint8_t p_bf3_kit);
+
 struct AiWorldConfig {
 	std::shared_ptr<const BotLevel> level;
 	sim::bots::PerceptionParams perception;
@@ -41,6 +47,7 @@ struct AiWorldConfig {
 	std::shared_ptr<const sim::StaticWorldShapes> static_world;
 	const sim::CollisionWorld *world = nullptr;
 	std::vector<ai::StrategicAreaDef> areas;
+	std::function<int(uint16_t p_def)> weapon_type;
 };
 
 float area_heat(std::span<const float> p_heat, int p_cells, const sim::Vec3 &p_origin, float p_cell_m,

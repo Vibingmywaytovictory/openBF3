@@ -137,6 +137,12 @@ void BotMain::call_for_medic() {
 	}
 }
 
+void BotMain::set_input(int p_input, float p_value) {
+	if (p_value > 0.0f) {
+		body_.press(PlayerInputMap(p_input));
+	}
+}
+
 void BotMain::update_bot(bool p_alive, bool p_new_life) {
 	alive_ = p_alive;
 	if (p_new_life) {

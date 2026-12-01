@@ -749,7 +749,7 @@ TEST_SUITE("ai-world-install") {
 				++teamed;
 				if (p == nullptr || p->id() != int(s) || p->side() != int(view.team(slot)) ||
 						p->is_alive() != view.alive(slot) || p->is_man_down() != down || p->is_ai() != (s < 32) ||
-						p->spawn_kit() != int(view.kit(slot)) ||
+						p->spawn_kit() != host::bf2_kit_bin(view.kit(slot)) ||
 						(p->current_vehicle() != p->soldier()) !=
 								(view.server_vehicles() != nullptr && view.server_vehicles()->seated(slot)) ||
 						(p->soldier() == nullptr) == view.alive(slot) ||

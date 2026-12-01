@@ -72,6 +72,7 @@ struct Cohesion {
 	uint64_t samples = 0, near = 0;
 	uint32_t bots = 0, unsquadded = 0, oversized = 0;
 	uint64_t squad_spawns = 0, spawns = 0, on_leader = 0, on_member = 0;
+	uint64_t weapon_presses = 0;
 	tt::TdmRunResult result;
 	std::string error;
 };
@@ -80,10 +81,12 @@ Cohesion run_cohesion(const tt::TdmLevel &p_level, uint64_t p_seed, bool p_squad
 	Cohesion out;
 	tt::TdmRunConfig c = bots_only(p_seed, p_kill_limit);
 	const auto log = std::make_shared<ActivityLog>();
-	c.configure_bots = [log, p_squads](host::TdmBotConfig &r_bots) {
+	const auto stats = std::make_shared<host::TdmBotStats>();
+	c.configure_bots = [log, stats, p_squads](host::TdmBotConfig &r_bots) {
 		r_bots.tuning_cfg = OPENBF3_BOT_TUNING_CFG;
 		r_bots.observer = log;
 		r_bots.squads = p_squads;
+		r_bots.stats = stats;
 	};
 	std::array<uint8_t, kSlots> seen{};
 	std::array<uint32_t, kSlots> origin_life{};
@@ -171,6 +174,7 @@ Cohesion run_cohesion(const tt::TdmLevel &p_level, uint64_t p_seed, bool p_squad
 	out.result = std::move(*r);
 	out.squad_spawns = out.result.rules.squad_spawns;
 	out.spawns = out.result.rules.spawns_scored + out.result.rules.spawn_fallbacks + out.squad_spawns;
+	out.weapon_presses = stats->squad_weapon_presses.load();
 	return out;
 }
 
@@ -374,7 +378,7 @@ Holds run_holds(const tt::TdmLevel &p_level, uint64_t p_seed) {
 
 TEST_SUITE("host-tdm-squads") {
 	TEST_CASE("bots-only TDM, seeds 1-3: every bot in a squad, members keep up with a leader who left its deploy "
-			  "point, outside a fight, bots spawn on squad mates") {
+			  "point, outside a fight, bots spawn on squad mates, idle members press weapon slot 2") {
 		tt::TdmLevel *level = tt::load_tdm_level_once();
 		if (level == nullptr) {
 			return;
@@ -389,11 +393,13 @@ TEST_SUITE("host-tdm-squads") {
 			std::printf("host.tdm.squads seed %zu: %u bots, %u without a squad, %u in an oversized squad; %llu member "
 						"ticks outside a fight with the leader away from where it deployed, "
 						"median %.1f m to the leader, %.1f %% within %.0f m; spawns %llu, on a squad mate %llu (beside "
-						"the leader %llu, beside another member %llu); kills %d / %d in %u ticks\n",
+						"the leader %llu, beside another member %llu); %llu squad slot-2 presses; kills %d / %d in %u "
+						"ticks\n",
 					i + 1, run.bots, run.unsquadded, run.oversized, (unsigned long long)run.samples, median,
 					100.0 * near, host::kSquadNearMetres, (unsigned long long)run.spawns,
 					(unsigned long long)run.squad_spawns, (unsigned long long)run.on_leader,
-					(unsigned long long)run.on_member, run.result.kills[1], run.result.kills[2], run.result.ticks);
+					(unsigned long long)run.on_member, (unsigned long long)run.weapon_presses, run.result.kills[1],
+					run.result.kills[2], run.result.ticks);
 			CHECK(run.result.failure.empty());
 			CHECK(run.result.round_over);
 			CHECK(run.bots == 32u);
@@ -405,6 +411,7 @@ TEST_SUITE("host-tdm-squads") {
 			CHECK(run.squad_spawns > 0u);
 			CHECK(run.on_leader > 0u);
 			CHECK(run.on_member == 0u);
+			CHECK(run.weapon_presses > 0u);
 		}
 	}
 	TEST_CASE("host-tdm-squads: install unchanged") {

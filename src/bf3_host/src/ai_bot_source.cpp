@@ -94,6 +94,8 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 	sim::Tick plan_tick = UINT32_MAX;
 	uint64_t decisions = 0;
 	uint64_t unplanned = 0;
+	std::optional<uint8_t> pressed_slot;
+	bool firing_now = false;
 
 	const ServerView &view() const { return *body.shared->host.view; }
 	const BotFrame &f() const { return *frame; }
@@ -180,6 +182,9 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 
 	const ai::InfantrySenses &senses() const override { return sensed; }
 	float repair_urgency() const override { return body.vehicles.repair_urgency(); }
+	// INFERRED: a bot is firing while its intent pulls a trigger. Settle: BF2's isFiring.
+	bool firing() const override { return firing_now; }
+	void press(ai::PlayerInputMap p_input) override { pressed_slot = armament_slot_of_input(p_input); }
 
 	ai::ChangeSense change_sense() override {
 		if (state == nullptr) {
@@ -509,6 +514,13 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 		if (i.trigger == Trigger::Aimed && !frame->visible) {
 			i.trigger = Trigger::None;
 		}
+		if (pressed_slot.has_value() && i.trigger == Trigger::None) {
+			i.want_slot = *pressed_slot;
+			held.want_slot = *pressed_slot;
+			body.shared->count(&TdmBotStats::squad_weapon_presses);
+		}
+		pressed_slot.reset();
+		firing_now = i.trigger != Trigger::None;
 		const bool aligned = body.turn(*frame, i);
 		body.compose(*frame, planned, i, aligned, cmd);
 		debug_record();

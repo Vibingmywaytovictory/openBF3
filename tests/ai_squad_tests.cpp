@@ -1321,7 +1321,8 @@ TEST_SUITE("ai-squad") {
 	}
 
 	TEST_CASE("SquadMember::update: an idle bot soldier presses weapon slot 2's activation, not while firing or "
-			  "holding it, a medic (kit 5) keeps weapon type 1 at no more than 95 % health and an engineer (kit 3) "
+			  "holding it or seated, a medic (kit 5) keeps weapon type 1 at no more than 95 % health and kit 3 (BF2's "
+			  "support) "
 			  "type 2 while his other ammunition is at most 90 %") {
 		World world;
 		bf3::ai::test::Knowledge k;
@@ -1346,7 +1347,7 @@ TEST_SUITE("ai-squad") {
 			return bot.inputs;
 		};
 		CHECK(presses().empty());
-		bot.equipment = handle;
+		player.body.handles[1] = handle;
 		const std::vector<std::pair<int, float>> slot_two{ { 7, 1.0f } };
 		CHECK(presses() == slot_two);
 		bot.firing = true;
@@ -1372,6 +1373,9 @@ TEST_SUITE("ai-squad") {
 		CHECK(presses() == slot_two);
 		player.kit = 0;
 		CHECK(presses() == slot_two);
+		Soldier hull;
+		player.seat = &hull;
+		CHECK(presses().empty());
 	}
 
 	TEST_CASE(

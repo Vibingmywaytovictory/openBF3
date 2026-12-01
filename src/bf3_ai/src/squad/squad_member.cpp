@@ -217,7 +217,10 @@ bool SquadMember::avoid_artillery(const Vec3 &p_position, int p_side) {
 
 void SquadMember::switch_to_primary_weapon() {
 	const InformationManager *const information = squad_->services().information;
-	const uint32_t handle = bot_->current_equipment();
+	// STAND-IN: a bot's equipment lives in AIMain's Information pool, the squads' objects in another, so the squad
+	// reads its soldier's handle (a seated bot's equipment is his vehicle). Settle: one Information pool for the AI.
+	const AiObject *const soldier = seated(*player_) ? nullptr : player_->soldier();
+	const uint32_t handle = soldier != nullptr ? soldier->information(side_ + 1) : kNoHandle;
 	const Information *const info =
 			information != nullptr && (handle & kHandleIndexMask) != 0 ? information->information(handle) : nullptr;
 	const IPIArmament *const armament = info != nullptr ? info->armament() : nullptr;

@@ -5,8 +5,11 @@
 #include "vehicles/server_vehicles.h"
 #include "vehicles/vehicle_nav.h"
 
+#include "bf3/ai/behaviour/weapon_choice.h"
 #include "bf3/ai/knowledge/information.h"
 #include "bf3/ai/knowledge/plug_ins.h"
+#include "bf3/ai/strategic/bot_spawner.h"
+#include "bf3/host/kits.h"
 #include "bf3/host/server_view.h"
 #include "bf3/host/tdm_rules.h"
 #include "bf3/sim/collision_world.h"
@@ -61,6 +64,32 @@ float tdm_area_temperature(TdmShared &r_shared, const BotStrategicArea &p_area, 
 	}
 	return area_heat(r_shared.heat, tdm_bot::kHeatCells, r_shared.host.heat_origin,
 			std::max(r_shared.config->heat_cell_m, 1.0f), p_area.centre, p_area.radius);
+}
+
+std::optional<uint8_t> armament_slot_of_input(ai::PlayerInputMap p_input) {
+	const int index = int(p_input) - int(ai::PlayerInputMap::WeaponSelect1);
+	if (index < 0 || size_t(index) >= kBf2ArmamentSlots.size()) {
+		return std::nullopt;
+	}
+	return kBf2ArmamentSlots[size_t(index)];
+}
+
+// INFERRED: BF2's kit bins for BF3's kits: Assault (medkit) the medic 5, Engineer 4, Support (ammo box) 3, Recon the
+// sniper 1. Settle: BF2's kit list order and the kit each BF3 kit stands for.
+int bf2_kit_bin(uint8_t p_bf3_kit) {
+	constexpr int kSupportBin = 3;
+	constexpr int kSniperBin = 1;
+	switch (KitRole(p_bf3_kit)) {
+		case KitRole::Assault:
+			return ai::kKitMedic;
+		case KitRole::Engineer:
+			return ai::kKitEngineer;
+		case KitRole::Support:
+			return kSupportBin;
+		case KitRole::Recon:
+			return kSniperBin;
+	}
+	return ai::kKitNone;
 }
 
 namespace {
@@ -141,6 +170,112 @@ private:
 	int strength_type_ = int(ai::CombatStrengthType::Infantry);
 };
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (update reads a soldier's weapons' activation
+// input, type and ammunition).
+class SlotWeapon final : public ai::AiWeapon {
+public:
+	void set(int p_activate, int p_type, int p_ammo, int p_max_ammo) {
+		activate_ = p_activate;
+		type_ = p_type;
+		ammo_ = p_ammo;
+		max_ammo_ = p_max_ammo;
+	}
+
+	const ai::Transform &absolute_transformation() const override { return transform_; }
+	const ai::Vec3 &position() const override { return transform_.trans; }
+	const ai::Transform &projectile_origin() const override { return transform_; }
+	int weapon_activate() const override { return activate_; }
+	int weapon_fire() const override { return int(ai::PlayerInputMap::Fire); }
+	int weapon_zoom() const override { return int(ai::PlayerInputMap::None); }
+	int weapon_alt_fire() const override { return int(ai::PlayerInputMap::AltFire); }
+	bool is_zoomed() const override { return false; }
+	int weapon_state() const override { return 0; }
+	float drag() const override { return 0.0f; }
+	float gravity_modifier() const override { return 0.0f; }
+	float exit_velocity() const override { return 0.0f; }
+	float min_range() const override { return 0.0f; }
+	float max_range() const override { return 0.0f; }
+	float optimal_range_percentage() const override { return 0.0f; }
+	ai::SoldierPose firing_pose() const override { return ai::SoldierPose::Standing; }
+	float allowed_deviation() const override { return 0.0f; }
+	bool fires_through_transparent() const override { return false; }
+	const int *strengths() const override { return nullptr; }
+	int strength(int) const override { return 0; }
+	float explosion_radius() const override { return 0.0f; }
+	bool is_thrown() const override { return false; }
+	bool use_aimer_only() const override { return false; }
+	int fire_rate() const override { return 0; }
+	int ammo() const override { return ammo_; }
+	int current_ammo() const override { return ammo_; }
+	int ammo_in_mag(int) const override { return ammo_; }
+	int max_ammo() const override { return max_ammo_; }
+	int max_ammo_in_mag() const override { return max_ammo_; }
+	int number_of_mags() const override { return 1; }
+	bool has_auto_reload() const override { return true; }
+	float reload_time() const override { return 0.0f; }
+	int weapon_type() const override { return type_; }
+	int weapon_guiding_system() const override { return 0; }
+	sim::Tick time_of_firing() const override { return 0; }
+	bool burst() const override { return false; }
+	bool indirect() const override { return false; }
+	float heat() const override { return 0.0f; }
+	bool has_heat() const override { return false; }
+	bool uses_heat() const override { return false; }
+	bool is_ready_to_fire() const override { return true; }
+	bool set_fake_fire(bool) override { return false; }
+	float sound_sphere_radius() const override { return 0.0f; }
+	int projectile_material() const override { return 0; }
+	float replenish_radius() const override { return 0.0f; }
+	void set_bot_skill(float, sim::Tick, float) override {}
+	bool set_target(uint32_t) override { return false; }
+	bool has_target_locked() const override { return false; }
+	ai::AiObject *locked_target() const override { return nullptr; }
+	const std::string &name() const override { return name_; }
+
+private:
+	ai::Transform transform_{};
+	std::string name_ = "slot_weapon";
+	int activate_ = int(ai::PlayerInputMap::None);
+	int type_ = 0;
+	int ammo_ = -1;
+	int max_ammo_ = 0;
+};
+
+class SlotArmament final : public ai::AiObjectArmament {
+public:
+	SlotArmament() {
+		for (size_t i = 0; i < weapons_.size(); ++i) {
+			list_.push_back(&weapons_[i]);
+		}
+	}
+
+	SlotWeapon &weapon(size_t p_index) { return weapons_[p_index]; }
+	void set_active(int p_index) { active_ = p_index; }
+
+	int is_anti_aircraft() const override { return 0; }
+	int active_weapon() const override { return active_; }
+	void set_active_weapon(int, int) override {}
+	ai::AiWeapon *last_fired_weapon() const override { return nullptr; }
+	const std::vector<ai::AiWeapon *> &weapons() const override { return list_; }
+	int weapon_id_from_activation_id(int p_activation, int) const override {
+		for (size_t i = 0; i < weapons_.size(); ++i) {
+			if (weapons_[i].weapon_activate() == p_activation) {
+				return int(i);
+			}
+		}
+		return -1;
+	}
+	// STAND-IN: the AI's periodic rearm leaves a BF3 soldier's ammunition alone. Settle: BF3 resupply rules for bots.
+	bool rearm(ai::AiWeapon *, float, int) override { return false; }
+	bool projectile_position(ai::Vec3 &) const override { return false; }
+	bool projectile_speed(ai::Vec3 &) const override { return false; }
+
+private:
+	std::array<SlotWeapon, kBf2ArmamentSlots.size()> weapons_;
+	std::vector<ai::AiWeapon *> list_;
+	int active_ = -1;
+};
+
 class SlotObject final : public ai::AiObject {
 public:
 	void set_slot(uint8_t p_slot, bool p_perceived) {
@@ -170,7 +305,8 @@ public:
 	const std::string &name() const override { return name_; }
 	const std::string &ai_name() const override { return name_; }
 	const std::string &object_type_name() const override { return type_name_; }
-	ai::AiObjectArmament *armament() const override { return nullptr; }
+	void set_armament(SlotArmament *p_armament) { armament_ = p_armament; }
+	ai::AiObjectArmament *armament() const override { return armament_; }
 	ai::AiObjectCover *cover() const override { return nullptr; }
 	ai::AiObjectMobile *mobile() const override { return nullptr; }
 	ai::AiObjectPhysical *physical() const override { return has_physical_ ? &physical_ : nullptr; }
@@ -213,6 +349,7 @@ private:
 	mutable SlotUnit unit_;
 	mutable SlotPhysical physical_;
 	bool has_physical_ = false;
+	SlotArmament *armament_ = nullptr;
 };
 
 class SlotPlayer final : public ai::SquadPlayer {
@@ -241,7 +378,7 @@ public:
 	int side() const override { return side_; }
 	// STAND-IN: every player is in spawn group 0, the mode's default spawn. Settle: BF3's squad spawn groups.
 	int spawn_group() const override { return 0; }
-	int spawn_kit() const override { return kit_; }
+	int spawn_kit() const override { return bf2_kit_bin(uint8_t(kit_)); }
 	ai::AiObject *soldier() const override { return alive_ ? soldier_ : nullptr; }
 	ai::AiObject *current_vehicle() const override { return alive_ && vehicle_ != nullptr ? vehicle_ : soldier(); }
 	float seated_vehicle_radius() const override { return vehicle_radius_; }
@@ -268,6 +405,7 @@ struct HostAiWorld::Impl {
 	std::unique_ptr<sim::NavQuery> query;
 	std::unique_ptr<sim::NavQuery> vehicle_query;
 	int vehicle_mesh = -1;
+	ai::WeaponInfoManager weapons;
 	ai::InformationManager information;
 	std::unique_ptr<ai::InformationFactory> factory;
 	std::array<std::unique_ptr<ai::AIInformationGrid>, 2> grids;
@@ -275,6 +413,8 @@ struct HostAiWorld::Impl {
 	std::array<std::array<SlotObject, kMaxAiSlots>, 2> perceived;
 	std::array<SlotPlayer, kMaxAiSlots> players;
 	std::array<SlotObject, kMaxAiSlots> seats;
+	std::array<SlotArmament, kMaxAiSlots> armaments;
+	std::array<std::array<int32_t, kBf2ArmamentSlots.size()>, kMaxAiSlots> most_rounds{};
 	std::array<ai::SquadBot *, kMaxAiSlots> squad_bots{};
 	std::array<BattleRow, kMaxAiSlots> battle_rows{};
 	std::array<int, kMaxAiSlots> strength_types{};
@@ -307,13 +447,41 @@ struct HostAiWorld::Impl {
 		}
 	}
 
+	void arm(size_t p_slot, const sim::weapons::SoldierWeaponsState &p_weapons, bool p_alive) {
+		constexpr uint8_t kKnifeSlot = 7;
+		SlotArmament &arms = armaments[p_slot];
+		std::array<int32_t, kBf2ArmamentSlots.size()> &most = most_rounds[p_slot];
+		arms.set_active(-1);
+		for (size_t i = 0; i < kBf2ArmamentSlots.size(); ++i) {
+			const uint8_t slot = kBf2ArmamentSlots[i];
+			const sim::weapons::WeaponSlotState &w = p_weapons.slots[slot];
+			const bool held = p_alive && w.def != sim::weapons::kNoWeapon;
+			const int type = held && config.weapon_type ? config.weapon_type(w.def) : 0;
+			const bool counted = held && slot != kKnifeSlot && type != int(ai::WeaponType::Heal) &&
+					type != int(ai::WeaponType::Ammo);
+			const int32_t rounds = counted ? std::max(w.magazine, 0) + std::max(w.reserve, 0) : -1;
+			// INFERRED: a soldier spawns with full ammunition, so the most rounds seen in a life are his maximum.
+			// Settle: the weapon's magazine size times its magazines from the weapon data.
+			most[i] = held ? std::max(most[i], rounds) : 0;
+			arms.weapon(i).set(int(ai::PlayerInputMap::WeaponSelect1) + int(i), type, rounds, std::max(most[i], 0));
+			if (held && slot == p_weapons.active) {
+				arms.set_active(int(i));
+			}
+		}
+	}
+
 	void know(int p_side, SlotObject &r_object) {
 		uint32_t &h = r_object.handle(p_side);
 		if (h == ai::kNoHandle) {
-			h = factory->request_information_real(ai::kNoHandle, &r_object, 0, 1.0f, tick, 0);
+			// WHY: the squad's slot-2 rule asks the soldier's own Information for the soldier type, as BF2 types it.
+			const uint32_t types = r_object.armament() != nullptr ? 1u << uint32_t(ai::InformationType::Soldier) : 0u;
+			h = factory->request_information_real(ai::kNoHandle, &r_object, types, 1.0f, tick, 0);
 			if (h != ai::kNoHandle) {
 				factory->request_information_plug_in(h, ai::PlugInRequest::Unit, true);
 				factory->request_information_plug_in(h, ai::PlugInRequest::Physical, true);
+				if (r_object.armament() != nullptr) {
+					factory->request_information_plug_in(h, ai::PlugInRequest::Armament, true);
+				}
 				grids[size_t(p_side - 1)]->add_info(h);
 			}
 			return;
@@ -369,6 +537,7 @@ core::Result<std::unique_ptr<HostAiWorld>> HostAiWorld::create(const AiWorldConf
 	Impl &m = *world->impl_;
 	ai::KnowledgeContext context;
 	context.information = &m.information;
+	context.weapons = &m.weapons;
 	context.timer = world.get();
 	context.altitude = world.get();
 	m.factory = std::make_unique<ai::InformationFactory>(context);
@@ -384,6 +553,7 @@ core::Result<std::unique_ptr<HostAiWorld>> HostAiWorld::create(const AiWorldConf
 		m.seats[s].set_slot(s, false);
 		m.perceived[0][s].set_slot(s, true);
 		m.soldiers[s].set_has_physical(true);
+		m.soldiers[s].set_armament(&m.armaments[s]);
 		m.perceived[0][s].set_has_physical(true);
 		m.perceived[1][s].set_has_physical(true);
 		m.perceived[1][s].set_slot(s, true);
@@ -499,6 +669,7 @@ void HostAiWorld::step(const ServerView &p_view, std::span<const sim::bots::Hear
 		SlotObject &own = m.soldiers[s];
 		own.set_side(team);
 		own.set_kit(p_view.kit(slot));
+		m.arm(s, p_view.weapons(slot), m.alive[s] != 0);
 		own.set_unit(m.battle_rows[s], m.strength_types[s], m.strategic_rows[s]);
 		own.place(states[s].position, states[s].yaw, states[s].pose);
 		m.players[s].set(team, m.alive[s] != 0, down[s] != 0, p_view.kit(slot));

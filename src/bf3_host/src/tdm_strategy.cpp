@@ -2,6 +2,7 @@
 
 #include "ai_world.h"
 #include "tdm_bot_shared.h"
+#include "tdm_bot_weapons_vehicles.h"
 #include "vehicles/bot_crew.h"
 
 #include "bf3/core/util/format.h"
@@ -108,6 +109,9 @@ core::Result<std::unique_ptr<TdmStrategy>> TdmStrategy::create(GameServer &r_ser
 	config.squad_size = rules->squads().squad_size();
 	config.seed = r_shared.host.match_seed;
 	config.areas = r_shared.config->strategic_areas;
+	if (const Gunplay *gunplay = r_shared.host.gunplay) {
+		config.weapon_type = [gunplay](uint16_t p_def) { return int(tdm_bot::weapon_type(*gunplay, p_def)); };
+	}
 	for (size_t i = 0; i < 3; ++i) {
 		config.eye_heights[i] = r_shared.host.eye_heights[i];
 	}

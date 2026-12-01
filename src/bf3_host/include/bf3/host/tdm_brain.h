@@ -97,6 +97,7 @@ struct TdmBotStats {
 
 	std::atomic<uint64_t> reloads{ 0 };
 	std::atomic<uint64_t> sidearm_switches{ 0 };
+	std::atomic<uint64_t> squad_weapon_presses{ 0 };
 	std::atomic<uint64_t> knife_attacks{ 0 };
 	std::atomic<uint64_t> revive_aborts{ 0 };
 	std::atomic<uint64_t> walker_resets{ 0 };
