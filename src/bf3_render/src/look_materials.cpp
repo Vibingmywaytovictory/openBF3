@@ -880,6 +880,10 @@ core::Result<TranslatedProgram> LookResolver::translate(
 			: (blend == 1 || blend == 3) ? ProgramBlend::Add
 										 : ProgramBlend::Mix;
 	request.double_sided = (p_info.solution->flags & 1u) != 0;
+	// INFERRED: OpaqueAlphaTestSimple pixels get the translucent lighting model via the fixup (notes R12-VG-leaf L2).
+	// Settle: the fixup's outputs traced to G-buffer targets 2 and 3 on exactly those pixels.
+	// SOURCE: notes R5-VG1 5: TranslucencyLightingEnable is on unless a settings file turns it off.
+	request.translucent = p_info.shader->surface_type == SurfaceShaderType::OpaqueAlphaTestSimple;
 	request.texture_usage = [&](uint32_t p_reg) -> uint32_t {
 		const auto b = p_info.bindings.find(p_reg);
 		if (b == p_info.bindings.end()) {

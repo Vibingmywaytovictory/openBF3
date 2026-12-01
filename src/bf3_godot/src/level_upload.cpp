@@ -224,6 +224,8 @@ void register_light_pass_globals() {
 	if (rs != nullptr && !registered.exchange(true)) {
 		rs->global_shader_parameter_add(
 				to_godot(std::string(render::kSunSpecularScaleGlobal)), RenderingServer::GLOBAL_VAR_TYPE_FLOAT, 1.0f);
+		rs->global_shader_parameter_add(
+				to_godot(std::string(render::kTranslucencyGlobal)), RenderingServer::GLOBAL_VAR_TYPE_VEC3, Vector3());
 	}
 }
 

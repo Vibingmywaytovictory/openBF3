@@ -277,6 +277,13 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 		s.sun_specular_scale = p_f.sun_specular_scale;
 	}
 
+	if (first || moved3(s.translucency, p_f.translucency)) {
+		RenderingServer::get_singleton()->global_shader_parameter_set(
+				to_godot(std::string(render::kTranslucencyGlobal)),
+				Vector3(p_f.translucency[0], p_f.translucency[1], p_f.translucency[2]));
+		s.translucency = p_f.translucency;
+	}
+
 	if (first || s.sun_shadow_distance != p_f.sun_shadow_distance) {
 		sun_->set_param(Light3D::PARAM_SHADOW_MAX_DISTANCE, sun_shadow_distance(p_f));
 		s.sun_shadow_distance = p_f.sun_shadow_distance;

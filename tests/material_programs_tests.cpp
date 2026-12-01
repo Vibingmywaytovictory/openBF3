@@ -11,6 +11,7 @@
 #include "bf3/core/util/text.h"
 #include "bf3/render/dxbc.h"
 #include "bf3/render/level_scene.h"
+#include "bf3/render/light_pass.h"
 #include "bf3/render/look_environment.h"
 #include "bf3/render/shader_database.h"
 #include "bf3/render/shader_translate.h"
@@ -926,5 +927,72 @@ TEST_SUITE("render-programs") {
 		const bf3::core::SnapshotDiff diff = bf3::core::diff_snapshots(before, reader.snapshot());
 		std::printf("install.unchanged %s\n", diff.clean() ? "PASS" : diff.summary().c_str());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
+	}
+
+	TEST_CASE("render.programs: MP_007's simple-surface leaf programs add R12-VG-leaf's translucency from their own "
+			  "T, and no full surface does") {
+		bf3::core::InstallReader reader;
+		if (!reader.locate({})) {
+			bf3::test::skip_install_case(reader.describe().c_str());
+			return;
+		}
+		bf3::core::Result<std::shared_ptr<bf3::core::Install>> install = bf3::core::Install::open(reader);
+		REQUIRE(install.ok());
+		bf3::core::Result<std::unique_ptr<bf3::core::level::LoadedLevel>> level =
+				bf3::core::level::load_level(*install, "MP_007", kCensusMode);
+		REQUIRE_MESSAGE(level.ok(), (level.ok() ? std::string() : level.error().message));
+		bf3::core::Result<std::unique_ptr<bf3::core::level::World>> world = bf3::core::level::World::traverse(**level);
+		REQUIRE(world.ok());
+		bf3::core::Result<bf3::core::level::MeshCensus> census = bf3::core::level::mesh_census(**level, **world);
+		REQUIRE(census.ok());
+		bf3::core::Result<LevelScenePlan> plan = plan_level_scene(**level, **world, *census);
+		REQUIRE_MESSAGE(plan.ok(), (plan.ok() ? std::string() : plan.error().message));
+		const std::string add = light_pass_translucency("o0.w");
+		size_t translucent = 0, opaque = 0, srgb = 0, refused = 0, leaf_cards = 0;
+		std::set<std::string> leaves;
+		for (const SceneMaterialPlan &mat : plan->materials) {
+			if (mat.program < 0 || size_t(mat.program) >= plan->programs.size()) {
+				continue;
+			}
+			const TranslatedProgram &p = plan->programs[size_t(mat.program)]->translated;
+			const bool adds = p.code.find(add) != std::string::npos;
+			CHECK(adds == p.translucent);
+			refused += p.translucency_refusal.empty() ? 0 : 1;
+			if (!p.translucent) {
+				++opaque;
+				CHECK(p.code.find(kTranslucencyGlobal) == std::string::npos);
+				continue;
+			}
+			++translucent;
+			std::string writes;
+			for (size_t at = p.code.find("\to0."); at != std::string::npos; at = p.code.find("\to0.", at + 1)) {
+				const std::string line = p.code.substr(at + 1, p.code.find('\n', at) - at - 1);
+				const std::string lanes = line.substr(3, line.find(' ') - 3);
+				if (lanes.find('w') != std::string::npos) {
+					writes += " " + line;
+				}
+			}
+			const std::string shader = bf3::core::to_lower_ascii(mat.slot.shader);
+			const size_t v1 = p.code.find("\tvec4 v1 = ");
+			const std::string v1_line =
+					v1 == std::string::npos ? std::string() : p.code.substr(v1 + 1, p.code.find('\n', v1) - v1 - 1);
+			if (leaves.insert(shader).second) {
+				std::printf(
+						"render.programs MP_007 T of %s:%s (%s)\n", shader.c_str(), writes.c_str(), v1_line.c_str());
+			}
+			CHECK(!writes.empty());
+			if (shader.starts_with("objects/vegetation/shaders/vegetationtranslucentvertex")) {
+				++leaf_cards;
+				CHECK(writes.find("v1.yyyy") != std::string::npos);
+				CHECK(v1_line.find("COLOR.") != std::string::npos);
+			}
+			srgb += p.code.find(": source_color,") != std::string::npos ? 1 : 0;
+		}
+		std::printf("render.programs MP_007: %zu materials add the translucency, %zu do not, %zu fell back without it; "
+					"%zu translucent programs sample a colour with sRGB decode\n",
+				translucent, opaque, refused, srgb);
+		CHECK(leaf_cards > 0);
+		CHECK(opaque > 0);
+		CHECK(refused == 0);
 	}
 }

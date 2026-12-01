@@ -96,6 +96,7 @@ struct ProgramRequest {
 	ProgramTarget target = ProgramTarget::Deferred;
 	ProgramBlend blend = ProgramBlend::Mix;
 	bool double_sided = false;
+	bool translucent = false;
 	float view_pull = 0.0f;
 	std::function<bool(uint32_t)> srgb;
 	std::function<uint32_t(uint32_t)> texture_usage;
@@ -113,6 +114,8 @@ struct TranslatedProgram {
 	bool terrain_pages = false;
 	bool gloss = false;
 	std::string gloss_refusal;
+	bool translucent = false;
+	std::string translucency_refusal;
 };
 
 inline constexpr uint32_t kDxgiR32G32B32A32Float = 2;

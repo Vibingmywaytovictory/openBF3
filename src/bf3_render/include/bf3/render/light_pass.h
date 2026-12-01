@@ -18,6 +18,7 @@ inline constexpr float kEnvmapMipScale = 10.0f;
 // STAND-IN: specular 0.04 where no program gives the specular lane. Settle: the material programs' lanes translated.
 inline constexpr float kLookSpecular = 0.04f;
 inline constexpr std::string_view kSunSpecularScaleGlobal = "bf3_sun_specular_scale";
+inline constexpr std::string_view kTranslucencyGlobal = "bf3_translucency";
 inline constexpr std::string_view kOutdoorLightProgram =
 		"Dx11/DeferredOutdoorLight_shadow=0,trans=0,shadowQuality=0,transShadow=0,cloud=0,skyVis=0,msaa=1,gbLayout=0";
 
@@ -36,6 +37,10 @@ std::string light_pass_head();
 std::string light_pass_gloss(std::string_view p_smoothness, std::string_view p_specular);
 
 std::string light_pass_code();
+
+std::string light_pass_translucency_head();
+
+std::string light_pass_translucency(std::string_view p_amount);
 
 bool uses_light_pass(std::string_view p_code);
 

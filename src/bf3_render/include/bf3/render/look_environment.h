@@ -49,6 +49,7 @@ struct LookEnvState {
 	float sun_rotation_y = 35.0f;
 	LookVec3 outdoor_sky{}, outdoor_ground{};
 	float sun_specular_scale = 1.0f;
+	float translucency_ambient = 0.0f;
 
 	LookVec3 sky_color{ 0.06f, 0.1f, 0.15f }, ground_color{ 0.1f, 0.1f, 0.1f };
 	float enlighten_sun_scale = 1.0f;
@@ -125,6 +126,7 @@ struct LookFrame {
 	LookVec3 sun_color{ 1.0f, 1.0f, 1.0f };
 	float sun_energy = 1.0f;
 	float sun_specular_scale = 1.0f;
+	LookVec3 translucency{};
 	LookVec3 ambient_up{}, ambient_horizon{}, ambient_down{};
 	LookSkyLobe sun_lobe, back_lobe;
 	float sky_brightness = 1.0f, sky_rotation = 0.0f, uv_min_y = 0.0f, uv_max_y = 1.0f;

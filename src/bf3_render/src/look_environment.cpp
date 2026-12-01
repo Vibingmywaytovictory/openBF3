@@ -136,6 +136,7 @@ bool read_component(const EbxResolver &p_db, const EbxInstance &p_c, const std::
 		r_state.outdoor_sky = vec3(p_c, "SkyColor").value_or(r_state.outdoor_sky);
 		r_state.outdoor_ground = vec3(p_c, "GroundColor").value_or(r_state.outdoor_ground);
 		r_state.sun_specular_scale = number(p_c, "SunSpecularScale").value_or(r_state.sun_specular_scale);
+		r_state.translucency_ambient = number(p_c, "TranslucencyAmbient").value_or(r_state.translucency_ambient);
 	} else if (p_c.is_a("EnlightenComponentData")) {
 		if (r_state.enlighten || !flag(p_c, "SkyBoxEnable", true)) {
 			return false;
@@ -378,6 +379,7 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 		r_state.outdoor_sky = lerp3(r_state.outdoor_sky, p_a.outdoor_sky, p_w);
 		r_state.outdoor_ground = lerp3(r_state.outdoor_ground, p_a.outdoor_ground, p_w);
 		r_state.sun_specular_scale = lerp1(r_state.sun_specular_scale, p_a.sun_specular_scale, p_w);
+		r_state.translucency_ambient = lerp1(r_state.translucency_ambient, p_a.translucency_ambient, p_w);
 	}
 	// SOURCE: notes R12-VG-wind W2 and its checker: each wind blends its direction in plain degrees and its strength
 	// by the environment's weight.
@@ -888,6 +890,11 @@ LookFrame look_frame_of(const LookEnvState &p_s) {
 		f.sun_energy = 0.0f;
 	}
 	f.sun_specular_scale = p_s.sun_specular_scale;
+	// SOURCE: notes R5-VG1 3, 5 and 7: the translucency add's multiplier is keyColor x TranslucencyAmbient, keyColor
+	// = max(0, SunColor) per channel.
+	const LookVec3 key{ std::max(0.0f, p_s.sun_color[0]), std::max(0.0f, p_s.sun_color[1]),
+		std::max(0.0f, p_s.sun_color[2]) };
+	f.translucency = p_s.light ? scaled(key, p_s.translucency_ambient) : LookVec3{};
 	// STAND-IN: the ambient is an unoccluded hemisphere: the sky box's (else OutdoorLight's) sky and ground colours, their
 	// mean at the horizon, in place of Enlighten's radiosity. Settle: Enlighten's data decoded.
 	const LookVec3 sky = p_s.enlighten && max3(p_s.sky_color) > 1e-6f ? p_s.sky_color : p_s.outdoor_sky;

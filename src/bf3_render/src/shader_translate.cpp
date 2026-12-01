@@ -1498,6 +1498,7 @@ public:
 				(request_.page_hidden ? terrain_page_hidden() : std::string()) + locals + body + tail() + "}\n" +
 				(lit() ? light_pass_code() : std::string());
 		out_.gloss = gloss_;
+		out_.translucent = translucent_;
 		return out_;
 	}
 
@@ -1544,6 +1545,19 @@ private:
 				live.insert(lane_key(uint8_t(OperandType::Output), kGbufferAlbedo, kGlossLane));
 			}
 			if (gloss_ && normal) {
+				live.insert(lane_key(uint8_t(OperandType::Output), kGbufferNormal, kGlossLane));
+				outputs_used_.insert(kGbufferNormal);
+			}
+			// SOURCE: notes R12-VG-leaf L1 and its checker: a simple surface writes two targets, T in target 0's alpha.
+			// INFERRED: the simple-surface fixup makes that T the light pass's translucency (R12-VG-leaf L2).
+			// Settle: the fixup's outputs traced to G-buffer targets 2 and 3.
+			const bool two_targets =
+					std::none_of(ps_.outputs.begin(), ps_.outputs.end(), [](const dxbc::SignatureElement &p_e) {
+						return p_e.name == "SV_Target" && p_e.reg != kGbufferNormal && p_e.reg != kGbufferAlbedo;
+					});
+			if (request_.target == ProgramTarget::Deferred && request_.translucent && normal && two_targets &&
+					!page_normal_) {
+				translucent_ = true;
 				live.insert(lane_key(uint8_t(OperandType::Output), kGbufferNormal, kGlossLane));
 				outputs_used_.insert(kGbufferNormal);
 			}
@@ -2000,7 +2014,7 @@ private:
 		if (request_.target != ProgramTarget::Deferred) {
 			return std::string();
 		}
-		return light_pass_head() +
+		return light_pass_head() + (translucent_ ? light_pass_translucency_head() : std::string()) +
 				R"(uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool has_normal = false;
 uniform int normal_uv = 0;
@@ -2045,6 +2059,7 @@ uniform float roughness_value = 0.6;
 		}
 		if (request_.target == ProgramTarget::Deferred) {
 			return "\tALBEDO = o1.xyz * o1.xyz;\n" + gloss +
+					(translucent_ ? light_pass_translucency("o0.w") : std::string()) +
 					R"(	if (has_normal) {
 		NORMAL_MAP = vec3(texture(normal_tex, (normal_uv == 1 ? UV2 : UV) * normal_scale).rg, 1.0);
 	}
@@ -2076,6 +2091,7 @@ uniform float roughness_value = 0.6;
 	std::map<uint64_t, uint8_t> constants_;
 	std::set<uint32_t> outputs_used_;
 	bool gloss_ = false;
+	bool translucent_ = false;
 	std::vector<uint32_t> textures_;
 	Emitter emitter_{ ConstantNames::Locals };
 	bool depth_ = false;
@@ -2172,6 +2188,15 @@ core::Result<TranslatedProgram> translate_program(const ProgramRequest &p_reques
 	}
 	Translator albedo(p_request, false);
 	core::Result<TranslatedProgram> base = albedo.run();
+	if (!base && p_request.translucent) {
+		ProgramRequest opaque = p_request;
+		opaque.translucent = false;
+		core::Result<TranslatedProgram> without = translate_program(opaque);
+		if (without) {
+			without->translucency_refusal = base.error().message;
+		}
+		return without;
+	}
 	if (!base || p_request.target != ProgramTarget::Deferred) {
 		return base;
 	}

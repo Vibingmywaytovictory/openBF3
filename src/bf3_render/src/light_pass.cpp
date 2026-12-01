@@ -217,7 +217,7 @@ std::string light_pass_gloss(std::string_view p_smoothness, std::string_view p_s
 // g_keyColor.w, no Fresnel term; notes R5-VG1 3: g_keyColor.w is OutdoorLightComponentData.SunSpecularScale.
 // STAND-IN: a point or spot light's specular scale is its Godot specular amount x 0.5.
 // Settle: the local light programs read.
-// STAND-IN: the translucency add and the gbuffer3 x 8 radiance term of notes R5-VG1 7 are not drawn. Settle: both built.
+// STAND-IN: the gbuffer3 x 8 radiance term of notes R5-VG1 7 is not drawn. Settle: the probe's choice (R12-VG-leaf).
 // INFERRED: Godot's LIGHT_COLOR carries a factor of pi, which / PI takes back. Settle: a lit frame against the program.
 std::string light_pass_code() {
 	char lobe[256];
@@ -237,6 +237,17 @@ std::string light_pass_code() {
 			"scale / PI);\n"
 			"}\n";
 }
+std::string light_pass_translucency_head() {
+	return "global uniform vec3 " + std::string(kTranslucencyGlobal) + ";\n";
+}
+
+// SOURCE: notes R5-VG1 7 and R12-VG-leaf L3: albedo x keyColor x TranslucencyAmbient x T, unshadowed, with no N.L or
+// view term, the same on both faces.
+std::string light_pass_translucency(std::string_view p_amount) {
+	return "\tEMISSION = ALBEDO * " + std::string(kTranslucencyGlobal) + " * clamp(" + std::string(p_amount) +
+			", 0.0, 1.0);\n";
+}
+
 bool unshaded(std::string_view p_code) {
 	const size_t mode = p_code.find("render_mode ");
 	return mode != std::string_view::npos &&
