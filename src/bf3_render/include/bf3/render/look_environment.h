@@ -78,7 +78,8 @@ struct LookEnvState {
 	int32_t lut = -1;
 	float sun_shadow_distance = 0.0f;
 	float view_distance = 0.0f, view_share = 0.0f;
-	float wind_direction = 0.0f, wind_strength = 0.0f;
+	// SOURCE: notes R12-VG-wind W2 and its checker: the manager's default wind block is 0 degrees at strength 2.0.
+	float wind_direction = 0.0f, wind_strength = 2.0f;
 	std::string source;
 };
 

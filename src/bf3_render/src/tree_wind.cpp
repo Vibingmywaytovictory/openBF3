@@ -219,7 +219,7 @@ core::Result<TreeRig> read_tree_rig(const EbxInstance &p_tree) {
 }
 
 // SOURCE: notes R5-VG2 A3: direction (cos a, 0, sin a) and R = (S x 0.5 + 1) x 0.5 x WindVariationRate.
-// INFERRED: the level's wind is WindComponentData's WindDirection and WindStrength. Settle: the blended state traced.
+// SOURCE: notes R12-VG-wind W3 and its checker: S and a are the blended WindStrength and WindDirection.
 TreeWind tree_wind(const VegetationSystemSettings &p_settings, const std::optional<LevelWind> &p_level) {
 	TreeWind w;
 	w.variation = p_settings.wind_variation;

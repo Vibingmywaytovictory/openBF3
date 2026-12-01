@@ -203,6 +203,42 @@ TEST_SUITE("render-trees-unit") {
 		CHECK(vec::length(vec::sub(back.forward, Vec3{ 0, 0, 1 })) < 1e-6f);
 	}
 
+	TEST_CASE("render.trees.unit: R12-VG-wind's blend: the default block, a wind by its weight, plain degrees") {
+		render::LookEnvironment env;
+		const render::LookFrame tv3 = render::look_frame(env, render::LookVec3{ 0.0f, 0.0f, 0.0f });
+		CHECK(tv3.wind_direction == 0.0f);
+		CHECK(tv3.wind_strength == 2.0f);
+		const render::TreeWind still =
+				render::tree_wind({}, render::LevelWind{ tv3.wind_direction, tv3.wind_strength });
+		CHECK(still.direction.x == doctest::Approx(1.0f));
+		CHECK(std::fabs(still.direction.z) < 1e-6f);
+		CHECK(still.rate == doctest::Approx(0.1f));
+
+		render::LookLogicEnvironment a;
+		a.name = "a";
+		a.state.wind = true;
+		a.state.wind_direction = 350.0f;
+		a.state.wind_strength = 4.0f;
+		env.logic.push_back(a);
+		const render::LookLogicWeight half[] = { { 0, 0.5f } };
+		const render::LookFrame tv2 = render::look_frame(env, render::LookVec3{ 0.0f, 0.0f, 0.0f }, half);
+		CHECK(tv2.wind_direction == doctest::Approx(175.0f));
+		CHECK(tv2.wind_strength == doctest::Approx(3.0f));
+
+		env.logic[0].state.wind_strength = 2.0f;
+		render::LookLogicEnvironment b = env.logic[0];
+		b.name = "b";
+		b.state.wind_direction = 10.0f;
+		env.logic.push_back(b);
+		const render::LookLogicWeight both[] = { { 0, 1.0f }, { 1, 0.5f } };
+		const render::LookFrame through_south = render::look_frame(env, render::LookVec3{ 0.0f, 0.0f, 0.0f }, both);
+		CHECK(through_south.wind_direction == doctest::Approx(180.0f));
+		CHECK(through_south.wind_strength == doctest::Approx(2.0f));
+		const render::TreeWind south =
+				render::tree_wind({}, render::LevelWind{ through_south.wind_direction, through_south.wind_strength });
+		CHECK(south.direction.x == doctest::Approx(-1.0f));
+	}
+
 	TEST_CASE("render.trees.unit: the fixed 0.015 s step, the 0.03 s frame cap and the 2 s pre-simulation") {
 		const render::TreeWind wind = render::tree_wind({}, render::LevelWind{ 91.485f, 2.0f });
 		render::TreeForest forest({ chain_rig() }, { render::TreePlacement{ 0, {} } });

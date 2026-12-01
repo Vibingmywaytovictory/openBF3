@@ -64,7 +64,9 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 	if (forest_ == nullptr) {
 		return;
 	}
-	const std::optional<render::LevelWind> level = p_look != nullptr && p_look->wind
+	// SOURCE: notes R12-VG-wind W2 and W3: with a visual-environment manager the trees read its blended wind, the
+	// default block when no environment has a wind.
+	const std::optional<render::LevelWind> level = p_look != nullptr
 			? std::optional<render::LevelWind>(render::LevelWind{ p_look->wind_direction, p_look->wind_strength })
 			: std::nullopt;
 	forest_->frame(

@@ -366,7 +366,7 @@ std::vector<uint8_t> grade_cube_of(const core::LevelMount &p_mount, const std::s
 	return out;
 }
 
-// STAND-IN: what cannot be blended (textures, wind, tonemap method, grading LUT) switches at weight 0.5.
+// STAND-IN: what cannot be blended (textures, tonemap method, grading LUT) switches at weight 0.5.
 // Settle: a retail crossing of an area edge.
 void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 	const bool take = p_w >= 0.5f;
@@ -379,10 +379,12 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 		r_state.outdoor_ground = lerp3(r_state.outdoor_ground, p_a.outdoor_ground, p_w);
 		r_state.sun_specular_scale = lerp1(r_state.sun_specular_scale, p_a.sun_specular_scale, p_w);
 	}
-	if (p_a.wind && take) {
+	// SOURCE: notes R12-VG-wind W2 and its checker: each wind blends its direction in plain degrees and its strength
+	// by the environment's weight.
+	if (p_a.wind) {
 		r_state.wind = true;
-		r_state.wind_direction = p_a.wind_direction;
-		r_state.wind_strength = p_a.wind_strength;
+		r_state.wind_direction = lerp1(r_state.wind_direction, p_a.wind_direction, p_w);
+		r_state.wind_strength = lerp1(r_state.wind_strength, p_a.wind_strength, p_w);
 	}
 	if (p_a.enlighten) {
 		r_state.enlighten = true;
