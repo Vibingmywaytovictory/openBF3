@@ -14,6 +14,8 @@
 
 namespace bf3::host {
 
+// STAND-IN: a bound on the Enter/Exit events kept between two audio reads. Settle: SoundStateFeedStats.trimmed
+// staying 0 over a full round with deaths and menus.
 inline constexpr size_t kSoundStateFeedCapacity = 1024;
 
 struct SoundStateEvent {

@@ -9,6 +9,8 @@
 
 namespace bf3::core::audio {
 
+// STAND-IN: a bound on the states one soundstates asset may list. Settle: the largest SoundStates count over every
+// level, read with bf3dump.
 inline constexpr size_t kMaxSoundStates = 64;
 
 struct SoundStateDef {

@@ -3903,3 +3903,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Tests: godot.audio_spawn_screen checks the sound line against R12-VS-drops (nothing outside the data's rules, data drops only one-shots below the window or loops suspended after a start, every request started, held, cancelled or dropped).
 * Tests: audio.vehicles.census counts BulletImpact and the view-switch sounds as played on their triggers (checked wired) and names R12-VS-triggers' open items for the stance and warning gaps.
 * Tests: the game prints its vehicle trigger counts at shutdown; godot.vehicle_drive.tank_audio requires the zoom and unzoom to play and start two M1A2 view-switch sounds.
+* Sound states: kMaxSoundStates and kSoundStateFeedCapacity carry STAND-IN tags.
