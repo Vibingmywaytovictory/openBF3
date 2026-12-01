@@ -1321,6 +1321,34 @@ TEST_SUITE("audio-router") {
 		CHECK(aging.overflows() == 0);
 		CHECK(aging.totals().requested() == 9);
 		CHECK(aging.format(aging.totals()).find("8 requests forgotten") != std::string::npos);
+
+		ba::SoundFateLedger held(64);
+		const auto hev = [&](ba::MixerCutKind p_kind, ba::InstanceHandle p_handle, uint8_t p_reason = 0) {
+			ba::MixerCutEvent e;
+			e.kind = p_kind;
+			e.handle = p_handle;
+			e.reason = p_reason;
+			held.note(e, "");
+		};
+		for (ba::InstanceHandle h = 1; h <= 4; ++h) {
+			hev(K::Request, h);
+			hev(K::Park, h, pre);
+		}
+		hev(K::Cull, 2, pending);
+		hev(K::Start, 3);
+		hev(K::Finish, 3);
+		hev(K::Start, 4);
+		hev(K::Park, 4, pre);
+		const ba::SoundFateTotals ht = held.totals();
+		CHECK(ht.held() == 1);
+		CHECK(ht.cancelled() == 1);
+		CHECK(ht.data_drops() == 1);
+		CHECK(ht.other_drops() == 0);
+		CHECK(ht.categories[size_t(ba::SoundCategory::Other)].reasons[size_t(ba::SoundDropReason::ParkedByData)] == 1);
+		CHECK(held.format(ht).find(
+					  "0 outside the data's rules, 1 by the data's rules, of 4 requested; not dropped: 1 "
+					  "loops held unstarted below the window, 1 stopped by their owner before they started") !=
+				std::string::npos);
 	}
 
 	TEST_CASE("voice limit: running bursts are never stolen, the farthest released tail is, the rest are culled") {

@@ -59,6 +59,7 @@ constexpr bool sound_drop_by_data(SoundDropReason p_reason) {
 struct SoundFateCounts {
 	uint64_t requested = 0, started = 0, finished = 0, joined = 0;
 	uint64_t data_drops = 0, other_drops = 0;
+	uint64_t held = 0, cancelled = 0;
 	std::array<uint64_t, size_t(SoundDropReason::Count)> reasons{};
 };
 
@@ -67,6 +68,8 @@ struct SoundFateTotals {
 	uint64_t data_drops() const;
 	uint64_t other_drops() const;
 	uint64_t requested() const;
+	uint64_t held() const;
+	uint64_t cancelled() const;
 };
 
 class SoundFateLedger {
@@ -99,6 +102,7 @@ private:
 	void erase(Entry &r_entry);
 	void drop(SoundCategory p_category, SoundDropReason p_reason, uint64_t p_count = 1);
 	void resolve_parks(const Entry &p_entry);
+	static bool held_unstarted(const Entry &p_entry);
 
 	std::vector<Entry> table_;
 	size_t live_ = 0;

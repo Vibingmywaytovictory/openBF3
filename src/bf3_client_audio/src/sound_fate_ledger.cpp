@@ -95,6 +95,28 @@ uint64_t SoundFateTotals::requested() const {
 	return n;
 }
 
+uint64_t SoundFateTotals::held() const {
+	uint64_t n = 0;
+	for (const SoundFateCounts &c : categories) {
+		n += c.held;
+	}
+	return n;
+}
+
+uint64_t SoundFateTotals::cancelled() const {
+	uint64_t n = 0;
+	for (const SoundFateCounts &c : categories) {
+		n += c.cancelled;
+	}
+	return n;
+}
+
+// SOURCE: notes R12-VS-drops Checker (a loop below the window at its request stays pending, unstarted, and counts as
+// playing for its owner; its DefaultStopEvent cancels it).
+bool SoundFateLedger::held_unstarted(const Entry &p_entry) {
+	return p_entry.parks > 0 && !p_entry.started && p_entry.park == uint8_t(CullVerdict::Precull);
+}
+
 SoundFateLedger::SoundFateLedger(size_t p_capacity) : table_(table_size(std::max<size_t>(p_capacity, 1))) {}
 
 void SoundFateLedger::set_categories(const SoundCategoryTable *p_table) {
@@ -171,7 +193,7 @@ void SoundFateLedger::drop(SoundCategory p_category, SoundDropReason p_reason, u
 }
 
 void SoundFateLedger::resolve_parks(const Entry &p_entry) {
-	if (p_entry.fated || p_entry.parks == 0) {
+	if (p_entry.fated || p_entry.parks == 0 || held_unstarted(p_entry)) {
 		return;
 	}
 	drop(p_entry.category,
@@ -220,6 +242,7 @@ void SoundFateLedger::note(const MixerCutEvent &p_event, std::string_view p_scop
 		case MixerCutKind::Start:
 		case MixerCutKind::Resume:
 			if (!e->started) {
+				e->parks = held_unstarted(*e) ? 0u : e->parks;
 				e->started = true;
 				++c.started;
 			}
@@ -239,7 +262,9 @@ void SoundFateLedger::note(const MixerCutEvent &p_event, std::string_view p_scop
 			++e->parks;
 			break;
 		case MixerCutKind::Cull:
-			if (p_event.reason == uint8_t(CullVerdict::Pending)) {
+			if (p_event.reason == uint8_t(CullVerdict::Pending) && held_unstarted(*e)) {
+				++c.cancelled;
+			} else if (p_event.reason == uint8_t(CullVerdict::Pending)) {
 				drop(e->category,
 						e->park == uint8_t(CullVerdict::Cap) ? SoundDropReason::StoppedParkedAtVoiceCap
 															 : SoundDropReason::StoppedParkedByData);
@@ -282,7 +307,9 @@ SoundFateTotals SoundFateLedger::totals(uint64_t p_now_frame, uint64_t p_grace_f
 			continue;
 		}
 		SoundFateCounts &c = t.categories[size_t(e.category)];
-		if (e.parks > 0) {
+		if (held_unstarted(e)) {
+			++c.held;
+		} else if (e.parks > 0) {
 			const SoundDropReason r = e.park == uint8_t(CullVerdict::Cap) ? SoundDropReason::ParkedAtVoiceCap
 																		  : SoundDropReason::ParkedByData;
 			(sound_drop_by_data(r) ? c.data_drops : c.other_drops) += 1;
@@ -300,6 +327,12 @@ std::string SoundFateLedger::format(const SoundFateTotals &p_totals) const {
 			core::fmt("sounds dropped: %llu outside the data's rules, %llu by the data's rules, of %llu requested",
 					(unsigned long long)p_totals.other_drops(), (unsigned long long)p_totals.data_drops(),
 					(unsigned long long)p_totals.requested());
+	if (p_totals.held() + p_totals.cancelled() > 0) {
+		out += core::fmt(
+				"; not dropped: %llu loops held unstarted below the window, %llu stopped by their owner before "
+				"they started",
+				(unsigned long long)p_totals.held(), (unsigned long long)p_totals.cancelled());
+	}
 	for (size_t k = 0; k < p_totals.categories.size(); ++k) {
 		const SoundFateCounts &c = p_totals.categories[k];
 		if (c.data_drops + c.other_drops == 0) {
