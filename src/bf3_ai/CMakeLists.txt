@@ -235,3 +235,8 @@ target_sources(bf3_ai PRIVATE
     include/bf3/ai/behaviour/vehicle_gadgets.h
     src/behaviour/vehicle_gadgets.cpp
 )
+
+target_sources(bf3_ai PRIVATE
+    include/bf3/ai/bot/bot_sub_objects.h
+    src/bot/bot_sub_objects.cpp
+)
