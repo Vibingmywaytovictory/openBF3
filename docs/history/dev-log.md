@@ -3951,3 +3951,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Gameplay: unlock_held / unlock_bit apply R12-U-unlocks A and B5 to the install's unlock facts; a fresh player on a default server holds neither the M1A2 commander seat nor a coax gun, as the loader does; core.gameplay.tables.unlocks.
 * UI: the seat weapon feed of UIWeaponComp is tagged with R12-U-hud C; tank and IFV screens bind no ammo count (A), only RDY / WAIT and heat.
 * Net, host: protocol 24 carries the server's stored enter target in the own block (R12-U-hud D2); each client frame shows the M1A2 it faces in reach, none looking away, seated or for the holding team's enemy (D5); host.vehicles.enter_target.
+* UI: hudscreen's InteractionManager attaches the AS2 InteractionTag (ported) for a vehicle target: icon 9, ID_H_TO_ENTER_VEHICLE, the Use key's button, PRESS (R12-U-hud D1, D3); ui.hud.screen.interaction.

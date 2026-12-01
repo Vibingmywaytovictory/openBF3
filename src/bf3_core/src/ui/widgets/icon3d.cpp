@@ -2,8 +2,8 @@
 
 #include "bf3/core/ui/hud_icons.h"
 
-// SOURCE: the AS2 classes Widget.Icon3D.* (Icon3D, Icon3DManager, the TeamSupport, Alerts, Mapmarker and Capturepoint
-// tags and managers, InteractionManager) of actionscriptlibrary, ported here; tags come from HudClientState::world_tags.
+// SOURCE: the AS2 classes Widget.Icon3D.* (Icon3D, Icon3DManager, the TeamSupport, Alerts, Mapmarker, Capturepoint and
+// Interaction tags and managers) of actionscriptlibrary, ported here; tags come from HudClientState::world_tags.
 namespace bf3::core::ui {
 
 namespace {
@@ -66,6 +66,8 @@ public:
 		created_ = false;
 		r_host.self().goto_and_play("remove");
 	}
+
+	virtual void updated(HudWidgetHost &) {}
 
 	bool created() const { return created_; }
 
@@ -414,7 +416,7 @@ private:
 	bool should_blink_ = false;
 };
 
-class Icon3DManagerClass final : public HudWidgetController, public HudIcon3DManagerApi {
+class Icon3DManagerClass : public HudWidgetController, public HudIcon3DManagerApi {
 public:
 	struct Spec {
 		HudTagComponent component = HudTagComponent::Mapmarker;
@@ -519,6 +521,7 @@ private:
 		h->self().set_xscale(100.0f * p_tag.scale);
 		h->self().set_yscale(100.0f * p_tag.scale);
 		h->self().set_alpha(100.0f * p_tag.alpha);
+		bool pushed = !tag->created();
 		if (!tag->created()) {
 			tag->create3d_icon(*h);
 		}
@@ -532,6 +535,10 @@ private:
 			}
 			l.sent[e.key] = e.value;
 			tag->update(*h, e.key, e.value);
+			pushed = true;
+		}
+		if (pushed) {
+			tag->updated(*h);
 		}
 	}
 
@@ -543,13 +550,423 @@ private:
 	std::map<uint32_t, Live> live_;
 };
 
-// STAND-IN: only the constructor's show is ported; the inherited Icon3DManager initialize (WidgetPathKey) and the
-// InteractionTag class are not. Settle: port them with interaction tags.
-class InteractionManagerClass final : public HudWidgetController {
+class InteractionManagerClass final : public Icon3DManagerClass {
 public:
+	InteractionManagerClass() : Icon3DManagerClass(Spec{ HudTagComponent::Interaction, {}, kInteractionLinkage }) {}
+
 	void construct(HudWidgetHost &r_host) override { r_host.self().set_visible(true); }
+	void on_clip_load(HudWidgetHost &) override {}
+
+private:
+	// INFERRED: the client attaches the movie's Interaction tag for a vehicle target, not StaticInteraction, whose
+	// HudBackgroundWidget backs a static interaction. Settle: the tag builder's linkage choice.
+	static constexpr std::string_view kInteractionLinkage = "Interaction";
 };
 
+class InteractionTagClass final : public Icon3DClass {
+public:
+	void construct(HudWidgetHost &r_host) override {
+		Icon3DClass::construct(r_host);
+		first_time_init_ = false;
+		show_icon(r_host, false);
+		show_button(r_host, false);
+		show_progress(r_host, false);
+		show_text_left(r_host, false);
+		show_text_right(r_host, false);
+		show_weapon_image(r_host, false);
+		show_progress_text(r_host, false);
+		for (const char *c : { "iconBg", "textBg", "textBgAdd" }) {
+			r_host.clip(c).child("bg").child("bg").goto_and_stop(2);
+		}
+		// STAND-IN: a StaticInteraction's HudBackgroundWidget is not initialised and its delayedUpdate background
+		// (showStaticBackground) is not ported. Settle: port them with the static interactions.
+		is_static_ = r_host.clip("bg").exists();
+		platform_ = hud_platform_win32(r_host.client()) ? std::string("win32") : r_host.client().platform;
+		r_host.clip("button").goto_and_stop(platform_);
+		r_host.self().set_visible(false);
+		r_host.self().stop();
+	}
+
+	void remove_icon(HudWidgetHost &r_host) override {
+		created_ = false;
+		const std::pair<bool, const char *> parts[] = { { show_left_text_, "leftTxt" },
+			{ show_right_text_, "rightTxt" }, { show_progress_text_, "middleTxt" }, { show_icon_background_, "iconBg" },
+			{ show_text_background_, "textBg" }, { show_text_background_, "textBgAdd" } };
+		for (const auto &[shown, name] : parts) {
+			if (shown) {
+				r_host.clip(name).goto_and_play("remove");
+			}
+		}
+		r_host.self().goto_and_play("remove");
+	}
+
+	// INFERRED: after it pushes the tag's data the client calls create3dIcon, which shows the tag and runs this tag's
+	// update (UIInteractionCompData UpdateType Always). Settle: a note on the interaction tag builder's calls.
+	void updated(HudWidgetHost &r_host) override {
+		r_host.self().set_visible(true);
+		update_button_data(r_host);
+		update_tag(r_host);
+	}
+
+protected:
+	void update_key(HudWidgetHost &r_host, std::string_view p_key, const As2Value &p_value) override {
+		if (p_key == "ButtonText") {
+			button_text_ = p_value;
+			update_button_data(r_host);
+		} else if (p_key == "HoldButton") {
+			hold_button_ = p_value.truthy();
+			update_button_data(r_host);
+		} else if (p_key == "Interacting") {
+			update_interacting_data(r_host, p_value.to_string());
+		} else if (p_key == "Label") {
+			update_label_data(r_host, p_value.to_string());
+		} else if (p_key == "IsCoop") {
+			is_coop_ = p_value.truthy();
+		} else if (p_key == "Progress") {
+			update_progress_data(r_host, p_value);
+		} else if (p_key == "InteractImage") {
+			update_interact_image_data(p_value);
+		}
+	}
+
+	void update_icons(HudWidgetHost &r_host, const As2Value &p_icons) override {
+		is_revive_ = false;
+		is_repair_ = false;
+		is_interact_ = false;
+		is_kit_ = false;
+		for (size_t i = 0; i < p_icons.size(); ++i) {
+			const double icon = as2_number(p_icons.at(i));
+			if (icon == kIconRevive) {
+				is_revive_ = true;
+				goto_and_stop_number(r_host.clip("icon"), icon);
+			} else if (icon == kIconRepair) {
+				is_repair_ = true;
+				goto_and_stop_number(r_host.clip("icon"), icon);
+			} else if (icon == kIconInteract) {
+				is_interact_ = true;
+			} else if (icon == kIconBlank) {
+				is_kit_ = true;
+			}
+		}
+	}
+
+	void update_snapping(HudWidgetHost &r_host, bool p_old, bool p_new) override {
+		if (first_update_) {
+			if (p_new) {
+				r_host.self().set_visible(false);
+			}
+			first_update_ = false;
+		} else if (p_new != p_old) {
+			is_snapped_ = p_new;
+			r_host.self().set_visible(p_new);
+			if (is_weapon_pickup_) {
+				show_weapon_image(r_host, is_kit_ ? looking_at_ && !is_snapped_ : !p_new && is_weapon_pickup_);
+			}
+		}
+		if (is_static_) {
+			center_static_interaction(r_host);
+		}
+	}
+
+private:
+	// SOURCE: the AS2 class fb.Defines: UIHudIcon_Revive 119, UIHudIcon_Repair 120, UIHudIcon_Interact 121 and
+	// UIHudIcon_Blank 99.
+	static constexpr double kIconRevive = 119.0;
+	static constexpr double kIconRepair = 120.0;
+	static constexpr double kIconInteract = 121.0;
+	static constexpr double kIconBlank = 99.0;
+
+	void update_tag(HudWidgetHost &r_host) {
+		first_time_init_ = false;
+		if (is_repair_) {
+			show_icon(r_host, true);
+			show_progress(r_host, in_progress_);
+			show_button(r_host, false);
+			show_text_left(r_host, false);
+			show_text_right(r_host, false);
+			show_progress_text(r_host, false);
+		} else if (is_revive_) {
+			show_icon(r_host, true);
+			show_progress(r_host, in_progress_);
+			const bool coop_idle = is_coop_ && !in_progress_;
+			show_icon(r_host, !coop_idle);
+			show_button(r_host, coop_idle);
+			show_text_left(r_host, coop_idle);
+			show_text_right(r_host, coop_idle);
+		} else if (is_interact_) {
+			if (in_progress_) {
+				show_button(r_host, false);
+				show_text_left(r_host, false);
+				show_text_right(r_host, false);
+				show_progress_text(r_host, false);
+			} else {
+				show_button(r_host, true);
+				show_text_left(r_host, looking_at_);
+				show_text_right(r_host, looking_at_);
+				show_progress_text(r_host, !has_button_);
+			}
+			show_icon(r_host, false);
+		} else if (is_weapon_pickup_ || is_kit_) {
+			update_weapon_name_data(r_host);
+			show_button(r_host, true);
+			const bool shown = is_kit_ || (looking_at_ && !is_snapped_);
+			show_text_left(r_host, shown);
+			show_text_right(r_host, shown);
+			show_icon(r_host, false);
+			show_progress(r_host, false);
+			show_weapon_image(r_host, shown);
+		} else {
+			show_button(r_host, true);
+			show_text_left(r_host, looking_at_);
+			show_text_right(r_host, looking_at_);
+			show_icon(r_host, false);
+			show_progress(r_host, false);
+			show_progress_text(r_host, !has_button_);
+		}
+		r_host.clip("weaponImage").set_x(0.0f);
+		if (is_weapon_pickup_) {
+			tag_width_ = left_text_width_ + right_text_width_ + button_width_ + (middle_text_width_ + 6.0f) + 41.0f;
+		} else if (is_static_ && !has_button_) {
+			tag_width_ = middle_text_width_ + 42.0f;
+		} else {
+			tag_width_ = left_text_width_ + right_text_width_ + button_width_ + 41.0f;
+		}
+		if (is_static_) {
+			center_static_interaction(r_host);
+		}
+	}
+
+	void center_static_interaction(HudWidgetHost &r_host) {
+		const float left = left_text_width_ + 41.0f;
+		const float x = left - tag_width_ / 2.0f;
+		r_host.clip("icon").set_x(x);
+		r_host.clip("button").set_x(x);
+		r_host.clip("bg").set_x(x + 2.0f);
+		r_host.clip("leftTxt").set_x(x);
+		r_host.clip("rightTxt").set_x(right_text_pos_ + x);
+		r_host.clip("middleTxt").set_x(has_button_ ? x : 0.0f);
+		if (is_weapon_pickup_) {
+			r_host.clip("weaponImage").set_x(0.0f);
+		}
+		if (is_static_) {
+			r_host.clip("bg").set_x(-((tag_width_ - 10.0f) / 2.0f));
+		}
+	}
+
+	// WHY: each show method keeps the AS2's order: the clip is animated only when the value changes, and a missing
+	// button forces the button, the icon and the side texts off.
+	bool show_icon(HudWidgetHost &r_host, bool p_value) {
+		r_host.clip("iconBg").set_visible(p_value);
+		const bool v = has_button_ && p_value;
+		const As2Clip icon = r_host.clip("icon");
+		if (v != show_icon_ && icon.exists()) {
+			icon.set_visible(v);
+			show_icon_ = v;
+			show_icon_background_ = v;
+			animate(r_host.clip("iconBg"), v, false);
+		}
+		return v;
+	}
+
+	bool show_button(HudWidgetHost &r_host, bool p_value) {
+		const bool v = has_button_ && p_value;
+		const As2Clip button = r_host.clip("button");
+		if (v != show_button_ && button.exists()) {
+			button.set_visible(v);
+			show_button_ = v;
+			show_icon_background_ = v;
+			animate(r_host.clip("iconBg"), v, false);
+		}
+		return v;
+	}
+
+	void show_progress(HudWidgetHost &r_host, bool p_value) {
+		const As2Clip progress = r_host.clip("progressBar");
+		if (p_value != show_progress_ && progress.exists()) {
+			progress.set_visible(p_value);
+			show_progress_ = p_value;
+		}
+	}
+
+	void show_weapon_image(HudWidgetHost &r_host, bool p_value) {
+		if (p_value != show_weapon_image_) {
+			const As2Clip image = r_host.clip("weaponImage");
+			image.set_alpha(p_value ? 100.0f : 0.0f);
+			image.set_visible(p_value);
+			show_weapon_image_ = p_value;
+		}
+	}
+
+	void show_progress_text(HudWidgetHost &r_host, bool p_value) {
+		const As2Clip middle = r_host.clip("middleTxt");
+		if (p_value != show_progress_text_ && middle.exists()) {
+			animate(middle, p_value, false);
+			show_progress_text_ = p_value;
+			show_text_background(r_host, p_value);
+		}
+	}
+
+	void show_text_left(HudWidgetHost &r_host, bool p_value) {
+		const bool v = has_button_ && p_value;
+		const As2Clip left = r_host.clip("leftTxt");
+		if (v != show_left_text_ && left.exists()) {
+			animate(left, v, false);
+			show_left_text_ = v;
+			show_text_background(r_host, v);
+		}
+	}
+
+	void show_text_right(HudWidgetHost &r_host, bool p_value) {
+		const bool v = has_button_ && p_value;
+		const As2Clip right = r_host.clip("rightTxt");
+		if (v != show_right_text_ && right.exists()) {
+			animate(right, v, true);
+			show_right_text_ = v;
+			show_text_background(r_host, v);
+		}
+	}
+
+	void show_text_background(HudWidgetHost &r_host, bool p_value) {
+		const As2Clip bg = r_host.clip("textBg");
+		const As2Clip add = r_host.clip("textBgAdd");
+		if (p_value != show_text_background_ && bg.exists() && add.exists()) {
+			if (first_time_init_) {
+				bg.goto_and_play("removed");
+				add.goto_and_play("removed");
+			} else {
+				bg.goto_and_play(p_value ? "create" : "remove");
+				add.goto_and_play(p_value ? "create" : "remove");
+			}
+			show_text_background_ = p_value;
+		}
+	}
+
+	// WHY: before the first updateTag a part jumps to its removed frame; showTextRight plays that frame where the
+	// other parts stop on it.
+	void animate(const As2Clip &p_clip, bool p_value, bool p_play_removed) const {
+		if (first_time_init_) {
+			if (p_play_removed) {
+				p_clip.goto_and_play("removed");
+			} else {
+				p_clip.goto_and_stop("removed");
+			}
+		} else {
+			p_clip.goto_and_play(p_value ? "create" : "remove");
+		}
+	}
+
+	void update_label_data(HudWidgetHost &r_host, const std::string &p_label) {
+		const As2Clip txt = r_host.clip("rightTxt").child("txt");
+		is_coop_ = true;
+		txt.child("txt").set_auto_size(true);
+		txt.child("txtBg").set_auto_size(true);
+		txt.child("txt").set_text(r_host.translate(p_label));
+		txt.child("txtBg").set_text(r_host.translate(p_label));
+		right_text_width_ = txt.child("txt").text_width();
+		txt.child("txtBold").set_x(right_text_width_ + 6.0f);
+		txt.child("txtBgBold").set_x(right_text_width_ + 6.0f);
+		if (is_weapon_pickup_) {
+			update_weapon_name_data(r_host);
+		}
+	}
+
+	void update_interacting_data(HudWidgetHost &r_host, const std::string &p_label) {
+		const As2Clip txt = r_host.clip("middleTxt").child("txt");
+		txt.child("txt").set_auto_size(SwfTextAutoSize::Center);
+		txt.child("txtBg").set_auto_size(SwfTextAutoSize::Center);
+		txt.child("txt").set_text(r_host.translate(p_label));
+		txt.child("txtBg").set_text(r_host.translate(p_label));
+		middle_text_width_ = txt.child("txt").text_width();
+		weapon_name_ = p_label;
+	}
+
+	void update_weapon_name_data(HudWidgetHost &r_host) {
+		const As2Clip txt = r_host.clip("rightTxt").child("txt");
+		txt.child("txtBold").set_auto_size(true);
+		txt.child("txtBgBold").set_auto_size(true);
+		txt.child("txtBold").set_text(r_host.translate(weapon_name_));
+		txt.child("txtBgBold").set_text(r_host.translate(weapon_name_));
+	}
+
+	void update_button_data(HudWidgetHost &r_host) {
+		const As2Clip icon = r_host.clip("button").child("icon");
+		const std::string text = button_text_.defined() ? button_text_.to_string() : std::string();
+		const As2Clip left = r_host.clip("leftTxt").child("txt");
+		left.child("txt").set_auto_size(SwfTextAutoSize::Right);
+		left.child("txtBg").set_auto_size(SwfTextAutoSize::Right);
+		const std::string verb = r_host.translate(hold_button_ ? "ID_H_INTERACT_HOLD" : "ID_H_INTERACT_PRESS");
+		left.child("txt").set_text(verb);
+		left.child("txtBg").set_text(verb);
+		left_text_width_ = left.child("txt").text_width();
+		has_button_ = button_text_.truthy();
+		if (platform_ == "win32" && has_button_) {
+			const As2Clip label = icon.child("label");
+			label.set_auto_size(true);
+			label.set_text(text);
+			const As2Clip bg = icon.child("button").child("bg");
+			bg.set_width(label.text_width() + bg.x() + 4.0f);
+			if (bg.width() < 23.0f) {
+				bg.set_width(23.0f);
+			}
+			const As2Clip side = icon.child("button").child("left");
+			const As2Clip right = icon.child("button").child("right");
+			right.set_x(side.x() + side.width() + (bg.x() + bg.width()) - 10.0f);
+			right_text_pos_ = right.x() + right.width() - 60.0f;
+			r_host.clip("rightTxt").set_x(right_text_pos_);
+			button_width_ = icon.width();
+		} else if (has_button_) {
+			icon.goto_and_stop(text);
+			button_width_ = icon.width();
+		} else {
+			update_interacting_data(r_host, r_host.clip("rightTxt").child("txt").child("txt").text());
+			button_width_ = 0.0f;
+		}
+	}
+
+	// STAND-IN: the weapon image (ImageManager's updateImageUrlData and its callback) is not loaded; only the pickup
+	// flag is kept. Settle: port ImageManager with the weapon pickup tags.
+	void update_interact_image_data(const As2Value &p_path) {
+		const std::string path = p_path.defined() ? p_path.to_string() : std::string();
+		is_weapon_pickup_ = !path.empty();
+	}
+
+	void update_progress_data(HudWidgetHost &r_host, const As2Value &p_value) {
+		const double v = as2_round(p_value.to_number());
+		in_progress_ = !(v == 100.0 || v == 0.0);
+		goto_and_stop_number(r_host.clip("progressBar").child("progress"), v);
+	}
+
+	std::string platform_;
+	As2Value button_text_;
+	std::string weapon_name_;
+	bool hold_button_ = false;
+	bool is_snapped_ = false;
+	bool in_progress_ = false;
+	bool is_revive_ = false;
+	bool is_repair_ = false;
+	bool is_interact_ = false;
+	bool is_kit_ = false;
+	bool has_button_ = true;
+	bool is_static_ = false;
+	bool is_coop_ = false;
+	bool is_weapon_pickup_ = false;
+	float left_text_width_ = 0.0f;
+	float right_text_width_ = 0.0f;
+	float middle_text_width_ = 0.0f;
+	float button_width_ = 0.0f;
+	float right_text_pos_ = 0.0f;
+	float tag_width_ = 0.0f;
+	bool show_icon_ = true;
+	bool show_button_ = true;
+	bool show_progress_ = true;
+	bool show_progress_text_ = true;
+	bool show_left_text_ = true;
+	bool show_right_text_ = true;
+	bool show_weapon_image_ = true;
+	bool show_icon_background_ = true;
+	bool show_text_background_ = true;
+	bool first_time_init_ = true;
+};
 }
 
 void register_hud_widgets_icon3d(HudWidgetRegistry &r_registry) {
@@ -560,6 +977,7 @@ void register_hud_widgets_icon3d(HudWidgetRegistry &r_registry) {
 	r_registry.add("Widget.Icon3D.Alerts.AlertManager", [] { return std::make_unique<Icon3DManagerClass>(Icon3DManagerClass::Spec{ HudTagComponent::Alert, {}, "Alert" }); });
 	r_registry.add("Widget.Icon3D.Alerts.Alerttag", [] { return std::make_unique<AlerttagClass>(); });
 	r_registry.add("Widget.Icon3D.Interaction.InteractionManager", [] { return std::make_unique<InteractionManagerClass>(); });
+	r_registry.add("Widget.Icon3D.Interaction.InteractionTag", [] { return std::make_unique<InteractionTagClass>(); });
 	r_registry.add("Widget.Icon3D.Mapmarker.MapmarkerManager", [] { return std::make_unique<Icon3DManagerClass>(Icon3DManagerClass::Spec{ HudTagComponent::Mapmarker, "Marker", "Marker" }); });
 	r_registry.add("Widget.Icon3D.Mapmarker.Mapmarkertag", [] { return std::make_unique<MapmarkertagClass>(); });
 	r_registry.add("Widget.Icon3D.Capturepoint.CapturepointManager", [] {

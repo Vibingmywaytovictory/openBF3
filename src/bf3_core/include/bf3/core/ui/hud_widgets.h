@@ -68,6 +68,7 @@ enum class HudTagComponent : uint8_t {
 	Mapmarker,
 	Alert,
 	Capturepoint,
+	Interaction,
 };
 
 struct HudWorldTag {

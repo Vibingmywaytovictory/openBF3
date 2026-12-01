@@ -10,6 +10,7 @@
 #include "bf3/core/ui/hud_screen.h"
 #include "bf3/core/ui/hud_widget_registry.h"
 #include "bf3/core/ui/hud_widgets.h"
+#include "bf3/core/ui/interaction_tag.h"
 #include "bf3/core/ui/kick_popup.h"
 #include "bf3/core/ui/squad_order_marks.h"
 #include "bf3/core/ui/swf_hit.h"
@@ -310,10 +311,10 @@ TEST_SUITE("ui-hud-screen-unit") {
 			"Widget.Hud.MatchPreroundInformation", "Widget.Hud.Minimap", "Widget.Hud.PassangerList",
 			"Widget.Hud.SquadList", "Widget.Hud.VehicleHealth", "Widget.Icon3D.Alerts.AlertManager",
 			"Widget.Icon3D.Alerts.Alerttag", "Widget.Icon3D.Interaction.InteractionManager",
-			"Widget.Icon3D.Mapmarker.MapmarkerManager", "Widget.Icon3D.Mapmarker.Mapmarkertag",
-			"Widget.Icon3D.TeamSupport.SupportIconManager", "Widget.Icon3D.TeamSupport.SupportIconTag",
-			"Widget.Image.ImageManager", "Widget.Message.HudAlertMessage", "Widget.Message.HudMessage",
-			"Widget.Message.LogMessage", "Widget.Message.MessageTypes.GameMessage",
+			"Widget.Icon3D.Interaction.InteractionTag", "Widget.Icon3D.Mapmarker.MapmarkerManager",
+			"Widget.Icon3D.Mapmarker.Mapmarkertag", "Widget.Icon3D.TeamSupport.SupportIconManager",
+			"Widget.Icon3D.TeamSupport.SupportIconTag", "Widget.Image.ImageManager", "Widget.Message.HudAlertMessage",
+			"Widget.Message.HudMessage", "Widget.Message.LogMessage", "Widget.Message.MessageTypes.GameMessage",
 			"Widget.Message.MessageTypes.KillLogMessage", "Widget.Message.MessageTypes.LocalKillLogMessage",
 			"Widget.Message.MessageTypes.ScoreMessage", "Widget.Message.ObjectiveMessage",
 			"Widget.Message.ScoreAggregator", "Widget.Message.TooltipMessage", "Widget.Misc.LatencyIndicator",
@@ -2060,6 +2061,77 @@ TEST_SUITE("ui-hud-screen") {
 		row("icon3d", "MapmarkerManager key 1055499673 UIMapmarkertagComp at the visible rect without the safe rect; Marker tag create -> stop at " +
 						std::to_string(complete) + ", red label for UIHudIcon 4 (name set by the next updateTag, the red frame has its own field), hiddenRed/showRed snapping, spotted, remove -> removed; TeamSupportIcon frame " +
 						std::to_string(beacon) + " (RadioBeacon) team 2; Alert snapped");
+	}
+
+	TEST_CASE("hud screen: the interaction tag of a vehicle enter target (notes R12-U-hud D1, D3)") {
+		Retail *r = retail_or_skip();
+		if (r == nullptr) {
+			return;
+		}
+		HudModel m = moment_m02();
+		HudWorldTags world;
+		HudClientState c = test_client();
+		c.world_tags = &world;
+		c.translate = [](std::string_view p_sid) -> std::optional<std::string> {
+			if (p_sid == "ID_H_INTERACT_PRESS") {
+				return std::string("PRESS");
+			}
+			if (p_sid == kUiEnterVehicleSid) {
+				return std::string("TO ENTER VEHICLE");
+			}
+			return std::nullopt;
+		};
+		Screen h = initialized(*r, kHudSharedScreenPartition, m, c);
+		const std::string im = "instance1.InteractionManager_01";
+		const auto *api = dynamic_cast<HudIcon3DManagerApi *>(h.hud->controller(im));
+		REQUIRE(api != nullptr);
+		CHECK(api->tag_component() == HudTagComponent::Interaction);
+		CHECK(h.at(im).visible);
+		Icon3dPlacement place;
+		place.shown = true;
+		place.x = 640.0f;
+		place.y = 400.0f;
+		world.tags = { vehicle_interaction_tag(5, place, true, "E") };
+		h.hud->refresh(m);
+		REQUIRE(api->tag_paths().size() == 1);
+		const std::string tag = api->tag_paths().front();
+		CHECK(tag == im + ".tag5");
+		CHECK(h.hud->widget(tag)->class_name == "Widget.Icon3D.Interaction.InteractionTag");
+		CHECK(h.at(tag).visible);
+		CHECK(h.at(tag).frame == h.label(tag, "create"));
+		CHECK(h.clip(tag).x() == doctest::Approx(640.0f));
+		CHECK(h.at(tag + ".leftTxt.txt.txt").text == "PRESS");
+		CHECK(h.at(tag + ".button.icon.label").text == "E");
+		CHECK(h.at(tag + ".middleTxt.txt.txt").text == "TO ENTER VEHICLE");
+		CHECK(h.at(tag + ".button").visible);
+		CHECK_FALSE(h.at(tag + ".icon").visible);
+		CHECK(h.at(tag + ".leftTxt").frame == h.label(tag + ".leftTxt", "create"));
+		CHECK(h.at(tag + ".rightTxt").frame == h.label(tag + ".rightTxt", "create"));
+		CHECK(h.at(tag + ".middleTxt").frame == h.label(tag + ".middleTxt", "remove"));
+		world.tags.front().data.back().value = As2Value::of(false);
+		h.hud->refresh(m);
+		CHECK(h.at(tag + ".leftTxt").frame == h.label(tag + ".leftTxt", "remove"));
+		CHECK(h.at(tag + ".rightTxt").frame == h.label(tag + ".rightTxt", "remove"));
+		CHECK(h.at(tag + ".button").visible);
+		world.tags.clear();
+		h.hud->refresh(m);
+		CHECK(h.at(tag).frame == h.label(tag, "remove"));
+		CHECK(frames_until(h, [&] { return h.scene->find_node(tag) == nullptr; }, 30) > 0);
+		world.tags = { vehicle_interaction_tag(6, place, false, "E") };
+		h.hud->refresh(m);
+		REQUIRE(api->tag_paths().size() == 1);
+		const std::string away = api->tag_paths().front();
+		CHECK_MESSAGE(h.at(away).visible, "a target first seen while not looked at still shows its tag");
+		CHECK(h.at(away + ".button").visible);
+		world.tags.front().data.back().value = As2Value::of(true);
+		h.hud->refresh(m);
+		CHECK(h.at(away).visible);
+		CHECK(h.at(away + ".leftTxt").frame == h.label(away + ".leftTxt", "create"));
+		CHECK(h.hud->stats().as2.failed_ops == 0);
+		row("interaction",
+				"hudscreen InteractionManager attaches Interaction for a vehicle target: PRESS [E] with the "
+				"side texts while looked at, TO ENTER VEHICLE in the middle text hidden behind the button, "
+				"remove when the target goes");
 	}
 
 	TEST_CASE("hud screen: squad order markers") {
