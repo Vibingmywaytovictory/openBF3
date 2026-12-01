@@ -136,6 +136,10 @@ public:
 	uint64_t controls() const override { return statement_->controls(); }
 	BAPStatementType id() const override { return BAPStatementType::InfoWrapper; }
 	BAPStatement &statement() { return *statement_; }
+	// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotActionPlan/BAPInfoWrapper.cpp @c47317b (infoTypes: Fire, DefuseMines,
+	// MoveTo, Avoid, Idle, Roam, Scout, TakeCover, Change, Default; the plain wrapper is Default).
+	virtual int info_type() const { return 9; }
+	int generator_id() const { return pattern_id_; }
 
 private:
 	std::unique_ptr<BAPStatement> statement_;

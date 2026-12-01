@@ -177,7 +177,19 @@ target_sources(bf3_ai PRIVATE
     src/interpreter/infantry_entries.cpp
     src/interpreter/bot_plan.cpp
     include/bf3/ai/actionplan/plan_input.h
+    include/bf3/ai/actionplan/vehicle_actions.h
+    src/actionplan/vehicle_actions.cpp
     include/bf3/ai/actionplan/plan_world.h
+    include/bf3/ai/actionplan/aim_actions.h
+    src/actionplan/aim_actions.cpp
+    include/bf3/ai/actionplan/weapon_conditions.h
+    src/actionplan/weapon_conditions.cpp
+    include/bf3/ai/actionplan/world_conditions.h
+    src/actionplan/world_conditions.cpp
+    include/bf3/ai/actionplan/misc_actions.h
+    src/actionplan/misc_actions.cpp
+    include/bf3/ai/actionplan/control_wrappers.h
+    src/actionplan/control_wrappers.cpp
 )
 
 target_sources(bf3_ai PRIVATE

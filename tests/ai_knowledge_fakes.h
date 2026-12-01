@@ -26,6 +26,12 @@ struct FakeWeapon final : AiWeapon {
 	Vec3 where{};
 	int kind = 0;
 	int activation = 1;
+	float hot = 0.0f;
+	int state = 0;
+	bool zoomed = false;
+	bool thrown = false;
+	bool lofted = false;
+	float blast = 0.0f;
 	const Transform &absolute_transformation() const override { return transform; }
 	const Vec3 &position() const override { return where; }
 	const Transform &projectile_origin() const override { return transform; }
@@ -33,8 +39,8 @@ struct FakeWeapon final : AiWeapon {
 	int weapon_fire() const override { return 0; }
 	int weapon_zoom() const override { return 0; }
 	int weapon_alt_fire() const override { return 0; }
-	bool is_zoomed() const override { return false; }
-	int weapon_state() const override { return 0; }
+	bool is_zoomed() const override { return zoomed; }
+	int weapon_state() const override { return state; }
 	float drag() const override { return 0.0f; }
 	float gravity_modifier() const override { return 1.0f; }
 	float exit_velocity() const override { return 900.0f; }
@@ -46,8 +52,8 @@ struct FakeWeapon final : AiWeapon {
 	bool fires_through_transparent() const override { return true; }
 	const int *strengths() const override { return nullptr; }
 	int strength(int) const override { return 0; }
-	float explosion_radius() const override { return 0.0f; }
-	bool is_thrown() const override { return false; }
+	float explosion_radius() const override { return blast; }
+	bool is_thrown() const override { return thrown; }
 	bool use_aimer_only() const override { return false; }
 	int fire_rate() const override { return 800; }
 	int ammo() const override { return rounds; }
@@ -62,8 +68,8 @@ struct FakeWeapon final : AiWeapon {
 	int weapon_guiding_system() const override { return 0; }
 	sim::Tick time_of_firing() const override { return 0; }
 	bool burst() const override { return false; }
-	bool indirect() const override { return false; }
-	float heat() const override { return 0.0f; }
+	bool indirect() const override { return lofted; }
+	float heat() const override { return hot; }
 	bool has_heat() const override { return false; }
 	bool uses_heat() const override { return false; }
 	bool is_ready_to_fire() const override { return true; }
@@ -165,6 +171,61 @@ struct FakeMobile final : AiObjectMobile {
 	float sprint_stamina() const override { return 1.0f; }
 };
 
+struct FakeControlInfo final : AiObjectControlInfo {
+	Transform camera;
+	Vec3 min_rotation{ -3.2f, -0.5f, 0.0f };
+	Vec3 max_rotation{ 3.2f, 0.5f, 0.0f };
+	bool yaw_valid = true;
+	bool pitch_valid = true;
+	uint64_t drive_controls() const override { return 0x0Full; }
+	PlayerInputMap drive_throttle_control() const override { return PlayerInputMap::Throttle; }
+	PlayerInputMap drive_turn_control() const override { return PlayerInputMap::Yaw; }
+	PlayerInputMap drive_roll_control() const override { return PlayerInputMap::Roll; }
+	PlayerInputMap drive_pitch_control() const override { return PlayerInputMap::Pitch; }
+	uint64_t aim_controls() const override { return 0x30ull; }
+	PlayerInputMap aim_vertical_control() const override { return PlayerInputMap::MouseLookY; }
+	PlayerInputMap aim_horizontal_control() const override { return PlayerInputMap::MouseLookX; }
+	PlayerInputMap aim_throttle_control() const override { return PlayerInputMap::Throttle; }
+	PlayerInputMap aim_roll_control() const override { return PlayerInputMap::Roll; }
+	uint64_t look_controls() const override { return 0x30ull; }
+	PlayerInputMap look_vertical_control() const override { return PlayerInputMap::MouseLookY; }
+	PlayerInputMap look_horizontal_control() const override { return PlayerInputMap::MouseLookX; }
+	float throttle_sensitivity() const override { return 1.0f; }
+	float pitch_sensitivity() const override { return 1.0f; }
+	float roll_sensitivity() const override { return 1.0f; }
+	float yaw_sensitivity() const override { return 1.0f; }
+	float look_vertical_sensitivity() const override { return 1.0f; }
+	float look_horizontal_sensitivity() const override { return 1.0f; }
+	float proportional_constant() const override { return 1.0f; }
+	float derivative_constant() const override { return 0.0f; }
+	float angle_speed_constant() const override { return 1.0f; }
+	float throttle_look_ahead() const override { return 0.0f; }
+	float pitch_look_ahead() const override { return 0.0f; }
+	float roll_look_ahead() const override { return 0.0f; }
+	float yaw_look_ahead() const override { return 0.0f; }
+	float look_vertical_look_ahead() const override { return 0.0f; }
+	float look_horizontal_look_ahead() const override { return 0.0f; }
+	float throttle_scale() const override { return 1.0f; }
+	float pitch_scale() const override { return 1.0f; }
+	float roll_scale() const override { return 1.0f; }
+	float yaw_scale() const override { return 1.0f; }
+	float look_vertical_scale() const override { return 1.0f; }
+	float look_horizontal_scale() const override { return 1.0f; }
+	float max_speed_bumpiness_fall_off() const override { return 0.0f; }
+	float max_climb_angle() const override { return 0.5f; }
+	float max_roll_angle() const override { return 1.0f; }
+	float camera_relative_dof_rotation_offset() const override { return 0.0f; }
+	const Vec3 &camera_relative_min_rotation() const override { return min_rotation; }
+	const Vec3 &camera_relative_max_rotation() const override { return max_rotation; }
+	Vec3 camera_relative_rotation() const override { return {}; }
+	const Transform &camera_transformation() const override { return camera; }
+	Transform camera_base_transformation() const override { return camera; }
+	bool validate_camera_direction(const Vec3 &) const override { return yaw_valid && pitch_valid; }
+	bool validate_camera_direction_yaw(const Vec3 &) const override { return yaw_valid; }
+	bool validate_camera_direction_pitch(const Vec3 &) const override { return pitch_valid; }
+	bool validate_camera_direction_by_pos(const Vec3 &) const override { return yaw_valid && pitch_valid; }
+};
+
 struct FakeObject final : AiObject {
 	std::string label = "soldier";
 	FakePhysical body;
@@ -173,6 +234,8 @@ struct FakeObject final : AiObject {
 	FakeArmament arms;
 	FakeWeapon rifle;
 	FakeWeapon pistol;
+	FakeControlInfo controls;
+	bool with_controls = false;
 	bool with_unit = true;
 	Vec3 where{};
 	Transform transform;
@@ -192,6 +255,9 @@ struct FakeObject final : AiObject {
 	AiObjectMobile *mobile() const override { return const_cast<FakeMobile *>(&legs); }
 	AiObjectPhysical *physical() const override { return const_cast<FakePhysical *>(&body); }
 	AiObjectUnit *unit() const override { return with_unit ? const_cast<FakeUnit *>(&squad_unit) : nullptr; }
+	AiObjectControlInfo *control_info() const override {
+		return with_controls ? const_cast<FakeControlInfo *>(&controls) : nullptr;
+	}
 	uint32_t information(int p_side) const override {
 		const auto found = handles.find(p_side);
 		return found != handles.end() ? found->second : kNoHandle;
@@ -236,6 +302,9 @@ struct Knowledge {
 			factory.request_information_plug_in(handle, PlugInRequest::Mobile, true);
 			if (r_object.with_unit) {
 				factory.request_information_plug_in(handle, PlugInRequest::Unit, true);
+			}
+			if (r_object.with_controls) {
+				factory.request_information_plug_in(handle, PlugInRequest::ControlInfo, true);
 			}
 		}
 		return handle;
