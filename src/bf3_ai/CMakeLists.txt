@@ -246,3 +246,8 @@ target_sources(bf3_ai PRIVATE
     include/bf3/ai/bot/bot_senses.h
     src/bot/bot_senses.cpp
 )
+
+target_sources(bf3_ai PRIVATE
+    include/bf3/ai/bot/cover_detection.h
+    src/bot/cover_detection.cpp
+)

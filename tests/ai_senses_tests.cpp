@@ -4,6 +4,7 @@
 #include "bf3/ai/ai_world.h"
 #include "bf3/ai/bot/bot_senses.h"
 #include "bf3/ai/bot/bot_sub_objects.h"
+#include "bf3/ai/bot/cover_detection.h"
 #include "bf3/ai/bot/sensed_object.h"
 #include "bf3/ai/knowledge/information.h"
 #include "bf3/ai/main/ai_random.h"
@@ -360,5 +361,20 @@ TEST_SUITE("ai-senses") {
 		CHECK(s.senses->sensed_objects().empty());
 		CHECK_FALSE(s.enemy_known().has_contact());
 		CHECK(s.senses->see_state() == 0);
+	}
+
+	TEST_CASE("hasCoverObjects: a wall across both extreme sight lines to the object's box covers it fully, across "
+			  "one a quarter, across none not at all") {
+		const Vec3 object{ 0.0f, 0.0f, 20.0f };
+		const Vec3 box_min{ -0.5f, 0.0f, 19.5f };
+		const Vec3 box_max{ 0.5f, 2.0f, 20.5f };
+		const Vec3 eye{};
+		const PlanePolygon across({ { -1.0f, 9.0f }, { 1.0f, 9.0f }, { 1.0f, 10.0f }, { -1.0f, 10.0f } });
+		CHECK(has_cover_objects(object, box_min, box_max, eye, across) == 1.0f);
+		const PlanePolygon half({ { 0.1f, 9.0f }, { 2.0f, 9.0f }, { 2.0f, 10.0f }, { 0.1f, 10.0f } });
+		CHECK(has_cover_objects(object, box_min, box_max, eye, half) == 0.25f);
+		const PlanePolygon aside({ { 5.0f, 9.0f }, { 7.0f, 9.0f }, { 7.0f, 10.0f }, { 5.0f, 10.0f } });
+		CHECK(has_cover_objects(object, box_min, box_max, eye, aside) == 0.0f);
+		CHECK_FALSE(PlanePolygon().intersects({ 0.0f, 1.0f }, {}));
 	}
 }
