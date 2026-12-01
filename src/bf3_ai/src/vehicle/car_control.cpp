@@ -7,6 +7,7 @@
 #include "bf3/core/math.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 
@@ -416,6 +417,73 @@ TankTurn tank_turn_towards_direction(float p_angle, bool p_forward, const Vec2 &
 	out.rotational_speed = offset * out.controls.turn * kRotationTweak;
 	out.controls.throttle = direction * (velocity > velocity_limit ? kLowThrottle : kHighThrottle);
 	return out;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/EntryTankTurnTo.cpp @c47317b (execute: the angle off the
+// right axis less a quarter turn, clamped, a half turn added behind; its turn above the turn speed, else a brake).
+float tank_turn_to_angle(Vec2 p_forward, Vec2 p_right, Vec2 p_direction) {
+	constexpr float kHalfPi = 1.570796371f;
+	constexpr float kPi = 3.141592741f;
+	normalize(p_direction);
+	normalize(p_forward);
+	normalize(p_right);
+	const float cosine = std::clamp(p_right.x * p_direction.x + p_right.y * p_direction.y, -1.0f, 1.0f);
+	float angle = std::clamp(std::acos(cosine) - kHalfPi, -kHalfPi, kHalfPi);
+	if (p_forward.x * p_direction.x + p_forward.y * p_direction.y < 0.0f) {
+		angle = angle == 0.0f ? kPi : angle + sign_of(angle) * kHalfPi;
+	}
+	return angle;
+}
+
+TankTurnTo tank_turn_to(const Vec2 &p_forward, const Vec2 &p_right, const Vec2 &p_direction, float p_turn_speed,
+		const Vec2 &p_velocity, float p_forward_speed) {
+	TankTurnTo out;
+	const float angle = tank_turn_to_angle(p_forward, p_right, p_direction);
+	if (std::fabs(angle) > p_turn_speed) {
+		out.turn = tank_turn_towards_direction(angle, true, p_velocity);
+		out.turning = true;
+	} else {
+		out.turn.controls.throttle = car_reset_throttle(p_forward_speed);
+	}
+	return out;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/EntryTankTurnTo.cpp @c47317b (getCentreOfFacingSide: the
+// two lowest-scored corners' midpoint; a corner ahead scores its squared distance, one behind -1).
+Vec2 tank_centre_of_facing_side(
+		const Vec2 &p_origin, const Vec2 &p_minimum, const Vec2 &p_maximum, const Vec2 &p_facing) {
+	std::array<Vec2, 4> corners{ p_minimum, Vec2{ p_minimum.x, p_maximum.y }, Vec2{ p_maximum.x, p_minimum.y },
+		p_maximum };
+	const float dx = p_facing.x - p_origin.x;
+	const float dy = p_facing.y - p_origin.y;
+	std::array<float, 4> scores{};
+	for (size_t i = 0; i < corners.size(); ++i) {
+		corners[i].x -= p_origin.x;
+		corners[i].y -= p_origin.y;
+		scores[i] = dx * corners[i].x + dy * corners[i].y > 0.0f
+				? corners[i].x * corners[i].x + corners[i].y * corners[i].y
+				: -1.0f;
+	}
+	size_t first = 0;
+	size_t second = 1;
+	if (scores[0] > scores[1]) {
+		first = 1;
+		second = 0;
+	}
+	for (size_t i = 2; i < corners.size(); ++i) {
+		if (scores[first] > scores[i]) {
+			second = first;
+			first = i;
+		} else if (scores[second] > scores[i]) {
+			second = i;
+		}
+	}
+	Vec2 centre = corners[first];
+	centre.x = centre.x + corners[second].x;
+	centre.y = centre.y + corners[second].y;
+	centre.x = centre.x * 0.5f;
+	centre.y = centre.y * 0.5f;
+	return centre;
 }
 
 float car_reset_throttle(float p_forward_speed) {

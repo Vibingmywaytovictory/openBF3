@@ -876,6 +876,31 @@ TEST_SUITE("ai-vehicle") {
 		CHECK(t.controls.throttle == doctest::Approx(1.0f));
 	}
 
+	TEST_CASE("EntryTankTurnTo: the angle off the right axis less a quarter turn, a half turn added behind; a turn "
+			  "above the turn speed, else a brake; the centre of a box's two lowest-scored corners") {
+		const ai::Vec2 forward{ 0.0f, 1.0f };
+		const ai::Vec2 right{ 1.0f, 0.0f };
+		CHECK(ai::tank_turn_to_angle(forward, right, { 3.0f, 0.0f }) == doctest::Approx(-1.5707964f));
+		CHECK(ai::tank_turn_to_angle(forward, right, { 0.0f, 2.0f }) == doctest::Approx(0.0f));
+		CHECK(ai::tank_turn_to_angle(forward, right, { 0.0f, -2.0f }) == doctest::Approx(3.1415927f));
+		CHECK(ai::tank_turn_to_angle(forward, right, { -1.0f, -1.0f }) == doctest::Approx(2.3561945f));
+		ai::TankTurnTo t = ai::tank_turn_to(forward, right, { 3.0f, 0.0f }, 0.1f, { 0.0f, 0.5f }, 0.5f);
+		CHECK(t.turning);
+		CHECK(t.turn.controls.turn == 1.0f);
+		CHECK(t.turn.controls.throttle == doctest::Approx(1.0f));
+		t = ai::tank_turn_to(forward, right, { 0.0f, 2.0f }, 0.1f, { 0.0f, 2.0f }, 2.0f);
+		CHECK_FALSE(t.turning);
+		CHECK(t.turn.controls.turn == 0.0f);
+		CHECK(t.turn.controls.throttle == doctest::Approx(-0.7f));
+		t = ai::tank_turn_to(forward, right, { 0.0f, -2.0f }, 0.1f, {}, 0.0f);
+		CHECK(t.turning);
+		CHECK(t.turn.controls.turn == -1.0f);
+		const ai::Vec2 centre =
+				ai::tank_centre_of_facing_side({ 0.0f, 0.0f }, { -1.0f, -2.0f }, { 1.0f, 2.0f }, { 0.0f, 5.0f });
+		CHECK(centre.x == doctest::Approx(0.0f));
+		CHECK(centre.y == doctest::Approx(-2.0f));
+	}
+
 	TEST_CASE("TankControl turns only once the hull moves, at the squared speed ratio up to 2 m/s, throttles by the "
 			  "target speed over 15 plus the signed squared response and turns on the spot without throttle") {
 		ai::CarCommand c;

@@ -39,6 +39,11 @@ struct TankTurn {
 	float rotational_speed_step = 0.05f;
 };
 
+struct TankTurnTo {
+	TankTurn turn;
+	bool turning = false;
+};
+
 struct CarCommand {
 	float mode = 1.0f;
 	float angle = 0.0f;
@@ -145,6 +150,11 @@ CarControls car_control_towards_direction(
 		const Vec2 &p_velocity, const Vec3 &p_rotational_speed, float p_speed, const CarCommand &p_command);
 CarControls tank_control_towards_direction(const Vec2 &p_velocity, float p_speed, const CarCommand &p_command);
 TankTurn tank_turn_towards_direction(float p_angle, bool p_forward, const Vec2 &p_velocity);
+float tank_turn_to_angle(Vec2 p_forward, Vec2 p_right, Vec2 p_direction);
+TankTurnTo tank_turn_to(const Vec2 &p_forward, const Vec2 &p_right, const Vec2 &p_direction, float p_turn_speed,
+		const Vec2 &p_velocity, float p_forward_speed);
+Vec2 tank_centre_of_facing_side(
+		const Vec2 &p_origin, const Vec2 &p_minimum, const Vec2 &p_maximum, const Vec2 &p_facing);
 float car_reset_throttle(float p_forward_speed);
 float car_turn_factor(float p_speed_magnitude, std::optional<float> p_largest_angle);
 float car_approach_factor(float p_remaining, float p_smallest_radius);
