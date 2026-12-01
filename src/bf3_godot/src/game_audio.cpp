@@ -1195,6 +1195,15 @@ void capture_end(Impl &r_m) {
 		}
 		UtilityFunctions::print(String::utf8(("[audio] vehicle sound starts by patch: " + by_patch).c_str()));
 	}
+	if (r_m.vehicle_triggers) {
+		const ba::VehicleTriggerStats &ts = r_m.vehicle_triggers->stats();
+		UtilityFunctions::print(String::utf8(("[audio] vehicle triggers: " + std::to_string(ts.bullet_impacts) +
+				" bullet impacts, " + std::to_string(ts.view_switches) + " view switches, " +
+				std::to_string(ts.view_cuts) + " view cuts, " + std::to_string(ts.releases) + " releases, " +
+				std::to_string(ts.push_failures) + " push failures, " + std::to_string(ts.create_failures) +
+				" create failures")
+						.c_str()));
+	}
 	if (r_m.a3.hdr) {
 		const ba::MixerStats &ms = r_m.mixer->stats();
 		char hdr[300];

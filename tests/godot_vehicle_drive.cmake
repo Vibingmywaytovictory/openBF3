@@ -27,6 +27,7 @@ if(BUGGY)
 endif()
 if(AUDIO)
     set(audio_args "--audio-capture=${shots}/audio")
+    file(REMOVE "${shots}/audio/cuts.csv")
 endif()
 godot_run(SKIP_WITHOUT_INSTALL TIMEOUT ${timeout}
     ARGS --path "${PROJECT_DIR}" --resolution 1280x720 res://scenes/metro_tdm.tscn -- ${level_args}
@@ -89,5 +90,19 @@ if(AUDIO)
     godot_require_pass("\\[audio\\] vehicle sound starts by patch: [^\n]*growler_noboost [1-9]")
     if(ZOOM)
         godot_require_pass("\\[audio\\] vehicle sound starts by patch: [^\n]*m1a2_abrams [1-9]")
+        if(NOT out MATCHES "\\[audio\\] vehicle triggers: ([0-9]+) bullet impacts, ([0-9]+) view switches, ([0-9]+) view cuts, [0-9]+ releases, 0 push failures, 0 create failures")
+            message(FATAL_ERROR "${ROW}: no vehicle trigger line, or a trigger sound was not pushed or created")
+        endif()
+        set(view_switches "${CMAKE_MATCH_2}")
+        set(view_cuts "${CMAKE_MATCH_3}")
+        # SOURCE: notes R12-VS-triggers Checker (the M1A2's camera sound data: into_citv_us into and out of the
+        # alternate view).
+        file(STRINGS "${shots}/audio/cuts.csv" view_starts REGEX ",start,[^\n]*/stancesandweaponviews/into_citv_us")
+        list(LENGTH view_starts view_started)
+        message("${ROW}: ${view_switches} view switches over the zoom and unzoom, ${view_started} started in the mixer, "
+            "${view_cuts} cut by the next switch")
+        if(NOT view_switches EQUAL 2 OR NOT view_started EQUAL view_switches)
+            message(FATAL_ERROR "${ROW}: the zoom and unzoom play ${view_switches} view switches, ${view_started} started")
+        endif()
     endif()
 endif()
