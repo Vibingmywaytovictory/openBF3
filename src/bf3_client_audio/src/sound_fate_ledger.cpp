@@ -95,6 +95,14 @@ uint64_t SoundFateTotals::requested() const {
 	return n;
 }
 
+uint64_t SoundFateTotals::started() const {
+	uint64_t n = 0;
+	for (const SoundFateCounts &c : categories) {
+		n += c.started;
+	}
+	return n;
+}
+
 uint64_t SoundFateTotals::held() const {
 	uint64_t n = 0;
 	for (const SoundFateCounts &c : categories) {
@@ -324,9 +332,10 @@ SoundFateTotals SoundFateLedger::totals(uint64_t p_now_frame, uint64_t p_grace_f
 
 std::string SoundFateLedger::format(const SoundFateTotals &p_totals) const {
 	std::string out =
-			core::fmt("sounds dropped: %llu outside the data's rules, %llu by the data's rules, of %llu requested",
+			core::fmt("sounds dropped: %llu outside the data's rules, %llu by the data's rules, of %llu requested, "
+					  "%llu started",
 					(unsigned long long)p_totals.other_drops(), (unsigned long long)p_totals.data_drops(),
-					(unsigned long long)p_totals.requested());
+					(unsigned long long)p_totals.requested(), (unsigned long long)p_totals.started());
 	if (p_totals.held() + p_totals.cancelled() > 0) {
 		out += core::fmt(
 				"; not dropped: %llu loops held unstarted below the window, %llu stopped by their owner before "

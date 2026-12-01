@@ -68,6 +68,7 @@ struct SoundFateTotals {
 	uint64_t data_drops() const;
 	uint64_t other_drops() const;
 	uint64_t requested() const;
+	uint64_t started() const;
 	uint64_t held() const;
 	uint64_t cancelled() const;
 };

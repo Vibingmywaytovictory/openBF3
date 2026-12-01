@@ -1273,7 +1273,7 @@ TEST_SUITE("audio-router") {
 		CHECK(t.other_drops() == 6);
 		CHECK(t.data_drops() == 3);
 		CHECK(ledger.untracked() == 1);
-		CHECK(ledger.format(t).find("6 outside the data's rules, 3 by the data's rules, of 12 requested") !=
+		CHECK(ledger.format(t).find("6 outside the data's rules, 3 by the data's rules, of 12 requested, 6 started") !=
 				std::string::npos);
 		ba::MixerCutEvent late;
 		late.kind = K::Request;
@@ -1343,10 +1343,11 @@ TEST_SUITE("audio-router") {
 		CHECK(ht.held() == 1);
 		CHECK(ht.cancelled() == 1);
 		CHECK(ht.data_drops() == 1);
+		CHECK(ht.started() == 2);
 		CHECK(ht.other_drops() == 0);
 		CHECK(ht.categories[size_t(ba::SoundCategory::Other)].reasons[size_t(ba::SoundDropReason::ParkedByData)] == 1);
 		CHECK(held.format(ht).find(
-					  "0 outside the data's rules, 1 by the data's rules, of 4 requested; not dropped: 1 "
+					  "0 outside the data's rules, 1 by the data's rules, of 4 requested, 2 started; not dropped: 1 "
 					  "loops held unstarted below the window, 1 stopped by their owner before they started") !=
 				std::string::npos);
 	}
