@@ -33,11 +33,25 @@ struct VehicleBehaviour {
 	int vehicle = -1;
 	int behaviour = -1;
 	std::string create_function;
+	std::string pattern;
 	int mode = 0;
 	std::string urge_curve;
 	std::string modifiers;
 
 	bool operator==(const VehicleBehaviour &) const = default;
+};
+
+struct PatternBinding {
+	int behaviour = -1;
+	std::string name;
+	std::string create_function;
+	std::string pattern;
+	int mode = 0;
+	std::string urge_curve_name;
+	UrgeCurveDef urge_curve;
+	float weight = 0.0f;
+
+	bool operator==(const PatternBinding &) const = default;
 };
 
 enum class CombatStrengthType : uint8_t {
@@ -139,5 +153,6 @@ void add_generated_weapon_templates(const WeaponTemplateMap &p_generated, AiConf
 core::Result<AiConfig> load_level_ai_config(const std::filesystem::path &p_root, std::string_view p_level,
 		std::string_view p_derived_areas, const WeaponTemplateMap &p_generated_weapons = {});
 core::Status apply_behaviour_weights(const AiConfig &p_config, BehaviourTuning &r_tuning);
+core::Result<std::vector<PatternBinding>> pattern_bindings(const AiConfig &p_config);
 
 }

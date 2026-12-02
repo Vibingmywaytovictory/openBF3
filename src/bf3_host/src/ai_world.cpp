@@ -1510,6 +1510,9 @@ struct HostAiBots::Impl {
 	ai::AIEventCourier events;
 	std::unique_ptr<ai::AIMain> main;
 	std::unique_ptr<ai::CommunicationHub> hub;
+	std::unique_ptr<ai::BotBehaviourManager> behaviours;
+	std::vector<ai::PatternSlot> patterns;
+	std::unique_ptr<ai::PatternHooks> pattern_hooks;
 
 	bool valid(int p_player_id) const { return p_player_id >= 0 && size_t(p_player_id) < view.states().size(); }
 
@@ -1720,6 +1723,14 @@ const ai::AIMain &HostAiBots::main() const {
 	return *impl_->main;
 }
 
+core::Status HostAiBots::set_pattern_behaviours(
+		std::span<const ai::PatternBinding> p_bindings, std::unique_ptr<ai::PatternHooks> p_hooks) {
+	Impl &m = *impl_;
+	m.pattern_hooks = std::move(p_hooks);
+	m.behaviours = std::make_unique<ai::BotBehaviourManager>(m.settings);
+	return ai::create_pattern_behaviours(*m.behaviours, p_bindings, m.patterns);
+}
+
 sim::Tick HostAiBots::game_tick() const {
 	return impl_->tick;
 }
@@ -1826,6 +1837,10 @@ std::unique_ptr<ai::Bot> HostAiBots::create_bot(
 	}
 	auto bot = std::make_unique<ai::BotMain>(p_bot_id, p_player_id, p_side, *seat.body, *seat.tuning, p_personality);
 	bot->set_plan_information(&impl_->information);
+	for (const ai::PatternSlot &slot : impl_->patterns) {
+		bot->add_pattern_behaviour(*slot.behaviour, slot.weight);
+	}
+	bot->set_pattern_hooks(impl_->pattern_hooks.get());
 	return bot;
 }
 

@@ -2,6 +2,7 @@
 
 #include "bf3/ai/ai_world.h"
 #include "bf3/ai/bot/bot_main.h"
+#include "bf3/ai/bot/bot_patterns.h"
 #include "bf3/ai/knowledge/information_factory.h"
 #include "bf3/ai/knowledge/information_grid.h"
 #include "bf3/ai/main/ai_main.h"
@@ -186,6 +187,8 @@ public:
 	void observe(uint8_t p_slot, const sim::SoldierState &p_state, bool p_alive, sim::Tick p_tick);
 	void step(sim::Tick p_tick);
 	const ai::AIMain &main() const;
+	core::Status set_pattern_behaviours(
+			std::span<const ai::PatternBinding> p_bindings, std::unique_ptr<ai::PatternHooks> p_hooks);
 
 	sim::Tick game_tick() const override;
 	double tick_seconds() const override;

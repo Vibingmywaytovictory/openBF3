@@ -77,10 +77,17 @@ public:
 	}
 };
 
+// WHY: a config's pattern behaviours take the behaviour ids after the eleven infantry ones; from 32 on they go
+// uncounted.
+inline constexpr size_t kTdmPatternBehaviourCount = 32;
+
 struct TdmBotStats {
 	std::atomic<uint32_t> bots{ 0 };
 	std::atomic<uint32_t> bf2_bots{ 0 };
 	std::atomic<uint64_t> decisions{ 0 };
+	std::atomic<uint64_t> pattern_refreshed[kTdmPatternBehaviourCount]{};
+	std::atomic<uint64_t> pattern_chosen[kTdmPatternBehaviourCount]{};
+	std::atomic<uint64_t> pattern_plan_runs{ 0 };
 	std::atomic<uint64_t> unplanned_decisions{ 0 };
 	std::atomic<uint64_t> perception_updates{ 0 };
 	std::atomic<uint64_t> rays{ 0 };
@@ -206,6 +213,7 @@ struct TdmBotConfig {
 	ai::AiSettings ai;
 	std::vector<ai::StrategicAreaDef> strategic_areas;
 	ai::WeaponTemplateMap weapon_templates;
+	std::vector<ai::PatternBinding> pattern_behaviours;
 	bool squads = true;
 
 	std::string tuning_cfg;

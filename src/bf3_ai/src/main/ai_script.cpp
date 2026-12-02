@@ -402,8 +402,8 @@ const Command kCommands[] = {
 				c.settings.standard_personality[size_t(side - 1)] = *set;
 				return core::Status::success();
 			} },
-	// STAND-IN: it runs while max bots is -1, where BF2's AIConsole returns at once; its pattern name is unread. Settle: BF2
-	// with the shipped AIDefault.ai's max bots of -1, which would drop every line.
+	// STAND-IN: it runs while max bots is -1, where BF2's AIConsole returns at once. Settle: BF2 with the shipped
+	// AIDefault.ai's max bots of -1, which would drop every line.
 	{ "aiSettings.setVehicleBehaviour", 7, 7,
 			[](Args a, AiConfig &c) -> core::Status {
 				VehicleBehaviour b;
@@ -424,6 +424,7 @@ const Command kCommands[] = {
 				}
 				BF3_TRY(read_int(a[4], 0, 255, b.mode));
 				b.create_function = std::string(a[2]);
+				b.pattern = std::string(a[3]);
 				b.urge_curve = std::string(a[5]);
 				b.modifiers = std::string(a[6]);
 				const auto same = std::find_if(
@@ -865,14 +866,14 @@ core::Status apply_behaviour_weights(const AiConfig &p_config, BehaviourTuning &
 		return no_vehicle("Infantry");
 	}
 	const size_t count = p_config.settings.basic_bot_weights.size();
-	if (count != kInfantryBehaviourCount && count != kBotBehaviourCount) {
+	if (count < kInfantryBehaviourCount) {
 		return core::make_error("ai config: the basic bot weights (aiSettings.setBasicBotWeights) hold " +
 				std::to_string(count) + " behaviours, not " + std::to_string(kInfantryBehaviourCount) + " or " +
-				std::to_string(kBotBehaviourCount) + " with Change");
+				std::to_string(kBotBehaviourCount) + " with Change and the pattern behaviours after it");
 	}
 	BehaviourTuning tuning = r_tuning;
-	tuning.change = count == kBotBehaviourCount;
-	for (size_t i = 0; i < count; ++i) {
+	tuning.change = count >= kBotBehaviourCount;
+	for (size_t i = 0; i < std::min(count, kBotBehaviourCount); ++i) {
 		const std::string_view name = infantry_behaviour_kind(InfantryBehaviour(i)).substr(2);
 		if (p_config.behaviour_id(name) != int(i)) {
 			return core::make_error("ai config: behaviour " + std::to_string(i) + " is not " + std::string(name));
@@ -935,4 +936,35 @@ core::Status apply_behaviour_weights(const AiConfig &p_config, BehaviourTuning &
 	return core::Status::success();
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/Main/AIConsole.cpp @c47317b (setVehicleBehaviour hands the create function its
+// behaviour name, pattern name, mode, urge curve and modifier set).
+// WHY: the behaviours after the eleven infantry ones are pattern behaviours, created through the behaviour manager.
+core::Result<std::vector<PatternBinding>> pattern_bindings(const AiConfig &p_config) {
+	std::vector<PatternBinding> out;
+	const int infantry = p_config.settings.vehicle("Infantry");
+	const size_t count = p_config.settings.basic_bot_weights.size();
+	const float *mods = p_config.settings.mods_of(infantry);
+	for (size_t i = kBotBehaviourCount; i < count; ++i) {
+		const auto bound = std::find_if(p_config.vehicle_behaviours.begin(), p_config.vehicle_behaviours.end(),
+				[&](const VehicleBehaviour &p_b) { return p_b.vehicle == infantry && p_b.behaviour == int(i); });
+		if (bound == p_config.vehicle_behaviours.end()) {
+			continue;
+		}
+		const UrgeCurveDef *const curve = find_named(p_config.urge_curves, bound->urge_curve);
+		if (curve == nullptr || i >= p_config.behaviours.size()) {
+			return core::make_error("ai config: behaviour " + std::to_string(i) + " has no name or urge curve");
+		}
+		PatternBinding b;
+		b.behaviour = int(i);
+		b.name = p_config.behaviours[i];
+		b.create_function = bound->create_function;
+		b.pattern = bound->pattern;
+		b.mode = bound->mode;
+		b.urge_curve_name = bound->urge_curve;
+		b.urge_curve = *curve;
+		b.weight = p_config.settings.basic_bot_weights[i] * (mods != nullptr ? mods[i] : 1.0f);
+		out.push_back(std::move(b));
+	}
+	return out;
+}
 }

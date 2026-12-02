@@ -260,6 +260,8 @@ target_sources(bf3_host PRIVATE
     src/ai_world.h
     src/bot_control_info.h
     src/ai_world.cpp
+    src/ai_pattern_hooks.h
+    src/ai_pattern_hooks.cpp
     include/bf3/host/ai_level_config.h
     src/ai_level_config.cpp
     src/bot_weapon_templates.h

@@ -1,5 +1,6 @@
 #include "bf3/host/ai_bot_source.h"
 
+#include "ai_pattern_hooks.h"
 #include "bf3/host/ai_debug.h"
 #include "bf3/host/ai_world.h"
 #include "bf3/host/gunplay.h"
@@ -113,6 +114,7 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 	uint64_t unplanned = 0;
 	std::optional<uint8_t> pressed_slot;
 	std::array<uint64_t, std::size(kInfantryEntryCounts)> entries_counted{};
+	PatternCounts pattern_counts;
 
 	const ServerView &view() const { return *body.shared->host.view; }
 	const BotFrame &f() const { return *frame; }
@@ -496,6 +498,7 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 				entries_counted[i] = runs;
 			}
 		}
+		count_pattern_stats(*body.shared, *bot, pattern_counts);
 		const ai::BotMainStats &st = bot->stats();
 		if (st.decisions == decisions) {
 			return;
@@ -710,6 +713,11 @@ void AiBotSource::admitted(uint8_t p_slot) {
 		sh->ai->set_eye_heights(sh->host.eye_heights);
 		if (sh->strategy != nullptr) {
 			sh->strategy->set_spot_game(sh->ai.get());
+		}
+		// WHY: load_bot_ai has created these bindings once, so a failure here leaves the bots without them.
+		auto hooks = std::make_unique<HostPatternHooks>(*sh);
+		if (!sh->ai->set_pattern_behaviours(sh->config->pattern_behaviours, std::move(hooks)).ok()) {
+			sh->ai->set_pattern_behaviours({}, nullptr);
 		}
 	}
 	m.bot = sh->ai->admit(p_slot, m, m.body.cfg().behaviours, &m);

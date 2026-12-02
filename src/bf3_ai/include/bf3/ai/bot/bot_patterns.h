@@ -3,13 +3,17 @@
 
 #include "bf3/ai/actionplan/variables.h"
 #include "bf3/ai/behaviour/patterns.h"
+#include "bf3/ai/main/ai_script.h"
+#include "bf3/core/result.h"
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace bf3::ai {
 
+class BotBehaviourManager;
 class BotMain;
 class BotPlan;
 
@@ -83,5 +87,8 @@ private:
 	BAPContext context_;
 	BotC4State c4_;
 };
+
+core::Status create_pattern_behaviours(
+		BotBehaviourManager &r_manager, std::span<const PatternBinding> p_bindings, std::vector<PatternSlot> &r_slots);
 
 }

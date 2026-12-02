@@ -1,8 +1,9 @@
-// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.cpp @c47317b
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.cpp and Main/AIConsole.cpp @c47317b
 #include "bf3/ai/bot/bot_patterns.h"
 
 #include "bf3/ai/bot/bot_main.h"
 #include "bf3/ai/interpreter/bot_plan.h"
+#include "bf3/ai/main/behaviour_manager.h"
 
 #include <algorithm>
 
@@ -149,6 +150,36 @@ bool BotPatterns::is_ordered_behaviour(uint8_t p_index) const {
 
 bool BotPatterns::is_taking_orders() const {
 	return bot_.is_taking_orders();
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/Main/AIConsole.cpp @c47317b (setVehicleBehaviour names the behaviour and
+// creates it through BotBehaviourManager::create with its pattern, mode and urge curve).
+core::Status create_pattern_behaviours(
+		BotBehaviourManager &r_manager, std::span<const PatternBinding> p_bindings, std::vector<PatternSlot> &r_slots) {
+	r_slots.clear();
+	for (const PatternBinding &b : p_bindings) {
+		r_manager.set_behaviour_name(b.behaviour, b.name);
+		const std::array<float, 4> &v = b.urge_curve.values;
+		switch (b.urge_curve.kind) {
+			case UrgeCurveDef::Kind::Constant:
+				r_manager.create_uc_constant(b.urge_curve_name, v[0]);
+				break;
+			case UrgeCurveDef::Kind::Linear:
+				r_manager.create_uc_linear(b.urge_curve_name, v[0], v[1]);
+				break;
+			case UrgeCurveDef::Kind::XInverse:
+				r_manager.create_uc_x_inverse(b.urge_curve_name, v[0], v[1], v[2], v[3]);
+				break;
+		}
+		// STAND-IN: no modifier set is handed over, where the pin passes the binding's named set; nothing reads it yet.
+		// Settle: keep the config's modifier sets alive beside the manager and pass the bound one.
+		std::string message;
+		if (r_manager.create(b.name, b.create_function, b.pattern, b.mode, b.urge_curve_name, nullptr, message) == 0) {
+			return core::make_error("ai config: Infantry " + b.name + ": " + message);
+		}
+		r_slots.push_back(PatternSlot{ r_manager.last_created(), b.weight });
+	}
+	return core::Status::success();
 }
 
 }

@@ -1,7 +1,9 @@
 #include "bf3/host/tdm_brain.h"
 
 #include "bf3/ai/behaviour/behaviours.h"
+#include "bf3/ai/bot/bot_patterns.h"
 #include "bf3/ai/main/ai_script.h"
+#include "bf3/ai/main/behaviour_manager.h"
 #include "bf3/core/util/finite.h"
 #include "bf3/core/util/key_values.h"
 #include "bf3/host/ai_bot_source.h"
@@ -248,6 +250,14 @@ core::Status load_bot_ai(const std::filesystem::path &p_root, std::string_view p
 	r_config.ai = loaded->settings;
 	r_config.strategic_areas = loaded->strategic_areas;
 	r_config.weapon_templates = loaded->weapon_templates;
+	core::Result<std::vector<ai::PatternBinding>> patterns = ai::pattern_bindings(*loaded);
+	if (!patterns) {
+		return patterns.error();
+	}
+	ai::BotBehaviourManager check(loaded->settings);
+	std::vector<ai::PatternSlot> slots;
+	BF3_TRY(ai::create_pattern_behaviours(check, *patterns, slots));
+	r_config.pattern_behaviours = std::move(*patterns);
 	return core::Status::success();
 }
 
