@@ -2079,8 +2079,23 @@ TEST_SUITE("ui-hud-screen") {
 			if (p_sid == kUiEnterVehicleSid) {
 				return std::string("TO ENTER VEHICLE");
 			}
+			if (p_sid == kUiEnterNamedSid) {
+				return std::string("TO ENTER {0:~}");
+			}
+			if (p_sid == "ID_P_VNAME_M1ABRAMS") {
+				return std::string("M1 ABRAMS");
+			}
 			return std::nullopt;
 		};
+		Result<ItemIconIndex> items = ItemIconIndex::read(*r->ui);
+		REQUIRE(items.ok());
+		const ItemIcon *m1a2 = items->find(959813303u);
+		REQUIRE_MESSAGE(m1a2 != nullptr, "ui/uivehiclemetadata names the M1A2's VehicleItemHash");
+		CHECK(m1a2->name_sid == "ID_P_VNAME_M1ABRAMS");
+		const std::string named = vehicle_enter_text(c.translate, m1a2->name_sid);
+		CHECK_MESSAGE(named == "TO ENTER M1 ABRAMS", "R12-U-hud D3 test vector 4");
+		CHECK(vehicle_enter_text(c.translate, "") == "TO ENTER VEHICLE");
+		CHECK(vehicle_enter_text(c.translate, "ID_P_VNAME_NONE") == "TO ENTER VEHICLE");
 		Screen h = initialized(*r, kHudSharedScreenPartition, m, c);
 		const std::string im = "instance1.InteractionManager_01";
 		const auto *api = dynamic_cast<HudIcon3DManagerApi *>(h.hud->controller(im));
@@ -2091,7 +2106,7 @@ TEST_SUITE("ui-hud-screen") {
 		place.shown = true;
 		place.x = 640.0f;
 		place.y = 400.0f;
-		world.tags = { vehicle_interaction_tag(5, place, true, "E") };
+		world.tags = { vehicle_interaction_tag(5, place, true, "E", named) };
 		h.hud->refresh(m);
 		REQUIRE(api->tag_paths().size() == 1);
 		const std::string tag = api->tag_paths().front();
@@ -2102,7 +2117,8 @@ TEST_SUITE("ui-hud-screen") {
 		CHECK(h.clip(tag).x() == doctest::Approx(640.0f));
 		CHECK(h.at(tag + ".leftTxt.txt.txt").text == "PRESS");
 		CHECK(h.at(tag + ".button.icon.label").text == "E");
-		CHECK(h.at(tag + ".middleTxt.txt.txt").text == "TO ENTER VEHICLE");
+		CHECK(h.at(tag + ".middleTxt.txt.txt").text == named);
+		CHECK_MESSAGE(h.at(tag + ".rightTxt.txt.txt").text == named, "the name shows beside the button");
 		CHECK(h.at(tag + ".button").visible);
 		CHECK_FALSE(h.at(tag + ".icon").visible);
 		CHECK(h.at(tag + ".leftTxt").frame == h.label(tag + ".leftTxt", "create"));
@@ -2117,7 +2133,7 @@ TEST_SUITE("ui-hud-screen") {
 		h.hud->refresh(m);
 		CHECK(h.at(tag).frame == h.label(tag, "remove"));
 		CHECK(frames_until(h, [&] { return h.scene->find_node(tag) == nullptr; }, 30) > 0);
-		world.tags = { vehicle_interaction_tag(6, place, false, "E") };
+		world.tags = { vehicle_interaction_tag(6, place, false, "E", named) };
 		h.hud->refresh(m);
 		REQUIRE(api->tag_paths().size() == 1);
 		const std::string away = api->tag_paths().front();
@@ -2129,9 +2145,8 @@ TEST_SUITE("ui-hud-screen") {
 		CHECK(h.at(away + ".leftTxt").frame == h.label(away + ".leftTxt", "create"));
 		CHECK(h.hud->stats().as2.failed_ops == 0);
 		row("interaction",
-				"hudscreen InteractionManager attaches Interaction for a vehicle target: PRESS [E] with the "
-				"side texts while looked at, TO ENTER VEHICLE in the middle text hidden behind the button, "
-				"remove when the target goes");
+				"hudscreen InteractionManager attaches Interaction for a vehicle target: PRESS [E] TO ENTER M1 "
+				"ABRAMS while looked at, the middle text hidden behind the button, remove when the target goes");
 	}
 
 	TEST_CASE("hud screen: squad order markers") {

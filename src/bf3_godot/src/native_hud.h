@@ -158,6 +158,7 @@ public:
 	const std::string &error() const { return error_; }
 	const bf3::core::ui::HudModel &model() const { return model_; }
 	const bf3::core::ui::HudClientState &client() const { return client_; }
+	void set_item_index(const bf3::core::ui::ItemIconIndex *p_items) { client_.items = p_items; }
 	bf3::core::Status open_screen(std::string_view p_partition) override;
 	bool show_screen(std::string_view p_partition) override;
 	bool hide_screen(std::string_view p_partition) override;

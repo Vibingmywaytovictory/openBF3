@@ -4,6 +4,7 @@
 
 #include "bf3/sim/commo.h"
 
+#include "bf3/core/ui/hud_icons.h"
 #include "bf3/core/ui/icon3d_placement.h"
 #include "bf3/core/ui/interaction_tag.h"
 #include "bf3/core/ui/nametags.h"
@@ -78,6 +79,7 @@ struct NativeInteraction {
 	float crosshair_stage = 0.0f;
 	bool looking_at = false;
 	std::string button;
+	std::string text;
 	core::ui::Icon3dPlacement placement;
 };
 
@@ -140,6 +142,7 @@ public:
 	void update_orders(const godot::Camera3D *p_camera, bool p_show, const core::ui::UiStage &p_stage,
 			core::ui::HudWorldTags &r_tags);
 	void update_interaction(const godot::Camera3D *p_camera, bool p_show, const core::ui::UiStage &p_stage,
+			const core::ui::ItemIconIndex *p_items, const core::ui::TranslateSid &p_translate,
 			core::ui::HudWorldTags &r_tags);
 	const std::optional<NativeInteraction> &interaction() const { return interaction_; }
 	const core::ui::Icon3dStyle &marker_style() const { return marker_style_; }

@@ -242,6 +242,7 @@ void tick_native_flow(GameState &r_game, TdmState &r_m, const host::Presentation
 			!r_game.native_hud->has_failed()) {
 		bf3::core::ui::HudClientState client = r_game.native_hud->client();
 		client.items = r_game.hud_items != nullptr ? r_game.hud_items->item_index() : nullptr;
+		r_game.native_hud->set_item_index(client.items);
 		client.squad_names = &r_m.squad_names;
 		screens->set_client(std::move(client));
 		r_m.native_client_set = true;

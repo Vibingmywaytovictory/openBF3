@@ -231,6 +231,7 @@ core::Result<std::shared_ptr<const LevelVehicles>> load_level_vehicles(const Lev
 			k.max_players = def->max_players;
 			k.minimap_icon = def->minimap_icon;
 			k.interaction_offset = def->interaction_offset;
+			k.item_hash = def->item_hash;
 			for (const core::gameplay::VehicleRadarSweepDef &r : def->radar_sweeps) {
 				if (r.seat < int(k.seats) && std::isfinite(r.radius) && r.radius > 0.0f && std::isfinite(r.interval) &&
 						r.interval > 0.0f && std::isfinite(r.speed_threshold)) {

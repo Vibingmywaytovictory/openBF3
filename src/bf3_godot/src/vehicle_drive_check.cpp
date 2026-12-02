@@ -152,7 +152,9 @@ std::optional<std::string> VehicleDriveRun::enter_prompt(const VehicleDriveInput
 			return s && s->visible;
 		};
 		const std::string left = text(".leftTxt.txt.txt"), key = text(".button.icon.label");
-		if (left.empty() || left.starts_with("ID_") || key.empty() || !shown(".button")) {
+		const std::string right = text(".rightTxt.txt.txt");
+		if (left.empty() || left.starts_with("ID_") || key.empty() || !shown(".button") ||
+				!right.starts_with("TO ENTER")) {
 			return std::nullopt;
 		}
 		const std::optional<NativeHudClipState> middle = p_in.hud->clip_state(view, tag + ".middleTxt");

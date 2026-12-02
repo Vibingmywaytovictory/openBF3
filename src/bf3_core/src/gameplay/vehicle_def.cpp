@@ -325,6 +325,7 @@ Result<VehicleDef> read_vehicle_def(
 	out.minimap_icon = text(budget, e, "HudData.MinimapIcon");
 	out.controllable_type = text(budget, e, "ControllableType");
 	out.interaction_offset = vec3(e, "InteractionOffset").value_or(core::Vec3{});
+	out.item_hash = uint32_t(int64_t(number_or(e, "HudData.VehicleItemHash", 0)));
 	if (const std::optional<EbxInstance> mesh = p_db.follow(e, "Mesh"); mesh && budget.take_type(mesh->data())) {
 		out.mesh = partition_name(budget, p_db, *mesh);
 	}

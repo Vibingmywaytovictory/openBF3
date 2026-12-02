@@ -6,6 +6,9 @@
 #include "bf3/core/ui/icon3d_placement.h"
 
 #include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
 #include <string_view>
 
 namespace bf3::core {
@@ -20,6 +23,11 @@ inline constexpr std::string_view kInteractionCompPartition = "ui/uicomponents/u
 // name from the client's item table the text ID_H_TO_ENTER_VEHICLE).
 inline constexpr int32_t kUiInteractionVehicleIcon = 9;
 inline constexpr std::string_view kUiEnterVehicleSid = "ID_H_TO_ENTER_VEHICLE";
+inline constexpr std::string_view kUiEnterNamedSid = "ID_H_TO_ENTER_";
+
+using TranslateSid = std::function<std::optional<std::string>(std::string_view)>;
+
+std::string vehicle_enter_text(const TranslateSid &p_translate, std::string_view p_name_sid);
 
 // SOURCE: bf3dump of MP_007's ui/uicomponents/uiinteractioncomp: every default in this block is that
 // UIInteractionCompData's value.
@@ -33,7 +41,7 @@ struct InteractionLookAt {
 Result<InteractionLookAt> read_interaction_look_at(
 		const EbxResolver &p_level, gameplay::WorkBudget *p_budget = nullptr);
 
-HudWorldTag vehicle_interaction_tag(
-		uint32_t p_id, const Icon3dPlacement &p_placement, bool p_looking_at, std::string_view p_button_text);
+HudWorldTag vehicle_interaction_tag(uint32_t p_id, const Icon3dPlacement &p_placement, bool p_looking_at,
+		std::string_view p_button_text, std::string_view p_text);
 
 }

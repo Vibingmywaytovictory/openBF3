@@ -70,6 +70,7 @@ struct LevelVehicleKind {
 	std::string name_sid;
 	std::string minimap_icon;
 	core::Vec3 interaction_offset{};
+	uint32_t item_hash = 0;
 	std::vector<LevelRadarSweep> radar_sweeps;
 };
 

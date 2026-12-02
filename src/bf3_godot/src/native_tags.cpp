@@ -346,8 +346,8 @@ void NativeTags::update_alerts(
 	}
 }
 
-void NativeTags::update_interaction(
-		const Camera3D *p_camera, bool p_show, const ui::UiStage &p_stage, ui::HudWorldTags &r_tags) {
+void NativeTags::update_interaction(const Camera3D *p_camera, bool p_show, const ui::UiStage &p_stage,
+		const ui::ItemIconIndex *p_items, const ui::TranslateSid &p_translate, ui::HudWorldTags &r_tags) {
 	interaction_.reset();
 	if (session_ == nullptr || !applied_ || !p_show || p_camera == nullptr || !p_camera->is_inside_tree() ||
 			!(p_stage.scale > 0.0f)) {
@@ -400,9 +400,15 @@ void NativeTags::update_interaction(
 			out.button = to_std(OS::get_singleton()->get_keycode_string(code));
 		}
 	}
+	// SOURCE: notes R12-U-hud D3 and ui/uivehiclemetadata (the UIVehicleDescription whose ItemIds hold the vehicle's
+	// VehicleHudData.VehicleItemHash names it; the M1A2's 959813303 gives ID_P_VNAME_M1ABRAMS).
+	// INFERRED: that item table is the client's. Settle: notes R12-U-hud NOT FOUND (the table behind VehicleItemHash).
+	const ui::ItemIcon *item = p_items != nullptr && kind.item_hash != 0 ? p_items->find(kind.item_hash) : nullptr;
+	out.text = ui::vehicle_enter_text(
+			p_translate, item != nullptr ? std::string_view(item->name_sid) : std::string_view());
 	if (out.placement.shown) {
 		r_tags.tags.push_back(ui::vehicle_interaction_tag(
-				kInteractionTagId + out.spawner, out.placement, out.looking_at, out.button));
+				kInteractionTagId + out.spawner, out.placement, out.looking_at, out.button, out.text));
 	}
 	interaction_ = out;
 }

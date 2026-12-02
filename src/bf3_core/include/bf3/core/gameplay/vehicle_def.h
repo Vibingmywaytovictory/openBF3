@@ -147,6 +147,7 @@ struct VehicleDef {
 	std::string minimap_icon;
 	std::string controllable_type;
 	core::Vec3 interaction_offset{};
+	uint32_t item_hash = 0;
 	std::string mesh;
 
 	float body_mass = 0;

@@ -2261,6 +2261,7 @@ TEST_SUITE("tables") {
 		CHECK(m1.interaction_offset[0] == Approx(0.0));
 		CHECK(m1.interaction_offset[1] == Approx(1.5));
 		CHECK(m1.interaction_offset[2] == Approx(0.0));
+		CHECK_MESSAGE(m1.item_hash == 959813303u, "notes R12-U-hud D3: djb2-xor of M1Abrams");
 		CHECK(m1.critical_damage_time == Approx(0.01));
 		CHECK(m1.pre_explosion_time == Approx(0.01));
 		CHECK(m1.regeneration_delay_multiplier == Approx(1));
