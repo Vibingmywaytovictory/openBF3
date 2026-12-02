@@ -1,5 +1,6 @@
 #include "bf3/core/gameplay/vehicle_def.h"
 
+#include "bf3/core/gameplay/logic_world.h"
 #include "bf3/core/gameplay/weapon_resolver.h"
 #include "bf3/core/ids.h"
 #include "bf3/core/level/level_transform.h"
@@ -283,6 +284,48 @@ Result<VehicleCameraDef> read_camera(WorkBudget &r_budget, const EbxResolver &p_
 		out.zoom_fade_in = static_cast<float>(number_or(alternate->data(), "FadeInDuration", 0));
 		if (const std::optional<EbxValue> hud = alternate->get("Hud"); hud && hud->as_struct()) {
 			out.zoom_hud = read_vehicle_hud_flags(p_db, *hud->as_struct());
+		}
+	}
+	return out;
+}
+
+// SOURCE: notes R12-U-seat A2 and its checker (a camera's ACTIVE output through a BoolToEvent's OnTrue / OnFalse
+// into a turret part's Hide / Show: the M1A2 CITV yaw hidden while the gunner's first-person camera is on).
+Result<std::vector<VehicleCameraTurretSwitch>> read_camera_turret_switches(const EbxResolver &p_db,
+		const EbxInstance &p_blueprint, std::span<const EbxInstance> p_cameras, const Layout &p_layout,
+		std::span<const int> p_turret_at, WorkBudget &r_budget) {
+	Result<LogicConnections> wires = LogicConnections::of(p_db, p_blueprint, r_budget);
+	if (!wires) {
+		return wires.error();
+	}
+	const int32_t on_true = field_id("OnTrue"), on_false = field_id("OnFalse");
+	const int32_t hide = field_id("Hide"), show = field_id("Show");
+	std::vector<VehicleCameraTurretSwitch> out;
+	BF3_TRY(r_budget.charge(p_cameras.size() * (wires->property.size() + 1)));
+	for (size_t camera = 0; camera < p_cameras.size(); ++camera) {
+		for (const LogicConnection &c : wires->property) {
+			if (!(c.source == p_cameras[camera]) || c.source_field != kCameraActiveOutput ||
+					!c.target.is_a("BoolToEventEntityData") || c.target_field != field_id("Value")) {
+				continue;
+			}
+			BF3_TRY(r_budget.charge(wires->event.size() * p_layout.nodes.size()));
+			for (const LogicConnection &e : wires->event) {
+				if (!(e.source == c.target) || (e.source_field != on_true && e.source_field != on_false) ||
+						(e.target_field != hide && e.target_field != show)) {
+					continue;
+				}
+				for (size_t n = 0; n < p_layout.nodes.size(); ++n) {
+					const bool hidden = (e.source_field == on_true) == (e.target_field == hide);
+					const auto same = [&](const VehicleCameraTurretSwitch &p_s) {
+						return p_s.camera == static_cast<int>(camera) && p_s.turret == p_turret_at[n] &&
+								p_s.hidden_while_active == hidden;
+					};
+					if (p_turret_at[n] >= 0 && p_layout.nodes[n].data == e.target &&
+							std::none_of(out.begin(), out.end(), same)) {
+						out.push_back({ static_cast<int>(camera), p_turret_at[n], hidden });
+					}
+				}
+			}
 		}
 	}
 	return out;
@@ -601,6 +644,12 @@ Result<VehicleDef> read_vehicle_def(
 		return make_error("vehicle " + name + ": hud: " + hud.error().message);
 	}
 	out.hud = std::move(*hud);
+	Result<std::vector<VehicleCameraTurretSwitch>> switches =
+			read_camera_turret_switches(p_db, blueprint, hud_cameras, layout, turret_at, budget);
+	if (!switches) {
+		return make_error("vehicle " + name + ": camera turret switches: " + switches.error().message);
+	}
+	out.camera_turret_switches = std::move(*switches);
 	std::vector<std::pair<EbxInstance, int>> active_turrets;
 	for (size_t i = 0; i < turret_nodes.size(); ++i) {
 		active_turrets.emplace_back(layout.nodes[static_cast<size_t>(turret_nodes[i])].data, static_cast<int>(i));

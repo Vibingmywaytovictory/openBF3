@@ -52,6 +52,7 @@ struct LevelVehicleKind {
 	std::vector<int> component_mesh_turrets;
 	std::vector<core::gameplay::VehiclePartTurretDef> part_turrets;
 	std::vector<uint16_t> unheld_parts;
+	std::vector<core::gameplay::VehicleCameraTurretSwitch> camera_turret_switches;
 	std::shared_ptr<const sim::vehicles::VehicleArmament> armament;
 	std::vector<uint16_t> weapon_defs;
 	sim::vehicles::VehicleDamageRule damage;

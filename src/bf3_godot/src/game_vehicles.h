@@ -88,6 +88,7 @@ struct GameVehicleTurretPart {
 	int turret = -1;
 	godot::Transform3D rest;
 	godot::Transform3D drawn;
+	bool visible = true;
 };
 
 struct GameVehicleView {
@@ -120,6 +121,7 @@ public:
 			float p_fov_deg, bool p_zoom, double p_dt, const sim::CollisionWorld *p_world);
 
 private:
+	void show_parts(uint16_t p_spawner);
 	void present_damage(std::span<const present::VehicleFxSight> p_sights,
 			const std::map<uint16_t, std::pair<godot::Transform3D, godot::Vector3>> &p_placed, double p_now_s,
 			Bf3GameFx &r_fx);
@@ -162,6 +164,7 @@ private:
 	std::vector<Husk> husks_;
 	host::VehicleWrecks wrecked_;
 	std::optional<OwnVehicleSeat> own_;
+	std::optional<std::pair<uint16_t, int>> own_camera_;
 	std::vector<SeatedSoldierRoot> seated_;
 	ChaseCamera chase_;
 	std::optional<std::array<uint32_t, 3>> chase_key_;

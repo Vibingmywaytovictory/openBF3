@@ -131,6 +131,12 @@ struct VehicleRadarSweepDef {
 	float speed_threshold = 0;
 };
 
+struct VehicleCameraTurretSwitch {
+	int camera = -1;
+	int turret = -1;
+	bool hidden_while_active = false;
+};
+
 struct VehiclePartTurretDef {
 	uint16_t part = 0;
 	int turret = -1;
@@ -206,6 +212,7 @@ struct VehicleDef {
 	std::vector<int> component_mesh_turrets;
 	std::vector<VehicleTurretDef> turrets;
 	std::vector<VehiclePartTurretDef> part_turrets;
+	std::vector<VehicleCameraTurretSwitch> camera_turret_switches;
 	std::vector<uint16_t> unheld_parts;
 	std::vector<VehicleWeaponDef> weapons;
 	std::vector<VehicleRadarSweepDef> radar_sweeps;

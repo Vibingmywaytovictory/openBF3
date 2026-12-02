@@ -365,6 +365,7 @@ void GameVehicles::step(
 						model.wheels[size_t(parts[p].wheel)], pose, size_t(parts[p].wheel), parts[p].rest));
 			}
 		}
+		show_parts(v.spawner);
 	}
 	for (auto it = shown_.begin(); it != shown_.end();) {
 		if (live.count(it->first) != 0) {
@@ -494,6 +495,44 @@ uint32_t GameVehicles::engine_effects(uint16_t p_spawner) const {
 			[p_spawner](const auto &p_e) { return p_e.first.first == p_spawner; }));
 }
 
+// SOURCE: notes R12-U-seat A2 checker (the CITV yaw part hidden on the client while the remote gunner's first-person
+// camera is the local player's camera; a hidden turret part hides the turrets it carries).
+void GameVehicles::show_parts(uint16_t p_spawner) {
+	const auto it = shown_.find(p_spawner);
+	if (it == shown_.end() || level_ == nullptr || it->second.kind >= level_->kinds.size()) {
+		return;
+	}
+	const host::LevelVehicleKind &kind = level_->kinds[it->second.kind];
+	if (kind.camera_turret_switches.empty()) {
+		return;
+	}
+	const int camera = own_camera_ && own_ && own_->spawner == p_spawner && own_camera_->first == p_spawner
+			? own_camera_->second
+			: -1;
+	const size_t turrets = kind.armament != nullptr ? kind.armament->turrets.size() : 0;
+	std::vector<bool> hidden(turrets, false);
+	for (const core::gameplay::VehicleCameraTurretSwitch &s : kind.camera_turret_switches) {
+		if (s.turret >= 0 && size_t(s.turret) < turrets && (s.camera == camera) == s.hidden_while_active) {
+			hidden[size_t(s.turret)] = true;
+		}
+	}
+	for (size_t t = 0; t < turrets; ++t) {
+		for (int up = kind.armament->turrets[t].parent; up >= 0 && size_t(up) < turrets && !hidden[t];
+				up = kind.armament->turrets[size_t(up)].parent) {
+			hidden[t] = hidden[size_t(up)];
+		}
+	}
+	const std::vector<Part> &parts = kinds_[it->second.kind].parts;
+	for (size_t p = 0; p < parts.size() && p < it->second.part_ids.size(); ++p) {
+		if (parts[p].turret < 0 || size_t(parts[p].turret) >= turrets) {
+			continue;
+		}
+		if (MeshInstance3D *mi = Object::cast_to<MeshInstance3D>(ObjectDB::get_instance(it->second.part_ids[p]))) {
+			mi->set_visible(!hidden[size_t(parts[p].turret)]);
+		}
+	}
+}
+
 std::optional<GameVehicleView> GameVehicles::view(uint16_t p_spawner) const {
 	const auto it = shown_.find(p_spawner);
 	if (it == shown_.end()) {
@@ -514,7 +553,8 @@ std::optional<GameVehicleView> GameVehicles::view(uint16_t p_spawner) const {
 			if (const MeshInstance3D *mi = parts[p].mesh.is_valid()
 							? Object::cast_to<MeshInstance3D>(ObjectDB::get_instance(it->second.part_ids[p]))
 							: nullptr) {
-				v.turret_parts.push_back(GameVehicleTurretPart{ parts[p].turret, parts[p].rest, mi->get_transform() });
+				v.turret_parts.push_back(
+						GameVehicleTurretPart{ parts[p].turret, parts[p].rest, mi->get_transform(), mi->is_visible() });
 			}
 			continue;
 		}
@@ -564,6 +604,10 @@ VehicleSeatView GameVehicles::seat_view(const OwnVehicleSeat &p_seat, uint32_t p
 	out.first_person = c.first_person;
 	out.camera_instance = c.instance;
 	out.hud_camera = c.hud_camera;
+	if (own_camera_ != std::optional<std::pair<uint16_t, int>>(std::pair{ p_seat.spawner, c.hud_camera })) {
+		own_camera_ = std::pair{ p_seat.spawner, c.hud_camera };
+		show_parts(p_seat.spawner);
+	}
 	const std::array<uint32_t, 3> view_key{ p_seat.spawner, p_seat.seat, index };
 	if (zoom_key_ != view_key) {
 		zoom_.reset();

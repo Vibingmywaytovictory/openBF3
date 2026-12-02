@@ -2883,6 +2883,7 @@ TEST_SUITE("tables-unlocks") {
 		summary("no grants", *plain);
 		summary("stats", stats);
 		CHECK_MESSAGE(stats.seats.size() == 2u, "vector 1: no stored stats, no seat 2");
+		CHECK_MESSAGE(stats.camera_turret_switches.empty(), "the CITV it hides is not loaded");
 		for (size_t seat = 0; seat < stats.seats.size(); ++seat) {
 			std::printf("unlocks: stats: M1A2 seat %zu carries %s SpottingComponentData\n", seat,
 					stats.seats[seat].spotting.empty() ? "no" : "a");
@@ -2925,6 +2926,30 @@ TEST_SUITE("tables-unlocks") {
 			CHECK(scalar_field(spotting, "SpottingFov") == std::optional<double>(5.0));
 			CHECK(scalar_field(spotting, "TimeRequiredToPassiveSpot") == std::optional<double>(2.0));
 			CHECK(scalar_field(spotting, "PassiveSpottingTimeInterval") == std::optional<double>(1.0));
+			for (const VehicleCameraDef &camera : d.seats[2].cameras) {
+				std::printf(
+						"unlocks: %s: seat 3 camera %d on turret %d, FieldOfView %.1f, RegularView %.1f, yaw limits "
+						"%.1f / %.1f, pitch %.1f / %.1f\n",
+						mode, camera.hud_camera, camera.turret, double(camera.field_of_view),
+						double(camera.regular_field_of_view), double(camera.left_yaw), double(camera.right_yaw),
+						double(camera.up_pitch), double(camera.down_pitch));
+			}
+			const VehicleCameraDef *gunner_1p = seat_camera(d, 1, true);
+			REQUIRE(gunner_1p != nullptr);
+			size_t citv_hides = 0;
+			for (const VehicleCameraTurretSwitch &sw : d.camera_turret_switches) {
+				REQUIRE(sw.turret >= 0);
+				REQUIRE(size_t(sw.turret) < d.turrets.size());
+				std::printf("unlocks: %s: camera %d %s turret %d (seat %d, parent %d, %s)\n", mode, sw.camera,
+						sw.hidden_while_active ? "hides" : "shows", sw.turret, d.turrets[size_t(sw.turret)].seat,
+						d.turrets[size_t(sw.turret)].parent, d.turrets[size_t(sw.turret)].rotation_input.c_str());
+				citv_hides += sw.camera == gunner_1p->hud_camera && sw.hidden_while_active &&
+								d.turrets[size_t(sw.turret)].seat == 2 &&
+								d.turrets[size_t(sw.turret)].rotation_input == "EIARoll"
+						? 1u
+						: 0u;
+			}
+			CHECK_MESSAGE(citv_hides == 1u, "R12-U-seat A2 checker: the gunner's 1P camera hides the CITV yaw");
 			CHECK_MESSAGE(weapon(d, "M1A2 Coax LMG") == nullptr, "vector 2: no client selection, no coax");
 		}
 		const VehicleDef black = load("blacklist\nMbtTankCommander");
