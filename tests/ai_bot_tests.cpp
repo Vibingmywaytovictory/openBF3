@@ -77,18 +77,22 @@ TEST_SUITE("ai-bot") {
 		CHECK(r.bot.activity() == InfantryActivity::Roam);
 		CHECK(r.body.calls == std::vector<std::string>{ "move_to 0" });
 
+		CHECK_FALSE(r.bot.is_firing());
 		r.body.s.heal_target = true;
 		CHECK(r.decide() == InfantryBehaviour::MedicAssist);
 		CHECK(r.bot.activity() == InfantryActivity::Support);
 		CHECK(r.body.calls == std::vector<std::string>{ "move_to_object 2", "trigger 4" });
+		CHECK(r.bot.is_firing());
 		r.body.s.heal_target = false;
 		r.body.s.supply_target = true;
 		CHECK(r.decide() == InfantryBehaviour::Resupply);
 		CHECK(r.bot.activity() == InfantryActivity::Support);
 		CHECK(r.body.calls == std::vector<std::string>{ "move_to_object 3", "trigger 5" });
+		CHECK(r.bot.is_firing());
 		r.body.s.supply_target = false;
 		r.body.s.call_medic = true;
 		CHECK(r.decide() == InfantryBehaviour::CallForMedic);
+		CHECK_FALSE(r.bot.is_firing());
 		CHECK(r.bot.activity() == InfantryActivity::CallMedic);
 		CHECK(r.body.calls == std::vector<std::string>{ "trigger 6", "move_to 4" });
 		r.body.s.call_medic = false;
@@ -145,6 +149,7 @@ TEST_SUITE("ai-bot") {
 		r.body.s.revive_target = true;
 		CHECK(r.decide() == InfantryBehaviour::Revive);
 		CHECK(r.bot.activity() == InfantryActivity::Revive);
+		CHECK(r.bot.is_firing());
 		CHECK(r.body.calls == std::vector<std::string>{ "move_to_object 1", "pose 1", "trigger 3" });
 		r.body.s.revive_target = false;
 

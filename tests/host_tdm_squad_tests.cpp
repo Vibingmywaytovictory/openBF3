@@ -378,13 +378,15 @@ Holds run_holds(const tt::TdmLevel &p_level, uint64_t p_seed) {
 
 TEST_SUITE("host-tdm-squads") {
 	TEST_CASE("bots-only TDM, seeds 1-3: every bot in a squad, members keep up with a leader who left its deploy "
-			  "point, outside a fight, bots spawn on squad mates, idle members press weapon slot 2") {
+			  "point, outside a fight, bots spawn on squad mates, and an idle member outside a fire, medic, revive or "
+			  "resupply plan presses weapon slot 2") {
 		tt::TdmLevel *level = tt::load_tdm_level_once();
 		if (level == nullptr) {
 			return;
 		}
 		const std::vector<Cohesion> runs = core::parallel_map<Cohesion>(
 				3, [&](size_t i) { return run_cohesion(*level, uint64_t(i + 1), true, kCohesionKills); }, 3);
+		uint64_t presses = 0;
 		for (size_t i = 0; i < runs.size(); ++i) {
 			const Cohesion &run = runs[i];
 			REQUIRE_MESSAGE(run.error.empty(), run.error);
@@ -411,8 +413,9 @@ TEST_SUITE("host-tdm-squads") {
 			CHECK(run.squad_spawns > 0u);
 			CHECK(run.on_leader > 0u);
 			CHECK(run.on_member == 0u);
-			CHECK(run.weapon_presses > 0u);
+			presses += run.weapon_presses;
 		}
+		CHECK(presses > 0u);
 	}
 	TEST_CASE("host-tdm-squads: install unchanged") {
 		tt::TdmLevel *level = tt::load_tdm_level_once();

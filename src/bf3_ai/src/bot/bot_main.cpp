@@ -137,11 +137,15 @@ void BotMain::call_for_medic() {
 	}
 }
 
-// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotActionPlan/BAPIWFire.cpp @c47317b (a fire plan's wrapper sets isFiring
-// from its construction to its destruction, whether or not a shot goes off).
-// INFERRED: the port's fire plan is the FireInfantery behaviour's plan. Settle: port BBPFire2d's BAPIWFire wrapper.
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotActionPlan/BAPIWFire.cpp @c47317b (a plan's wrapper sets isFiring from its
+// construction to its destruction; BBPFireInfantery, BBPMedicAssist and BBPRevive build one).
+// INFERRED: the port's plans of those behaviours (Resupply is MedicAssist's ammo arm) stand for the wrapped plans.
+// Settle: port the patterns' BAPIWFire wrappers.
 bool BotMain::is_firing() const {
-	return has_plan() && behaviour() == InfantryBehaviour::FireInfantery;
+	const InfantryBehaviour b = behaviour();
+	return has_plan() &&
+			(b == InfantryBehaviour::FireInfantery || b == InfantryBehaviour::MedicAssist ||
+					b == InfantryBehaviour::Revive || b == InfantryBehaviour::Resupply);
 }
 
 void BotMain::set_input(int p_input, float p_value) {
