@@ -81,6 +81,7 @@ struct Walk {
 	WorkBudget &budget;
 	VehicleSoundDef &out;
 	std::span<const PropertyLink> links;
+	const UnlockGrants *unlocks = nullptr;
 	size_t components = 0;
 	bool bad_transform = false;
 
@@ -135,7 +136,7 @@ struct Walk {
 			if (components >= kMaxVehicleComponents) {
 				return;
 			}
-			if (!active_component(component)) {
+			if (!active_component(db, component, unlocks)) {
 				continue;
 			}
 			++components;
@@ -167,7 +168,7 @@ struct Walk {
 }
 
 Result<VehicleSoundDef> read_vehicle_sounds(
-		const EbxResolver &p_db, std::string_view p_blueprint, WorkBudget *p_budget) {
+		const EbxResolver &p_db, std::string_view p_blueprint, WorkBudget *p_budget, const UnlockGrants *p_unlocks) {
 	WorkBudget own;
 	WorkBudget &budget = p_budget != nullptr ? *p_budget : own;
 	const std::string name = to_lower_ascii(p_blueprint);
@@ -188,12 +189,12 @@ Result<VehicleSoundDef> read_vehicle_sounds(
 		out.bullet_impact = ref_name(budget, p_db, s->data(), "BulletImpact");
 	}
 	const std::vector<PropertyLink> links = property_links(p_db, blueprint, budget);
-	Walk w{ p_db, budget, out, links };
+	Walk w{ p_db, budget, out, links, p_unlocks };
 	w.walk(*entity, level::LevelTransform::identity(), 0);
 	if (w.bad_transform) {
 		return make_error("vehicle sounds " + name + ": non-finite or out-of-range component Transform");
 	}
-	Result<VehicleDef> def = read_vehicle_def(p_db, name, &budget);
+	Result<VehicleDef> def = read_vehicle_def(p_db, name, &budget, p_unlocks);
 	if (!def) {
 		return make_error("vehicle sounds " + name + ": " + def.error().message);
 	}

@@ -36,19 +36,20 @@ struct Framed {
 	level::LevelTransform frame;
 };
 
-void frames(WorkBudget &r_budget, const EbxResolver &p_db, const EbxInstance &p_container,
-		const level::LevelTransform &p_parent, size_t p_depth, std::vector<Framed> &r_out) {
+void frames(WorkBudget &r_budget, const EbxResolver &p_db, const UnlockGrants *p_unlocks,
+		const EbxInstance &p_container, const level::LevelTransform &p_parent, size_t p_depth,
+		std::vector<Framed> &r_out) {
 	if (p_depth > kMaxVehicleComponentDepth) {
 		return;
 	}
 	for (const EbxInstance &c : follow_all(r_budget, p_db, p_container.data(), "Components")) {
-		if (r_out.size() >= kMaxVehicleComponents || !active_component(c)) {
+		if (r_out.size() >= kMaxVehicleComponents || !active_component(p_db, c, p_unlocks)) {
 			continue;
 		}
 		const Result<level::LevelTransform> local = component_transform(c);
 		const level::LevelTransform here = (local ? *local : level::LevelTransform::identity()).in_parent(p_parent);
 		r_out.push_back({ c, here });
-		frames(r_budget, p_db, c, here, p_depth + 1, r_out);
+		frames(r_budget, p_db, p_unlocks, c, here, p_depth + 1, r_out);
 	}
 }
 
@@ -343,7 +344,7 @@ Status read_wreck(const EbxResolver &p_db, const std::vector<Framed> &p_frames, 
 	const Result<level::LevelTransform> placed = component_transform(*banger);
 	w.transform = model_transform((placed ? *placed : level::LevelTransform::identity()).in_parent(chassis->frame));
 	std::vector<Framed> parts;
-	frames(r_budget, p_db, *banger, level::LevelTransform::identity(), 0, parts);
+	frames(r_budget, p_db, nullptr, *banger, level::LevelTransform::identity(), 0, parts);
 	Result<LogicConnections> logic = LogicConnections::of(p_db, *blueprint, r_budget);
 	if (!logic) {
 		return logic.error();
@@ -408,11 +409,11 @@ bool health_compare(HealthCompare p_op, float p_health, float p_threshold) {
 	return false;
 }
 
-Result<VehicleDamageVisualsDef> read_vehicle_damage_visuals(
-		const EbxResolver &p_db, const EbxInstance &p_blueprint, const EbxInstance &p_entity, WorkBudget &r_budget) {
+Result<VehicleDamageVisualsDef> read_vehicle_damage_visuals(const EbxResolver &p_db, const EbxInstance &p_blueprint,
+		const EbxInstance &p_entity, WorkBudget &r_budget, const UnlockGrants *p_unlocks) {
 	VehicleDamageVisualsDef out;
 	std::vector<Framed> all;
-	frames(r_budget, p_db, p_entity, level::LevelTransform::identity(), 0, all);
+	frames(r_budget, p_db, p_unlocks, p_entity, level::LevelTransform::identity(), 0, all);
 	Result<LogicConnections> vehicle = LogicConnections::of(p_db, p_blueprint, r_budget);
 	if (!vehicle) {
 		return vehicle.error();

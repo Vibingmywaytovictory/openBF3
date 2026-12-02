@@ -453,6 +453,15 @@ bool Bf3MatchHost::prepare_listen_server() {
 		}
 		server_config_.level.shared.vehicle_tuning = *tuning;
 	}
+	if (FileAccess::file_exists(kUnlockListConfig)) {
+		bf3::core::Result<bf3::core::gameplay::ServerUnlockSettings> unlocks =
+				bf3::core::gameplay::parse_unlock_settings(to_std(FileAccess::get_file_as_string(kUnlockListConfig)));
+		if (!unlocks) {
+			end_match(to_std(kUnlockListConfig) + ": " + unlocks.error().message);
+			return false;
+		}
+		server_config_.level.shared.unlocks = std::move(*unlocks);
+	}
 	server_config_.level.seed = seed_;
 	host::ServerRules &rules = server_config_.rules;
 	rules.deploy_screen = options.deploy_screen;

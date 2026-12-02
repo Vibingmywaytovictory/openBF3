@@ -2,6 +2,7 @@
 
 #include "bf3/core/ebx.h"
 #include "bf3/core/ebx_db.h"
+#include "bf3/core/gameplay/unlock_rules.h"
 #include "bf3/core/gameplay/work_budget.h"
 #include "bf3/core/level/level_transform.h"
 #include "bf3/core/result.h"
@@ -97,17 +98,19 @@ inline Result<level::LevelTransform> component_transform(const EbxInstance &p_co
 inline constexpr size_t kMaxVehicleComponents = 8192;
 inline constexpr size_t kMaxVehicleComponentDepth = 32;
 
-// SOURCE: notes R12-U-unlocks D (with no stored stats on an unranked server in the default mode a player holds no
-// coax gun), so only InvertUnlockTest keeps such a subtree.
-// INFERRED: the M1A2 commander seat is not held either, as a listed unlock's bit starts clear (notes R12-U-unlocks
-// checker B2). Settle: when the ServerUnlockSystem is created relative to the players.
-// STAND-IN: every other UnlockComponentData counts as not held, and the server's unlock mode is not read here.
-// Settle: the unlock test per occupant, once R12-U-unlocks' registry condition and R12-U-seat's "off" are found.
-inline bool active_component(const EbxInstance &p_component) {
+// SOURCE: notes R12-U-unlocks D (an UnlockComponentData is on while its unlock test passes, the test's result taken
+// XOR InvertUnlockTest); with no grants every unlock counts as not held, the server default of R12-U-unlocks C.
+// STAND-IN: a switched-off UnlockComponentData drops its whole subtree. Settle: what an inactive UnlockComponent does
+// to the components under it (notes R12-U-seat and R12-U-unlocks NOT FOUND).
+inline bool active_component(const EbxResolver &p_db, const EbxInstance &p_component, const UnlockGrants *p_unlocks) {
 	if (!p_component.is_a("ComponentData") || boolean(p_component.data(), "Excluded").value_or(false)) {
 		return false;
 	}
-	return !p_component.is_a("UnlockComponentData") || boolean(p_component.data(), "InvertUnlockTest").value_or(false);
+	if (!p_component.is_a("UnlockComponentData")) {
+		return true;
+	}
+	const bool held = p_unlocks != nullptr && p_unlocks->held(p_db, p_component);
+	return held != boolean(p_component.data(), "InvertUnlockTest").value_or(false);
 }
 
 inline std::string copy_text(WorkBudget &r_budget, std::string_view p_text) {

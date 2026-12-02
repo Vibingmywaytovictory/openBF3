@@ -65,6 +65,7 @@ class Layout {
 public:
 	std::vector<Node> nodes;
 	bool bad_transform = false;
+	const UnlockGrants *unlocks = nullptr;
 
 	void walk(WorkBudget &r_budget, const EbxResolver &p_db, const EbxInstance &p_container, int p_parent,
 			size_t p_depth, const level::LevelTransform &p_frame = level::LevelTransform::identity()) {
@@ -75,7 +76,7 @@ public:
 			if (nodes.size() >= kMaxVehicleComponents) {
 				return;
 			}
-			if (!active_component(component)) {
+			if (!active_component(p_db, component, unlocks)) {
 				continue;
 			}
 			const int at = static_cast<int>(nodes.size());
@@ -173,7 +174,8 @@ struct PartRiders {
 // INFERRED: a HealthStateData's PartIndex is the main mesh's part index, as the M1A2's and T-90's turret parts
 // sit at their turrets' pivots. Settle: a note on HealthStateData.PartIndex.
 void ride_turrets(WorkBudget &r_budget, const EbxResolver &p_db, const EbxInstance &p_container, int p_turret,
-		bool p_held, size_t p_depth, std::span<const std::pair<EbxInstance, int>> p_turrets, PartRiders &r_out) {
+		bool p_held, size_t p_depth, std::span<const std::pair<EbxInstance, int>> p_turrets,
+		const UnlockGrants *p_unlocks, PartRiders &r_out) {
 	if (p_depth > kMaxVehicleComponentDepth) {
 		return;
 	}
@@ -181,7 +183,7 @@ void ride_turrets(WorkBudget &r_budget, const EbxResolver &p_db, const EbxInstan
 		if (!component.is_a("ComponentData") || boolean(component.data(), "Excluded").value_or(false)) {
 			continue;
 		}
-		const bool held = p_held && active_component(component);
+		const bool held = p_held && active_component(p_db, component, p_unlocks);
 		int turret = p_turret;
 		for (const auto &[node, index] : p_turrets) {
 			turret = node == component ? index : turret;
@@ -202,7 +204,7 @@ void ride_turrets(WorkBudget &r_budget, const EbxResolver &p_db, const EbxInstan
 				r_out.turrets.push_back(VehiclePartTurretDef{ part, turret });
 			}
 		}
-		ride_turrets(r_budget, p_db, component, turret, held, p_depth + 1, p_turrets, r_out);
+		ride_turrets(r_budget, p_db, component, turret, held, p_depth + 1, p_turrets, p_unlocks, r_out);
 	}
 }
 
@@ -299,7 +301,8 @@ const VehicleSeatDef *VehicleDef::driver() const {
 	return nullptr;
 }
 
-Result<VehicleDef> read_vehicle_def(const EbxResolver &p_db, std::string_view p_blueprint, WorkBudget *p_budget) {
+Result<VehicleDef> read_vehicle_def(
+		const EbxResolver &p_db, std::string_view p_blueprint, WorkBudget *p_budget, const UnlockGrants *p_unlocks) {
 	WorkBudget own;
 	WorkBudget &budget = p_budget != nullptr ? *p_budget : own;
 	const std::string name = to_lower_ascii(p_blueprint);
@@ -378,7 +381,7 @@ Result<VehicleDef> read_vehicle_def(const EbxResolver &p_db, std::string_view p_
 		return make_error("vehicle " + name + ": disabled input: " + disabled.error().message);
 	}
 	out.disabled_input = std::move(*disabled);
-	Result<VehicleDamageVisualsDef> visuals = read_vehicle_damage_visuals(p_db, blueprint, *entity, budget);
+	Result<VehicleDamageVisualsDef> visuals = read_vehicle_damage_visuals(p_db, blueprint, *entity, budget, p_unlocks);
 	if (!visuals) {
 		return make_error("vehicle " + name + ": damage visuals: " + visuals.error().message);
 	}
@@ -397,6 +400,7 @@ Result<VehicleDef> read_vehicle_def(const EbxResolver &p_db, std::string_view p_
 	}
 
 	Layout layout;
+	layout.unlocks = p_unlocks;
 	layout.walk(budget, p_db, *entity, -1, 0);
 	if (layout.bad_transform) {
 		return make_error("vehicle " + name + ": non-finite or out-of-range component Transform");
@@ -570,7 +574,7 @@ Result<VehicleDef> read_vehicle_def(const EbxResolver &p_db, std::string_view p_
 		active_turrets.emplace_back(layout.nodes[static_cast<size_t>(turret_nodes[i])].data, static_cast<int>(i));
 	}
 	PartRiders riders;
-	ride_turrets(budget, p_db, *entity, -1, true, 0, active_turrets, riders);
+	ride_turrets(budget, p_db, *entity, -1, true, 0, active_turrets, p_unlocks, riders);
 	out.part_turrets = std::move(riders.turrets);
 	for (const uint16_t part : riders.unheld) {
 		if (std::find(riders.held.begin(), riders.held.end(), part) == riders.held.end()) {

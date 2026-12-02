@@ -21,7 +21,8 @@ core::Result<VehicleAudioAssets> load_vehicle_audio(
 	std::vector<std::string> names;
 	size_t failures = 0;
 	for (const host::LevelVehicleKind &k : p_level.kinds) {
-		core::Result<core::gameplay::VehicleSoundDef> def = core::gameplay::read_vehicle_sounds(p_db, k.blueprint);
+		core::Result<core::gameplay::VehicleSoundDef> def =
+				core::gameplay::read_vehicle_sounds(p_db, k.blueprint, nullptr, p_level.unlocks.get());
 		if (!def) {
 			return def.error();
 		}

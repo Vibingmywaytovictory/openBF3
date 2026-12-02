@@ -334,6 +334,9 @@ void Bf3LevelSession::_ready() {
 	if (FileAccess::file_exists(kVehicleTuningConfig)) {
 		vehicle_tuning_text_ = to_std(FileAccess::get_file_as_string(kVehicleTuningConfig));
 	}
+	if (FileAccess::file_exists(kUnlockListConfig)) {
+		unlock_list_text_ = to_std(FileAccess::get_file_as_string(kUnlockListConfig));
+	}
 	if (bots_ > 0) {
 		UtilityFunctions::print(to_godot("[bots] bots " + std::to_string(bots_) + (nav_overlay_ ? ", nav overlay on (F7)" : "")));
 	}
@@ -458,6 +461,13 @@ void Bf3LevelSession::run_loader() {
 		}
 		level_options.shared.vehicle_tuning = *tuning;
 	}
+	bf3::core::Result<bf3::core::gameplay::ServerUnlockSettings> unlocks =
+			bf3::core::gameplay::parse_unlock_settings(unlock_list_text_);
+	if (!unlocks) {
+		fail(to_std(kUnlockListConfig) + ": " + unlocks.error().message);
+		return;
+	}
+	level_options.shared.unlocks = std::move(*unlocks);
 	level_options.bots = bots_ > 0;
 	level_options.synthetic_spawns = bots_;
 	level_options.seed = seed_;

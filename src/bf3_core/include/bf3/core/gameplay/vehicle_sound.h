@@ -71,7 +71,8 @@ struct VehicleSoundDef {
 	std::vector<VehicleSoundField> others;
 };
 
-Result<VehicleSoundDef> read_vehicle_sounds(
-		const EbxResolver &p_db, std::string_view p_blueprint, WorkBudget *p_budget = nullptr);
+class UnlockGrants;
 
+Result<VehicleSoundDef> read_vehicle_sounds(const EbxResolver &p_db, std::string_view p_blueprint,
+		WorkBudget *p_budget = nullptr, const UnlockGrants *p_unlocks = nullptr);
 }

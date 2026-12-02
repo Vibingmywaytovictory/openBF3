@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bf3/core/gameplay/logic_graph.h"
+#include "bf3/core/gameplay/unlock_rules.h"
 #include "bf3/core/gameplay/vehicle_def.h"
 #include "bf3/core/gameplay/weapon_def.h"
 #include "bf3/core/result.h"
@@ -90,6 +91,7 @@ struct LevelVehicles {
 	std::vector<std::string> notes;
 	sim::VehicleTuning tuning;
 	std::vector<core::gameplay::WeaponDef> weapons;
+	std::shared_ptr<const core::gameplay::UnlockGrants> unlocks;
 };
 
 // STAND-IN: a vehicle spawns 0.1 m above its spawner; hand-picked. Settle: the spawner's own placement rule.
@@ -118,6 +120,7 @@ inline constexpr int kOnlyPrimaryEntry = 1;
 inline constexpr int kPrimaryEntryClass = 0;
 
 core::Result<std::shared_ptr<const LevelVehicles>> load_level_vehicles(const LevelDatabase &p_db,
-		const sim::VehicleTuning &p_tuning, const core::gameplay::LogicGraph *p_graph = nullptr);
+		const sim::VehicleTuning &p_tuning, const core::gameplay::LogicGraph *p_graph = nullptr,
+		const core::gameplay::ServerUnlockSettings &p_unlocks = {});
 
 }

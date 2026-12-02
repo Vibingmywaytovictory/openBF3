@@ -642,9 +642,11 @@ size_t collision_body_index(std::span<const core::gameplay::DriveRigidBodyDef> p
 
 }
 
-core::Result<std::shared_ptr<const VehicleModel>> load_vehicle_model(const core::EbxResolver &p_db, const core::LevelMount &p_mount, std::string_view p_blueprint,
-		const VehicleTuning &p_tuning, core::gameplay::WorkBudget *p_budget) {
-	core::Result<core::gameplay::VehicleDriveDef> def = core::gameplay::read_vehicle_drive_def(p_db, p_blueprint, p_budget);
+core::Result<std::shared_ptr<const VehicleModel>> load_vehicle_model(const core::EbxResolver &p_db,
+		const core::LevelMount &p_mount, std::string_view p_blueprint, const VehicleTuning &p_tuning,
+		core::gameplay::WorkBudget *p_budget, const core::gameplay::UnlockGrants *p_unlocks) {
+	core::Result<core::gameplay::VehicleDriveDef> def =
+			core::gameplay::read_vehicle_drive_def(p_db, p_blueprint, p_budget, p_unlocks);
 	BF3_TRY(def);
 	if (def->physics_asset.empty()) {
 		return core::make_error("vehicle model " + def->blueprint + ": no physics asset");

@@ -24,6 +24,7 @@ class EbxResolver;
 }
 namespace bf3::core::gameplay {
 struct VehicleDriveDef;
+class UnlockGrants;
 class WorkBudget;
 }
 
@@ -188,8 +189,9 @@ core::Result<std::shared_ptr<const VehicleModel>> build_vehicle_model(const core
 		std::span<const ChassisPieceSource> p_chassis, const VehicleTuning &p_tuning,
 		const std::optional<vehicles::ChassisVolume> &p_volume = std::nullopt);
 
-core::Result<std::shared_ptr<const VehicleModel>> load_vehicle_model(const core::EbxResolver &p_db, const core::LevelMount &p_mount,
-		std::string_view p_blueprint, const VehicleTuning &p_tuning, core::gameplay::WorkBudget *p_budget = nullptr);
+core::Result<std::shared_ptr<const VehicleModel>> load_vehicle_model(const core::EbxResolver &p_db,
+		const core::LevelMount &p_mount, std::string_view p_blueprint, const VehicleTuning &p_tuning,
+		core::gameplay::WorkBudget *p_budget = nullptr, const core::gameplay::UnlockGrants *p_unlocks = nullptr);
 
 float vehicle_steer_sensitivity(const VehicleModel &p_model, float p_speed);
 

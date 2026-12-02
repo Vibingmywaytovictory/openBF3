@@ -1,11 +1,16 @@
 #pragma once
 
 #include "bf3/core/ebx.h"
+#include "bf3/core/ebx_db.h"
 #include "bf3/core/gameplay/kit_def.h"
+#include "bf3/core/gameplay/work_budget.h"
 #include "bf3/core/result.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace bf3::core::gameplay {
@@ -55,5 +60,31 @@ Result<UnlockFacts> read_unlock_facts(const EbxInstance &p_unlock, const UnlockP
 bool unlock_bit(const ServerUnlockSettings &p_settings, const UnlockFacts &p_unlock);
 
 bool unlock_held(const ServerUnlockSettings &p_settings, const UnlockFacts &p_unlock, const UnlockHolder &p_holder);
+
+// SOURCE: notes R12-U-unlocks C1 and C2 (the mode names all, common, none, stats, list and blacklist; at most 500 list
+// names of at most 64 characters).
+inline constexpr size_t kMaxUnlockListNames = 500;
+inline constexpr size_t kMaxUnlockNameLength = 64;
+
+const char *unlock_mode_name(UnlockMode p_mode);
+std::optional<UnlockMode> unlock_mode_named(std::string_view p_name);
+
+Result<ServerUnlockSettings> parse_unlock_settings(std::string_view p_text);
+
+class UnlockGrants {
+public:
+	UnlockGrants() = default;
+	UnlockGrants(ServerUnlockSettings p_settings, UnlockProgression p_progression);
+
+	const ServerUnlockSettings &settings() const { return settings_; }
+	bool held(const EbxResolver &p_db, const EbxInstance &p_unlock_component) const;
+
+private:
+	ServerUnlockSettings settings_;
+	UnlockProgression progression_;
+};
+
+Result<UnlockGrants> read_unlock_grants(
+		const EbxResolver &p_db, const ServerUnlockSettings &p_settings, WorkBudget *p_budget = nullptr);
 
 }

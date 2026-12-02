@@ -176,6 +176,8 @@ struct VehicleDriveDef {
 	size_t components = 0;
 };
 
-Result<VehicleDriveDef> read_vehicle_drive_def(const EbxResolver &p_db, std::string_view p_blueprint, WorkBudget *p_budget = nullptr);
+class UnlockGrants;
 
+Result<VehicleDriveDef> read_vehicle_drive_def(const EbxResolver &p_db, std::string_view p_blueprint,
+		WorkBudget *p_budget = nullptr, const UnlockGrants *p_unlocks = nullptr);
 }

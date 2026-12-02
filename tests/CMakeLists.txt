@@ -207,6 +207,8 @@ set_tests_properties(core.gameplay.tables PROPERTIES SKIP_RETURN_CODE 77)
 set_tests_properties(core.gameplay.tables.unit core.gameplay.tables PROPERTIES TIMEOUT 600)
 add_test(NAME core.gameplay.tables.entry COMMAND test_gameplay_tables --test-suite=tables-entry)
 add_test(NAME core.gameplay.tables.unlocks COMMAND test_gameplay_tables --test-suite=tables-unlocks)
+target_compile_definitions(test_gameplay_tables PRIVATE
+    "OPENBF3_UNLOCK_LIST_CFG=\"${CMAKE_SOURCE_DIR}/bf3-opensource/config/unlock_list.cfg\"")
 set_tests_properties(core.gameplay.tables.entry core.gameplay.tables.unlocks PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 if(OPENBF3_ASAN)
     set_tests_properties(core.gameplay.tables.unit PROPERTIES RUN_SERIAL TRUE)

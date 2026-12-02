@@ -203,7 +203,10 @@ struct VehicleDef {
 	const VehicleSeatDef *driver() const;
 };
 
-Result<VehicleDef> read_vehicle_def(const EbxResolver &p_db, std::string_view p_blueprint, WorkBudget *p_budget = nullptr);
+class UnlockGrants;
+
+Result<VehicleDef> read_vehicle_def(const EbxResolver &p_db, std::string_view p_blueprint,
+		WorkBudget *p_budget = nullptr, const UnlockGrants *p_unlocks = nullptr);
 
 Result<std::vector<VehicleInputModifierDef>> read_disabled_input(
 		const EbxResolver &p_db, const EbxInstance &p_blueprint, const EbxInstance &p_entity, WorkBudget &r_budget);

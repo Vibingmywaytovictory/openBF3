@@ -665,7 +665,7 @@ core::Status load_shared_tdm(const LevelDatabase &p_db, const SharedLoadOptions 
 		params->under_fire = std::move(*under_fire);
 	}
 	core::Result<std::shared_ptr<const LevelVehicles>> vehicles =
-			load_level_vehicles(p_db, p_options.vehicle_tuning, shared_graph.get());
+			load_level_vehicles(p_db, p_options.vehicle_tuning, shared_graph.get(), p_options.unlocks);
 	if (!vehicles) {
 		return core::error_at("tdm", vehicles.error());
 	}

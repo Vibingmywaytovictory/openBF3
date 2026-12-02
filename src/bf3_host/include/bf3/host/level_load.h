@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bf3/core/cache/digest.h"
+#include "bf3/core/gameplay/unlock_rules.h"
 #include "bf3/core/level/eor_camera.h"
 #include "bf3/core/level/spawn_points.h"
 #include "bf3/core/result.h"
@@ -141,6 +142,7 @@ struct SharedLoadOptions {
 	unsigned threads = 0;
 	sim::MotorTuning tuning;
 	sim::VehicleTuning vehicle_tuning;
+	core::gameplay::ServerUnlockSettings unlocks;
 
 	bool gunplay = false;
 

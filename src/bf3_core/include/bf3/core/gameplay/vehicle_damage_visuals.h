@@ -63,8 +63,10 @@ struct VehicleDamageVisualsDef {
 	size_t unresolved = 0;
 };
 
-Result<VehicleDamageVisualsDef> read_vehicle_damage_visuals(
-		const EbxResolver &p_db, const EbxInstance &p_blueprint, const EbxInstance &p_entity, WorkBudget &r_budget);
+class UnlockGrants;
+
+Result<VehicleDamageVisualsDef> read_vehicle_damage_visuals(const EbxResolver &p_db, const EbxInstance &p_blueprint,
+		const EbxInstance &p_entity, WorkBudget &r_budget, const UnlockGrants *p_unlocks = nullptr);
 
 std::vector<bool> roll_wreck_effects(const VehicleWreckDef &p_wreck, uint64_t p_seed);
 

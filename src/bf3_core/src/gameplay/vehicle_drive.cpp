@@ -113,8 +113,8 @@ InputAxisDef read_axis(Numbers &r_n, const EbxStruct &p_input, const char *p_axi
 
 class DriveReader {
 public:
-	DriveReader(WorkBudget &r_budget, const EbxResolver &p_db, std::string p_name) :
-			budget_(r_budget), db_(p_db), numbers_("vehicle drive " + p_name) {}
+	DriveReader(WorkBudget &r_budget, const EbxResolver &p_db, std::string p_name, const UnlockGrants *p_unlocks) :
+			budget_(r_budget), db_(p_db), unlocks_(p_unlocks), numbers_("vehicle drive " + p_name) {}
 
 	VehicleDriveDef out;
 
@@ -131,7 +131,7 @@ public:
 				numbers_.fail_message("more than " + std::to_string(kMaxVehicleComponents) + " components");
 				return;
 			}
-			if (!active_component(component)) {
+			if (!active_component(db_, component, unlocks_)) {
 				continue;
 			}
 			++components_;
@@ -476,6 +476,7 @@ private:
 
 	WorkBudget &budget_;
 	const EbxResolver &db_;
+	const UnlockGrants *unlocks_ = nullptr;
 	Numbers numbers_;
 	size_t components_ = 0;
 	bool chassis_read_ = false;
@@ -484,7 +485,8 @@ private:
 
 }
 
-Result<VehicleDriveDef> read_vehicle_drive_def(const EbxResolver &p_db, std::string_view p_blueprint, WorkBudget *p_budget) {
+Result<VehicleDriveDef> read_vehicle_drive_def(
+		const EbxResolver &p_db, std::string_view p_blueprint, WorkBudget *p_budget, const UnlockGrants *p_unlocks) {
 	WorkBudget own;
 	WorkBudget &budget = p_budget != nullptr ? *p_budget : own;
 	const std::string name = to_lower_ascii(p_blueprint);
@@ -499,7 +501,7 @@ Result<VehicleDriveDef> read_vehicle_drive_def(const EbxResolver &p_db, std::str
 		return make_error("vehicle drive: `" + name + "` has no VehicleEntityData (primary " + std::string(blueprint.type_name()) + ")");
 	}
 	BF3_TRY(budget.charge_type(entity->data()));
-	DriveReader reader(budget, p_db, name);
+	DriveReader reader(budget, p_db, name, p_unlocks);
 	reader.out.blueprint = name;
 	reader.walk(*entity, level::LevelTransform::identity(), 0);
 	reader.read_physics(entity->data());

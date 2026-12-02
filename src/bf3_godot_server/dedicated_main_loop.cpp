@@ -329,6 +329,15 @@ bool DedicatedMainLoop::start(std::string &r_error) {
 		}
 		config.level.shared.vehicle_tuning = *tuning;
 	}
+	if (const std::string list = config_path(config_file("unlock_list.cfg").c_str()); !list.empty()) {
+		core::Result<core::gameplay::ServerUnlockSettings> unlocks =
+				core::gameplay::parse_unlock_settings(to_std(FileAccess::get_file_as_string(to_godot(list))));
+		if (!unlocks) {
+			r_error = list + ": " + unlocks.error().message;
+			return false;
+		}
+		config.level.shared.unlocks = std::move(*unlocks);
+	}
 	config.level.seed = args_.rules.seed;
 	config.rules = args_.rules;
 	config.bind_ip = args_.bind_ip;

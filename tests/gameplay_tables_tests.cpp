@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <functional>
 #include <iterator>
 #include <memory>
@@ -2709,6 +2710,15 @@ TEST_SUITE("tables-entry") {
 	}
 }
 
+namespace {
+
+std::string text_of(const char *p_path) {
+	std::ifstream in(p_path, std::ios::binary);
+	return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+}
+
 TEST_SUITE("tables-unlocks") {
 	TEST_CASE("gameplay: the M1A2 commander seat and the coax guns a fresh player holds under each unlock mode and "
 			  "console value (notes R12-U-unlocks A to D and their test vectors)") {
@@ -2798,5 +2808,128 @@ TEST_SUITE("tables-unlocks") {
 		CHECK(unlock_held(specified, coax[0], human));
 		CHECK_FALSE(unlock_held(specified, coax[1], human));
 		CHECK_FALSE(unlock_held(specified, commander, human));
+	}
+
+	TEST_CASE("gameplay: the unlock list reads its mode, names and console values (notes R12-U-unlocks C1, A); the "
+			  "shipped config is BF3's default, stats") {
+		const Result<ServerUnlockSettings> shipped = parse_unlock_settings(text_of(OPENBF3_UNLOCK_LIST_CFG));
+		REQUIRE_MESSAGE(shipped.ok(), (shipped.ok() ? std::string() : shipped.error().message));
+		CHECK(shipped->mode == UnlockMode::Stats);
+		CHECK(shipped->list.empty());
+		CHECK_FALSE(shipped->enable_all);
+		CHECK(shipped->enable_specified.empty());
+
+		const Result<ServerUnlockSettings> empty = parse_unlock_settings("");
+		REQUIRE(empty.ok());
+		CHECK_MESSAGE(empty->mode == UnlockMode::Stats, "C1: no file leaves mode stats");
+		const Result<ServerUnlockSettings> list =
+				parse_unlock_settings("# admin list\r\nlist\r\nMbtTankCommander\r\n\r\nPlayer.EnableSpecifiedUnlocks "
+									  "MbtCoaxLMG\r\nPlayer.EnableAllUnlocks 0\r\n");
+		REQUIRE_MESSAGE(list.ok(), (list.ok() ? std::string() : list.error().message));
+		CHECK(list->mode == UnlockMode::List);
+		CHECK(list->list == std::vector<std::string>{ "MbtTankCommander" });
+		CHECK(list->enable_specified == std::vector<std::string>{ "MbtCoaxLMG" });
+		CHECK_FALSE(list->enable_all);
+		for (const char *mode : { "all", "common", "none", "stats", "list", "blacklist" }) {
+			const Result<ServerUnlockSettings> s = parse_unlock_settings(mode);
+			REQUIRE(s.ok());
+			CHECK(std::string(unlock_mode_name(s->mode)) == mode);
+		}
+		CHECK_FALSE(parse_unlock_settings("ranked").ok());
+		CHECK_FALSE(parse_unlock_settings("list\nA\nA").ok());
+		CHECK_FALSE(parse_unlock_settings("list\n" + std::string(kMaxUnlockNameLength + 1, 'x')).ok());
+		CHECK_FALSE(parse_unlock_settings("Player.EnableAllUnlocks maybe").ok());
+	}
+
+	TEST_CASE("gameplay: MP_007's M1A2 under each unlock mode: seat 2 (the commander's CITV) only where "
+			  "MbtTankCommander's bit is set, a coax only through the console values (notes R12-U-unlocks B5, D, "
+			  "R12-U-seat A)") {
+		Mounted m;
+		if (!open_or_skip(m)) {
+			return;
+		}
+		const std::unique_ptr<EbxLibrary> lib = open_level(m, "MP_007");
+		const auto load = [&](const char *p_text) {
+			const Result<ServerUnlockSettings> settings = parse_unlock_settings(p_text);
+			REQUIRE(settings.ok());
+			const Result<UnlockGrants> grants = read_unlock_grants(*lib, *settings);
+			REQUIRE_MESSAGE(grants.ok(), (grants.ok() ? std::string() : grants.error().message));
+			Result<VehicleDef> def = read_vehicle_def(*lib, "vehicles/m1a2/m1abrams", nullptr, &*grants);
+			REQUIRE_MESSAGE(def.ok(), (def.ok() ? std::string() : def.error().message));
+			return *def;
+		};
+		const auto weapon = [](const VehicleDef &p_def, std::string_view p_name) -> const VehicleWeaponDef * {
+			for (const VehicleWeaponDef &w : p_def.weapons) {
+				if (w.damage_giver_name == p_name) {
+					return &w;
+				}
+			}
+			return nullptr;
+		};
+		const auto summary = [&](const char *p_mode, const VehicleDef &p_def) {
+			std::string names;
+			for (const VehicleWeaponDef &w : p_def.weapons) {
+				names += " [" + w.damage_giver_name + " seat " + std::to_string(w.seat) + "]";
+			}
+			std::printf("unlocks: %s: M1A2 %zu seats, %zu turrets, %zu components;%s\n", p_mode, p_def.seats.size(),
+					p_def.turrets.size(), p_def.components, names.c_str());
+		};
+
+		const Result<VehicleDef> plain = read_vehicle_def(*lib, "vehicles/m1a2/m1abrams");
+		REQUIRE(plain.ok());
+		const VehicleDef stats = load("stats");
+		summary("no grants", *plain);
+		summary("stats", stats);
+		CHECK_MESSAGE(stats.seats.size() == 2u, "vector 1: no stored stats, no seat 2");
+		CHECK(stats.components == plain->components);
+		CHECK(stats.weapons.size() == plain->weapons.size());
+		CHECK(load("none").components == plain->components);
+
+		for (const char *mode : { "all", "common", "list\nMbtTankCommander" }) {
+			const VehicleDef d = load(mode);
+			summary(mode, d);
+			REQUIRE_MESSAGE(d.seats.size() == 3u, mode);
+			CHECK(d.seats[2].entry_order == 2);
+			CHECK(d.seats[2].seat_type == "EST_Passenger");
+			CHECK(d.seats[2].entry_radius == doctest::Approx(5.0f));
+			const VehicleWeaponDef *citv = weapon(d, "M1A2 CITV Laser Designator");
+			REQUIRE(citv != nullptr);
+			CHECK(citv->seat == 2);
+			CHECK(citv->turret >= 0);
+			CHECK(d.turrets.size() == stats.turrets.size() + 3u);
+			REQUIRE_FALSE(d.seats[2].cameras.empty());
+			size_t citv_switches = 0;
+			for (const VehicleHudSwitch &s : d.hud.switches) {
+				for (const VehicleHudTerm &term : s.terms) {
+					for (const VehicleCameraDef &camera : d.seats[2].cameras) {
+						citv_switches += camera.hud_camera >= 0 && term.camera == uint32_t(camera.hud_camera) ? 1u : 0u;
+					}
+				}
+			}
+			std::printf("unlocks: %s: %zu HUD switch terms on the commander's cameras of %zu switches\n", mode,
+					citv_switches, d.hud.switches.size());
+			CHECK_MESSAGE(citv_switches > 0, "R12-U-seat A2: the CITV camera's ACTIVE drives the HUD");
+			CHECK_MESSAGE(weapon(d, "M1A2 Coax LMG") == nullptr, "vector 2: no client selection, no coax");
+		}
+		const VehicleDef black = load("blacklist\nMbtTankCommander");
+		CHECK_MESSAGE(black.seats.size() == 2u, "vector 5: blacklisted, seat 2 stays closed");
+
+		const VehicleDef lmg = load("stats\nPlayer.EnableSpecifiedUnlocks MbtCoaxLMG");
+		summary("stats + EnableSpecifiedUnlocks MbtCoaxLMG", lmg);
+		CHECK(lmg.seats.size() == 2u);
+		const VehicleWeaponDef *coax = weapon(lmg, "M1A2 Coax LMG");
+		REQUIRE_MESSAGE(coax != nullptr, "A b: a specified unlock is held whatever the mode");
+		CHECK(coax->seat == 0);
+		CHECK_MESSAGE(coax->stances == std::vector<int>{ 1 }, "R3-G2 D2: the coax is the driver's stance 1");
+		CHECK(weapon(lmg, "M1A2 Coax HMG") == nullptr);
+
+		const VehicleDef everything = load("stats\nPlayer.EnableAllUnlocks 1");
+		summary("EnableAllUnlocks", everything);
+		CHECK_MESSAGE(everything.seats.size() == 3u, "vector 6: every unlock held");
+		CHECK(weapon(everything, "M1A2 Coax LMG") != nullptr);
+		CHECK(weapon(everything, "M1A2 Coax HMG") != nullptr);
+		CHECK(weapon(everything, "M1A2 Smoke Launcher") != nullptr);
+		CHECK_MESSAGE(load("stats\nPlayer.EnableAllUnlocks 1\nPlayer.DisableAllUnlocks 1").seats.size() == 2u,
+				"A a: DisableAllUnlocks first");
 	}
 }

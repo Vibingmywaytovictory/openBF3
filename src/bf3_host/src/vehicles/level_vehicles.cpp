@@ -149,10 +149,15 @@ sim::vehicles::VehicleDamageRule vehicle_damage_rule(const core::gameplay::Vehic
 	return r;
 }
 
-core::Result<std::shared_ptr<const LevelVehicles>> load_level_vehicles(
-		const LevelDatabase &p_db, const sim::VehicleTuning &p_tuning, const core::gameplay::LogicGraph *p_graph) {
+core::Result<std::shared_ptr<const LevelVehicles>> load_level_vehicles(const LevelDatabase &p_db,
+		const sim::VehicleTuning &p_tuning, const core::gameplay::LogicGraph *p_graph,
+		const core::gameplay::ServerUnlockSettings &p_unlocks) {
 	if (p_db.level == nullptr || p_db.world == nullptr) {
 		return core::make_error("level vehicles: no level database");
+	}
+	core::Result<core::gameplay::UnlockGrants> grants = core::gameplay::read_unlock_grants(p_db.level->db(), p_unlocks);
+	if (!grants) {
+		return core::error_at("level vehicles", grants.error());
 	}
 	core::Result<std::vector<core::level::VehicleSpawnerDef>> spawners =
 			core::level::read_vehicle_spawners(*p_db.world);
@@ -161,6 +166,7 @@ core::Result<std::shared_ptr<const LevelVehicles>> load_level_vehicles(
 	}
 	auto out = std::make_shared<LevelVehicles>();
 	out->tuning = p_tuning;
+	out->unlocks = std::make_shared<const core::gameplay::UnlockGrants>(std::move(*grants));
 	std::vector<std::string> refused;
 	std::vector<WeaponKey> weapon_keys;
 	for (const core::level::VehicleSpawnerDef &s : *spawners) {
@@ -170,15 +176,15 @@ core::Result<std::shared_ptr<const LevelVehicles>> load_level_vehicles(
 		auto kind = std::find_if(out->kinds.begin(), out->kinds.end(),
 				[&](const LevelVehicleKind &k) { return k.blueprint == s.blueprint; });
 		if (kind == out->kinds.end()) {
-			core::Result<std::shared_ptr<const sim::VehicleModel>> model =
-					sim::load_vehicle_model(p_db.level->db(), p_db.level->mount(), s.blueprint, p_tuning);
+			core::Result<std::shared_ptr<const sim::VehicleModel>> model = sim::load_vehicle_model(
+					p_db.level->db(), p_db.level->mount(), s.blueprint, p_tuning, nullptr, out->unlocks.get());
 			if (!model) {
 				out->notes.push_back("vehicle " + s.blueprint + " not drivable: " + model.error().message);
 				refused.push_back(s.blueprint);
 				continue;
 			}
 			core::Result<core::gameplay::VehicleDef> def =
-					core::gameplay::read_vehicle_def(p_db.level->db(), s.blueprint);
+					core::gameplay::read_vehicle_def(p_db.level->db(), s.blueprint, nullptr, out->unlocks.get());
 			if (!def) {
 				out->notes.push_back("vehicle " + s.blueprint + " has no seats: " + def.error().message);
 				refused.push_back(s.blueprint);
