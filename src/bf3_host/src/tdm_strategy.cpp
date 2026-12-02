@@ -10,6 +10,7 @@
 #include "bf3/host/ai_debug.h"
 #include "bf3/host/game_server.h"
 #include "bf3/host/server_view.h"
+#include "bf3/host/spawn_effects.h"
 #include "bf3/host/squads.h"
 #include "bf3/host/tdm_rules.h"
 
@@ -112,6 +113,10 @@ core::Result<std::unique_ptr<TdmStrategy>> TdmStrategy::create(GameServer &r_ser
 	config.areas = r_shared.config->strategic_areas;
 	if (const Gunplay *gunplay = r_shared.host.gunplay) {
 		config.weapon_type = [gunplay](uint16_t p_def) { return int(tdm_bot::weapon_type(*gunplay, p_def)); };
+		config.full_rounds = [gunplay](uint8_t p_slot, uint8_t p_weapon_slot, uint16_t p_def, uint8_t p_variant) {
+			return full_rounds(gunplay->table().def(p_def, p_variant), p_weapon_slot, gunplay->effects(p_slot));
+		};
+		config.max_health = gunplay->level().max_health;
 	}
 	for (size_t i = 0; i < 3; ++i) {
 		config.eye_heights[i] = r_shared.host.eye_heights[i];

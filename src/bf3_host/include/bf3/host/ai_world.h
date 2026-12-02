@@ -48,6 +48,8 @@ struct AiWorldConfig {
 	const sim::CollisionWorld *world = nullptr;
 	std::vector<ai::StrategicAreaDef> areas;
 	std::function<int(uint16_t p_def)> weapon_type;
+	std::function<int32_t(uint8_t p_slot, uint8_t p_weapon_slot, uint16_t p_def, uint8_t p_variant)> full_rounds;
+	float max_health = 100.0f;
 };
 
 float area_heat(std::span<const float> p_heat, int p_cells, const sim::Vec3 &p_origin, float p_cell_m,
@@ -156,6 +158,7 @@ public:
 	ai::BotMain *admit(
 			uint8_t p_slot, ai::InfantryBody &r_body, const ai::BehaviourTuning &p_tuning, BotSeat *p_seat = nullptr);
 	void remove(uint8_t p_slot);
+	void set_max_health(float p_max_health);
 	void observe(uint8_t p_slot, const sim::SoldierState &p_state, bool p_alive, sim::Tick p_tick);
 	void step(sim::Tick p_tick);
 	const ai::AIMain &main() const;

@@ -14,6 +14,7 @@
 #include "bf3/host/ai_world.h"
 #include "bf3/host/gunplay.h"
 #include "bf3/host/level_load.h"
+#include "bf3/host/spawn_effects.h"
 #include "bf3/host/tdm_rules.h"
 #include "bf3/sim/nav.h"
 #include "bf3/sim/static_world.h"
@@ -693,6 +694,7 @@ TEST_SUITE("ai-world-install") {
 		config.areas = host::derive_strategic_areas(tdm);
 		std::unique_ptr<host::HostAiWorld> world;
 		size_t player_mismatches = 0, players_seen = 0, downed_seen = 0;
+		size_t health_mismatches = 0, healths_seen = 0, full_mismatches = 0, fulls_seen = 0;
 		std::array<uint32_t, 64> cursor{};
 		std::array<sim::Tick, 64> fired{};
 		std::vector<sim::bots::HeardShot> heard;
@@ -706,6 +708,14 @@ TEST_SUITE("ai-world-install") {
 		run.on_tick = [&](sim::Tick p_tick, host::GameServer &r_server, test::tdm::ScriptedPeer *) {
 			const host::ServerView &view = r_server.view();
 			if (world == nullptr) {
+				if (const host::Gunplay *gunplay = r_server.gunplay()) {
+					config.full_rounds = [gunplay](
+												 uint8_t p_slot, uint8_t p_weapon, uint16_t p_def, uint8_t p_variant) {
+						return host::full_rounds(
+								gunplay->table().def(p_def, p_variant), p_weapon, gunplay->effects(p_slot));
+					};
+					config.max_health = gunplay->level().max_health;
+				}
 				core::Result<std::unique_ptr<host::HostAiWorld>> made = host::HostAiWorld::create(config);
 				REQUIRE_MESSAGE(made.ok(), (made.ok() ? std::string() : made.error().message));
 				world = std::move(*made);
@@ -758,6 +768,22 @@ TEST_SUITE("ai-world-install") {
 				}
 				++players_seen;
 				downed_seen += down ? 1 : 0;
+				const ai::AiObject *const soldier = p != nullptr ? p->soldier() : nullptr;
+				if (soldier != nullptr && soldier->physical() != nullptr && r_server.gunplay() != nullptr) {
+					const float share = view.states()[s].health / r_server.gunplay()->level().max_health;
+					health_mismatches +=
+							std::fabs(soldier->physical()->health() - std::clamp(share, 0.0f, 1.0f)) > 1e-6f ? 1 : 0;
+					healths_seen += share < 1.0f ? 1 : 0;
+					const sim::weapons::WeaponSlotState &primary = view.weapons(slot).slots[0];
+					const ai::AiObjectArmament *const arms = soldier->armament();
+					if (arms != nullptr && arms->weapons().size() > 2 && primary.def != sim::weapons::kNoWeapon) {
+						const int32_t full =
+								host::full_rounds(r_server.gunplay()->table().def(primary.def, primary.variant), 0,
+										r_server.gunplay()->effects(slot));
+						full_mismatches += arms->weapons()[2]->max_ammo() != std::max(full, 0) ? 1 : 0;
+						++fulls_seen;
+					}
+				}
 			}
 			player_mismatches += squad_world.all_players().size() != teamed ? 1 : 0;
 			for (int side = 1; side <= 2; ++side) {
@@ -837,6 +863,12 @@ TEST_SUITE("ai-world-install") {
 		CHECK(player_mismatches == 0);
 		CHECK(players_seen > 0);
 		CHECK(downed_seen > 0);
+		CHECK(health_mismatches == 0);
+		CHECK(healths_seen > 0);
+		CHECK(full_mismatches == 0);
+		CHECK(fulls_seen > 0);
+		std::printf("ai world: %zu soldier samples below full health, %zu primary maxima from the spawn fill\n",
+				healths_seen, fulls_seen);
 		CHECK(world->max_number_of_squads() == 33);
 		CHECK(world->max_number_of_squad_members() == 4);
 		CHECK(world->bot_from_player_id(0) == nullptr);

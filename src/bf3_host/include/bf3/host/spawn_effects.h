@@ -13,6 +13,9 @@ namespace bf3::host {
 int32_t spawn_magazines(
 		const sim::weapons::WeaponSimDef &p_def, size_t p_slot, const core::gameplay::SpecializationEffects &p_effects);
 
+int32_t full_rounds(
+		const sim::weapons::WeaponSimDef &p_def, size_t p_slot, const core::gameplay::SpecializationEffects &p_effects);
+
 void apply_spawn_effects(sim::weapons::SoldierWeaponsState &r_state, const sim::weapons::WeaponTable &p_table,
 		const core::gameplay::SpecializationEffects &p_effects);
 

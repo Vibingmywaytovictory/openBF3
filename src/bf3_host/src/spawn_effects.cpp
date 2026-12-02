@@ -39,6 +39,11 @@ int32_t spawn_magazines(const sw::WeaponSimDef &p_def, size_t p_slot, const gp::
 	return p_def.magazines;
 }
 
+// WHY: a soldier's full ammunition is what he spawns with: a full magazine and spawn_magazines' reserve.
+int32_t full_rounds(const sw::WeaponSimDef &p_def, size_t p_slot, const gp::SpecializationEffects &p_effects) {
+	return p_def.unlimited_ammo ? -1 : p_def.magazine_capacity * (1 + spawn_magazines(p_def, p_slot, p_effects));
+}
+
 void apply_spawn_effects(
 		sw::SoldierWeaponsState &r_state, const sw::WeaponTable &p_table, const gp::SpecializationEffects &p_effects) {
 	for (size_t i = 0; i < r_state.slots.size(); ++i) {

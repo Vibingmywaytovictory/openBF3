@@ -145,11 +145,13 @@ private:
 class SlotPhysical final : public ai::AiObjectPhysical {
 public:
 	void set_strength_type(int p_type) { strength_type_ = p_type; }
+	void set_health(float p_share) { health_ = p_share; }
 
-	// STAND-IN: a host soldier's AI health reads full and his body is a point with no armour, so the information
-	// grid and the unit's strength modifier read as before he had a physical part. Settle: feed the slot's health.
-	float health() const override { return 1.0f; }
+	// INFERRED: BF2's physical health is a share of the maximum, as IPIPhysicalReal's strength curve takes it unscaled.
+	// Settle: BF2's AIObjectPhysical health range.
+	float health() const override { return health_; }
 	float max_health() const override { return 1.0f; }
+	// STAND-IN: a host soldier's body is a point with no armour. Settle: the soldier's collision and armour data.
 	float mass() const override { return 0.0f; }
 	float volume() const override { return 0.0f; }
 	float armour(const ai::Vec3 &) const override { return 0.0f; }
@@ -169,6 +171,7 @@ public:
 
 private:
 	int strength_type_ = int(ai::CombatStrengthType::Infantry);
+	float health_ = 1.0f;
 };
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (update reads a soldier's weapons' activation
@@ -301,6 +304,7 @@ public:
 	}
 	void set_side(int p_side) { side_ = p_side; }
 	void set_kit(int p_kit) { kit_ = p_kit; }
+	void set_health(float p_share) { physical_.set_health(p_share); }
 	uint32_t &handle(int p_side) { return handles_[size_t(std::clamp(p_side, 1, 2) - 1)]; }
 
 	const std::string &name() const override { return name_; }
@@ -415,7 +419,6 @@ struct HostAiWorld::Impl {
 	std::array<SlotPlayer, kMaxAiSlots> players;
 	std::array<SlotObject, kMaxAiSlots> seats;
 	std::array<SlotArmament, kMaxAiSlots> armaments;
-	std::array<std::array<int32_t, kBf2ArmamentSlots.size()>, kMaxAiSlots> most_rounds{};
 	std::array<ai::SquadBot *, kMaxAiSlots> squad_bots{};
 	std::array<BattleRow, kMaxAiSlots> battle_rows{};
 	std::array<int, kMaxAiSlots> strength_types{};
@@ -451,7 +454,6 @@ struct HostAiWorld::Impl {
 	void arm(size_t p_slot, const sim::weapons::SoldierWeaponsState &p_weapons, bool p_alive) {
 		constexpr uint8_t kKnifeSlot = 7;
 		SlotArmament &arms = armaments[p_slot];
-		std::array<int32_t, kBf2ArmamentSlots.size()> &most = most_rounds[p_slot];
 		arms.set_active(-1);
 		for (size_t i = 0; i < kBf2ArmamentSlots.size(); ++i) {
 			const uint8_t slot = kBf2ArmamentSlots[i];
@@ -460,11 +462,10 @@ struct HostAiWorld::Impl {
 			const int type = held && config.weapon_type ? config.weapon_type(w.def) : 0;
 			const bool counted = held && slot != kKnifeSlot && type != int(ai::WeaponType::Heal) &&
 					type != int(ai::WeaponType::Ammo);
-			const int32_t rounds = counted ? std::max(w.magazine, 0) + std::max(w.reserve, 0) : -1;
-			// INFERRED: a soldier spawns with full ammunition, so the most rounds seen in a life are his maximum.
-			// Settle: the weapon's magazine size times its magazines from the weapon data.
-			most[i] = held ? std::max(most[i], rounds) : 0;
-			arms.weapon(i).set(int(ai::PlayerInputMap::WeaponSelect1) + int(i), type, rounds, std::max(most[i], 0));
+			const int32_t full =
+					counted && config.full_rounds ? config.full_rounds(uint8_t(p_slot), slot, w.def, w.variant) : -1;
+			const int32_t rounds = full >= 0 ? std::max(w.magazine, 0) + std::max(w.reserve, 0) : -1;
+			arms.weapon(i).set(int(ai::PlayerInputMap::WeaponSelect1) + int(i), type, rounds, std::max(full, 0));
 			if (held && slot == p_weapons.active) {
 				arms.set_active(int(i));
 			}
@@ -670,6 +671,9 @@ void HostAiWorld::step(const ServerView &p_view, std::span<const sim::bots::Hear
 		SlotObject &own = m.soldiers[s];
 		own.set_side(team);
 		own.set_kit(p_view.kit(slot));
+		own.set_health(m.alive[s] != 0 && m.config.max_health > 0.0f
+						? std::clamp(states[s].health / m.config.max_health, 0.0f, 1.0f)
+						: 0.0f);
 		m.arm(s, p_view.weapons(slot), m.alive[s] != 0);
 		own.set_unit(m.battle_rows[s], m.strength_types[s], m.strategic_rows[s]);
 		own.place(states[s].position, states[s].yaw, states[s].pose);
@@ -1166,6 +1170,7 @@ struct HostAiBots::Impl {
 	ai::CallRadioVoices voices;
 	MedicCall medic_call;
 	float view_distance = 0.0f;
+	float max_health = 100.0f;
 	sim::Tick tick = 0;
 	sim::Tick stepped = UINT32_MAX;
 	ai::AiSettings settings;
@@ -1304,6 +1309,10 @@ void HostAiBots::step(sim::Tick p_tick) {
 	}
 }
 
+void HostAiBots::set_max_health(float p_max_health) {
+	impl_->max_health = p_max_health;
+}
+
 void HostAiBots::observe(uint8_t p_slot, const sim::SoldierState &p_state, bool p_alive, sim::Tick p_tick) {
 	Impl &m = *impl_;
 	m.tick = p_tick;
@@ -1316,6 +1325,7 @@ void HostAiBots::observe(uint8_t p_slot, const sim::SoldierState &p_state, bool 
 	const int side = int(m.view.team(p_slot));
 	soldier.set_side(side);
 	soldier.place(p_state.position, p_state.yaw, p_state.pose);
+	soldier.set_health(p_alive && m.max_health > 0.0f ? std::clamp(p_state.health / m.max_health, 0.0f, 1.0f) : 0.0f);
 	if (side != seat.personality_side) {
 		seat.personality_side = side;
 		bot.set_personality(m.settings.personality(side));

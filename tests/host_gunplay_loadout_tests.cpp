@@ -257,7 +257,7 @@ TEST_SUITE("host-gunplay-loadout") {
 	}
 
 	TEST_CASE("specializations: Ammo raises the reserve magazines, Grenades adds a grenade, Flak lowers explosive "
-			  "damage") {
+			  "damage, and full_rounds is each weapon's spawn fill") {
 		tdm::TdmLevel *level = tdm::load_tdm_level_once();
 		if (level == nullptr) {
 			return;
@@ -312,6 +312,20 @@ TEST_SUITE("host-gunplay-loadout") {
 		CHECK(reserve_of(*g, 1, WeaponSlot::Grenade) == reserve_of(*g, 0, WeaponSlot::Grenade));
 		std::printf("Grenades: %d in hand, reserve %d -> %d\n", grenade.magazine,
 				reserve_of(*g, 0, WeaponSlot::Grenade), reserve_of(*g, 2, WeaponSlot::Grenade));
+		size_t full = 0;
+		for (uint8_t s = 0; s < 3; ++s) {
+			for (size_t w = 0; w < sw::kMaxWeaponSlots; ++w) {
+				const sw::WeaponSlotState &x = g->weapons(s).slots[w];
+				if (x.def == sw::kNoWeapon || table.def(x.def, x.variant).unlimited_ammo) {
+					continue;
+				}
+				CAPTURE(int(s));
+				CAPTURE(w);
+				CHECK(host::full_rounds(table.def(x.def, x.variant), w, g->effects(s)) == x.magazine + x.reserve);
+				++full;
+			}
+		}
+		CHECK(full >= 9u);
 
 		CHECK(g->received_damage(3, blast(3, sw::DamageKind::Blast)) == doctest::Approx(40.0f * 0.85f));
 		CHECK(g->received_damage(3, blast(3, sw::DamageKind::DudBlast)) == doctest::Approx(40.0f * 0.85f));
