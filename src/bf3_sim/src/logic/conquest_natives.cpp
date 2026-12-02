@@ -182,6 +182,7 @@ struct ConquestNatives::State {
 			v.hq = p.data->params.type == CapturableType::UnableToChangeTeam;
 			v.ordinal = p.data->params.spawn_menu_list_ordinal;
 			v.position = p.data->params.position;
+			v.focus = p.data->params.focus;
 		}
 	}
 };

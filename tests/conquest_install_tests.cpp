@@ -109,7 +109,7 @@ const ConquestPointData *hq_of(const ConquestParams &p_params, uint8_t p_team) {
 
 TEST_SUITE("logic-conquest") {
 	TEST_CASE("logic.conquest: MP_007 ConquestSmall0 reads 4 flags, 2 HQs, 2 ticket counters and 2 team combat areas "
-			  "from the mode") {
+			  "from the mode, and each flag's focus-point marker (notes R13-SO-a data)") {
 		test::Mounted *mount = test::shared_mount_or_skip();
 		if (mount == nullptr) {
 			return;
@@ -125,9 +125,17 @@ TEST_SUITE("logic-conquest") {
 				++hqs;
 				CHECK_FALSE(d.params.start_at_bottom);
 				CHECK(d.params.area_value == 0.0f);
+				CHECK_FALSE(d.params.focus.present);
 				continue;
 			}
 			++flags;
+			CHECK(d.params.focus.present);
+			CHECK(d.params.focus.is_focus_point);
+			CHECK(d.params.focus.enabled);
+			CHECK_FALSE(d.params.focus.flag_control_marker);
+			CHECK_FALSE(d.params.focus.base_icon);
+			CHECK(d.params.focus.radius == doctest::Approx(50.0f));
+			CHECK(pickable_focus_point(d.params.focus));
 			CHECK(d.params.time_to_get_control == 20);
 			CHECK(d.params.time_to_lose_control == 20);
 			CHECK(d.params.max_capture_multiplier == 4);

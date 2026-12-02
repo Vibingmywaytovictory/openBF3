@@ -1784,8 +1784,7 @@ std::optional<sim::logic::LogicGhost> TdmRules::ghost() const {
 	return g;
 }
 
-// INFERRED: every conquest flag but the bases carries a focus-point marker, as MP_001's flag prefab does (notes
-// R13-SO-a data); the server takes the sender's own order (B1). Settle: the markers of every level's objectives.
+// SOURCE: notes R13-SO-a B1 (the server takes the sender's own order on a marker with IsFocusPoint).
 bool TdmRules::focus_order(uint8_t p_slot, uint32_t p_marker) {
 	Impl &m = *impl_;
 	const sim::logic::ConquestNatives *conquest = m.natives ? m.natives->conquest() : nullptr;
@@ -1796,7 +1795,7 @@ bool TdmRules::focus_order(uint8_t p_slot, uint32_t p_marker) {
 	if (m.focus.markers() != points.size()) {
 		m.focus.reset(points.size());
 	}
-	if (p_marker >= points.size() || points[p_marker].hq) {
+	if (p_marker >= points.size() || !points[p_marker].focus.is_focus_point) {
 		return false;
 	}
 	return m.focus.order(p_marker, team_of(p_slot), squads().squad_of(p_slot), p_slot);

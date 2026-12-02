@@ -159,14 +159,21 @@ core::Result<std::shared_ptr<const ConquestParams>> read_conquest_params(
 		const gp::LogicWorld &p_world, const gp::LogicGraph &p_graph, const core::level::World *p_level) {
 	auto out = std::make_shared<ConquestParams>();
 	std::vector<std::pair<uint32_t, const gp::LogicObject *>> spawner_objects;
+	std::vector<std::pair<uint32_t, const gp::LogicObject *>> marker_objects;
 	for (const gp::LogicObject &ob : p_world.objects()) {
 		const T type = gp::logic_type_of(ob.entity.type_name());
 		if (type != T::CapturePoint && type != T::TicketCounter && type != T::CombatAreaTrigger &&
-				type != T::CharacterSpawn && type != T::VehicleSpawn) {
+				type != T::CharacterSpawn && type != T::VehicleSpawn && type != T::MapMarker) {
 			continue;
 		}
 		const std::optional<uint32_t> node = node_of(p_graph, ob.entity.guid(), ob.scope, type);
 		if (!node) {
+			continue;
+		}
+		if (type == T::MapMarker) {
+			if (marker_objects.size() < kMaxConquestNodes) {
+				marker_objects.push_back({ *node, &ob });
+			}
 			continue;
 		}
 		if (out->points.size() + out->counters.size() + out->areas.size() + spawner_objects.size() >=
@@ -264,6 +271,28 @@ core::Result<std::shared_ptr<const ConquestParams>> read_conquest_params(
 			out->areas.push_back(std::move(d));
 		} else {
 			spawner_objects.push_back({ *node, &ob });
+		}
+	}
+	// SOURCE: notes R13-SO-a data and A4 (a flag's MapMarkerEntityData takes OwnerTeam from the CapturePoint's
+	// CurrentOwnerTeam, and carries IsFocusPoint, Enabled, HudIcon, FlagControlMarker and FocusPointRadius).
+	constexpr int32_t kOwnerTeamPort = gp::logic_port_id("CurrentOwnerTeam");
+	for (ConquestPointData &p : out->points) {
+		for (const gp::LogicEdge &e : p_graph.properties_from(p.node)) {
+			const auto marker = std::find_if(marker_objects.begin(), marker_objects.end(),
+					[&](const std::pair<uint32_t, const gp::LogicObject *> &m) { return m.first == e.target; });
+			if (e.source_port != kOwnerTeamPort || marker == marker_objects.end()) {
+				continue;
+			}
+			const Reader r{ p_world, *marker->second };
+			FocusPointMarker &f = p.params.focus;
+			f.present = true;
+			f.is_focus_point = r.boolean("IsFocusPoint", false);
+			f.enabled = r.boolean("Enabled", false);
+			f.flag_control_marker = r.boolean("FlagControlMarker", false);
+			const std::string icon = r.enumeration("HudIcon");
+			f.base_icon = icon == "UIHudIcon_FriendlyBase" || icon == "UIHudIcon_EnemyBase";
+			f.radius = float(r.number("FocusPointRadius", 0.0));
+			break;
 		}
 	}
 	for (const auto &[node, ob] : spawner_objects) {

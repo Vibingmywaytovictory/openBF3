@@ -1124,8 +1124,6 @@ bool RulesSquadService::squad_order_position(int p_side, int p_squad, ai::Vec3 &
 // INFERRED: a bot leader's issued order is his order on the flag whose focus radius holds its position (notes R13-SO-a
 // B). Settle: how a BF3 squad leader picks the flag, A4, for a leader without a view.
 void RulesSquadService::issue_squad_order(int p_squad, int p_side, int, const ai::Vec3 &p_position) {
-	// SOURCE: notes R13-SO-a data (MapMarkerEntityData.FocusPointRadius 50 m on a conquest flag's marker).
-	constexpr float kFocusPointRadius = 50.0f;
 	const sim::logic::ConquestNatives *conquest = rules_.natives().conquest();
 	const std::span<const uint8_t> members = rules_.squads().members(uint8_t(p_side), uint8_t(p_squad));
 	if (conquest == nullptr || members.empty()) {
@@ -1133,8 +1131,9 @@ void RulesSquadService::issue_squad_order(int p_squad, int p_side, int, const ai
 	}
 	const std::span<const sim::logic::ConquestPointView> points = conquest->points();
 	for (size_t i = 0; i < points.size(); ++i) {
+		const sim::logic::FocusPointMarker &f = points[i].focus;
 		const float dx = points[i].position.x - p_position.x, dz = points[i].position.z - p_position.z;
-		if (!points[i].hq && dx * dx + dz * dz <= kFocusPointRadius * kFocusPointRadius) {
+		if (sim::logic::pickable_focus_point(f) && dx * dx + dz * dz <= f.radius * f.radius) {
 			rules_.focus_order(members.front(), uint32_t(i));
 			return;
 		}

@@ -21,6 +21,22 @@ struct CaptureVolume {
 	std::vector<std::array<float, 2>> polygon;
 };
 
+struct FocusPointMarker {
+	bool present = false;
+	bool is_focus_point = false;
+	bool enabled = false;
+	bool flag_control_marker = false;
+	bool base_icon = false;
+	float radius = 0.0f;
+};
+
+// SOURCE: notes R13-SO-a A4 (a client picks only a marker with IsFocusPoint, enabled, HudIcon not FriendlyBase or
+// EnemyBase and FlagControlMarker false).
+inline bool pickable_focus_point(const FocusPointMarker &p_marker) {
+	return p_marker.present && p_marker.is_focus_point && p_marker.enabled && !p_marker.base_icon &&
+			!p_marker.flag_control_marker;
+}
+
 struct CapturePointParams {
 	uint8_t initial_owner = 0;
 	CapturableType type = CapturableType::Default;
@@ -47,6 +63,7 @@ struct CapturePointParams {
 	bool intruder_warning = false;
 	bool enabled = true;
 	int32_t spawn_menu_list_ordinal = 0;
+	FocusPointMarker focus;
 
 	float area_value_for(uint8_t p_team) const;
 };

@@ -39,6 +39,7 @@ struct ConquestPointView {
 	bool hq = false;
 	int32_t ordinal = 0;
 	Vec3 position{};
+	FocusPointMarker focus;
 };
 
 struct ConquestStats {
