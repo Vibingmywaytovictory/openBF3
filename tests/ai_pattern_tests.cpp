@@ -779,4 +779,65 @@ TEST_SUITE("ai-pattern") {
 		CHECK(bot.behaviour() == InfantryBehaviour::Idle);
 		CHECK(bot.stats().pattern_chosen[0] == 2);
 	}
+
+	TEST_CASE("pattern_bindings: the behaviours an Infantry config binds after the eleven, with their pattern, mode, "
+			  "curve and weight") {
+		AiConfig config;
+		config.settings.set_vehicle("Infantry");
+		config.settings.set_vehicle("Tank");
+		config.settings.basic_bot_weights.assign(14, 1.0f);
+		config.settings.basic_bot_weights[11] = 2.0f;
+		config.settings.vehicle_mods.assign(2, std::vector<float>(14, 1.0f));
+		config.settings.vehicle_mods[0][11] = 1.5f;
+		config.behaviours.assign(14, "x");
+		config.behaviours[11] = "C4";
+		config.behaviours[13] = "Suicide";
+		config.urge_curves["Memory"] = UrgeCurveDef{ UrgeCurveDef::Kind::Linear, { 0.0f, 1.0f, 0.0f, 0.0f } };
+		const auto bind = [&](int p_vehicle, int p_behaviour, const char *p_function, const char *p_pattern) {
+			VehicleBehaviour b;
+			b.vehicle = p_vehicle;
+			b.behaviour = p_behaviour;
+			b.create_function = p_function;
+			b.pattern = p_pattern;
+			b.mode = 2;
+			b.urge_curve = "Memory";
+			b.modifiers = "Unit";
+			config.vehicle_behaviours.push_back(b);
+		};
+		bind(0, 4, "BBMoveTo", "BBPMoveTo");
+		bind(0, 11, "BBC4", "BBPC4");
+		bind(1, 12, "BBSuicide", "BBPSuicide");
+		bind(0, 13, "BBSuicide", "BBPSuicide");
+		const core::Result<std::vector<PatternBinding>> bound = pattern_bindings(config);
+		REQUIRE(bound.ok());
+		REQUIRE(bound->size() == 2);
+		const PatternBinding &c4 = (*bound)[0];
+		CHECK(c4.behaviour == 11);
+		CHECK(c4.name == "C4");
+		CHECK(c4.create_function == "BBC4");
+		CHECK(c4.pattern == "BBPC4");
+		CHECK(c4.mode == 2);
+		CHECK(c4.urge_curve_name == "Memory");
+		CHECK(c4.urge_curve.kind == UrgeCurveDef::Kind::Linear);
+		CHECK(c4.weight == 3.0f);
+		CHECK((*bound)[1].behaviour == 13);
+		CHECK((*bound)[1].weight == 1.0f);
+
+		AiSettings settings;
+		BotBehaviourManager manager(settings);
+		std::vector<PatternSlot> slots;
+		REQUIRE(create_pattern_behaviours(manager, *bound, slots).ok());
+		REQUIRE(slots.size() == 2);
+		CHECK(slots[0].behaviour->index() == 11);
+		CHECK(slots[0].weight == 3.0f);
+		CHECK(slots[0].behaviour->pattern() != nullptr);
+		CHECK(manager.behaviour_name(13) == "Suicide");
+		CHECK(manager.urge_curve("Memory") != nullptr);
+
+		config.urge_curves.clear();
+		CHECK_FALSE(pattern_bindings(config).ok());
+		std::vector<PatternBinding> unknown = *bound;
+		unknown[0].create_function = "BBRevive";
+		CHECK_FALSE(create_pattern_behaviours(manager, unknown, slots).ok());
+	}
 }
