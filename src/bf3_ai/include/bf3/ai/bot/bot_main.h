@@ -133,6 +133,8 @@ public:
 	void set_squad_goal(const SquadGoal &p_goal) override { squad_goal_ = p_goal; }
 	bool is_firing() const override;
 	bool is_idle() const override;
+	void set_allow_fire(bool p_allow) override { fire_allowed_ = p_allow; }
+	bool is_fire_allowed() const override { return fire_allowed_; }
 	void set_input(int p_input, float p_value) override;
 
 	uint32_t sense_equipment() const override { return sense_.equipment; }
@@ -149,9 +151,6 @@ public:
 	void set_quad_seen() override;
 	void set_sensed_new_object() override;
 
-	// STAND-IN: a host bot is always allowed to fire, as no order holds a host bot's fire.
-	// Settle: BotMain's fire-allowed flag once the host passes hold-fire orders.
-	bool is_fire_allowed() const override { return true; }
 	float bound_input(PlayerInputMap p_input) const override { return bound_.input(p_input); }
 	void report_input(PlayerInputMap p_input, float p_value) { bound_.set_input(p_input, p_value); }
 	SensingPattern *sensing_pattern(int) const override { return &look_pattern_; }
@@ -251,6 +250,7 @@ private:
 	uint32_t current_equipment_ = UINT32_MAX;
 	SquadMember *squad_member_ = nullptr;
 	bool takes_squads_ = true;
+	bool fire_allowed_ = true;
 	SquadGoal squad_goal_;
 	int squad_ = 0;
 	BotMainStats stats_;

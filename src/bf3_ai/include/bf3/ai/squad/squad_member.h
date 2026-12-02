@@ -9,6 +9,7 @@
 
 namespace bf3::ai {
 
+class Information;
 class SquadCoordinator;
 
 class SquadMember {
@@ -86,6 +87,7 @@ public:
 	bool valid_position(const Vec3 &p_position) const;
 	void switch_to_primary_weapon();
 	bool is_of_type(InformationType p_type) const;
+	const Information *object_information() const;
 
 private:
 	void hand_goal(const SquadGoal &p_goal);

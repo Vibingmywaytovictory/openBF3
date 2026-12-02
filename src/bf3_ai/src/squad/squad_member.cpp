@@ -670,6 +670,18 @@ bool SquadMember::valid_position(const Vec3 &p_position) const {
 	return world == nullptr || world->is_valid_position_on(p_position, player_->vehicle_number());
 }
 
+// STAND-IN: a bot's equipment lives in AIMain's Information pool, the squads' objects in another, so the squads read
+// the member's current object where the pin reads the bot's equipment. Settle: one Information pool for the AI.
+const Information *SquadMember::object_information() const {
+	const AiObject *const vehicle = player_->current_vehicle();
+	const InformationManager *const information = squad_->services().information;
+	if (vehicle == nullptr || information == nullptr) {
+		return nullptr;
+	}
+	const uint32_t handle = vehicle->information(side_ + 1);
+	return (handle & kHandleIndexMask) != 0 ? information->information(handle) : nullptr;
+}
+
 bool SquadMember::is_of_type(InformationType p_type) const {
 	const AiObject *const vehicle = player_->current_vehicle();
 	const InformationManager *const information = squad_->services().information;

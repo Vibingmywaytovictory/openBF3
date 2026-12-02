@@ -36,6 +36,28 @@ constexpr float kCommanderAckRadioDelay = 2.5f;
 constexpr float kOrderRadioDelay = 2.0f;
 constexpr int kRandomPositionTries = 8;
 constexpr float kRandomUnit = 2.3283064e-10f;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (chooseSquadManeuver: two firing bots
+// within 90 m alternate; a commander's held area 50 to 173 m off flanks), the 3 constants below.
+constexpr float kManeuverRangeSq = 8100.0f;
+constexpr float kFlankNearSq = 2500.0f;
+constexpr float kFlankFarSq = 30000.0f;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (squadManeuverAlternateFire: every 4 s, a
+// half holds 1.5 s, pauses 1 to 3 s; a bot facing its target past a 0.85 dot beyond 40 m holds), the 5 below.
+constexpr float kFireSwitchSeconds = 4.0f;
+constexpr float kFireHalfSeconds = 1.5f;
+constexpr float kFirePauseSeconds = 1.0f;
+constexpr float kFacingDot = 0.85f;
+constexpr float kHoldBeyondSq = 1600.0f;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (flanks: static 65 %, dynamic 30 %, twice
+// out of sight, 0.781 rad, half-way points within a quarter; ten draws; sight 1 m up; water material 4).
+constexpr float kStaticFlankChance = 0.65f;
+constexpr float kDynamicFlankChance = 0.3f;
+constexpr float kDynamicFlankTurn = 0.781f;
+constexpr float kFlankHalf = 0.5f;
+constexpr float kFlankSpread = 0.25f;
+constexpr int kFlankTries = 10;
+constexpr float kSightHeight = 1.0f;
+constexpr int kWaterMaterial = 4;
 
 int order_code(SquadOrder p_order) {
 	return int(p_order);
@@ -49,8 +71,6 @@ SquadCoordinator::SquadCoordinator(const SquadServices &p_services, int p_side, 
 	reset_need_order_message_timer(services_.world != nullptr ? services_.world->game_tick() : 0);
 }
 
-// STAND-IN: the pin's updateSquadManeuver is left out. Settle: follow SquadCoordinator::update @c47317b once squad
-// maneuvers are ported.
 void SquadCoordinator::update(sim::Tick p_tick) {
 	now_ = p_tick;
 	const SquadStrategy *const strategy = services_.strategy;
@@ -86,6 +106,7 @@ void SquadCoordinator::update(sim::Tick p_tick) {
 	for (size_t index = 0; index < members_.size(); ++index) {
 		members_[index]->update(p_tick);
 	}
+	update_squad_maneuver();
 	formation_->update(p_tick);
 	update_squad_position();
 	update_shots_fired();
@@ -418,6 +439,7 @@ bool SquadCoordinator::accept_mission(SquadMember &r_member) {
 			mission_status_ = SquadMissionStatus::Accepted;
 			order_ = request_order_;
 			area_ = closest;
+			accepted_commander_ = request_commander_;
 			accepted = true;
 		}
 	}
@@ -428,6 +450,7 @@ bool SquadCoordinator::accept_mission(SquadMember &r_member) {
 			mission_status_ = SquadMissionStatus::Accepted;
 			goto_position_ = position;
 			order_ = request_order_;
+			accepted_commander_ = request_commander_;
 			accepted = true;
 		} else if (r_member.is_bot()) {
 			if (CommunicationAgent *const radio = r_member.bot()->communication()) {
@@ -568,12 +591,317 @@ void SquadCoordinator::reset(sim::Tick p_tick) {
 	squad_position_ = {};
 	repair_requested_ = false;
 	repair_confirmed_ = false;
+	maneuver_ = 0;
+	fire_phase_ = 0;
+	fire_switch_time_ = 0.0;
+	flanked_ = false;
+	flank_tried_ = false;
 	leader_goto_position_ = {};
 	reset_need_order_message_timer(p_tick);
 	roger_that_position_message_ = false;
 	for (const std::unique_ptr<SquadMember> &member : members_) {
 		member->reset();
 	}
+}
+
+void SquadCoordinator::allow_all_bots_fire() {
+	for (const std::unique_ptr<SquadMember> &member : members_) {
+		if (member->is_bot()) {
+			member->bot()->set_allow_fire(true);
+		}
+	}
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (updateSquadManeuver: none lets every bot
+// fire, 1 alternates the fire, 2 flanks).
+void SquadCoordinator::update_squad_maneuver() {
+	maneuver_ = choose_squad_maneuver();
+	switch (maneuver_) {
+		case 0:
+			allow_all_bots_fire();
+			break;
+		case 1:
+			if (services_.patrol != nullptr) {
+				++services_.patrol->alternate_fire;
+			}
+			squad_maneuver_alternate_fire();
+			break;
+		case 2:
+			if (services_.patrol != nullptr) {
+				++services_.patrol->static_flank;
+			}
+			squad_maneuver_static_flank();
+			break;
+		default:
+			break;
+	}
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (chooseSquadManeuver: two live bots firing
+// on the ground within 90 m alternate; a commander's status-1 area 50 to 173 m off flanks, a new flank resetting).
+// INFERRED: the host's terrain altitude (the top of the level's collision) stands for BF2's heightfield height.
+// Settle: a BF3 ground-height query for stacked floors.
+int SquadCoordinator::choose_squad_maneuver() {
+	int firing_members = 0;
+	for (const std::unique_ptr<SquadMember> &member : members_) {
+		if (!member->is_bot() || !member->player().is_alive() || !member->bot()->is_firing()) {
+			continue;
+		}
+		const Information *const info = member->object_information();
+		Vec3 position{};
+		if (info != nullptr && !info->is_of_type(InformationType::Air) &&
+				!info->is_of_type(InformationType::Helicopter) && !info->is_of_type(InformationType::Naval) &&
+				member->position(position) && distance_sq(squad_position_, position) < kManeuverRangeSq) {
+			++firing_members;
+		}
+	}
+	if (firing_members > 1) {
+		return 1;
+	}
+	if (mission_status_ != SquadMissionStatus::Accepted) {
+		return 0;
+	}
+	const float height =
+			services_.world != nullptr ? services_.world->terrain_altitude(goto_position_.x, goto_position_.z) : 0.0f;
+	const float dx = goto_position_.x - squad_position_.x;
+	const float dy = height - squad_position_.y;
+	const float dz = goto_position_.z - squad_position_.z;
+	const float d = dx * dx + dy * dy + dz * dz;
+	if (d < kFlankFarSq && kFlankNearSq < d && accepted_commander_ && area_ != nullptr &&
+			area_->status(side_ + 1) == 1) {
+		if (maneuver_ != 2) {
+			flanked_ = false;
+			flank_tried_ = false;
+		}
+		return 2;
+	}
+	return 0;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (squadManeuverAlternateFire: live bots
+// firing a mobile ground primary within 90 m take turns in halves; a held bot stops facing its target past 40 m).
+void SquadCoordinator::squad_maneuver_alternate_fire() {
+	const double now = double(now_) * double(sim::kTickSeconds);
+	if (!(fire_switch_time_ < now)) {
+		return;
+	}
+	fire_switch_time_ = now + kFireSwitchSeconds;
+	allow_all_bots_fire();
+	std::vector<SquadMember *> firing;
+	for (const std::unique_ptr<SquadMember> &member : members_) {
+		if (!member->is_bot() || !member->player().is_alive() || !member->bot()->is_firing()) {
+			continue;
+		}
+		const Information *const equipment = member->object_information();
+		Vec3 position{};
+		if (equipment == nullptr || !equipment->is_primary() || !equipment->has_mobile() ||
+				equipment->is_of_type(InformationType::Air) || equipment->is_of_type(InformationType::Helicopter) ||
+				equipment->is_of_type(InformationType::Naval) || !member->position(position)) {
+			continue;
+		}
+		if (distance_sq(squad_position_, position) < kManeuverRangeSq) {
+			firing.push_back(member.get());
+		}
+	}
+	const size_t count = firing.size();
+	if (count < 2) {
+		return;
+	}
+	size_t start = 0;
+	size_t end = 0;
+	AIRandom *const random = services_.random;
+	const auto pause = [random]() {
+		return random != nullptr ? double(random->next()) * double(kRandomUnit) * 2.0 : 0.0;
+	};
+	switch (fire_phase_) {
+		case 0:
+			end = count >> 1;
+			fire_phase_ = 1;
+			fire_switch_time_ = double(kFireHalfSeconds) + now;
+			break;
+		case 1:
+			fire_switch_time_ = (double(kFirePauseSeconds) + now) + pause();
+			++fire_phase_;
+			break;
+		case 2:
+			end = count;
+			start = count >> 1;
+			fire_phase_ = 3;
+			fire_switch_time_ = double(kFireHalfSeconds) + now;
+			break;
+		case 3:
+			fire_switch_time_ = (double(kFirePauseSeconds) + now) + pause();
+			fire_phase_ = 0;
+			break;
+		default:
+			break;
+	}
+	const InformationManager *const information = services_.information;
+	for (size_t i = start; i < end; ++i) {
+		SquadMember *const member = firing[i];
+		const uint32_t handle = member->bot()->firing_target();
+		const Information *const target =
+				information != nullptr && (handle & kHandleIndexMask) != 0 ? information->information(handle) : nullptr;
+		Vec3 position{};
+		if (target == nullptr || !member->position(position)) {
+			continue;
+		}
+		const Vec3 &at = target->position();
+		Vec3 direction{ at.x - position.x, at.y - position.y, at.z - position.z };
+		normalize(direction);
+		const Information *const equipment = member->object_information();
+		const Vec3 facing = equipment != nullptr ? equipment->facing() : Vec3{};
+		if (kFacingDot < facing.z * direction.z + facing.x * direction.x + facing.y * direction.y &&
+				kHoldBeyondSq < distance_sq(at, position)) {
+			member->bot()->set_allow_fire(false);
+			if (services_.patrol != nullptr) {
+				++services_.patrol->fire_holds;
+			}
+		}
+	}
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (squadManeuverStaticFlank: once, at 65 %,
+// the area's flanking pair closest to the squad, both valid for the leader, marks the flank and re-paths him).
+void SquadCoordinator::squad_maneuver_static_flank() {
+	allow_all_bots_fire();
+	if (flank_tried_ || mission_status_ != SquadMissionStatus::Accepted) {
+		return;
+	}
+	const int leader_index = formation_->squad_member_index_at_slot(0);
+	if (leader_index < 0 || leader_index >= number_of_squad_members() || area_ == nullptr) {
+		return;
+	}
+	flank_tried_ = true;
+	AIRandom *const random = services_.random;
+	if (services_.patrol != nullptr) {
+		++services_.patrol->flank_draws;
+	}
+	if (random == nullptr || !(random->next_float() < kStaticFlankChance)) {
+		return;
+	}
+	SquadMember &leader = *members_[size_t(leader_index)];
+	if (area_->closest_flanking_positions(squad_position_, flank_[0], flank_[1]) && leader.valid_position(flank_[0]) &&
+			leader.valid_position(flank_[1])) {
+		flanked_ = true;
+		leader.set_have_path(false);
+		if (services_.patrol != nullptr) {
+			++services_.patrol->flanks;
+		}
+	}
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (squadManeuverDynamicFlank, which nothing
+// calls: once per flank, the leader gets two points turned 0.781 rad off the line to the goal, else the other side).
+void SquadCoordinator::squad_maneuver_dynamic_flank() {
+	allow_all_bots_fire();
+	const int leader_index = formation_->squad_member_index_at_slot(0);
+	if (flank_tried_ || mission_status_ != SquadMissionStatus::Accepted || leader_index < 0 ||
+			leader_index >= number_of_squad_members()) {
+		return;
+	}
+	flank_tried_ = true;
+	SquadMember &leader = *members_[size_t(leader_index)];
+	AIRandom *const random = services_.random;
+	if (random == nullptr) {
+		return;
+	}
+	Vec3 direction{ goto_position_.x - squad_position_.x, goto_position_.y - squad_position_.y,
+		goto_position_.z - squad_position_.z };
+	float span = std::sqrt(direction.x * direction.x + direction.y * direction.y + direction.z * direction.z);
+	normalize(direction);
+	Vec3 target = goto_position_;
+	target.y = services_.world != nullptr ? services_.world->terrain_altitude(target.x, target.z) : 0.0f;
+	float probability = kDynamicFlankChance;
+	float angle = kDynamicFlankTurn;
+	if (!can_see_pos(squad_position_, target)) {
+		probability = probability + probability;
+	}
+	if (!(random->next_float() < probability) || !leader.player().is_alive()) {
+		return;
+	}
+	const float half = kFlankHalf;
+	if (half < random->next_float()) {
+		angle = -angle;
+	}
+	Vec3 turned = rotate_xz(direction, angle);
+	flank_[0] = Vec3{ span * turned.x * half + squad_position_.x, span * turned.y * half + squad_position_.y,
+		span * turned.z * half + squad_position_.z };
+	flank_[1] = Vec3{ span * direction.x * half + flank_[0].x, span * direction.y * half + flank_[0].y,
+		half * span * direction.z + flank_[0].z };
+	const float radius = span * kFlankSpread;
+	if (!random_valid_flank_pos(leader, radius, flank_[0]) || !random_valid_flank_pos(leader, radius, flank_[1])) {
+		angle = -angle;
+		turned = rotate_xz(direction, angle);
+		flank_[0] = Vec3{ span * turned.x * half + squad_position_.x, span * turned.y * half + squad_position_.y,
+			span * turned.z * half + squad_position_.z };
+		flank_[1] = Vec3{ span * direction.x * half + flank_[0].x, span * direction.y * half + flank_[0].y,
+			span * direction.z * half + flank_[0].z };
+		span = span * kFlankSpread;
+		if (!random_valid_flank_pos(leader, span, flank_[0]) || !random_valid_flank_pos(leader, span, flank_[1])) {
+			return;
+		}
+	}
+	flanked_ = true;
+	leader.set_have_path(false);
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (canSeePos: a line 1 m above both points
+// that hits nothing but the squad's own objects).
+bool SquadCoordinator::can_see_pos(const Vec3 &p_from, const Vec3 &p_to) const {
+	Vec3 start = p_from;
+	start.y = p_from.y + kSightHeight;
+	Vec3 end = p_to;
+	end.y = kSightHeight + p_to.y;
+	std::vector<AiObject *> ignore;
+	squad_ignore_list(ignore);
+	return services_.world == nullptr || !services_.world->collide_line_with_world(start, end, ignore);
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (getRandomValidFlankPos: the point on the
+// terrain when valid and dry, the point itself keeping its height; else ten draws in the square of half-side radius).
+bool SquadCoordinator::random_valid_flank_pos(const SquadMember &p_member, float p_radius, Vec3 &r_position) {
+	const SquadWorld *const world = services_.world;
+	Vec3 candidate = r_position;
+	candidate.y = world != nullptr ? world->terrain_altitude(candidate.x, candidate.z) : 0.0f;
+	if (p_member.valid_position(candidate) && !is_pos_on_water(p_member, candidate)) {
+		return true;
+	}
+	AIRandom *const random = services_.random;
+	if (random == nullptr) {
+		return false;
+	}
+	for (int attempt = 0; attempt < kFlankTries; ++attempt) {
+		const float low_x = r_position.x - p_radius;
+		const float draw_x = random->next_float() * p_radius;
+		candidate.x = draw_x + draw_x + low_x;
+		const float low_z = r_position.z - p_radius;
+		const float draw_z = random->next_float() * p_radius;
+		candidate.z = draw_z + draw_z + low_z;
+		candidate.y = world != nullptr ? world->terrain_altitude(candidate.x, candidate.z) : 0.0f;
+		if (p_member.valid_position(candidate) && !is_pos_on_water(p_member, candidate)) {
+			r_position = candidate;
+			return true;
+		}
+	}
+	return false;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (isPosOnWater: navigation material 4 under
+// the point for the member's vehicle map; true without a vehicle).
+bool SquadCoordinator::is_pos_on_water(const SquadMember &p_member, const Vec3 &p_position) const {
+	if (p_member.player().current_vehicle() == nullptr) {
+		return true;
+	}
+	return services_.world != nullptr &&
+			services_.world->navigation_material(p_position, p_member.player().vehicle_number()) == kWaterMaterial;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (getSquadMissionTargetPos: the accepted
+// goal of a mission without a target object; the port's missions carry no object).
+bool SquadCoordinator::squad_mission_target_pos(Vec3 &r_position) const {
+	r_position = goto_position_;
+	return true;
 }
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (isFiring, getBotInSquad,

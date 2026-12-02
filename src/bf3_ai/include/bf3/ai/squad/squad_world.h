@@ -69,6 +69,7 @@ public:
 	virtual bool is_firing() const { return false; }
 	virtual bool is_idle() const { return false; }
 	virtual uint32_t firing_target() const { return kNoHandle; }
+	virtual void set_allow_fire(bool) {}
 	virtual void set_input(int, float) {}
 };
 
@@ -114,6 +115,8 @@ public:
 	virtual bool inside(const Vec3 &) const { return false; }
 	virtual float height() const { return 0.0f; }
 	virtual bool order_goals(const SquadOrderRequest &, AIRandom &, SquadOrderGoals &, float &) const { return false; }
+	// WHY: BF2's flanking pairs come from its strategic-area scripts; BF3 levels carry none, so an area answers none.
+	virtual bool closest_flanking_positions(const Vec3 &, Vec3 &, Vec3 &) const { return false; }
 };
 
 class SquadStrategy {
@@ -140,6 +143,12 @@ public:
 		return p_map == 0 && is_valid_position(p_position);
 	}
 	virtual float terrain_altitude(float, float) const { return 0.0f; }
+	// WHY: only the dynamic flank asks these two, and nothing calls it in a match, so a host may leave them
+	// unanswered.
+	virtual bool collide_line_with_world(const Vec3 &, const Vec3 &, const std::vector<AiObject *> &) const {
+		return false;
+	}
+	virtual int navigation_material(const Vec3 &, int) const { return -1; }
 };
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadFormation.cpp @c47317b (setLineFormation's spacing 1.0).
@@ -163,6 +172,11 @@ struct SquadPatrolCounts {
 	uint64_t window_drops = 0;
 	uint64_t outside_spots = 0;
 	uint64_t slot_paths = 0;
+	uint64_t alternate_fire = 0;
+	uint64_t static_flank = 0;
+	uint64_t fire_holds = 0;
+	uint64_t flank_draws = 0;
+	uint64_t flanks = 0;
 };
 
 struct SquadServices {

@@ -77,6 +77,7 @@ struct Cohesion {
 	uint64_t squad_spawns = 0, spawns = 0, on_leader = 0, on_member = 0;
 	uint64_t weapon_presses = 0;
 	uint64_t slot_paths = 0;
+	uint64_t alternate_fire = 0, static_flank = 0, fire_holds = 0, flank_draws = 0, flanks = 0;
 	tt::TdmRunResult result;
 	std::string error;
 };
@@ -180,6 +181,11 @@ Cohesion run_cohesion(const tt::TdmLevel &p_level, uint64_t p_seed, bool p_squad
 	out.spawns = out.result.rules.spawns_scored + out.result.rules.spawn_fallbacks + out.squad_spawns;
 	out.weapon_presses = stats->squad_weapon_presses.load();
 	out.slot_paths = stats->squad_slot_paths.load();
+	out.alternate_fire = stats->squad_alternate_fire.load();
+	out.static_flank = stats->squad_static_flank.load();
+	out.fire_holds = stats->squad_fire_holds.load();
+	out.flank_draws = stats->squad_flank_draws.load();
+	out.flanks = stats->squad_flanks.load();
 	return out;
 }
 
@@ -504,6 +510,8 @@ TEST_SUITE("host-tdm-squads") {
 				3, [&](size_t i) { return run_cohesion(*level, uint64_t(i + 1), true, kCohesionKills); }, 3);
 		uint64_t presses = 0;
 		uint64_t slot_paths = 0;
+		uint64_t alternate_fire = 0;
+		uint64_t flank_draws = 0;
 		for (size_t i = 0; i < runs.size(); ++i) {
 			const Cohesion &run = runs[i];
 			REQUIRE_MESSAGE(run.error.empty(), run.error);
@@ -534,9 +542,18 @@ TEST_SUITE("host-tdm-squads") {
 			std::printf("host.tdm.squads seed %zu: %llu followers' slot paths (moveToSlotPos)\n", i + 1,
 					(unsigned long long)run.slot_paths);
 			slot_paths += run.slot_paths;
+			std::printf("host.tdm.squads seed %zu: squad maneuvers: alternate fire %llu squad ticks (%llu holds), "
+						"static flank %llu squad ticks (%llu draws, %llu flanks)\n",
+					i + 1, (unsigned long long)run.alternate_fire, (unsigned long long)run.fire_holds,
+					(unsigned long long)run.static_flank, (unsigned long long)run.flank_draws,
+					(unsigned long long)run.flanks);
+			alternate_fire += run.alternate_fire;
+			flank_draws += run.flank_draws;
 		}
 		CHECK(presses > 0u);
 		CHECK(slot_paths > 0u);
+		CHECK(alternate_fire > 0u);
+		CHECK(flank_draws > 0u);
 	}
 	TEST_CASE("host-tdm-squads: install unchanged") {
 		tt::TdmLevel *level = tt::load_tdm_level_once();

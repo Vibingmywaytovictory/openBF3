@@ -230,6 +230,12 @@ struct FakeBot final : SquadBot {
 	std::vector<std::pair<int, float>> inputs;
 	CommunicationAgent *communication() const override { return radio.get(); }
 	uint32_t firing_target() const override { return target; }
+	bool allow_fire = true;
+	int holds = 0;
+	void set_allow_fire(bool p_allow) override {
+		allow_fire = p_allow;
+		holds += p_allow ? 0 : 1;
+	}
 	uint32_t current_equipment() const override { return equipment; }
 	bool is_firing() const override { return firing; }
 	void set_input(int p_input, float p_value) override { inputs.emplace_back(p_input, p_value); }
@@ -325,6 +331,12 @@ struct World final : SquadWorld, SquadService, SquadStrategy {
 	const SquadArea *closest_area(const Vec3 &, int) const override { return closest; }
 	float terrain_altitude(float, float) const override { return ground; }
 	float ground = 0.0f;
+	bool blocked = false;
+	int material = -1;
+	bool collide_line_with_world(const Vec3 &, const Vec3 &, const std::vector<AiObject *> &) const override {
+		return blocked;
+	}
+	int navigation_material(const Vec3 &, int) const override { return material; }
 	bool squad_order_position(int, int, Vec3 &r_position) const override {
 		r_position = order_at;
 		return true;
@@ -401,6 +413,15 @@ struct Region final : SquadArea {
 	Vec3 order_position(int) const override { return order; }
 	bool inside(const Vec3 &p_at) const override {
 		return p_at.x >= low.x && p_at.x <= high.x && p_at.z >= low.z && p_at.z <= high.z;
+	}
+	std::vector<std::pair<Vec3, Vec3>> flanks;
+	bool closest_flanking_positions(const Vec3 &, Vec3 &r_first, Vec3 &r_second) const override {
+		if (flanks.empty()) {
+			return false;
+		}
+		r_first = flanks.front().first;
+		r_second = flanks.front().second;
+		return true;
 	}
 };
 
@@ -2022,6 +2043,182 @@ TEST_SUITE("ai-squad") {
 		world.players[3]->body.where = { 90.0f, 0.0f, 0.0f };
 		squad.update(++world.tick);
 		CHECK(helper.assist_firing_squad_member(at) == nullptr);
+	}
+
+	TEST_CASE(
+			"SquadCoordinator maneuvers (OpenBF2 @c47317b): two bots firing on the ground within 90 m alternate fire, "
+			"the first half holding 1.5 s when it faces a target beyond 40 m, then a 1 to 3 s pause and the second "
+			"half; a commander's accepted mission on a status-1 area 50 to 173 m off flanks once at 65 % to the "
+			"area's closest flanking pair; with no maneuver every bot may fire") {
+		World world;
+		Knowledge knowledge;
+		SquadPatrolCounts counts;
+		AIRandom random(AIRandom::seed_for(9, 1));
+		SquadServices services = world.services();
+		services.information = &knowledge.information;
+		services.patrol = &counts;
+		services.random = &random;
+		SquadCoordinator squad(services, 0, 0);
+		join_bots(world, squad, { 1, 2, 3 }, { 0.0f, 0.0f, 0.0f });
+		Soldier enemy;
+		enemy.where = { 0.0f, 0.0f, 60.0f };
+		const uint32_t target = knowledge.record(enemy, 1);
+		for (const int id : { 1, 2, 3 }) {
+			Soldier &body = world.players[id]->body;
+			body.where = { float(id), 0.0f, 0.0f };
+			body.transform.forward = { 0.0f, 0.0f, 1.0f };
+			knowledge.record(body, 1);
+			world.bots[id]->target = target;
+		}
+		squad.update(++world.tick);
+		CHECK(squad.squad_maneuver() == 0);
+		world.bots[1]->firing = true;
+		squad.update(++world.tick);
+		CHECK(squad.squad_maneuver() == 0);
+		world.bots[2]->firing = true;
+		world.bots[3]->firing = true;
+		squad.update(++world.tick);
+		CHECK(squad.squad_maneuver() == 1);
+		CHECK(counts.alternate_fire == 1u);
+		CHECK(counts.fire_holds == 1u);
+		int held = 0;
+		for (const int id : { 1, 2, 3 }) {
+			held += world.bots[id]->allow_fire ? 0 : 1;
+		}
+		CHECK(held == 1);
+		squad.update(++world.tick);
+		CHECK(counts.fire_holds == 1u);
+		world.tick += sim::seconds_to_ticks(1.5f);
+		squad.update(world.tick);
+		for (const int id : { 1, 2, 3 }) {
+			CHECK(world.bots[id]->allow_fire);
+		}
+		world.tick += sim::seconds_to_ticks(3.0f);
+		squad.update(world.tick);
+		held = 0;
+		for (const int id : { 1, 2, 3 }) {
+			held += world.bots[id]->allow_fire ? 0 : 1;
+		}
+		CHECK(held == 2);
+		CHECK(counts.fire_holds == 3u);
+		enemy.where = { 0.0f, 0.0f, 30.0f };
+		world.tick += sim::seconds_to_ticks(8.0f);
+		squad.update(world.tick);
+		world.tick += sim::seconds_to_ticks(8.0f);
+		squad.update(world.tick);
+		CHECK(counts.fire_holds == 3u);
+		for (const int id : { 1, 2, 3 }) {
+			world.bots[id]->firing = false;
+		}
+		squad.update(++world.tick);
+		CHECK(squad.squad_maneuver() == 0);
+		for (const int id : { 1, 2, 3 }) {
+			CHECK(world.bots[id]->allow_fire);
+		}
+
+		Region region;
+		region.owner = 1;
+		region.centre = { 0.0f, 100.0f };
+		region.low = { -10.0f, 0.0f, 90.0f };
+		region.high = { 10.0f, 0.0f, 110.0f };
+		world.closest = &region;
+		squad.request_mission(SquadOrder::Attack, { 0.0f, 0.0f, 100.0f }, &region);
+		squad.update(++world.tick);
+		REQUIRE(squad.mission_status() == SquadMissionStatus::Accepted);
+		squad.update(++world.tick);
+		CHECK(squad.squad_maneuver() == 2);
+		CHECK(counts.flank_draws == 1u);
+		CHECK(counts.flanks == 0u);
+		CHECK_FALSE(squad.have_flanking_coords());
+		squad.update(++world.tick);
+		CHECK(counts.flank_draws == 1u);
+
+		region.flanks.push_back({ { 20.0f, 0.0f, 50.0f }, { 20.0f, 0.0f, 90.0f } });
+		int flanked = 0;
+		for (int round = 0; round < 12; ++round) {
+			squad.un_assign_squad();
+			squad.update(++world.tick);
+			squad.request_mission(SquadOrder::Attack, { 0.0f, 0.0f, 100.0f }, &region);
+			squad.update(++world.tick);
+			squad.update(++world.tick);
+			if (squad.have_flanking_coords()) {
+				++flanked;
+				std::vector<Vec3> coords;
+				squad.flanking_coords(coords);
+				REQUIRE(coords.size() == 2u);
+				CHECK(coords[0].z == 50.0f);
+				CHECK(coords[1].z == 90.0f);
+			}
+		}
+		CHECK(flanked > 0);
+		CHECK(counts.flanks == uint64_t(flanked));
+		CHECK(counts.flank_draws == 13u);
+	}
+
+	TEST_CASE(
+			"SquadCoordinator::squadManeuverDynamicFlank (OpenBF2 @c47317b, no caller): once per flank, at 30 % (60 % "
+			"out of sight) the leader gets a point half-way along the line to the goal turned 0.781 rad and one half "
+			"the distance further along it, each moved within a quarter of the distance when not valid or on water; "
+			"canSeePos looks 1 m above both points past the squad's objects") {
+		World world;
+		int flanked = 0;
+		for (int seed = 1; seed <= 24; ++seed) {
+			AIRandom random(AIRandom::seed_for(uint64_t(seed), 1));
+			SquadServices services = world.services();
+			services.random = &random;
+			world.blocked = seed % 2 == 0;
+			SquadCoordinator squad(services, 0, 0);
+			join_bots(world, squad, { 100 + seed * 4, 101 + seed * 4 }, { 0.0f, 0.0f, 0.0f });
+			squad.assign_squad(nullptr, { 0.0f, 0.0f, 80.0f }, SquadOrder::Attack, SquadMissionStatus::Accepted);
+			squad.update(++world.tick);
+			CHECK(squad.can_see_pos({}, { 0.0f, 0.0f, 80.0f }) == !world.blocked);
+			SquadMember &leader = *squad.squad_member(squad.formation().squad_member_index_at_slot(0));
+			leader.set_have_path(true);
+			squad.squad_maneuver_dynamic_flank();
+			if (!squad.have_flanking_coords()) {
+				CHECK(leader.have_path());
+				continue;
+			}
+			++flanked;
+			CHECK_FALSE(leader.have_path());
+			std::vector<Vec3> coords;
+			squad.flanking_coords(coords);
+			REQUIRE(coords.size() == 2u);
+			CHECK(std::hypot(coords[0].x, coords[0].z) == doctest::Approx(40.0f));
+			CHECK(std::fabs(std::atan2(coords[0].x, coords[0].z)) == doctest::Approx(0.781f));
+			CHECK(coords[1].z - coords[0].z == doctest::Approx(40.0f));
+			CHECK(coords[1].x == doctest::Approx(coords[0].x));
+			const bool once = squad.have_flanking_coords();
+			leader.set_have_path(true);
+			squad.squad_maneuver_dynamic_flank();
+			CHECK(once);
+			CHECK(leader.have_path());
+		}
+		CHECK(flanked > 0);
+		world.blocked = false;
+
+		AIRandom random(AIRandom::seed_for(2, 1));
+		SquadServices services = world.services();
+		services.random = &random;
+		SquadCoordinator squad(services, 0, 0);
+		join_bots(world, squad, { 300 }, { 0.0f, 0.0f, 0.0f });
+		const SquadMember &member = *squad.squad_member(0);
+		world.ground = 3.0f;
+		Vec3 spot{ 5.0f, 9.0f, 5.0f };
+		CHECK(squad.random_valid_flank_pos(member, 10.0f, spot));
+		CHECK(spot == Vec3{ 5.0f, 9.0f, 5.0f });
+		world.material = 4;
+		CHECK(squad.is_pos_on_water(member, spot));
+		CHECK_FALSE(squad.random_valid_flank_pos(member, 10.0f, spot));
+		world.material = 1;
+		world.invalid_x = 4.0f;
+		CHECK(squad.random_valid_flank_pos(member, 10.0f, spot));
+		CHECK(spot.x < 4.0f);
+		CHECK(spot.x >= -5.0f);
+		CHECK(std::fabs(spot.z - 5.0f) <= 10.0f);
+		CHECK(spot.y == 3.0f);
+		Vec3 target{};
+		CHECK(squad.squad_mission_target_pos(target));
 	}
 
 	TEST_CASE("SquadCoordinator: orders, fire records, repair requests and strategic strength") {

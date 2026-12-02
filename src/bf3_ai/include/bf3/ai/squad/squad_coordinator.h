@@ -5,6 +5,7 @@
 #include "bf3/ai/squad/squad_member.h"
 #include "bf3/ai/squad/squad_world.h"
 
+#include <array>
 #include <list>
 #include <memory>
 #include <vector>
@@ -112,8 +113,22 @@ public:
 	bool have_confirmed_repair_request() const { return repair_confirmed_; }
 	const Vec3 &repair_request_position() const { return repair_position_; }
 	const SquadServices &services() const { return services_; }
+	void update_squad_maneuver();
+	int choose_squad_maneuver();
+	void squad_maneuver_alternate_fire();
+	void squad_maneuver_static_flank();
+	void squad_maneuver_dynamic_flank();
+	bool can_see_pos(const Vec3 &p_from, const Vec3 &p_to) const;
+	void flanking_coords(std::vector<Vec3> &r_coords) const { r_coords.assign(flank_.begin(), flank_.end()); }
+	bool have_flanking_coords() const { return flanked_; }
+	bool random_valid_flank_pos(const SquadMember &p_member, float p_radius, Vec3 &r_position);
+	bool is_pos_on_water(const SquadMember &p_member, const Vec3 &p_position) const;
+	bool squad_mission_target_pos(Vec3 &r_position) const;
+	int squad_maneuver() const { return maneuver_; }
 
 private:
+	void allow_all_bots_fire();
+
 	void on_leader_changed();
 	bool defend_window_now() const;
 	void set_defend_window(bool p_window);
@@ -144,6 +159,13 @@ private:
 	sim::Tick request_tick_ = 0;
 	bool request_commander_ = false;
 	const SquadArea *requested_area_ = nullptr;
+	bool accepted_commander_ = false;
+	int maneuver_ = 0;
+	int fire_phase_ = 0;
+	double fire_switch_time_ = 0.0;
+	bool flanked_ = false;
+	bool flank_tried_ = false;
+	std::array<Vec3, 2> flank_{};
 };
 
 }

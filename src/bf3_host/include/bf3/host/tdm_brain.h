@@ -129,6 +129,11 @@ struct TdmBotStats {
 	std::atomic<uint64_t> squad_window_drops{ 0 };
 	std::atomic<uint64_t> squad_outside_spots{ 0 };
 	std::atomic<uint64_t> squad_slot_paths{ 0 };
+	std::atomic<uint64_t> squad_alternate_fire{ 0 };
+	std::atomic<uint64_t> squad_static_flank{ 0 };
+	std::atomic<uint64_t> squad_fire_holds{ 0 };
+	std::atomic<uint64_t> squad_flank_draws{ 0 };
+	std::atomic<uint64_t> squad_flanks{ 0 };
 	std::atomic<uint64_t> squad_metres[ai::kCohesionBins]{};
 	std::atomic<uint64_t> vehicle_choices{ 0 };
 	std::atomic<uint64_t> vehicle_change_milli{ 0 };
