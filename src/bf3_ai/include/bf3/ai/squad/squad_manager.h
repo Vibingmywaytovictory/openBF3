@@ -5,6 +5,7 @@
 #include "bf3/ai/squad/squad_coordinator.h"
 
 #include <array>
+#include <list>
 #include <map>
 #include <memory>
 #include <vector>
@@ -51,6 +52,29 @@ private:
 	std::array<Side, 2> sides_{};
 };
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadManager.cpp @c47317b (a commander message 3 s after an accepted
+// order, 2 s after a repeated one; one queued per side and squad).
+inline constexpr float kCommanderMessageSeconds = 3.0f;
+inline constexpr float kRepeatedOrderMessageSeconds = 2.0f;
+
+class SquadCommanderMessages {
+public:
+	struct Message {
+		sim::Tick due = 0;
+		int type = 0;
+		int side_index = 0;
+		int squad_index = 0;
+	};
+
+	void enqueue(int p_side_index, int p_squad_index, int p_type, sim::Tick p_delay, sim::Tick p_now);
+	void update(sim::Tick p_now, const SquadStrategy *p_strategy, SquadService *p_service);
+	void clear() { messages_.clear(); }
+	const std::list<Message> &messages() const { return messages_; }
+
+private:
+	std::list<Message> messages_;
+};
+
 class SquadManager final : public SquadUpdater {
 public:
 	explicit SquadManager(const SquadServices &p_services);
@@ -75,6 +99,8 @@ public:
 	int squad_strengths(int p_side, int p_area_index, int p_type) const;
 	void clear_player_valid_positions() { player_valid_positions_.clear(); }
 	void reset(sim::Tick p_tick);
+	void repeat_order(int p_side, int p_squad) override;
+	SquadCommanderMessages &commander_messages() { return commander_messages_; }
 	SquadMember *squad_member_of_object(uint32_t p_handle, int p_side) const;
 	SquadCoordinator *squad_of_object(uint32_t p_handle, int p_side) const;
 	bool is_any_squad_member_responding_to_request(uint32_t p_handle, int p_action, int p_side) const;
@@ -95,6 +121,7 @@ private:
 
 	SquadServices services_;
 	SquadArtillery artillery_{ services_ };
+	SquadCommanderMessages commander_messages_;
 	std::array<std::vector<std::unique_ptr<SquadCoordinator>>, 2> coordinators_;
 	size_t squad_cursor_ = 0;
 	int side_cursor_ = 1;

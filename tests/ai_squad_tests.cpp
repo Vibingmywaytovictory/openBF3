@@ -32,6 +32,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -310,6 +311,10 @@ struct World final : SquadWorld, SquadService, SquadStrategy {
 	void decline_squad_order(int, const SquadPlayer &) override { ++declined_orders; }
 	void issue_squad_order(int, int, int p_order, const Vec3 &) override { issued_orders.push_back(p_order); }
 	void decline_commander_order(int, int, const SquadPlayer &) override { ++declined_commander_orders; }
+	std::vector<std::tuple<int, int, int>> commander_messages;
+	void send_commander_message(int p_side, int p_squad, int p_type) override {
+		commander_messages.emplace_back(p_side, p_squad, p_type);
+	}
 
 	bool is_player_commander(int) const override { return commander; }
 	bool own_all_takeable_control_points(int) const override { return false; }
@@ -1388,6 +1393,58 @@ TEST_SUITE("ai-squad") {
 		medic->current_request_action(action, held);
 		CHECK(action == 0);
 		CHECK(held == kNoHandle);
+	}
+	TEST_CASE(
+			"SquadManager commander messages and repeatOrder (OpenBF2 @c47317b): one message per side and squad, sent "
+			"when due as attack 0 or defend 1, dropped for a side with a player commander; repeatOrder re-requests a "
+			"commander's mission with a message due in 2 s; the courier's requestNewOrders swaps its arguments") {
+		World world;
+		SquadServices services = world.services();
+		SquadManager manager(services);
+		SquadCommanderMessages &messages = manager.commander_messages();
+		messages.enqueue(0, 2, 1, 30, 100);
+		messages.enqueue(0, 2, 0, 10, 100);
+		messages.enqueue(1, 0, 0, 60, 100);
+		REQUIRE(messages.messages().size() == 2u);
+		messages.update(130, &world, &world);
+		CHECK(world.commander_messages.empty());
+		messages.update(131, &world, &world);
+		CHECK(world.commander_messages == std::vector<std::tuple<int, int, int>>{ { 1, 3, 1 } });
+		world.commander = true;
+		messages.update(200, &world, &world);
+		CHECK(messages.messages().empty());
+		CHECK(world.commander_messages.size() == 1u);
+		world.commander = false;
+
+		for (const int id : { 1, 2 }) {
+			Player &player = world.add(id, true, { float(id), 0.0f, 0.0f });
+			player.team = 1;
+			manager.add_squad_member(id, 1);
+		}
+		SquadCoordinator &squad = manager.coordinator(1, 1);
+		manager.repeat_order(1, 1);
+		CHECK(messages.messages().empty());
+		squad.request_mission(SquadOrder::Defend, { 7.0f, 0.0f, 7.0f }, nullptr);
+		const SquadMissionRequest request = squad.mission_request();
+		CHECK(request.commander);
+		CHECK(request.order == SquadOrder::Defend);
+		CHECK(request.position.x == 7.0f);
+		REQUIRE(squad.mission_status() == SquadMissionStatus::Issued);
+		AIEventCourier courier;
+		AiEventServices events;
+		events.squads = &manager;
+		courier.attach(events);
+		courier.event_request_new_orders(1, 1);
+		REQUIRE(messages.messages().size() == 1u);
+		CHECK(messages.messages().front().type == 1);
+		CHECK(messages.messages().front().side_index == 0);
+		CHECK(messages.messages().front().squad_index == 0);
+		CHECK(messages.messages().front().due == world.tick + sim::seconds_to_ticks(2.0f));
+		CHECK(squad.requested_order() == SquadOrder::Defend);
+		world.commander = true;
+		messages.clear();
+		manager.repeat_order(1, 1);
+		CHECK(messages.messages().empty());
 	}
 	TEST_CASE("SquadMember::avoidArtillery: within 40 m of its side's strike a bot flees at once to 45 m from the "
 			  "impact away through itself, of the other side's only after its warning delay, a later bot takes the "

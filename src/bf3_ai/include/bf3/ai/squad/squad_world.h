@@ -16,6 +16,7 @@ class AIRandom;
 class CommunicationAgent;
 class InformationManager;
 class SquadArtillery;
+class SquadCommanderMessages;
 class SquadMember;
 class WaypointAreas;
 
@@ -84,6 +85,8 @@ public:
 	virtual void issue_squad_order(int, int, int, const Vec3 &) {}
 	virtual void accept_commander_order(int, int, const SquadPlayer &) {}
 	virtual void decline_commander_order(int, int, const SquadPlayer &) {}
+	// WHY: BF3 multiplayer has no commander to voice an order, so a host leaves the commander's message empty.
+	virtual void send_commander_message(int, int, int) {}
 };
 
 struct SquadOrderRequest {
@@ -168,6 +171,7 @@ struct SquadServices {
 	const WaypointAreas *waypoint_areas = nullptr;
 	SquadPatrolCounts *patrol = nullptr;
 	SquadArtillery *artillery = nullptr;
+	SquadCommanderMessages *commander_messages = nullptr;
 	const AiSettings *settings = nullptr;
 	FormationTuning formation;
 };

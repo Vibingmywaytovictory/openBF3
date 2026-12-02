@@ -55,6 +55,7 @@ public:
 	void event_recieved_defend_squad_order(int p_player_id);
 	void event_recieved_move_squad_order(int p_player_id);
 	void event_received_repair_squad_order(int p_player_id);
+	void event_request_new_orders(int p_squad, int p_side);
 	void event_incoming_artillery(int p_side, const Vec2 &p_position);
 	void event_bot_team_killed(int p_player_id, int p_victim);
 	void event_level_loaded();

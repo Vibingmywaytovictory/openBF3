@@ -19,6 +19,14 @@ inline constexpr sim::Tick kSquadFireRecordTicks = sim::seconds_to_ticks(10.0f);
 inline constexpr sim::Tick kSquadRepairRequestTicks = sim::seconds_to_ticks(60.0f);
 inline constexpr sim::Tick kSquadNeedOrdersTicks = sim::seconds_to_ticks(20.0f);
 
+struct SquadMissionRequest {
+	const SquadArea *area = nullptr;
+	Vec3 position{};
+	SquadOrder order = SquadOrder::None;
+	sim::Tick tick = 0;
+	bool commander = false;
+};
+
 class SquadCoordinator {
 public:
 	struct SquadMemberFire {
@@ -59,6 +67,7 @@ public:
 	void set_roger_that_position_message(bool p_roger) { roger_that_position_message_ = p_roger; }
 	void request_squad_leader_mission(const Vec3 &p_position);
 	void request_mission(SquadOrder p_order, const Vec3 &p_position, const SquadArea *p_target);
+	SquadMissionRequest mission_request() const;
 	bool accept_mission(SquadMember &r_member);
 	bool random_valid_position(const SquadMember &p_member, Vec3 &r_position, float p_radius);
 	SquadOrder requested_order() const { return request_order_; }
@@ -117,6 +126,8 @@ private:
 	bool roger_that_position_message_ = false;
 	Vec3 request_position_{};
 	SquadOrder request_order_ = SquadOrder::None;
+	sim::Tick request_tick_ = 0;
+	bool request_commander_ = false;
 };
 
 }

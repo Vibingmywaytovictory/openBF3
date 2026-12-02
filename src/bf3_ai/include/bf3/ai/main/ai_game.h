@@ -69,6 +69,7 @@ public:
 	virtual void set_squad_received_order(int, int) {}
 	virtual void incoming_artillery(int, const Vec2 &) {}
 	virtual void squad_member_killed(int, int) {}
+	virtual void repeat_order(int, int) {}
 };
 
 class LevelListener {

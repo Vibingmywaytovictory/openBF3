@@ -6,6 +6,7 @@
 #include "bf3/ai/knowledge/plug_ins.h"
 #include "bf3/ai/main/ai_random.h"
 #include "bf3/ai/main/ai_settings.h"
+#include "bf3/ai/squad/squad_manager.h"
 
 #include <algorithm>
 #include <cmath>
@@ -273,11 +274,19 @@ void SquadCoordinator::request_mission(SquadOrder p_order, const Vec3 &p_positio
 	mission_status_ = SquadMissionStatus::Issued;
 	request_position_ = p_position;
 	request_order_ = p_order;
+	request_tick_ = now_;
+	request_commander_ = true;
 	// STAND-IN: while the order waits the squad shows the commander's target area and position, as StrategyDecisions
 	// counts squads by their area; the pin's SAI keeps its own record. Settle: port the SAI's mission bookkeeping.
 	area_ = p_target;
 	goto_position_ = p_position;
 	update_squad_paths();
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (getMissionRequest: the requested
+// mission's record by value).
+SquadMissionRequest SquadCoordinator::mission_request() const {
+	return SquadMissionRequest{ nullptr, request_position_, request_order_, request_tick_, request_commander_ };
 }
 
 bool SquadCoordinator::random_valid_position(const SquadMember &p_member, Vec3 &r_position, float p_radius) {
@@ -366,8 +375,13 @@ bool SquadCoordinator::accept_mission(SquadMember &r_member) {
 		return false;
 	}
 	const SquadMember *const leader = squad_leader();
-	// STAND-IN: a human leader gets no commander message on acceptance, as no commander message is ported.
-	// Settle: port SquadManager's commander messages.
+	// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (acceptMission: a human leader without a
+	// player commander gets the commander's attack or defend message 3 s later).
+	if (leader != nullptr && !leader->is_bot() && !commander && services_.commander_messages != nullptr &&
+			(order_ == SquadOrder::Attack || order_ == SquadOrder::Defend)) {
+		services_.commander_messages->enqueue(side_, squad_index_, order_ == SquadOrder::Attack ? 0 : 1,
+				sim::seconds_to_ticks(kCommanderMessageSeconds), now_);
+	}
 	if (leader != nullptr && leader->is_bot()) {
 		CommunicationAgent *const radio = leader->bot()->communication();
 		if (commander && radio != nullptr) {

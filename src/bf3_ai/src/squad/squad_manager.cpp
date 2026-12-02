@@ -11,6 +11,7 @@ namespace bf3::ai {
 
 SquadManager::SquadManager(const SquadServices &p_services) : services_(p_services) {
 	services_.artillery = &artillery_;
+	services_.commander_messages = &commander_messages_;
 	const int squads = services_.world != nullptr ? services_.world->max_number_of_squads() : 1;
 	for (int index = 0; index + 1 < squads; ++index) {
 		coordinators_[0].push_back(std::make_unique<SquadCoordinator>(services_, 0, index));
@@ -18,10 +19,9 @@ SquadManager::SquadManager(const SquadServices &p_services) : services_(p_servic
 	}
 }
 
-// STAND-IN: the pin's updateCommanderMessages is left out. Settle: follow SquadManager::update @c47317b once
-// commander messages are ported.
 void SquadManager::update(sim::Tick p_tick) {
 	update_artillery_status(p_tick);
+	commander_messages_.update(p_tick, services_.strategy, services_.squads);
 	side_cursor_ = side_cursor_ == 0;
 	if (coordinators_[0].empty()) {
 		return;
@@ -45,6 +45,7 @@ void SquadManager::reset(sim::Tick p_tick) {
 			coordinator->un_assign_squad();
 		}
 	}
+	commander_messages_.clear();
 	clear_player_valid_positions();
 	artillery_.clear_incoming();
 	squad_cursor_ = 0;
@@ -186,6 +187,64 @@ void SquadManager::remove_all_squads(const std::vector<std::pair<int, int>> &p_b
 	for (const auto &[player_id, side] : p_bots) {
 		add_squad_member(player_id, side);
 	}
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadManager.cpp @c47317b (enqueueCommanderMessage: a message for a side
+// and squad already queued keeps its place).
+void SquadCommanderMessages::enqueue(
+		int p_side_index, int p_squad_index, int p_type, sim::Tick p_delay, sim::Tick p_now) {
+	for (const Message &m : messages_) {
+		if (m.side_index == p_side_index && m.squad_index == p_squad_index) {
+			return;
+		}
+	}
+	messages_.push_back(Message{ p_now + p_delay, p_type, p_side_index, p_squad_index });
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadManager.cpp @c47317b (updateCommanderMessages: a side with a player
+// commander drops its messages; a due message, type 0 attack or 1 defend, goes to the engine and every due one goes).
+void SquadCommanderMessages::update(sim::Tick p_now, const SquadStrategy *p_strategy, SquadService *p_service) {
+	for (int side = 0; side < 2; ++side) {
+		if (p_strategy != nullptr && p_strategy->is_player_commander(side + 1)) {
+			messages_.remove_if([side](const Message &p_m) { return p_m.side_index == side; });
+		}
+	}
+	for (auto it = messages_.begin(); it != messages_.end();) {
+		if (p_now > it->due) {
+			if (p_service != nullptr && (it->type == 0 || it->type == 1)) {
+				p_service->send_commander_message(it->side_index + 1, it->squad_index + 1, it->type);
+			}
+			it = messages_.erase(it);
+		} else {
+			++it;
+		}
+	}
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadManager.cpp @c47317b (repeatOrder: without a player commander, a
+// squad with a mission requested by the commander gets it again, and its commander message is due in 2 s).
+// INFERRED: the commander interface's giveAttackOrder and giveDefendOrder request the mission again. Settle: port
+// OpenBF2's CommanderInterface.
+void SquadManager::repeat_order(int p_side, int p_squad) {
+	if (p_side < 1 || p_side > 2 || p_squad < 1 || p_squad > coordinator_count(p_side)) {
+		return;
+	}
+	const SquadStrategy *const strategy = services_.strategy;
+	SquadCoordinator &squad = coordinator(p_side, p_squad);
+	if ((strategy != nullptr && strategy->is_player_commander(p_side)) ||
+			squad.mission_status() == SquadMissionStatus::None) {
+		return;
+	}
+	const SquadMissionRequest request = squad.mission_request();
+	if (!request.commander) {
+		return;
+	}
+	const bool attack = request.order == SquadOrder::Attack;
+	squad.request_mission(attack ? SquadOrder::Attack : SquadOrder::Defend, request.position,
+			squad.squad_strategic_area_assignment());
+	const sim::Tick now = services_.world != nullptr ? services_.world->game_tick() : 0;
+	commander_messages_.enqueue(
+			p_side - 1, p_squad - 1, attack ? 0 : 1, sim::seconds_to_ticks(kRepeatedOrderMessageSeconds), now);
 }
 
 void SquadManager::update_artillery_status(sim::Tick p_tick) {

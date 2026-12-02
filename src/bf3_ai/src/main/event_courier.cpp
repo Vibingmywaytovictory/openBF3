@@ -175,6 +175,14 @@ void AIEventCourier::event_recieved_attack_squad_order(int p_player_id) {
 	}
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/Main/AIEventCourier.cpp @c47317b (event_requestNewOrders: repeatOrder with the
+// two arguments swapped).
+void AIEventCourier::event_request_new_orders(int p_squad, int p_side) {
+	if (services_.squads != nullptr) {
+		services_.squads->repeat_order(p_side, p_squad);
+	}
+}
+
 void AIEventCourier::event_recieved_defend_squad_order(int p_player_id) {
 	if (services_.squads != nullptr) {
 		services_.squads->set_squad_received_order(1, p_player_id);
