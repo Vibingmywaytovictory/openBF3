@@ -117,6 +117,14 @@ struct CarSituation {
 	bool slow_down_stop = false;
 };
 
+// WHY: CarControl's actionStatusDecision reads the engine's traces and obstacle lists; the host fills the situation
+// from its nav mesh and vehicles, and the move entry fills the direction and distance and reads the command back.
+struct VehicleMoveContext {
+	CarSituation situation;
+	VehicleMoveMemory *memory = nullptr;
+	CarCommand command;
+};
+
 struct VehicleCollision {
 	bool collision = false;
 	float dot_forward = 0.0f;

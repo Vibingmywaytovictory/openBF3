@@ -43,10 +43,10 @@ void BotPlan::clear(InfantryActivity p_activity) {
 bool BotPlan::add(BAPStatementType p_type, const PlanArgs &p_args) {
 	switch (p_type) {
 		case BAPStatementType::MoveTo:
-			root_->add_statement(std::make_unique<BAPAMoveTo>(p_args.move, p_args.point, 0));
+			root_->add_statement(std::make_unique<BAPAHostMoveTo>(p_args.move, p_args.point, 0));
 			return true;
 		case BAPStatementType::MoveToObject:
-			root_->add_statement(std::make_unique<BAPAMoveToObject>(p_args.object, 0));
+			root_->add_statement(std::make_unique<BAPAHostMoveToObject>(p_args.object, 0));
 			return true;
 		case BAPStatementType::SoldierPose:
 			root_->add_statement(std::make_unique<BAPASoldierPose>(p_args.pose, 0));

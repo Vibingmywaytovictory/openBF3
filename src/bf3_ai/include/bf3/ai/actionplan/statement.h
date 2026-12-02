@@ -125,6 +125,7 @@ class CommunicationAgent;
 class InfantryBody;
 class InformationManager;
 class PlanInterpreter;
+struct VehicleMoveContext;
 
 class PlanBot {
 public:
@@ -171,6 +172,19 @@ public:
 	virtual sim::Tick firing_target_time() const { return 0; }
 	virtual bool in_pose_transition() const { return false; }
 	virtual bool is_bot_object(const AiObject *) const { return false; }
+	virtual PlanNavigation *navigation() { return nullptr; }
+	virtual bool should_wait_for_repairs() const { return false; }
+	virtual uint32_t change_target() const { return kNoHandle; }
+	virtual uint32_t repair_target() const { return kNoHandle; }
+	virtual void set_move_to_status(int) {}
+	virtual double last_check_move_to_finished_time() const { return -1000.0; }
+	virtual void set_last_check_move_to_finished_time(double) {}
+	virtual bool in_artillery_danger_zone(const Vec3 &) const { return false; }
+	virtual bool avoiding_artillery() const { return false; }
+	virtual float squad_max_speed() const { return 0.0f; }
+	virtual float vehicle_bail_value() const { return 0.0f; }
+	// WHY: CarControl's and TankControl's action status reads the engine's traces and obstacles; the host answers them.
+	virtual VehicleMoveContext *vehicle_move() { return nullptr; }
 };
 
 class BotScript {

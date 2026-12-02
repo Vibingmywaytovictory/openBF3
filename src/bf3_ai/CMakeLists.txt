@@ -196,6 +196,12 @@ target_sources(bf3_ai PRIVATE
     src/actionplan/misc_actions.cpp
     include/bf3/ai/actionplan/control_wrappers.h
     src/actionplan/control_wrappers.cpp
+    include/bf3/ai/actionplan/move_actions.h
+    src/actionplan/move_actions.cpp
+    include/bf3/ai/interpreter/infantry_control.h
+    src/interpreter/infantry_control.cpp
+    include/bf3/ai/interpreter/move_entries.h
+    src/interpreter/move_entries.cpp
 )
 
 target_sources(bf3_ai PRIVATE

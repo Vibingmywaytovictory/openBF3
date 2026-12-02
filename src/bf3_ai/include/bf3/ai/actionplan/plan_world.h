@@ -65,6 +65,26 @@ public:
 	virtual uint32_t sprint_focus_target() const = 0;
 	virtual Vec3 sprint_focus() const = 0;
 	virtual void notify(uint32_t p_handle, int p_amount) = 0;
+	virtual void set_sprint_focus(const Vec3 &, uint32_t) {}
+};
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.h and AIInterface/BFKnowledge/IAIPathfinding.h @c47317b
+// (the calls the move statements and InfanteryControl make on them).
+class PlanNavigation {
+public:
+	virtual ~PlanNavigation() = default;
+	virtual bool init_pathfinding(const Vec3 &p_goal, float p_min_distance, float p_max_distance) = 0;
+	virtual bool update_path(Vec2 &r_point, bool &r_point_reached, bool &r_done) = 0;
+	virtual Vec3 goal() const = 0;
+	virtual bool search_active() const = 0;
+	virtual void clear_progress() = 0;
+	virtual bool second_point(Vec2 &r_point) const = 0;
+	virtual bool largest_angle_diff(float &r_angle) const = 0;
+	virtual float target_distance() const = 0;
+	virtual bool is_stuck() const = 0;
+	virtual Vec2 first_point_beyond(const Vec2 &p_from, float p_distance) const = 0;
+	virtual const std::vector<uint32_t> &obstacles() const = 0;
+	virtual Vec3 trace(const Vec3 &p_from, const Vec3 &p_to) const = 0;
 };
 
 class PlanTriggerable {

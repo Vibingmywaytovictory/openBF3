@@ -23,8 +23,11 @@ bool EntryInfanteryMoveTo::execute(BAPStatement &r_statement, PlanBot &r_bot, bo
 	if (body == nullptr) {
 		return without_body(r_ok, r_finished);
 	}
-	const BAPAMoveTo &move = static_cast<const BAPAMoveTo &>(r_statement);
-	r_finished = body->move_to(move.goal(), move.point());
+	const BAPAHostMoveTo *const move = dynamic_cast<const BAPAHostMoveTo *>(&r_statement);
+	if (move == nullptr) {
+		return without_body(r_ok, r_finished);
+	}
+	r_finished = body->move_to(move->goal(), move->point());
 	r_ok = true;
 	return true;
 }
@@ -35,7 +38,11 @@ bool EntryInfanteryMoveToObject::execute(
 	if (body == nullptr) {
 		return without_body(r_ok, r_finished);
 	}
-	r_finished = body->move_to_object(static_cast<const BAPAMoveToObject &>(r_statement).object());
+	const BAPAHostMoveToObject *const move = dynamic_cast<const BAPAHostMoveToObject *>(&r_statement);
+	if (move == nullptr) {
+		return without_body(r_ok, r_finished);
+	}
+	r_finished = body->move_to_object(move->object());
 	r_ok = true;
 	return true;
 }

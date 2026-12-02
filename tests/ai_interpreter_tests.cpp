@@ -298,7 +298,7 @@ TEST_SUITE("ai-interpreter") {
 			double game_time() const override { return 0.0; }
 			InfantryBody *infantry() override { return nullptr; }
 		} bodiless;
-		BAPAMoveTo move(MoveGoal::Roam, {}, 0);
+		BAPAHostMoveTo move(MoveGoal::Roam, {}, 0);
 		CHECK(EntryInfanteryMoveTo().execute(move, bodiless, ok, finished));
 		CHECK((!ok && finished));
 	}

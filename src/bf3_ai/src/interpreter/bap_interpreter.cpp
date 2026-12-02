@@ -2,6 +2,7 @@
 #include "bf3/ai/interpreter/bap_interpreter.h"
 
 #include "bf3/ai/interpreter/infantry_entries.h"
+#include "bf3/ai/interpreter/move_entries.h"
 #include "bf3/ai/interpreter/turret_entries.h"
 #include "bf3/ai/interpreter/vehicle_entries.h"
 
@@ -20,14 +21,14 @@ using D = AiDomain;
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/Main/AIConsole.cpp @c47317b (the 42 entries in its registration order).
 // STAND-IN: the domain and body columns are openBF3's; only the marked entries have a body. Settle: port the rest.
 constexpr PlanEntryKind kKinds[] = {
-	{ "EntryTankMoveTo", T::MoveTo, D::Vehicle },
-	{ "EntryTankMoveToObject", T::MoveToObject, D::Vehicle },
-	{ "EntryTankMoveToDirection", T::MoveToDirection, D::Vehicle },
+	{ "EntryTankMoveTo", T::MoveTo, D::Vehicle, true },
+	{ "EntryTankMoveToObject", T::MoveToObject, D::Vehicle, true },
+	{ "EntryTankMoveToDirection", T::MoveToDirection, D::Vehicle, true },
 	{ "EntryTankResetControls", T::ResetControls, D::Vehicle, true },
 	{ "EntryTankTurnTo", T::Turn, D::Vehicle, true },
-	{ "EntryCarMoveTo", T::MoveTo, D::Vehicle },
+	{ "EntryCarMoveTo", T::MoveTo, D::Vehicle, true },
 	{ "EntryCarMoveToDirection", T::MoveToDirection, D::Vehicle, true },
-	{ "EntryCarMoveToObject", T::MoveToObject, D::Vehicle },
+	{ "EntryCarMoveToObject", T::MoveToObject, D::Vehicle, true },
 	{ "EntryCarResetControls", T::ResetControls, D::Vehicle, true },
 	{ "EntryPlaneMoveTo", T::MoveTo, D::Air },
 	{ "EntryPlaneMoveToDirection", T::MoveToDirection, D::Air },
@@ -334,6 +335,21 @@ std::unique_ptr<BAPEntry> create_plan_entry(std::string_view p_name, const AiSet
 	}
 	if (kind->name == "EntryCarResetControls") {
 		return std::make_unique<EntryCarResetControls>();
+	}
+	if (kind->name == "EntryTankMoveTo") {
+		return std::make_unique<EntryTankMoveTo>();
+	}
+	if (kind->name == "EntryCarMoveTo") {
+		return std::make_unique<EntryCarMoveTo>();
+	}
+	if (kind->name == "EntryTankMoveToObject") {
+		return std::make_unique<EntryTankMoveToObject>();
+	}
+	if (kind->name == "EntryCarMoveToObject") {
+		return std::make_unique<EntryCarMoveToObject>();
+	}
+	if (kind->name == "EntryTankMoveToDirection") {
+		return std::make_unique<EntryTankMoveToDirection>();
 	}
 	if (kind->name == "EntryInfanteryResetControls") {
 		return std::make_unique<EntryInfanteryResetControls>();

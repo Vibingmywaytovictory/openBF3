@@ -1854,7 +1854,7 @@ add_test(NAME ai.bot.unit COMMAND test_ai_bot --test-suite=ai-bot)
 set_tests_properties(ai.bot.unit PROPERTIES TIMEOUT 60 LABELS "unit")
 
 openbf3_test(test_ai_actionplan test_main.cpp ai_actionplan_tests.cpp ai_aimer_tests.cpp ai_interpreter_tests.cpp
-    ai_vehicle_plan_tests.cpp ai_plan_port_tests.cpp ai_plan_fakes.h ai_bot_fake.h)
+    ai_vehicle_plan_tests.cpp ai_plan_port_tests.cpp ai_move_plan_tests.cpp ai_plan_fakes.h ai_bot_fake.h)
 target_link_libraries(test_ai_actionplan PRIVATE bf3_ai)
 add_test(NAME ai.actionplan.unit COMMAND test_ai_actionplan --test-suite=ai-actionplan)
 set_tests_properties(ai.actionplan.unit PROPERTIES TIMEOUT 60 LABELS "unit")

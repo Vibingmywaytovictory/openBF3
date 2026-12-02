@@ -16,11 +16,11 @@ inline constexpr uint64_t kSoldierPoseControls =
 		(uint64_t(1) << unsigned(PlayerInputMap::Lie)) | (uint64_t(1) << unsigned(PlayerInputMap::Crouch));
 static_assert(kSoldierPoseControls == 0x6000000000ull);
 
-// STAND-IN: the move and object actions carry the host walker's goal kind and point, where BF2's carry information
-// handles and the soldier inputs. Settle: port BF2's action bodies once the host's objects carry AI handles.
-class BAPAMoveTo final : public BAPAction {
+// STAND-IN: the host walker's moves carry its goal kind and point, where BF2's BAPAMoveTo family (move_actions.h)
+// carries information handles and the soldier inputs. Settle: plan the walker's moves with BF2's family.
+class BAPAHostMoveTo final : public BAPAction {
 public:
-	BAPAMoveTo(MoveGoal p_goal, const Vec3 &p_point, int p_pattern_id) :
+	BAPAHostMoveTo(MoveGoal p_goal, const Vec3 &p_point, int p_pattern_id) :
 			BAPAction(p_pattern_id), goal_(p_goal), point_(p_point) {}
 
 	BAPStatementType id() const override { return BAPStatementType::MoveTo; }
@@ -32,9 +32,9 @@ private:
 	Vec3 point_{};
 };
 
-class BAPAMoveToObject final : public BAPAction {
+class BAPAHostMoveToObject final : public BAPAction {
 public:
-	BAPAMoveToObject(ObjectGoal p_object, int p_pattern_id) : BAPAction(p_pattern_id), object_(p_object) {}
+	BAPAHostMoveToObject(ObjectGoal p_object, int p_pattern_id) : BAPAction(p_pattern_id), object_(p_object) {}
 
 	BAPStatementType id() const override { return BAPStatementType::MoveToObject; }
 	ObjectGoal object() const { return object_; }
