@@ -6,10 +6,15 @@
 #include "bf3/ai/actionplan/control_wrappers.h"
 #include "bf3/ai/actionplan/flow_control.h"
 #include "bf3/ai/actionplan/infantry_actions.h"
+#include "bf3/ai/actionplan/misc_actions.h"
 #include "bf3/ai/actionplan/move_actions.h"
 #include "bf3/ai/behaviour/patterns.h"
+#include "bf3/ai/behaviour/run_over.h"
 #include "bf3/ai/behaviour/suicide.h"
 #include "bf3/ai/behaviour/triggerable.h"
+#include "bf3/ai/bot/sensed_object.h"
+#include "bf3/ai/knowledge/information.h"
+#include "bf3/ai/knowledge/plug_ins.h"
 
 #include <map>
 #include <memory>
@@ -148,6 +153,20 @@ std::string shape(const BAPStatement &p_statement) {
 		out += (i == 0 ? "" : ",") + (children[i] != nullptr ? shape(*children[i]) : std::string("-"));
 	}
 	return out + ")";
+}
+
+uint32_t typed_soldier(test::Knowledge &r_knowledge, test::FakeObject &r_object, int p_side) {
+	const uint32_t handle = r_knowledge.factory.request_information_real(
+			kNoHandle, &r_object, 1u << uint32_t(InformationType::Soldier), 0.5f, r_knowledge.timer.tick, 30);
+	r_object.handles[p_side] = handle;
+	for (const PlugInRequest kind :
+			{ PlugInRequest::Physical, PlugInRequest::Armament, PlugInRequest::Mobile, PlugInRequest::Unit }) {
+		r_knowledge.factory.request_information_plug_in(handle, kind, true);
+	}
+	if (r_object.with_controls) {
+		r_knowledge.factory.request_information_plug_in(handle, PlugInRequest::ControlInfo, true);
+	}
+	return handle;
 }
 
 struct CountingPattern final : BBPPattern {
@@ -342,5 +361,78 @@ TEST_SUITE("ai-pattern") {
 		CHECK(BBTriggerable::triggerables.count(3) == 0);
 		CHECK_FALSE(pattern.is_initiated(3));
 		CHECK(behaviour->generate_plan(rig) == nullptr);
+	}
+
+	TEST_CASE("BBRunOverSoldier and BBPRunOverSoldier: a fast vehicle urges 65 at a seen enemy soldier ahead that the "
+			  "nav trace reaches; the plan is a fire wrapper around the run-over") {
+		test::Knowledge knowledge;
+		test::FakeObject hull;
+		hull.with_controls = true;
+		hull.legs.velocity = { 0.0f, 0.0f, 6.0f };
+		test::FakeObject enemy;
+		enemy.team = 2;
+		enemy.where = { 0.0f, 0.0f, 20.0f };
+		PatternRigBot rig;
+		rig.known = &knowledge.information;
+		rig.equipment = knowledge.soldier(hull, 1);
+		const uint32_t target = typed_soldier(knowledge, enemy, 1);
+		IPIMobile::ValidPos valid;
+		valid.polygon = 11;
+		valid.map = 0;
+		valid.position = enemy.where;
+		knowledge.information.information(target)->mobile()->set_last_valid_positions(valid, valid, valid);
+		SensedObject sensed(target, true, true);
+		rig.seen[target] = &sensed;
+		std::unique_ptr<BBRunOverSoldier> behaviour =
+				create_run_over_soldier(8, "BBPRunOverSoldier", 1, nullptr, nullptr);
+		REQUIRE(behaviour->pattern() != nullptr);
+		BBPRunOverSoldier &pattern = static_cast<BBPRunOverSoldier &>(*behaviour->pattern());
+
+		CHECK(behaviour->calculate_urgency(rig, false, 1.0f) == 0.0f);
+		CHECK(behaviour->calculate_urgency(rig, true, 1.0f) == 0.0f);
+		CHECK_FALSE(pattern.is_initiated(3));
+		hull.legs.velocity = { 0.0f, 0.0f, 12.0f };
+		CHECK(behaviour->calculate_urgency(rig, true, 1.0f) == 0.0f);
+		CHECK(rig.traces == 1);
+		CHECK(pattern.is_initiated(3));
+		CHECK(pattern.target(3) == kNoHandle);
+		rig.trace_reaches = true;
+		CHECK(behaviour->calculate_urgency(rig, true, 1.0f) == 65.0f);
+		CHECK(behaviour->target_of(3) == target);
+		CHECK(pattern.target(3) == target);
+		enemy.where = { 20.0f, 0.0f, 0.0f };
+		CHECK(behaviour->calculate_urgency(rig, true, 1.0f) == 0.0f);
+		CHECK(rig.traces == 2);
+		enemy.where = { 0.0f, 0.0f, 60.0f };
+		CHECK(behaviour->calculate_urgency(rig, true, 1.0f) == 0.0f);
+		enemy.where = { 0.0f, 0.0f, 20.0f };
+		enemy.team = 1;
+		CHECK(behaviour->calculate_urgency(rig, true, 1.0f) == 0.0f);
+		enemy.team = 2;
+		sensed.flags |= kSenseIndirect;
+		CHECK(behaviour->calculate_urgency(rig, true, 1.0f) == 0.0f);
+		sensed.flags &= ~uint32_t(kSenseIndirect);
+		CHECK(rig.traces == 2);
+		CHECK(behaviour->calculate_urgency(rig, true, 1.0f) == 65.0f);
+
+		BAPStatement *const plan = behaviour->generate_plan(rig);
+		REQUIRE(plan != nullptr);
+		CHECK(shape(*plan) == "InfoWrapper(RunOverObject)");
+		CHECK(plan->pattern_id() == 8);
+		const BAPStatement &run_over = static_cast<const BAPInfoWrapper &>(*plan).statement();
+		CHECK(static_cast<const BAPARunOverObject &>(run_over).run_over_controls() == 0x0Full);
+		CHECK(static_cast<const BAPIWFire &>(*plan).target() == target);
+		CHECK(static_cast<const BAPIWFire &>(*plan).weapon() == 4);
+		CHECK(rig.control_resets == 1);
+		CHECK(behaviour->generate_plan(rig) == plan);
+		CHECK(rig.control_resets == 1);
+		pattern.init(3, kNoHandle);
+		behaviour->generate_plan(rig);
+		CHECK(static_cast<const BAPIWFire &>(*rig.plan()).target() == kNoHandle);
+		CHECK(rig.control_resets == 2);
+
+		CHECK(behaviour->is_applicable(nullptr, rig));
+		rig.down = true;
+		CHECK_FALSE(behaviour->is_applicable(nullptr, rig));
 	}
 }
