@@ -309,6 +309,54 @@ TEST_SUITE("ai-interpreter") {
 		CHECK(body.calls == std::vector<std::string>{ "trigger 3" });
 	}
 
+	TEST_CASE("EntryTrigger: a trigger that names a BF2 input presses and releases that input, never the body") {
+		LogBody body;
+		BotPlan plan(body);
+		const EntryTrigger entry;
+		BAPATrigger kind(TriggerKind::Grenade, std::make_unique<BAPConTrue>(), nullptr, 0, 0, 0.0, 0.0, false);
+		CHECK(kind.input_map() == PlayerInputMap::None);
+		BAPATrigger press(PlayerInputMap::AltFire, std::make_unique<BAPConTrue>(), std::make_unique<BAPConFalse>(),
+				0xFFFFFFFF80000000ull, 5, 0.0, 0.0, false);
+		CHECK(press.input_map() == PlayerInputMap::AltFire);
+		CHECK(press.controls() == 0xFFFFFFFF80000000ull);
+		CHECK(press.pattern_id() == 5);
+		bool ok = false;
+		bool finished = false;
+		CHECK(entry.execute(press, plan, ok, finished));
+		CHECK((ok == true && finished == true));
+		CHECK(press.started());
+		CHECK(plan.input()->input(PlayerInputMap::AltFire) == 1.0f);
+		CHECK(body.calls.empty());
+
+		BAPATrigger tap(PlayerInputMap::Use, std::make_unique<BAPConTrue>(), nullptr, 0x400u, 6, 0.0, 0.0, true);
+		entry.execute(tap, plan, ok, finished);
+		CHECK((ok == true && finished == false));
+		CHECK(plan.input()->input(PlayerInputMap::Use) == 1.0f);
+		entry.execute(tap, plan, ok, finished);
+		CHECK((ok == true && finished == true));
+		CHECK(plan.input()->input(PlayerInputMap::Use) == 0.0f);
+		CHECK_FALSE(tap.started());
+
+		BAPATrigger stopped(PlayerInputMap::Fire, std::make_unique<BAPConTrue>(), std::make_unique<BAPConTrue>(),
+				0x100u, 7, 0.0, 0.0, false);
+		plan.input()->set_input(PlayerInputMap::Fire, 1.0f);
+		entry.execute(stopped, plan, ok, finished);
+		CHECK((ok == true && finished == true));
+		CHECK(plan.input()->input(PlayerInputMap::Fire) == 0.0f);
+
+		BAPATrigger later(PlayerInputMap::Fire, std::make_unique<BAPConTrue>(), nullptr, 0x100u, 7, 0.0, 1.0, false);
+		ok = false;
+		finished = false;
+		entry.execute(later, plan, ok, finished);
+		CHECK((ok == false && finished == false));
+		BAPATrigger held(PlayerInputMap::Fire, std::make_unique<BAPConFalse>(), nullptr, 0x100u, 7, 0.0, 0.0, false);
+		plan.input()->set_input(PlayerInputMap::Fire, 1.0f);
+		entry.execute(held, plan, ok, finished);
+		CHECK((ok == true && finished == false));
+		CHECK(plan.input()->input(PlayerInputMap::Fire) == 0.0f);
+		CHECK(body.calls.empty());
+	}
+
 	TEST_CASE("EntrySense: the body senses its focus, the second condition ends it, else the first decides") {
 		LogBody body;
 		BotPlan plan(body);

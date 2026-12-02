@@ -14,6 +14,45 @@ bool without_body(bool &r_ok, bool &r_finished) {
 	return true;
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/EntryTrigger.cpp @c47317b (a trigger that names an input
+// presses it on the start condition, releases it on the stop condition or after one press unless it holds).
+// STAND-IN: the pin's weapon-select, zoom, firing-pose and bot-skill arms are left out of the input form. Settle: port
+// them once a pattern's trigger runs in a match.
+bool press_input(BAPATrigger &r_trigger, PlanBot &r_bot, bool &r_ok, bool &r_finished) {
+	PlanInput *const input = r_bot.input();
+	if (input == nullptr) {
+		return without_body(r_ok, r_finished);
+	}
+	if (r_bot.game_time() < r_trigger.end_time()) {
+		return true;
+	}
+	if (r_trigger.stop_condition() != nullptr && r_trigger.stop_condition()->evaluate(r_bot)) {
+		input->set_input(r_trigger.input_map(), 0.0f);
+		r_trigger.set_started(false);
+		r_ok = true;
+		r_finished = true;
+		return true;
+	}
+	if (!r_trigger.started() || !r_trigger.release_after_press()) {
+		if (r_trigger.start_condition()->evaluate(r_bot)) {
+			input->set_input(r_trigger.input_map(), 1.0f);
+			r_trigger.set_started(true);
+			r_ok = true;
+			r_finished = !r_trigger.release_after_press();
+			return true;
+		}
+		input->set_input(r_trigger.input_map(), 0.0f);
+		r_trigger.set_started(false);
+		r_ok = true;
+		r_finished = false;
+		return true;
+	}
+	input->set_input(r_trigger.input_map(), 0.0f);
+	r_trigger.set_started(false);
+	r_ok = true;
+	r_finished = true;
+	return true;
+}
 }
 
 // STAND-IN: the entries below drive the host's InfantryBody where BF2's write PlayerInput and run the move actions.
@@ -61,6 +100,9 @@ bool EntrySoldierPose::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &
 // body applies its own. Settle: follow EntryTrigger::execute @c47317b once the body takes PlayerInput.
 bool EntryTrigger::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r_ok, bool &r_finished) const {
 	BAPATrigger &trigger = static_cast<BAPATrigger &>(r_statement);
+	if (trigger.input_map() != PlayerInputMap::None) {
+		return press_input(trigger, r_bot, r_ok, r_finished);
+	}
 	InfantryBody *const body = r_bot.infantry();
 	if (body == nullptr) {
 		return without_body(r_ok, r_finished);

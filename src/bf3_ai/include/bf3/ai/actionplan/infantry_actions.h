@@ -61,9 +61,13 @@ class BAPATrigger final : public BAPAction {
 public:
 	BAPATrigger(TriggerKind p_input, std::unique_ptr<BAPCondition> p_start, std::unique_ptr<BAPCondition> p_stop,
 			uint64_t p_controls, int p_pattern_id, double p_now, double p_duration, bool p_release_after_press);
+	// WHY: a behaviour pattern's trigger names BF2's input, where a host behaviour's names the body's TriggerKind.
+	BAPATrigger(PlayerInputMap p_input, std::unique_ptr<BAPCondition> p_start, std::unique_ptr<BAPCondition> p_stop,
+			uint64_t p_controls, int p_pattern_id, double p_now, double p_duration, bool p_release_after_press);
 
 	BAPStatementType id() const override { return BAPStatementType::Trigger; }
 	TriggerKind input() const { return input_; }
+	PlayerInputMap input_map() const { return input_map_; }
 	BAPCondition *start_condition() const { return start_.get(); }
 	BAPCondition *stop_condition() const { return stop_.get(); }
 	double end_time() const { return end_time_; }
@@ -73,6 +77,7 @@ public:
 
 private:
 	TriggerKind input_ = TriggerKind::Aimed;
+	PlayerInputMap input_map_ = PlayerInputMap::None;
 	std::unique_ptr<BAPCondition> start_;
 	std::unique_ptr<BAPCondition> stop_;
 	bool started_ = false;
