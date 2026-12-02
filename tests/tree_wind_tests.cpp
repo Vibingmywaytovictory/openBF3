@@ -297,6 +297,35 @@ TEST_SUITE("render-trees-unit") {
 		CHECK(posed == 40);
 	}
 
+	TEST_CASE("render.trees.unit: a frame moves a tree only when it steps, and keeps the poses tree_bone_poses gives") {
+		const render::TreeWind wind = render::tree_wind({}, render::LevelWind{ 91.485f, 2.0f });
+		core::level::LevelTransform placed;
+		placed.trans = Vec3{ 3.0f, 1.0f, -2.0f };
+		placed.scale = 1.3f;
+		render::TreeForest forest({ chain_rig() }, { render::TreePlacement{ 0, placed } });
+		forest.keep_poses(true);
+		auto same_poses = [&] { return forest.poses(0) == render::tree_bone_poses(*forest.sim(0), placed); };
+		forest.frame(0.1f, Vec3{}, wind);
+		REQUIRE(forest.posed(0));
+		CHECK(forest.moved(0));
+		CHECK(same_poses());
+		const uint64_t steps = forest.steps();
+		forest.frame(0.005f, Vec3{}, wind);
+		CHECK(forest.stepped(0));
+		CHECK_FALSE(forest.moved(0));
+		CHECK(forest.steps() == steps);
+		CHECK(same_poses());
+		forest.frame(0.012f, Vec3{}, wind);
+		CHECK(forest.moved(0));
+		CHECK(forest.steps() == steps + 1);
+		CHECK(same_poses());
+
+		render::TreeForest bare({ chain_rig() }, { render::TreePlacement{ 0, placed } });
+		bare.frame(0.1f, Vec3{}, wind);
+		CHECK(bare.moved(0));
+		CHECK(bare.poses(0).empty());
+	}
+
 	TEST_CASE("render.trees.unit: a tree settles still without wind and keeps moving downwind with it") {
 		render::TreeSim calm(chain_rig());
 		const TreeRig &chain = calm.rig();

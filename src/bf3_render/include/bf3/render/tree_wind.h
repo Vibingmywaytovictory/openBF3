@@ -130,6 +130,7 @@ public:
 	const std::vector<core::Transform> &frames() const { return frames_; }
 
 	std::vector<core::Transform> bone_offsets() const;
+	void bone_offsets(std::vector<core::Transform> &r_offsets) const;
 
 private:
 	void rebuild(uint32_t p_parent);
@@ -143,6 +144,9 @@ private:
 };
 
 std::vector<core::Transform> tree_bone_poses(const TreeSim &p_sim, const core::level::LevelTransform &p_tree);
+
+void tree_bone_poses(
+		const TreeSim &p_sim, const core::level::LevelTransform &p_tree, std::vector<core::Transform> &r_poses);
 
 struct TreePlacement {
 	uint32_t rig = 0;
@@ -168,11 +172,14 @@ public:
 			const VegetationSystemSettings &p_settings = {});
 
 	void frame(float p_dt, const core::Vec3 &p_camera, const TreeWind &p_wind);
+	void keep_poses(bool p_keep) { keep_poses_ = p_keep; }
 
 	size_t trees() const { return trees_.size(); }
 	const TreePlacement &placement(size_t p_tree) const { return trees_[p_tree]; }
 	const TreeSim *sim(size_t p_tree) const { return states_[p_tree].sim.get(); }
 	bool stepped(size_t p_tree) const { return states_[p_tree].stepped_frame == frames_; }
+	bool moved(size_t p_tree) const { return states_[p_tree].moved_frame == frames_; }
+	const std::vector<core::Transform> &poses(size_t p_tree) const { return states_[p_tree].poses; }
 	bool posed(size_t p_tree) const { return states_[p_tree].posed; }
 	float clock() const { return clock_; }
 	uint64_t steps() const { return steps_; }
@@ -186,6 +193,8 @@ private:
 		bool posed = false;
 		uint64_t touched_frame = 0;
 		uint64_t stepped_frame = 0;
+		uint64_t moved_frame = 0;
+		std::vector<core::Transform> poses;
 	};
 
 	std::vector<std::shared_ptr<const TreeRig>> rigs_;
@@ -196,6 +205,7 @@ private:
 	float clock_ = 0.0f;
 	uint64_t frames_ = 0;
 	uint64_t steps_ = 0;
+	bool keep_poses_ = false;
 };
 
 }

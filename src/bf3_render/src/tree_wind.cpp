@@ -368,27 +368,37 @@ void TreeSim::step(const Vec3 &p_local_force) {
 	}
 }
 
-std::vector<Transform> TreeSim::bone_offsets() const {
-	std::vector<Transform> out(frames_.size());
+void TreeSim::bone_offsets(std::vector<Transform> &r_offsets) const {
+	r_offsets.assign(frames_.size(), Transform{});
 	for (size_t i = 1; i < frames_.size(); ++i) {
-		out[i] = frames_[i].then_inner(rig_->rest_frames_inverse[i]);
+		r_offsets[i] = frames_[i].then_inner(rig_->rest_frames_inverse[i]);
 	}
+}
+
+std::vector<Transform> TreeSim::bone_offsets() const {
+	std::vector<Transform> out;
+	bone_offsets(out);
 	return out;
 }
 
 // SOURCE: notes R6-VG2-bones S2 3f: a bone's skin is its rest frame's inverse, its frame and the tree matrix.
 // WHY: Godot poses a skeleton under the instance matrix, so the skin is taken back through its inverse.
-std::vector<Transform> tree_bone_poses(const TreeSim &p_sim, const core::level::LevelTransform &p_tree) {
+void tree_bone_poses(const TreeSim &p_sim, const core::level::LevelTransform &p_tree, std::vector<Transform> &r_poses) {
 	const float scale = p_tree.axis_scales().x;
 	const Transform tree{ Vec3{ scale, 0.0f, 0.0f }, Vec3{ 0.0f, scale, 0.0f }, Vec3{ 0.0f, 0.0f, scale },
 		p_tree.trans };
 	const Transform instance{ vec::scale(p_tree.right, p_tree.scale), vec::scale(p_tree.up, p_tree.scale),
 		vec::scale(p_tree.forward, p_tree.scale), p_tree.trans };
 	const Transform back = instance.inverse().then_inner(tree);
-	std::vector<Transform> out = p_sim.bone_offsets();
-	for (Transform &t : out) {
-		t = back.then_inner(t);
+	p_sim.bone_offsets(r_poses);
+	for (Transform &pose : r_poses) {
+		pose = back.then_inner(pose);
 	}
+}
+
+std::vector<Transform> tree_bone_poses(const TreeSim &p_sim, const core::level::LevelTransform &p_tree) {
+	std::vector<Transform> out;
+	tree_bone_poses(p_sim, p_tree, out);
 	return out;
 }
 
@@ -479,7 +489,9 @@ void TreeForest::frame(float p_dt, const Vec3 &p_camera, const TreeWind &p_wind)
 		}
 		s.pending += advance;
 		s.stepped_frame = frames_;
-		due.push_back(uint32_t(t));
+		if (s.pending >= kTreeStep) {
+			due.push_back(uint32_t(t));
+		}
 	}
 	std::vector<uint64_t> stepped(due.size(), 0);
 	core::parallel_for(
@@ -492,6 +504,10 @@ void TreeForest::frame(float p_dt, const Vec3 &p_camera, const TreeWind &p_wind)
 					s.sim->step(force);
 					s.pending -= kTreeStep;
 					++stepped[k];
+				}
+				s.moved_frame = frames_;
+				if (keep_poses_ && s.posed) {
+					tree_bone_poses(*s.sim, tree.transform, s.poses);
 				}
 			},
 			kTreeLanes);

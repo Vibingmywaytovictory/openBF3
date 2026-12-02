@@ -38,6 +38,7 @@ void TreeBridge::free_all() {
 		}
 	}
 	skeletons_.clear();
+	sent_.clear();
 	first_pose_.clear();
 	travel_.clear();
 	fed_level_ = false;
@@ -56,8 +57,10 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 			return;
 		}
 		forest_ = std::make_unique<render::TreeForest>(plan_->trees.rigs, plan_->trees.trees);
+		forest_->keep_poses(true);
 		instance_of_tree_.assign(plan_->trees.trees.size(), UINT32_MAX);
 		skeletons_.assign(plan_->trees.trees.size(), RID());
+		sent_.assign(plan_->trees.trees.size(), {});
 		first_pose_.assign(plan_->trees.trees.size(), {});
 		travel_.assign(plan_->trees.trees.size(), -1.0f);
 		for (size_t i = 0; i < plan_->instances.size(); ++i) {
@@ -86,19 +89,30 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 		if (sim == nullptr || !forest_->stepped(t) || !forest_->posed(t)) {
 			continue;
 		}
-		const RID instance = p_upload.plan_instance(instance_of_tree_[t]);
-		if (!instance.is_valid()) {
+		const bool fresh = !skeletons_[t].is_valid();
+		// WHY: the bones change only on the 0.015 s steps (notes R6-VG2-rate rule 3), so a frame without one keeps the
+		// pose already uploaded, and a bone whose pose did not change is not sent again.
+		if (!fresh && !forest_->moved(t)) {
 			continue;
 		}
-		const std::vector<bf3::core::Transform> offsets =
-				render::tree_bone_poses(*sim, forest_->placement(t).transform);
-		if (!skeletons_[t].is_valid()) {
+		const RID instance = p_upload.plan_instance(instance_of_tree_[t]);
+		const std::vector<bf3::core::Transform> &offsets = forest_->poses(t);
+		if (!instance.is_valid() || offsets.empty()) {
+			continue;
+		}
+		std::vector<bf3::core::Transform> &sent = sent_[t];
+		if (fresh) {
 			skeletons_[t] = rs->skeleton_create();
 			rs->skeleton_allocate_data(skeletons_[t], int32_t(offsets.size()), false);
 			rs->instance_attach_skeleton(instance, skeletons_[t]);
+			sent.assign(offsets.size(), bf3::core::Transform{});
 		}
 		for (size_t b = 0; b < offsets.size(); ++b) {
+			if (!fresh && sent[b] == offsets[b]) {
+				continue;
+			}
 			rs->skeleton_bone_set_transform(skeletons_[t], int32_t(b), bone_transform(offsets[b]));
+			sent[b] = offsets[b];
 		}
 		const float scale = forest_->placement(t).transform.axis_scales().x;
 		std::vector<bf3::core::Vec3> &first = first_pose_[t];
