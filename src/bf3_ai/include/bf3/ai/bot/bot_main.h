@@ -10,6 +10,7 @@
 #include "bf3/ai/bot/communication_agent.h"
 #include "bf3/ai/bot/infantry.h"
 #include "bf3/ai/bot/sensing_agent.h"
+#include "bf3/ai/bot/waypoints.h"
 #include "bf3/ai/interpreter/bot_plan.h"
 #include "bf3/ai/main/bot.h"
 #include "bf3/ai/squad/squad_world.h"
@@ -135,9 +136,11 @@ public:
 	void set_death_call_back(std::unique_ptr<BotCallBack> p_call_back) { death_call_back_ = std::move(p_call_back); }
 	void set_spawn_call_back(std::unique_ptr<BotCallBack> p_call_back) { spawn_call_back_ = std::move(p_call_back); }
 
-	void set_squad_member(SquadMember *p_member) override { squad_member_ = p_member; }
+	void set_squad_member(SquadMember *p_member) override;
 	bool join_squad(int p_squad) override;
 	void set_squad_goal(const SquadGoal &p_goal) override { squad_goal_ = p_goal; }
+	void set_waypoints(WaypointList *p_waypoints) override { squad_waypoints_ = p_waypoints; }
+	WaypointList *waypoints() const override;
 	bool is_firing() const override;
 	bool is_idle() const override;
 	void set_allow_fire(bool p_allow) override { fire_allowed_ = p_allow; }
@@ -186,6 +189,13 @@ public:
 	bool receive_order(const BotOrder &p_order);
 	void set_taking_orders(bool p_taking) { taking_orders_ = p_taking; }
 	bool is_taking_orders() const { return taking_orders_; }
+	bool is_ordered_behaviour(uint8_t p_index) const { return int(int8_t(p_index)) == ordered_behaviour_; }
+	SquadMember *squad_member() const { return squad_member_; }
+	WaypointBot waypoint_bot() const;
+	void add_to_move_inclination(float p_urgency) { move_inclination_delta_ += p_urgency; }
+	float move_inclination() const { return move_inclination_; }
+	void step_move_inclination();
+	void insert_behaviour_information(float p_weight, const Vec3 &p_position, uint8_t p_index);
 	void calculate_mods();
 	bool set_equipment(EquipmentClass p_class);
 	EquipmentClass equipment() const { return equipment_; }
@@ -266,6 +276,11 @@ private:
 	BotLodLevel lod_level_ = BotLodLevel::Full;
 	uint32_t current_equipment_ = UINT32_MAX;
 	SquadMember *squad_member_ = nullptr;
+	std::unique_ptr<WaypointList> empty_waypoints_;
+	WaypointList *squad_waypoints_ = nullptr;
+	float move_inclination_ = 0.0f;
+	// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.cpp @c47317b (the constructor starts the delta at 1.0).
+	float move_inclination_delta_ = 1.0f;
 	bool takes_squads_ = true;
 	bool fire_allowed_ = true;
 	uint32_t firing_target_ = kNoHandle;

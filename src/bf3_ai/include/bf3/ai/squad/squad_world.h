@@ -21,6 +21,7 @@ class SquadArtillery;
 class SquadCommanderMessages;
 class SquadMember;
 class WaypointAreas;
+class WaypointList;
 
 using SquadOrderGoals = std::list<std::pair<Vec3, int>>;
 
@@ -66,6 +67,8 @@ public:
 	virtual void set_squad_member(SquadMember *p_member) = 0;
 	virtual bool join_squad(int p_squad) = 0;
 	virtual void set_squad_goal(const SquadGoal &p_goal) = 0;
+	virtual void set_waypoints(WaypointList *) {}
+	virtual WaypointList *waypoints() const { return nullptr; }
 	virtual CommunicationAgent *communication() const { return nullptr; }
 	virtual uint32_t current_equipment() const { return kNoHandle; }
 	virtual bool is_firing() const { return false; }

@@ -250,6 +250,10 @@ struct FakeBot final : SquadBot {
 		goal = p_goal;
 		++goals;
 	}
+	WaypointList *list = nullptr;
+	bool keeps_list = false;
+	void set_waypoints(WaypointList *p_list) override { list = p_list; }
+	WaypointList *waypoints() const override { return keeps_list ? list : nullptr; }
 };
 
 struct World final : SquadWorld, SquadService, SquadStrategy {
@@ -1132,6 +1136,46 @@ TEST_SUITE("ai-squad") {
 		}
 		CHECK(counts.spots == 1u);
 		CHECK(member->waypoints() != nullptr);
+	}
+
+	TEST_CASE("SquadMember (OpenBF2 @c47317b): a list the member lays is its bot's waypoint list, its path check reads "
+			  "the bot's list, so a bot put back on an empty list gets a new path, and a detached bot drops the list "
+			  "and its member") {
+		World world;
+		AIRandom random(AIRandom::seed_for(7, 1));
+		random.init();
+		SquadPatrolCounts counts;
+		PatrolArea area;
+		PatrolWaypointAreas areas;
+		areas.area = &area;
+		SquadServices services = world.services();
+		services.random = &random;
+		services.patrol = &counts;
+		services.waypoint_areas = &areas;
+		SquadCoordinator squad(services, 0, 0);
+		join_bots(world, squad, { 1 }, { 0.0f, 0.0f, 0.0f });
+		FakeBot &bot = *world.bots[1];
+		bot.keeps_list = true;
+		SquadMember *member = squad.squad_member(0);
+		REQUIRE(member != nullptr);
+		squad.assign_squad(&area, { 50.0f, 0.0f, 50.0f }, SquadOrder::Defend, SquadMissionStatus::Accepted);
+		for (int k = 0; k < 1200 && counts.spots == 0u; ++k) {
+			squad.update(++world.tick);
+		}
+		REQUIRE(member->waypoints() != nullptr);
+		CHECK(bot.list == member->waypoints());
+
+		WPEmpty fresh(Vec3{});
+		bot.list = &fresh;
+		for (int k = 0; k < 1200 && bot.list == &fresh; ++k) {
+			squad.update(++world.tick);
+		}
+		CHECK(bot.list != &fresh);
+		CHECK(bot.list == member->waypoints());
+
+		member->detach_bot();
+		CHECK(bot.list == nullptr);
+		CHECK(bot.member == nullptr);
 	}
 
 	TEST_CASE(

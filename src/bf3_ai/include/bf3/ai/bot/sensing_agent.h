@@ -68,6 +68,8 @@ public:
 	void create_dir_plan(const Vec3 &p_direction, SensingAgentPattern &r_pattern);
 	void create_null_plan();
 	void insert_plan_direction_information(float p_weight, const Vec3 &p_direction, bool p_flag);
+	// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SensingAgent.h @c47317b (insertBehaviourInformation's body is empty).
+	void insert_behaviour_information(float, const Vec3 &, uint8_t) {}
 	void set_quad_seen();
 	bool compute_quadrants_from_position(const Vec3 &p_position, int *r_quadrants) const;
 	bool quad_in_focus(int p_quadrant) const;

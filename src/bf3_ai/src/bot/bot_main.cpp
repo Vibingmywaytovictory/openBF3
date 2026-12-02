@@ -5,6 +5,7 @@
 #include "bf3/ai/knowledge/information.h"
 #include "bf3/ai/knowledge/plug_ins.h"
 #include "bf3/ai/knowledge/weapon_info.h"
+#include "bf3/ai/squad/squad_member.h"
 
 #include <algorithm>
 #include <vector>
@@ -60,6 +61,9 @@ BotMain::BotMain(uint32_t p_bot_id, int p_player_id, int p_side, InfantryBody &r
 	sensing_patterns_.set_null_pattern(&sensing_patterns_.null());
 	plan_.bind(this);
 	set_personality(p_personality);
+	// STAND-IN: the bot holds an empty list from construction, where the pin's has none until updateBot. Settle: give
+	// waypoints() a null result once every reader checks for it.
+	empty_waypoints_ = std::make_unique<WPEmpty>(Vec3{});
 	reset();
 }
 
@@ -313,12 +317,21 @@ void BotMain::update_sensing(double p_slice) {
 	}
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.cpp @c47317b (stepMoveInclination: below 0.01 to zero, else by
+// 0.8, and the decision's delta enters at 0.2).
+void BotMain::step_move_inclination() {
+	move_inclination_ = move_inclination_ <= 0.01f ? 0.0f : move_inclination_ * 0.8f;
+	move_inclination_ = move_inclination_delta_ * 0.2f + move_inclination_;
+	move_inclination_delta_ = 0.0f;
+}
+
 // STAND-IN: the queues' time-slice ageing is left out (game time stands still inside one update), and the held input is
 // kept until the new plan's first run, where BF2 resets all controls. Settle: port both and compare decisions.
 int BotMain::decision_making(double) {
 	const sim::Tick tick = body_.tick();
 	const double now = double(tick) * sim::kTickSeconds;
 	const bool unplanned = plan_invalid_ || (current_ == nullptr && pattern_ < 0) || body_.senses() != decided_senses_;
+	step_move_inclination();
 	++stats_.decisions;
 	++(unplanned ? stats_.unplanned : stats_.planned);
 	calculate_mods();
@@ -470,8 +483,8 @@ void BotMain::rearm(const Information &p_equipment, const WeaponInfoManager &p_w
 	rearm_timer_ = 0.0;
 }
 
-// STAND-IN: updateBotVehicle and updateBot are cut to the plan, memory and behaviour resets; the host gives the
-// equipment. Settle: port them once the host's vehicles carry AI objects.
+// STAND-IN: updateBotVehicle and updateBot are cut to the plan, memory, behaviour and ground list resets, without the
+// air arm's WPAltitudeMoveTo; the host gives the equipment. Settle: port them once vehicles carry AI objects.
 bool BotMain::update_bot_vehicle() {
 	plan_invalid_ = true;
 	has_default_plan_ = false;
@@ -492,6 +505,11 @@ bool BotMain::update_bot() {
 	calculate_mods();
 	merger_->update_active_urgency(this);
 	memory_ = BotMemory{};
+	// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.cpp @c47317b (updateBot ends on an empty waypoint list).
+	// STAND-IN: laid at the origin, where the pin lays it at the bot's position; it takes the position on its first
+	// urgency read, as the host body has no state between steps. Settle: lay it at the position the body keeps.
+	empty_waypoints_ = std::make_unique<WPEmpty>(Vec3{});
+	squad_waypoints_ = nullptr;
 	return true;
 }
 
@@ -504,6 +522,33 @@ void BotMain::update_pathfinding(bool &r_first, bool *r_second) {
 	r_first = false;
 	if (r_second != nullptr) {
 		*r_second = false;
+	}
+}
+
+// WHY: the squad member owns the lists it lays on its bot, so a bot leaving the member drops the one it follows.
+void BotMain::set_squad_member(SquadMember *p_member) {
+	squad_member_ = p_member;
+	if (p_member == nullptr) {
+		squad_waypoints_ = nullptr;
+	}
+}
+
+WaypointList *BotMain::waypoints() const {
+	return squad_waypoints_ != nullptr ? squad_waypoints_ : empty_waypoints_.get();
+}
+
+// STAND-IN: a bot answers its squad member's vehicle radius and is never airborne, where the pin's getUrgency reads the
+// equipment's physical radius and BotMain's airborne flag. Settle: one Information pool and an aircraft-flying bot.
+WaypointBot BotMain::waypoint_bot() const {
+	WaypointBot out;
+	out.side = side_;
+	out.smallest_radius = squad_member_ != nullptr ? squad_member_->vehicle_radius() : 0.0f;
+	return out;
+}
+
+void BotMain::insert_behaviour_information(float p_weight, const Vec3 &p_position, uint8_t p_index) {
+	if (sensing_ != nullptr) {
+		sensing_->insert_behaviour_information(p_weight, p_position, p_index);
 	}
 }
 

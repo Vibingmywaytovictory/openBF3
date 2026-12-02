@@ -27,7 +27,7 @@ public:
 	SquadBot *bot() const { return bot_; }
 	int member_index() const { return member_index_; }
 	void set_member_index(int p_index) { member_index_ = p_index; }
-	void detach_bot() { bot_ = nullptr; }
+	void detach_bot();
 	int squad_index() const { return squad_index_; }
 	int side() const { return side_; }
 	void set_is_squad_leader(bool p_leader) { is_squad_leader_ = p_leader; }
@@ -99,6 +99,9 @@ private:
 	void fly_to(const Vec3 &p_goal);
 	void acknowledge_position(int p_message);
 	bool set_waypoints(const SquadOrderGoals &p_goals, float p_radius);
+	void lay(std::unique_ptr<WaypointList> &r_record, std::unique_ptr<WaypointList> p_list);
+	WaypointList *followed_waypoints() const;
+	WaypointBot waypoint_bot() const;
 	float waypoint_urgency();
 	Vec3 waypoint_goal(const Vec3 &p_fallback);
 

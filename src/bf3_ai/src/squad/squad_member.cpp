@@ -317,7 +317,7 @@ bool SquadMember::avoid_artillery(const Vec3 &p_position, int p_side) {
 	avoiding_artillery_ = true;
 	SquadOrderGoals goals;
 	goals.emplace_back(candidate, -1);
-	waypoints_ = std::make_unique<WPMoveTo>(0.0f, kStepRadius, goals, *areas);
+	lay(waypoints_, std::make_unique<WPMoveTo>(0.0f, kStepRadius, goals, *areas));
 	waypoints_area_ = -1;
 	flee_ = candidate;
 	if (found) {
@@ -607,12 +607,12 @@ void SquadMember::move_to_slot_pos(const Vec3 &p_position, const SquadMember &p_
 	if (!p_dimensions.is_of_type(InformationType::Air)) {
 		const WaypointAreas *const areas = squad_->services().waypoint_areas;
 		if (areas == nullptr) {
-			slot_waypoints_.reset();
+			lay(slot_waypoints_, nullptr);
 			return;
 		}
 		SquadOrderGoals goals;
 		goals.emplace_back(p_position, -1);
-		slot_waypoints_ = std::make_unique<WPMoveTo>(0.0f, kStepRadius, goals, *areas);
+		lay(slot_waypoints_, std::make_unique<WPMoveTo>(0.0f, kStepRadius, goals, *areas));
 		return;
 	}
 	const bool helicopter = p_dimensions.is_of_type(InformationType::Helicopter);
@@ -621,7 +621,7 @@ void SquadMember::move_to_slot_pos(const Vec3 &p_position, const SquadMember &p_
 	const SquadWorld *const world = squad_->services().world;
 	Vec3 raised = p_position;
 	raised.y = (world != nullptr ? world->terrain_altitude(p_position.x, p_position.y) : 0.0f) + altitude;
-	slot_waypoints_ = std::make_unique<WPAltitudeMoveTo>(radius, radius, altitude, std::vector<Vec3>{ raised });
+	lay(slot_waypoints_, std::make_unique<WPAltitudeMoveTo>(radius, radius, altitude, std::vector<Vec3>{ raised }));
 }
 
 void SquadMember::move_without_formation() {
@@ -720,7 +720,7 @@ bool SquadMember::follow_squad_leader() {
 	have_path_ = true;
 	SquadOrderGoals goals;
 	goals.emplace_back(goal, -1);
-	waypoints_ = std::make_unique<WPMoveTo>(0.0f, kStepRadius, goals, *areas);
+	lay(waypoints_, std::make_unique<WPMoveTo>(0.0f, kStepRadius, goals, *areas));
 	waypoints_area_ = -1;
 	ordered_ = goal;
 	acknowledge_position(kRadioPositionAcknowledged);
@@ -736,7 +736,7 @@ void SquadMember::fly_to(const Vec3 &p_goal) {
 	const SquadWorld *const world = squad_->services().world;
 	Vec3 raised = p_goal;
 	raised.y = (world != nullptr ? world->terrain_altitude(p_goal.x, p_goal.z) : 0.0f) + altitude;
-	waypoints_ = std::make_unique<WPAltitudeMoveTo>(radius, radius, altitude, std::vector<Vec3>{ raised });
+	lay(waypoints_, std::make_unique<WPAltitudeMoveTo>(radius, radius, altitude, std::vector<Vec3>{ raised }));
 	waypoints_area_ = -1;
 	ordered_ = p_goal;
 	acknowledge_position(kRadioPositionAcknowledged);
@@ -819,7 +819,7 @@ bool SquadMember::set_waypoints(const SquadOrderGoals &p_goals, float p_radius) 
 		return false;
 	}
 	auto candidate = std::make_unique<WPMoveTo>(p_radius, kStepRadius, p_goals, *areas);
-	const bool same = same_waypoint_list(waypoints_.get(), *candidate);
+	const bool same = same_waypoint_list(followed_waypoints(), *candidate);
 	const SquadArea *const area = squad_->squad_strategic_area_assignment();
 	const bool defending = area != nullptr && area->status(side_ + 1) == 0 && squad_->order() == SquadOrder::Defend;
 	if (defending && !same && squad_->services().patrol != nullptr) {
@@ -831,25 +831,57 @@ bool SquadMember::set_waypoints(const SquadOrderGoals &p_goals, float p_radius) 
 	if (same) {
 		return false;
 	}
-	waypoints_ = std::move(candidate);
+	lay(waypoints_, std::move(candidate));
 	waypoints_area_ = area != nullptr ? area->index() : -1;
 	return true;
 }
 
-float SquadMember::waypoint_urgency() {
-	if (waypoints_ == nullptr) {
-		return 0.0f;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (every list the member lays is its bot's one
+// waypoint list, through setWaypoints).
+// STAND-IN: the member keeps its order and slot lists as its own records and its bot follows the last one laid, where
+// the pin's bot owns the one list. Settle: SquadMember's SquadGoal and record readers moved onto the bot's list.
+void SquadMember::lay(std::unique_ptr<WaypointList> &r_record, std::unique_ptr<WaypointList> p_list) {
+	if (bot_ != nullptr && (p_list != nullptr || bot_->waypoints() == r_record.get())) {
+		bot_->set_waypoints(p_list.get());
 	}
+	r_record = std::move(p_list);
+}
+
+// WHY: a SquadBot that keeps no list of its own is followed through the member's order record.
+WaypointList *SquadMember::followed_waypoints() const {
+	WaypointList *const list = bot_ != nullptr ? bot_->waypoints() : nullptr;
+	return list != nullptr ? list : waypoints_.get();
+}
+
+void SquadMember::detach_bot() {
+	if (bot_ != nullptr) {
+		bot_->set_waypoints(nullptr);
+		bot_->set_squad_member(nullptr);
+	}
+	bot_ = nullptr;
+}
+
+WaypointBot SquadMember::waypoint_bot() const {
 	WaypointBot bot;
 	bot.side = side_ + 1;
 	bot.smallest_radius = vehicle_radius();
-	return waypoints_->urgency(position_, bot);
+	return bot;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (update's path check reads the bot's own
+// waypoint list).
+float SquadMember::waypoint_urgency() {
+	WaypointList *const list = followed_waypoints();
+	if (list == nullptr) {
+		return 0.0f;
+	}
+	return list->urgency(position_, waypoint_bot());
 }
 
 Vec3 SquadMember::waypoint_goal(const Vec3 &p_fallback) {
 	Vec3 out = p_fallback;
 	if (waypoints_ != nullptr && position_valid_) {
-		waypoint_urgency();
+		waypoints_->urgency(position_, waypoint_bot());
 		waypoints_->goal_point(out);
 	}
 	return out;

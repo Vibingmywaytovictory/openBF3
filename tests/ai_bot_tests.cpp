@@ -86,6 +86,46 @@ TEST_SUITE("ai-bot") {
 		CHECK(r.bot.squad_firing_target() == kNoHandle);
 	}
 
+	TEST_CASE("BotMain's waypoint list and move inclination (OpenBF2 @c47317b): an empty list until its squad member "
+			  "lays one, updateBot and leaving the member put it back on an empty list; the inclination starts on a "
+			  "delta of 1, decays by 0.8 and takes a decision's added urgency at 0.2") {
+		Rig r;
+		REQUIRE(r.bot.waypoints() != nullptr);
+		CHECK(r.bot.waypoints()->kind() == WaypointKind::Empty);
+		WPPatrol laid(1.0f, { { 5.0f, 0.0f, 5.0f } });
+		r.bot.set_waypoints(&laid);
+		CHECK(r.bot.waypoints() == &laid);
+		r.bot.set_current_equipment(3u);
+		CHECK(r.bot.update_bot());
+		CHECK(r.bot.waypoints()->kind() == WaypointKind::Empty);
+		r.bot.set_waypoints(&laid);
+		r.bot.set_squad_member(nullptr);
+		CHECK(r.bot.waypoints()->kind() == WaypointKind::Empty);
+
+		CHECK(r.bot.move_inclination() == 0.0f);
+		r.bot.step_move_inclination();
+		CHECK(r.bot.move_inclination() == doctest::Approx(0.2f));
+		r.bot.add_to_move_inclination(1.0f);
+		r.bot.add_to_move_inclination(0.5f);
+		r.bot.step_move_inclination();
+		CHECK(r.bot.move_inclination() == doctest::Approx(0.46f));
+		r.bot.step_move_inclination();
+		CHECK(r.bot.move_inclination() == doctest::Approx(0.368f));
+		r.bot.add_to_move_inclination(0.0f);
+		for (int i = 0; i < 40; ++i) {
+			r.bot.step_move_inclination();
+		}
+		CHECK(r.bot.move_inclination() == 0.0f);
+
+		CHECK_FALSE(r.bot.is_ordered_behaviour(uint8_t(InfantryBehaviour::Idle)));
+		const std::array<float, kInfantryBehaviourCount> ones{ 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f,
+			1.0f };
+		r.bot.set_taking_orders(true);
+		REQUIRE(r.bot.receive_order(BotOrder(ones.data(), uint8_t(InfantryBehaviour::Idle))));
+		CHECK(r.bot.is_ordered_behaviour(uint8_t(InfantryBehaviour::Idle)));
+		CHECK_FALSE(r.bot.is_ordered_behaviour(uint8_t(InfantryBehaviour::MoveTo)));
+	}
+
 	TEST_CASE("BAPIWFire (OpenBF2 @c47317b) on a BotPlan bound to its BotMain: building it marks the bot firing on its "
 			  "target, stamped at the plan's tick, and destroying it ends the fire and clears the target") {
 		Rig r;
