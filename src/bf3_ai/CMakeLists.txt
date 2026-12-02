@@ -108,6 +108,8 @@ target_sources(bf3_ai PRIVATE
     include/bf3/ai/bot/bot_main.h
     include/bf3/ai/behaviour/behaviours.h
     src/bot/bot_main.cpp
+    include/bf3/ai/bot/bot_patterns.h
+    src/bot/bot_patterns.cpp
     src/behaviour/behaviours.cpp
 )
 

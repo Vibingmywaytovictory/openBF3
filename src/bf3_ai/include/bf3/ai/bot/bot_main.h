@@ -18,8 +18,13 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace bf3::ai {
+
+class BotPatterns;
+class PatternBehaviour;
+class PatternHooks;
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.cpp @c47317b (decisionMaking's hasChanged(bot, 0.87f, 1.15f)).
 inline constexpr float kQuotientLow = 0.87f;
@@ -55,6 +60,9 @@ struct BotMainStats {
 	uint64_t seen_new_enemies = 0;
 	uint64_t quads_seen = 0;
 	uint64_t sensed_new_objects = 0;
+	std::vector<uint64_t> pattern_refreshed;
+	std::vector<uint64_t> pattern_chosen;
+	uint64_t pattern_plan_runs = 0;
 };
 
 class BotMain final : public Bot, public SquadBot, public SensesOwner, public SensingBot {
@@ -207,6 +215,10 @@ public:
 	bool is_repaired() const { return is_repaired_; }
 	const std::array<int, 4> &assigned_areas() const { return assigned_areas_; }
 	int ordered_behaviour() const { return ordered_behaviour_; }
+	void add_pattern_behaviour(PatternBehaviour &r_behaviour, float p_weight);
+	void set_pattern_hooks(const PatternHooks *p_hooks);
+	const BotPatterns &patterns() const { return *patterns_; }
+	int pattern_slot() const { return pattern_; }
 
 private:
 	uint32_t bot_id_ = 0;
@@ -270,5 +282,10 @@ private:
 	PlanInput bound_;
 	int pose_test_target_ = -1;
 	std::array<bool, 4> pose_test_results_{};
+	std::unique_ptr<BotPatterns> patterns_;
+	int pattern_ = -1;
+
+	void rebuild_merger();
+	void choose_pattern(size_t p_slot, float p_urgency, double p_now);
 };
 }

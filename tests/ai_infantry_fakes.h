@@ -83,6 +83,8 @@ struct FakeBody final : InfantryBody {
 		return held;
 	}
 	void reset_controls() override { ++resets; }
+	std::vector<PlayerInputMap> presses;
+	void press(PlayerInputMap p_input) override { presses.push_back(p_input); }
 };
 
 }

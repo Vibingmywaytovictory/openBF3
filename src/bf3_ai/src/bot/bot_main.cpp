@@ -1,6 +1,7 @@
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.cpp and BotMemory.cpp @c47317b
 #include "bf3/ai/bot/bot_main.h"
 
+#include "bf3/ai/bot/bot_patterns.h"
 #include "bf3/ai/knowledge/information.h"
 #include "bf3/ai/knowledge/plug_ins.h"
 #include "bf3/ai/knowledge/weapon_info.h"
@@ -50,11 +51,8 @@ BotMain::BotMain(uint32_t p_bot_id, int p_player_id, int p_side, InfantryBody &r
 		behaviours_[size_t(InfantryBehaviour::Change)] =
 				std::make_unique<BBChange>(curve(InfantryBehaviour::Change), body_);
 	}
-	std::vector<UrgencyGenerator *> generators;
-	for (size_t i = 0; i < behaviour_count_; ++i) {
-		generators.push_back(behaviours_[i].get());
-	}
-	merger_ = std::make_unique<UrgencyMerger>(std::move(generators));
+	patterns_ = std::make_unique<BotPatterns>(*this, plan_);
+	rebuild_merger();
 	// STAND-IN: a soldier looks through the Soldier pattern, a tank through Turret and a car through none, with Null
 	// as the null pattern, as the BF2 research install's AIBehaviours.ai sets them. Settle: BF3's look per class.
 	sensing_patterns_.add_pattern(int(EquipmentClass::Infantry), sensing_patterns_.soldier());
@@ -67,6 +65,29 @@ BotMain::BotMain(uint32_t p_bot_id, int p_player_id, int p_side, InfantryBody &r
 
 BotMain::~BotMain() {
 	plan_.bind(nullptr);
+}
+
+void BotMain::rebuild_merger() {
+	std::vector<UrgencyGenerator *> generators;
+	for (size_t i = 0; i < behaviour_count_; ++i) {
+		generators.push_back(behaviours_[i].get());
+	}
+	for (const PatternSlot &slot : patterns_->slots()) {
+		generators.push_back(slot.behaviour);
+	}
+	merger_ = std::make_unique<UrgencyMerger>(std::move(generators));
+}
+
+void BotMain::add_pattern_behaviour(PatternBehaviour &r_behaviour, float p_weight) {
+	patterns_->add(r_behaviour, p_weight);
+	stats_.pattern_refreshed.push_back(0);
+	stats_.pattern_chosen.push_back(0);
+	rebuild_merger();
+	r_behaviour.reset(this);
+}
+
+void BotMain::set_pattern_hooks(const PatternHooks *p_hooks) {
+	patterns_->set_hooks(p_hooks);
 }
 
 void BotMain::set_personality(const float *p_weights) {
@@ -118,6 +139,8 @@ void BotMain::reset() {
 	}
 	merger_->reset(this);
 	current_ = nullptr;
+	pattern_ = -1;
+	patterns_->clear();
 	chosen_urgency_ = 0.0f;
 	plan_.clear(InfantryActivity::Idle);
 	plan_invalid_ = true;
@@ -243,7 +266,7 @@ bool BotMain::is_firing() const {
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviourPattern/BBPIdleInfantery.cpp @c47317b (the idle pattern wraps
 // its plan in BAPIWIdle, which marks the squad member idle while the plan lives).
 bool BotMain::is_idle() const {
-	return has_plan() && behaviour() == InfantryBehaviour::Idle;
+	return has_plan() && current_ != nullptr && behaviour() == InfantryBehaviour::Idle;
 }
 
 void BotMain::set_input(int p_input, float p_value) {
@@ -293,7 +316,7 @@ void BotMain::update_sensing(double p_slice) {
 int BotMain::decision_making(double) {
 	const sim::Tick tick = body_.tick();
 	const double now = double(tick) * sim::kTickSeconds;
-	const bool unplanned = plan_invalid_ || current_ == nullptr || body_.senses() != decided_senses_;
+	const bool unplanned = plan_invalid_ || (current_ == nullptr && pattern_ < 0) || body_.senses() != decided_senses_;
 	++stats_.decisions;
 	++(unplanned ? stats_.unplanned : stats_.planned);
 	calculate_mods();
@@ -313,11 +336,26 @@ int BotMain::decision_making(double) {
 		// 0 and keeps the last one otherwise. Settle: follow decisionMaking @c47317b once weights never switch one off.
 		behaviours_[i]->calculate_urgency(this, modifiers[i]);
 	}
+	// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.cpp @c47317b (decisionMaking refreshes a behaviour only while
+	// its weighted urgency is above 0).
+	// STAND-IN: a pattern's weight is its slot's, without the personality, memory, order and last-behaviour factors or
+	// the current vehicle's mod row, which cover the eleven. Settle: one behaviour index space in BotMain.
+	for (size_t i = 0; i < patterns_->slots().size(); ++i) {
+		const PatternSlot &slot = patterns_->slots()[i];
+		if (0.0f < slot.weight) {
+			slot.behaviour->calculate_urgency(*patterns_, true, slot.weight);
+			++stats_.pattern_refreshed[i];
+		}
+	}
 	bool merge = plan_invalid_ || merger_->has_changed(this, kQuotientLow, kQuotientHigh);
 	BotBehaviour *winner = nullptr;
 	for (size_t attempt = 0; attempt <= behaviour_count_; ++attempt) {
 		if (merge) {
 			merger_->update_active_urgency(this);
+		}
+		if (const int slot = patterns_->slot_of(merger_->chosen_generator()); slot >= 0) {
+			choose_pattern(size_t(slot), merger_->active_urgency(this), now);
+			return 1;
 		}
 		winner = static_cast<BotBehaviour *>(merger_->chosen_generator());
 		float urgency = merger_->active_urgency(this);
@@ -333,6 +371,10 @@ int BotMain::decision_making(double) {
 				current_->deactivate();
 			}
 			current_ = winner;
+			if (pattern_ >= 0) {
+				pattern_ = -1;
+				patterns_->clear();
+			}
 			chosen_urgency_ = urgency;
 			plan_invalid_ = false;
 			has_default_plan_ = false;
@@ -361,11 +403,26 @@ void BotMain::plan_execution(double) {
 		plan_.clear(plan_.activity());
 		return;
 	}
-	body_.begin_plan(plan_.activity());
-	const bool executed = plan_.execute(this);
+	// STAND-IN: a pattern's plan runs under the idle activity, as the host body's activities name the infantry
+	// behaviours. Settle: drop the activities once every behaviour runs a ported pattern.
+	body_.begin_plan(pattern_ >= 0 ? InfantryActivity::Idle : plan_.activity());
+	bool executed = false;
+	if (pattern_ >= 0) {
+		bool pattern_ok = true;
+		bool finished = false;
+		patterns_->run(pattern_ok, finished);
+		++stats_.pattern_plan_runs;
+		executed = pattern_ok && !finished;
+	} else {
+		executed = plan_.execute(this);
+	}
 	const bool ok = body_.end_plan() && executed;
 	if (!ok) {
 		plan_invalid_ = true;
+		if (pattern_ >= 0) {
+			plan_lock_ = false;
+			patterns_->reset_all_controls(true, true, true);
+		}
 		body_.reset_controls();
 		++stats_.plan_failures;
 		if (sensing_ != nullptr) {
@@ -427,6 +484,9 @@ bool BotMain::update_bot() {
 	for (size_t i = 0; i < behaviour_count_; ++i) {
 		behaviours_[i]->reset(this);
 	}
+	for (const PatternSlot &slot : patterns_->slots()) {
+		slot.behaviour->reset(this);
+	}
 	calculate_mods();
 	merger_->update_active_urgency(this);
 	memory_ = BotMemory{};
@@ -452,6 +512,40 @@ bool BotMain::join_squad(int p_squad) {
 
 InfantryBehaviour BotMain::behaviour() const {
 	return current_ != nullptr ? current_->kind() : InfantryBehaviour::Idle;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.cpp @c47317b (decisionMaking: an invalid plan is dropped, the
+// chosen behaviour's generatePlan replaces the active one, a changed plan resets the controls and no plan is invalid).
+// STAND-IN: a pattern's choice leaves the memory without a last behaviour, as the binding rows cover the eleven
+// infantry behaviours. Settle: one behaviour index space in BotMain.
+void BotMain::choose_pattern(size_t p_slot, float p_urgency, double p_now) {
+	if (current_ != nullptr) {
+		current_->deactivate();
+		current_ = nullptr;
+	}
+	if (plan_invalid_) {
+		patterns_->set_plan(nullptr);
+	}
+	if (pattern_ != int(p_slot) && sensing_ != nullptr) {
+		sensing_->clear_plan_target_information();
+	}
+	const BAPStatement *const before = patterns_->plan();
+	const BAPStatement *const plan = patterns_->slots()[p_slot].behaviour->generate_plan(*patterns_);
+	if (plan != before) {
+		patterns_->reset_all_controls(true, true, true);
+	}
+	pattern_ = int(p_slot);
+	chosen_urgency_ = p_urgency;
+	memory_.last_behaviour = -1;
+	memory_.chosen_time = p_now;
+	decided_senses_ = body_.senses();
+	// STAND-IN: with no plan the bot stays without one, where the pin's planExecution has the
+	// equipment's default behaviour generate one. Settle: port planExecution's getDefaultBehaviour plan.
+	plan_invalid_ = plan == nullptr;
+	if (plan != nullptr) {
+		has_default_plan_ = false;
+		++stats_.pattern_chosen[p_slot];
+	}
 }
 
 float BotMain::weighted_urgency(InfantryBehaviour p_behaviour) const {

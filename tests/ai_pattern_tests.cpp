@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "ai_bot_fake.h"
+#include "ai_infantry_fakes.h"
 #include "ai_plan_fakes.h"
 #include "bf3/ai/actionplan/conditions.h"
 #include "bf3/ai/actionplan/control_wrappers.h"
@@ -15,6 +16,8 @@
 #include "bf3/ai/behaviour/suicide.h"
 #include "bf3/ai/behaviour/triggerable.h"
 #include "bf3/ai/behaviour/weapon_choice.h"
+#include "bf3/ai/bot/bot_main.h"
+#include "bf3/ai/bot/bot_patterns.h"
 #include "bf3/ai/bot/sensed_object.h"
 #include "bf3/ai/knowledge/information.h"
 #include "bf3/ai/knowledge/plug_ins.h"
@@ -696,4 +699,84 @@ TEST_SUITE("ai-pattern") {
 		CHECK(manager.last_created() == nullptr);
 	}
 
+	TEST_CASE("BotMain: a pattern behaviour joins the merge, its plan runs through the interpreter and presses the "
+			  "body") {
+		struct PressPattern final : BBPPattern {
+			int built = 0;
+			std::unique_ptr<BAPStatement> create_plan(PatternBot &r_bot) override {
+				if (keeps_plan(r_bot, 9)) {
+					return nullptr;
+				}
+				++built;
+				return std::make_unique<BAPATrigger>(PlayerInputMap::WeaponSelect3, std::make_unique<BAPConTrue>(),
+						std::make_unique<BAPConFalse>(), 0, 9, r_bot.game_time(), 0.0, true);
+			}
+		};
+		struct PressBehaviour final : PatternBehaviour {
+			explicit PressBehaviour(std::unique_ptr<PlanGenerator> p_pattern) :
+					PatternBehaviour(11, 0, std::move(p_pattern), nullptr, nullptr) {}
+			float value = 0.0f;
+			int calls = 0;
+			float calculate_urgency(PatternBot &r_bot, bool, float) override {
+				++calls;
+				urgency_[r_bot.bot_id()] = value;
+				if (0.0f < value) {
+					pattern_->force_initiated(r_bot.bot_id());
+				} else {
+					pattern_->un_init(r_bot.bot_id());
+				}
+				return value;
+			}
+		};
+		test::FakeBody body;
+		BehaviourTuning tuning;
+		auto owned = std::make_unique<PressPattern>();
+		PressPattern &pattern = *owned;
+		PressBehaviour behaviour(std::move(owned));
+		behaviour.value = 100.0f;
+
+		BotMain unweighted(0, 2, 1, body, tuning);
+		unweighted.add_pattern_behaviour(behaviour, 0.0f);
+		unweighted.update_bot(true, true);
+		unweighted.decision_making(sim::kTickSeconds);
+		CHECK(behaviour.calls == 0);
+		CHECK(unweighted.stats().pattern_refreshed[0] == 0);
+		CHECK(unweighted.pattern_slot() == -1);
+		CHECK(unweighted.behaviour() == InfantryBehaviour::Idle);
+
+		BotMain bot(1, 3, 1, body, tuning);
+		bot.add_pattern_behaviour(behaviour, 1.0f);
+		REQUIRE(bot.patterns().slots().size() == 1);
+		REQUIRE(bot.stats().pattern_chosen.size() == 1);
+		bot.update_bot(true, true);
+		bot.decision_making(sim::kTickSeconds);
+		CHECK(behaviour.calls == 1);
+		CHECK(bot.stats().pattern_refreshed[0] == 1);
+		CHECK(bot.pattern_slot() == 0);
+		CHECK(bot.has_plan());
+		CHECK(bot.stats().pattern_chosen[0] == 1);
+		CHECK(pattern.built == 1);
+		REQUIRE(bot.patterns().plan() != nullptr);
+		CHECK(bot.patterns().plan()->pattern_id() == 9);
+		CHECK_FALSE(bot.is_idle());
+		body.presses.clear();
+		bot.plan_execution(sim::kTickSeconds);
+		CHECK(std::count(body.presses.begin(), body.presses.end(), PlayerInputMap::WeaponSelect3) == 1);
+		CHECK(bot.stats().pattern_plan_runs == 1);
+		CHECK(body.began == InfantryActivity::Idle);
+		CHECK(bot.has_plan());
+
+		bot.decision_making(sim::kTickSeconds);
+		CHECK(pattern.built == 1);
+		CHECK(bot.stats().pattern_chosen[0] == 2);
+		bot.plan_execution(sim::kTickSeconds);
+		CHECK_FALSE(bot.has_plan());
+
+		behaviour.value = 0.0f;
+		bot.decision_making(sim::kTickSeconds);
+		CHECK(bot.pattern_slot() == -1);
+		CHECK(bot.patterns().plan() == nullptr);
+		CHECK(bot.behaviour() == InfantryBehaviour::Idle);
+		CHECK(bot.stats().pattern_chosen[0] == 2);
+	}
 }

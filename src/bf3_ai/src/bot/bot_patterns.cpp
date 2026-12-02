@@ -1,0 +1,154 @@
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.cpp @c47317b
+#include "bf3/ai/bot/bot_patterns.h"
+
+#include "bf3/ai/bot/bot_main.h"
+#include "bf3/ai/interpreter/bot_plan.h"
+
+#include <algorithm>
+
+namespace bf3::ai {
+
+void BotPatterns::add(PatternBehaviour &r_behaviour, float p_weight) {
+	slots_.push_back(PatternSlot{ &r_behaviour, p_weight });
+}
+
+int BotPatterns::slot_of(const UrgencyGenerator *p_generator) const {
+	const auto found = std::find_if(
+			slots_.begin(), slots_.end(), [&](const PatternSlot &p_slot) { return p_slot.behaviour == p_generator; });
+	return found != slots_.end() ? int(found - slots_.begin()) : -1;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.cpp @c47317b (planExecution hands the active plan to the plan
+// interpreter; the engine reads the bot's input after the run).
+bool BotPatterns::run(bool &r_ok, bool &r_finished) {
+	if (plan_ == nullptr) {
+		r_ok = false;
+		return false;
+	}
+	plan_host_.plan_interpreter().execute(*plan_, *this, r_ok, r_finished);
+	for (size_t i = 0; i < kPlayerInputCount; ++i) {
+		if (plan_host_.input()->input(PlayerInputMap(i)) > 0.0f) {
+			plan_host_.body().press(PlayerInputMap(i));
+		}
+	}
+	return r_ok;
+}
+
+void BotPatterns::clear() {
+	plan_.reset();
+	context_.clear();
+	plan_host_.input()->clear();
+}
+
+const PlanInterpreter &BotPatterns::plan_interpreter() const {
+	return plan_host_.plan_interpreter();
+}
+
+bool BotPatterns::is_just_spawned() {
+	return plan_host_.is_just_spawned();
+}
+
+BotLodLevel BotPatterns::lod_level() const {
+	return bot_.lod_level();
+}
+
+double BotPatterns::game_time() const {
+	return plan_host_.game_time();
+}
+
+InfantryBody *BotPatterns::infantry() {
+	return &plan_host_.body();
+}
+
+uint32_t BotPatterns::current_equipment() const {
+	return bot_.current_equipment();
+}
+
+const InformationManager *BotPatterns::information() const {
+	return plan_host_.information();
+}
+
+PlanInput *BotPatterns::input() {
+	return plan_host_.input();
+}
+
+int BotPatterns::side() const {
+	return bot_.side();
+}
+
+double BotPatterns::time_increase() const {
+	return plan_host_.time_increase();
+}
+
+int BotPatterns::player_id() const {
+	return bot_.player_id();
+}
+
+void BotPatterns::entry_dispatched(BAPStatementType p_type) {
+	plan_host_.entry_dispatched(p_type);
+}
+
+// WHY: BAPAPlaceC4 holds its strategic object through a const plan; the bot keeps it as BBC4 reads it back.
+void BotPatterns::place_c4(int p_type, const Vec3 &p_position, const AIStrategicObject *p_object) {
+	c4_ = BotC4State{ true, p_type, const_cast<AIStrategicObject *>(p_object), p_position };
+}
+
+void BotPatterns::set_plan_lock(bool p_lock) {
+	bot_.set_plan_lock(p_lock);
+}
+
+uint32_t BotPatterns::bot_id() const {
+	return bot_.bot_id();
+}
+
+bool BotPatterns::has_plan() const {
+	return plan_ != nullptr && bot_.has_plan();
+}
+
+bool BotPatterns::plan_lock() const {
+	return bot_.plan_lock();
+}
+
+void BotPatterns::invalidate_plan() {
+	bot_.invalidate_plan();
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.cpp @c47317b (resetAllControls zeroes the bot's input).
+void BotPatterns::reset_all_controls(bool, bool, bool) {
+	plan_host_.input()->clear();
+}
+
+void BotPatterns::set_sensed_new_object() {
+	bot_.set_sensed_new_object();
+}
+
+bool BotPatterns::is_alive() const {
+	return !bot_.is_dead();
+}
+
+bool BotPatterns::man_down() const {
+	return bot_.man_down();
+}
+
+bool BotPatterns::hostile_takeover_in_progress(AIStrategicObject *&r_object, Vec2 &r_position) const {
+	return hooks_ != nullptr && hooks_->hostile_takeover_in_progress(bot_.side(), r_object, r_position);
+}
+
+bool BotPatterns::inside_owned_control_point(
+		AIStrategicObject *&r_object, const Vec3 &p_position, float p_radius) const {
+	return hooks_ != nullptr && hooks_->inside_owned_control_point(bot_.side(), r_object, p_position, p_radius);
+}
+
+bool BotPatterns::friendlies_close_to(const Vec3 &p_position, float p_radius, int p_side) const {
+	return hooks_ != nullptr && hooks_->friendlies_close_to(p_position, p_radius, p_side);
+}
+
+bool BotPatterns::is_ordered_behaviour(uint8_t p_index) const {
+	return bot_.ordered_behaviour() == int(p_index);
+}
+
+bool BotPatterns::is_taking_orders() const {
+	return bot_.is_taking_orders();
+}
+
+}
