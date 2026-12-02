@@ -203,6 +203,7 @@ void ServerSpotting::queue_press(uint8_t p_slot) {
 	}
 	if (p_slot < pressed_.size()) {
 		pressed_[p_slot] = 1;
+		++stats_.presses;
 	}
 }
 

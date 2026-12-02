@@ -74,8 +74,7 @@ void CommunicationAgent::update(double p_now, int p_player, int p_side) {
 	}
 }
 
-// STAND-IN: a bot without an owner skips sendCommunicationAgentMessages, as the host attaches none and its behaviours
-// queue the call for a medic. Settle: attach the bot as owner and drop the behaviours' call.
+// WHY: the pin's agent always has its bot; an agent given no owner sends none of its own messages.
 void CommunicationAgent::poll_for_radio_message(double p_now, int p_player, int p_side) {
 	if (owner_ != nullptr) {
 		send_communication_agent_messages(p_now, p_side);

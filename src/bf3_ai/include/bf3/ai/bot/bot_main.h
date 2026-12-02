@@ -151,9 +151,7 @@ public:
 	void set_squad_firing_target(uint32_t p_handle) { squad_firing_target_ = p_handle; }
 	void set_pose_status(int p_pose, uint32_t p_handle, bool p_visible, bool p_hit) override;
 	bool going_for_flag() const override { return sense_.going_for_flag; }
-	// STAND-IN: the senses' new enemies are counted, where BF2 tells its communication agent.
-	// Settle: port CommunicationAgent::setSeenNewEnemy.
-	void set_seen_new_enemy(const Information &) override { ++stats_.seen_new_enemies; }
+	void set_seen_new_enemy(const Information &p_enemy) override;
 	void set_quad_seen() override;
 	void set_sensed_new_object() override;
 

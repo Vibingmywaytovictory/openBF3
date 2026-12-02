@@ -363,6 +363,8 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 			case ai::TriggerKind::AmmoBag:
 				body.support_trigger(f(), SupplyNeed::Ammo, intent);
 				break;
+			// STAND-IN: this medic call stands in for the agent's sendCallForMedic, which sends nothing while a host
+			// bot's equipment has no physical part. Settle: give the equipment one and drop this call.
 			case ai::TriggerKind::CallMedic:
 				body.call_medic(f());
 				bot->call_for_medic();
@@ -677,6 +679,9 @@ void AiBotSource::admitted(uint8_t p_slot) {
 				[sh](uint8_t p_caller) { return ask_medic(*sh, p_caller); }, sh->config->ai, reply);
 		if (sh->host.gunplay != nullptr) {
 			sh->ai->set_max_health(sh->host.gunplay->level().max_health);
+		}
+		if (sh->strategy != nullptr) {
+			sh->strategy->set_spot_game(sh->ai.get());
 		}
 	}
 	m.bot = sh->ai->admit(p_slot, m, m.body.cfg().behaviours, &m);

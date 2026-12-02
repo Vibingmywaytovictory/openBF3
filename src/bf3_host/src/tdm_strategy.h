@@ -51,6 +51,7 @@ public:
 
 	void add_bot(uint8_t p_slot, ai::BotMain &r_bot, const sim::bots::Perception *p_perception = nullptr);
 	void remove_bot(uint8_t p_slot);
+	void set_spot_game(ai::AiGame *p_game) { world_->set_spot_game(p_game); }
 	void step(sim::Tick p_tick);
 	std::optional<sim::Vec3> mission(uint8_t p_slot) const;
 	const ai::SquadMember *squad_member(uint8_t p_slot) const;

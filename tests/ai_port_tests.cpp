@@ -1,11 +1,13 @@
 #include <doctest/doctest.h>
 
 #include "ai_bot_fake.h"
+#include "ai_infantry_fakes.h"
 #include "ai_knowledge_fakes.h"
 #include "bf3/ai/actionplan/conditions.h"
 #include "bf3/ai/actionplan/flow_control.h"
 #include "bf3/ai/behaviour/curves.h"
 #include "bf3/ai/behaviour/urgency_merger.h"
+#include "bf3/ai/bot/bot_main.h"
 #include "bf3/ai/debug/ai_console.h"
 #include "bf3/ai/interpreter/bap_interpreter.h"
 #include "bf3/ai/knowledge/information_factory.h"
@@ -1201,6 +1203,45 @@ TEST_SUITE("ai-port") {
 		agent.set_spot_hub(&hub);
 		agent.set_seen_new_enemy(seen, 7, 1);
 		CHECK(calls.log == std::vector<std::string>{ "spotted 7" });
+	}
+
+	TEST_CASE("BotMain::setSeenNewEnemy (OpenBF2 BotSenses.cpp and CommunicationAgent.cpp @c47317b): the senses' new "
+			  "enemy goes to the bot's communication agent, whose hub tells the game with the bot's player") {
+		struct Silent final : RadioVoices {
+			bool settings(int, RadioMessageSettings &) const override { return false; }
+		};
+		Calls calls;
+		Knowledge knowledge;
+		FakeGame game;
+		game.calls = &calls;
+		AIStrategicObjectManager objects{ StrategicServices{} };
+		REQUIRE(objects.create("north", { -10.0f, -10.0f }, { 0.0f, 0.0f }, 0.0f, 10.0f, std::string()));
+		CommunicationHubServices hub_services;
+		hub_services.timer = &knowledge.timer;
+		hub_services.game = &game;
+		hub_services.information = &knowledge.information;
+		hub_services.objects = &objects;
+		CommunicationHub hub(hub_services);
+		hub.reset();
+		FakeObject enemy;
+		enemy.primary = true;
+		enemy.where = { 5.0f, 0.0f, 5.0f };
+		const Information &seen = *knowledge.information.information(knowledge.soldier(enemy, 1));
+		FakeBody body;
+		const BehaviourTuning tuning;
+		BotMain bot(0, 9, 1, body, tuning);
+		SensesOwner &senses_owner = bot;
+		senses_owner.set_seen_new_enemy(seen);
+		CHECK(bot.stats().seen_new_enemies == 1u);
+		CHECK(calls.log.empty());
+		Silent voices;
+		bot.attach_communication(voices, hub);
+		senses_owner.set_seen_new_enemy(seen);
+		CHECK(calls.log.empty());
+		bot.communication()->set_spot_hub(&hub);
+		senses_owner.set_seen_new_enemy(seen);
+		CHECK(bot.stats().seen_new_enemies == 3u);
+		CHECK(calls.log == std::vector<std::string>{ "spotted 9" });
 	}
 
 	TEST_CASE("AIMain: a human joining a full server terminates a bot on the larger side") {

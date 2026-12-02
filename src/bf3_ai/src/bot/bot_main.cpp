@@ -192,6 +192,14 @@ void BotMain::heard_object(uint32_t p_information) {
 	}
 }
 
+// WHY: the pin's bot always has its agent; a bot the host gives none only counts the sighting.
+void BotMain::set_seen_new_enemy(const Information &p_enemy) {
+	++stats_.seen_new_enemies;
+	if (communication_ != nullptr) {
+		communication_->set_seen_new_enemy(p_enemy, player_id_, side_);
+	}
+}
+
 void BotMain::attach_communication(const RadioVoices &p_voices, RadioComm &r_hub) {
 	communication_ = std::make_unique<CommunicationAgent>(p_voices, r_hub);
 }

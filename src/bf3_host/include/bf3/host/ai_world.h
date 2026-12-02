@@ -141,6 +141,7 @@ public:
 	bool is_valid_position_on(const ai::Vec3 &p_position, int p_map) const override;
 	void set_squad_bot(uint8_t p_slot, ai::SquadBot *p_bot);
 	void set_sensing_bot(uint8_t p_slot, ai::BotMain *p_bot);
+	void set_spot_game(ai::AiGame *p_game);
 	ai::BotSenses *senses_of(const ai::AiObject &p_object) const override;
 	bool is_active_bot(const ai::AiObject &p_object) const override;
 	void add_information_to_grid(const ai::AiObject &p_object, int p_side) override;

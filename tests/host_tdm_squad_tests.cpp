@@ -429,6 +429,7 @@ struct Senses {
 	uint64_t samples = 0, sensing = 0, records = 0, direct = 0, max_records = 0, new_enemies = 0;
 	uint64_t bodies = 0, bodies_off = 0, own_radii = 0, own_radii_off = 0;
 	uint64_t agents = 0, focused = 0, moving = 0, look_plans = 0, look_entries = 0, soldier_plans = 0;
+	uint64_t spot_presses = 0, spots_applied = 0;
 	uint64_t armed = 0, reloads = 0, throttled = 0;
 	tt::TdmRunResult result;
 	std::string error;
@@ -442,6 +443,11 @@ Senses run_senses(const tt::TdmLevel &p_level, uint64_t p_seed) {
 	c.configure_bots = [log](host::TdmBotConfig &r_bots) {
 		r_bots.tuning_cfg = OPENBF3_BOT_TUNING_CFG;
 		r_bots.observer = log;
+	};
+	c.on_tick = [&out](sim::Tick, host::GameServer &r_server, tt::ScriptedPeer *) {
+		const host::SpottingStats spotting = r_server.stats().spotting;
+		out.spot_presses = spotting.presses;
+		out.spots_applied = spotting.spots_applied;
 	};
 	core::Result<tt::TdmRunResult> r = tt::run_tdm(p_level, c);
 	if (!r) {
@@ -714,6 +720,9 @@ TEST_SUITE("host-tdm-senses") {
 				(unsigned long long)run.samples, (unsigned long long)run.sensing, (unsigned long long)run.records,
 				(unsigned long long)run.direct, (unsigned long long)run.max_records,
 				(unsigned long long)run.new_enemies, run.result.kills[1], run.result.kills[2]);
+		std::printf("host.tdm.senses: %llu spot presses from the bots' new enemies, %llu spots applied\n",
+				(unsigned long long)run.spot_presses, (unsigned long long)run.spots_applied);
+		CHECK(run.spot_presses > 0u);
 		CHECK(run.result.failure.empty());
 		CHECK(run.samples > 0u);
 		CHECK(run.sensing == run.samples);

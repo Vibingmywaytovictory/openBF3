@@ -503,6 +503,7 @@ struct HostAiWorld::Impl {
 	std::array<sim::Tick, kMaxAiSlots> last_fire{};
 	std::array<uint8_t, kMaxAiSlots> fired{};
 	std::unique_ptr<SenseClock> sense_clock;
+	std::unique_ptr<ai::CommunicationHub> spot_hub;
 
 	const sim::bots::Perception *perception_of(uint8_t p_slot) const {
 		return perceptions[p_slot] != nullptr ? perceptions[p_slot].get() : perception_sources[p_slot];
@@ -1136,6 +1137,9 @@ void HostAiWorld::set_sensing_bot(uint8_t p_slot, ai::BotMain *p_bot) {
 	}
 	if (m.sensing[p_slot] != nullptr && m.sensing[p_slot] != p_bot) {
 		m.sensing[p_slot]->detach_senses();
+		if (ai::CommunicationAgent *const agent = m.sensing[p_slot]->communication()) {
+			agent->set_spot_hub(nullptr);
+		}
 	}
 	m.sensing[p_slot] = p_bot;
 	if (p_bot == nullptr) {
@@ -1154,6 +1158,33 @@ void HostAiWorld::set_sensing_bot(uint8_t p_slot, ai::BotMain *p_bot) {
 	services.world = this;
 	services.random = m.sense_randoms[p_slot].get();
 	p_bot->attach_senses(services);
+	if (ai::CommunicationAgent *const agent = p_bot->communication()) {
+		agent->set_spot_hub(m.spot_hub.get());
+	}
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/Main/CommunicationHub.cpp @c47317b (enemySpottedByAI reads the sighting's
+// Information and the strategic areas, then tells the game).
+// WHY: the senses' Information and the strategic areas live in this world, so the spotting hub is built over them.
+void HostAiWorld::set_spot_game(ai::AiGame *p_game) {
+	Impl &m = *impl_;
+	if (p_game == nullptr) {
+		m.spot_hub.reset();
+		return;
+	}
+	ai::CommunicationHubServices services;
+	services.timer = m.sense_clock.get();
+	services.game = p_game;
+	services.information = &m.information;
+	services.objects = m.strategic.get();
+	m.spot_hub = std::make_unique<ai::CommunicationHub>(services);
+	m.spot_hub->reset();
+	for (ai::BotMain *const bot : m.sensing) {
+		ai::CommunicationAgent *const agent = bot != nullptr ? bot->communication() : nullptr;
+		if (agent != nullptr) {
+			agent->set_spot_hub(m.spot_hub.get());
+		}
+	}
 }
 
 ai::BotSenses *HostAiWorld::senses_of(const ai::AiObject &p_object) const {
@@ -1396,7 +1427,42 @@ void RulesSquadService::request_new_commander_order(int p_squad, const ai::Squad
 }
 
 struct HostAiBots::Impl {
+	// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/CommunicationAgent.cpp @c47317b (the agent reads its bot's
+	// equipment, the Information pool, the bot's input and the players' AI flags and agents).
+	struct SeatRadio final : ai::RadioOwner {
+		Impl *impl = nullptr;
+		uint8_t slot = 0;
+
+		const ai::Information *radio_information(uint32_t p_handle) const override {
+			return impl->information.information(p_handle);
+		}
+		uint32_t radio_equipment() const override { return impl->seats[slot].equipment; }
+		// STAND-IN: a host soldier is never airborne, as the host keeps no fall or parachute state for the AI.
+		// Settle: the soldier's airborne state once the host reports one.
+		bool radio_air_born() const override { return false; }
+		void radio_input(ai::PlayerInputMap p_input, float p_value) override {
+			if (ai::BotMain *const bot = impl->seats[slot].bot) {
+				bot->set_input(int(p_input), p_value);
+			}
+		}
+		bool radio_player_is_ai(int p_player_id, bool &r_is_ai) const override {
+			if (!impl->valid(p_player_id)) {
+				return false;
+			}
+			r_is_ai = impl->view.bot(uint8_t(p_player_id));
+			return true;
+		}
+		ai::CommunicationAgent *radio_bot_agent(const ai::AiObject &p_object) const override {
+			const int player = p_object.player_id();
+			if (player < 0 || size_t(player) >= kMaxAiSlots || impl->seats[size_t(player)].bot == nullptr) {
+				return nullptr;
+			}
+			return impl->seats[size_t(player)].bot->communication();
+		}
+	};
+
 	struct Seat {
+		SeatRadio radio;
 		ai::BotMain *bot = nullptr;
 		ai::InfantryBody *body = nullptr;
 		BotSeat *host = nullptr;
@@ -1512,6 +1578,9 @@ ai::BotMain *HostAiBots::admit(
 	seat.bot = static_cast<ai::BotMain *>(m.main->bot_manager().bot_from_player_id(p_slot));
 	seat.bot->set_in_transition_phase(true);
 	seat.bot->attach_communication(m.voices, *m.hub);
+	seat.radio.impl = &m;
+	seat.radio.slot = p_slot;
+	seat.bot->communication()->set_owner(&seat.radio);
 	return seat.bot;
 }
 
