@@ -10,6 +10,7 @@
 #include "bf3/ai/actionplan/vehicle_actions.h"
 #include "bf3/ai/interpreter/bot_plan.h"
 #include "bf3/ai/interpreter/control_functions.h"
+#include "bf3/ai/interpreter/move_entries.h"
 #include "bf3/ai/interpreter/turret_entries.h"
 #include "bf3/ai/interpreter/vehicle_entries.h"
 
@@ -286,6 +287,12 @@ TEST_SUITE("ai-interpreter") {
 		CHECK(car.entry(BAPStatementType::ResetControls, BotLodLevel::Full) != nullptr);
 		CHECK(tank.entry(BAPStatementType::ResetControls, BotLodLevel::Full) !=
 				car.entry(BAPStatementType::ResetControls, BotLodLevel::Full));
+		constexpr BotLodLevel full = BotLodLevel::Full;
+		CHECK(dynamic_cast<const EntryTankMoveTo *>(tank.entry(BAPStatementType::MoveTo, full)) != nullptr);
+		CHECK(dynamic_cast<const EntryCarMoveTo *>(car.entry(BAPStatementType::MoveTo, full)) != nullptr);
+		CHECK(dynamic_cast<const EntryTankResetControls *>(tank.entry(BAPStatementType::ResetControls, full)) !=
+				nullptr);
+		CHECK(dynamic_cast<const EntryCarResetControls *>(car.entry(BAPStatementType::ResetControls, full)) != nullptr);
 		CHECK(soldier.entry(BAPStatementType::SoldierPose, BotLodLevel::Full) != nullptr);
 		CHECK(tank.entry(BAPStatementType::SoldierPose, BotLodLevel::Full) == nullptr);
 		for (const PlanVehicle vehicle : { PlanVehicle::Infantery, PlanVehicle::Tank, PlanVehicle::Car,
