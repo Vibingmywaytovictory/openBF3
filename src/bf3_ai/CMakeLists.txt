@@ -268,4 +268,6 @@ target_sources(bf3_ai PRIVATE
     src/behaviour/run_over.cpp
     include/bf3/ai/behaviour/c4.h
     src/behaviour/c4.cpp
+    include/bf3/ai/behaviour/move_to_fixed.h
+    src/behaviour/move_to_fixed.cpp
 )

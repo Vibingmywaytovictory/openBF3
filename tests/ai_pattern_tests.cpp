@@ -9,6 +9,7 @@
 #include "bf3/ai/actionplan/misc_actions.h"
 #include "bf3/ai/actionplan/move_actions.h"
 #include "bf3/ai/behaviour/c4.h"
+#include "bf3/ai/behaviour/move_to_fixed.h"
 #include "bf3/ai/behaviour/patterns.h"
 #include "bf3/ai/behaviour/run_over.h"
 #include "bf3/ai/behaviour/suicide.h"
@@ -514,5 +515,92 @@ TEST_SUITE("ai-pattern") {
 		charge.rounds = 2;
 		rig.down = true;
 		CHECK_FALSE(behaviour->is_applicable(info, rig));
+	}
+
+	TEST_CASE(
+			"BBMoveToFixed: never chosen itself; its waypoint urge feeds the move inclination and the goal the sensing "
+			"agent") {
+		struct FixedBot final : PatternBot {
+			test::DirectInterpreter direct;
+			uint32_t equipment = kNoHandle;
+			const InformationManager *known = nullptr;
+			WaypointList *list = nullptr;
+			bool ordered = false;
+			bool taking = false;
+			float order_weight = 1.0f;
+			float inclination = 0.0f;
+			int told = 0;
+			Vec3 told_goal{};
+			float told_weight = 0.0f;
+			BAPContext context;
+			const PlanInterpreter &plan_interpreter() const override { return direct; }
+			bool is_just_spawned() override { return false; }
+			BotLodLevel lod_level() const override { return BotLodLevel::Full; }
+			double game_time() const override { return 10.0; }
+			InfantryBody *infantry() override { return nullptr; }
+			uint32_t current_equipment() const override { return equipment; }
+			const InformationManager *information() const override { return known; }
+			uint32_t bot_id() const override { return 4; }
+			BAPStatement *plan() const override { return nullptr; }
+			bool has_plan() const override { return false; }
+			void set_plan(std::unique_ptr<BAPStatement>) override {}
+			BAPContext &script_context() override { return context; }
+			WaypointList *waypoints() const override { return list; }
+			bool is_ordered_behaviour(uint8_t p_index) const override { return ordered && p_index == 11; }
+			bool is_taking_orders() const override { return taking; }
+			float memory_order_weight() const override { return order_weight; }
+			void add_to_move_inclination(float p_value) override { inclination += p_value; }
+			void insert_behaviour_information(float p_weight, const Vec3 &p_goal, uint8_t p_index) override {
+				++told;
+				told_weight = p_weight;
+				told_goal = p_goal;
+				CHECK(p_index == 11);
+			}
+		} bot;
+		test::Knowledge knowledge;
+		test::FakeObject soldier;
+		bot.known = &knowledge.information;
+		bot.equipment = knowledge.soldier(soldier, 1);
+		struct FixedList final : WaypointList {
+			float value = 0.7f;
+			float urgency(const Vec3 &, const WaypointBot &) override { return value; }
+			bool goal_point(Vec3 &r_out) const override {
+				r_out = { 5.0f, 0.0f, 7.0f };
+				return true;
+			}
+			WaypointKind kind() const override { return WaypointKind::MoveTo; }
+		} list;
+		bot.list = &list;
+		test::NullBot same;
+		same.id = 4;
+		std::unique_ptr<BBMoveToFixed> behaviour = create_move_to_fixed(11, 3);
+		CHECK(behaviour->index() == 11);
+		CHECK(behaviour->queue() == 3);
+		CHECK(behaviour->pattern() == nullptr);
+		CHECK(behaviour->has_changed_target(&same));
+		CHECK(behaviour->calculate_urgency(bot, true, 1.0f) == 0.0f);
+		CHECK(behaviour->urgency(&same) == 0.0f);
+		CHECK(behaviour->move_urgency(4) == 0.7f);
+		CHECK(behaviour->target_changed_of(4));
+		CHECK(bot.inclination == 0.7f);
+		CHECK(bot.told == 1);
+		CHECK(bot.told_weight == 0.5f);
+		CHECK(bot.told_goal.z == 7.0f);
+		CHECK(behaviour->calculate_urgency(bot, false, 1.0f) == 0.0f);
+		CHECK_FALSE(behaviour->target_changed_of(4));
+		CHECK(bot.inclination == doctest::Approx(1.4f));
+		CHECK(bot.told == 1);
+		bot.ordered = true;
+		bot.taking = true;
+		bot.order_weight = 2.0f;
+		list.clear_changed();
+		behaviour->calculate_urgency(bot, true, 1.0f);
+		CHECK(behaviour->move_urgency(4) == doctest::Approx(1.4f));
+		CHECK_FALSE(behaviour->target_changed_of(4));
+		list.value = 0.0f;
+		behaviour->calculate_urgency(bot, true, 1.0f);
+		CHECK(behaviour->move_urgency(4) == 0.0f);
+		CHECK(bot.told == 2);
+		CHECK_FALSE(behaviour->target_changed_of(4));
 	}
 }
