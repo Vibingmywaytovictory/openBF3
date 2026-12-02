@@ -1,6 +1,8 @@
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/CommunicationAgent.h and AIInterface/BFKnowledge/BFRadioComm.h @c47317b
 #pragma once
 
+#include "bf3/ai/knowledge/ai_object.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -10,6 +12,9 @@
 #include <vector>
 
 namespace bf3::ai {
+
+class CommunicationHub;
+class Information;
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/CommunicationAgent.cpp @c47317b (18 types; callForMedic's types 3 and 4,
 // channels 0 and 6, priority 5) for the 6 constants below.
@@ -35,6 +40,25 @@ inline constexpr unsigned kRadioSquadPriority = 3;
 inline constexpr int kRadioAttackAccepted = 16;
 inline constexpr int kRadioDefendAccepted = 15;
 inline constexpr int kRadioMoveAccepted = 17;
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/CommunicationAgent.cpp @c47317b (honkHorn's radio type 11 on channel 6
+// at priority 3 without a horn).
+// INFERRED: the name is read off where the pin sends the number. Settle: BF2's radio message names.
+inline constexpr int kRadioHorn = 11;
+
+class CommunicationAgent;
+
+// WHY: the pin's agent reads its bot, the Information pool and the player factory; an owner answers those here.
+class RadioOwner {
+public:
+	virtual ~RadioOwner() = default;
+	virtual const Information *radio_information(uint32_t p_handle) const = 0;
+	virtual uint32_t radio_equipment() const = 0;
+	virtual bool radio_air_born() const = 0;
+	virtual void radio_input(PlayerInputMap p_input, float p_value) = 0;
+	virtual bool radio_player_is_ai(int p_player_id, bool &r_is_ai) const = 0;
+	virtual CommunicationAgent *radio_bot_agent(const AiObject &p_object) const = 0;
+};
 
 struct RadioMessageSettings {
 	int type = 0;
@@ -102,6 +126,15 @@ public:
 	void poll_for_radio_message(double p_now, int p_player, int p_side);
 	void clear_out_old_messages(double p_now);
 	void call_for_medic(double p_now, bool p_infantry);
+	void set_owner(RadioOwner *p_owner) { owner_ = p_owner; }
+	void set_spot_hub(CommunicationHub *p_hub) { spot_hub_ = p_hub; }
+	void send_communication_agent_messages(double p_now, int p_side);
+	void send_call_for_medic(const Information &p_equipment, double p_now, int p_side);
+	void set_seen_new_enemy(const Information &p_enemy, int p_player, int p_side);
+	void shut_off_horn(const Information &p_equipment, double p_now);
+	void honk_horn(const Information *p_target, double p_now, int p_player, int p_side);
+	double last_horn_honk_time() const { return last_horn_honk_time_; }
+	double honked_at() const { return honked_at_; }
 	void receive_radio_message(
 			const RadioMessageSettings &p_settings, int p_sender, bool p_unconfirmable, double p_now);
 	void enqueue_radio_message(
@@ -133,6 +166,10 @@ private:
 	double last_poll_time_ = 0.0;
 	std::array<float, kRadioMessageTypes> receive_time_to_live_{};
 	std::array<float, kRadioMessageTypes> max_send_period_{};
+	RadioOwner *owner_ = nullptr;
+	CommunicationHub *spot_hub_ = nullptr;
+	double last_horn_honk_time_ = 0.0;
+	double honked_at_ = 0.0;
 };
 
 }

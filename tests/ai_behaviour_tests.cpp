@@ -527,6 +527,111 @@ TEST_SUITE("ai-behaviour") {
 		CHECK(goal.x == 100.0f);
 	}
 
+	TEST_CASE(
+			"CommunicationAgent::sendCommunicationAgentMessages (OpenBF2 @c47317b): a wounded primary below half "
+			"health calls a medic on the poll unless airborne or carrying a healing weapon, a vehicle below 0.75 calls "
+			"for repair; the horn presses fire 20 s after the last towards a bot, 5 s towards a human, releases it 2 s "
+			"after, radios 11 without a horn and stamps a bot soldier target's agent") {
+		struct Owner final : RadioOwner {
+			const InformationManager *pool = nullptr;
+			uint32_t equipment = kNoHandle;
+			bool air = false;
+			std::map<int, bool> players;
+			CommunicationAgent *other = nullptr;
+			std::vector<std::pair<PlayerInputMap, float>> inputs;
+			const Information *radio_information(uint32_t p_handle) const override {
+				return (p_handle & kHandleIndexMask) != 0 ? pool->information(p_handle) : nullptr;
+			}
+			uint32_t radio_equipment() const override { return equipment; }
+			bool radio_air_born() const override { return air; }
+			void radio_input(PlayerInputMap p_input, float p_value) override { inputs.emplace_back(p_input, p_value); }
+			bool radio_player_is_ai(int p_player_id, bool &r_is_ai) const override {
+				const auto found = players.find(p_player_id);
+				if (found == players.end()) {
+					return false;
+				}
+				r_is_ai = found->second;
+				return true;
+			}
+			CommunicationAgent *radio_bot_agent(const AiObject &) const override { return other; }
+		};
+		bf3::ai::test::Knowledge k;
+		bf3::ai::test::FakeObject body;
+		body.primary = true;
+		const uint32_t soldier = k.soldier(body, 1);
+		Owner owner;
+		owner.pool = &k.information;
+		owner.equipment = soldier;
+		Voices voices;
+		voices.voiced = { kRadioCallForMedic, kRadioCallForRepair, kRadioHorn };
+		Hub hub;
+		CommunicationAgent agent(voices, hub);
+		agent.update(1.1, 4, 1);
+		CHECK(hub.sent.empty());
+		agent.set_owner(&owner);
+		agent.update(2.2, 4, 1);
+		CHECK(hub.sent.empty());
+		body.body.hp = 40.0f;
+		owner.air = true;
+		agent.update(3.3, 4, 1);
+		CHECK(hub.sent.empty());
+		owner.air = false;
+		body.rifle.kind = 1;
+		body.rifle.power = 2;
+		agent.update(4.4, 4, 1);
+		CHECK(hub.sent.empty());
+		body.rifle.kind = 0;
+		agent.update(5.5, 4, 1);
+		REQUIRE(hub.sent.size() == 1u);
+		CHECK(hub.sent[0].message.type == kRadioCallForMedic);
+		CHECK(hub.sent[0].message.channel == kRadioChannelInfantry);
+		CHECK(hub.sent[0].message.receiver == -1);
+		body.body.hp = 60.0f;
+		body.body.strength_class = 2;
+		agent.update(20.0, 4, 1);
+		REQUIRE(hub.sent.size() == 2u);
+		CHECK(hub.sent[1].message.type == kRadioCallForRepair);
+		CHECK(hub.sent[1].message.channel == kRadioChannelVehicle);
+		body.body.hp = 100.0f;
+		body.body.strength_class = 0;
+
+		bf3::ai::test::FakeObject hull;
+		hull.primary = true;
+		const uint32_t horn = k.factory.request_information_real(
+				kNoHandle, &hull, 1u << uint32_t(InformationType::HasCarHorn), 0.5f, k.timer.tick, 30);
+		bf3::ai::test::FakeObject mate;
+		const uint32_t target = k.factory.request_information_real(
+				kNoHandle, &mate, 1u << uint32_t(InformationType::Soldier), 0.5f, k.timer.tick, 30);
+		const Information &mate_info = *k.information.information(target);
+		CommunicationAgent other(voices, hub);
+		owner.other = &other;
+		owner.equipment = horn;
+		agent.honk_horn(&mate_info, 30.0, 4, 1);
+		CHECK(owner.inputs.empty());
+		owner.players[mate.player_id()] = true;
+		agent.honk_horn(&mate_info, 30.0, 4, 1);
+		REQUIRE(owner.inputs.size() == 1u);
+		CHECK(owner.inputs[0] == std::pair<PlayerInputMap, float>{ PlayerInputMap::Fire, 1.0f });
+		CHECK(agent.last_horn_honk_time() == 30.0);
+		CHECK(other.honked_at() == 30.0);
+		agent.honk_horn(&mate_info, 45.0, 4, 1);
+		CHECK(owner.inputs.size() == 1u);
+		agent.shut_off_horn(*k.information.information(horn), 31.5);
+		CHECK(owner.inputs.size() == 1u);
+		agent.shut_off_horn(*k.information.information(horn), 32.5);
+		REQUIRE(owner.inputs.size() == 2u);
+		CHECK(owner.inputs[1] == std::pair<PlayerInputMap, float>{ PlayerInputMap::Fire, 0.0f });
+		owner.players[mate.player_id()] = false;
+		owner.equipment = soldier;
+		const size_t before = hub.sent.size();
+		agent.honk_horn(&mate_info, 36.0, 4, 1);
+		REQUIRE(hub.sent.size() == before + 1u);
+		CHECK(hub.sent.back().message.type == kRadioHorn);
+		CHECK(hub.sent.back().message.channel == kRadioChannelVehicle);
+		CHECK(hub.sent.back().message.receiver == mate.player_id());
+		CHECK(agent.last_horn_honk_time() == 36.0);
+	}
+
 	TEST_CASE("CommunicationAgent: a call waits for the once-a-second poll and its type's send block") {
 		Voices voices;
 		Hub hub;

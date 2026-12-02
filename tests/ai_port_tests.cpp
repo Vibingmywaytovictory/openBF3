@@ -1171,6 +1171,38 @@ TEST_SUITE("ai-port") {
 		CHECK(knowledge.information.information(known)->time() == knowledge.timer.tick);
 	}
 
+	TEST_CASE("CommunicationAgent::setSeenNewEnemy (OpenBF2 @c47317b): the bot's sighting reaches the hub with its "
+			  "player and side") {
+		struct Silent final : RadioVoices {
+			bool settings(int, RadioMessageSettings &) const override { return false; }
+		};
+		Calls calls;
+		Knowledge knowledge;
+		FakeGame game;
+		game.calls = &calls;
+		AIStrategicObjectManager objects{ StrategicServices{} };
+		REQUIRE(objects.create("north", { -10.0f, -10.0f }, { 0.0f, 0.0f }, 0.0f, 10.0f, std::string()));
+		CommunicationHubServices hub_services;
+		hub_services.timer = &knowledge.timer;
+		hub_services.game = &game;
+		hub_services.information = &knowledge.information;
+		hub_services.objects = &objects;
+		CommunicationHub hub(hub_services);
+		hub.reset();
+		FakeObject enemy;
+		enemy.primary = true;
+		enemy.where = { 5.0f, 0.0f, 5.0f };
+		const uint32_t handle = knowledge.soldier(enemy, 1);
+		const Information &seen = *knowledge.information.information(handle);
+		Silent voices;
+		CommunicationAgent agent(voices, hub);
+		agent.set_seen_new_enemy(seen, 7, 1);
+		CHECK(calls.log.empty());
+		agent.set_spot_hub(&hub);
+		agent.set_seen_new_enemy(seen, 7, 1);
+		CHECK(calls.log == std::vector<std::string>{ "spotted 7" });
+	}
+
 	TEST_CASE("AIMain: a human joining a full server terminates a bot on the larger side") {
 		AiSettings settings;
 		settings.auto_spawn_bots = true;

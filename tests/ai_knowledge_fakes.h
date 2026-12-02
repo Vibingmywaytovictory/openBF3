@@ -51,7 +51,8 @@ struct FakeWeapon final : AiWeapon {
 	float allowed_deviation() const override { return 1.0f; }
 	bool fires_through_transparent() const override { return true; }
 	const int *strengths() const override { return nullptr; }
-	int strength(int) const override { return 0; }
+	int power = 0;
+	int strength(int) const override { return power; }
 	float explosion_radius() const override { return blast; }
 	bool is_thrown() const override { return thrown; }
 	bool use_aimer_only() const override { return false; }
@@ -112,7 +113,8 @@ struct FakePhysical final : AiObjectPhysical {
 	Vec3 sphere_local_offset() const override { return {}; }
 	float smallest_radius() const override { return reach; }
 	void sub_spheres_2d(std::vector<Vec2> &) const override {}
-	int strength_type() const override { return 0; }
+	int strength_class = 0;
+	int strength_type() const override { return strength_class; }
 	bool is_touching_terrain(Vec3 &) const override { return true; }
 	bool is_in_air() const override { return false; }
 	bool is_in_water() const override { return false; }

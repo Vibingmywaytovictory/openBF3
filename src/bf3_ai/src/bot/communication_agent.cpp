@@ -1,7 +1,27 @@
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/CommunicationAgent.cpp @c47317b
 #include "bf3/ai/bot/communication_agent.h"
 
+#include "bf3/ai/knowledge/information.h"
+#include "bf3/ai/knowledge/plug_ins.h"
+#include "bf3/ai/knowledge/weapon_info.h"
+#include "bf3/ai/main/communication_hub.h"
+
 namespace bf3::ai {
+
+namespace {
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/CommunicationAgent.cpp @c47317b (callForMedic skips aircraft over 3 m/s,
+// calls below 0.5, else 0.75, weapon types 1 and 3 heal; honkHorn and shutOffHorn wait 20, 5 and 2 s).
+constexpr float kAirborneSpeed = 3.0f;
+constexpr float kWoundedSoldier = 0.5f;
+constexpr float kWoundedVehicle = 0.75f;
+constexpr int kHealWeaponType = 1;
+constexpr int kRepairWeaponType = 3;
+constexpr double kHornHoldSeconds = 2.0;
+constexpr float kHornAiSeconds = 20.0f;
+constexpr float kHornHumanSeconds = 5.0f;
+
+}
 
 // STAND-IN: the call for a medic takes modifier 1 and bb.call_s for its send period and time to live; the pin reads
 // each type's settings through its voice. Settle: radio settings from BF3 data.
@@ -39,6 +59,8 @@ void CommunicationAgent::reset() {
 	pending_.clear();
 	queue_ = {};
 	last_poll_time_ = 0.0;
+	last_horn_honk_time_ = 0.0;
+	honked_at_ = 0.0;
 }
 
 void CommunicationAgent::update(double p_now, int p_player, int p_side) {
@@ -52,9 +74,12 @@ void CommunicationAgent::update(double p_now, int p_player, int p_side) {
 	}
 }
 
-// STAND-IN: the pin's sendCommunicationAgentMessages (the health-check call for a medic, the horn shut-off) runs
-// before the queue; here the behaviours queue the call. Settle: follow pollForRadioMessage @c47317b.
+// STAND-IN: a bot without an owner skips sendCommunicationAgentMessages, as the host attaches none and its behaviours
+// queue the call for a medic. Settle: attach the bot as owner and drop the behaviours' call.
 void CommunicationAgent::poll_for_radio_message(double p_now, int p_player, int p_side) {
+	if (owner_ != nullptr) {
+		send_communication_agent_messages(p_now, p_side);
+	}
 	RadioMessage message;
 	while (peek_radio_message(message) && !wait_with_sending_message(message, p_now)) {
 		post_event(message, p_player, p_side);
@@ -73,6 +98,113 @@ void CommunicationAgent::clear_out_old_messages(double p_now) {
 			++it;
 		}
 		inbox.erase(it, inbox.end());
+	}
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/CommunicationAgent.cpp @c47317b (sendCommunicationAgentMessages: the
+// call for a medic and the horn shut-off, both on the bot's current equipment).
+void CommunicationAgent::send_communication_agent_messages(double p_now, int p_side) {
+	const Information *const equipment =
+			owner_ != nullptr ? owner_->radio_information(owner_->radio_equipment()) : nullptr;
+	// STAND-IN: a bot without equipment Information sends nothing; the pin reads it unguarded. Settle: a host whose
+	// every bot equipment carries Information.
+	if (equipment == nullptr) {
+		return;
+	}
+	send_call_for_medic(*equipment, p_now, p_side);
+	shut_off_horn(*equipment, p_now);
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/CommunicationAgent.cpp @c47317b (sendCallForMedic: a wounded primary,
+// not airborne nor a fast aircraft, without a healing weapon calls type 3 on channel 0, a vehicle type 4 on 6).
+void CommunicationAgent::send_call_for_medic(const Information &p_equipment, double p_now, int p_side) {
+	const Information *const primary =
+			owner_ != nullptr ? owner_->radio_information(p_equipment.primary_object(p_side)) : nullptr;
+	const IPIMobile *const mobile = primary != nullptr ? primary->mobile() : nullptr;
+	bool skip = false;
+	if ((owner_ != nullptr && owner_->radio_air_born()) ||
+			(primary != nullptr && primary->is_of_type(InformationType::Air) && mobile != nullptr &&
+					mobile->speed_magnitude() > kAirborneSpeed)) {
+		skip = true;
+	}
+	if (!p_equipment.is_primary() || skip) {
+		return;
+	}
+	const IPIPhysical *const physical = p_equipment.physical();
+	// STAND-IN: equipment without a physical part calls nobody; the pin reads it unguarded. Settle: every equipment
+	// Information carrying a physical part.
+	if (physical == nullptr) {
+		return;
+	}
+	const float health = physical->health();
+	const int strength_type = physical->strength_type();
+	const float threshold = strength_type == 0 ? kWoundedSoldier : kWoundedVehicle;
+	if (!(0.0f < health && health < threshold)) {
+		return;
+	}
+	const IPIArmament *const armament = p_equipment.armament();
+	const WeaponInfoManager *const weapons = p_equipment.context().weapons;
+	if (armament != nullptr && weapons != nullptr) {
+		for (const uint32_t carried : armament->weapons()) {
+			const WeaponInfo *const weapon = weapons->information(carried);
+			if (weapon != nullptr) {
+				const int type = weapon->weapon_type();
+				if ((type == kHealWeaponType || type == kRepairWeaponType) &&
+						float(weapon->strength(strength_type)) > 0.0f) {
+					return;
+				}
+			}
+		}
+	}
+	call_for_medic(p_now, strength_type == 0);
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/CommunicationAgent.cpp @c47317b (setSeenNewEnemy: the hub hears the
+// enemy's object from this bot's player and side).
+void CommunicationAgent::set_seen_new_enemy(const Information &p_enemy, int p_player, int p_side) {
+	if (spot_hub_ != nullptr && p_enemy.ai_object() != nullptr) {
+		spot_hub_->enemy_spotted_by_ai(p_player, *p_enemy.ai_object(), p_side);
+	}
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/CommunicationAgent.cpp @c47317b (shutOffHorn: horn-capable equipment
+// releases fire 2 s after the last horn).
+void CommunicationAgent::shut_off_horn(const Information &p_equipment, double p_now) {
+	if (!p_equipment.is_of_type(InformationType::HasCarHorn)) {
+		return;
+	}
+	if (owner_ != nullptr && p_now - last_horn_honk_time_ > kHornHoldSeconds) {
+		owner_->radio_input(PlayerInputMap::Fire, 0.0f);
+	}
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/CommunicationAgent.cpp @c47317b (honkHorn: 20 s towards an AI player and
+// 5 s towards a human since the last horn; a horn presses fire, else radio 11; a bot soldier target hears the time).
+void CommunicationAgent::honk_horn(const Information *p_target, double p_now, int p_player, int p_side) {
+	if (p_target == nullptr || owner_ == nullptr) {
+		return;
+	}
+	const int target_player = p_target->player_id();
+	bool is_ai = false;
+	if (!owner_->radio_player_is_ai(target_player, is_ai)) {
+		return;
+	}
+	const float interval = is_ai ? kHornAiSeconds : kHornHumanSeconds;
+	if (double(interval) > p_now - last_horn_honk_time_) {
+		return;
+	}
+	const Information *const equipment = owner_->radio_information(owner_->radio_equipment());
+	if (equipment != nullptr && equipment->is_of_type(InformationType::HasCarHorn)) {
+		owner_->radio_input(PlayerInputMap::Fire, 1.0f);
+	} else {
+		send_immediately(kRadioHorn, kRadioChannelVehicle, kRadioSquadPriority, target_player, p_now, p_player, p_side);
+	}
+	last_horn_honk_time_ = p_now;
+	if (!p_target->is_of_type(InformationType::Soldier) || p_target->ai_object() == nullptr) {
+		return;
+	}
+	if (CommunicationAgent *const horned = owner_->radio_bot_agent(*p_target->ai_object())) {
+		horned->honked_at_ = p_now;
 	}
 }
 
