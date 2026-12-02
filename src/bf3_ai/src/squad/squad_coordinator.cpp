@@ -276,6 +276,7 @@ void SquadCoordinator::request_mission(SquadOrder p_order, const Vec3 &p_positio
 	request_order_ = p_order;
 	request_tick_ = now_;
 	request_commander_ = true;
+	requested_area_ = nullptr;
 	// STAND-IN: while the order waits the squad shows the commander's target area and position, as StrategyDecisions
 	// counts squads by their area; the pin's SAI keeps its own record. Settle: port the SAI's mission bookkeeping.
 	area_ = p_target;
@@ -490,6 +491,7 @@ void SquadCoordinator::reset(sim::Tick p_tick) {
 	area_ = nullptr;
 	order_ = SquadOrder::None;
 	request_order_ = SquadOrder::None;
+	requested_area_ = nullptr;
 	mission_status_ = SquadMissionStatus::None;
 	formation_->join_squad_leader();
 	fires_.clear();
@@ -502,6 +504,56 @@ void SquadCoordinator::reset(sim::Tick p_tick) {
 	for (const std::unique_ptr<SquadMember> &member : members_) {
 		member->reset();
 	}
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (isFiring, getBotInSquad,
+// squadHasHumanPlayer, getSquadIgnoreList: the members' current vehicles).
+bool SquadCoordinator::is_firing(int p_player_id) const {
+	return std::any_of(fires_.begin(), fires_.end(),
+			[p_player_id](const SquadMemberFire &p_f) { return p_f.player_id == p_player_id; });
+}
+
+SquadMember *SquadCoordinator::bot_in_squad() const {
+	for (const std::unique_ptr<SquadMember> &member : members_) {
+		if (member->is_bot()) {
+			return member.get();
+		}
+	}
+	return nullptr;
+}
+
+bool SquadCoordinator::squad_has_human_player() const {
+	return std::any_of(members_.begin(), members_.end(),
+			[](const std::unique_ptr<SquadMember> &p_member) { return !p_member->is_bot(); });
+}
+
+void SquadCoordinator::squad_ignore_list(std::vector<AiObject *> &r_ignore) const {
+	for (const std::unique_ptr<SquadMember> &member : members_) {
+		if (AiObject *const vehicle = member->player().current_vehicle()) {
+			r_ignore.push_back(vehicle);
+		}
+	}
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (isSameMission and isSameRequest: the
+// accepted or the requested order and its position within FLT_EPSILON per axis).
+// STAND-IN: the target object is not compared; the port's missions carry none. Settle: port the requests' objects.
+bool SquadCoordinator::is_same_mission(SquadOrder p_order, const Vec3 &p_position) const {
+	const float e = std::numeric_limits<float>::epsilon();
+	return order_ == p_order && !(e < std::fabs(goto_position_.x - p_position.x)) &&
+			!(e < std::fabs(goto_position_.y - p_position.y)) && !(e < std::fabs(goto_position_.z - p_position.z));
+}
+
+bool SquadCoordinator::is_same_request(SquadOrder p_order, const Vec3 &p_position) const {
+	const float e = std::numeric_limits<float>::epsilon();
+	return request_order_ == p_order && std::fabs(request_position_.x - p_position.x) <= e &&
+			std::fabs(request_position_.y - p_position.y) <= e && std::fabs(request_position_.z - p_position.z) <= e;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (isSquadRequestedToArea: the requested
+// area's index; requestMission clears that area, so only a request that names one answers true).
+bool SquadCoordinator::is_squad_requested_to_area(int p_area_index) const {
+	return requested_area_ != nullptr && requested_area_->index() == p_area_index;
 }
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (removeSquadMemberFire: every fire record

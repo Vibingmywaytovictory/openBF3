@@ -1446,6 +1446,64 @@ TEST_SUITE("ai-squad") {
 		manager.repeat_order(1, 1);
 		CHECK(messages.messages().empty());
 	}
+	TEST_CASE(
+			"SquadCoordinator and SquadMember queries (OpenBF2 @c47317b): isFiring and anyFiring by the fire records, "
+			"getBotInSquad, squadHasHumanPlayer, isSquadAvailable, isSameMission, isSameRequest, "
+			"isSquadRequestedToArea, getSquadIgnoreList, isCloseToNonOwnedTarget(float, float) and canDamageTarget") {
+		World world;
+		SquadServices services = world.services();
+		SquadManager manager(services);
+		Player &human = world.add(1, false, { 1.0f, 0.0f, 0.0f });
+		human.team = 1;
+		manager.add_squad_member(1, 1);
+		for (const int id : { 2, 3 }) {
+			Player &player = world.add(id, true, { float(id), 0.0f, 0.0f });
+			player.team = 1;
+			manager.add_squad_member(id, 1);
+		}
+		SquadCoordinator &squad = *manager.squad_from_player(2, 1);
+		CHECK_FALSE(squad.any_firing());
+		squad.shots_fired(2);
+		CHECK(squad.any_firing());
+		CHECK(squad.is_firing(2));
+		CHECK_FALSE(squad.is_firing(3));
+		REQUIRE(squad.bot_in_squad() != nullptr);
+		CHECK(squad.bot_in_squad()->is_bot());
+		CHECK(squad.squad_has_human_player() == (manager.squad_from_player(1, 1) == &squad));
+		std::vector<AiObject *> ignore;
+		squad.squad_ignore_list(ignore);
+		CHECK(ignore.size() == size_t(squad.number_of_squad_members()));
+		CHECK(squad.is_squad_available());
+		squad.request_mission(SquadOrder::Attack, { 3.0f, 0.0f, 4.0f }, nullptr);
+		CHECK(squad.is_same_request(SquadOrder::Attack, { 3.0f, 0.0f, 4.0f }));
+		CHECK_FALSE(squad.is_same_request(SquadOrder::Defend, { 3.0f, 0.0f, 4.0f }));
+		CHECK_FALSE(squad.is_same_request(SquadOrder::Attack, { 3.0f, 0.0f, 4.1f }));
+		CHECK_FALSE(squad.is_squad_requested_to_area(4));
+		CHECK_FALSE(squad.is_squad_available());
+		PatrolArea area;
+		area.owner_status = 1;
+		squad.assign_squad(&area, { 50.0f, 0.0f, 50.0f }, SquadOrder::Defend, SquadMissionStatus::Accepted);
+		CHECK(squad.is_same_mission(SquadOrder::Defend, { 50.0f, 0.0f, 50.0f }));
+		CHECK_FALSE(squad.is_same_mission(SquadOrder::Attack, { 50.0f, 0.0f, 50.0f }));
+
+		int index = 0;
+		SquadMember *const bot = squad.squad_member(2, index);
+		REQUIRE(bot != nullptr);
+		world.players[2]->body.where = { 50.0f, 0.0f, 60.0f };
+		bot->update_member_pos();
+		CHECK(bot->is_close_to_non_owned_target(50.0f, 200.0f));
+		CHECK_FALSE(bot->is_close_to_non_owned_target(200.0f, 50.0f));
+		area.owner_status = 2;
+		CHECK(bot->is_close_to_non_owned_target(200.0f, 50.0f));
+		area.owner_status = 0;
+		CHECK_FALSE(bot->is_close_to_non_owned_target(200.0f, 200.0f));
+
+		CHECK(bot->can_damage_target(kNoHandle));
+		CHECK(bot->can_damage_target(7));
+		world.players[2]->down = true;
+		CHECK_FALSE(bot->can_damage_target(7));
+		CHECK(bot->can_damage_target(kNoHandle));
+	}
 	TEST_CASE("SquadMember::avoidArtillery: within 40 m of its side's strike a bot flees at once to 45 m from the "
 			  "impact away through itself, of the other side's only after its warning delay, a later bot takes the "
 			  "side's remembered flee point, and the strike's end after 25 s ends the flight") {

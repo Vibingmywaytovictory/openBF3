@@ -317,6 +317,58 @@ bool SquadMember::is_close_to_non_owned_target() const {
 	return formation_distance_sq_ > distance_sq(squad_->squad_goto_position(), position_);
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (isCloseToNonOwnedTarget(float, float): a status
+// of 1 takes the second squared threshold, any other non-zero status the first, measured in the XZ plane).
+bool SquadMember::is_close_to_non_owned_target(float p_other_distance_sq, float p_status_one_distance_sq) const {
+	const SquadArea *const area = squad_->squad_strategic_area_assignment();
+	if (squad_->mission_status() != SquadMissionStatus::Accepted || area == nullptr) {
+		return false;
+	}
+	const int status = area->status(side_ + 1);
+	if (status == 0 || !position_valid_) {
+		return false;
+	}
+	const float limit = status == 1 ? p_status_one_distance_sq : p_other_distance_sq;
+	const Vec3 &target = squad_->squad_goto_position();
+	const float dx = position_.x - target.x;
+	const float dz = position_.z - target.z;
+	return limit > dx * dx + dz * dz;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (canDamageTarget: missing data permits it, man
+// down refuses, else a type-0 weapon's strength above 0.1 against the target's type; air only for anti-aircraft).
+bool SquadMember::can_damage_target(uint32_t p_target) const {
+	if (bot_ == nullptr || p_target == kNoHandle) {
+		return true;
+	}
+	if (player_->is_man_down()) {
+		return false;
+	}
+	const InformationManager *const information = squad_->services().information;
+	const Information *const target =
+			information != nullptr && (p_target & kHandleIndexMask) != 0 ? information->information(p_target) : nullptr;
+	if (target == nullptr || target->physical() == nullptr || !position_valid_) {
+		return true;
+	}
+	const uint32_t handle = bot_->current_equipment();
+	const Information *const equipment = (handle & kHandleIndexMask) != 0 ? information->information(handle) : nullptr;
+	const IPIArmament *const armament = equipment != nullptr ? equipment->armament() : nullptr;
+	const WeaponInfoManager *const weapons = equipment != nullptr ? equipment->context().weapons : nullptr;
+	if (armament == nullptr || weapons == nullptr) {
+		return true;
+	}
+	float strength = 0.0f;
+	if (armament->is_anti_aircraft() != 0 || !target->is_of_type(InformationType::Air)) {
+		for (const uint32_t carried : armament->weapons()) {
+			const WeaponInfo *const weapon = weapons->information(carried);
+			if (weapon != nullptr && weapon->weapon_type() == 0) {
+				strength = std::max(strength, float(weapon->strength(target->physical()->strength_type())));
+			}
+		}
+	}
+	return strength > 0.1f;
+}
+
 bool SquadMember::is_taking_flag() const {
 	const SquadArea *const area = squad_->squad_strategic_area_assignment();
 	Vec3 at{};

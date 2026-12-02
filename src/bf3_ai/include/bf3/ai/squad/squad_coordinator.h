@@ -87,6 +87,15 @@ public:
 	sim::Tick last_update() const { return now_; }
 	void shots_fired(int p_player_id);
 	void reset(sim::Tick p_tick);
+	bool any_firing() const { return !fires_.empty(); }
+	bool is_firing(int p_player_id) const;
+	bool is_same_mission(SquadOrder p_order, const Vec3 &p_position) const;
+	bool is_same_request(SquadOrder p_order, const Vec3 &p_position) const;
+	SquadMember *bot_in_squad() const;
+	bool squad_has_human_player() const;
+	bool is_squad_available() const { return mission_status_ == SquadMissionStatus::None; }
+	bool is_squad_requested_to_area(int p_area_index) const;
+	void squad_ignore_list(std::vector<AiObject *> &r_ignore) const;
 	bool is_any_squad_member_responding_to_request(uint32_t p_handle, int p_action) const;
 	void remove_all();
 	void remove_squad_member_fire(const SquadMember &p_member);
@@ -128,6 +137,7 @@ private:
 	SquadOrder request_order_ = SquadOrder::None;
 	sim::Tick request_tick_ = 0;
 	bool request_commander_ = false;
+	const SquadArea *requested_area_ = nullptr;
 };
 
 }
