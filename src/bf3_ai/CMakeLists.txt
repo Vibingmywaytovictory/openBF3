@@ -266,4 +266,6 @@ target_sources(bf3_ai PRIVATE
     src/behaviour/triggerable.cpp
     include/bf3/ai/behaviour/run_over.h
     src/behaviour/run_over.cpp
+    include/bf3/ai/behaviour/c4.h
+    src/behaviour/c4.cpp
 )

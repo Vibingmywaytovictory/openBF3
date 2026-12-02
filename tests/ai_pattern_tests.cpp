@@ -8,13 +8,16 @@
 #include "bf3/ai/actionplan/infantry_actions.h"
 #include "bf3/ai/actionplan/misc_actions.h"
 #include "bf3/ai/actionplan/move_actions.h"
+#include "bf3/ai/behaviour/c4.h"
 #include "bf3/ai/behaviour/patterns.h"
 #include "bf3/ai/behaviour/run_over.h"
 #include "bf3/ai/behaviour/suicide.h"
 #include "bf3/ai/behaviour/triggerable.h"
+#include "bf3/ai/behaviour/weapon_choice.h"
 #include "bf3/ai/bot/sensed_object.h"
 #include "bf3/ai/knowledge/information.h"
 #include "bf3/ai/knowledge/plug_ins.h"
+#include "bf3/ai/strategic/strategic_object.h"
 
 #include <map>
 #include <memory>
@@ -434,5 +437,82 @@ TEST_SUITE("ai-pattern") {
 		CHECK(behaviour->is_applicable(nullptr, rig));
 		rig.down = true;
 		CHECK_FALSE(behaviour->is_applicable(nullptr, rig));
+	}
+
+	TEST_CASE("BBC4 and BBPC4: place a charge at 500 inside an owned control point, blow a placed one at 100 when a "
+			  "takeover runs at its area with no friendly near; the plan keys the C4 slot") {
+		test::Knowledge knowledge;
+		test::FakeObject soldier;
+		soldier.with_controls = true;
+		test::FakeWeapon second;
+		test::FakeWeapon third;
+		test::FakeWeapon charge;
+		second.activation = 15;
+		charge.kind = int(WeaponType::C4);
+		charge.rounds = 2;
+		charge.activation = 18;
+		soldier.arms.list = { &soldier.rifle, &soldier.pistol, &second, &third, &charge };
+		PatternRigBot rig;
+		rig.known = &knowledge.information;
+		rig.equipment = typed_soldier(knowledge, soldier, 1);
+		AIStrategicObjectManager objects{ StrategicServices{} };
+		REQUIRE(objects.create("a", { -10.0f, -10.0f }, { 0.0f, 0.0f }, 2.0f, 10.0f, std::string()));
+		REQUIRE(objects.create("b", { 10.0f, 10.0f }, { 20.0f, 20.0f }, 2.0f, 10.0f, std::string()));
+		AIStrategicObject *const a = objects.strategic_object(0);
+		AIStrategicObject *const b = objects.strategic_object(1);
+		std::unique_ptr<BBC4> behaviour = create_c4(9, "BBPC4", 0, nullptr, nullptr);
+		REQUIRE(behaviour->pattern() != nullptr);
+		BBPC4 &pattern = static_cast<BBPC4 &>(*behaviour->pattern());
+		const Information *const info = knowledge.information.information(rig.equipment);
+
+		CHECK(behaviour->is_applicable(info, rig));
+		CHECK(behaviour->calculate_urgency(rig, false, 1.0f) == 0.0f);
+		CHECK(behaviour->calculate_urgency(rig, true, 1.0f) == 0.0f);
+		CHECK_FALSE(pattern.is_initiated(3));
+		rig.owned_point = a;
+		CHECK(behaviour->calculate_urgency(rig, true, 1.0f) == 500.0f);
+		CHECK(pattern.is_initiated(3));
+		CHECK_FALSE(pattern.placed());
+		CHECK(pattern.target() == a);
+
+		BAPStatement *const plan = behaviour->generate_plan(rig);
+		REQUIRE(plan != nullptr);
+		CHECK(shape(*plan) == "InfoWrapper(Serial(ResetControls,Trigger,If(Trigger,-),Idle,Trigger,PlaceC4,Trigger))");
+		CHECK(plan->pattern_id() == 9);
+		CHECK(static_cast<const BAPIWFire &>(*plan).target() == kNoHandle);
+		CHECK(rig.context.size() == 1);
+		CHECK(rig.control_resets == 1);
+		const auto &serial =
+				static_cast<const BAPCombinerSerial &>(static_cast<const BAPInfoWrapper &>(*plan).statement());
+		CHECK(static_cast<const BAPATrigger &>(serial.statement(1)).input_map() == PlayerInputMap(18));
+		CHECK(static_cast<const BAPATrigger &>(serial.statement(1)).controls() == (uint64_t(1) << 18));
+		CHECK_FALSE(static_cast<const BAPATrigger &>(serial.statement(1)).release_after_press());
+		const auto &detonate = static_cast<const BAPFlowCIf &>(serial.statement(2));
+		CHECK(static_cast<const BAPATrigger &>(*detonate.true_statement()).release_after_press());
+		CHECK(static_cast<const BAPATrigger &>(serial.statement(6)).input_map() == PlayerInputMap(15));
+		CHECK(behaviour->generate_plan(rig) == plan);
+
+		rig.charge.placed = true;
+		rig.charge.object = a;
+		rig.takeover = b;
+		CHECK(behaviour->calculate_urgency(rig, true, 1.0f) == 0.0f);
+		CHECK_FALSE(pattern.is_initiated(3));
+		rig.takeover = a;
+		CHECK(behaviour->calculate_urgency(rig, true, 1.0f) == 100.0f);
+		CHECK(pattern.placed());
+		CHECK(pattern.target() == a);
+		rig.friendlies = true;
+		CHECK(behaviour->calculate_urgency(rig, true, 1.0f) == 0.0f);
+		rig.charge.placement_type = 1;
+		rig.friendlies = false;
+		CHECK(behaviour->calculate_urgency(rig, true, 1.0f) == 0.0f);
+
+		rig.charge = BotC4State{};
+		charge.rounds = 0;
+		CHECK_FALSE(behaviour->is_applicable(info, rig));
+		CHECK(behaviour->calculate_urgency(rig, true, 1.0f) == 0.0f);
+		charge.rounds = 2;
+		rig.down = true;
+		CHECK_FALSE(behaviour->is_applicable(info, rig));
 	}
 }
