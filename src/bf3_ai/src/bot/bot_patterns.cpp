@@ -104,6 +104,26 @@ void BotPatterns::set_plan_lock(bool p_lock) {
 	bot_.set_plan_lock(p_lock);
 }
 
+const Transform *BotPatterns::camera() const {
+	return plan_host_.camera();
+}
+
+void BotPatterns::set_is_firing(bool p_firing) {
+	plan_host_.set_is_firing(p_firing);
+}
+
+void BotPatterns::set_firing_target(uint32_t p_handle) {
+	plan_host_.set_firing_target(p_handle);
+}
+
+uint32_t BotPatterns::firing_target() const {
+	return plan_host_.firing_target();
+}
+
+sim::Tick BotPatterns::firing_target_time() const {
+	return plan_host_.firing_target_time();
+}
+
 uint32_t BotPatterns::bot_id() const {
 	return bot_.bot_id();
 }

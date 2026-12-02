@@ -58,6 +58,11 @@ public:
 	void place_c4(int p_type, const Vec3 &p_position, const AIStrategicObject *p_object) override;
 	void remove_c4() override { c4_ = {}; }
 	void set_plan_lock(bool p_lock) override;
+	const Transform *camera() const override;
+	void set_is_firing(bool p_firing) override;
+	void set_firing_target(uint32_t p_handle) override;
+	uint32_t firing_target() const override;
+	sim::Tick firing_target_time() const override;
 
 	uint32_t bot_id() const override;
 	BAPStatement *plan() const override { return plan_.get(); }

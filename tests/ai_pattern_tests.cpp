@@ -880,6 +880,29 @@ TEST_SUITE("ai-pattern") {
 		CHECK(changed(true, false, true, with(zeroes({ &movement, &actions, &pose }), In::Throttle, 0.0f)).empty());
 	}
 
+	TEST_CASE("BotPatterns hands a pattern plan's fire wrapper and camera reads to the bot's BotPlan") {
+		test::FakeBody body;
+		BehaviourTuning tuning;
+		BotMain bot(1, 3, 1, body, tuning);
+		BotPlan plan(body);
+		plan.bind(&bot);
+		BotPatterns patterns(bot, plan);
+		const Transform eye;
+		plan.set_camera(&eye);
+		CHECK(patterns.camera() == &eye);
+		CHECK_FALSE(bot.is_firing());
+		{
+			BAPIWFire fire(patterns, 5, false, false, -1, -1,
+					std::make_unique<BAPAIdle>(std::make_unique<BAPConFalse>(), 0, 1), 1);
+			CHECK(bot.is_firing());
+			CHECK(bot.firing_target() == 5);
+			CHECK(patterns.firing_target() == 5);
+			CHECK(patterns.firing_target_time() == bot.firing_target_time());
+		}
+		CHECK_FALSE(bot.is_firing());
+		CHECK(bot.firing_target() == kNoHandle);
+	}
+
 	TEST_CASE("pattern_bindings: the behaviours an Infantry config binds after the eleven, with their pattern, mode, "
 			  "curve and weight") {
 		AiConfig config;
