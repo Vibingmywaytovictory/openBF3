@@ -1,7 +1,6 @@
 #include "bf3/render/tree_wind.h"
 
 #include "bf3/core/level/world.h"
-#include "bf3/core/thread_pool.h"
 #include "bf3/core/util/finite.h"
 
 #include <algorithm>
@@ -500,25 +499,33 @@ void TreeForest::frame(float p_dt, const Vec3 &p_camera, const TreeWind &p_wind)
 		}
 	}
 	std::vector<uint64_t> stepped(due.size(), 0);
-	core::parallel_for(
-			due.size(),
-			[&](size_t k) {
-				State &s = states_[due[k]];
-				const TreePlacement &tree = trees_[due[k]];
-				const Vec3 force = tree_local_force(tree.transform, tree_gust(p_wind, tree.transform.trans, clock_));
-				float copy = available + s.pre_simulation;
-				s.pre_simulation = 0.0f;
-				while (copy >= kTreeStep) {
-					s.sim->step(force);
-					copy -= kTreeStep;
-					++stepped[k];
-				}
-				s.moved_frame = frames_;
-				if (keep_poses_ && s.posed) {
-					tree_bone_poses(*s.sim, tree.transform, s.poses);
-				}
-			},
-			kTreeLanes);
+	auto step = [&](size_t k) {
+		State &s = states_[due[k]];
+		const TreePlacement &tree = trees_[due[k]];
+		const Vec3 force = tree_local_force(tree.transform, tree_gust(p_wind, tree.transform.trans, clock_));
+		float copy = available + s.pre_simulation;
+		s.pre_simulation = 0.0f;
+		while (copy >= kTreeStep) {
+			s.sim->step(force);
+			copy -= kTreeStep;
+			++stepped[k];
+		}
+		s.moved_frame = frames_;
+		if (keep_poses_ && s.posed) {
+			tree_bone_poses(*s.sim, tree.transform, s.poses);
+		}
+	};
+	if (due.size() > 1) {
+		// WHY: every tree steps on the same frames, most frames at play rates, so the step lanes stay up between them
+		// instead of starting threads on each step frame.
+		if (lanes_ == nullptr) {
+			lanes_ = std::make_unique<core::WorkerGroup>(kTreeLanes, "tree wind");
+		}
+		lanes_->kick(due.size(), step);
+		lanes_->wait();
+	} else if (!due.empty()) {
+		step(0);
+	}
 	for (const uint64_t n : stepped) {
 		steps_ += n;
 	}

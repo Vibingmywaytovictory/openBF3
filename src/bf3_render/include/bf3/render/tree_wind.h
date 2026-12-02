@@ -4,6 +4,7 @@
 #include "bf3/core/level/level_transform.h"
 #include "bf3/core/math.h"
 #include "bf3/core/result.h"
+#include "bf3/core/worker_group.h"
 
 #include <cstdint>
 #include <memory>
@@ -207,6 +208,7 @@ private:
 	uint64_t frames_ = 0;
 	uint64_t steps_ = 0;
 	bool keep_poses_ = false;
+	std::unique_ptr<core::WorkerGroup> lanes_;
 };
 
 }
