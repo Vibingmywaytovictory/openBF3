@@ -414,11 +414,8 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	if (r_trace != nullptr) {
 		trace_corners(r_trace, corners, count, first);
 	}
-	const sim::Vec3 to_target{ target[0] - position[0], 0.0f, target[2] - position[2] };
-	const float target_distance = std::hypot(to_target[0], to_target[2]);
 	const float speed = core::vec::length(velocity);
 	const float largest = angles_.largest(now, position, forward, speed, std::span(points.data(), ahead_count));
-	const float turn_factor = tracked ? ai::tank_turn_factor(speed, largest) : ai::car_turn_factor(speed, largest);
 
 	gather_obstacles(*vehicles, *r_shared.host.view, seat->vehicle, position, obstacles_);
 	const sim::Vec3 ahead{ forward.x, 0.0f, forward.y };
@@ -436,10 +433,6 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 	situation.velocity = velocity;
 	situation.forward = forward;
 	situation.normal = normal;
-	situation.desired = target_distance > 1e-06f
-			? ai::Vec2{ to_target[0] / target_distance, to_target[2] / target_distance }
-			: ai::Vec2{ to_target[0], to_target[2] };
-	situation.desired_speed = target_distance;
 	situation.goal = { (*p_goal)[0], (*p_goal)[2] };
 	situation.goal_distance = to_goal;
 	situation.forward_speed = forward_speed;
@@ -458,10 +451,18 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 		situation.space = car_space(trace_query, poly, situation.space_origin, back_axes[1], back_axes[2], ahead, right,
 				ai::car_trace_length(radius));
 	}
-	const ai::VehicleSlowDown slow = ai::vehicle_check_slow_down(memory_, situation, ai::kNoHandle);
-	situation.slow_down = slow.limit;
-	situation.slow_down_stop = slow.stop;
-	const ai::CarCommand command = ai::car_action_status(memory_, situation);
+	move_context_.situation = situation;
+	move_context_.memory = &memory_;
+	move_context_.command = {};
+	move_.set({ target[0], target[2] }, largest);
+	plan_.set_vehicle_move(&move_context_);
+	bool ok = false;
+	bool finished = false;
+	if (plan_.run(move_, ok, finished) && ok) {
+		r_shared.count(tracked ? &TdmBotStats::vehicle_tank_move_entries : &TdmBotStats::vehicle_car_move_entries);
+	}
+	plan_.set_vehicle_move(nullptr);
+	const ai::CarCommand &command = move_context_.command;
 	if (command.mode == ai::kCarArrivedMode) {
 		// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/EntryCarMoveTo.cpp @c47317b (666 resets the controls
 		// and finishes the move).
@@ -470,23 +471,12 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 		trace(r_trace, AiDriveState::Released, p_goal, p_arrive_m, to_goal, r_cmd);
 		return true;
 	}
-	const float approach = tracked ? ai::tank_approach_factor(target_distance, smallest)
-								   : ai::car_approach_factor(target_distance, smallest);
-	// INFERRED: CarControl reads the angular velocity in the hull frame (right, up, forward).
-	// Settle: the frame of BF2's rotational velocity input.
-	const sim::Vec3 rotational{ core::vec::dot(state.body.angular_velocity, hull.right),
-		core::vec::dot(state.body.angular_velocity, hull.up),
-		core::vec::dot(state.body.angular_velocity, hull.forward) };
-	const ai::Vec2 ground{ velocity[0], velocity[2] };
-	const float target_speed = std::min(turn_factor, approach) * situation.max_speed;
-	const ai::CarControls controls = tracked
-			? ai::tank_control_towards_direction(ground, target_speed, command)
-			: ai::car_control_towards_direction(ground, rotational, target_speed, command);
+	const ai::CarControls controls{ plan_.controls().input(ai::PlayerInputMap::Yaw),
+		plan_.controls().input(ai::PlayerInputMap::Throttle) };
 	mode_ = command.mode > 0.0f ? int8_t(1) : (command.mode < 0.0f ? int8_t(-1) : int8_t(0));
 	progress_.commanded(mode_);
 	stuck_ = !progressing(p_tick, position, controls.throttle, controls.turn);
-	r_cmd.move_forward = sim::quantize_axis(controls.throttle);
-	r_cmd.move_right = sim::quantize_axis(controls.turn);
+	plan_.drive(r_cmd);
 	trace(r_trace, stuck_ ? AiDriveState::Stuck : (mode_ < 0 ? AiDriveState::Reversing : AiDriveState::Driving), p_goal,
 			p_arrive_m, to_goal, r_cmd);
 	return true;

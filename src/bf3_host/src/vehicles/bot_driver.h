@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bf3/ai/actionplan/move_actions.h"
 #include "bf3/ai/actionplan/vehicle_actions.h"
 #include "bf3/ai/vehicle/car_control.h"
 #include "bf3/host/ai_debug.h"
@@ -27,6 +28,33 @@ inline constexpr uint32_t kVehiclePathKey = 0x10000u;
 
 sim::NavQuery &drive_query(BotNav &r_nav, const LevelVehicleKind &p_kind);
 sim::bots::PathService &drive_paths(BotNav &r_nav, const LevelVehicleKind &p_kind);
+
+// STAND-IN: the host's Detour corridor stands in for BotNavigation behind BAPAMoveToFinding: the move hands the
+// interpreter the corridor's next corner and largest turn. Settle: a PlanNavigation over the hull's corridor.
+class HostCorridorMove final : public ai::BAPAMoveTo {
+public:
+	explicit HostCorridorMove(ai::PlanBot &r_bot) : ai::BAPAMoveTo(r_bot) {}
+	void set(const ai::Vec2 &p_point, float p_largest) {
+		point_ = p_point;
+		largest_ = p_largest;
+	}
+	int update(ai::Vec2 &r_point, bool &r_reached, bool &r_done, float) override {
+		r_point = point_;
+		r_reached = false;
+		r_done = false;
+		return 1;
+	}
+	bool largest_angle_diff(float &r_angle) override {
+		r_angle = largest_;
+		return true;
+	}
+	bool uses_pathfinding() const override { return false; }
+	bool within_distance() override { return false; }
+
+private:
+	ai::Vec2 point_{};
+	float largest_ = 0.0f;
+};
 
 class BotDriver {
 public:
@@ -66,6 +94,8 @@ private:
 	uint32_t path_failures_ = 0;
 	VehiclePlanBot plan_;
 	ai::BAPAResetControls stop_{ true, false, false, 0 };
+	HostCorridorMove move_{ plan_ };
+	ai::VehicleMoveContext move_context_;
 };
 
 }

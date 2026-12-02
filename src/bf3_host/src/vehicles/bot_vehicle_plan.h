@@ -4,6 +4,7 @@
 #include "bf3/ai/interpreter/bap_interpreter.h"
 #include "bf3/ai/knowledge/information_factory.h"
 #include "bf3/ai/knowledge/knowledge_context.h"
+#include "bf3/ai/main/ai_random.h"
 #include "bf3/sim/command.h"
 #include "bf3/sim/sim_types.h"
 
@@ -48,6 +49,11 @@ public:
 	ai::PlanInput *input() override { return &input_; }
 	int side() const override;
 	double time_increase() const override { return sim::kTickSeconds; }
+	ai::AIRandom *random() override { return &random_; }
+	double last_check_move_to_finished_time() const override { return last_finish_check_; }
+	void set_last_check_move_to_finished_time(double p_time) override { last_finish_check_ = p_time; }
+	ai::VehicleMoveContext *vehicle_move() override { return move_; }
+	void set_vehicle_move(ai::VehicleMoveContext *p_move) { move_ = p_move; }
 
 	sim::Tick game_tick() const override { return tick_; }
 	double tick_seconds() const override { return sim::kTickSeconds; }
@@ -61,6 +67,12 @@ private:
 	const ai::BAPInterpreter *interpreter_ = nullptr;
 	uint32_t equipment_ = ai::kNoHandle;
 	sim::Tick tick_ = 0;
+	// WHY: the generator feeds only the move statements' pose component, which no vehicle entry reads.
+	ai::AIRandom random_{ 0 };
+	// STAND-IN: the move-finish clock starts 1000 s back, so a hull's first move asks at once. Settle: BotMain's start
+	// value of its last move-finish check.
+	double last_finish_check_ = -1000.0;
+	ai::VehicleMoveContext *move_ = nullptr;
 };
 
 }
