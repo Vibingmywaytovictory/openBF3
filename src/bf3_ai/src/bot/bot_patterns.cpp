@@ -39,10 +39,12 @@ bool BotPatterns::run(bool &r_ok, bool &r_finished) {
 	return r_ok;
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.cpp @c47317b (decisionMaking drops a replaced plan and calls
+// resetAllControls(true, true, true)).
 void BotPatterns::clear() {
 	plan_.reset();
 	context_.clear();
-	plan_host_.input()->clear();
+	reset_all_controls(true, true, true);
 }
 
 const PlanInterpreter &BotPatterns::plan_interpreter() const {

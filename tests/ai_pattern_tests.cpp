@@ -773,7 +773,12 @@ TEST_SUITE("ai-pattern") {
 		CHECK_FALSE(bot.has_plan());
 
 		behaviour.value = 0.0f;
+		PlanInput &controls = *bot.sensing_plan_bot().input();
+		controls.set_input(PlayerInputMap::Fire, 1.0f);
+		controls.set_input(PlayerInputMap::Action, 1.0f);
 		bot.decision_making(sim::kTickSeconds);
+		CHECK(controls.input(PlayerInputMap::Fire) == 0.0f);
+		CHECK(controls.input(PlayerInputMap::Action) == 1.0f);
 		CHECK(bot.pattern_slot() == -1);
 		CHECK(bot.patterns().plan() == nullptr);
 		CHECK(bot.behaviour() == InfantryBehaviour::Idle);

@@ -140,6 +140,8 @@ void BotMain::reset() {
 	merger_->reset(this);
 	current_ = nullptr;
 	pattern_ = -1;
+	// STAND-IN: a reset releases the pattern side's controls as a replaced plan does; the pin resets its IAIPlayer.
+	// Settle: what the engine's IAIPlayer::reset releases.
 	patterns_->clear();
 	chosen_urgency_ = 0.0f;
 	plan_.clear(InfantryActivity::Idle);
