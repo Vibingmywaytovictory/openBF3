@@ -203,6 +203,7 @@ public:
 	bool exit_squad(int p_squad, const ai::SquadPlayer &p_player) override;
 	bool is_squad_leader(int p_squad, const ai::SquadPlayer &p_player) const override;
 	void request_new_commander_order(int p_squad, const ai::SquadPlayer &p_player) override;
+	bool squad_order_position(int p_side, int p_squad, ai::Vec3 &r_position) const override;
 
 private:
 	TdmRules &rules_;

@@ -1296,6 +1296,8 @@ add_test(NAME host.tdm.conquest_bots.seed2 COMMAND test_host_tdm --test-suite=ho
 add_test(NAME host.tdm.conquest_bots.seed3 COMMAND test_host_tdm --test-suite=host-tdm-conquest-bots "--test-case=*seed 3:*")
 set_tests_properties(host.tdm.conquest_bots host.tdm.conquest_bots.seed2 host.tdm.conquest_bots.seed3 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
 add_test(NAME host.tdm.conquest_bots.unit COMMAND test_host_tdm --test-suite=host-tdm-conquest-bots-unit)
+add_test(NAME host.tdm.conquest_orders COMMAND test_host_tdm --test-suite=host-tdm-conquest-orders)
+set_tests_properties(host.tdm.conquest_orders PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 target_sources(test_host_tdm PRIVATE host_conquest_vehicles_tests.cpp)
 # WHY: the small jeep rows play on until a seated bot's vehicle weapon has hit a soldier, minutes of game
 # time after the first get-out, so they run past 30 s.
@@ -1345,6 +1347,7 @@ openbf3_cost(host.tdm.squads_off 1 15)
 openbf3_cost(host.tdm.conquest_bots 1 46)
 openbf3_cost(host.tdm.conquest_bots.seed2 1 46)
 openbf3_cost(host.tdm.conquest_bots.seed3 1 41)
+openbf3_cost(host.tdm.conquest_orders 1 20)
 openbf3_cost(host.tdm.conquest_vehicles 1 41)
 openbf3_cost(host.tdm.conquest_vehicles.seed2 1 28)
 openbf3_cost(host.tdm.conquest_vehicles.seed3 1 36)

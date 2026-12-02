@@ -1113,6 +1113,11 @@ void GameServer::request_order(uint8_t p_slot, const net::OrderRequest &p_reques
 	}
 }
 
+bool GameServer::request_focus_order(uint8_t p_slot, uint32_t p_marker) {
+	TdmRules *const r = rules();
+	return p_slot < impl_->slots.size() && r != nullptr && r->focus_order(p_slot, p_marker);
+}
+
 net::SpotRow GameServer::spot_row(uint8_t p_slot) const {
 	const Impl &m = *impl_;
 	if (p_slot >= m.slots.size() || !m.combat.on()) {

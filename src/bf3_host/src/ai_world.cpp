@@ -1,5 +1,6 @@
 #include "ai_world.h"
 
+#include "squad_focus_orders.h"
 #include "tdm_bot_shared.h"
 #include "vehicles/bot_crew.h"
 #include "vehicles/server_vehicles.h"
@@ -1106,6 +1107,18 @@ bool RulesSquadService::is_squad_leader(int p_squad, const ai::SquadPlayer &p_pl
 	uint8_t slot = 0;
 	return squad_slot(rules_, p_squad, p_player, slot) && rules_.squads().squad_of(slot) == uint8_t(p_squad) &&
 			rules_.squads().leader(slot);
+}
+
+// INFERRED: a focus-point marker's aim point is its flag's position (notes R13-SO-a A4: the attached entity's bounding
+// box centre). Settle: the capture point entity's bounds.
+bool RulesSquadService::squad_order_position(int p_side, int p_squad, ai::Vec3 &r_position) const {
+	const std::optional<uint32_t> marker = rules_.focus_orders().marker_of(uint8_t(p_side), uint8_t(p_squad));
+	const sim::logic::ConquestNatives *conquest = rules_.natives().conquest();
+	if (!marker.has_value() || conquest == nullptr || *marker >= conquest->points().size()) {
+		return false;
+	}
+	r_position = conquest->points()[*marker].position;
+	return true;
 }
 
 // WHY: BF3 multiplayer has no commander to ask for an order.

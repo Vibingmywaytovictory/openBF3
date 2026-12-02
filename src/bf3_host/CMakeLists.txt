@@ -265,6 +265,8 @@ target_sources(bf3_host PRIVATE
     src/bot_strategic_strengths.cpp
     src/tdm_strategy.h
     src/tdm_strategy.cpp
+    src/squad_focus_orders.h
+    src/squad_focus_orders.cpp
     src/server_ghosts.h
     src/server_ghosts.cpp
     src/server_seats.cpp

@@ -167,6 +167,8 @@ struct RulesStats {
 };
 static_assert(std::is_trivially_copyable_v<RulesStats>);
 
+class SquadFocusOrders;
+
 class TdmRules final : public RespawnPolicy, public CombatEventSink {
 public:
 
@@ -238,6 +240,8 @@ public:
 	const sim::logic::RoundNatives &natives() const;
 	std::span<const sim::logic::LogicNetworkedEvent> networked() const;
 	std::optional<sim::logic::LogicGhost> ghost() const;
+	bool focus_order(uint8_t p_slot, uint32_t p_marker);
+	const SquadFocusOrders &focus_orders() const;
 
 private:
 	TdmRules();

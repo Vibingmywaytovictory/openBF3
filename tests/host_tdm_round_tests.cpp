@@ -21,6 +21,7 @@
 #include "ai_infantry_fakes.h"
 #include "ai_shipped_config.h"
 #include "gunplay_fixture.h"
+#include "squad_focus_orders.h"
 #include "tdm_bot_body.h"
 #include "tdm_bot_shared.h"
 #include "tdm_bot_support.h"
@@ -951,6 +952,30 @@ TEST_SUITE("host-tdm-bots-unit") {
 		CHECK(said(ai::kRadioAttackAccepted, 900) == Posted{ { 0, sim::commo::OrderType::RogerThat, 1 } });
 		CHECK(said(ai::kRadioPositionUnreachable, 1200) == Posted{ { 0, sim::commo::OrderType::Negative, 1 } });
 		CHECK(said(ai::kRadioNeedOrders, 1500).empty());
+	}
+
+	TEST_CASE("squad focus orders (notes R13-SO-a B): one order per team and squad across the markers, a new order "
+			  "replaces the old one, no erase without a squad, any member may write it") {
+		host::SquadFocusOrders orders;
+		orders.reset(3);
+		CHECK_FALSE(orders.order(3, 1, 3, 4));
+		REQUIRE(orders.order(1, 1, 3, 4));
+		CHECK(orders.issuer(1, 1, 3) == std::optional<uint8_t>(4));
+		CHECK(orders.marker_of(1, 3) == std::optional<uint32_t>(1));
+		REQUIRE(orders.order(1, 1, 2, 9));
+		CHECK(orders.count(1) == 2u);
+		REQUIRE(orders.order(2, 1, 3, 5));
+		CHECK_FALSE(orders.issuer(1, 1, 3).has_value());
+		CHECK(orders.issuer(2, 1, 3) == std::optional<uint8_t>(5));
+		CHECK(orders.count(1) == 1u);
+		REQUIRE(orders.order(0, 2, 0, 7));
+		REQUIRE(orders.order(1, 2, 0, 8));
+		CHECK(orders.issuer(0, 2, 0) == std::optional<uint8_t>(7));
+		CHECK(orders.issuer(1, 2, 0) == std::optional<uint8_t>(8));
+		REQUIRE(orders.last().has_value());
+		CHECK(orders.last()->serial == 5u);
+		orders.reset(3);
+		CHECK_FALSE(orders.marker_of(1, 2).has_value());
 	}
 
 	TEST_CASE("bots through AIMain: a bot takes its side's standard personality from the AI scripts once its side is "

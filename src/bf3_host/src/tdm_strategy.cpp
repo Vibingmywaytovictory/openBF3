@@ -1,6 +1,7 @@
 #include "tdm_strategy.h"
 
 #include "ai_world.h"
+#include "squad_focus_orders.h"
 #include "tdm_bot_shared.h"
 #include "tdm_bot_weapons_vehicles.h"
 #include "vehicles/bot_crew.h"
@@ -136,6 +137,9 @@ core::Result<std::unique_ptr<TdmStrategy>> TdmStrategy::create(GameServer &r_ser
 	squad_services.information = &s->world_->information();
 	squad_services.settings = &s->settings_;
 	s->squads_ = std::make_unique<ai::SquadManager>(squad_services);
+	ai::AiEventServices events;
+	events.squads = s->squads_.get();
+	s->courier_.attach(events);
 	s->decisions_ = std::make_unique<ai::StrategyDecisions>(
 			s->manager_, *s->squads_, s->world_->strategic(), s.get(), s->tuning_);
 	if (rules->natives().conquest() != nullptr) {
@@ -461,6 +465,7 @@ void TdmStrategy::step(sim::Tick p_tick) {
 	world_->step(server_.view(), sh.heard, sh.firing, p_tick);
 	sync_control_points();
 	sync_squads();
+	take_focus_orders();
 	choose_spawns();
 	for (uint32_t i = 0; i < tuning_.squad_updates_per_tick; ++i) {
 		squads_->update(p_tick);
@@ -504,4 +509,24 @@ void TdmStrategy::step(sim::Tick p_tick) {
 	}
 }
 
+// INFERRED: a leader's order on a flag his team holds is a defend, else an attack (notes R13-SO-a C2, D); only a leader
+// issues (A4, inferred-strong). Settle: the owner getter, TeamId's field and the leader gate of R13-SO-a.
+void TdmStrategy::take_focus_orders() {
+	const std::optional<FocusOrder> &last = rules_->focus_orders().last();
+	const sim::logic::ConquestNatives *conquest = rules_->natives().conquest();
+	if (!last.has_value() || last->serial == focus_serial_ || conquest == nullptr) {
+		return;
+	}
+	focus_serial_ = last->serial;
+	const std::span<const uint8_t> members = rules_->squads().members(last->team, last->squad);
+	if (members.empty() || members.front() != last->issuer || last->marker >= conquest->points().size()) {
+		return;
+	}
+	shared_.count(&TdmBotStats::leader_focus_orders);
+	if (conquest->points()[last->marker].team == last->team) {
+		courier_.event_recieved_defend_squad_order(last->issuer);
+	} else {
+		courier_.event_recieved_attack_squad_order(last->issuer);
+	}
+}
 }

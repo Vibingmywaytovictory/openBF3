@@ -3,6 +3,7 @@
 #include "bf3/ai/bot/bot_main.h"
 #include "bf3/ai/main/ai_random.h"
 #include "bf3/ai/main/ai_settings.h"
+#include "bf3/ai/main/event_courier.h"
 #include "bf3/ai/squad/bot_squad.h"
 #include "bf3/ai/squad/squad_manager.h"
 #include "bf3/ai/strategic/bot_spawner.h"
@@ -91,6 +92,7 @@ private:
 	std::string order_text(
 			int p_side, int p_squad, ai::SquadOrder p_order, int p_area, const ai::Vec3 &p_position) const;
 	void choose_spawns();
+	void take_focus_orders();
 
 	GameServer &server_;
 	TdmShared &shared_;
@@ -121,6 +123,8 @@ private:
 	sim::Tick tick_ = 0;
 	sim::Tick stepped_ = UINT32_MAX;
 	uint64_t revision_ = UINT64_MAX;
+	ai::AIEventCourier courier_;
+	uint64_t focus_serial_ = 0;
 };
 
 }

@@ -10,6 +10,7 @@
 #include "bf3/sim/nav_query.h"
 #include "bf3/sim/soldier_motor.h"
 #include "bf3/sim/weapons/weapon_rng.h"
+#include "squad_focus_orders.h"
 #include "vehicles/server_vehicles.h"
 
 #include <algorithm>
@@ -285,6 +286,7 @@ std::optional<net::SpawnAnswerKind> spawn_answer_of(SpawnRefusal p_refusal) {
 }
 
 struct TdmRules::Impl {
+	SquadFocusOrders focus;
 	struct Slot {
 		bool connected = false;
 		bool bot = false;
@@ -1634,6 +1636,8 @@ void TdmRules::restart_in_place(uint32_t p_tick, std::vector<RulesOrder> &r_orde
 	if (m.natives && m.runtime && !m.faulted) {
 		m.restart_round(p_tick, r_orders);
 	}
+	// SOURCE: notes R13-SO-a E (the round's end removes the markers and the squad orders with them).
+	m.focus.reset(m.focus.markers());
 }
 
 net::MatchPhase TdmRules::phase() const {
@@ -1778,5 +1782,27 @@ std::optional<sim::logic::LogicGhost> TdmRules::ghost() const {
 		}
 	}
 	return g;
+}
+
+// INFERRED: every conquest flag but the bases carries a focus-point marker, as MP_001's flag prefab does (notes
+// R13-SO-a data); the server takes the sender's own order (B1). Settle: the markers of every level's objectives.
+bool TdmRules::focus_order(uint8_t p_slot, uint32_t p_marker) {
+	Impl &m = *impl_;
+	const sim::logic::ConquestNatives *conquest = m.natives ? m.natives->conquest() : nullptr;
+	if (conquest == nullptr) {
+		return false;
+	}
+	const std::span<const sim::logic::ConquestPointView> points = conquest->points();
+	if (m.focus.markers() != points.size()) {
+		m.focus.reset(points.size());
+	}
+	if (p_marker >= points.size() || points[p_marker].hq) {
+		return false;
+	}
+	return m.focus.order(p_marker, team_of(p_slot), squads().squad_of(p_slot), p_slot);
+}
+
+const SquadFocusOrders &TdmRules::focus_orders() const {
+	return impl_->focus;
 }
 }

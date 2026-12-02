@@ -6,6 +6,7 @@
 #include "bf3/host/tdm_rules.h"
 #include "bf3/sim/logic/conquest_natives.h"
 
+#include "squad_focus_orders.h"
 #include "tdm_fixture.h"
 #include "tdm_strategy.h"
 #include "test_support.h"
@@ -479,5 +480,98 @@ TEST_SUITE("host-tdm-conquest-bots") {
 		if (level != nullptr) {
 			tt::check_install_unchanged(*level);
 		}
+	}
+}
+
+TEST_SUITE("host-tdm-conquest-orders") {
+	TEST_CASE("conquest squad orders (notes R13-SO-a B): a squad's order on a flag is kept per flag under its team and "
+			  "squad, a new one replaces it, a base takes none, and only the leader's reaches the squad's AI") {
+		tt::TdmLevel *level = load_conquest_bots_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		tt::TdmRunConfig c;
+		c.seed = 1;
+		c.bots = 32;
+		c.peer = false;
+		c.rules.mode = host::MatchRulesConfig::Mode::Tdm;
+		c.rules.deploy_screen = false;
+		c.rules.preround_override_s = 0.0f;
+		c.rules.max_players = 32;
+		c.max_ticks = 600;
+		c.after_round_ticks = 0;
+		c.hashes = false;
+		std::shared_ptr<host::TdmBotStats> stats;
+		c.configure_bots = [&](host::TdmBotConfig &r_bots) {
+			r_bots.tuning_cfg = OPENBF3_BOT_TUNING_CFG;
+			stats = r_bots.stats;
+		};
+		struct Seen {
+			int flag_a = -1, flag_b = -1, base = -1;
+			uint8_t team = 0, squad = 0, leader = 0, member = 0;
+			bool base_taken = true, first_kept = false, replaced = false, member_kept = false;
+			uint64_t leader_events = 0, after_member = 0;
+		} seen;
+		c.on_tick = [&](sim::Tick p_tick, host::GameServer &r_server, tt::ScriptedPeer *) {
+			host::TdmRules *rules = r_server.rules();
+			const sim::logic::ConquestNatives *cq = rules != nullptr ? rules->natives().conquest() : nullptr;
+			if (cq == nullptr || rules->phase() != net::MatchPhase::InRound || stats == nullptr) {
+				return;
+			}
+			const std::span<const sim::logic::ConquestPointView> points = cq->points();
+			if (seen.squad == 0) {
+				for (size_t i = 0; i < points.size(); ++i) {
+					int &slot = points[i].hq ? seen.base : seen.flag_a < 0 ? seen.flag_a : seen.flag_b;
+					slot = slot < 0 ? int(i) : slot;
+				}
+				const std::span<const uint8_t> members = rules->squads().members(1, 1);
+				if (members.size() < 2 || seen.flag_b < 0 || seen.base < 0) {
+					return;
+				}
+				seen.team = 1;
+				seen.squad = 1;
+				seen.leader = members[0];
+				seen.member = members[1];
+				seen.base_taken = r_server.request_focus_order(seen.leader, uint32_t(seen.base));
+				REQUIRE(r_server.request_focus_order(seen.leader, uint32_t(seen.flag_a)));
+				return;
+			}
+			const host::SquadFocusOrders &orders = rules->focus_orders();
+			if (!seen.first_kept) {
+				seen.first_kept = orders.issuer(uint32_t(seen.flag_a), seen.team, seen.squad) ==
+						std::optional<uint8_t>(seen.leader);
+				REQUIRE(r_server.request_focus_order(seen.leader, uint32_t(seen.flag_b)));
+				return;
+			}
+			if (!seen.replaced) {
+				seen.replaced = !orders.issuer(uint32_t(seen.flag_a), seen.team, seen.squad).has_value() &&
+						orders.issuer(uint32_t(seen.flag_b), seen.team, seen.squad) ==
+								std::optional<uint8_t>(seen.leader);
+				seen.leader_events = stats->leader_focus_orders.load();
+				REQUIRE(r_server.request_focus_order(seen.member, uint32_t(seen.flag_a)));
+				return;
+			}
+			if (!seen.member_kept) {
+				seen.member_kept = orders.issuer(uint32_t(seen.flag_a), seen.team, seen.squad) ==
+						std::optional<uint8_t>(seen.member);
+				seen.after_member = stats->leader_focus_orders.load();
+			}
+			(void)p_tick;
+		};
+		core::Result<tt::TdmRunResult> r = tt::run_tdm(*level, c);
+		const std::string error = r ? std::string() : r.error().message;
+		REQUIRE_MESSAGE(error.empty(), error);
+		std::printf(
+				"host.tdm.conquest_orders: squad %u/%u leader %u member %u, flags %d and %d, base %d; leader events "
+				"%llu, after the member's %llu\n",
+				unsigned(seen.team), unsigned(seen.squad), unsigned(seen.leader), unsigned(seen.member), seen.flag_a,
+				seen.flag_b, seen.base, (unsigned long long)seen.leader_events, (unsigned long long)seen.after_member);
+		REQUIRE(seen.squad != 0);
+		CHECK_FALSE(seen.base_taken);
+		CHECK(seen.first_kept);
+		CHECK(seen.replaced);
+		CHECK(seen.leader_events == 2u);
+		CHECK(seen.member_kept);
+		CHECK(seen.after_member == 2u);
 	}
 }
