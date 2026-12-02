@@ -154,6 +154,7 @@ public:
 	AimAtType aim_at_type() const override { return AimAtType::Object; }
 	bool vector_to_target(const Vec3 &p_from, Vec3 &r_out) const override;
 	bool aim_vec(const AimShot &p_shot, Vec3 &r_direction) override;
+	uint32_t target() const { return target_; }
 
 private:
 	PlanBot &bot_;

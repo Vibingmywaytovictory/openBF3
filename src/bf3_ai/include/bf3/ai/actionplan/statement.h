@@ -188,6 +188,8 @@ public:
 	virtual const AerialHeightMap *aerial_height_map() const { return nullptr; }
 	virtual bool is_air_born() const { return false; }
 	virtual void event_airborn() {}
+	virtual Vec3 take_off_position() const { return {}; }
+	virtual void set_take_off_position(const Vec3 &) {}
 	// WHY: CarControl's and TankControl's action status reads the engine's traces and obstacles; the host answers them.
 	virtual VehicleMoveContext *vehicle_move() { return nullptr; }
 	// WHY: the host counts the entries a bot's plan hands its statements to; BF2's interpreter keeps no such count.

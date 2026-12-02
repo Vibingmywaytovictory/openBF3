@@ -1,6 +1,8 @@
 #include <doctest/doctest.h>
 
 #include "ai_knowledge_fakes.h"
+#include "bf3/ai/actionplan/action_inline.h"
+#include "bf3/ai/actionplan/aim_actions.h"
 #include "bf3/ai/actionplan/conditions.h"
 #include "bf3/ai/actionplan/move_actions.h"
 #include "bf3/ai/actionplan/plan_world.h"
@@ -9,7 +11,12 @@
 #include "bf3/ai/interpreter/heli_entries.h"
 #include "bf3/ai/interpreter/infantry_control.h"
 #include "bf3/ai/interpreter/move_entries.h"
+#include "bf3/ai/interpreter/plane_entries.h"
+#include "bf3/ai/knowledge/information.h"
+#include "bf3/ai/knowledge/plug_ins.h"
 #include "bf3/ai/vehicle/car_control.h"
+
+#include <cmath>
 
 #include <memory>
 #include <vector>
@@ -79,6 +86,17 @@ struct MoveBot final : PlanBot {
 	VehicleMoveContext *vehicle_move() override { return move; }
 	double last_check_move_to_finished_time() const override { return finish_check; }
 	void set_last_check_move_to_finished_time(double p_time) override { finish_check = p_time; }
+	bool airborne = false;
+	int airborne_events = 0;
+	Vec3 take_off{};
+	int take_offs_set = 0;
+	bool is_air_born() const override { return airborne; }
+	void event_airborn() override { ++airborne_events; }
+	Vec3 take_off_position() const override { return take_off; }
+	void set_take_off_position(const Vec3 &p_position) override {
+		take_off = p_position;
+		++take_offs_set;
+	}
 };
 
 struct Rig {
@@ -368,5 +386,157 @@ TEST_SUITE("ai-interpreter") {
 		CHECK(reset.execute(all, r.bot, ok, finished));
 		CHECK(ok);
 		CHECK(finished);
+	}
+
+	TEST_CASE("EntryHeliAimAt: the Heli interpreter's aim entry keeps the hull frame, the speed and the steering it "
+			  "flew, fails on a lost target and takes a point aim as a ground target") {
+		const BAPInterpreter &heli = vehicle_interpreter(PlanVehicle::Heli);
+		CHECK(dynamic_cast<const EntryHeliAimAt *>(heli.entry(BAPStatementType::AimAt, BotLodLevel::Full)) != nullptr);
+		Rig r;
+		r.hull.where = { 0.0f, 40.0f, 0.0f };
+		r.hull.transform.trans = r.hull.where;
+		r.target.where = { 30.0f, 0.0f, 60.0f };
+		r.target.transform.trans = r.target.where;
+		const EntryHeliAimAt entry;
+		bool ok = false;
+		bool finished = true;
+		BAPAAimAtObject3d aim(r.bot, r.target_handle(), {}, std::make_unique<BAPConFalse>(), 0u, 0, 30.0f, 0.0f);
+		CHECK(entry.execute(aim, r.bot, ok, finished));
+		CHECK(ok);
+		CHECK_FALSE(finished);
+		CHECK(aim.previous_velocity.x == r.hull.legs.velocity.x);
+		CHECK(aim.errors[3] == doctest::Approx(40.0f));
+		CHECK(aim.facing.z == doctest::Approx(1.0f));
+		CHECK(aim.right.x == doctest::Approx(1.0f));
+		CHECK(aim.up.y == doctest::Approx(1.0f));
+		CHECK(std::sqrt(aim.previous_steer.x * aim.previous_steer.x + aim.previous_steer.y * aim.previous_steer.y +
+					  aim.previous_steer.z * aim.previous_steer.z) == doctest::Approx(1.0f));
+		CHECK(aim.previous_steer.x > 0.0f);
+
+		BAPAAimAtObject3d lost(r.bot, 0x7FFFu, {}, std::make_unique<BAPConFalse>(), 0u, 0, 30.0f, 0.0f);
+		CHECK(entry.execute(lost, r.bot, ok, finished));
+		CHECK_FALSE(ok);
+		CHECK(finished);
+		CHECK(lost.errors[0] == doctest::Approx(3.1415927f));
+
+		BAPAAimAtPoint3d point(r.bot, { -30.0f, 0.0f, 60.0f }, {}, std::make_unique<BAPConTrue>(), 0u, 0, 30.0f, 0.0f);
+		CHECK(entry.execute(point, r.bot, ok, finished));
+		CHECK(ok);
+		CHECK(finished);
+		CHECK(point.previous_steer.x < 0.0f);
+	}
+
+	TEST_CASE("PlaneControl and the Plane entries: the steering towards a direction, the take-off point, the reset on "
+			  "the ground, the move, object, direction, aim and roll entries on BF2's 3-D statements") {
+		Rig r;
+		const AiObjectControlInfo &controls = r.hull.controls;
+		PlanInput &in = r.bot.controls;
+		r.hull.legs.velocity = { 0.0f, 0.0f, 43.0f };
+		CHECK(plane_towards_direction({ 1.0f, 0.0f, 0.0f }, in, r.hull.transform, 0.0f, 50.0f, false,
+				*plan_information(r.bot, r.bot.equipment)->mobile(), controls, 1.0f, 43.0f, false));
+		CHECK(in.input(PlayerInputMap::Throttle) == 1.0f);
+		CHECK(in.input(PlayerInputMap::Pitch) == 0.0f);
+		CHECK(in.input(PlayerInputMap::Roll) == doctest::Approx(1.0f));
+		CHECK(in.input(PlayerInputMap::Yaw) == doctest::Approx(1.0f));
+		CHECK(plane_towards_direction({ 0.02f, 0.0f, 1.0f }, in, r.hull.transform, 0.0f, 50.0f, false,
+				*plan_information(r.bot, r.bot.equipment)->mobile(), controls, 1.0f, 43.0f, false));
+		CHECK(in.input(PlayerInputMap::Yaw) == doctest::Approx(0.15f));
+
+		const BAPInterpreter &plane = vehicle_interpreter(PlanVehicle::Plane);
+		constexpr BotLodLevel full = BotLodLevel::Full;
+		CHECK(dynamic_cast<const EntryPlaneMoveTo *>(plane.entry(BAPStatementType::MoveTo, full)) != nullptr);
+		CHECK(dynamic_cast<const EntryPlaneMoveToDirection *>(plane.entry(BAPStatementType::MoveToDirection, full)) !=
+				nullptr);
+		CHECK(dynamic_cast<const EntryPlaneMoveToObject *>(plane.entry(BAPStatementType::MoveToObject, full)) !=
+				nullptr);
+		CHECK(dynamic_cast<const EntryPlaneAimAt *>(plane.entry(BAPStatementType::AimAt, full)) != nullptr);
+		CHECK(dynamic_cast<const EntryPlaneResetControls *>(plane.entry(BAPStatementType::ResetControls, full)) !=
+				nullptr);
+		CHECK(plane.entry(BAPStatementType::Roll3d, full) == nullptr);
+
+		bool ok = false;
+		bool finished = true;
+		const Information &self = *plan_information(r.bot, r.bot.equipment);
+		in.clear();
+		in.set_input(PlayerInputMap::Throttle, 1.0f);
+		in.set_input(PlayerInputMap::Fire, 1.0f);
+		in.set_input(PlayerInputMap::WeaponSelect9, 1.0f);
+		r.hull.legs.velocity = {};
+		CHECK(plane_reset_controls(r.bot, self, in, true, false, true));
+		CHECK(in.input(PlayerInputMap::Throttle) == 0.0f);
+		CHECK(in.input(PlayerInputMap::Fire) == 0.0f);
+		CHECK(in.input(PlayerInputMap::WeaponSelect9) == 0.0f);
+		in.set_input(PlayerInputMap::Throttle, 1.0f);
+		r.bot.airborne = true;
+		CHECK(plane_reset_controls(r.bot, self, in, true, false, false));
+		CHECK(in.input(PlayerInputMap::Throttle) == 1.0f);
+		r.bot.airborne = false;
+
+		r.hull.legs.velocity = { 0.0f, 0.0f, 43.0f };
+		EntryPlaneMoveTo move_entry;
+		BAPAMoveTo3d move(r.bot, { 0.0f, 300.0f, 2000.0f }, 60.0f, 60.0f, nullptr, 0u, 50.0f, 0);
+		CHECK(move_entry.execute(move, r.bot, ok, finished));
+		CHECK(ok);
+		CHECK_FALSE(finished);
+		CHECK(r.bot.take_offs_set == 1);
+		CHECK(r.bot.take_off.y == doctest::Approx(200.0f));
+		CHECK(r.bot.take_off.z == doctest::Approx(500.0f));
+		CHECK(move_entry.execute(move, r.bot, ok, finished));
+		CHECK(r.bot.take_offs_set == 1);
+		CHECK(move.forward().z == doctest::Approx(1.0f));
+		CHECK(move.previous_height() == 0.0f);
+
+		r.bot.airborne = true;
+		EntryPlaneMoveToObject object_entry;
+		BAPAMoveTo3dObject chase(
+				r.bot, r.target_handle(), 0.5f, 60.0f, 30.0f, 50.0f, std::make_unique<BAPConFalse>(), 0u, 0);
+		CHECK(object_entry.execute(chase, r.bot, ok, finished));
+		CHECK(ok);
+		CHECK_FALSE(finished);
+		CHECK(chase.right().z == doctest::Approx(1.0f));
+		CHECK(chase.forward().x == doctest::Approx(1.0f));
+		BAPAMoveTo3dObject gone(r.bot, 0x7FFFu, 0.5f, 60.0f, 30.0f, 50.0f, std::make_unique<BAPConFalse>(), 0u, 0);
+		CHECK(object_entry.execute(gone, r.bot, ok, finished));
+		CHECK_FALSE(ok);
+
+		EntryPlaneMoveToDirection direction_entry;
+		BAPAMoveTo3dDirection heading({ 0.0f, 100.0f, 400.0f }, 60.0f, 60.0f, { 1.0f, 0.0f, 0.0f },
+				std::make_unique<BAPConFalse>(), 0u, 120.0f, 0);
+		in.clear();
+		CHECK(direction_entry.execute(heading, r.bot, ok, finished));
+		CHECK(ok);
+		CHECK(in.input(PlayerInputMap::Throttle) == 1.0f);
+		CHECK(heading.forward().z == doctest::Approx(1.0f));
+
+		EntryPlaneAimAt aim_entry;
+		BAPAAimAtPoint3d point(r.bot, { 0.0f, 0.0f, 100.0f }, {}, std::make_unique<BAPConFalse>(), 0u, 0, 50.0f, 0.0f);
+		CHECK(aim_entry.execute(point, r.bot, ok, finished));
+		CHECK_FALSE(ok);
+		CHECK(point.errors[0] == doctest::Approx(3.1415927f));
+		BAPAAimAtObject3d aim(r.bot, r.target_handle(), {}, std::make_unique<BAPConFalse>(), 0u, 0, 50.0f, 0.0f);
+		CHECK(aim_entry.execute(aim, r.bot, ok, finished));
+		CHECK(ok);
+		CHECK_FALSE(finished);
+		CHECK(aim.previous_velocity.z == doctest::Approx(43.0f));
+		BAPAAimAtObject3d done(r.bot, r.target_handle(), {}, std::make_unique<BAPConTrue>(), 0u, 0, 50.0f, 0.0f);
+		CHECK(aim_entry.execute(done, r.bot, ok, finished));
+		CHECK(ok);
+		CHECK(finished);
+
+		EntryPlaneResetControls reset;
+		BAPAResetControls fire(PlayerInputMap::Fire, 0);
+		in.set_input(PlayerInputMap::Fire, 1.0f);
+		CHECK(reset.execute(fire, r.bot, ok, finished));
+		CHECK(in.input(PlayerInputMap::Fire) == 0.0f);
+
+		EntryPlaneRoll roll_entry;
+		BAPARoll3d roll(r.bot, 1, 1.0f, 60.0f, std::make_unique<BAPConFalse>(), 0u, 0);
+		r.hull.where.y = 12.0f;
+		CHECK(roll_entry.execute(roll, r.bot, ok, finished));
+		CHECK(ok);
+		CHECK_FALSE(finished);
+		CHECK(roll.previous_y == doctest::Approx(12.0f));
+		CHECK(roll.forward.z == doctest::Approx(1.0f));
+		CHECK(in.input(PlayerInputMap::Throttle) == 1.0f);
 	}
 }

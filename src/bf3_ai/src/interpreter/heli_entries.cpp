@@ -2,10 +2,13 @@
 #include "bf3/ai/interpreter/heli_entries.h"
 
 #include "bf3/ai/actionplan/action_inline.h"
+#include "bf3/ai/actionplan/aim_actions.h"
 #include "bf3/ai/actionplan/move_actions.h"
 #include "bf3/ai/actionplan/vehicle_actions.h"
+#include "bf3/ai/actionplan/weapon_conditions.h"
 #include "bf3/ai/knowledge/information.h"
 #include "bf3/ai/knowledge/plug_ins.h"
+#include "bf3/ai/knowledge/weapon_info.h"
 #include "bf3/ai/vehicle/aerial_height_map.h"
 
 #include "bf3/core/math.h"
@@ -499,6 +502,91 @@ bool EntryHeliMoveAwayFromObject::execute(
 	const float x = target.x - t.trans.x;
 	const float z = target.z - t.trans.z;
 	r_finished = x * x + 0.0f + z * z > move->distance() * move->distance();
+	return true;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/EntryHeliAimAt.cpp @c47317b (accuracy 0.5, an indirect
+// weapon's 0.75 from a still shooter on a ground target, the pitch rate held to 0.1 per second).
+bool EntryHeliAimAt::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r_ok, bool &r_finished) const {
+	constexpr float kPi = 3.1415927f;
+	constexpr float kHalfPi = 1.5707964f;
+	BAPAAimAt3d &aim = static_cast<BAPAAimAt3d &>(r_statement);
+	r_ok = true;
+	r_finished = aim.condition().evaluate(r_bot);
+	const Information *const info = plan_information(r_bot, r_bot.current_equipment());
+	const WeaponInfo *const weapon = plan_active_weapon(r_bot);
+	// STAND-IN: equipment without an active weapon or a mobile part fails the aim, where the pin reads them unguarded.
+	// Settle: none needed while every flying bot's equipment carries both.
+	if (info == nullptr || weapon == nullptr || info->mobile() == nullptr) {
+		aim.errors[0] = kPi;
+		return failed(r_ok, r_finished);
+	}
+	const IPIMobile &mobile = *info->mobile();
+	const Information *target = nullptr;
+	if (aim.aim_at_type() == AimAtType::Object) {
+		target = plan_information(r_bot, static_cast<const BAPAAimAtObject3d &>(aim).target());
+		if (target == nullptr) {
+			aim.errors[0] = kPi;
+			return failed(r_ok, r_finished);
+		}
+	}
+	// STAND-IN: a point aim counts as a ground target, where the pin reads the null target of a point aim (a shipped
+	// defect). Settle: BF2's helicopter aim at a point, which the shipped build cannot run.
+	const bool airborne = target != nullptr && target->is_of_type(InformationType::Air);
+	AimShot shot;
+	shot.origin = weapon->projectile_origin();
+	shot.own_speed = mobile.speed();
+	shot.accuracy = 0.5f;
+	shot.drag = weapon->drag();
+	shot.speed = weapon->exit_velocity();
+	shot.gravity_modifier = weapon->gravity_modifier();
+	shot.high_arc = airborne && weapon->indirect();
+	if (!airborne && weapon->indirect()) {
+		shot.own_speed = {};
+		shot.accuracy = 0.75f;
+	}
+	Vec3 direction{ 0.0f, 0.0f, 1.0f };
+	Vec3 firing{};
+	if (aim.aim_vec(shot, direction)) {
+		firing = direction;
+		if (!airborne && weapon->indirect()) {
+			direction.y = 0.0f;
+		}
+		normalize(direction);
+	} else if (aim.vector_to_target(info->position(), direction)) {
+		normalize(direction);
+	} else {
+		return failed(r_ok, r_finished);
+	}
+	const Vec3 acceleration = acceleration_since(mobile.speed(), aim.previous_velocity, r_bot.time_increase());
+	// INFERRED: the projectile origin is a rigid frame, so the pin's inverse of it is its transpose. Settle: a BF2
+	// weapon whose projectile origin carries scale.
+	const Vec3 local = local_rotation(shot.origin, direction);
+	const Transform &t = info->transformation();
+	const Vec3 steering =
+			vec::add(vec::add(vec::scale(t.right, local.x), vec::scale(t.up, local.y)), vec::scale(t.forward, local.z));
+	if (aim.is_aim_vec_valid()) {
+		const Transform &w = weapon->absolute_transformation();
+		const float pitch = std::acos(clamp_input(vec::dot(firing, w.up), -1.0f, 1.0f)) - kHalfPi;
+		float yaw = std::acos(clamp_input(vec::dot(firing, w.right), -1.0f, 1.0f)) - kHalfPi;
+		if (vec::dot(firing, w.forward) < 0.0f) {
+			yaw = (yaw < 0.0f ? -kPi : kPi) - yaw;
+		}
+		aim.errors[1] = pitch;
+		aim.errors[0] = yaw;
+	} else {
+		aim.errors[1] = kPi;
+		aim.errors[0] = kPi;
+	}
+	aim.facing = info->facing();
+	aim.right = t.right;
+	aim.up = t.up;
+	aim.errors[3] = info->position().y;
+	const float dt = float(r_bot.time_increase());
+	const float pitch_rate =
+			clamp_input(std::asin(clamp_input(direction.y - aim.previous_steer.y, -1.0f, 1.0f)) / dt, -0.1f, 0.1f);
+	aim.previous_steer = direction;
+	r_ok = heli_aim_at_direction(r_bot, steering, aim.first_limit(), acceleration, pitch_rate);
 	return true;
 }
 

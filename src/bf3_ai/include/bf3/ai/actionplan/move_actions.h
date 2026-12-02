@@ -289,6 +289,10 @@ public:
 	Vec3 &previous_point() { return previous_point_; }
 	int &state() { return state_; }
 
+	// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/EntryPlaneMoveToDirection.cpp @c47317b (the look-ahead
+	// altitude the plane entry stores; both constructors leave it unset).
+	float current_altitude = 0.0f;
+
 private:
 	float max_speed_ = 0.0f;
 	float max_arrive_speed_ = 0.0f;
@@ -323,6 +327,11 @@ public:
 	Vec3 &forward() { return forward_; }
 	Vec3 &up() { return up_; }
 	Vec3 &right() { return right_; }
+
+	// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/EntryPlaneMoveToObject.cpp @c47317b (the previous speed
+	// and the previous height the plane entry keeps).
+	float previous_speed = 0.0f;
+	float previous_height = 0.0f;
 
 private:
 	PlanBot &bot_;

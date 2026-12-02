@@ -5,6 +5,7 @@
 #include "bf3/ai/interpreter/heli_entries.h"
 #include "bf3/ai/interpreter/infantry_entries.h"
 #include "bf3/ai/interpreter/move_entries.h"
+#include "bf3/ai/interpreter/plane_entries.h"
 #include "bf3/ai/interpreter/turret_entries.h"
 #include "bf3/ai/interpreter/vehicle_entries.h"
 
@@ -32,11 +33,11 @@ constexpr PlanEntryKind kKinds[] = {
 	{ "EntryCarMoveToDirection", T::MoveToDirection, D::Vehicle, true },
 	{ "EntryCarMoveToObject", T::MoveToObject, D::Vehicle, true },
 	{ "EntryCarResetControls", T::ResetControls, D::Vehicle, true },
-	{ "EntryPlaneMoveTo", T::MoveTo, D::Air },
-	{ "EntryPlaneMoveToDirection", T::MoveToDirection, D::Air },
-	{ "EntryPlaneMoveToObject", T::MoveToObject, D::Air },
-	{ "EntryPlaneAimAt", T::AimAt, D::Air },
-	{ "EntryPlaneResetControls", T::ResetControls, D::Air },
+	{ "EntryPlaneMoveTo", T::MoveTo, D::Air, true },
+	{ "EntryPlaneMoveToDirection", T::MoveToDirection, D::Air, true },
+	{ "EntryPlaneMoveToObject", T::MoveToObject, D::Air, true },
+	{ "EntryPlaneAimAt", T::AimAt, D::Air, true },
+	{ "EntryPlaneResetControls", T::ResetControls, D::Air, true },
 	{ "EntryBoatMoveTo", T::MoveTo, D::Vehicle, true },
 	{ "EntryBoatMoveToObject", T::MoveToObject, D::Vehicle, true },
 	{ "EntryBoatMoveToDirection", T::MoveToDirection, D::Vehicle, true },
@@ -62,7 +63,7 @@ constexpr PlanEntryKind kKinds[] = {
 	{ "EntryHeliMoveTo", T::MoveTo, D::Air, true },
 	{ "EntryHeliMoveToDirection", T::MoveToDirection, D::Air, true },
 	{ "EntryHeliMoveToObject", T::MoveToObject, D::Air, true },
-	{ "EntryHeliAimAt", T::AimAt, D::Air },
+	{ "EntryHeliAimAt", T::AimAt, D::Air, true },
 	{ "EntryHeliResetControls", T::ResetControls, D::Air, true },
 	{ "EntryHeliMoveAwayFromObject", T::MoveAwayFromObject, D::Air, true },
 };
@@ -382,6 +383,24 @@ std::unique_ptr<BAPEntry> create_plan_entry(std::string_view p_name, const AiSet
 	}
 	if (kind->name == "EntryHeliResetControls") {
 		return std::make_unique<EntryHeliResetControls>();
+	}
+	if (kind->name == "EntryHeliAimAt") {
+		return std::make_unique<EntryHeliAimAt>();
+	}
+	if (kind->name == "EntryPlaneMoveTo") {
+		return std::make_unique<EntryPlaneMoveTo>();
+	}
+	if (kind->name == "EntryPlaneMoveToDirection") {
+		return std::make_unique<EntryPlaneMoveToDirection>();
+	}
+	if (kind->name == "EntryPlaneMoveToObject") {
+		return std::make_unique<EntryPlaneMoveToObject>();
+	}
+	if (kind->name == "EntryPlaneAimAt") {
+		return std::make_unique<EntryPlaneAimAt>();
+	}
+	if (kind->name == "EntryPlaneResetControls") {
+		return std::make_unique<EntryPlaneResetControls>();
 	}
 	if (kind->name == "EntryInfanteryResetControls") {
 		return std::make_unique<EntryInfanteryResetControls>();

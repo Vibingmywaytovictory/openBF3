@@ -46,6 +46,12 @@ public:
 	BAPStatementType target_id() const override { return BAPStatementType::MoveAwayFromObject; }
 };
 
+class EntryHeliAimAt final : public BAPEntry {
+public:
+	bool execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r_ok, bool &r_finished) const override;
+	BAPStatementType target_id() const override { return BAPStatementType::AimAt; }
+};
+
 class EntryHeliResetControls final : public BAPEntry {
 public:
 	bool execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r_ok, bool &r_finished) const override;
