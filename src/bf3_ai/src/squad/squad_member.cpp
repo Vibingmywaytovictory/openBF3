@@ -96,6 +96,18 @@ SquadMember::~SquadMember() {
 	}
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (reset: the per-round state, the position
+// invalid, the idle and forced-path flags set, the artillery flag, the path check time and both goals cleared).
+void SquadMember::reset() {
+	position_valid_ = false;
+	idle_ = true;
+	force_path_ = true;
+	avoiding_artillery_ = false;
+	path_check_tick_ = 0;
+	path_goal_ = {};
+	ordered_ = {};
+}
+
 void SquadMember::set_have_path(bool p_have_path) {
 	have_path_ = p_have_path;
 	needs_path_ = !p_have_path;

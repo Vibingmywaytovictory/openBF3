@@ -25,6 +25,10 @@ public:
 	bool is_in_danger_zone(const Vec3 &p_position, int p_side, sim::Tick &r_since, int &r_artillery_side) const;
 	bool expire(int p_side, sim::Tick p_tick);
 	bool is_incoming(int p_side) const { return sides_[size_t(p_side - 1)].incoming; }
+	void clear_incoming() {
+		sides_[0].incoming = false;
+		sides_[1].incoming = false;
+	}
 	const Vec3 &target_position(int p_side) const { return sides_[size_t(p_side - 1)].position; }
 	float safe_distance() const { return kArtillerySafeDistance; }
 	bool have_valid_flee_position(const SquadMember &p_member, Vec3 &r_position) const;
@@ -68,6 +72,8 @@ public:
 	SquadCoordinator *squad_from_player(int p_player_id, int p_side) const;
 	int squad_strengths(int p_side, int p_area_index, int p_type) const;
 	void clear_player_valid_positions() { player_valid_positions_.clear(); }
+	void reset(sim::Tick p_tick);
+	void remove_all_squads(const std::vector<std::pair<int, int>> &p_bots);
 
 	int coordinator_count(int p_side) const { return int(coordinators_[size_t(p_side - 1)].size()); }
 	SquadCoordinator &coordinator(int p_side, int p_squad) const {

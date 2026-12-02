@@ -470,6 +470,7 @@ void TdmStrategy::step(sim::Tick p_tick) {
 	world_->step(server_.view(), sh.heard, sh.firing, p_tick);
 	sync_control_points();
 	sync_squads();
+	reset_on_restart(p_tick);
 	take_focus_orders();
 	notify_deaths();
 	choose_spawns();
@@ -534,6 +535,17 @@ void TdmStrategy::take_focus_orders() {
 	} else {
 		courier_.event_recieved_attack_squad_order(last->issuer);
 	}
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIStrategic/SAI.cpp @c47317b (the SAI's round reset resets the SquadManager).
+void TdmStrategy::reset_on_restart(sim::Tick p_tick) {
+	const uint64_t restarts = rules_->stats().restarts;
+	if (restarts == restarts_seen_) {
+		return;
+	}
+	restarts_seen_ = restarts;
+	squads_->reset(p_tick);
+	shared_.count(&TdmBotStats::squad_resets);
 }
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/Main/AIEventCourier.cpp @c47317b (eventPlayerKilled reaches the squad member's

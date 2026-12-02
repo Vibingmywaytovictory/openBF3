@@ -1259,6 +1259,61 @@ TEST_SUITE("ai-squad") {
 		courier.event_player_killed(2, 1);
 		CHECK_FALSE(squad.formation().is_in_formation(second->member_index()));
 	}
+	TEST_CASE("SquadManager::reset (OpenBF2 @c47317b): both sides unassigned, strikes off, every coordinator's "
+			  "order, request, fire records and timers cleared and every member's per-round state reset; removeAll and "
+			  "removeAllSquads empty the squads and add the bots again") {
+		World world;
+		SquadServices services = world.services();
+		SquadManager manager(services);
+		for (const int id : { 1, 2 }) {
+			Player &player = world.add(id, true, { float(id), 0.0f, 0.0f });
+			player.team = 1;
+			manager.add_squad_member(id, 1);
+		}
+		SquadCoordinator &squad = manager.coordinator(1, 1);
+		REQUIRE(squad.number_of_squad_members() == 2);
+		squad.assign_squad(nullptr, { 5.0f, 0.0f, 5.0f }, SquadOrder::Attack, SquadMissionStatus::Accepted);
+		squad.request_mission(SquadOrder::Defend, { 9.0f, 0.0f, 9.0f }, nullptr);
+		squad.shots_fired(1);
+		squad.shots_fired(2);
+		squad.request_repair({ 1.0f, 0.0f, 1.0f }, 100);
+		squad.set_roger_that_position_message(true);
+		manager.incoming_artillery(1, { 0.0f, 0.0f });
+		REQUIRE(manager.artillery().is_incoming(1));
+		int index = 0;
+		SquadMember *const first = squad.squad_member(1, index);
+		REQUIRE(first != nullptr);
+		first->update(100);
+		first->set_force_path_update(false);
+		first->set_is_idle(false);
+		REQUIRE(first->position_valid());
+		REQUIRE(squad.fire_records().size() == 2u);
+		squad.remove_squad_member_fire(*first);
+		CHECK(squad.fire_records().size() == 1u);
+		CHECK(squad.fire_records().front().player_id == 2);
+
+		manager.reset(400);
+		CHECK_FALSE(manager.artillery().is_incoming(1));
+		CHECK(squad.mission_status() == SquadMissionStatus::None);
+		CHECK(squad.order() == SquadOrder::None);
+		CHECK(squad.requested_order() == SquadOrder::None);
+		CHECK(squad.squad_strategic_area_assignment() == nullptr);
+		CHECK(squad.fire_records().empty());
+		CHECK_FALSE(squad.is_repair_requested());
+		CHECK_FALSE(squad.roger_that_position_message());
+		CHECK(squad.need_order_message_tick() == 400u);
+		CHECK_FALSE(first->position_valid());
+		CHECK(first->is_idle());
+		CHECK(first->force_path_update());
+		CHECK_FALSE(first->is_avoiding_artillery());
+
+		squad.remove_all();
+		CHECK(squad.number_of_squad_members() == 0);
+		CHECK(world.bots[1]->member == nullptr);
+		manager.remove_all_squads({ { 1, 1 }, { 2, 1 } });
+		CHECK(manager.squad_member(1, 1) != nullptr);
+		CHECK(manager.squad_member(2, 1) != nullptr);
+	}
 	TEST_CASE("SquadMember::avoidArtillery: within 40 m of its side's strike a bot flees at once to 45 m from the "
 			  "impact away through itself, of the other side's only after its warning delay, a later bot takes the "
 			  "side's remembered flee point, and the strike's end after 25 s ends the flight") {

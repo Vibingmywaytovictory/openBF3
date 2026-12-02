@@ -1205,7 +1205,8 @@ using bf3::core::nearest_rank;
 }
 
 TEST_SUITE("host-tdm-round") {
-	TEST_CASE("E1: a TDM round to 100 kills through the interpreter, 1 peer + 31 bots, then the restart in place") {
+	TEST_CASE("E1: a TDM round to 100 kills through the interpreter, 1 peer + 31 bots, then the restart in place, "
+			  "which resets the squads' AI once") {
 		if constexpr (!kRuNtLanded) {
 			pending_skip("host.tdm.round");
 		} else {
@@ -1214,8 +1215,8 @@ TEST_SUITE("host-tdm-round") {
 				return;
 			}
 			tt::TdmRunConfig c = base_config(1, 31, true, 0);
-			c.max_ticks = 21600 + 3600 + 300;
-			c.after_round_ticks = 3600 + 240;
+			c.max_ticks = 21600 + 3600 + 900;
+			c.after_round_ticks = 3600 + 840;
 
 			std::vector<sim::logic::RoundNatives::NativeCoverage> coverage;
 			std::vector<net::MatchState> peer_states;
@@ -1287,6 +1288,8 @@ TEST_SUITE("host-tdm-round") {
 					*score_at_start, *score_after_restart);
 			CHECK(*score_at_start == 0);
 			CHECK(*score_after_restart == 0);
+			REQUIRE(checks->stats != nullptr);
+			CHECK(checks->stats->squad_resets.load() == 1u);
 			print_result("host.tdm.round", *r);
 			print_checks("host.tdm.round", *checks, false);
 			CHECK(r->failure.empty());

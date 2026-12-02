@@ -77,6 +77,9 @@ public:
 	sim::Tick need_order_message_tick() const { return need_order_message_tick_; }
 	sim::Tick last_update() const { return now_; }
 	void shots_fired(int p_player_id);
+	void reset(sim::Tick p_tick);
+	void remove_all();
+	void remove_squad_member_fire(const SquadMember &p_member);
 	const std::list<SquadMemberFire> &fire_records() const { return fires_; }
 	void request_repair(const Vec3 &p_position, sim::Tick p_tick);
 	void confirm_repair_request() { repair_confirmed_ = repair_requested_; }

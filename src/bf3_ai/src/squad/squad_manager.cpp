@@ -34,6 +34,38 @@ void SquadManager::update(sim::Tick p_tick) {
 	}
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadManager.cpp @c47317b (reset: both sides unassigned, the player
+// positions cleared, both strikes off, the update cursors back to their start, then every coordinator resets).
+void SquadManager::reset(sim::Tick p_tick) {
+	for (const std::vector<std::unique_ptr<SquadCoordinator>> &coordinators : coordinators_) {
+		for (const std::unique_ptr<SquadCoordinator> &coordinator : coordinators) {
+			coordinator->un_assign_squad();
+		}
+	}
+	clear_player_valid_positions();
+	artillery_.clear_incoming();
+	squad_cursor_ = 0;
+	side_cursor_ = 1;
+	for (const std::vector<std::unique_ptr<SquadCoordinator>> &coordinators : coordinators_) {
+		for (const std::unique_ptr<SquadCoordinator> &coordinator : coordinators) {
+			coordinator->reset(p_tick);
+		}
+	}
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadManager.cpp @c47317b (removeAllSquads: both sides' squads emptied,
+// then every active bot added again, given as player id and side).
+void SquadManager::remove_all_squads(const std::vector<std::pair<int, int>> &p_bots) {
+	for (const std::vector<std::unique_ptr<SquadCoordinator>> &coordinators : coordinators_) {
+		for (const std::unique_ptr<SquadCoordinator> &coordinator : coordinators) {
+			coordinator->remove_all();
+		}
+	}
+	for (const auto &[player_id, side] : p_bots) {
+		add_squad_member(player_id, side);
+	}
+}
+
 void SquadManager::update_artillery_status(sim::Tick p_tick) {
 	for (int side = 1; side <= 2; ++side) {
 		if (!artillery_.expire(side, p_tick)) {

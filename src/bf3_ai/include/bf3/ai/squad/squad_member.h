@@ -40,6 +40,12 @@ public:
 	const WaypointList *waypoints() const { return waypoints_.get(); }
 	const Vec3 &ordered_goal() const { return ordered_; }
 	bool is_avoiding_artillery() const { return avoiding_artillery_; }
+	void set_is_idle(bool p_idle) { idle_ = p_idle; }
+	bool is_idle() const { return idle_; }
+	void set_force_path_update(bool p_force) { force_path_ = p_force; }
+	bool force_path_update() const { return force_path_; }
+	bool position_valid() const { return position_valid_; }
+	void reset();
 
 	void update(sim::Tick p_tick);
 	void update_formation_status();
@@ -91,6 +97,8 @@ private:
 	std::unique_ptr<WaypointList> waypoints_;
 	int waypoints_area_ = -1;
 	bool avoiding_artillery_ = false;
+	bool idle_ = false;
+	bool force_path_ = false;
 	Vec3 flee_{};
 };
 

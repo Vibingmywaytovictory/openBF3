@@ -469,6 +469,45 @@ bool SquadCoordinator::squad_has_position() const {
 	return !(distance_sq(squad_position_, Vec3{}) < kSquadPositionSetSq);
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (reset: the assignment, the orders and the
+// fire records cleared, the formation rejoins its leader, the need-orders timer restarts, every member resets).
+// STAND-IN: the formation keeps its slots, where the pin reassigns them. Settle: port SquadFormation::reassignSlots.
+void SquadCoordinator::reset(sim::Tick p_tick) {
+	area_ = nullptr;
+	order_ = SquadOrder::None;
+	request_order_ = SquadOrder::None;
+	mission_status_ = SquadMissionStatus::None;
+	formation_->join_squad_leader();
+	fires_.clear();
+	squad_position_ = {};
+	repair_requested_ = false;
+	repair_confirmed_ = false;
+	leader_goto_position_ = {};
+	reset_need_order_message_timer(p_tick);
+	roger_that_position_message_ = false;
+	for (const std::unique_ptr<SquadMember> &member : members_) {
+		member->reset();
+	}
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (removeSquadMemberFire: every fire record
+// of the member's player goes).
+void SquadCoordinator::remove_squad_member_fire(const SquadMember &p_member) {
+	const int player_id = p_member.player().id();
+	fires_.remove_if([player_id](const SquadMemberFire &p_fire) { return p_fire.player_id == player_id; });
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (removeAll: every member record goes).
+void SquadCoordinator::remove_all() {
+	for (const std::unique_ptr<SquadMember> &member : members_) {
+		if (formation_->is_in_formation(member->member_index())) {
+			formation_->leave_formation(member->member_index());
+		}
+	}
+	members_.clear();
+	leader_index_ = -1;
+}
+
 void SquadCoordinator::un_assign_squad() {
 	area_ = nullptr;
 	order_ = SquadOrder::None;
