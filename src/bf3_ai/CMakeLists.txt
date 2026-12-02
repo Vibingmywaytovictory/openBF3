@@ -262,4 +262,6 @@ target_sources(bf3_ai PRIVATE
     src/behaviour/patterns.cpp
     include/bf3/ai/behaviour/suicide.h
     src/behaviour/suicide.cpp
+    include/bf3/ai/behaviour/triggerable.h
+    src/behaviour/triggerable.cpp
 )

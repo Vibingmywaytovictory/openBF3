@@ -91,6 +91,9 @@ class PlanTriggerable {
 public:
 	virtual ~PlanTriggerable() = default;
 	virtual bool active() const = 0;
+	virtual float template_radius() const { return 0.0f; }
+	virtual Transform absolute_transformation() const { return {}; }
+	virtual Vec3 absolute_position() const { return {}; }
 };
 
 }

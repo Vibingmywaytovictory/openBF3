@@ -3,10 +3,13 @@
 #include "ai_bot_fake.h"
 #include "ai_plan_fakes.h"
 #include "bf3/ai/actionplan/conditions.h"
+#include "bf3/ai/actionplan/control_wrappers.h"
 #include "bf3/ai/actionplan/flow_control.h"
 #include "bf3/ai/actionplan/infantry_actions.h"
+#include "bf3/ai/actionplan/move_actions.h"
 #include "bf3/ai/behaviour/patterns.h"
 #include "bf3/ai/behaviour/suicide.h"
+#include "bf3/ai/behaviour/triggerable.h"
 
 #include <map>
 #include <memory>
@@ -277,5 +280,67 @@ TEST_SUITE("ai-pattern") {
 		CHECK_FALSE(pattern.is_initiated(3));
 		CHECK(behaviour->generate_plan(rig) == nullptr);
 		CHECK(rig.plan() == nullptr);
+	}
+
+	TEST_CASE("BBTriggerable and BBPTriggerable: no urge of its own, man-down bots only; the plan walks up to an "
+			  "inactive triggerable and uses it") {
+		struct Lever final : PlanTriggerable {
+			bool on = false;
+			Transform at;
+			bool active() const override { return on; }
+			float template_radius() const override { return 2.5f; }
+			Transform absolute_transformation() const override { return at; }
+			Vec3 absolute_position() const override { return at.trans; }
+		} lever;
+		lever.at.forward = { 0.0f, 0.0f, 3.0f };
+		lever.at.trans = { 10.0f, 1.0f, 20.0f };
+		test::Knowledge knowledge;
+		test::FakeObject soldier;
+		soldier.with_controls = true;
+		soldier.where = { 4.0f, 0.0f, 5.0f };
+		PatternRigBot rig;
+		rig.known = &knowledge.information;
+		rig.equipment = knowledge.soldier(soldier, 1);
+		std::unique_ptr<BBTriggerable> behaviour = create_triggerable(6, "BBPTriggerable", 0, nullptr, nullptr);
+		REQUIRE(behaviour->pattern() != nullptr);
+		BBPTriggerable &pattern = static_cast<BBPTriggerable &>(*behaviour->pattern());
+		CHECK(behaviour->calculate_urgency(rig, true, 5.0f) == 0.0f);
+		CHECK_FALSE(behaviour->is_applicable(nullptr, rig));
+		rig.down = true;
+		CHECK(behaviour->is_applicable(nullptr, rig));
+		rig.alive = false;
+		CHECK_FALSE(behaviour->is_applicable(nullptr, rig));
+
+		CHECK(behaviour->generate_plan(rig) == nullptr);
+		pattern.init(rig, &lever);
+		CHECK(rig.invalidations == 1);
+		CHECK(pattern.is_initiated(3));
+		CHECK(pattern.triggerable() == &lever);
+		BAPStatement *const plan = behaviour->generate_plan(rig);
+		REQUIRE(plan != nullptr);
+		CHECK(shape(*plan) == "InfoWrapper(While(Parallel(MoveTo,If(Trigger,-))))");
+		CHECK(plan->pattern_id() == 6);
+		CHECK(static_cast<const BAPIWIdle &>(*plan).info_type() == 4);
+		CHECK(static_cast<const BAPIWIdle &>(*plan).position().z == 5.0f);
+		CHECK(plan->controls() == 0x40Full);
+		const auto &loop = static_cast<const BAPFlowCWhile &>(static_cast<const BAPInfoWrapper &>(*plan).statement());
+		const auto &parallel = static_cast<const BAPCombinerParallel &>(*loop.loop());
+		const auto &move = static_cast<const BAPAMoveToFinding &>(parallel.statement(0));
+		CHECK(move.max_speed() == 5.0f);
+		CHECK(move.coordinate().x == 10.0f);
+		CHECK(move.coordinate().y == 1.0f);
+		CHECK(move.coordinate().z == 22.0f);
+		const auto &branch = static_cast<const BAPFlowCIf &>(parallel.statement(1));
+		const auto &trigger = static_cast<const BAPATrigger &>(*branch.true_statement());
+		CHECK(trigger.input_map() == PlayerInputMap::Use);
+		CHECK(trigger.controls() == 0x400ull);
+		CHECK(rig.request_clears == 2);
+		CHECK(behaviour->generate_plan(rig) == plan);
+
+		BBTriggerable::triggerables[3] = &lever;
+		behaviour->un_initialise(rig);
+		CHECK(BBTriggerable::triggerables.count(3) == 0);
+		CHECK_FALSE(pattern.is_initiated(3));
+		CHECK(behaviour->generate_plan(rig) == nullptr);
 	}
 }
