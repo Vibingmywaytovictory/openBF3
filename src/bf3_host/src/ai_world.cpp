@@ -1508,11 +1508,12 @@ struct HostAiBots::Impl {
 	std::array<SlotObject, kMaxAiSlots> soldiers;
 	std::array<Seat, kMaxAiSlots> seats;
 	ai::AIEventCourier events;
-	std::unique_ptr<ai::AIMain> main;
-	std::unique_ptr<ai::CommunicationHub> hub;
+	// WHY: the bots AIMain owns point at these, so they are declared first and destroyed last.
 	std::unique_ptr<ai::BotBehaviourManager> behaviours;
 	std::vector<ai::PatternSlot> patterns;
 	std::unique_ptr<ai::PatternHooks> pattern_hooks;
+	std::unique_ptr<ai::AIMain> main;
+	std::unique_ptr<ai::CommunicationHub> hub;
 
 	bool valid(int p_player_id) const { return p_player_id >= 0 && size_t(p_player_id) < view.states().size(); }
 
