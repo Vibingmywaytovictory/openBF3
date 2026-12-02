@@ -1,6 +1,8 @@
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/BAPInterpreter.cpp @c47317b
 #include "bf3/ai/interpreter/bap_interpreter.h"
 
+#include "bf3/ai/interpreter/boat_entries.h"
+#include "bf3/ai/interpreter/heli_entries.h"
 #include "bf3/ai/interpreter/infantry_entries.h"
 #include "bf3/ai/interpreter/move_entries.h"
 #include "bf3/ai/interpreter/turret_entries.h"
@@ -35,10 +37,10 @@ constexpr PlanEntryKind kKinds[] = {
 	{ "EntryPlaneMoveToObject", T::MoveToObject, D::Air },
 	{ "EntryPlaneAimAt", T::AimAt, D::Air },
 	{ "EntryPlaneResetControls", T::ResetControls, D::Air },
-	{ "EntryBoatMoveTo", T::MoveTo, D::Vehicle },
-	{ "EntryBoatMoveToObject", T::MoveToObject, D::Vehicle },
-	{ "EntryBoatMoveToDirection", T::MoveToDirection, D::Vehicle },
-	{ "EntryBoatResetControls", T::ResetControls, D::Vehicle },
+	{ "EntryBoatMoveTo", T::MoveTo, D::Vehicle, true },
+	{ "EntryBoatMoveToObject", T::MoveToObject, D::Vehicle, true },
+	{ "EntryBoatMoveToDirection", T::MoveToDirection, D::Vehicle, true },
+	{ "EntryBoatResetControls", T::ResetControls, D::Vehicle, true },
 	{ "EntryInfanteryMoveTo", T::MoveTo, D::Infantry, true },
 	{ "EntryInfanteryMoveToObject", T::MoveToObject, D::Infantry, true },
 	{ "EntryInfanteryMoveToDirection", T::MoveToDirection, D::Infantry, true },
@@ -57,12 +59,12 @@ constexpr PlanEntryKind kKinds[] = {
 	{ "EntryMoveToObjectMediumBoat", T::MoveToObject, D::Vehicle },
 	{ "EntryMoveToObjectMediumSoldier", T::MoveToObject, D::Infantry },
 	{ "EntryInfoWrapper", T::InfoWrapper, D::Any, true },
-	{ "EntryHeliMoveTo", T::MoveTo, D::Air },
-	{ "EntryHeliMoveToDirection", T::MoveToDirection, D::Air },
-	{ "EntryHeliMoveToObject", T::MoveToObject, D::Air },
+	{ "EntryHeliMoveTo", T::MoveTo, D::Air, true },
+	{ "EntryHeliMoveToDirection", T::MoveToDirection, D::Air, true },
+	{ "EntryHeliMoveToObject", T::MoveToObject, D::Air, true },
 	{ "EntryHeliAimAt", T::AimAt, D::Air },
-	{ "EntryHeliResetControls", T::ResetControls, D::Air },
-	{ "EntryHeliMoveAwayFromObject", T::MoveAwayFromObject, D::Air },
+	{ "EntryHeliResetControls", T::ResetControls, D::Air, true },
+	{ "EntryHeliMoveAwayFromObject", T::MoveAwayFromObject, D::Air, true },
 };
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotActionPlan/ @c47317b: the ten ported statements whose hasDefault is true.
@@ -350,6 +352,33 @@ std::unique_ptr<BAPEntry> create_plan_entry(std::string_view p_name, const AiSet
 	}
 	if (kind->name == "EntryTankMoveToDirection") {
 		return std::make_unique<EntryTankMoveToDirection>();
+	}
+	if (kind->name == "EntryBoatMoveTo") {
+		return std::make_unique<EntryBoatMoveTo>();
+	}
+	if (kind->name == "EntryBoatMoveToObject") {
+		return std::make_unique<EntryBoatMoveToObject>();
+	}
+	if (kind->name == "EntryBoatMoveToDirection") {
+		return std::make_unique<EntryBoatMoveToDirection>();
+	}
+	if (kind->name == "EntryBoatResetControls") {
+		return std::make_unique<EntryBoatResetControls>();
+	}
+	if (kind->name == "EntryHeliMoveTo") {
+		return std::make_unique<EntryHeliMoveTo>();
+	}
+	if (kind->name == "EntryHeliMoveToDirection") {
+		return std::make_unique<EntryHeliMoveToDirection>();
+	}
+	if (kind->name == "EntryHeliMoveToObject") {
+		return std::make_unique<EntryHeliMoveToObject>();
+	}
+	if (kind->name == "EntryHeliMoveAwayFromObject") {
+		return std::make_unique<EntryHeliMoveAwayFromObject>();
+	}
+	if (kind->name == "EntryHeliResetControls") {
+		return std::make_unique<EntryHeliResetControls>();
 	}
 	if (kind->name == "EntryInfanteryResetControls") {
 		return std::make_unique<EntryInfanteryResetControls>();

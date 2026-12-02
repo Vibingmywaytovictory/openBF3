@@ -180,6 +180,11 @@ public:
 	virtual bool is_finished(PlanBot &r_bot);
 	virtual Vec2 *first_point() = 0;
 	virtual Vec2 *second_point(bool &r_flag) = 0;
+	// STAND-IN: the pin leaves the two direction-move slots EntryBoatMoveToDirection calls pure and unrecovered; the
+	// first answers 0 and the second keeps the value. Settle: BAPAMoveToDirection's slots 10 and 11 once recovered.
+	virtual int direction_slot_10() const { return 0; }
+	virtual void set_direction_slot_11(int p_value) { slot_11_ = p_value; }
+	int direction_slot_11() const { return slot_11_; }
 
 	const Vec3 &point() const { return point_; }
 	float max_speed() const { return max_speed_; }
@@ -202,6 +207,7 @@ protected:
 	std::unique_ptr<BAPCondition> condition_;
 	Vec3 state_{};
 	bool flag_ = true;
+	int slot_11_ = 0;
 };
 
 class BAPAMoveToDirectionDirect final : public BAPAMoveToDirection {

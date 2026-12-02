@@ -4,6 +4,9 @@
 #include "bf3/ai/actionplan/conditions.h"
 #include "bf3/ai/actionplan/move_actions.h"
 #include "bf3/ai/actionplan/plan_world.h"
+#include "bf3/ai/actionplan/vehicle_actions.h"
+#include "bf3/ai/interpreter/boat_entries.h"
+#include "bf3/ai/interpreter/heli_entries.h"
 #include "bf3/ai/interpreter/infantry_control.h"
 #include "bf3/ai/interpreter/move_entries.h"
 #include "bf3/ai/vehicle/car_control.h"
@@ -267,5 +270,103 @@ TEST_SUITE("ai-interpreter") {
 		CHECK_FALSE(
 				update_infantry_move_to_pos_with_obstacles(r.bot, { 0.0f, 20.0f }, kNoHandle, none, nullptr, false));
 		CHECK(none.handle == kNoHandle);
+	}
+
+	TEST_CASE("BoatControl: the reset brakes a moving boat on a log curve and keeps the move open; the boat entries "
+			  "steer through the action status and the turn circle") {
+		Rig r;
+		r.hull.legs.velocity = { 0.0f, 0.0f, 6.0f };
+		EntryBoatResetControls reset;
+		BAPAResetControls all(true, false, false, 0);
+		bool ok = false;
+		bool finished = true;
+		CHECK(reset.execute(all, r.bot, ok, finished));
+		CHECK(ok);
+		CHECK_FALSE(finished);
+		CHECK(r.bot.controls.input(PlayerInputMap::Throttle) == doctest::Approx(-std::log10(55.0f)));
+		r.hull.legs.velocity = { 0.0f, 0.0f, 0.5f };
+		CHECK(reset.execute(all, r.bot, ok, finished));
+		CHECK(finished);
+		CHECK(r.bot.controls.input(PlayerInputMap::Throttle) == 0.0f);
+		BAPAResetControls fire(PlayerInputMap::Fire, 0);
+		r.bot.controls.set_input(PlayerInputMap::Fire, 1.0f);
+		CHECK(reset.execute(fire, r.bot, ok, finished));
+		CHECK(r.bot.controls.input(PlayerInputMap::Fire) == 0.0f);
+
+		EntryBoatMoveTo move_entry;
+		BAPAMoveToDirect move(r.bot, { 0.0f, 0.0f, 40.0f }, 5.0f, 1.0f, nullptr, 0u, 0);
+		CHECK(move_entry.execute(move, r.bot, ok, finished));
+		CHECK_FALSE(ok);
+		r.bot.move = &r.context;
+		r.memory.status = 1;
+		CHECK(move_entry.execute(move, r.bot, ok, finished));
+		CHECK(ok);
+		CHECK_FALSE(finished);
+		CHECK(r.context.situation.desired_speed == doctest::Approx(40.0f));
+		CHECK(move.previous_speed() == doctest::Approx(0.5f));
+		EntryBoatMoveToObject object_entry;
+		BAPAMoveToObjectDirect chase(r.bot, r.target_handle(), 30.0f, 5.0f, 1.0f, nullptr, 0u, 0);
+		CHECK(object_entry.execute(chase, r.bot, ok, finished));
+		CHECK(ok);
+		CHECK(finished);
+
+		EntryBoatMoveToDirection direction_entry;
+		r.bot.controls.set_input_is_mapped(PlayerInputMap::Throttle, true);
+		BAPAMoveToDirectionDirect turn(r.bot, { 30.0f, 0.0f, 30.0f }, { 1.0f, 0.0f, 0.0f }, 5.0f, 1.0f,
+				std::make_unique<BAPConFalse>(), nullptr, 0u, 0);
+		CHECK(direction_entry.execute(turn, r.bot, ok, finished));
+		CHECK(ok);
+		CHECK_FALSE(finished);
+		CHECK(turn.state().x == doctest::Approx(0.5f));
+		CHECK(r.bot.controls.input(PlayerInputMap::Throttle) != 0.0f);
+	}
+
+	TEST_CASE("HeliControl: the height hold, the yaw turn, the reset and the Heli move entries on BF2's 3-D moves") {
+		Rig r;
+		r.hull.legs.velocity = {};
+		PlanInput &in = r.bot.controls;
+		CHECK(heli_goto_height(r.bot, 20.0f, {}));
+		CHECK(in.input(PlayerInputMap::Throttle) == 1.0f);
+		CHECK(heli_goto_height(r.bot, -20.0f, {}));
+		CHECK(in.input(PlayerInputMap::Throttle) == 0.0f);
+		CHECK(heli_turn_towards_direction(r.bot, { 1.0f, 0.0f, 0.0f }, {}) == doctest::Approx(90.0f));
+		CHECK(in.input(PlayerInputMap::Yaw) == -1.0f);
+		CHECK(heli_turn_towards_direction(r.bot, { 0.0f, 0.0f, 1.0f }, {}) == doctest::Approx(0.0f));
+		in.set_input(PlayerInputMap::Throttle, 1.0f);
+		in.set_input(PlayerInputMap::FlareFire, 1.0f);
+		CHECK(heli_reset_controls(r.bot, true, false, true));
+		CHECK(in.input(PlayerInputMap::Throttle) == 0.0f);
+		CHECK(in.input(PlayerInputMap::FlareFire) == 0.0f);
+
+		bool ok = false;
+		bool finished = true;
+		EntryHeliMoveTo move_entry;
+		BAPAMoveTo3d move(r.bot, { 0.0f, 30.0f, 200.0f }, 30.0f, 5.0f, nullptr, 0u, 25.0f, 0);
+		CHECK(move_entry.execute(move, r.bot, ok, finished));
+		CHECK(ok);
+		CHECK_FALSE(finished);
+		CHECK(in.input(PlayerInputMap::Throttle) == 1.0f);
+		EntryHeliMoveToObject object_entry;
+		BAPAMoveTo3dObject chase(
+				r.bot, r.target_handle(), 1.0f, 30.0f, 5.0f, 25.0f, std::make_unique<BAPConTrue>(), 0u, 0);
+		CHECK(object_entry.execute(chase, r.bot, ok, finished));
+		CHECK(ok);
+		CHECK(finished);
+		EntryHeliMoveAwayFromObject away_entry;
+		BAPAMoveAwayFrom3dObject near(r.bot, r.target_handle(), 40.0f, nullptr, 0u, 0);
+		CHECK(away_entry.execute(near, r.bot, ok, finished));
+		CHECK_FALSE(finished);
+		BAPAMoveAwayFrom3dObject far(r.bot, r.target_handle(), 5.0f, nullptr, 0u, 0);
+		CHECK(away_entry.execute(far, r.bot, ok, finished));
+		CHECK(finished);
+		EntryHeliMoveToDirection direction_entry;
+		BAPAMoveTo3dDirection ahead(50.0f, 30.0f, 5.0f, nullptr, 0u, 40.0f, 0);
+		CHECK(direction_entry.execute(ahead, r.bot, ok, finished));
+		CHECK(ok);
+		EntryHeliResetControls reset;
+		BAPAResetControls all(true, true, true, 0);
+		CHECK(reset.execute(all, r.bot, ok, finished));
+		CHECK(ok);
+		CHECK(finished);
 	}
 }
