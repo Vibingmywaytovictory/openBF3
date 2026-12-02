@@ -135,6 +135,8 @@ protected:
 	// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviour/BotBehaviour.cpp @c47317b (the constructor's 1e-5f).
 	PerBot<float> active_urgency_{ 1e-5f };
 	const UrgeCurve *curve_ = nullptr;
+	// STAND-IN: a target never written reads kNoHandle, where the pin's RunOverSoldier, C4 and Triggerable leave theirs
+	// uninitialised. Settle: none possible, the pin's value there is indeterminate.
 	PerBot<uint32_t> targets_{ kNoHandle };
 };
 

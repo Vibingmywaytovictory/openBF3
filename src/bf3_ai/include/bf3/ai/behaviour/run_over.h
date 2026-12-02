@@ -20,6 +20,8 @@ public:
 
 private:
 	int pattern_id_ = 0;
+	// STAND-IN: a target never written reads kNoHandle, where the pin leaves the array uninitialised. Settle: none
+	// possible, the pin's value there is indeterminate.
 	PerBot<uint32_t> target_{ kNoHandle };
 };
 
