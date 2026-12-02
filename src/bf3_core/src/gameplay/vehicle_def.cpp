@@ -1,5 +1,6 @@
 #include "bf3/core/gameplay/vehicle_def.h"
 
+#include "bf3/core/gameplay/weapon_resolver.h"
 #include "bf3/core/ids.h"
 #include "bf3/core/level/level_transform.h"
 #include "ebx_fields.h"
@@ -525,6 +526,23 @@ Result<VehicleDef> read_vehicle_def(
 			const EbxStruct d = node.data.data();
 			w.damage_giver_name = text(budget, d, "DamageGiverName");
 			w.firing = ref_name(budget, p_db, d, "WeaponFiring");
+			if (const std::optional<EbxInstance> firing = p_db.follow(d, "WeaponFiring");
+					firing && budget.take_type(firing->data())) {
+				if (const std::optional<EbxInstance> primary = p_db.follow(firing->data(), "PrimaryFire");
+						primary && budget.take_type(primary->data())) {
+					w.fire_input_action = text(budget, primary->data(), "FireLogic.FireInputAction");
+				}
+			}
+			// STAND-IN: of a vehicle weapon's CustomWeaponType only a LaserPainterData is read; other locking vehicle
+			// weapons do not lock. Settle: the R-G5 lock rules for vehicle seats.
+			if (const std::optional<EbxInstance> custom = p_db.follow(d, "CustomWeaponType");
+					custom && custom->is_a("LaserPainterData") && budget.take_type(custom->data())) {
+				Result<LockingWeapon> painter = read_locking_weapon_data(p_db, *custom);
+				if (!painter) {
+					return error_at("vehicle " + name + ": " + w.damage_giver_name, painter.error());
+				}
+				w.painter = *painter;
+			}
 			w.classification = text(budget, d, "Classification");
 			w.seat = seat_index(layout.seat_of(at));
 			w.turret = turret_index(layout.aiming(at));
@@ -542,6 +560,14 @@ Result<VehicleDef> read_vehicle_def(
 				out.seats[static_cast<size_t>(w.seat)].weapons.push_back(static_cast<int>(out.weapons.size()));
 			}
 			out.weapons.push_back(std::move(w));
+		} else if (node.data.is_a("RadarSweepComponentData") &&
+				boolean(node.data.data(), "SweepForControllables").value_or(false)) {
+			VehicleRadarSweepDef sweep;
+			sweep.seat = seat_index(layout.enclosing(at, Role::Seat));
+			sweep.radius = static_cast<float>(number_or(node.data.data(), "ControllableSweepRadius", 0));
+			sweep.interval = static_cast<float>(number_or(node.data.data(), "ControllableSweepInterval", 0));
+			sweep.speed_threshold = static_cast<float>(number_or(node.data.data(), "ControllableSpeedThreshold", 0));
+			out.radar_sweeps.push_back(sweep);
 		} else if (node.role == Role::ExitPoint) {
 			out.exit_points.push_back(model_transform(node.frame));
 		} else if (node.role == Role::Mesh) {

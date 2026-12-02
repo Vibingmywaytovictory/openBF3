@@ -104,6 +104,8 @@ struct VehicleWeaponDef {
 	float overheat_drop_multiplier = 1;
 	std::vector<int> stances;
 	uint32_t item_hash = 0;
+	std::string fire_input_action;
+	LockingWeapon painter;
 };
 
 struct VehicleSeatDef {
@@ -119,6 +121,13 @@ struct VehicleSeatDef {
 	int stance_count = 1;
 	std::vector<int> weapons;
 	std::vector<VehicleCameraDef> cameras;
+};
+
+struct VehicleRadarSweepDef {
+	int seat = -1;
+	float radius = 0;
+	float interval = 0;
+	float speed_threshold = 0;
 };
 
 struct VehiclePartTurretDef {
@@ -197,6 +206,7 @@ struct VehicleDef {
 	std::vector<VehiclePartTurretDef> part_turrets;
 	std::vector<uint16_t> unheld_parts;
 	std::vector<VehicleWeaponDef> weapons;
+	std::vector<VehicleRadarSweepDef> radar_sweeps;
 	size_t components = 0;
 
 	float max_zone_health() const;

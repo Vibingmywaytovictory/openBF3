@@ -52,6 +52,8 @@ public:
 	void clear();
 
 	void set_lock_candidates(std::span<const sim::weapons::LockCandidate> p_candidates);
+	void set_seat_painters(std::span<const sim::weapons::PainterSource> p_seats);
+	void set_seat_sweeps(std::span<const sim::weapons::SweepSource> p_seats);
 	bool aim_lock(uint8_t p_slot, uint8_t p_team, uint16_t p_def, uint8_t p_variant, const sim::Vec3 &p_eye,
 			const sim::Vec3 &p_forward, bool p_zoom, const sim::CollisionWorld *p_world);
 	uint32_t launch_target(uint8_t p_slot, uint16_t p_def, uint8_t p_variant);
@@ -90,8 +92,10 @@ private:
 	std::array<uint16_t, net::kMaxSlots> lock_defs_{};
 	LockGuidance guidance_;
 	sim::weapons::LaserPainters painters_;
+	std::vector<sim::weapons::PainterSource> seat_painters_;
 	std::vector<sim::weapons::LockCandidate> marked_;
 	sim::weapons::RadarSweeps sweeps_;
+	std::vector<sim::weapons::SweepSource> seat_sweeps_;
 	std::vector<sim::weapons::SweepSubject> sweep_subjects_;
 	std::vector<sim::weapons::SweepHit> sweep_hits_;
 	mutable GadgetStats stats_;

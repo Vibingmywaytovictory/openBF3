@@ -2869,7 +2869,8 @@ TEST_SUITE("tables-unlocks") {
 		const auto summary = [&](const char *p_mode, const VehicleDef &p_def) {
 			std::string names;
 			for (const VehicleWeaponDef &w : p_def.weapons) {
-				names += " [" + w.damage_giver_name + " seat " + std::to_string(w.seat) + "]";
+				names += " [" + w.damage_giver_name + " seat " + std::to_string(w.seat) + " " + w.fire_input_action +
+						"]";
 			}
 			std::printf("unlocks: %s: M1A2 %zu seats, %zu turrets, %zu components;%s\n", p_mode, p_def.seats.size(),
 					p_def.turrets.size(), p_def.components, names.c_str());
@@ -2883,6 +2884,9 @@ TEST_SUITE("tables-unlocks") {
 		CHECK_MESSAGE(stats.seats.size() == 2u, "vector 1: no stored stats, no seat 2");
 		CHECK(stats.components == plain->components);
 		CHECK(stats.weapons.size() == plain->weapons.size());
+		for (const VehicleWeaponDef &w : stats.weapons) {
+			CHECK_MESSAGE(w.fire_input_action == "EIAFire", w.damage_giver_name);
+		}
 		CHECK(load("none").components == plain->components);
 
 		for (const char *mode : { "all", "common", "list\nMbtTankCommander" }) {
@@ -2895,6 +2899,7 @@ TEST_SUITE("tables-unlocks") {
 			const VehicleWeaponDef *citv = weapon(d, "M1A2 CITV Laser Designator");
 			REQUIRE(citv != nullptr);
 			CHECK(citv->seat == 2);
+			CHECK_MESSAGE(citv->fire_input_action == "EIAUndefined", "R12-U-seat A4: no key fires the painter");
 			CHECK(citv->turret >= 0);
 			CHECK(d.turrets.size() == stats.turrets.size() + 3u);
 			REQUIRE_FALSE(d.seats[2].cameras.empty());
@@ -2928,7 +2933,9 @@ TEST_SUITE("tables-unlocks") {
 		CHECK_MESSAGE(everything.seats.size() == 3u, "vector 6: every unlock held");
 		CHECK(weapon(everything, "M1A2 Coax LMG") != nullptr);
 		CHECK(weapon(everything, "M1A2 Coax HMG") != nullptr);
-		CHECK(weapon(everything, "M1A2 Smoke Launcher") != nullptr);
+		const VehicleWeaponDef *smoke = weapon(everything, "M1A2 Smoke Launcher");
+		REQUIRE(smoke != nullptr);
+		CHECK_MESSAGE(smoke->fire_input_action == "EIAFireCountermeasure", "R3-G2 D2: smoke on its own input");
 		CHECK_MESSAGE(load("stats\nPlayer.EnableAllUnlocks 1\nPlayer.DisableAllUnlocks 1").seats.size() == 2u,
 				"A a: DisableAllUnlocks first");
 	}

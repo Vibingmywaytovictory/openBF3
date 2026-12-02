@@ -137,7 +137,7 @@ void ServerGadgets::step(sim::Tick p_tick, const sim::CollisionWorld *p_world,
 					sw::SweepSubject{ uint8_t(i), s.team, s.state->position, core::vec::length(s.state->velocity) });
 		}
 	}
-	sweeps_.step(field_.defs(), field_.live(), sweep_subjects_, sweep_hits_);
+	sweeps_.step(field_.defs(), field_.live(), seat_sweeps_, sweep_subjects_, sweep_hits_);
 	stats_.radar_sweeps = sweeps_.sweep_count();
 	stats_.sweep_hits += sweep_hits_.size();
 	receivers_.clear();
@@ -288,7 +288,9 @@ void ServerGadgets::owner_died(uint8_t p_slot, sim::Tick p_tick) {
 void ServerGadgets::clear() {
 	field_.clear();
 	painters_.clear();
+	seat_painters_.clear();
 	sweeps_.clear();
+	seat_sweeps_.clear();
 	sweep_hits_.clear();
 	pending_.clear();
 	ownerless_.clear();

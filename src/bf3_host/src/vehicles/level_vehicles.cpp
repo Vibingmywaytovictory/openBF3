@@ -95,12 +95,14 @@ struct WeaponKey {
 	std::string firing;
 	float reload = 1;
 	float overheat = 1;
+	bool painter = false;
 	bool operator==(const WeaponKey &) const = default;
 };
 
 uint16_t vehicle_weapon(const LevelDatabase &p_db, const sim::vehicles::ArmamentWeapon &p_weapon,
-		std::vector<WeaponKey> &r_keys, LevelVehicles &r_out) {
-	const WeaponKey key{ p_weapon.firing, p_weapon.reload_time_multiplier, p_weapon.overheat_drop_multiplier };
+		const core::gameplay::LockingWeapon &p_painter, std::vector<WeaponKey> &r_keys, LevelVehicles &r_out) {
+	const WeaponKey key{ p_weapon.firing, p_weapon.reload_time_multiplier, p_weapon.overheat_drop_multiplier,
+		p_painter.present };
 	const auto known = std::find(r_keys.begin(), r_keys.end(), key);
 	if (known != r_keys.end()) {
 		return uint16_t(known - r_keys.begin());
@@ -115,6 +117,9 @@ uint16_t vehicle_weapon(const LevelDatabase &p_db, const sim::vehicles::Armament
 	fire.reload_time = sim::vehicles::vehicle_reload_seconds(fire.reload_time, key.reload);
 	fire.reload_time_bullets_left = sim::vehicles::vehicle_reload_seconds(fire.reload_time_bullets_left, key.reload);
 	fire.heat_drop_per_second = sim::vehicles::vehicle_heat_drop_per_second(fire.heat_drop_per_second, key.overheat);
+	if (p_painter.present) {
+		def->locking = p_painter;
+	}
 	r_keys.push_back(key);
 	r_out.weapons.push_back(std::move(*def));
 	return uint16_t(r_out.weapons.size() - 1);
@@ -226,6 +231,14 @@ core::Result<std::shared_ptr<const LevelVehicles>> load_level_vehicles(const Lev
 			k.max_players = def->max_players;
 			k.minimap_icon = def->minimap_icon;
 			k.interaction_offset = def->interaction_offset;
+			for (const core::gameplay::VehicleRadarSweepDef &r : def->radar_sweeps) {
+				if (r.seat < int(k.seats) && std::isfinite(r.radius) && r.radius > 0.0f && std::isfinite(r.interval) &&
+						r.interval > 0.0f && std::isfinite(r.speed_threshold)) {
+					k.radar_sweeps.push_back(LevelRadarSweep{ int8_t(r.seat),
+							sim::weapons::RadarSweepDef{ r.radius, sim::weapons::seconds_to_units(double(r.interval)),
+									r.speed_threshold } });
+				}
+			}
 			// INFERRED: a vehicle can be entered within the largest of its seats' EntryRadius from its centre.
 			// Settle: a note on the use key's entry test.
 			for (const core::gameplay::VehicleSeatDef &seat : def->seats) {
@@ -236,7 +249,10 @@ core::Result<std::shared_ptr<const LevelVehicles>> load_level_vehicles(const Lev
 				out->notes.push_back("vehicle " + s.blueprint + " unarmed: " + armament.error().message);
 			} else {
 				for (const sim::vehicles::ArmamentWeapon &w : armament->weapons) {
-					k.weapon_defs.push_back(vehicle_weapon(p_db, w, weapon_keys, *out));
+					k.weapon_defs.push_back(vehicle_weapon(p_db, w,
+							w.source < def->weapons.size() ? def->weapons[w.source].painter
+														   : core::gameplay::LockingWeapon{},
+							weapon_keys, *out));
 				}
 				k.armament = std::make_shared<const sim::vehicles::VehicleArmament>(std::move(*armament));
 			}

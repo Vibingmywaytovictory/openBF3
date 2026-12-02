@@ -254,24 +254,41 @@ struct PaintedTarget {
 	SimTime until = 0;
 };
 
+inline constexpr uint32_t kVehicleSensorKeyBase = 0x10000u;
+inline constexpr uint32_t kVehicleSensors = 8u;
+
+constexpr uint32_t vehicle_sensor_key(uint32_t p_vehicle, uint32_t p_sensor) {
+	return kVehicleSensorKeyBase + p_vehicle * kVehicleSensors + p_sensor;
+}
+
+struct PainterSource {
+	uint32_t key = 0;
+	LaserPainterDef painter;
+	LockAim aim;
+};
+
 class LaserPainters {
 public:
 	void step(std::span<const GadgetDef> p_defs, std::span<const Deployable> p_live,
 			std::span<const LockCandidate> p_candidates, const CollisionWorld *p_world, SimTime p_now,
 			LockStepStats *r_stats = nullptr);
+	void step(std::span<const GadgetDef> p_defs, std::span<const Deployable> p_live,
+			std::span<const PainterSource> p_seats, std::span<const LockCandidate> p_candidates,
+			const CollisionWorld *p_world, SimTime p_now, LockStepStats *r_stats = nullptr);
 	bool painted(uint32_t p_id, SimTime p_now) const;
 	void mark(std::span<LockCandidate> r_candidates, SimTime p_now) const;
-	const LockState *lock_of(uint16_t p_designator) const;
+	const LockState *lock_of(uint32_t p_designator) const;
 	std::span<const PaintedTarget> painted() const { return painted_; }
 	void clear();
 
 private:
 	struct Designator {
-		uint16_t id = 0;
+		uint32_t id = 0;
 		LockState lock;
 	};
 	std::vector<Designator> designators_;
 	std::vector<PaintedTarget> painted_;
+	std::vector<PainterSource> sources_;
 };
 
 struct SweepSubject {
@@ -284,24 +301,40 @@ struct SweepSubject {
 struct SweepHit {
 	uint8_t target = 0;
 	uint8_t owner = 0;
-	uint16_t sensor = 0;
+	uint32_t sensor = 0;
+};
+
+struct SweepSource {
+	uint32_t key = 0;
+	RadarSweepDef sweep;
+	Vec3 position{};
+	uint8_t team = 0;
+	uint8_t owner = 0;
 };
 
 bool sweeps(const RadarSweepDef &p_sweep, const Deployable &p_sensor, const SweepSubject &p_subject);
+bool sweeps(const RadarSweepDef &p_sweep, const Vec3 &p_position, uint8_t p_team, const SweepSubject &p_subject);
 
 class RadarSweeps {
 public:
 	void step(std::span<const GadgetDef> p_defs, std::span<const Deployable> p_live,
 			std::span<const SweepSubject> p_subjects, std::vector<SweepHit> &r_hits);
+	void step(std::span<const GadgetDef> p_defs, std::span<const Deployable> p_live,
+			std::span<const SweepSource> p_seats, std::span<const SweepSubject> p_subjects,
+			std::vector<SweepHit> &r_hits);
 	uint64_t sweep_count() const { return sweeps_; }
-	void clear() { sensors_.clear(); }
+	void clear() {
+		sensors_.clear();
+		sources_.clear();
+	}
 
 private:
 	struct Sensor {
-		uint16_t id = 0;
+		uint32_t id = 0;
 		SimTime timer = 0;
 	};
 	std::vector<Sensor> sensors_;
+	std::vector<SweepSource> sources_;
 	uint64_t sweeps_ = 0;
 };
 

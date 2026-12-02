@@ -112,8 +112,10 @@ void VehicleGunnery::fire(sim::Tick p_tick, size_t p_vehicle, const LevelVehicle
 		if (def < heat_rules_.size()) {
 			sim::vehicles::overheat_tick(mount.heat, heat_rules_[def], sim::kTickSeconds);
 		}
-		// STAND-IN: only a seat's stance-0 weapons fire, all on its fire button. Settle: the seat's weapon switching data.
-		if (def == kNoVehicleWeapon || occupant == 0xFF || seat >= p_commands.size() ||
+		// STAND-IN: only a seat's stance-0 weapons fire, the EIAFire ones on its fire button. Settle: the seat's weapon
+		// switching data and each FireInputAction's key.
+		// SOURCE: notes R12-U-seat B3, R3-G2 D2 (a weapon whose FireInputAction is not EIAFire does not fire on it).
+		if (def == kNoVehicleWeapon || occupant == 0xFF || seat >= p_commands.size() || !weapon.on_fire ||
 				!sim::vehicles::weapon_in_stance(weapon, 0)) {
 			mount.occupant = 0xFF;
 			continue;

@@ -961,6 +961,18 @@ void Gunplay::set_lock_candidates(std::span<const sw::LockCandidate> p_candidate
 	impl_->gadgets->set_lock_candidates(p_candidates);
 }
 
+void Gunplay::set_seat_painters(std::span<const sw::PainterSource> p_seats) {
+	impl_->gadgets->set_seat_painters(p_seats);
+}
+
+void Gunplay::set_seat_sweeps(std::span<const sw::SweepSource> p_seats) {
+	impl_->gadgets->set_seat_sweeps(p_seats);
+}
+
+const sw::LaserPainters &Gunplay::painters() const {
+	return impl_->gadgets->painters();
+}
+
 const sw::WeaponLockState &Gunplay::lock_state(uint8_t p_slot) const {
 	return impl_->gadgets->lock(p_slot);
 }

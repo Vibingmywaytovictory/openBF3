@@ -152,6 +152,8 @@ public:
 	std::span<const sim::vehicles::VehicleTarget> targets() const { return targets_; }
 	std::span<const sim::weapons::PackVehicle> pack_vehicles() const { return pack_vehicles_; }
 	std::span<const sim::weapons::LockCandidate> lock_candidates() const { return lock_candidates_; }
+	std::span<const sim::weapons::PainterSource> seat_painters() const { return seat_painters_; }
+	std::span<const sim::weapons::SweepSource> seat_sweeps() const { return seat_sweeps_; }
 	bool hidden_crew(size_t p_slot) const;
 	const VehicleGunnery &gunnery() const { return gunnery_; }
 	void end_gunnery_interval() { gunnery_.end_snapshot_interval(); }
@@ -194,6 +196,7 @@ private:
 	float wreck_amount(const sim::weapons::DamageEvent &p_event, uint8_t p_hull_property) const;
 	void push(const sim::weapons::ProjectileStepOutput &p_out, const sim::weapons::WeaponTable *p_table);
 	void refresh_targets();
+	void add_seat_sensors(size_t p_slot, const LevelVehicleKind &p_kind, const core::Transform &p_hull);
 	void refresh_obstacles();
 	net::VehicleWire wire_of(size_t p_vehicle, const sim::VehicleState &p_state) const;
 	sim::Vec3 hull_centre(size_t p_vehicle) const;
@@ -224,6 +227,13 @@ private:
 	std::vector<sim::vehicles::VehicleTarget> targets_;
 	std::vector<sim::weapons::PackVehicle> pack_vehicles_;
 	std::vector<sim::weapons::LockCandidate> lock_candidates_;
+	struct SeatPainterDef {
+		uint8_t weapon = 0;
+		sim::weapons::LaserPainterDef painter;
+	};
+	std::vector<std::vector<SeatPainterDef>> kind_painters_;
+	std::vector<sim::weapons::PainterSource> seat_painters_;
+	std::vector<sim::weapons::SweepSource> seat_sweeps_;
 	std::vector<VehicleStrike> strikes_;
 	std::vector<sim::weapons::DamageEvent> crew_kills_;
 	std::vector<sim::weapons::DamageEvent> run_overs_;

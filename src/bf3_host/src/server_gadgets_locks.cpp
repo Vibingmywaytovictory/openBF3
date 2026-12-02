@@ -54,9 +54,18 @@ void ServerGadgets::set_lock_candidates(std::span<const sw::LockCandidate> p_can
 	guidance_.set(marked_);
 }
 
+void ServerGadgets::set_seat_painters(std::span<const sw::PainterSource> p_seats) {
+	seat_painters_.assign(p_seats.begin(), p_seats.end());
+}
+
+void ServerGadgets::set_seat_sweeps(std::span<const sw::SweepSource> p_seats) {
+	seat_sweeps_.assign(p_seats.begin(), p_seats.end());
+}
+
 void ServerGadgets::paint(const sim::CollisionWorld *p_world) {
 	sw::LockStepStats s;
-	painters_.step(field_.defs(), field_.live(), guidance_.candidates(), p_world, sw::tick_end(tick_), &s);
+	painters_.step(
+			field_.defs(), field_.live(), seat_painters_, guidance_.candidates(), p_world, sw::tick_end(tick_), &s);
 	stats_.paint_samples += s.samples;
 	stats_.lock_rays += s.rays;
 }

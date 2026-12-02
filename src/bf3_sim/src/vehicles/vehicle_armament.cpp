@@ -140,6 +140,8 @@ core::Result<VehicleArmament> build_vehicle_armament(const core::gameplay::Vehic
 		a.impulse_strength = w.impulse_strength;
 		a.reload_time_multiplier = w.reload_time_multiplier;
 		a.overheat_drop_multiplier = w.overheat_drop_multiplier;
+		a.on_fire = w.fire_input_action == kFireInputAction;
+		a.source = uint16_t(i);
 		if (!w.stances.empty()) {
 			a.stance_mask = 0;
 			for (const int s : w.stances) {
@@ -149,6 +151,18 @@ core::Result<VehicleArmament> build_vehicle_armament(const core::gameplay::Vehic
 			}
 		}
 		out.weapons.push_back(std::move(a));
+	}
+	// INFERRED: a yaw body aims the barrel of its seat's weapon on a child body, which can sit turned on it (the CITV's
+	// painter by 48.7 deg). Settle: how BF3 turns a seat's mouse input into the body's RotationInput (R3-G2 NOT FOUND).
+	for (const ArmamentWeapon &weapon : out.weapons) {
+		const int child = weapon.frame_turret;
+		const int body = child >= 0 ? out.turrets[size_t(child)].parent : -1;
+		if (body < 0 || out.turrets[size_t(body)].aim != TurretAimAxis::Yaw ||
+				out.turrets[size_t(body)].seat != weapon.seat || out.turrets[size_t(body)].sight_yaw != 0.0f) {
+			continue;
+		}
+		const core::Vec3 barrel = out.turrets[size_t(child)].frame.then_inner(weapon.frame).forward;
+		out.turrets[size_t(body)].sight_yaw = std::atan2(barrel[0], barrel[2]);
 	}
 	for (const core::gameplay::VehicleSeatDef &s : p_def.seats) {
 		out.seat_stances.push_back(uint8_t(std::clamp(s.stance_count, 1, 8)));
@@ -191,7 +205,7 @@ float aim_error(
 	const float z = vec::dot(p_direction, p_rest.forward);
 	float desired = p_angle;
 	if (p_turret.aim == TurretAimAxis::Yaw) {
-		desired = std::atan2(x, z);
+		desired = std::atan2(x, z) - p_turret.sight_yaw;
 	} else if (p_turret.aim == TurretAimAxis::Pitch) {
 		desired = std::atan2(-y, std::sqrt(x * x + z * z));
 	}

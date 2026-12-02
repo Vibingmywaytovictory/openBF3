@@ -10304,3 +10304,214 @@ TEST_SUITE("host-vehicles-entry-reach") {
 		tdm::check_install_unchanged(*level);
 	}
 }
+
+TEST_SUITE("host-vehicles-commander") {
+	TEST_CASE("vehicles: MP_007 ConquestSmall0 under unlock mode all: the M1A2 commander seat takes a third soldier "
+			  "by E, its CITV turret turns to his aim, its painter never fires and paints the vehicle it holds in "
+			  "its sights (notes R12-U-unlocks D, R12-U-seat A, B1, B3, D2)") {
+		tdm::TdmLevel *level = tdm::load_conquest_unlocked_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		const host::LevelVehicles &lv = *level->shared->vehicles;
+		const auto m1a2 = std::find_if(lv.kinds.begin(), lv.kinds.end(),
+				[](const host::LevelVehicleKind &p_k) { return p_k.blueprint == "vehicles/m1a2/m1abrams"; });
+		REQUIRE(m1a2 != lv.kinds.end());
+		REQUIRE_MESSAGE(m1a2->seats == 3u, "R12-U-seat A: mode all holds mbttankcommander, so seat 2 exists");
+		REQUIRE(m1a2->armament != nullptr);
+		std::optional<size_t> painter, citv_yaw;
+		for (size_t w = 0; w < m1a2->armament->weapons.size(); ++w) {
+			const sim::vehicles::ArmamentWeapon &a = m1a2->armament->weapons[w];
+			if (a.seat == 2 && !a.on_fire) {
+				painter = w;
+			}
+		}
+		for (size_t t = 0; t < m1a2->armament->turrets.size(); ++t) {
+			const sim::vehicles::ArmamentTurret &a = m1a2->armament->turrets[t];
+			if (a.seat == 2 && a.parent >= 0 && m1a2->armament->turrets[size_t(a.parent)].seat != 2 && !citv_yaw) {
+				citv_yaw = t;
+			}
+		}
+		REQUIRE_MESSAGE(painter.has_value(), "the CITV laser designator, FireInputAction EIAUndefined, on seat 2");
+		REQUIRE_MESSAGE(citv_yaw.has_value(), "the CITV yaw body under the turret, driven from seat 2");
+		REQUIRE_MESSAGE(m1a2->radar_sweeps.size() == 1u, "R12-U-seat A1: the commander entry's proximity scanner");
+		CHECK(m1a2->radar_sweeps[0].seat == 2);
+		CHECK(m1a2->radar_sweeps[0].sweep.radius == doctest::Approx(25.0f));
+
+		std::unique_ptr<Match> m = start_match(*level, false, 151u, 0, 1);
+		for (const char *name : { "a", "b", "c", "d", "e", "f" }) {
+			m->join(name).ready();
+		}
+		REQUIRE(wait_in_round(*m));
+		REQUIRE(m->until(
+				[&] {
+					return std::all_of(m->peers.begin(), m->peers.end(),
+							[&](const auto &p_peer) { return is_alive(m->state(p_peer->slot())); });
+				},
+				900));
+		const uint8_t us = m->rules().team_of(uint8_t(m->peers[0]->slot()));
+		std::vector<size_t> crew{ 0 };
+		for (size_t i = 1; i < m->peers.size() && crew.size() < 3; ++i) {
+			if (m->rules().team_of(uint8_t(m->peers[i]->slot())) == us) {
+				crew.push_back(i);
+			}
+		}
+		REQUIRE(crew.size() == 3u);
+
+		VehicleWatch watch;
+		const uint32_t watcher = m->peers[0]->peer();
+		std::optional<uint16_t> tank;
+		REQUIRE(m->until(
+				[&] {
+					watch.take(m->out, watcher);
+					for (const net::VehicleWire &w : watch.latest) {
+						if (!tank && lv.kinds[lv.spawners[w.spawner].kind].blueprint == "vehicles/m1a2/m1abrams" &&
+								parked_upright(w.state.body.rotation, w.state.body.linear_velocity)) {
+							tank = w.spawner;
+						}
+					}
+					return tank.has_value();
+				},
+				sim::seconds_to_ticks(tdm::latest_initial_delay(lv)) + 600u));
+		const auto wire = [&] {
+			watch.take(m->out, watcher);
+			return *watch.of(*tank);
+		};
+		const auto hull = [&]() -> const host::ServerVehicle & {
+			return m->server.view().server_vehicles()->vehicles()[*tank];
+		};
+		const auto seat_of = [&](int p_slot) -> std::optional<uint8_t> {
+			const host::ServerVehicle &v = hull();
+			for (uint8_t k = 0; k < v.occupants.size(); ++k) {
+				if (v.occupants[k] == uint8_t(p_slot)) {
+					return k;
+				}
+			}
+			return std::nullopt;
+		};
+		const auto press_use = [&](size_t p_peer) {
+			const sim::Tick at = m->now() + kUseLead;
+			const sim::Vec3 centre = wire().state.body.com_position;
+			m->scripts[p_peer] = [&m, at, centre](sim::Tick p_tick, const sim::SoldierState &p_state) {
+				return aim_command(
+						*m, p_tick, p_state, centre, p_state.target_pose, p_tick == at ? sim::buttons::kUse : 0u);
+			};
+			m->ticks(kUseGap);
+			m->scripts[p_peer] = nullptr;
+		};
+		float side = 2.2f;
+		for (size_t k = 0; k < crew.size(); ++k, side = -side) {
+			m->teleport(*m->peers[crew[k]], beside_hull(*m, wire(), side));
+			m->ticks(10);
+			press_use(crew[k]);
+			REQUIRE_MESSAGE(seat_of(m->peers[crew[k]]->slot()) == std::optional<uint8_t>(uint8_t(k)),
+					"R12-U-seat D2: E takes the first allowed seat, driver, gunner, then commander");
+		}
+
+		std::optional<size_t> enemy;
+		for (size_t i = 1; i < m->peers.size() && !enemy; ++i) {
+			const uint8_t team = m->rules().team_of(uint8_t(m->peers[i]->slot()));
+			enemy = team != us && team != 0 ? std::optional<size_t>(i) : enemy;
+		}
+		REQUIRE(enemy.has_value());
+		const int walker = m->peers[*enemy]->slot();
+		const sim::Vec3 hull_at = wire().state.body.com_position;
+		m->teleport(*m->peers[*enemy], beside_hull(*m, wire(), 12.0f));
+		m->ticks(10);
+		const uint64_t sweeps0 = m->server.gunplay()->gadget_stats().radar_sweeps;
+		m->scripts[*enemy] = [&m, hull_at](sim::Tick p_tick, const sim::SoldierState &p_state) {
+			sim::Command c = aim_command(*m, p_tick, p_state, add(hull_at, 0.0f, 1.0f, 0.0f), sim::Pose::Stand, 0u);
+			c.move_forward = tdm::distance(p_state.position, hull_at) > 8.0f ? int8_t(127) : int8_t(0);
+			c.move_right = int8_t(127);
+			return c;
+		};
+		const bool swept =
+				m->until([&] { return m->server.spot_row(uint8_t(walker)).state != sim::spotting::SpotState::None; },
+						sim::seconds_to_ticks(2.0f));
+		m->scripts[*enemy] = nullptr;
+		std::printf("vehicles.commander: %llu radar sweeps, the walking enemy %s\n",
+				(unsigned long long)(m->server.gunplay()->gadget_stats().radar_sweeps - sweeps0),
+				swept ? "spotted" : "not spotted");
+		CHECK_MESSAGE(m->server.gunplay()->gadget_stats().radar_sweeps > sweeps0, "the commander's scanner sweeps");
+		CHECK_MESSAGE(swept, "R12-U-seat A1: a moving enemy within 25 m is swept within an interval");
+		m->teleport(*m->peers[*enemy], beside_hull(*m, wire(), -60.0f));
+		m->ticks(10);
+
+		const sim::Vec3 at = wire().state.body.com_position;
+		std::optional<uint16_t> mark;
+		float mark_m = INFINITY;
+		for (const net::VehicleWire &w : watch.latest) {
+			const float d = tdm::distance(w.state.body.com_position, at);
+			if (w.spawner != *tank && d > 15.0f && d < mark_m &&
+					clear(*m->world, add(at, 0.0f, 2.5f, 0.0f), add(w.state.body.com_position, 0.0f, 1.0f, 0.0f))) {
+				mark = w.spawner;
+				mark_m = d;
+			}
+		}
+		REQUIRE_MESSAGE(mark.has_value(), "another hull in clear sight of the tank's roof");
+		REQUIRE(mark_m < 500.0f);
+		const sim::Vec3 mark_at = add(watch.of(*mark)->state.body.com_position, 0.0f, 0.5f, 0.0f);
+		std::printf("vehicles.commander: M1A2 spawner %u, commander slot %d; painting spawner %u at %.1f m\n",
+				unsigned(*tank), m->peers[crew[2]]->slot(), unsigned(*mark), double(mark_m));
+
+		const float yaw_before = hull().armament.bodies[*citv_yaw].angle;
+		const uint64_t shots_before = m->server.view().server_vehicles()->gunnery().stats().shots;
+		const sim::Vec3 away{ 2.0f * at[0] - mark_at[0], mark_at[1], 2.0f * at[2] - mark_at[2] };
+		const auto aim_at = [&](const sim::Vec3 &p_target, bool p_fire) {
+			m->scripts[crew[2]] = [&m, p_target, p_fire](sim::Tick p_tick, const sim::SoldierState &p_state) {
+				return aim_command(*m, p_tick, p_state, p_target, p_state.target_pose,
+						p_fire ? uint32_t(sw::weapon_buttons::kFire) : 0u);
+			};
+		};
+		aim_at(away, false);
+		m->ticks(240);
+		const float yaw_away = hull().armament.bodies[*citv_yaw].angle;
+		aim_at(mark_at, true);
+		const uint32_t target = sim::vehicles::kVehicleTargetIdBase + *mark;
+		const host::Gunplay *g = m->server.gunplay();
+		REQUIRE(g != nullptr);
+		sim::Tick painted_at = 0;
+		for (uint32_t t = 0; t < 600u && painted_at == 0; ++t) {
+			m->tick();
+			painted_at = g->painters().painted(target, sw::tick_end(m->now())) ? m->now() : 0;
+		}
+		const float yaw_mark = hull().armament.bodies[*citv_yaw].angle;
+		const sw::LockState *lock = g->painters().lock_of(sw::vehicle_sensor_key(*tank, 2u));
+		const host::ServerVehicles &sv = *m->server.view().server_vehicles();
+		const auto candidate = std::find_if(sv.lock_candidates().begin(), sv.lock_candidates().end(),
+				[&](const sw::LockCandidate &p_c) { return p_c.id == target; });
+		std::printf(
+				"vehicles.commander: mark %s; painter lock %s target %u, amount %.2f, %u samples, locked %d; candidate "
+				"%s, team %u, lockable %d, occupied %d; %zu seat painters\n",
+				lv.kinds[lv.spawners[*mark].kind].blueprint.c_str(), lock != nullptr ? "found" : "missing",
+				lock != nullptr ? unsigned(lock->target) : 0u, lock != nullptr ? double(lock->amount) : 0.0,
+				lock != nullptr ? unsigned(lock->samples) : 0u, lock != nullptr ? int(lock->locked) : 0,
+				candidate != sv.lock_candidates().end() ? "found" : "missing",
+				candidate != sv.lock_candidates().end() ? unsigned(candidate->team) : 0u,
+				candidate != sv.lock_candidates().end() ? int(candidate->lockable) : 0,
+				candidate != sv.lock_candidates().end() ? int(candidate->occupied) : 0, sv.seat_painters().size());
+		if (!sv.seat_painters().empty() && candidate != sv.lock_candidates().end()) {
+			const sw::LockAim &a = sv.seat_painters().front().aim;
+			const sim::Vec3 to = core::vec::sub(candidate->aim, a.origin);
+			std::printf(
+					"vehicles.commander: painter at %.1f %.1f %.1f forward %.3f %.3f %.3f, to the mark %.3f %.3f %.3f "
+					"(%.1f m), %.2f deg off, team %u\n",
+					double(a.origin[0]), double(a.origin[1]), double(a.origin[2]), double(a.forward[0]),
+					double(a.forward[1]), double(a.forward[2]), double(to[0]), double(to[1]), double(to[2]),
+					double(core::vec::length(to)),
+					double(std::acos(std::clamp(core::vec::dot(core::vec::normalize(to), a.forward), -1.0f, 1.0f)) *
+							57.29578f),
+					unsigned(a.team));
+		}
+		std::printf("vehicles.commander: CITV yaw %.3f rad, %.3f aimed away, %.3f on the mark; painted at tick %u; "
+					"vehicle shots %llu -> %llu\n",
+				double(yaw_before), double(yaw_away), double(yaw_mark), unsigned(painted_at),
+				(unsigned long long)shots_before,
+				(unsigned long long)m->server.view().server_vehicles()->gunnery().stats().shots);
+		CHECK_MESSAGE(std::fabs(yaw_away - yaw_mark) > 0.5f, "the CITV turret turns with the commander's aim");
+		CHECK_MESSAGE(painted_at != 0, "R12-U-seat B1: the painter holding its lock paints the vehicle");
+		CHECK_MESSAGE(m->server.view().server_vehicles()->gunnery().stats().shots == shots_before,
+				"R12-U-seat B3: the fire button fires no painter shot (EIAUndefined)");
+		tdm::check_install_unchanged(*level);
+	}
+}

@@ -11,6 +11,7 @@
 #include "bf3/sim/vehicles/run_over_rules.h"
 #include "bf3/sim/vehicles/vehicle_armament.h"
 #include "bf3/sim/vehicles/vehicle_damage.h"
+#include "bf3/sim/weapons/gadgets.h"
 #include "bf3/sim/weapons/locking.h"
 
 #include <array>
@@ -30,6 +31,11 @@ struct VehicleDef;
 namespace bf3::host {
 
 struct LevelDatabase;
+
+struct LevelRadarSweep {
+	int8_t seat = -1;
+	sim::weapons::RadarSweepDef sweep;
+};
 
 struct LevelVehicleKind {
 	std::string blueprint;
@@ -64,6 +70,7 @@ struct LevelVehicleKind {
 	std::string name_sid;
 	std::string minimap_icon;
 	core::Vec3 interaction_offset{};
+	std::vector<LevelRadarSweep> radar_sweeps;
 };
 
 struct LevelVehicleSpawner {

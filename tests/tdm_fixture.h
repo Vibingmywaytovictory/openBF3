@@ -70,6 +70,7 @@ TdmLevel *load_tdm_level_once();
 TdmLevel *load_conquest_level_once();
 TdmLevel *load_conquest_bots_level_once();
 TdmLevel *load_conquest_large_bots_level_once();
+TdmLevel *load_conquest_unlocked_level_once();
 
 void check_install_unchanged(TdmLevel &r_level);
 
@@ -367,7 +368,8 @@ inline std::string default_tdm_tuning_cfg() {
 }
 
 #ifdef OPENBF3_MOTOR_TUNING_CFG
-inline std::unique_ptr<TdmLevel> load_tdm_level(const char *p_level, const char *p_mode, bool p_bots) {
+inline std::unique_ptr<TdmLevel> load_tdm_level(const char *p_level, const char *p_mode, bool p_bots,
+		const core::gameplay::ServerUnlockSettings &p_unlocks = {}) {
 	auto l = std::make_unique<TdmLevel>();
 	l->reader = std::make_unique<core::InstallReader>();
 	if (!l->reader->locate({})) {
@@ -397,6 +399,7 @@ inline std::unique_ptr<TdmLevel> load_tdm_level(const char *p_level, const char 
 	options.gunplay = true;
 	options.tdm = true;
 	options.tdm_tuning_cfg = detail::default_tdm_tuning_cfg();
+	options.unlocks = p_unlocks;
 	host::LoadProgress progress;
 	const auto start = std::chrono::steady_clock::now();
 	core::Result<host::LevelDatabase> db = host::open_level_database(l->install, p_level, p_mode, 0, &progress);
@@ -498,6 +501,22 @@ inline TdmLevel *load_conquest_large_bots_level_once() {
 	}
 	s_tried = true;
 	s_level = load_tdm_level("MP_007", "ConquestLarge0", true);
+	return s_level.get();
+}
+
+inline TdmLevel *load_conquest_unlocked_level_once() {
+	static std::unique_ptr<TdmLevel> s_level;
+	static bool s_tried = false;
+	if (s_tried) {
+		if (s_level == nullptr) {
+			bf3::test::skip_install_case("no BF3 install or no Conquest load (see the first unlocked case)");
+		}
+		return s_level.get();
+	}
+	s_tried = true;
+	core::gameplay::ServerUnlockSettings all;
+	all.mode = core::gameplay::UnlockMode::All;
+	s_level = load_tdm_level("MP_007", "ConquestSmall0", false, all);
 	return s_level.get();
 }
 #endif

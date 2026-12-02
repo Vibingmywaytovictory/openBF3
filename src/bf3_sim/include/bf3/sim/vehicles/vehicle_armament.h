@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace bf3::core::gameplay {
@@ -23,6 +24,8 @@ inline constexpr size_t kMaxArmamentSeats = 8;
 // SOURCE: notes R2-G2 checker (a rotation body steps once per 30 Hz tick at 1/30 s), so every second 60 Hz tick.
 inline constexpr float kTurretStepSeconds = 1.0f / 30.0f;
 inline constexpr uint32_t kTurretTickDivisor = 2;
+// SOURCE: notes R3-G2 D4 (the M1A2's weapons fire on EIAFire, its FireLogic.FireInputAction).
+inline constexpr std::string_view kFireInputAction = "EIAFire";
 
 enum class TurretAimAxis : uint8_t { None = 0, Yaw = 1, Pitch = 2 };
 
@@ -34,6 +37,7 @@ struct ArmamentTurret {
 	TurretAimAxis aim = TurretAimAxis::None;
 	uint8_t rule_axis = 1;
 	core::Transform frame;
+	float sight_yaw = 0;
 };
 
 struct ArmamentWeapon {
@@ -47,6 +51,8 @@ struct ArmamentWeapon {
 	float reload_time_multiplier = 1;
 	float overheat_drop_multiplier = 1;
 	uint8_t stance_mask = 0xFF;
+	bool on_fire = true;
+	uint16_t source = 0;
 };
 
 struct VehicleArmament {

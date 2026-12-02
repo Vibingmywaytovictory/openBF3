@@ -934,28 +934,41 @@ LockAim painter_aim(const LaserPainterDef &p_painter, const Deployable &p_design
 	return aim;
 }
 
-// SOURCE: notes R2-G4 B laser (a painter holding a lock paints its vehicle for TimeObjectIsPainted).
-// INFERRED: only an IsAlwaysActive designator steps, from its placed facing. Settle: a note on the SOFLAM's operator.
 void LaserPainters::step(std::span<const GadgetDef> p_defs, std::span<const Deployable> p_live,
 		std::span<const LockCandidate> p_candidates, const CollisionWorld *p_world, SimTime p_now,
 		LockStepStats *r_stats) {
-	std::erase_if(designators_, [&](const Designator &p_d) {
-		return std::none_of(p_live.begin(), p_live.end(), [&](const Deployable &p_l) { return p_l.id == p_d.id; });
-	});
+	step(p_defs, p_live, {}, p_candidates, p_world, p_now, r_stats);
+}
+
+// SOURCE: notes R2-G4 B laser and R12-U-seat B1 (a painter holding a lock paints its vehicle for TimeObjectIsPainted,
+// renewed while the lock holds).
+// INFERRED: only an IsAlwaysActive designator steps, from its placed facing. Settle: a note on the SOFLAM's operator.
+void LaserPainters::step(std::span<const GadgetDef> p_defs, std::span<const Deployable> p_live,
+		std::span<const PainterSource> p_seats, std::span<const LockCandidate> p_candidates,
+		const CollisionWorld *p_world, SimTime p_now, LockStepStats *r_stats) {
+	sources_.clear();
 	for (const Deployable &d : p_live) {
 		if (d.gadget >= p_defs.size() || p_defs[d.gadget].kind != GadgetKind::LaserDesignator || !d.resting ||
 				!p_defs[d.gadget].painter.always_active) {
 			continue;
 		}
 		const LaserPainterDef &painter = p_defs[d.gadget].painter;
+		sources_.push_back(PainterSource{ d.id, painter, painter_aim(painter, d) });
+	}
+	sources_.insert(sources_.end(), p_seats.begin(), p_seats.end());
+	std::erase_if(designators_, [&](const Designator &p_d) {
+		return std::none_of(
+				sources_.begin(), sources_.end(), [&](const PainterSource &p_s) { return p_s.key == p_d.id; });
+	});
+	for (const PainterSource &source : sources_) {
+		const LaserPainterDef &painter = source.painter;
 		auto it = std::find_if(
-				designators_.begin(), designators_.end(), [&](const Designator &p_d) { return p_d.id == d.id; });
+				designators_.begin(), designators_.end(), [&](const Designator &p_d) { return p_d.id == source.key; });
 		if (it == designators_.end()) {
-			designators_.push_back(Designator{ d.id, LockState() });
+			designators_.push_back(Designator{ source.key, LockState() });
 			it = designators_.end() - 1;
 		}
-		step_lock(painter.controller, it->lock, painter_aim(painter, d), kTimeUnitsPerTick, p_candidates, p_world,
-				r_stats);
+		step_lock(painter.controller, it->lock, source.aim, kTimeUnitsPerTick, p_candidates, p_world, r_stats);
 		if (!it->lock.locked || it->lock.target == kNoLockTarget) {
 			continue;
 		}
@@ -982,7 +995,7 @@ void LaserPainters::mark(std::span<LockCandidate> r_candidates, SimTime p_now) c
 	}
 }
 
-const LockState *LaserPainters::lock_of(uint16_t p_designator) const {
+const LockState *LaserPainters::lock_of(uint32_t p_designator) const {
 	for (const Designator &d : designators_) {
 		if (d.id == p_designator) {
 			return &d.lock;
@@ -994,31 +1007,48 @@ const LockState *LaserPainters::lock_of(uint16_t p_designator) const {
 void LaserPainters::clear() {
 	designators_.clear();
 	painted_.clear();
+	sources_.clear();
 }
 
 // SOURCE: notes R2-E1 radar sweep (team not 0 and not the sweeper's, within ControllableSweepRadius, at least
 // ControllableSpeedThreshold).
 // STAND-IN: only soldiers are swept and a MAV sweeps from where it was placed. Settle: vehicles and a flown MAV.
 bool sweeps(const RadarSweepDef &p_sweep, const Deployable &p_sensor, const SweepSubject &p_subject) {
-	return p_sensor.team != 0 && p_subject.team != 0 && p_subject.team != p_sensor.team &&
+	return sweeps(p_sweep, p_sensor.position, p_sensor.team, p_subject);
+}
+
+bool sweeps(const RadarSweepDef &p_sweep, const Vec3 &p_position, uint8_t p_team, const SweepSubject &p_subject) {
+	return p_team != 0 && p_subject.team != 0 && p_subject.team != p_team &&
 			p_subject.speed >= p_sweep.speed_threshold &&
-			core::vec::length(core::vec::sub(p_subject.position, p_sensor.position)) <= p_sweep.radius;
+			core::vec::length(core::vec::sub(p_subject.position, p_position)) <= p_sweep.radius;
 }
 
 void RadarSweeps::step(std::span<const GadgetDef> p_defs, std::span<const Deployable> p_live,
 		std::span<const SweepSubject> p_subjects, std::vector<SweepHit> &r_hits) {
+	step(p_defs, p_live, {}, p_subjects, r_hits);
+}
+
+void RadarSweeps::step(std::span<const GadgetDef> p_defs, std::span<const Deployable> p_live,
+		std::span<const SweepSource> p_seats, std::span<const SweepSubject> p_subjects, std::vector<SweepHit> &r_hits) {
 	r_hits.clear();
-	std::erase_if(sensors_, [&](const Sensor &p_s) {
-		return std::none_of(p_live.begin(), p_live.end(), [&](const Deployable &p_l) { return p_l.id == p_s.id; });
-	});
+	sources_.clear();
 	for (const Deployable &d : p_live) {
 		if (d.gadget >= p_defs.size() || p_defs[d.gadget].kind != GadgetKind::RadarSweep || !d.resting) {
 			continue;
 		}
-		const RadarSweepDef &sweep = p_defs[d.gadget].sweep;
-		auto it = std::find_if(sensors_.begin(), sensors_.end(), [&](const Sensor &p_s) { return p_s.id == d.id; });
+		sources_.push_back(SweepSource{ d.id, p_defs[d.gadget].sweep, d.position, d.team, d.owner });
+	}
+	sources_.insert(sources_.end(), p_seats.begin(), p_seats.end());
+	std::erase_if(sensors_, [&](const Sensor &p_s) {
+		return std::none_of(
+				sources_.begin(), sources_.end(), [&](const SweepSource &p_l) { return p_l.key == p_s.id; });
+	});
+	for (const SweepSource &source : sources_) {
+		const RadarSweepDef &sweep = source.sweep;
+		auto it =
+				std::find_if(sensors_.begin(), sensors_.end(), [&](const Sensor &p_s) { return p_s.id == source.key; });
 		if (it == sensors_.end()) {
-			sensors_.push_back(Sensor{ d.id, 0 });
+			sensors_.push_back(Sensor{ source.key, 0 });
 			it = sensors_.end() - 1;
 		}
 		it->timer += kTimeUnitsPerTick;
@@ -1028,8 +1058,8 @@ void RadarSweeps::step(std::span<const GadgetDef> p_defs, std::span<const Deploy
 		it->timer -= sweep.interval;
 		++sweeps_;
 		for (const SweepSubject &s : p_subjects) {
-			if (sweeps(sweep, d, s)) {
-				r_hits.push_back(SweepHit{ s.slot, d.owner, d.id });
+			if (sweeps(sweep, source.position, source.team, s)) {
+				r_hits.push_back(SweepHit{ s.slot, source.owner, source.key });
 			}
 		}
 	}

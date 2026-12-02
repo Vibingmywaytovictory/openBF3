@@ -204,6 +204,9 @@ public:
 	void add_damage(std::span<const sim::weapons::DamageEvent> p_events);
 	void set_pack_vehicles(std::span<const sim::weapons::PackVehicle> p_vehicles);
 	void set_lock_candidates(std::span<const sim::weapons::LockCandidate> p_candidates);
+	void set_seat_painters(std::span<const sim::weapons::PainterSource> p_seats);
+	void set_seat_sweeps(std::span<const sim::weapons::SweepSource> p_seats);
+	const sim::weapons::LaserPainters &painters() const;
 	const sim::weapons::WeaponLockState &lock_state(uint8_t p_slot) const;
 	void set_vehicle_targets(std::span<const sim::vehicles::VehicleTarget> p_targets);
 	void take_damage_if(const std::function<bool(const sim::weapons::DamageEvent &)> &p_take,

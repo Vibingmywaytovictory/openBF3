@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <map>
 #include <memory>
@@ -53,6 +54,9 @@ constexpr std::array<std::string_view, 22> kNotLandVehicles{
 	"vehicles/tow2/tow2",
 };
 
+// WHY: a barrel frame read as unturned can carry float noise of 1e-8 rad; the census reports real turns.
+constexpr float kTurnedSightRadians = 1e-4f;
+
 bool land_vehicle(std::string_view p_blueprint) {
 	return std::find(kNotLandVehicles.begin(), kNotLandVehicles.end(), p_blueprint) == kNotLandVehicles.end();
 }
@@ -71,6 +75,9 @@ struct PairCensus {
 	std::map<std::string, size_t> built_by_blueprint;
 	std::vector<std::string> jolt_inertia;
 	std::vector<std::string> notes;
+	std::vector<std::string> granted;
+	std::vector<std::string> off_trigger;
+	std::vector<std::string> turned_sights;
 };
 
 PairCensus census(
@@ -106,6 +113,27 @@ PairCensus census(
 	for (const host::LevelVehicleKind &kind : lv.kinds) {
 		if (kind.model != nullptr && !kind.model->chassis_inertia.has_value()) {
 			c.jolt_inertia.push_back(kind.blueprint);
+		}
+		const core::Result<core::gameplay::VehicleDef> plain =
+				core::gameplay::read_vehicle_def(db->level->db(), kind.blueprint);
+		if (!plain || plain->seats.size() != kind.seats || plain->weapons.size() != kind.weapons.size() ||
+				plain->turrets.size() !=
+						(kind.armament != nullptr ? kind.armament->turrets.size() : plain->turrets.size())) {
+			c.granted.push_back(kind.blueprint);
+		}
+		for (size_t w = 0; kind.armament != nullptr && w < kind.armament->weapons.size(); ++w) {
+			const sim::vehicles::ArmamentWeapon &a = kind.armament->weapons[w];
+			if (!a.on_fire && sim::vehicles::weapon_in_stance(a, 0)) {
+				c.off_trigger.push_back(kind.blueprint + " " + a.firing + " (" +
+						(a.source < kind.weapons.size() ? kind.weapons[a.source].fire_input_action : std::string()) +
+						")");
+			}
+		}
+		for (size_t t = 0; kind.armament != nullptr && t < kind.armament->turrets.size(); ++t) {
+			if (std::fabs(kind.armament->turrets[t].sight_yaw) > kTurnedSightRadians) {
+				c.turned_sights.push_back(kind.blueprint + " turret " + std::to_string(t) + " by " +
+						std::to_string(kind.armament->turrets[t].sight_yaw * 57.29578f) + " deg");
+			}
 		}
 	}
 	for (const host::LevelVehicleSpawner &s : lv.spawners) {
@@ -272,6 +300,28 @@ TEST_SUITE("host-vehicles-census-all") {
 		}
 		std::printf("host.vehicles.census.all: %zu land vehicle kinds keep Jolt's hull inertia\n", jolt_inertia.size());
 		CHECK(jolt_inertia.empty());
+		std::set<std::string> granted, off_trigger, turned;
+		for (const PairCensus &c : rows) {
+			granted.insert(c.granted.begin(), c.granted.end());
+			off_trigger.insert(c.off_trigger.begin(), c.off_trigger.end());
+			turned.insert(c.turned_sights.begin(), c.turned_sights.end());
+		}
+		for (const std::string &s : granted) {
+			std::printf("host.vehicles.census.all   %s loads differently under the stats grants than with none\n",
+					s.c_str());
+		}
+		for (const std::string &s : off_trigger) {
+			std::printf("host.vehicles.census.all   stance-0 weapon off the fire button: %s\n", s.c_str());
+		}
+		for (const std::string &s : turned) {
+			std::printf("host.vehicles.census.all   %s aims a turned sight\n", s.c_str());
+		}
+		CHECK_MESSAGE(granted.empty(), "the default unlock mode (stats) loads every vehicle as no grants did");
+		CHECK_MESSAGE(std::all_of(off_trigger.begin(), off_trigger.end(),
+							  [](const std::string &p_s) { return p_s.ends_with("(EIAFireCountermeasure)"); }),
+				"R3-G2 D2: a default stance-0 vehicle weapon fires on EIAFire, or is a countermeasure on its own "
+				"input");
+		CHECK_MESSAGE(turned.empty(), "no default turret aims a turned sight");
 		const core::SnapshotDiff diff = core::diff_snapshots(m.before, m.reader.snapshot());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 		std::printf("install.unchanged: %s (%zu files)\n", diff.clean() ? "clean" : diff.summary().c_str(),

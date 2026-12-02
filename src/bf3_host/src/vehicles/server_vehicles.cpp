@@ -560,6 +560,26 @@ core::Status ServerVehicles::configure_weapons(std::shared_ptr<const sim::weapon
 	if (gunnery_.table() != nullptr) {
 		gunnery_source_.configure(*gunnery_.table(), level_->weapons);
 	}
+	kind_painters_.assign(level_->kinds.size(), {});
+	for (size_t k = 0; k < level_->kinds.size() && gunnery_.table() != nullptr; ++k) {
+		const LevelVehicleKind &kind = level_->kinds[k];
+		const size_t weapons =
+				kind.armament != nullptr ? std::min(kind.armament->weapons.size(), kind.weapon_defs.size()) : size_t(0);
+		for (size_t w = 0; w < weapons; ++w) {
+			const uint16_t def = kind.weapon_defs[w];
+			if (def == kNoVehicleWeapon || def >= gunnery_.table()->defs.size()) {
+				continue;
+			}
+			const sim::weapons::LockingSimDef &locking = gunnery_.table()->def(def, 0).locking;
+			if (!locking.present || !locking.painter) {
+				continue;
+			}
+			// INFERRED: a seat's laser painter locks through its LockingController like the soldier SOFLAM, from the
+			// weapon's muzzle along its barrel. Settle: notes R12-U-seat B2 (the painter's lock law, unconfirmed).
+			kind_painters_[k].push_back(SeatPainterDef{
+					uint8_t(w), sim::weapons::LaserPainterDef{ locking.primary, locking.painted_time, {}, true } });
+		}
+	}
 	return core::Status::success();
 }
 
@@ -616,6 +636,47 @@ void ServerVehicles::refresh_targets() {
 		lock_candidates_.push_back(lock);
 	}
 	refresh_obstacles();
+}
+
+// INFERRED: the painter aims with the vehicle's team and its first zoom level. Settle: notes R12-U-seat B2 (the
+// lock law of the CITV painter) and the seat's zoom state reaching the lock.
+void ServerVehicles::add_seat_sensors(size_t p_slot, const LevelVehicleKind &p_kind, const core::Transform &p_hull) {
+	const uint16_t kind = level_->spawners[p_slot].kind;
+	if (kind >= kind_painters_.size() || p_kind.armament == nullptr) {
+		return;
+	}
+	const ServerVehicle &v = vehicles_[p_slot];
+	for (const SeatPainterDef &p : kind_painters_[kind]) {
+		const sim::vehicles::ArmamentWeapon &weapon = p_kind.armament->weapons[p.weapon];
+		const size_t seat = size_t(weapon.seat);
+		if (seat >= v.occupants.size() || v.occupants[seat] == net::kNoVehicleOccupant) {
+			continue;
+		}
+		const core::Transform frame = sim::vehicles::weapon_world(*p_kind.armament, v.armament, p_hull, p.weapon);
+		sim::weapons::LockAim aim;
+		aim.origin = frame.transform_point(weapon.spawn_offset);
+		aim.forward = core::vec::normalize_or(frame.forward, sim::Vec3{ 0.0f, 0.0f, 1.0f });
+		aim.team = v.team;
+		seat_painters_.push_back(sim::weapons::PainterSource{
+				sim::weapons::vehicle_sensor_key(uint32_t(p_slot), uint32_t(seat)), p.painter, aim });
+	}
+	// SOURCE: notes R12-U-seat A1 and R12-U-unlocks D (the commander entry's RadarSweepComponentData sweeps while its
+	// occupant sits there; one below no entry, UnlockableFromAllEntries, sweeps while anyone is aboard).
+	// INFERRED: the sweep centres on the hull's box and credits that seat's occupant, or the first one aboard.
+	// Settle: a note on a vehicle radar sweep's origin and owner.
+	for (size_t i = 0; i < p_kind.radar_sweeps.size() && i < sim::weapons::kVehicleSensors; ++i) {
+		const LevelRadarSweep &r = p_kind.radar_sweeps[i];
+		uint8_t owner = net::kNoVehicleOccupant;
+		for (size_t k = 0; k < v.occupants.size() && owner == net::kNoVehicleOccupant; ++k) {
+			owner = r.seat < 0 || size_t(r.seat) == k ? v.occupants[k] : owner;
+		}
+		if (owner == net::kNoVehicleOccupant) {
+			continue;
+		}
+		seat_sweeps_.push_back(
+				sim::weapons::SweepSource{ sim::weapons::vehicle_sensor_key(uint32_t(p_slot), uint32_t(i)), r.sweep,
+						hull_centre(p_slot), v.team, owner });
+	}
 }
 
 void ServerVehicles::refresh_obstacles() {
@@ -1038,6 +1099,8 @@ core::Status ServerVehicles::step(sim::Tick p_tick, uint64_t p_weapon_seed, cons
 		++stats_.step_failures;
 		return s;
 	}
+	seat_painters_.clear();
+	seat_sweeps_.clear();
 	for (const sim::VehicleSlot slot : slots) {
 		ServerVehicle &v = vehicles_[slot];
 		const LevelVehicleKind &kind = level_->kinds[level_->spawners[slot].kind];
@@ -1053,6 +1116,7 @@ core::Status ServerVehicles::step(sim::Tick p_tick, uint64_t p_weapon_seed, cons
 			}
 			sim::vehicles::step_armament(*kind.armament, v.armament, h, aims);
 		}
+		add_seat_sensors(slot, kind, h);
 		gunnery_.fire(p_tick, slot, kind, v.armament, h, v.occupants, v.seat_commands, p_weapon_seed);
 	}
 	return s;

@@ -1088,6 +1088,8 @@ void GameServer::Impl::step_rules(sim::Tick p_tick) {
 		combat.gunplay()->set_vehicle_targets(vehicles.targets());
 		combat.gunplay()->set_pack_vehicles(vehicles.pack_vehicles());
 		combat.gunplay()->set_lock_candidates(vehicles.lock_candidates());
+		combat.gunplay()->set_seat_painters(vehicles.seat_painters());
+		combat.gunplay()->set_seat_sweeps(vehicles.seat_sweeps());
 		combat.resolve(p_tick, slots, soldiers, combat_log,
 				[&](const sim::weapons::HitTargetProvider &p_targets,
 						std::vector<sim::weapons::DamageEvent> &r_damage) {
