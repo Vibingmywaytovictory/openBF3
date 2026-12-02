@@ -13,6 +13,7 @@
 #include "bf3/render/level_scene.h"
 #include "bf3/render/light_pass.h"
 #include "bf3/render/look_environment.h"
+#include "bf3/render/mesh_cache.h"
 #include "bf3/render/shader_database.h"
 #include "bf3/render/shader_translate.h"
 #include "bf3/render/texture_prep.h"
@@ -994,5 +995,128 @@ TEST_SUITE("render-programs") {
 		CHECK(leaf_cards > 0);
 		CHECK(opaque > 0);
 		CHECK(refused == 0);
+
+		const std::string_view leaf_shader = "objects/vegetation/shaders/vegetationtranslucentvertex";
+		auto leaf_material = [&](uint32_t p_material) {
+			if (p_material >= plan->materials.size()) {
+				return false;
+			}
+			const SceneMaterialPlan &mat = plan->materials[p_material];
+			return bf3::core::to_lower_ascii(mat.slot.shader).starts_with(leaf_shader) && mat.program >= 0 &&
+					size_t(mat.program) < plan->programs.size() &&
+					plan->programs[size_t(mat.program)]->translated.translucent;
+		};
+		struct LeafColours {
+			std::vector<uint8_t> t, blue;
+			size_t surfaces = 0, uncoloured = 0, bark_half = 0, no_uv = 0;
+		};
+		std::map<std::pair<std::string, uint32_t>, LeafColours> leaf_colours;
+		size_t leaf_meshes = 0;
+		std::set<uint32_t> requests;
+		for (const SceneMeshPlan &mesh : plan->meshes) {
+			if (std::none_of(mesh.surface_materials.begin(), mesh.surface_materials.end(), leaf_material) ||
+					!requests.insert(mesh.request).second) {
+				continue;
+			}
+			bf3::core::Result<CachedMesh> cached = load_scene_request(nullptr, (*level)->mount(), *plan, mesh.request);
+			REQUIRE_MESSAGE(cached.ok(), (cached.ok() ? std::string() : cached.error().message));
+			REQUIRE(!cached->mesh.meshes.empty());
+			REQUIRE(cached->mesh.lods.size() == cached->mesh.meshes.size());
+			++leaf_meshes;
+			for (size_t m = 0; m < cached->mesh.meshes.size(); ++m) {
+				for (const PreparedSurface &s : cached->mesh.meshes[m].surfaces) {
+					if (s.material_index >= mesh.surface_materials.size() ||
+							!leaf_material(mesh.surface_materials[s.material_index])) {
+						continue;
+					}
+					const std::string shader = bf3::core::to_lower_ascii(
+							plan->materials[mesh.surface_materials[s.material_index]].slot.shader);
+					LeafColours &c = leaf_colours[{ shader.substr(shader.rfind('/') + 1), cached->mesh.lods[m] }];
+					++c.surfaces;
+					if (s.colors.size() != s.vertex_count() * 4) {
+						++c.uncoloured;
+						continue;
+					}
+					// SOURCE: notes R12-VG-leaf L1: the LOD preset writes T only on its atlas's leaf half, u <= 1.
+					const bool halves = shader.ends_with("lodpreset");
+					if (halves && s.uv0.size() != s.vertex_count() * 2) {
+						++c.no_uv;
+						continue;
+					}
+					for (size_t v = 0; v < s.vertex_count(); ++v) {
+						if (halves && s.uv0[v * 2] > 1.0f) {
+							++c.bark_half;
+							continue;
+						}
+						c.t.push_back(s.colors[v * 4 + 1]);
+						c.blue.push_back(s.colors[v * 4 + 2]);
+					}
+				}
+			}
+		}
+		REQUIRE(!leaf_colours.empty());
+		auto above = [](const std::vector<uint8_t> &p_v) {
+			return size_t(std::count_if(p_v.begin(), p_v.end(), [](uint8_t p_x) { return p_x > 0; }));
+		};
+		auto median_of = [](std::vector<uint8_t> p_v) {
+			std::sort(p_v.begin(), p_v.end());
+			return p_v.empty() ? 0.0f : float(p_v[p_v.size() / 2]) / 255.0f;
+		};
+		size_t leaf_vertices = 0, lit = 0;
+		for (const auto &[key, c] : leaf_colours) {
+			std::printf(
+					"render.programs MP_007 leaf colour of %s LOD %u: %zu surfaces, %zu vertices (%zu on the bark half "
+					"skipped), T (green) above 0 on %zu, median %.3f, largest %.3f; colour-variation weight (blue) "
+					"above 0 on %zu, median %.3f\n",
+					key.first.c_str(), unsigned(key.second), c.surfaces, c.t.size(), c.bark_half, above(c.t),
+					double(median_of(c.t)),
+					c.t.empty() ? 0.0 : double(*std::max_element(c.t.begin(), c.t.end())) / 255.0, above(c.blue),
+					double(median_of(c.blue)));
+			CHECK_MESSAGE(c.uncoloured == 0, key.first);
+			CHECK_MESSAGE(c.no_uv == 0, key.first);
+			leaf_vertices += c.t.size();
+			lit += above(c.t);
+		}
+		std::printf("render.programs MP_007 leaf T over %zu meshes, %zu vertices: %zu above 0 (%.1f %%)\n", leaf_meshes,
+				leaf_vertices, lit, 100.0 * double(lit) / double(std::max<size_t>(leaf_vertices, 1)));
+		CHECK(lit > 0);
+
+		bf3::core::Result<LookEnvironment> env = read_look_environment((*level)->db(), **world);
+		REQUIRE(env.ok());
+		const LookFrame frame = look_frame_of(env->base);
+		namespace vec = bf3::core::vec;
+		// SOURCE: notes R12-VG-leaf TV1 and TV3 with R5-VG1 Rule 7 (MP_007, red, per unit albedo, shadow 1, probe term
+		// omitted): direct 3.746 and 0, hemisphere 0.209 and 0.0624 along H, translucency keyColor 4.1 x 0.05 x T.
+		const LookVec3 toward_sun_card{ 0.70710678f, 0.0f, -0.70710678f }, away_card{ -0.70710678f, 0.0f, 0.70710678f };
+		const LookVec3 note_h{ 0.421f, 0.778f, -0.421f };
+		const float note_direct = 3.746f, note_toward = 0.209f, note_away = 0.0624f, note_add = 4.1f * 0.05f;
+		const LookVec3 to_sun = vec::scale(frame.sun_direction, -1.0f);
+		auto direct = [&](const LookVec3 &p_n) {
+			return frame.sun_color[0] * frame.sun_energy * std::max(0.0f, vec::dot(p_n, to_sun));
+		};
+		auto hemisphere = [&](const LookVec3 &p_n) {
+			const float t = 0.5f + 0.5f * vec::dot(p_n, note_h);
+			return env->base.outdoor_ground[0] + (env->base.outdoor_sky[0] - env->base.outdoor_ground[0]) * t;
+		};
+		// WHY: Godot's sky ambient at a normal is a weighted mean of the sky's cube-pass radiance (look_bridge's bands
+		// and lobes), so whatever its filter it lies between the lowest band and the highest band plus both lobes.
+		const float ambient_low = std::min({ frame.ambient_up[0], frame.ambient_horizon[0], frame.ambient_down[0] });
+		const float ambient_high = std::max({ frame.ambient_up[0], frame.ambient_horizon[0], frame.ambient_down[0] }) +
+				frame.sun_lobe.color[0] + frame.back_lobe.color[0];
+		std::printf("render.programs MP_007 leaf light (red, per unit albedo): direct %.4f toward the sun (note %.3f), "
+					"%.4f away (note 0); BF3 hemisphere from the level's SkyColor and GroundColor %.4f toward, %.4f "
+					"away (note %.3f, %.4f); openBF3's sky ambient on any normal between %.4f and %.4f (bands up %.4f, "
+					"horizon %.4f, down %.4f, lobes %.4f and %.4f); translucency %.4f x T\n",
+				double(direct(toward_sun_card)), double(note_direct), double(direct(away_card)),
+				double(hemisphere(toward_sun_card)), double(hemisphere(away_card)), double(note_toward),
+				double(note_away), double(ambient_low), double(ambient_high), double(frame.ambient_up[0]),
+				double(frame.ambient_horizon[0]), double(frame.ambient_down[0]), double(frame.sun_lobe.color[0]),
+				double(frame.back_lobe.color[0]), double(frame.translucency[0]));
+		CHECK(std::fabs(direct(toward_sun_card) - note_direct) <= 0.005f);
+		CHECK(direct(away_card) == 0.0f);
+		CHECK(std::fabs(hemisphere(toward_sun_card) - note_toward) <= 0.002f);
+		CHECK(std::fabs(hemisphere(away_card) - note_away) <= 0.002f);
+		CHECK(ambient_low >= hemisphere(away_card));
+		CHECK(std::fabs(frame.translucency[0] - note_add) <= 1e-3f);
 	}
 }
