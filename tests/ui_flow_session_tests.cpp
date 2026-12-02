@@ -3,6 +3,8 @@
 #include "bf3/core/ebx_db.h"
 #include "bf3/core/gameplay/death_timeline.h"
 #include "bf3/core/gameplay/soldier_camera.h"
+#include "bf3/core/gameplay/unlock_rules.h"
+#include "bf3/core/gameplay/vehicle_def.h"
 #include "bf3/core/install_snapshot.h"
 #include "bf3/core/level/eor_camera.h"
 #include "bf3/core/level/level.h"
@@ -878,12 +880,20 @@ TEST_SUITE("ui-flow-session") {
 		const core::gameplay::VehicleDef m1 = def("vehicles/m1a2/m1abrams");
 		const core::gameplay::VehicleDef bmp = def("vehicles/bmp2/bmp2");
 		const core::gameplay::VehicleDef growler = def("vehicles/growleritv/growleritv");
+		const core::Result<core::gameplay::ServerUnlockSettings> all = core::gameplay::parse_unlock_settings("all");
+		REQUIRE(all.ok());
+		const core::Result<core::gameplay::UnlockGrants> grants = core::gameplay::read_unlock_grants(**caspian, *all);
+		REQUIRE_MESSAGE(grants.ok(), (grants.ok() ? std::string() : grants.error().message));
+		core::Result<core::gameplay::VehicleDef> commanded =
+				core::gameplay::read_vehicle_def(**caspian, "vehicles/m1a2/m1abrams", nullptr, &*grants);
+		REQUIRE_MESSAGE(commanded.ok(), (commanded.ok() ? std::string() : commanded.error().message));
+		REQUIRE(commanded->seats.size() == 3u);
 		constexpr std::string_view kVehicleComp = "ui/uicomponents/uivehiclecomp";
 		constexpr int32_t kShowSoldierCrossHair = 1320579273;
 		constexpr int32_t kZoomState = 1002310988;
 		const std::vector<std::string> vehicle_screens{ "ui/flow/screen/vehicle/defaulttankscreen",
 			"ui/flow/screen/vehicle/defaulttankgunnerscreen", "ui/flow/screen/vehicle/tank3pcrosshair",
-			"ui/flow/screen/weapon/crosshairdot" };
+			"ui/flow/screen/weapon/crosshairdot", "ui/flow/screen/vehicle/soflamscreen" };
 		VehicleHudSwitches switches;
 		const auto sit = [&](const core::gameplay::VehicleDef *p_def, uint64_t p_vehicle, size_t p_seat,
 								 uint32_t p_camera, bool p_zoom) {
@@ -922,6 +932,12 @@ TEST_SUITE("ui-flow-session") {
 		CHECK(sit(&bmp, 2, 0, 0, false) == Lines{ "defaulttankscreen" });
 		CHECK(sit(&bmp, 2, 1, 0, false) == Lines{ "defaulttankgunnerscreen" });
 		CHECK(sit(&bmp, 2, 2, 0, false) == Lines{ "crosshairdot" });
+		CHECK(sit(&*commanded, 4, 1, 0, false) == Lines{ "defaulttankgunnerscreen" });
+		const Lines soflam{ "soflamscreen" };
+		CHECK_MESSAGE(sit(&*commanded, 4, 2, 0, false) == soflam,
+				"R12-U-seat A2, R5-UI1: the CITV camera's ACTIVE pushes soflamgraph");
+		CHECK(sit(&*commanded, 4, 2, 0, true) == soflam);
+		CHECK(sit(&*commanded, 4, 0, 0, false) == Lines{ "defaulttankscreen" });
 		CHECK(sit(&growler, 3, 0, 0, false).empty());
 		CHECK(sit(&growler, 3, 1, 0, false) == Lines{ "crosshairdot" });
 		CHECK(sit(nullptr, 0, 0, 0, false).empty());

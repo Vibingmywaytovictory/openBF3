@@ -1798,6 +1798,8 @@ TEST_SUITE("ui-hud-screen") {
 
 		Screen third = open("ui/flow/screen/vehicle/tank3pcrosshair");
 		CHECK(shown(third, cross) == Names{ "Vehicle_3p" });
+		Screen soflam = open("ui/flow/screen/vehicle/soflamscreen");
+		CHECK_MESSAGE(shown(soflam, cross) == Names{ "SOFLAM" }, "R12-U-hud A4: the M1A2 commander's SOFLAM screen");
 		Screen dot = open("ui/flow/screen/weapon/crosshairdot");
 		Screen hits = open("ui/flow/screen/vehicle/vehiclesimplehitindicator");
 		row("vehicle_screens",

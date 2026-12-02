@@ -18,11 +18,12 @@ namespace bf3::godot_side {
 
 class Bf3UiScreens;
 
-// STAND-IN: only the tank screens, the tank crosshairs and the hit indicator are drawn; other vehicles' HUD screens
-// are not. Settle: the other vehicles' HUD screens drawn and fed.
-inline constexpr std::array<std::string_view, 5> kVehicleHudDrawnPartitions{
+// STAND-IN: only the tank screens, the M1A2 commander's SOFLAM screen, the tank crosshairs and the hit indicator are
+// drawn; other vehicles' HUD screens are not. Settle: the other vehicles' HUD screens drawn and fed.
+inline constexpr std::array<std::string_view, 6> kVehicleHudDrawnPartitions{
 	"ui/flow/screen/vehicle/defaulttankscreen",
 	"ui/flow/screen/vehicle/defaulttankgunnerscreen",
+	"ui/flow/screen/vehicle/soflamscreen",
 	"ui/flow/screen/vehicle/tank3pcrosshair",
 	"ui/flow/screen/vehicle/vehiclesimplehitindicator",
 	"ui/flow/screen/weapon/crosshairdot",
