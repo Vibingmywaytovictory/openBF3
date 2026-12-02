@@ -3,6 +3,7 @@
 #include "bf3/core/level/level_transform.h"
 #include "bf3/host/level_load.h"
 #include "bf3/render/level_scene.h"
+#include "bf3/render/tree_skin.h"
 #include "terrain_detail.h"
 #include "terrain_page.h"
 #include "terrain_scatter.h"
@@ -16,6 +17,7 @@
 #include <atomic>
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -127,6 +129,10 @@ public:
 		return p_instance < plan_instances_.size() ? plan_instances_[p_instance] : godot::RID();
 	}
 	godot::RID material_rid(uint32_t p_material) const;
+	const std::vector<bf3::render::TreeBoneBox> &bone_boxes(uint32_t p_mesh) const {
+		static const std::vector<bf3::render::TreeBoneBox> kNone;
+		return p_mesh < mesh_bone_boxes_.size() ? mesh_bone_boxes_[p_mesh] : kNone;
+	}
 	godot::RID texture_rid(uint32_t p_texture) const;
 	ScatterDrawStats scatter_stats() const;
 
@@ -150,6 +156,7 @@ private:
 		std::vector<uint32_t> surface_materials;
 		std::vector<uint32_t> surface_decal_materials;
 		std::optional<godot::AABB> bounds;
+		std::vector<bf3::render::TreeBoneBox> bone_boxes;
 	};
 
 	void push(Item &&p_item);
@@ -162,6 +169,7 @@ private:
 	void update_pages();
 	size_t generic_index(const bf3::render::SceneMaterialPlan &p_material) const;
 	godot::RID generic_shader(const bf3::render::SceneMaterialPlan &p_material) const;
+	godot::RID material_shader(size_t p_material, size_t p_shader);
 	void add_world_bounds(const std::optional<godot::AABB> &p_bounds, const godot::Transform3D &p_transform);
 
 	std::shared_ptr<const bf3::render::LevelScenePlan> plan_;
@@ -197,6 +205,10 @@ private:
 	std::vector<godot::RID> terrain_look_rids_;
 	size_t program_shaders_ = 0;
 	std::vector<uint8_t> mesh_programs_;
+	std::vector<uint8_t> tree_materials_;
+	std::vector<uint8_t> tree_meshes_;
+	std::map<size_t, godot::RID> tree_shaders_;
+	std::vector<std::vector<bf3::render::TreeBoneBox>> mesh_bone_boxes_;
 	std::deque<std::pair<uint32_t, size_t>> pending_instances_;
 	std::deque<uint32_t> pending_terrains_;
 	std::vector<std::pair<uint32_t, std::shared_ptr<const bf3::render::TerrainScatter>>> scatters_;

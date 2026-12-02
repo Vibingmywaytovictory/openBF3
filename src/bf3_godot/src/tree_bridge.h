@@ -4,6 +4,8 @@
 #include "bf3/render/look_environment.h"
 #include "bf3/render/tree_wind.h"
 
+#include <godot_cpp/classes/image.hpp>
+#include <godot_cpp/classes/ref.hpp>
 #include <godot_cpp/variant/rid.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 
@@ -30,11 +32,18 @@ public:
 	std::string describe() const;
 
 private:
+	uint32_t place_bones(size_t p_bones);
+	void upload_bones();
+
 	std::shared_ptr<const bf3::render::LevelScenePlan> plan_;
 	std::unique_ptr<bf3::render::TreeForest> forest_;
 	std::vector<uint32_t> instance_of_tree_;
-	std::vector<godot::RID> skeletons_;
-	std::vector<std::vector<bf3::core::Transform>> sent_;
+	std::vector<int32_t> first_bone_;
+	std::vector<float> texels_;
+	uint32_t bones_placed_ = 0;
+	uint32_t rows_ = 0;
+	godot::Ref<godot::Image> image_;
+	godot::RID texture_;
 	std::vector<std::vector<bf3::core::Vec3>> first_pose_;
 	std::vector<float> travel_;
 	bf3::render::LevelWind fed_{};

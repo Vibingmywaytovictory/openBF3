@@ -4,6 +4,7 @@
 #include "texture_ledger.h"
 
 #include "bf3/render/light_pass.h"
+#include "bf3/render/tree_skin.h"
 
 #include <godot_cpp/classes/camera3d.hpp>
 #include <godot_cpp/classes/engine.hpp>
@@ -226,6 +227,8 @@ void register_light_pass_globals() {
 				to_godot(std::string(render::kSunSpecularScaleGlobal)), RenderingServer::GLOBAL_VAR_TYPE_FLOAT, 1.0f);
 		rs->global_shader_parameter_add(
 				to_godot(std::string(render::kTranslucencyGlobal)), RenderingServer::GLOBAL_VAR_TYPE_VEC3, Vector3());
+		rs->global_shader_parameter_add(
+				to_godot(std::string(render::kTreeBonesGlobal)), RenderingServer::GLOBAL_VAR_TYPE_SAMPLER2D, RID());
 	}
 }
 
@@ -452,6 +455,21 @@ void LevelUpload::begin(std::shared_ptr<const render::LevelScenePlan> p_plan, co
 	for (size_t i = 0; i < plan.instances.size(); ++i) {
 		if (plan.instances[i].mesh < plan.meshes.size()) {
 			instances_by_mesh_[plan.instances[i].mesh].push_back(uint32_t(i));
+		}
+	}
+	tree_materials_.assign(plan.materials.size(), 0);
+	tree_meshes_.assign(plan.meshes.size(), 0);
+	mesh_bone_boxes_.assign(plan.meshes.size(), {});
+	tree_shaders_.clear();
+	for (const render::SceneInstancePlan &inst : plan.instances) {
+		if (inst.tree == render::kNoSceneTree || inst.mesh >= plan.meshes.size()) {
+			continue;
+		}
+		tree_meshes_[inst.mesh] = 1;
+		for (uint32_t s : plan.meshes[inst.mesh].surface_materials) {
+			if (s < plan.materials.size()) {
+				tree_materials_[s] = 1;
+			}
 		}
 	}
 	mesh_programs_.assign(plan.meshes.size(), 0);
@@ -688,6 +706,9 @@ void LevelUpload::run_task() {
 					continue;
 				}
 				surfaces.push_back(surface);
+				if (item.kind == Kind::Mesh && item.index < tree_meshes_.size() && tree_meshes_[item.index] != 0) {
+					render::add_tree_bone_boxes(s, done.bone_boxes);
+				}
 				const AABB box = surface["aabb"];
 				done.bounds = done.bounds ? done.bounds->merge(box) : box;
 				done.surface_materials.push_back(s.material_index);
@@ -752,7 +773,7 @@ void LevelUpload::create_materials(double p_deadline_us) {
 				const bool program = mp.program >= 0 && !graph_programs_off();
 				const size_t generic = generic_index(mp);
 				rs->material_set_shader(
-						m, program ? shaders_[program_shaders_ + size_t(mp.program)] : shaders_[generic]);
+						m, material_shader(next_material_, program ? program_shaders_ + size_t(mp.program) : generic));
 				{
 					const std::string code = program ? plan.programs[size_t(mp.program)]->translated.code
 													 : shader_code_l1(int(generic / 2), (generic & 1) != 0);
@@ -854,6 +875,7 @@ void LevelUpload::apply_done(double p_deadline_us) {
 			if (d.index < meshes_.size() && d.rid.is_valid()) {
 				meshes_[d.index] = d.rid;
 				mesh_bounds_[d.index] = d.bounds;
+				mesh_bone_boxes_[d.index] = std::move(d.bone_boxes);
 				pending_instances_.push_back({ d.index, 0 });
 			}
 		} else {
@@ -1160,7 +1182,7 @@ void LevelUpload::update_pages() {
 	}
 	RenderingServer *rs = RenderingServer::get_singleton();
 	for (size_t i : users) {
-		rs->material_set_shader(materials_[i], generic_shader(plan_->materials[i]));
+		rs->material_set_shader(materials_[i], material_shader(i, generic_index(plan_->materials[i])));
 		std::lock_guard lock(stats_mutex_);
 		stats_.gloss_materials -= plan_->programs[size_t(plan_->materials[i].program)]->translated.gloss ? 1 : 0;
 	}
@@ -1178,6 +1200,34 @@ size_t LevelUpload::generic_index(const render::SceneMaterialPlan &p_material) c
 
 RID LevelUpload::generic_shader(const render::SceneMaterialPlan &p_material) const {
 	return shaders_[generic_index(p_material)];
+}
+
+// WHY: Godot draws a skeleton's instance from its own skinned copy of the mesh, one draw per instance and pass, so a
+// tree's materials skin in their vertex program from the bridge's bone texture and its instances share the mesh.
+RID LevelUpload::material_shader(size_t p_material, size_t p_shader) {
+	if (p_material >= tree_materials_.size() || tree_materials_[p_material] == 0) {
+		return shaders_[p_shader];
+	}
+	const auto found = tree_shaders_.find(p_shader);
+	if (found != tree_shaders_.end()) {
+		return found->second;
+	}
+	const std::string code = p_shader >= program_shaders_
+			? plan_->programs[p_shader - program_shaders_]->translated.code
+			: shader_code_l1(int(p_shader / 2), (p_shader & 1) != 0);
+	const bf3::core::Result<std::string> skinned = render::tree_skin_shader(code);
+	RID shader = shaders_[p_shader];
+	if (skinned) {
+		RenderingServer *rs = RenderingServer::get_singleton();
+		shader = rs->shader_create();
+		rs->shader_set_code(shader, to_godot(*skinned));
+		shaders_.push_back(shader);
+	} else {
+		UtilityFunctions::push_error(
+				to_godot("[trees] a tree material's shader takes no tree skin: " + skinned.error().message));
+	}
+	tree_shaders_[p_shader] = shader;
+	return shader;
 }
 
 ScatterDrawStats LevelUpload::scatter_stats() const {
@@ -1265,6 +1315,8 @@ void LevelUpload::free_all() {
 	pending_instances_.clear();
 	pending_terrains_.clear();
 	plan_instances_.clear();
+	tree_shaders_.clear();
+	mesh_bone_boxes_.clear();
 	instance_visible_.clear();
 }
 

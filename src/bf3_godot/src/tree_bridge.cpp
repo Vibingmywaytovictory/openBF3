@@ -1,28 +1,22 @@
 #include "tree_bridge.h"
 
+#include "godot_util.h"
 #include "level_upload.h"
 
+#include "bf3/render/tree_skin.h"
+
 #include <godot_cpp/classes/rendering_server.hpp>
-#include <godot_cpp/variant/basis.hpp>
-#include <godot_cpp/variant/transform3d.hpp>
+#include <godot_cpp/variant/aabb.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 
 namespace bf3::godot_side {
 
 using namespace godot;
 namespace render = bf3::render;
-
-namespace {
-
-Transform3D bone_transform(const bf3::core::Transform &p_t) {
-	return Transform3D(Basis(p_t.right.x, p_t.up.x, p_t.forward.x, p_t.right.y, p_t.up.y, p_t.forward.y, p_t.right.z,
-							   p_t.up.z, p_t.forward.z),
-			Vector3(p_t.trans.x, p_t.trans.y, p_t.trans.z));
-}
-
-}
 
 TreeBridge::~TreeBridge() {
 	free_all();
@@ -30,15 +24,16 @@ TreeBridge::~TreeBridge() {
 
 void TreeBridge::free_all() {
 	RenderingServer *rs = RenderingServer::get_singleton();
-	if (rs != nullptr) {
-		for (const RID &s : skeletons_) {
-			if (s.is_valid()) {
-				rs->free_rid(s);
-			}
-		}
+	if (rs != nullptr && texture_.is_valid()) {
+		rs->global_shader_parameter_set(to_godot(std::string(render::kTreeBonesGlobal)), RID());
+		rs->free_rid(texture_);
 	}
-	skeletons_.clear();
-	sent_.clear();
+	texture_ = RID();
+	image_.unref();
+	texels_.clear();
+	first_bone_.clear();
+	bones_placed_ = 0;
+	rows_ = 0;
 	first_pose_.clear();
 	travel_.clear();
 	fed_level_ = false;
@@ -46,6 +41,39 @@ void TreeBridge::free_all() {
 	forest_.reset();
 	plan_.reset();
 	posed_ = 0;
+}
+
+uint32_t TreeBridge::place_bones(size_t p_bones) {
+	const uint32_t first = bones_placed_;
+	bones_placed_ += uint32_t(p_bones);
+	const uint32_t rows = (bones_placed_ + render::kTreeBonesPerRow - 1) / render::kTreeBonesPerRow;
+	if (rows > rows_) {
+		rows_ = std::max(rows, rows_ * 2);
+		texels_.resize(size_t(rows_) * render::kTreeBonesPerRow * render::kTreeBoneFloats, 0.0f);
+	}
+	const std::vector<bf3::core::Transform> rest(p_bones);
+	render::tree_bone_texels(rest, texels_.data() + size_t(first) * render::kTreeBoneFloats);
+	return first;
+}
+
+void TreeBridge::upload_bones() {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	PackedByteArray bytes;
+	bytes.resize(int64_t(texels_.size() * sizeof(float)));
+	std::memcpy(bytes.ptrw(), texels_.data(), texels_.size() * sizeof(float));
+	const int32_t width = int32_t(render::kTreeBoneTextureWidth);
+	if (image_.is_valid() && image_->get_height() == int32_t(rows_)) {
+		image_->set_data(width, int32_t(rows_), false, Image::FORMAT_RGBAF, bytes);
+		rs->texture_2d_update(texture_, image_, 0);
+		return;
+	}
+	image_ = Image::create_from_data(width, int32_t(rows_), false, Image::FORMAT_RGBAF, bytes);
+	const RID texture = rs->texture_2d_create(image_);
+	rs->global_shader_parameter_set(to_godot(std::string(render::kTreeBonesGlobal)), texture);
+	if (texture_.is_valid()) {
+		rs->free_rid(texture_);
+	}
+	texture_ = texture;
 }
 
 void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const render::LevelScenePlan> &p_plan,
@@ -59,8 +87,7 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 		forest_ = std::make_unique<render::TreeForest>(plan_->trees.rigs, plan_->trees.trees);
 		forest_->keep_poses(true);
 		instance_of_tree_.assign(plan_->trees.trees.size(), UINT32_MAX);
-		skeletons_.assign(plan_->trees.trees.size(), RID());
-		sent_.assign(plan_->trees.trees.size(), {});
+		first_bone_.assign(plan_->trees.trees.size(), -1);
 		first_pose_.assign(plan_->trees.trees.size(), {});
 		travel_.assign(plan_->trees.trees.size(), -1.0f);
 		for (size_t i = 0; i < plan_->instances.size(); ++i) {
@@ -83,37 +110,41 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 	forest_->frame(
 			float(p_delta), { float(p_camera.x), float(p_camera.y), float(p_camera.z) }, render::tree_wind({}, level));
 	RenderingServer *rs = RenderingServer::get_singleton();
+	bool moved_any = false;
 	for (size_t t = 0; t < forest_->trees(); ++t) {
 		const render::TreeSim *sim = forest_->sim(t);
 		// SOURCE: notes R6-VG2-rate (new trees): a tree draws with its instance matrix until its pre-simulation has run.
 		if (sim == nullptr || !forest_->stepped(t) || !forest_->posed(t)) {
 			continue;
 		}
-		const bool fresh = !skeletons_[t].is_valid();
+		const bool fresh = first_bone_[t] < 0;
 		// WHY: the bones change only on the 0.015 s steps (notes R6-VG2-rate rule 3), so a frame without one keeps the
-		// pose already uploaded, and a bone whose pose did not change is not sent again.
+		// bone texels already sent.
 		if (!fresh && !forest_->moved(t)) {
 			continue;
 		}
-		const RID instance = p_upload.plan_instance(instance_of_tree_[t]);
-		const std::vector<bf3::core::Transform> &offsets = forest_->poses(t);
-		if (!instance.is_valid() || offsets.empty()) {
+		const uint32_t index = instance_of_tree_[t];
+		const RID instance = p_upload.plan_instance(index);
+		const std::vector<bf3::core::Transform> &poses = forest_->poses(t);
+		if (!instance.is_valid() || poses.empty() || index >= plan_->instances.size()) {
 			continue;
 		}
-		std::vector<bf3::core::Transform> &sent = sent_[t];
+		const std::vector<render::TreeBoneBox> &boxes = p_upload.bone_boxes(plan_->instances[index].mesh);
 		if (fresh) {
-			skeletons_[t] = rs->skeleton_create();
-			rs->skeleton_allocate_data(skeletons_[t], int32_t(offsets.size()), false);
-			rs->instance_attach_skeleton(instance, skeletons_[t]);
-			sent.assign(offsets.size(), bf3::core::Transform{});
+			first_bone_[t] = int32_t(place_bones(std::max(poses.size(), boxes.size())));
 		}
-		for (size_t b = 0; b < offsets.size(); ++b) {
-			if (!fresh && sent[b] == offsets[b]) {
-				continue;
-			}
-			rs->skeleton_bone_set_transform(skeletons_[t], int32_t(b), bone_transform(offsets[b]));
-			sent[b] = offsets[b];
+		render::tree_bone_texels(poses, texels_.data() + size_t(first_bone_[t]) * render::kTreeBoneFloats);
+		if (fresh) {
+			rs->instance_geometry_set_shader_parameter(
+					instance, to_godot(std::string(render::kTreeBoneParam)), first_bone_[t]);
 		}
+		if (const std::optional<std::pair<bf3::core::Vec3, bf3::core::Vec3>> bounds =
+						render::tree_posed_bounds(boxes, poses)) {
+			const Vector3 lo(bounds->first.x, bounds->first.y, bounds->first.z);
+			const Vector3 hi(bounds->second.x, bounds->second.y, bounds->second.z);
+			rs->instance_set_custom_aabb(instance, AABB(lo, hi - lo));
+		}
+		moved_any = true;
 		const float scale = forest_->placement(t).transform.axis_scales().x;
 		std::vector<bf3::core::Vec3> &first = first_pose_[t];
 		if (first.empty()) {
@@ -128,13 +159,14 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 		}
 		++posed_;
 	}
+	if (moved_any) {
+		upload_bones();
+	}
 }
 
 std::string TreeBridge::describe() const {
-	size_t skeletons = 0;
-	for (const RID &s : skeletons_) {
-		skeletons += s.is_valid() ? 1 : 0;
-	}
+	const size_t skeletons =
+			size_t(std::count_if(first_bone_.begin(), first_bone_.end(), [](int32_t p_b) { return p_b >= 0; }));
 	std::vector<float> travel;
 	for (const float t : travel_) {
 		if (t >= 0.0f) {
