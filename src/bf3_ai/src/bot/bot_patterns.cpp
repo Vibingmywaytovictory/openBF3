@@ -3,6 +3,10 @@
 
 #include "bf3/ai/bot/bot_main.h"
 #include "bf3/ai/interpreter/bot_plan.h"
+#include "bf3/ai/interpreter/entry_helpers.h"
+#include "bf3/ai/knowledge/information.h"
+#include "bf3/ai/knowledge/information_factory.h"
+#include "bf3/ai/knowledge/plug_ins.h"
 #include "bf3/ai/main/behaviour_manager.h"
 
 #include <algorithm>
@@ -114,9 +118,49 @@ void BotPatterns::invalidate_plan() {
 	bot_.invalidate_plan();
 }
 
-// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.cpp @c47317b (resetAllControls zeroes the bot's input).
-void BotPatterns::reset_all_controls(bool, bool, bool) {
-	plan_host_.input()->clear();
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.cpp @c47317b (resetAllControls: movement, look and actions
+// apart; a ground vehicle's throttle against its speed along its facing; crouch and lie only when dead or no soldier).
+void BotPatterns::reset_all_controls(bool p_movement, bool p_look, bool p_actions) {
+	constexpr float kMinThrottle = 0.4f;
+	PlanInput &input = *plan_host_.input();
+	const InformationManager *const manager = plan_host_.information();
+	const Information *const equipment = manager != nullptr ? manager->information(bot_.current_equipment()) : nullptr;
+	const bool soldier = equipment != nullptr && equipment->is_of_type(InformationType::Soldier);
+	if (p_movement) {
+		for (const PlayerInputMap released :
+				{ PlayerInputMap::Sprint, PlayerInputMap::Yaw, PlayerInputMap::Pitch, PlayerInputMap::Roll }) {
+			input.set_input(released, 0.0f);
+		}
+		// STAND-IN: with no equipment Information the throttle is as with no mobile; the pin reads through a null.
+		// Settle: a host that registers every bot's equipment before its pattern plans run.
+		if (equipment == nullptr || !equipment->is_of_type(InformationType::Air)) {
+			const IPIMobile *const mobile = equipment != nullptr ? equipment->mobile() : nullptr;
+			float throttle = 0.0f;
+			if (mobile != nullptr && !soldier) {
+				const float along = entry_forward_speed(*equipment, *mobile) * 0.5f;
+				throttle = -clamp_input(along, -kMinThrottle, kMinThrottle);
+			}
+			input.set_input(PlayerInputMap::Throttle, throttle);
+		}
+	}
+	if (p_look) {
+		input.set_input(PlayerInputMap::MouseLookX, 0.0f);
+		input.set_input(PlayerInputMap::MouseLookY, 0.0f);
+	}
+	if (p_actions) {
+		input.set_input(PlayerInputMap::Fire, 0.0f);
+		input.set_input(PlayerInputMap::AltFire, 0.0f);
+		for (int i = int(PlayerInputMap::WeaponSelect1); i <= int(PlayerInputMap::PositionSelect8); ++i) {
+			input.set_input(PlayerInputMap(i), 0.0f);
+		}
+		input.set_input(PlayerInputMap::FlareFire, 0.0f);
+		if (bot_.is_dead() || !soldier) {
+			input.set_input(PlayerInputMap::Crouch, 0.0f);
+			input.set_input(PlayerInputMap::Lie, 0.0f);
+		}
+		input.set_input(PlayerInputMap::Use, 0.0f);
+		input.set_input(PlayerInputMap::Reload, 0.0f);
+	}
 }
 
 void BotPatterns::set_sensed_new_object() {

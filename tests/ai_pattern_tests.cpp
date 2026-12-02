@@ -780,6 +780,101 @@ TEST_SUITE("ai-pattern") {
 		CHECK(bot.stats().pattern_chosen[0] == 2);
 	}
 
+	TEST_CASE("BotPatterns::reset_all_controls releases each group apart: a ground vehicle's throttle follows its "
+			  "speed, an aircraft's stays and a live soldier keeps his crouch and lie") {
+		test::Knowledge knowledge;
+		const auto typed = [&](test::FakeObject &r_object, InformationType p_type, bool p_mobile) {
+			const uint32_t handle = knowledge.factory.request_information_real(
+					kNoHandle, &r_object, 1u << uint32_t(p_type), 0.5f, knowledge.timer.tick, 30);
+			if (p_mobile) {
+				knowledge.factory.request_information_plug_in(handle, PlugInRequest::Mobile, true);
+			}
+			return handle;
+		};
+		test::FakeObject trooper;
+		test::FakeObject hull;
+		test::FakeObject jet;
+		test::FakeObject crate;
+		const uint32_t soldier = typed(trooper, InformationType::Soldier, true);
+		const uint32_t ground = typed(hull, InformationType::Ground, true);
+		const uint32_t air = typed(jet, InformationType::Air, true);
+		const uint32_t fixed = typed(crate, InformationType::Fixed, false);
+		trooper.legs.velocity = { 0.0f, 0.0f, 3.0f };
+
+		test::FakeBody body;
+		BehaviourTuning tuning;
+		BotMain bot(1, 3, 1, body, tuning);
+		BotPlan plan(body);
+		plan.set_information(&knowledge.information);
+		BotPatterns patterns(bot, plan);
+		bot.update_bot(true, true);
+
+		using In = PlayerInputMap;
+		const std::vector<In> movement{ In::Sprint, In::Yaw, In::Pitch, In::Roll };
+		const std::vector<In> look{ In::MouseLookX, In::MouseLookY };
+		std::vector<In> actions{ In::Fire, In::AltFire, In::FlareFire, In::Use, In::Reload };
+		for (int i = int(In::WeaponSelect1); i <= int(In::PositionSelect8); ++i) {
+			actions.push_back(In(i));
+		}
+		const std::vector<In> pose{ In::Crouch, In::Lie };
+		const auto changed = [&](bool p_movement, bool p_look, bool p_actions, std::map<In, float> p_expected) {
+			for (size_t i = 0; i < kPlayerInputCount; ++i) {
+				plan.input()->set_input(In(i), 1.0f);
+			}
+			patterns.reset_all_controls(p_movement, p_look, p_actions);
+			std::vector<int> wrong;
+			for (size_t i = 0; i < kPlayerInputCount; ++i) {
+				const auto found = p_expected.find(In(i));
+				const float want = found != p_expected.end() ? found->second : 1.0f;
+				if (plan.input()->input(In(i)) != want) {
+					wrong.push_back(int(i));
+				}
+			}
+			return wrong;
+		};
+		const auto zeroes = [](std::initializer_list<const std::vector<In> *> p_groups) {
+			std::map<In, float> out;
+			for (const std::vector<In> *group : p_groups) {
+				for (const In input : *group) {
+					out[input] = 0.0f;
+				}
+			}
+			return out;
+		};
+		const auto with = [](std::map<In, float> p_map, In p_input, float p_value) {
+			p_map[p_input] = p_value;
+			return p_map;
+		};
+
+		bot.set_current_equipment(soldier);
+		CHECK(changed(false, false, false, {}).empty());
+		CHECK(changed(true, false, false, with(zeroes({ &movement }), In::Throttle, 0.0f)).empty());
+		CHECK(changed(false, true, false, zeroes({ &look })).empty());
+		CHECK(changed(false, false, true, zeroes({ &actions })).empty());
+		CHECK(changed(true, true, true, with(zeroes({ &movement, &look, &actions }), In::Throttle, 0.0f)).empty());
+		bot.update_bot(false, false);
+		CHECK(changed(false, false, true, zeroes({ &actions, &pose })).empty());
+		bot.update_bot(true, true);
+
+		bot.set_current_equipment(ground);
+		hull.legs.velocity = { 0.0f, 0.0f, 0.5f };
+		CHECK(changed(true, false, false, with(zeroes({ &movement }), In::Throttle, -0.25f)).empty());
+		hull.legs.velocity = { 0.0f, 0.0f, 2.0f };
+		CHECK(changed(true, false, false, with(zeroes({ &movement }), In::Throttle, -0.4f)).empty());
+		hull.legs.velocity = { 0.0f, 0.0f, -2.0f };
+		CHECK(changed(true, false, false, with(zeroes({ &movement }), In::Throttle, 0.4f)).empty());
+		hull.legs.velocity = { 2.0f, 0.0f, 0.0f };
+		CHECK(changed(true, false, false, with(zeroes({ &movement }), In::Throttle, -0.0f)).empty());
+		CHECK(changed(false, false, true, zeroes({ &actions, &pose })).empty());
+
+		bot.set_current_equipment(air);
+		CHECK(changed(true, false, false, zeroes({ &movement })).empty());
+		bot.set_current_equipment(fixed);
+		CHECK(changed(true, false, false, with(zeroes({ &movement }), In::Throttle, 0.0f)).empty());
+		bot.set_current_equipment(kNoHandle);
+		CHECK(changed(true, false, true, with(zeroes({ &movement, &actions, &pose }), In::Throttle, 0.0f)).empty());
+	}
+
 	TEST_CASE("pattern_bindings: the behaviours an Infantry config binds after the eleven, with their pattern, mode, "
 			  "curve and weight") {
 		AiConfig config;
