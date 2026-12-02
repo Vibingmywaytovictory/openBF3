@@ -7,6 +7,9 @@
 #include "bf3/ai/knowledge/weapon_info.h"
 #include "bf3/ai/main/ai_random.h"
 #include "bf3/ai/strategic/bot_spawner.h"
+#include "bf3/core/util/text.h"
+
+#include <limits>
 
 namespace bf3::ai {
 
@@ -402,8 +405,9 @@ void SquadManager::join(SquadCoordinator &r_squad, SquadPlayer &r_player) {
 	r_squad.update_squad_leader();
 }
 
-// STAND-IN: the pin's split at 3 members, without its gpm_coop split at the squad size - 1 and with exitSquad sent
-// before the member leaves its coordinator. Settle: follow SquadManager::addSquadMember @c47317b.
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadManager.cpp @c47317b (addSquadMember: the last member of the
+// smallest squad moves to the empty next one at 3 members, at the maximum - 1 in gpm_coop; both squads re-elect).
+// STAND-IN: exitSquad is sent before the member leaves its coordinator. Settle: follow the pin's order.
 void SquadManager::add_squad_member(int p_player_id, int p_side) {
 	if (services_.world == nullptr || p_side < 1 || p_side > 2) {
 		return;
@@ -428,14 +432,18 @@ void SquadManager::add_squad_member(int p_player_id, int p_side) {
 	}
 	const size_t next = size_t(selected->squad_id()) + 1;
 	if (next < coordinators.size() && coordinators[next]->number_of_squad_members() == 0) {
+		const int split_at =
+				core::iequals_ascii(services_.world->game_mode(), kCoopGameMode) ? maximum - 1 : kSquadSplitSize;
 		best = selected->number_of_squad_members();
-		if (best >= kSquadSplitSize) {
+		if (best >= split_at) {
 			SquadPlayer &moved = selected->squad_member(best - 1)->player();
 			if (services_.squads != nullptr) {
 				services_.squads->exit_squad(selected->squad_id() + 1, moved);
 			}
 			selected->remove_squad_member(moved.id());
-			join(*coordinators[next], moved);
+			selected->update_squad_leader();
+			selected = coordinators[next].get();
+			join(*selected, moved);
 		}
 	}
 	join(*selected, *player);
@@ -495,6 +503,53 @@ void SquadManager::shots_fired(int p_player_id, int p_side, const Vec3 &p_direct
 			squad->shots_fired(p_player_id, p_direction);
 		}
 	}
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadManager.cpp @c47317b (shotsFired(int, int, unsigned): a new fire plan
+// reaches the shooter's squad, when he has one).
+void SquadManager::shots_fired(int p_player_id, int p_side, uint32_t p_target) {
+	if (SquadCoordinator *const squad = squad_from_player(p_player_id, p_side)) {
+		squad->shots_fired(p_player_id, p_target);
+	}
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadManager.cpp @c47317b (isInSameSquad: both players' squads on the
+// side, compared by id).
+bool SquadManager::is_in_same_squad(int p_first_player_id, int p_second_player_id, int p_side) const {
+	const SquadCoordinator *const first = squad_from_player(p_first_player_id, p_side);
+	const SquadCoordinator *const second = squad_from_player(p_second_player_id, p_side);
+	return first != nullptr && second != nullptr && first->squad_id() == second->squad_id();
+}
+
+bool SquadManager::is_in_any_squad(int p_player_id, int p_side) const {
+	return squad_from_player(p_player_id, p_side) != nullptr;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadManager.cpp @c47317b (getSquadLeaderClosestTo: over both sides, the
+// positioned leader of a non-empty squad strictly closest, starting below FLT_MAX).
+// STAND-IN: a squad without an elected leader is skipped; the pin reads its leader unguarded. Settle: a leader
+// elected in every non-empty squad.
+SquadMember *SquadManager::squad_leader_closest_to(const Vec3 &p_position) const {
+	float best = std::numeric_limits<float>::max();
+	SquadMember *closest = nullptr;
+	for (const std::vector<std::unique_ptr<SquadCoordinator>> &coordinators : coordinators_) {
+		for (const std::unique_ptr<SquadCoordinator> &coordinator : coordinators) {
+			if (coordinator->number_of_squad_members() <= 0) {
+				continue;
+			}
+			SquadMember *const leader = coordinator->squad_leader();
+			Vec3 at{};
+			if (leader == nullptr || !leader->position(at)) {
+				continue;
+			}
+			const float d = distance_sq(p_position, at);
+			if (d < best) {
+				best = d;
+				closest = leader;
+			}
+		}
+	}
+	return closest;
 }
 
 SquadCoordinator *SquadManager::squad_from_player(int p_player_id, int p_side) const {

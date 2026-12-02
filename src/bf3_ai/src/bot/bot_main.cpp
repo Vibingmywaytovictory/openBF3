@@ -216,6 +216,14 @@ void BotMain::set_input(int p_input, float p_value) {
 	}
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (shotsFired(int, unsigned) hands the bot's
+// senses event_seenObject, neither direct nor flag 0x40).
+void BotMain::seen_object(uint32_t p_handle, const Vec3 &p_position, uint32_t p_part, Information &r_information) {
+	if (senses_ != nullptr) {
+		senses_->event_seen_object(p_handle, p_position, p_part, r_information, false, false);
+	}
+}
+
 void BotMain::update_bot(bool p_alive, bool p_new_life) {
 	alive_ = p_alive;
 	if (p_new_life) {

@@ -239,6 +239,8 @@ struct FakeBot final : SquadBot {
 	uint32_t current_equipment() const override { return equipment; }
 	bool is_firing() const override { return firing; }
 	void set_input(int p_input, float p_value) override { inputs.emplace_back(p_input, p_value); }
+	std::vector<uint32_t> seen;
+	void seen_object(uint32_t p_handle, const Vec3 &, uint32_t, Information &) override { seen.push_back(p_handle); }
 	void set_squad_member(SquadMember *p_member) override { member = p_member; }
 	bool join_squad(int p_squad) override {
 		squad = p_squad;
@@ -297,17 +299,20 @@ struct World final : SquadWorld, SquadService, SquadStrategy {
 	}
 	bool is_valid_position(const Vec3 &p_position) const override { return p_position.x < invalid_x; }
 
+	static int roster_key(int p_squad, const SquadPlayer &p_player) {
+		return p_squad + (p_player.side() == 2 ? 100 : 0);
+	}
 	bool join_squad(int p_squad, const SquadPlayer &p_player) override {
-		rosters[p_squad].push_back(p_player.id());
+		rosters[roster_key(p_squad, p_player)].push_back(p_player.id());
 		return true;
 	}
 	bool exit_squad(int p_squad, const SquadPlayer &p_player) override {
-		std::vector<int> &roster = rosters[p_squad];
+		std::vector<int> &roster = rosters[roster_key(p_squad, p_player)];
 		roster.erase(std::remove(roster.begin(), roster.end(), p_player.id()), roster.end());
 		return true;
 	}
 	bool is_squad_leader(int p_squad, const SquadPlayer &p_player) const override {
-		const auto found = rosters.find(p_squad);
+		const auto found = rosters.find(roster_key(p_squad, p_player));
 		return found != rosters.end() && !found->second.empty() && found->second.front() == p_player.id();
 	}
 	void request_new_commander_order(int, const SquadPlayer &) override {}
@@ -341,6 +346,8 @@ struct World final : SquadWorld, SquadService, SquadStrategy {
 		r_position = order_at;
 		return true;
 	}
+	std::string mode;
+	std::string_view game_mode() const override { return mode; }
 	bool enemy_takeable = false;
 	int current_area = -1;
 	const SquadArea *closest = nullptr;
@@ -700,25 +707,29 @@ TEST_SUITE("ai-squad") {
 		CHECK(world.roster_reads == 2);
 	}
 
-	TEST_CASE("SquadManager: joins fill the least-populated squad, a third member splits, a removal exits the game's "
-			  "squad and the leader hands over") {
+	TEST_CASE("SquadManager::addSquadMember (OpenBF2 @c47317b): joins fill the least-populated squad, a fourth join "
+			  "moves the third member and the joiner to the empty next squad, a removal exits the game's squad and the "
+			  "leader hands over") {
 		World world;
 		SquadManager manager(world.services());
 		for (int id = 1; id <= 4; ++id) {
 			world.add(id, true, { float(id), 0.0f, 0.0f });
 			manager.add_squad_member(id, 1);
 		}
-		CHECK(manager.coordinator(1, 1).number_of_squad_members() == 3);
-		CHECK(manager.coordinator(1, 2).number_of_squad_members() == 1);
+		CHECK(manager.coordinator(1, 1).number_of_squad_members() == 2);
+		CHECK(manager.coordinator(1, 2).number_of_squad_members() == 2);
 		REQUIRE(manager.squad_from_player(3, 1) == &manager.coordinator(1, 2));
 		CHECK(world.bots[3]->squad == 2);
-		CHECK(world.bots[4]->squad == 1);
+		CHECK(world.bots[4]->squad == 2);
+		CHECK(world.rosters[1] == std::vector<int>{ 1, 2 });
+		CHECK(world.rosters[2] == std::vector<int>{ 3, 4 });
 		CHECK(manager.squad_member(1, 1)->is_squad_leader());
+		CHECK(manager.squad_member(3, 1)->is_squad_leader());
 
 		world.add(20, false, { 0.0f, 0.0f, 0.0f });
 		manager.player_joins_squad(20, 2, 1);
 		manager.player_joins_squad(20, 2, 1);
-		CHECK(manager.coordinator(1, 2).number_of_squad_members() == 2);
+		CHECK(manager.coordinator(1, 2).number_of_squad_members() == 3);
 		world.join_squad(2, *world.players[20]);
 		manager.player_joins_squad(20, 3, 1);
 		CHECK(manager.coordinator(1, 3).number_of_squad_members() == 0);
@@ -727,15 +738,91 @@ TEST_SUITE("ai-squad") {
 		REQUIRE(first.squad_leader()->player_id() == 1);
 		CHECK(manager.remove_squad_member(1, 1));
 		CHECK(std::find(world.rosters[1].begin(), world.rosters[1].end(), 1) == world.rosters[1].end());
-		CHECK(first.number_of_squad_members() == 2);
+		CHECK(first.number_of_squad_members() == 1);
 		REQUIRE(first.squad_leader() != nullptr);
 		CHECK(first.squad_leader()->player_id() == 2);
 		CHECK(first.squad_member(0)->member_index() == 0);
-		CHECK(first.squad_member(1)->member_index() == 1);
 		CHECK(first.formation().slot_of_member(0) == 0);
-		CHECK(first.formation().slot_of_member(1) != -1);
 		CHECK(world.bots[1]->member == nullptr);
 		CHECK_FALSE(manager.remove_squad_member(1, 1));
+	}
+
+	TEST_CASE("SquadManager::addSquadMember (OpenBF2 @c47317b): GSGameMode gpm_coop, in any case, splits one short of "
+			  "the maximum; any other mode at 3") {
+		const std::pair<const char *, bool> modes[] = { { "gpm_coop", true }, { "GPM_Coop", true },
+			{ "ConquestLarge0", false }, { "", false } };
+		for (const auto &[mode, coop] : modes) {
+			CAPTURE(mode);
+			World world;
+			world.members = 6;
+			world.mode = mode;
+			SquadManager manager(world.services());
+			for (int id = 1; id <= 5; ++id) {
+				world.add(id, true, { float(id), 0.0f, 0.0f });
+				manager.add_squad_member(id, 1);
+			}
+			CHECK(manager.coordinator(1, 1).number_of_squad_members() == (coop ? 5 : 2));
+			CHECK(manager.coordinator(1, 2).number_of_squad_members() == (coop ? 0 : 3));
+			world.add(6, true, { 6.0f, 0.0f, 0.0f });
+			manager.add_squad_member(6, 1);
+			CHECK(manager.coordinator(1, 1).number_of_squad_members() == (coop ? 4 : 3));
+			CHECK(manager.coordinator(1, 2).number_of_squad_members() == (coop ? 2 : 3));
+		}
+	}
+
+	TEST_CASE("SquadManager (OpenBF2 @c47317b): isInSameSquad and isInAnySquad by side, getSquadLeaderClosestTo over "
+			  "both sides' positioned leaders, shotsFired with a target reaching the shooter's squad") {
+		World world;
+		SquadManager manager(world.services());
+		for (int id = 1; id <= 4; ++id) {
+			world.add(id, true, { float(id) * 10.0f, 0.0f, 0.0f });
+			manager.add_squad_member(id, 1);
+		}
+		world.add(7, true, { 100.0f, 0.0f, 0.0f }).team = 2;
+		manager.add_squad_member(7, 2);
+		CHECK(manager.is_in_same_squad(1, 2, 1));
+		CHECK_FALSE(manager.is_in_same_squad(1, 3, 1));
+		CHECK_FALSE(manager.is_in_same_squad(1, 7, 1));
+		CHECK_FALSE(manager.is_in_same_squad(1, 99, 1));
+		CHECK(manager.is_in_any_squad(4, 1));
+		CHECK_FALSE(manager.is_in_any_squad(4, 2));
+		CHECK(manager.is_in_any_squad(7, 2));
+		world.tick = 200;
+		manager.coordinator(1, 1).update(world.tick);
+		manager.coordinator(1, 2).update(world.tick);
+		manager.coordinator(2, 1).update(world.tick);
+		const SquadMember *const near_first = manager.squad_leader_closest_to({ 12.0f, 0.0f, 0.0f });
+		REQUIRE(near_first != nullptr);
+		CHECK(near_first->player_id() == 1);
+		CHECK(manager.squad_leader_closest_to({ 28.0f, 0.0f, 0.0f })->player_id() == 3);
+		CHECK(manager.squad_leader_closest_to({ 90.0f, 0.0f, 0.0f })->player_id() == 7);
+	}
+
+	TEST_CASE("SquadCoordinator::shotsFired(int, unsigned) (OpenBF2 @c47317b): every other bot of the squad sees the "
+			  "target's primary object; an unknown target or one without a primary sends nothing") {
+		World world;
+		Knowledge knowledge;
+		SquadServices services = world.services();
+		services.information = &knowledge.information;
+		SquadManager manager(services);
+		for (int id = 1; id <= 3; ++id) {
+			world.add(id, true, { float(id), 0.0f, 0.0f });
+			manager.add_squad_member(id, 1);
+		}
+		Soldier enemy;
+		const uint32_t handle = knowledge.record(enemy, 1);
+		manager.shots_fired(2, 1, handle);
+		for (int id = 1; id <= 3; ++id) {
+			CHECK(world.bots[id]->seen.empty());
+		}
+		enemy.owner = &enemy;
+		manager.shots_fired(2, 1, kNoHandle);
+		manager.shots_fired(9, 1, handle);
+		CHECK(world.bots[1]->seen.empty());
+		manager.shots_fired(2, 1, handle);
+		CHECK(world.bots[1]->seen == std::vector<uint32_t>{ handle });
+		CHECK(world.bots[2]->seen.empty());
+		CHECK(world.bots[3]->seen == std::vector<uint32_t>{ handle });
 	}
 
 	TEST_CASE("SquadManager: a human off the navigable floor is recorded once and cleared when valid again") {

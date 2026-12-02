@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <list>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -14,6 +15,7 @@ namespace bf3::ai {
 struct AiSettings;
 class AIRandom;
 class CommunicationAgent;
+class Information;
 class InformationManager;
 class SquadArtillery;
 class SquadCommanderMessages;
@@ -71,6 +73,7 @@ public:
 	virtual uint32_t firing_target() const { return kNoHandle; }
 	virtual void set_allow_fire(bool) {}
 	virtual void set_input(int, float) {}
+	virtual void seen_object(uint32_t, const Vec3 &, uint32_t, Information &) {}
 };
 
 class SquadService {
@@ -149,6 +152,8 @@ public:
 		return false;
 	}
 	virtual int navigation_material(const Vec3 &, int) const { return -1; }
+	// WHY: addSquadMember reads the server's game mode name; a host without one splits as any mode but gpm_coop.
+	virtual std::string_view game_mode() const { return {}; }
 };
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadFormation.cpp @c47317b (setLineFormation's spacing 1.0).

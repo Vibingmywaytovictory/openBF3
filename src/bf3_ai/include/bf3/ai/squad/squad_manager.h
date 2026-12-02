@@ -8,6 +8,7 @@
 #include <list>
 #include <map>
 #include <memory>
+#include <string_view>
 #include <vector>
 
 namespace bf3::ai {
@@ -15,6 +16,9 @@ namespace bf3::ai {
 class Information;
 
 inline constexpr int kSquadSplitSize = 3;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadManager.cpp @c47317b (addSquadMember: GSGameMode gpm_coop splits a
+// squad one short of the maximum).
+inline constexpr std::string_view kCoopGameMode = "gpm_coop";
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadManager.cpp @c47317b (the artillery safe distance 40 m and the 25 s
 // strike, whose warning the other side hears after a random delay in [12.5 s, 25 s)).
 inline constexpr float kArtillerySafeDistance = 40.0f;
@@ -97,6 +101,10 @@ public:
 	SquadMember *squad_member(int p_player_id, int p_side) const;
 	SquadCoordinator *squad_from_player(int p_player_id, int p_side) const;
 	void shots_fired(int p_player_id, int p_side, const Vec3 &p_direction);
+	void shots_fired(int p_player_id, int p_side, uint32_t p_target);
+	bool is_in_same_squad(int p_first_player_id, int p_second_player_id, int p_side) const;
+	bool is_in_any_squad(int p_player_id, int p_side) const;
+	SquadMember *squad_leader_closest_to(const Vec3 &p_position) const;
 	int squad_strengths(int p_side, int p_area_index, int p_type) const;
 	void clear_player_valid_positions() { player_valid_positions_.clear(); }
 	void reset(sim::Tick p_tick);

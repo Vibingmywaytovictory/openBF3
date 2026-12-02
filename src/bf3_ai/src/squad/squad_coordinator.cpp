@@ -180,6 +180,28 @@ void SquadCoordinator::shots_fired(int p_player_id, const Vec3 &p_direction) {
 	formation_->update_movement_flag(true);
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (shotsFired(int, unsigned): every other bot
+// of the squad sees the target's primary object at the origin, part -1, neither direct nor flag 0x40).
+void SquadCoordinator::shots_fired(int p_player_id, uint32_t p_target) {
+	const InformationManager *const information = services_.information;
+	Information *const target =
+			information != nullptr && (p_target & kHandleIndexMask) != 0 ? information->information(p_target) : nullptr;
+	if (target == nullptr) {
+		return;
+	}
+	const uint32_t primary = target->primary_object(side_ + 1);
+	Information *const primary_information =
+			(primary & kHandleIndexMask) != 0 ? information->information(primary) : nullptr;
+	if (primary_information == nullptr) {
+		return;
+	}
+	for (const std::unique_ptr<SquadMember> &member : members_) {
+		if (member->is_bot() && member->player_id() != p_player_id) {
+			member->bot()->seen_object(primary, Vec3{}, kNoHandle, *primary_information);
+		}
+	}
+}
+
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (getClosestFiringMember: another live
 // shooter in formation whose target the asker can damage, not a leader the formation left; distance set on a find).
 SquadMember *SquadCoordinator::closest_firing_member(const SquadMember &p_member, float &r_distance_sq) const {

@@ -136,6 +136,7 @@ public:
 	void set_allow_fire(bool p_allow) override { fire_allowed_ = p_allow; }
 	bool is_fire_allowed() const override { return fire_allowed_; }
 	void set_input(int p_input, float p_value) override;
+	void seen_object(uint32_t p_handle, const Vec3 &p_position, uint32_t p_part, Information &r_information) override;
 
 	uint32_t sense_equipment() const override { return sense_.equipment; }
 	bool sense_camera(Transform &r_camera) const override;
