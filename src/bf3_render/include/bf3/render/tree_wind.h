@@ -188,7 +188,7 @@ public:
 private:
 	struct State {
 		std::unique_ptr<TreeSim> sim;
-		float pending = 0.0f;
+		float pre_simulation = 0.0f;
 		bool wants_pre_simulation = false;
 		bool posed = false;
 		uint64_t touched_frame = 0;
@@ -203,6 +203,7 @@ private:
 	VegetationSystemSettings settings_;
 	std::optional<core::Vec3> last_camera_;
 	float clock_ = 0.0f;
+	float accumulator_ = 0.0f;
 	uint64_t frames_ = 0;
 	uint64_t steps_ = 0;
 	bool keep_poses_ = false;

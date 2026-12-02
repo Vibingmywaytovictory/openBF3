@@ -445,10 +445,17 @@ size_t TreeForest::active() const {
 
 // SOURCE: notes R5-VG2 A1 and A2, and R6-VG2-rate rule 1 with its checker's pre-simulation budget.
 // INFERRED: the activation budget's worker count is JobCount. Settle: the job system's worker count traced.
+// SOURCE: notes R6-VG2-rate rules 1 and 3 and its checker: one accumulator, which every tree steps a copy of (with
+// the 2.0 s pre-simulation added to a new tree's copy once), and which loses its whole steps each frame.
 void TreeForest::frame(float p_dt, const Vec3 &p_camera, const TreeWind &p_wind) {
 	++frames_;
 	const float advance = std::clamp(settings_.time_scale * p_dt, 0.0f, kTreeMaxAdvance);
 	clock_ += advance;
+	accumulator_ += advance;
+	const float available = accumulator_;
+	while (accumulator_ >= kTreeStep) {
+		accumulator_ -= kTreeStep;
+	}
 	const bool moved = !last_camera_ || vec::length(vec::sub(p_camera, *last_camera_)) > kTreePreSimulationMove;
 	last_camera_ = p_camera;
 	if (!settings_.draw) {
@@ -467,7 +474,7 @@ void TreeForest::frame(float p_dt, const Vec3 &p_camera, const TreeWind &p_wind)
 				tree.rig < rigs_.size() && rigs_[tree.rig] != nullptr) {
 			if (s.sim == nullptr && activated < budget) {
 				s.sim = std::make_unique<TreeSim>(rigs_[tree.rig], tree_root_frame(tree.transform));
-				s.pending = moved ? kTreePreSimulation : 0.0f;
+				s.pre_simulation = moved ? kTreePreSimulation : 0.0f;
 				s.wants_pre_simulation = !moved;
 				s.posed = moved;
 				++activated;
@@ -482,14 +489,13 @@ void TreeForest::frame(float p_dt, const Vec3 &p_camera, const TreeWind &p_wind)
 			continue;
 		}
 		if (s.wants_pre_simulation && pre_simulated < pre_simulations) {
-			s.pending += kTreePreSimulation;
+			s.pre_simulation += kTreePreSimulation;
 			s.wants_pre_simulation = false;
 			s.posed = true;
 			++pre_simulated;
 		}
-		s.pending += advance;
 		s.stepped_frame = frames_;
-		if (s.pending >= kTreeStep) {
+		if (available + s.pre_simulation >= kTreeStep) {
 			due.push_back(uint32_t(t));
 		}
 	}
@@ -500,9 +506,11 @@ void TreeForest::frame(float p_dt, const Vec3 &p_camera, const TreeWind &p_wind)
 				State &s = states_[due[k]];
 				const TreePlacement &tree = trees_[due[k]];
 				const Vec3 force = tree_local_force(tree.transform, tree_gust(p_wind, tree.transform.trans, clock_));
-				while (s.pending >= kTreeStep) {
+				float copy = available + s.pre_simulation;
+				s.pre_simulation = 0.0f;
+				while (copy >= kTreeStep) {
 					s.sim->step(force);
-					s.pending -= kTreeStep;
+					copy -= kTreeStep;
 					++stepped[k];
 				}
 				s.moved_frame = frames_;

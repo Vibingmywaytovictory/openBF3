@@ -297,6 +297,37 @@ TEST_SUITE("render-trees-unit") {
 		CHECK(posed == 40);
 	}
 
+	TEST_CASE("render.trees.unit: a tree set up later steps on the same frames as the trees already stepping") {
+		const render::TreeWind wind = render::tree_wind({}, render::LevelWind{ 91.485f, 2.0f });
+		core::level::LevelTransform far_tree;
+		far_tree.trans = Vec3{ 400.0f, 0.0f, 0.0f };
+		render::TreeForest forest(
+				{ chain_rig() }, { render::TreePlacement{ 0, {} }, render::TreePlacement{ 0, far_tree } });
+		forest.frame(0.1f, Vec3{}, wind);
+		for (int k = 0; k < 3; ++k) {
+			forest.frame(0.004f, Vec3{}, wind);
+		}
+		REQUIRE(forest.sim(1) == nullptr);
+		const Vec3 between{ 200.0f, 0.0f, 0.0f };
+		forest.frame(0.004f, between, wind);
+		REQUIRE(forest.sim(1) != nullptr);
+		REQUIRE(forest.posed(1));
+		size_t stepping = 0, together = 0;
+		for (int k = 0; k < 40; ++k) {
+			const std::vector<Vec3> near_before = forest.sim(0)->positions();
+			const std::vector<Vec3> far_before = forest.sim(1)->positions();
+			forest.frame(0.004f, between, wind);
+			const bool near_stepped = forest.sim(0)->positions() != near_before;
+			const bool far_stepped = forest.sim(1)->positions() != far_before;
+			CHECK_MESSAGE(near_stepped == far_stepped, "frame " << k);
+			together += near_stepped == far_stepped ? 1 : 0;
+			stepping += near_stepped ? 1 : 0;
+		}
+		CHECK(together == 40);
+		CHECK(stepping > 0);
+		CHECK(stepping < 40);
+	}
+
 	TEST_CASE("render.trees.unit: a frame moves a tree only when it steps, and keeps the poses tree_bone_poses gives") {
 		const render::TreeWind wind = render::tree_wind({}, render::LevelWind{ 91.485f, 2.0f });
 		core::level::LevelTransform placed;
