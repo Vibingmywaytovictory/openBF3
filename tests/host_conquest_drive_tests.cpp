@@ -116,7 +116,8 @@ struct DriveRun {
 	sim::Tick in_round = 0;
 	sim::Tick last_tick = 0;
 	uint64_t drive_ticks = 0;
-	uint64_t reset_entries = 0;
+	uint64_t tank_reset_entries = 0;
+	uint64_t car_reset_entries = 0;
 	uint64_t tank_move_entries = 0;
 	uint64_t car_move_entries = 0;
 	uint64_t stuck_marks = 0;
@@ -346,7 +347,8 @@ DriveRun run_drives(const tt::TdmLevel &p_level, uint64_t p_seed) {
 		out.error = r.error().message;
 	}
 	out.drive_ticks = stats->vehicle_drive_ticks.load();
-	out.reset_entries = stats->vehicle_reset_entries.load();
+	out.tank_reset_entries = stats->vehicle_tank_reset_entries.load();
+	out.car_reset_entries = stats->vehicle_car_reset_entries.load();
 	out.tank_move_entries = stats->vehicle_tank_move_entries.load();
 	out.car_move_entries = stats->vehicle_car_move_entries.load();
 	out.stuck_marks = stats->vehicle_stuck_marks.load();
@@ -403,14 +405,16 @@ void report(const char *p_row, const DriveRun &p_run, uint64_t p_seed) {
 	std::printf(
 			"%s: seed %llu: %zu bot drives, %u reached a capture point; %llu driving ticks, %llu stuck-mark ticks, "
 			"%llu get-outs; %u bot exits to foot, %u inside a capture point, %u inside one other than where the bot "
-			"got in; %llu defend spots drawn, %llu drawn again in the same held area; %llu drive resets through a "
-			"vehicle interpreter's ResetControls entry, %llu steering ticks through the Car interpreter's "
-			"EntryCarMoveTo and %llu through the Tank one's EntryTankMoveTo\n",
+			"got in; %llu defend spots drawn, %llu drawn again in the same held area; %llu drive resets through the "
+			"Car interpreter's EntryCarResetControls and %llu through the Tank one's EntryTankResetControls, %llu "
+			"steering ticks through the Car interpreter's EntryCarMoveTo and %llu through the Tank one's "
+			"EntryTankMoveTo\n",
 			p_row, (unsigned long long)p_seed, p_run.drives.size(), reached, (unsigned long long)p_run.drive_ticks,
 			(unsigned long long)p_run.stuck_marks, (unsigned long long)p_run.get_outs, p_run.exits, p_run.exits_at_flag,
 			p_run.exits_at_reached_flag, (unsigned long long)p_run.patrol_spots,
-			(unsigned long long)p_run.patrol_redraws, (unsigned long long)p_run.reset_entries,
-			(unsigned long long)p_run.car_move_entries, (unsigned long long)p_run.tank_move_entries);
+			(unsigned long long)p_run.patrol_redraws, (unsigned long long)p_run.car_reset_entries,
+			(unsigned long long)p_run.tank_reset_entries, (unsigned long long)p_run.car_move_entries,
+			(unsigned long long)p_run.tank_move_entries);
 	for (const Drive &d : p_run.drives) {
 		std::printf("%s: seed %llu: drive of vehicle %zu by slot %u, ticks %u-%u: %u forward/reverse alternations, "
 					"%u travel reversals, longest %.1f s within 4 m with a goal, at most %u travel reversals and %u "
@@ -477,7 +481,8 @@ void check_drives(const char *p_row, tt::TdmLevel *p_level, uint64_t p_seed, uin
 	CHECK(run.exits_at_flag > 0u);
 	CHECK(run.exits_at_reached_flag > 0u);
 	CHECK(run.avoid_get_outs > 0u);
-	CHECK(run.reset_entries > 0u);
+	CHECK(run.car_reset_entries > 0u);
+	CHECK(run.tank_reset_entries > 0u);
 	CHECK(run.car_move_entries > 0u);
 	CHECK(run.tank_move_entries > 0u);
 	CHECK(run.enemy_known_checks > 0u);

@@ -174,7 +174,8 @@ void BotDriver::release(TdmShared &r_shared, sim::Command &r_cmd) {
 	bool ok = false;
 	bool finished = false;
 	if (plan_.run(stop_, ok, finished) && ok) {
-		r_shared.count(&TdmBotStats::vehicle_reset_entries);
+		r_shared.count(plan_.vehicle() == ai::PlanVehicle::Tank ? &TdmBotStats::vehicle_tank_reset_entries
+																: &TdmBotStats::vehicle_car_reset_entries);
 	}
 	plan_.drive(r_cmd);
 }

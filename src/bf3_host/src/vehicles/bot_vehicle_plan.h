@@ -38,6 +38,7 @@ public:
 	bool run(ai::BAPStatement &r_statement, bool &r_ok, bool &r_finished);
 	void drive(sim::Command &r_cmd) const;
 	ai::PlanInput &controls() { return input_; }
+	ai::PlanVehicle vehicle() const { return vehicle_; }
 
 	const ai::PlanInterpreter &plan_interpreter() const override { return *interpreter_; }
 	bool is_just_spawned() override { return false; }
@@ -64,6 +65,7 @@ private:
 	ai::InformationManager information_;
 	std::unique_ptr<ai::InformationFactory> factory_;
 	ai::PlanInput input_;
+	ai::PlanVehicle vehicle_ = ai::PlanVehicle::Car;
 	const ai::BAPInterpreter *interpreter_ = nullptr;
 	uint32_t equipment_ = ai::kNoHandle;
 	sim::Tick tick_ = 0;

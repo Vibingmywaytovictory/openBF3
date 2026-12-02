@@ -174,7 +174,7 @@ private:
 };
 
 VehiclePlanBot::VehiclePlanBot() :
-		hull_(std::make_unique<HullObject>()), interpreter_(&ai::vehicle_interpreter(ai::PlanVehicle::Car)) {
+		hull_(std::make_unique<HullObject>()), interpreter_(&ai::vehicle_interpreter(vehicle_)) {
 	ai::KnowledgeContext context;
 	context.information = &information_;
 	context.timer = this;
@@ -192,6 +192,7 @@ VehiclePlanBot::~VehiclePlanBot() = default;
 // WHY: a positive steer turns the hull away from its right axis, so the plan reads -right as BF2's right axis, as
 // BotDriver hands CarControl -right for its normal.
 void VehiclePlanBot::place(ai::PlanVehicle p_vehicle, sim::Tick p_tick, const Hull &p_hull) {
+	vehicle_ = p_vehicle;
 	interpreter_ = &ai::vehicle_interpreter(p_vehicle);
 	tick_ = p_tick;
 	hull_->transform = p_hull.transform;

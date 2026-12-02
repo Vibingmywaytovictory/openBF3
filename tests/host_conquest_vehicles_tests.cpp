@@ -67,7 +67,8 @@ struct JeepRun {
 	uint64_t get_outs = 0;
 	uint64_t class_switches = 0;
 	uint64_t fire_ticks = 0;
-	uint64_t reset_entries = 0;
+	uint64_t tank_reset_entries = 0;
+	uint64_t car_reset_entries = 0;
 	uint64_t trigger_entries = 0;
 	uint64_t tank_move_entries = 0;
 	uint64_t car_move_entries = 0;
@@ -187,7 +188,8 @@ JeepRun run_jeeps(const tt::TdmLevel &p_level, uint64_t p_seed, bool p_seat_fire
 	out.get_outs = stats->vehicle_get_outs.load();
 	out.class_switches = stats->vehicle_class_switches.load();
 	out.fire_ticks = stats->vehicle_fire_ticks.load();
-	out.reset_entries = stats->vehicle_reset_entries.load();
+	out.tank_reset_entries = stats->vehicle_tank_reset_entries.load();
+	out.car_reset_entries = stats->vehicle_car_reset_entries.load();
 	out.trigger_entries = stats->vehicle_trigger_entries.load();
 	out.tank_move_entries = stats->vehicle_tank_move_entries.load();
 	out.car_move_entries = stats->vehicle_car_move_entries.load();
@@ -274,13 +276,15 @@ void check_jeeps(tt::TdmLevel *p_level, uint64_t p_seed, bool p_seat_fire) {
 	CHECK(run.foot_stay > 10.0 * double(sprint));
 	CHECK(run.change_won > 0u);
 	CHECK(run.class_switches > 0u);
-	std::printf("host.tdm.conquest_vehicles: seed %llu: %llu drive resets through a vehicle interpreter's "
-				"ResetControls entry, %llu automatic seat weapon ticks through its TriggerContinously entry, %llu "
-				"steering ticks through the Car interpreter's EntryCarMoveTo and %llu through the Tank one's "
-				"EntryTankMoveTo\n",
-			(unsigned long long)p_seed, (unsigned long long)run.reset_entries, (unsigned long long)run.trigger_entries,
+	std::printf("host.tdm.conquest_vehicles: seed %llu: %llu drive resets through the Car interpreter's "
+				"EntryCarResetControls and %llu through the Tank one's EntryTankResetControls, %llu automatic seat "
+				"weapon ticks through the TriggerContinously entry, %llu steering ticks through the Car interpreter's "
+				"EntryCarMoveTo and %llu through the Tank one's EntryTankMoveTo\n",
+			(unsigned long long)p_seed, (unsigned long long)run.car_reset_entries,
+			(unsigned long long)run.tank_reset_entries, (unsigned long long)run.trigger_entries,
 			(unsigned long long)run.car_move_entries, (unsigned long long)run.tank_move_entries);
-	CHECK(run.reset_entries > 0u);
+	CHECK(run.car_reset_entries > 0u);
+	CHECK(run.tank_reset_entries > 0u);
 	CHECK(run.car_move_entries > 0u);
 	CHECK(run.tank_move_entries > 0u);
 	if (p_seat_fire) {
