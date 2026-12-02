@@ -153,6 +153,7 @@ public:
 
 	bool execute(PlanBot &r_bot, bool &r_ok, bool &r_finished) override;
 	BAPStatementType id() const override { return BAPStatementType::Idle; }
+	const BAPCondition *condition() const { return condition_.get(); }
 
 private:
 	std::unique_ptr<BAPCondition> condition_;

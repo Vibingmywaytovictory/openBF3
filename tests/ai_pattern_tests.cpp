@@ -56,6 +56,8 @@ struct PatternRigBot final : PatternBot {
 	AIStrategicObject *takeover = nullptr;
 	AIStrategicObject *owned_point = nullptr;
 	bool friendlies = false;
+	mutable float friendly_radius = 0.0f;
+	mutable float point_radius = 0.0f;
 	bool trace_reaches = false;
 	int traces = 0;
 
@@ -88,11 +90,15 @@ struct PatternRigBot final : PatternBot {
 		r_base = takeover;
 		return takeover != nullptr;
 	}
-	bool inside_owned_control_point(AIStrategicObject *&r_object, const Vec3 &, float) const override {
+	bool inside_owned_control_point(AIStrategicObject *&r_object, const Vec3 &, float p_radius) const override {
+		point_radius = p_radius;
 		r_object = owned_point;
 		return owned_point != nullptr;
 	}
-	bool friendlies_close_to(const Vec3 &, float, int) const override { return friendlies; }
+	bool friendlies_close_to(const Vec3 &, float p_radius, int) const override {
+		friendly_radius = p_radius;
+		return friendlies;
+	}
 	bool nav_trace(const Vec3 &, uint64_t, uint32_t, int, const Vec3 &, int) const override {
 		++const_cast<PatternRigBot *>(this)->traces;
 		return trace_reaches;
@@ -353,6 +359,7 @@ TEST_SUITE("ai-pattern") {
 		const auto &parallel = static_cast<const BAPCombinerParallel &>(*loop.loop());
 		const auto &move = static_cast<const BAPAMoveToFinding &>(parallel.statement(0));
 		CHECK(move.max_speed() == 5.0f);
+		CHECK(move.max_distance() == 0.6f * 2.5f);
 		CHECK(move.coordinate().x == 10.0f);
 		CHECK(move.coordinate().y == 1.0f);
 		CHECK(move.coordinate().z == 22.0f);
@@ -475,6 +482,7 @@ TEST_SUITE("ai-pattern") {
 		CHECK_FALSE(pattern.is_initiated(3));
 		rig.owned_point = a;
 		CHECK(behaviour->calculate_urgency(rig, true, 1.0f) == 500.0f);
+		CHECK(rig.point_radius == 10.0f);
 		CHECK(pattern.is_initiated(3));
 		CHECK_FALSE(pattern.placed());
 		CHECK(pattern.target() == a);
@@ -491,6 +499,10 @@ TEST_SUITE("ai-pattern") {
 		CHECK(static_cast<const BAPATrigger &>(serial.statement(1)).input_map() == PlayerInputMap(18));
 		CHECK(static_cast<const BAPATrigger &>(serial.statement(1)).controls() == (uint64_t(1) << 18));
 		CHECK_FALSE(static_cast<const BAPATrigger &>(serial.statement(1)).release_after_press());
+		const BAPCondition *const idle = static_cast<const BAPAIdle &>(serial.statement(3)).condition();
+		REQUIRE(idle != nullptr);
+		REQUIRE(idle->condition_type() == BAPConditionType::Time);
+		CHECK(static_cast<const BAPConTime &>(*idle).duration() == double(0.7f));
 		const auto &detonate = static_cast<const BAPFlowCIf &>(serial.statement(2));
 		CHECK(static_cast<const BAPATrigger &>(*detonate.true_statement()).release_after_press());
 		CHECK(static_cast<const BAPATrigger &>(serial.statement(6)).input_map() == PlayerInputMap(15));
@@ -503,6 +515,7 @@ TEST_SUITE("ai-pattern") {
 		CHECK_FALSE(pattern.is_initiated(3));
 		rig.takeover = a;
 		CHECK(behaviour->calculate_urgency(rig, true, 1.0f) == 100.0f);
+		CHECK(rig.friendly_radius == 15.0f);
 		CHECK(pattern.placed());
 		CHECK(pattern.target() == a);
 		rig.friendlies = true;

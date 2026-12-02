@@ -59,6 +59,7 @@ public:
 
 	bool evaluate(PlanBot &r_bot) override;
 	BAPConditionType condition_type() const override { return BAPConditionType::Time; }
+	double duration() const { return duration_; }
 
 private:
 	double deadline_ = 0.0;

@@ -91,6 +91,7 @@ public:
 	BAPAMoveToFinding(PlanBot &r_bot, const Vec3 &p_coordinate, float p_max_speed, float p_max_arrive_speed,
 			std::unique_ptr<BAPCondition> p_end_condition, uint64_t p_controls, int p_pattern_id, float p_max_distance,
 			float p_min_distance);
+	float max_distance() const { return max_distance_; }
 	int update(Vec2 &r_point, bool &r_reached, bool &r_done, float p_unused) override;
 	bool is_finished(PlanBot &r_bot) override;
 	bool second_point(Vec2 &r_point) override;
