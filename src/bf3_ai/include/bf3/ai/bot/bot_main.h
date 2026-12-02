@@ -113,7 +113,7 @@ public:
 	void set_squad_member(SquadMember *p_member) override { squad_member_ = p_member; }
 	bool join_squad(int p_squad) override;
 	void set_squad_goal(const SquadGoal &p_goal) override { squad_goal_ = p_goal; }
-	bool is_firing() const override { return body_.firing(); }
+	bool is_firing() const override;
 	void set_input(int p_input, float p_value) override;
 
 	void attach_communication(const RadioVoices &p_voices, RadioComm &r_hub);

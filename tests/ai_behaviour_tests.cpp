@@ -240,7 +240,8 @@ TEST_SUITE("ai-behaviour") {
 		CHECK(bot.weighted_urgency(InfantryBehaviour::MoveTo) == doctest::Approx(1000.0f * modifier));
 	}
 
-	TEST_CASE("BotMain: a choice holds until an urgency leaves 0.87..1.15 of the active one or a target changes") {
+	TEST_CASE("BotMain: a choice holds until an urgency leaves 0.87..1.15 of the active one or a target changes, and "
+			  "the bot is firing while its fire plan runs (OpenBF2 BAPIWFire @c47317b)") {
 		FakeBody body;
 		body.s.navigable = true;
 		BehaviourTuning tuning = bf3::test::shipped_behaviour_tuning();
@@ -265,13 +266,17 @@ TEST_SUITE("ai-behaviour") {
 		CHECK(decide(0.6f) == InfantryBehaviour::Random);
 		CHECK(bot.chosen_urgency() == doctest::Approx(1.0f));
 		CHECK(decide(0.7f) == InfantryBehaviour::MoveTo);
+		CHECK_FALSE(bot.is_firing());
 		body.s.blind_fire = true;
 		CHECK(decide(0.7f) == InfantryBehaviour::FireInfantery);
+		CHECK(bot.is_firing());
 		CHECK(bot.memory().last_behaviour == int(InfantryBehaviour::FireInfantery));
 		CHECK(bot.memory().chosen_time == doctest::Approx(double(body.now) * sim::kTickSeconds));
 		body.s.blind_fire = false;
 		bot.invalidate_plan();
+		CHECK_FALSE(bot.is_firing());
 		CHECK(decide(0.64f) == InfantryBehaviour::Random);
+		CHECK_FALSE(bot.is_firing());
 	}
 
 	TEST_CASE("BotMain: the last behaviour's urge curve scales its weight from one decision to the next") {

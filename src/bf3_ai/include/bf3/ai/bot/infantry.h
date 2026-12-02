@@ -83,7 +83,6 @@ public:
 	virtual ChangeSense change_sense() { return {}; }
 	virtual SeatFireSense seat_fire() { return {}; }
 	virtual float repair_urgency() const { return 1.0f; }
-	virtual bool firing() const { return false; }
 	virtual void press(PlayerInputMap) {}
 
 	virtual bool can_throw_grenade() const = 0;

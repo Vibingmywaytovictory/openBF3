@@ -137,6 +137,13 @@ void BotMain::call_for_medic() {
 	}
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotActionPlan/BAPIWFire.cpp @c47317b (a fire plan's wrapper sets isFiring
+// from its construction to its destruction, whether or not a shot goes off).
+// INFERRED: the port's fire plan is the FireInfantery behaviour's plan. Settle: port BBPFire2d's BAPIWFire wrapper.
+bool BotMain::is_firing() const {
+	return has_plan() && behaviour() == InfantryBehaviour::FireInfantery;
+}
+
 void BotMain::set_input(int p_input, float p_value) {
 	if (p_value > 0.0f) {
 		body_.press(PlayerInputMap(p_input));
