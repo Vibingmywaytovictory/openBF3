@@ -28,8 +28,8 @@ public:
 	virtual std::unique_ptr<SensingPlan> create_plan(uint32_t p_target) = 0;
 };
 
-// STAND-IN: the plan holds only its look direction or target, where BF2's patterns build BAP look plans
-// (BAPALook, BAPAMergeSoldierInputs, BAPAResetControls). Settle: the patterns over ai-actionplan2's actions.
+// STAND-IN: the plan holds only its look direction or target, where the pin's four patterns build BAP look plans
+// (BAPALookInDir, BAPALookAtObject, BAPAMergeSoldierInputs, BAPAResetControls). Settle: port the four patterns.
 class LookPattern final : public SensingPattern {
 public:
 	struct Look {

@@ -112,7 +112,7 @@ void SensingAgent::clear_plan_target_information() {
 }
 
 // STAND-IN: the shared patterns are not reset by index, as the host's look pattern keeps no per-bot state.
-// Settle: the patterns' reset once BF2's patterns are ported.
+// Settle: the patterns' reset once the pin's four patterns are ported.
 void SensingAgent::reset() {
 	sensed_new_ = false;
 	enemy_fire_booked_ = false;

@@ -227,7 +227,7 @@ void BotMain::see(double p_slice) {
 }
 
 // STAND-IN: a plan whose body senses changed counts as a default plan, so the unplanned queue takes the bot; BF2's
-// updateSensing only forwards to the senses. Settle: port SensingAgent.
+// updateSensing only forwards to the senses. Settle: drop the host perception once the behaviours read BotSenses.
 void BotMain::update_sensing(double p_slice) {
 	body_.update_sensing();
 	if (senses_ != nullptr) {
