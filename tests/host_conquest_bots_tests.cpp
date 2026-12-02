@@ -484,10 +484,10 @@ TEST_SUITE("host-tdm-conquest-bots") {
 }
 
 TEST_SUITE("host-tdm-conquest-orders") {
-	TEST_CASE("conquest squad orders (notes R13-SO-a B): a squad's order on a flag is kept per flag under its team and "
-			  "squad, a new one replaces it, a base takes none, only the leader's reaches the squad's AI, and a bot "
-			  "leader's "
-			  "accepted order is his order on its flag") {
+	TEST_CASE(
+			"conquest squad orders (notes R13-SO-a B): a squad's order on a flag is kept per flag under its team and "
+			"squad, a new one replaces it, a base takes none, every drained order reaches the squad's AI (a member's "
+			"as a leader's), and a bot leader's accepted order is his order on its flag") {
 		tt::TdmLevel *level = load_conquest_bots_level_once();
 		if (level == nullptr) {
 			return;
@@ -512,7 +512,8 @@ TEST_SUITE("host-tdm-conquest-orders") {
 			int flag_a = -1, flag_b = -1, base = -1;
 			uint8_t team = 0, squad = 0, leader = 0, member = 0;
 			bool base_taken = true, first_kept = false, replaced = false, member_kept = false;
-			uint64_t leader_events = 0, after_member = 0;
+			uint64_t events_before = 0, drained_before = 0, member_serial = 0, forwarded = 0, drained_count = 0;
+			bool member_checked = false;
 			bool bot_issued = false;
 		} seen;
 		c.on_tick = [&](sim::Tick p_tick, host::GameServer &r_server, tt::ScriptedPeer *) {
@@ -535,6 +536,8 @@ TEST_SUITE("host-tdm-conquest-orders") {
 				seen.squad = 1;
 				seen.leader = members[0];
 				seen.member = members[1];
+				seen.events_before = stats->squad_focus_orders.load();
+				seen.drained_before = stats->squad_focus_serial.load();
 				seen.base_taken = r_server.request_focus_order(seen.leader, uint32_t(seen.base));
 				REQUIRE(r_server.request_focus_order(seen.leader, uint32_t(seen.flag_a)));
 				return;
@@ -556,14 +559,18 @@ TEST_SUITE("host-tdm-conquest-orders") {
 				seen.replaced = !orders.issuer(uint32_t(seen.flag_a), seen.team, seen.squad).has_value() &&
 						orders.issuer(uint32_t(seen.flag_b), seen.team, seen.squad) ==
 								std::optional<uint8_t>(seen.leader);
-				seen.leader_events = stats->leader_focus_orders.load();
 				REQUIRE(r_server.request_focus_order(seen.member, uint32_t(seen.flag_a)));
-				return;
-			}
-			if (!seen.member_kept) {
+				REQUIRE(orders.last().has_value());
+				seen.member_serial = orders.last()->serial;
 				seen.member_kept = orders.issuer(uint32_t(seen.flag_a), seen.team, seen.squad) ==
 						std::optional<uint8_t>(seen.member);
-				seen.after_member = stats->leader_focus_orders.load();
+				return;
+			}
+			const uint64_t drained = stats->squad_focus_serial.load();
+			if (!seen.member_checked && drained >= seen.member_serial) {
+				seen.forwarded = stats->squad_focus_orders.load() - seen.events_before;
+				seen.drained_count = orders.since(seen.drained_before).size() - orders.since(drained).size();
+				seen.member_checked = true;
 			}
 			(void)p_tick;
 		};
@@ -571,17 +578,18 @@ TEST_SUITE("host-tdm-conquest-orders") {
 		const std::string error = r ? std::string() : r.error().message;
 		REQUIRE_MESSAGE(error.empty(), error);
 		std::printf(
-				"host.tdm.conquest_orders: squad %u/%u leader %u member %u, flags %d and %d, base %d; leader events "
-				"%llu, after the member's %llu\n",
+				"host.tdm.conquest_orders: squad %u/%u leader %u member %u, flags %d and %d, base %d; %llu squad-order "
+				"events for %llu drained orders\n",
 				unsigned(seen.team), unsigned(seen.squad), unsigned(seen.leader), unsigned(seen.member), seen.flag_a,
-				seen.flag_b, seen.base, (unsigned long long)seen.leader_events, (unsigned long long)seen.after_member);
+				seen.flag_b, seen.base, (unsigned long long)seen.forwarded, (unsigned long long)seen.drained_count);
 		REQUIRE(seen.squad != 0);
 		CHECK_FALSE(seen.base_taken);
 		CHECK(seen.first_kept);
 		CHECK(seen.replaced);
-		CHECK(seen.leader_events == 2u);
+		CHECK(seen.member_checked);
+		CHECK(seen.drained_count >= 3u);
+		CHECK(seen.forwarded == seen.drained_count);
 		CHECK(seen.member_kept);
-		CHECK(seen.after_member == 2u);
 		CHECK(seen.bot_issued);
 	}
 }

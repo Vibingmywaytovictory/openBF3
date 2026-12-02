@@ -516,24 +516,23 @@ void TdmStrategy::step(sim::Tick p_tick) {
 	}
 }
 
-// INFERRED: a leader's order on a flag his team holds is a defend, else an attack (notes R13-SO-a C2, D); only a leader
-// issues (A4, inferred-strong). Settle: the owner getter, TeamId's field and the leader gate of R13-SO-a.
 void TdmStrategy::take_focus_orders() {
-	const std::optional<FocusOrder> &last = rules_->focus_orders().last();
 	const sim::logic::ConquestNatives *conquest = rules_->natives().conquest();
-	if (!last.has_value() || last->serial == focus_serial_ || conquest == nullptr) {
+	const std::vector<FocusOrder> orders = rules_->focus_orders().since(focus_serial_);
+	if (orders.empty() || conquest == nullptr) {
 		return;
 	}
-	focus_serial_ = last->serial;
-	const std::span<const uint8_t> members = rules_->squads().members(last->team, last->squad);
-	if (members.empty() || members.front() != last->issuer || last->marker >= conquest->points().size()) {
-		return;
+	focus_serial_ = orders.back().serial;
+	if (shared_.stats != nullptr) {
+		shared_.stats->squad_focus_serial.store(focus_serial_, std::memory_order_relaxed);
 	}
-	shared_.count(&TdmBotStats::leader_focus_orders);
-	if (conquest->points()[last->marker].team == last->team) {
-		courier_.event_recieved_defend_squad_order(last->issuer);
-	} else {
-		courier_.event_recieved_attack_squad_order(last->issuer);
+	for (const FocusEvent &e : focus_events(orders, conquest->points())) {
+		shared_.count(&TdmBotStats::squad_focus_orders);
+		if (e.defend) {
+			courier_.event_recieved_defend_squad_order(e.issuer);
+		} else {
+			courier_.event_recieved_attack_squad_order(e.issuer);
+		}
 	}
 }
 

@@ -955,7 +955,8 @@ TEST_SUITE("host-tdm-bots-unit") {
 	}
 
 	TEST_CASE("squad focus orders (notes R13-SO-a B): one order per team and squad across the markers, a new order "
-			  "replaces the old one, no erase without a squad, any member may write it") {
+			  "replaces the old one, no erase without a squad, any member may write it, and every order since the last "
+			  "drained one reaches the AI") {
 		host::SquadFocusOrders orders;
 		orders.reset(3);
 		CHECK_FALSE(orders.order(3, 1, 3, 4));
@@ -974,8 +975,27 @@ TEST_SUITE("host-tdm-bots-unit") {
 		CHECK(orders.issuer(1, 2, 0) == std::optional<uint8_t>(8));
 		REQUIRE(orders.last().has_value());
 		CHECK(orders.last()->serial == 5u);
+		const std::vector<host::FocusOrder> drained = orders.since(3);
+		REQUIRE(drained.size() == 2u);
+		CHECK(drained[0].issuer == 7);
+		CHECK(drained[1].issuer == 8);
+		CHECK(orders.since(5).empty());
+		std::array<sim::logic::ConquestPointView, 3> points{};
+		points[0].team = 2;
+		points[1].team = 1;
+		const std::vector<host::FocusEvent> events = host::focus_events(orders.since(0), points);
+		REQUIRE(events.size() == 5u);
+		CHECK(events[0].issuer == 4);
+		CHECK(events[0].defend);
+		CHECK(events[2].issuer == 5);
+		CHECK_FALSE(events[2].defend);
+		CHECK(events[3].issuer == 7);
+		CHECK(events[3].defend);
+		CHECK(events[4].issuer == 8);
+		CHECK_FALSE(events[4].defend);
 		orders.reset(3);
 		CHECK_FALSE(orders.marker_of(1, 2).has_value());
+		CHECK(orders.since(0).empty());
 	}
 
 	TEST_CASE("bots through AIMain: a bot takes its side's standard personality from the AI scripts once its side is "
