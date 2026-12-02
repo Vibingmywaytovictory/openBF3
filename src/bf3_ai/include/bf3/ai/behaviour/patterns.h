@@ -53,7 +53,8 @@ public:
 	virtual WaypointBot waypoint_bot() const { return {}; }
 	virtual bool is_ordered_behaviour(uint8_t) const { return false; }
 	virtual bool is_taking_orders() const { return false; }
-	// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMemory.h @c47317b (the memory's order weight starts at 1).
+	// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMemory.cpp @c47317b (the memory float BBMoveToFixed scales an
+	// ordered urge by starts at 1; the pin leaves it unnamed).
 	virtual float memory_order_weight() const { return 1.0f; }
 	virtual void add_to_move_inclination(float) {}
 	virtual void insert_behaviour_information(float, const Vec3 &, uint8_t) {}

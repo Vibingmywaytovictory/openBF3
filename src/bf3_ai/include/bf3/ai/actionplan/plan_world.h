@@ -91,6 +91,8 @@ class PlanTriggerable {
 public:
 	virtual ~PlanTriggerable() = default;
 	virtual bool active() const = 0;
+	// STAND-IN: a triggerable that does not answer has a zero template radius, an identity transform and sits at
+	// the origin. Settle: the BF3 object a bot can trigger, once one is mapped.
 	virtual float template_radius() const { return 0.0f; }
 	virtual Transform absolute_transformation() const { return {}; }
 	virtual Vec3 absolute_position() const { return {}; }
