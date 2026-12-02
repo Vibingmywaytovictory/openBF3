@@ -198,6 +198,9 @@ void SquadCoordinator::shots_fired(int p_player_id, uint32_t p_target) {
 	for (const std::unique_ptr<SquadMember> &member : members_) {
 		if (member->is_bot() && member->player_id() != p_player_id) {
 			member->bot()->seen_object(primary, Vec3{}, kNoHandle, *primary_information);
+			if (services_.patrol != nullptr) {
+				++services_.patrol->target_shots_seen;
+			}
 		}
 	}
 }

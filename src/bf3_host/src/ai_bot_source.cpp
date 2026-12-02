@@ -211,10 +211,19 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 											   : ai::kNoHandle;
 	}
 
-	void record_squad_firing_target() {
-		bot->set_squad_firing_target(bot->firing_target());
-		if (bot->firing_target() != ai::kNoHandle) {
-			body.shared->count(&TdmBotStats::fire_target_ticks);
+	// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviourPattern/BBPFireInfantery.cpp @c47317b (createPlanInternal
+	// tells SquadManager::shotsFired the target of each fire plan it builds, stamped by its BAPIWFire).
+	void record_squad_firing_target(sim::Tick p_tick) {
+		const uint32_t target = bot->firing_target();
+		bot->set_squad_firing_target(target);
+		if (target == ai::kNoHandle) {
+			return;
+		}
+		body.shared->count(&TdmBotStats::fire_target_ticks);
+		TdmStrategy *const strategy = body.shared->strategy.get();
+		if (bot->firing_target_time() == p_tick && strategy != nullptr) {
+			strategy->shots_fired(body.slot, bot->side(), target);
+			body.shared->count(&TdmBotStats::squad_target_shots);
 		}
 	}
 
@@ -479,7 +488,7 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 	}
 
 	void acted(sim::Tick p_tick) override {
-		record_squad_firing_target();
+		record_squad_firing_target(p_tick);
 		for (size_t i = 0; i < entries_counted.size(); ++i) {
 			const uint64_t runs = bot->plan().entry_runs(kInfantryEntryCounts[i].type);
 			if (runs != entries_counted[i]) {

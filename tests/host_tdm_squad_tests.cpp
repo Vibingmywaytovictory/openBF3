@@ -78,7 +78,7 @@ struct Cohesion {
 	uint64_t weapon_presses = 0;
 	uint64_t slot_paths = 0;
 	uint64_t alternate_fire = 0, static_flank = 0, fire_holds = 0, flank_draws = 0, flanks = 0;
-	uint64_t fire_target_ticks = 0;
+	uint64_t fire_target_ticks = 0, target_shots = 0, target_shots_seen = 0;
 	tt::TdmRunResult result;
 	std::string error;
 };
@@ -188,6 +188,8 @@ Cohesion run_cohesion(const tt::TdmLevel &p_level, uint64_t p_seed, bool p_squad
 	out.flank_draws = stats->squad_flank_draws.load();
 	out.flanks = stats->squad_flanks.load();
 	out.fire_target_ticks = stats->fire_target_ticks.load();
+	out.target_shots = stats->squad_target_shots.load();
+	out.target_shots_seen = stats->squad_target_shots_seen.load();
 	return out;
 }
 
@@ -571,6 +573,12 @@ TEST_SUITE("host-tdm-squads") {
 			std::printf("host.tdm.squads seed %zu: %llu bot ticks with a fire plan's BAPIWFire target\n", i + 1,
 					(unsigned long long)run.fire_target_ticks);
 			CHECK(run.fire_target_ticks > 0u);
+			std::printf(
+					"host.tdm.squads seed %zu: %llu fire plans told SquadManager::shotsFired their target, %llu squad "
+					"mates shown it\n",
+					i + 1, (unsigned long long)run.target_shots, (unsigned long long)run.target_shots_seen);
+			CHECK(run.target_shots > 0u);
+			CHECK(run.target_shots_seen > 0u);
 		}
 		CHECK(presses > 0u);
 		CHECK(slot_paths > 0u);

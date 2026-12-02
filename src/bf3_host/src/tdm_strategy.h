@@ -56,6 +56,7 @@ public:
 	std::optional<sim::Vec3> mission(uint8_t p_slot) const;
 	const ai::SquadMember *squad_member(uint8_t p_slot) const;
 	uint64_t squad_mates(uint8_t p_slot) const;
+	void shots_fired(uint8_t p_slot, int p_side, uint32_t p_target);
 
 	sim::Tick game_tick() const override { return tick_; }
 	double tick_seconds() const override { return double(sim::kTickSeconds); }

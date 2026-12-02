@@ -253,6 +253,10 @@ uint64_t TdmStrategy::squad_mates(uint8_t p_slot) const {
 	return mates;
 }
 
+void TdmStrategy::shots_fired(uint8_t p_slot, int p_side, uint32_t p_target) {
+	squads_->shots_fired(int(p_slot), p_side, p_target);
+}
+
 float TdmStrategy::area_heat(const ai::AIStrategicArea &p_area) const {
 	for (size_t i = 0; i < heat_.size(); ++i) {
 		if (world_->area(i) == &p_area) {
@@ -519,6 +523,7 @@ void TdmStrategy::step(sim::Tick p_tick) {
 	sh.count(&TdmBotStats::squad_fire_holds, patrol_counts_.fire_holds);
 	sh.count(&TdmBotStats::squad_flank_draws, patrol_counts_.flank_draws);
 	sh.count(&TdmBotStats::squad_flanks, patrol_counts_.flanks);
+	sh.count(&TdmBotStats::squad_target_shots_seen, patrol_counts_.target_shots_seen);
 	patrol_counts_ = {};
 	if (sh.stats != nullptr) {
 		for (size_t b = 0; b < cohesion.metres.size(); ++b) {

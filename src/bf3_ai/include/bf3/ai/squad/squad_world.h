@@ -182,6 +182,7 @@ struct SquadPatrolCounts {
 	uint64_t fire_holds = 0;
 	uint64_t flank_draws = 0;
 	uint64_t flanks = 0;
+	uint64_t target_shots_seen = 0;
 };
 
 struct SquadServices {
