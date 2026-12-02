@@ -642,6 +642,17 @@ struct GameServer::Impl {
 		order(size_t(p_slot), *r);
 	}
 
+	void receive_focus_point_request(GameServer &r_server, int p_slot, std::span<const uint8_t> p_datagram) {
+		core::Result<net::FocusPointRequest> r = net::decode_focus_point_request(p_datagram);
+		if (!r || p_slot < 0 || size_t(p_slot) >= slots.size()) {
+			++bad_datagrams;
+			return;
+		}
+		if (combat.on()) {
+			r_server.request_focus_order(uint8_t(p_slot), r->marker);
+		}
+	}
+
 	void receive_kit_select(int p_slot, std::span<const uint8_t> p_datagram) {
 		core::Result<net::KitSelect> k = net::decode_kit_select(p_datagram);
 		if (!k || p_slot < 0 || size_t(p_slot) >= slots.size()) {
@@ -892,6 +903,9 @@ void GameServer::on_receive(uint32_t p_peer, uint8_t p_channel, std::span<const 
 			return;
 		case net::MessageType::OrderRequest:
 			m.receive_order_request(at, p_datagram);
+			return;
+		case net::MessageType::FocusPointRequest:
+			m.receive_focus_point_request(*this, at, p_datagram);
 			return;
 		default:
 			++m.bad_datagrams;

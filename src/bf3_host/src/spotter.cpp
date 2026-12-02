@@ -100,6 +100,34 @@ bool Spotter::ready(const SpotterInput &p_in) const {
 	return !blocked(p_in) && cooldown_.ready(p_in.clock, def_);
 }
 
+// SOURCE: notes R13-SO-a A2 and A3 (the rose's Attack press runs the spot cool-down first and sends no spot).
+bool Spotter::focus_press(double p_clock) {
+	return cooldown_.press(p_clock, def_);
+}
+
+// SOURCE: notes R13-SO-a A4 (squared range against SpottingDistance, the cosine against SpottingFov inclusive, the
+// largest cosine wins from 0 with a strict test; no team, ownership or line-of-sight test).
+std::optional<uint32_t> pick_focus_point(const sp::SpotterDef &p_def, const sim::Vec3 &p_eye, const sim::Vec3 &p_view,
+		std::span<const FocusCandidate> p_candidates) {
+	const float limit = float(std::cos(double(p_def.fov_deg * 3.1415927f / 180.0f)));
+	std::optional<uint32_t> out;
+	float best = 0.0f;
+	for (size_t i = 0; i < p_candidates.size(); ++i) {
+		const FocusCandidate &c = p_candidates[i];
+		const sim::Vec3 d = core::vec::sub(c.position, p_eye);
+		if (!c.pickable || core::vec::dot(d, d) > p_def.distance * p_def.distance) {
+			continue;
+		}
+		const float cosine = sp::crosshair_cosine(p_eye, p_view, c.position);
+		if (cosine < limit || !(cosine > best)) {
+			continue;
+		}
+		best = cosine;
+		out = uint32_t(i);
+	}
+	return out;
+}
+
 void Spotter::collect(const SpotterInput &p_in, bool p_crosshair_ray) {
 	std::vector<const SpotSubject *> cone;
 	for (const SpotSubject &s : p_in.subjects) {

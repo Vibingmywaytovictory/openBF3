@@ -487,15 +487,16 @@ TEST_SUITE("host-tdm-conquest-orders") {
 	TEST_CASE(
 			"conquest squad orders (notes R13-SO-a B): a squad's order on a flag is kept per flag under its team and "
 			"squad, a new one replaces it, a base takes none, every drained order reaches the squad's AI (a member's "
-			"as a leader's), and a bot leader's accepted order is his order on its flag") {
+			"as a leader's), and a bot leader's accepted order is his order on its flag; a player's FocusPointRequest "
+			"writes it") {
 		tt::TdmLevel *level = load_conquest_bots_level_once();
 		if (level == nullptr) {
 			return;
 		}
 		tt::TdmRunConfig c;
 		c.seed = 1;
-		c.bots = 32;
-		c.peer = false;
+		c.bots = 31;
+		c.peer = true;
 		c.rules.mode = host::MatchRulesConfig::Mode::Tdm;
 		c.rules.deploy_screen = false;
 		c.rules.preround_override_s = 0.0f;
@@ -515,14 +516,35 @@ TEST_SUITE("host-tdm-conquest-orders") {
 			uint64_t events_before = 0, drained_before = 0, member_serial = 0, forwarded = 0, drained_count = 0;
 			bool member_checked = false;
 			bool bot_issued = false;
+			int peer_slot = -1, peer_flag = -1;
+			uint8_t peer_team = 0, peer_squad = 0;
+			bool peer_sent = false, peer_kept = false, peer_base_taken = true;
 		} seen;
-		c.on_tick = [&](sim::Tick p_tick, host::GameServer &r_server, tt::ScriptedPeer *) {
+		c.on_tick = [&](sim::Tick p_tick, host::GameServer &r_server, tt::ScriptedPeer *p_peer) {
 			host::TdmRules *rules = r_server.rules();
 			const sim::logic::ConquestNatives *cq = rules != nullptr ? rules->natives().conquest() : nullptr;
 			if (cq == nullptr || rules->phase() != net::MatchPhase::InRound || stats == nullptr) {
 				return;
 			}
 			const std::span<const sim::logic::ConquestPointView> points = cq->points();
+			if (p_peer != nullptr && p_peer->slot() >= 0 && seen.flag_b >= 0 && !seen.peer_kept) {
+				const uint8_t slot = uint8_t(p_peer->slot());
+				if (!seen.peer_sent) {
+					seen.peer_slot = slot;
+					seen.peer_team = rules->team_of(slot);
+					seen.peer_squad = rules->squads().squad_of(slot);
+					seen.peer_flag = seen.flag_b;
+					r_server.on_receive(p_peer->peer(), net::kChannelReliable,
+							net::encode_focus_point_request({ uint16_t(seen.base) }));
+					seen.peer_base_taken = rules->focus_orders().issuer(uint32_t(seen.base), seen.peer_team,
+												   seen.peer_squad) == std::optional<uint8_t>(slot);
+					r_server.on_receive(p_peer->peer(), net::kChannelReliable,
+							net::encode_focus_point_request({ uint16_t(seen.peer_flag) }));
+					seen.peer_sent = true;
+				}
+				seen.peer_kept = rules->focus_orders().issuer(uint32_t(seen.peer_flag), seen.peer_team,
+										 seen.peer_squad) == std::optional<uint8_t>(slot);
+			}
 			if (seen.squad == 0) {
 				for (size_t i = 0; i < points.size(); ++i) {
 					int &slot = points[i].hq ? seen.base : seen.flag_a < 0 ? seen.flag_a : seen.flag_b;
@@ -590,6 +612,13 @@ TEST_SUITE("host-tdm-conquest-orders") {
 		CHECK(seen.drained_count >= 3u);
 		CHECK(seen.forwarded == seen.drained_count);
 		CHECK(seen.member_kept);
+		std::printf("host.tdm.conquest_orders: the player in slot %d (team %u, squad %u) ordered flag %d through a "
+					"FocusPointRequest\n",
+				seen.peer_slot, unsigned(seen.peer_team), unsigned(seen.peer_squad), seen.peer_flag);
+		REQUIRE(seen.peer_team != 0);
+		CHECK(seen.peer_sent);
+		CHECK_FALSE(seen.peer_base_taken);
+		CHECK(seen.peer_kept);
 		CHECK(seen.bot_issued);
 	}
 }

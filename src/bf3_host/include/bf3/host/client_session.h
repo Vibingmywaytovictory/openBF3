@@ -395,6 +395,7 @@ public:
 	void send_squad_request(const net::SquadRequest &p_request);
 	void send_spot_request(const net::SpotRequest &p_request);
 	void send_order_request(const net::OrderRequest &p_request);
+	void send_focus_point_request(const net::FocusPointRequest &p_request);
 	void send_suicide_request();
 	void send_loadout_request(const net::LoadoutRequest &p_request);
 

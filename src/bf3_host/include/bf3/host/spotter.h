@@ -55,6 +55,14 @@ std::vector<sim::spotting::RayHit> spot_ray_hits(const sim::Vec3 &p_from, const 
 
 std::optional<uint8_t> order_teammate(const sim::spotting::SpotterDef &p_def, const SpotterInput &p_in);
 
+struct FocusCandidate {
+	sim::Vec3 position{};
+	bool pickable = false;
+};
+
+std::optional<uint32_t> pick_focus_point(const sim::spotting::SpotterDef &p_def, const sim::Vec3 &p_eye,
+		const sim::Vec3 &p_view, std::span<const FocusCandidate> p_candidates);
+
 class Spotter {
 public:
 	explicit Spotter(const sim::spotting::SpotterDef &p_def) : def_(p_def) {}
@@ -63,6 +71,7 @@ public:
 	const sim::spotting::SpotterDef &def() const { return def_; }
 	bool blocked(const SpotterInput &p_in) const;
 	bool ready(const SpotterInput &p_in) const;
+	bool focus_press(double p_clock);
 
 private:
 	void collect(const SpotterInput &p_in, bool p_crosshair_ray);

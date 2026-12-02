@@ -138,6 +138,18 @@ CommoFrameOutput CommoFrame::update(const CommoFrameInput &p_in) {
 		stats_.last_pick = selected_ ? int32_t(*selected_) : -1;
 		if (selected_ == cm::OrderType::None) {
 			press = true;
+		} else if (selected_ == cm::OrderType::Attack) {
+			// SOURCE: notes R13-SO-a A1 to A5 (the rose's Attack item: the spot cool-down, then the focus pick and one
+			// message naming the marker; no spot and no teammate order).
+			// STAND-IN: no gate before the pick; R13-SO-a A4's per-player test there is unconfirmed as the squad-leader
+			// test. Settle: R13-SO-a A4's checker.
+			if (spotter_->focus_press(p_in.now_s)) {
+				if (const std::optional<uint32_t> marker =
+								host::pick_focus_point(spotter_->def(), p_in.eye, p_in.view, p_in.focus_points)) {
+					out.focus = net::FocusPointRequest{ uint16_t(*marker) };
+					++stats_.focus_orders;
+				}
+			}
 		} else if (selected_) {
 			const std::optional<uint8_t> mate = host::order_teammate(spotter_->def(), in);
 			out.order = net::OrderRequest{ *selected_, mate.value_or(net::kNoOrderTarget) };

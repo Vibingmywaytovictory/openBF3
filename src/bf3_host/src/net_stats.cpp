@@ -15,7 +15,7 @@ struct TypeName {
 	const char *name;
 };
 
-constexpr std::array<TypeName, 37> kTypeNames{ {
+constexpr std::array<TypeName, 38> kTypeNames{ {
 		{ net::MessageType::Snapshot, "Snapshot" },
 		{ net::MessageType::CommandPacket, "CommandPacket" },
 		{ net::MessageType::SnapshotOthers, "SnapshotOthers" },
@@ -53,6 +53,7 @@ constexpr std::array<TypeName, 37> kTypeNames{ {
 		{ net::MessageType::ConquestState, "ConquestState" },
 		{ net::MessageType::SpawnAnswer, "SpawnAnswer" },
 		{ net::MessageType::VehicleStates, "VehicleStates" },
+		{ net::MessageType::FocusPointRequest, "FocusPointRequest" },
 } };
 
 static_assert(std::all_of(

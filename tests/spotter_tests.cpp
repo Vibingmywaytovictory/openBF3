@@ -7,6 +7,7 @@
 
 #include <doctest/doctest.h>
 
+#include <cmath>
 #include <memory>
 #include <span>
 #include <utility>
@@ -256,5 +257,39 @@ TEST_SUITE("spotting-unit") {
 		CHECK_FALSE(c.ready(1.5, def));
 		CHECK_FALSE(c.ready(3.0, def));
 		CHECK(c.ready(3.01, def));
+	}
+}
+
+TEST_SUITE("spotting-unit") {
+	TEST_CASE("spotter: the rose's Attack item picks the focus marker nearest the crosshair inside SpottingFov and "
+			  "SpottingDistance, strictly better from 0, and runs the spot cool-down first (notes R13-SO-a A2, A4, "
+			  "TV1 and TV3)") {
+		const sp::SpotterDef def = retail();
+		const sim::Vec3 eye{ 0.0f, 0.0f, 0.0f };
+		const sim::Vec3 view{ 0.0f, 0.0f, 1.0f };
+		const auto off = [](float p_degrees, float p_distance) {
+			const float r = p_degrees * 3.1415927f / 180.0f;
+			return sim::Vec3{ p_distance * std::sin(r), 0.0f, p_distance * std::cos(r) };
+		};
+		std::vector<host::FocusCandidate> markers{ { off(2.0f, 300.0f), true } };
+		CHECK(host::pick_focus_point(def, eye, view, markers) == std::optional<uint32_t>(0));
+		markers[0].position = off(5.0f, 300.0f);
+		CHECK_FALSE(host::pick_focus_point(def, eye, view, markers).has_value());
+		markers[0].position = off(2.0f, 1300.0f);
+		CHECK_FALSE(host::pick_focus_point(def, eye, view, markers).has_value());
+		markers[0].position = { 0.0f, 0.0f, 1200.0f };
+		CHECK(host::pick_focus_point(def, eye, view, markers) == std::optional<uint32_t>(0));
+		markers = { { off(3.0f, 100.0f), true }, { off(1.0f, 900.0f), true }, { off(0.5f, 50.0f), false },
+			{ off(1.0f, 400.0f), true } };
+		CHECK(host::pick_focus_point(def, eye, view, markers) == std::optional<uint32_t>(1));
+		markers[1].pickable = false;
+		CHECK(host::pick_focus_point(def, eye, view, markers) == std::optional<uint32_t>(3));
+
+		host::Spotter spotter(def);
+		CHECK(spotter.focus_press(10.0));
+		CHECK(spotter.focus_press(10.5));
+		CHECK(spotter.focus_press(11.0));
+		CHECK_FALSE(spotter.focus_press(11.5));
+		CHECK(spotter.focus_press(15.0));
 	}
 }

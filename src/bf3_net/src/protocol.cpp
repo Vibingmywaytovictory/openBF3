@@ -2002,6 +2002,10 @@ template <class A, MaybeConst<OrderRequest> M> void serialize(A &r_a, M &r_m) {
 	r_a.check("order target out of range", [&] { return r_m.target < kMaxSlots || r_m.target == kNoOrderTarget; });
 }
 
+template <class A, MaybeConst<FocusPointRequest> M> void serialize(A &r_a, M &r_m) {
+	r_a.bits(r_m.marker, 16);
+}
+
 template <class A, MaybeConst<SpotRow> R> void serialize(A &r_a, R &r_r) {
 	r_a.bits(r_r.slot, kWireSlotBits);
 	r_a.bits(r_r.state, 3);
@@ -2274,6 +2278,7 @@ std::optional<MessageType> peek_type(std::span<const uint8_t> p_datagram) {
 		case MessageType::ConquestState:
 		case MessageType::SpawnAnswer:
 		case MessageType::VehicleStates:
+		case MessageType::FocusPointRequest:
 			return MessageType(p_datagram[0]);
 	}
 	return std::nullopt;
@@ -2936,6 +2941,14 @@ std::vector<uint8_t> encode_order_request(const OrderRequest &p_message) {
 
 core::Result<OrderRequest> decode_order_request(std::span<const uint8_t> p_datagram) {
 	return decode_as<OrderRequest>(p_datagram, { MessageType::OrderRequest, "OrderRequest" });
+}
+
+std::vector<uint8_t> encode_focus_point_request(const FocusPointRequest &p_message) {
+	return encode_as(MessageType::FocusPointRequest, kMaxReliableBytes, p_message);
+}
+
+core::Result<FocusPointRequest> decode_focus_point_request(std::span<const uint8_t> p_datagram) {
+	return decode_as<FocusPointRequest>(p_datagram, { MessageType::FocusPointRequest, "FocusPointRequest" });
 }
 
 std::vector<uint8_t> encode_spot_states(const SpotStates &p_message) {

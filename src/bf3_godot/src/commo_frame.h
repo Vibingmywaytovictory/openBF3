@@ -32,11 +32,13 @@ struct CommoFrameInput {
 	sim::Vec3 view{};
 	const host::GunplayLevel *gunplay = nullptr;
 	const sim::CollisionWorld *world = nullptr;
+	std::span<const host::FocusCandidate> focus_points;
 };
 
 struct CommoFrameOutput {
 	std::optional<net::SpotRequest> spot;
 	std::optional<net::OrderRequest> order;
+	std::optional<net::FocusPointRequest> focus;
 };
 
 struct CommoStats {
@@ -47,6 +49,7 @@ struct CommoStats {
 	uint64_t scans = 0;
 	uint64_t rose_opens = 0;
 	uint64_t rose_picks = 0;
+	uint64_t focus_orders = 0;
 	int32_t last_pick = -1;
 };
 

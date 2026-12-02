@@ -31,7 +31,7 @@ struct Rng {
 
 const net::ShotQuantization kFrame{ { -2048.0f, -512.0f, -2048.0f } };
 
-constexpr std::array<net::MessageType, 38> kTypes = {
+constexpr std::array<net::MessageType, 39> kTypes = {
 	net::MessageType::Snapshot,
 	net::MessageType::CommandPacket,
 	net::MessageType::SnapshotOthers,
@@ -70,6 +70,7 @@ constexpr std::array<net::MessageType, 38> kTypes = {
 	net::MessageType::ConquestState,
 	net::MessageType::SpawnAnswer,
 	net::MessageType::VehicleStates,
+	net::MessageType::FocusPointRequest,
 };
 
 const char *type_name(net::MessageType p_type) {
@@ -150,6 +151,8 @@ const char *type_name(net::MessageType p_type) {
 			return "SpawnAnswer";
 		case net::MessageType::VehicleStates:
 			return "VehicleStates";
+		case net::MessageType::FocusPointRequest:
+			return "FocusPointRequest";
 	}
 	return "?";
 }
@@ -356,6 +359,10 @@ Verdict decode_as(net::MessageType p_type, std::span<const uint8_t> p_bytes) {
 			return check(
 					p_bytes, [](std::span<const uint8_t> p) { return net::decode_vehicle_states(p); },
 					[](const net::VehicleStates &p_m, bool &) { return net::encode_vehicle_states(p_m); });
+		case net::MessageType::FocusPointRequest:
+			return check(
+					p_bytes, [](std::span<const uint8_t> p) { return net::decode_focus_point_request(p); },
+					[](const net::FocusPointRequest &p_m, bool &) { return net::encode_focus_point_request(p_m); });
 	}
 	return Verdict::Refused;
 }
@@ -778,6 +785,8 @@ std::vector<Sample> samples() {
 		vw.state.driver.gearbox.pending = 1;
 		vs.vehicles.push_back(vw);
 		out.push_back({ net::MessageType::VehicleStates, "VehicleStates", net::encode_vehicle_states(vs) });
+		out.push_back({ net::MessageType::FocusPointRequest, "FocusPointRequest",
+				net::encode_focus_point_request({ uint16_t(tick % 7) }) });
 	}
 	return out;
 }

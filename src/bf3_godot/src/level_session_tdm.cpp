@@ -946,12 +946,24 @@ bool Bf3LevelSession::tdm_frame(uint64_t p_now_ns, [[maybe_unused]] double p_del
 		ci.view = { view.x, view.y, view.z };
 		ci.gunplay = level != nullptr ? level->gunplay.get() : nullptr;
 		ci.world = collision_world();
+		std::vector<host::FocusCandidate> focus;
+		if (level != nullptr && level->logic_natives != nullptr && level->logic_natives->conquest != nullptr) {
+			for (const sim::logic::ConquestPointData &p : level->logic_natives->conquest->points) {
+				// INFERRED: a flag marker's aim point is its capture point's position (notes R13-SO-a A4: the attached
+				// entity's bounding-box centre). Settle: the capture point entity's bounds.
+				focus.push_back({ p.params.position, sim::logic::pickable_focus_point(p.params.focus) });
+			}
+		}
+		ci.focus_points = focus;
 		const CommoFrameOutput co = m.commo.update(ci);
 		if (co.spot) {
 			client_->send_spot_request(*co.spot);
 		}
 		if (co.order) {
 			client_->send_order_request(*co.order);
+		}
+		if (co.focus) {
+			client_->send_focus_point_request(*co.focus);
 		}
 		mapper.set_rose_open(m.commo.rose_open());
 		if (r_game.native_hud != nullptr) {

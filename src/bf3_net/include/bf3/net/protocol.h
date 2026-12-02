@@ -27,7 +27,7 @@
 
 namespace bf3::net {
 
-inline constexpr uint16_t kProtocolVersion = 22;
+inline constexpr uint16_t kProtocolVersion = 23;
 inline constexpr uint8_t kChannelUnreliable = 0;
 inline constexpr uint8_t kChannelReliable = 1;
 inline constexpr uint8_t kChannelBulk = 2;
@@ -95,6 +95,7 @@ enum class MessageType : uint8_t {
 	ConquestState = 47,
 	SpawnAnswer = 48,
 	VehicleStates = 49,
+	FocusPointRequest = 50,
 };
 
 std::optional<MessageType> peek_type(std::span<const uint8_t> p_datagram);
@@ -872,6 +873,12 @@ struct OrderRequest {
 	uint8_t target = kNoOrderTarget;
 };
 
+// SOURCE: notes R13-SO-a A5 (the squad order is one focus-point message naming the marker; the server reads the issuer
+// from the sending player).
+struct FocusPointRequest {
+	uint16_t marker = 0;
+};
+
 struct SpotRow {
 	uint8_t slot = 0;
 	sim::spotting::SpotState state = sim::spotting::SpotState::None;
@@ -897,6 +904,8 @@ std::vector<uint8_t> encode_spot_request(const SpotRequest &p_message);
 core::Result<SpotRequest> decode_spot_request(std::span<const uint8_t> p_datagram);
 std::vector<uint8_t> encode_order_request(const OrderRequest &p_message);
 core::Result<OrderRequest> decode_order_request(std::span<const uint8_t> p_datagram);
+std::vector<uint8_t> encode_focus_point_request(const FocusPointRequest &p_message);
+core::Result<FocusPointRequest> decode_focus_point_request(std::span<const uint8_t> p_datagram);
 std::vector<uint8_t> encode_spot_states(const SpotStates &p_message);
 core::Result<SpotStates> decode_spot_states(std::span<const uint8_t> p_datagram);
 std::vector<uint8_t> encode_order_notice(const OrderNotice &p_message);

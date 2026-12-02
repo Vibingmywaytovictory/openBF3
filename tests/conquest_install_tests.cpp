@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -193,7 +194,8 @@ TEST_SUITE("logic-conquest") {
 	}
 
 	TEST_CASE("logic.conquest: MP_007 ConquestSmall0 through the retail graph: US takes every flag, RU bleeds out, the "
-			  "graph ends the round for US") {
+			  "graph ends the round for US; the natives' points keep the params' order, which a squad order's marker "
+			  "index names") {
 		test::Mounted *mount = test::shared_mount_or_skip();
 		if (mount == nullptr) {
 			return;
@@ -204,6 +206,13 @@ TEST_SUITE("logic-conquest") {
 		const ConquestPointData *ru_hq = hq_of(*l->params, 2);
 		REQUIRE(us_hq != nullptr);
 		REQUIRE(ru_hq != nullptr);
+		REQUIRE(m.natives->conquest() != nullptr);
+		const std::span<const ConquestPointView> views = m.natives->conquest()->points();
+		REQUIRE(views.size() == l->params->points.size());
+		for (size_t i = 0; i < views.size(); ++i) {
+			CHECK(views[i].node == l->params->points[i].node);
+			CHECK(views[i].focus.radius == l->params->points[i].params.focus.radius);
+		}
 		REQUIRE(m.natives->player_enter_team(0, true, 1, *m.runtime).ok());
 		REQUIRE(m.natives->player_enter_team(1, true, 2, *m.runtime).ok());
 		std::vector<ConquestPlayerSample> players{ { 0, 1, true, true, us_hq->params.position },

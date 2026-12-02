@@ -304,6 +304,10 @@ void ClientSession::send_order_request(const net::OrderRequest &p_request) {
 	impl_->loop.send_commo(net::encode_order_request(p_request));
 }
 
+void ClientSession::send_focus_point_request(const net::FocusPointRequest &p_request) {
+	impl_->loop.send_commo(net::encode_focus_point_request(p_request));
+}
+
 void ClientSession::send_suicide_request() {
 	impl_->loop.send_suicide_request();
 }
