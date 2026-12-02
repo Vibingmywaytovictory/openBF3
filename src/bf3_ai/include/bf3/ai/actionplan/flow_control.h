@@ -105,6 +105,7 @@ public:
 	uint64_t controls() const override { return loop_ != nullptr ? loop_->controls() : 0; }
 	BAPStatementType id() const override { return BAPStatementType::While; }
 	void break_loop() { break_ = true; }
+	const BAPStatement *loop() const { return loop_.get(); }
 
 private:
 	std::unique_ptr<BAPCondition> condition_;
@@ -136,6 +137,7 @@ public:
 	uint64_t controls() const override { return statement_->controls(); }
 	BAPStatementType id() const override { return BAPStatementType::InfoWrapper; }
 	BAPStatement &statement() { return *statement_; }
+	const BAPStatement &statement() const { return *statement_; }
 	// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotActionPlan/BAPInfoWrapper.cpp @c47317b (infoTypes: Fire, DefuseMines,
 	// MoveTo, Avoid, Idle, Roam, Scout, TakeCover, Change, Default; the plain wrapper is Default).
 	virtual int info_type() const { return 9; }

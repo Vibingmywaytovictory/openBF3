@@ -4,10 +4,14 @@
 #include "ai_plan_fakes.h"
 #include "bf3/ai/actionplan/conditions.h"
 #include "bf3/ai/actionplan/flow_control.h"
+#include "bf3/ai/actionplan/infantry_actions.h"
 #include "bf3/ai/behaviour/patterns.h"
+#include "bf3/ai/behaviour/suicide.h"
 
 #include <map>
 #include <memory>
+#include <string>
+#include <vector>
 
 using namespace bf3;
 using namespace bf3::ai;
@@ -79,6 +83,69 @@ struct PatternRigBot final : PatternBot {
 		return trace_reaches;
 	}
 };
+
+std::string shape(const BAPStatement &p_statement) {
+	std::string out;
+	switch (p_statement.id()) {
+		case BAPStatementType::Parallel:
+			out = "Parallel";
+			break;
+		case BAPStatementType::Serial:
+			out = "Serial";
+			break;
+		case BAPStatementType::If:
+			out = "If";
+			break;
+		case BAPStatementType::While:
+			out = "While";
+			break;
+		case BAPStatementType::Idle:
+			out = "Idle";
+			break;
+		case BAPStatementType::MoveTo:
+			out = "MoveTo";
+			break;
+		case BAPStatementType::Trigger:
+			out = "Trigger";
+			break;
+		case BAPStatementType::ResetControls:
+			out = "ResetControls";
+			break;
+		case BAPStatementType::InfoWrapper:
+			out = "InfoWrapper";
+			break;
+		case BAPStatementType::PlaceC4:
+			out = "PlaceC4";
+			break;
+		case BAPStatementType::RunOverObject:
+			out = "RunOverObject";
+			break;
+		default:
+			out = std::to_string(int(p_statement.id()));
+			break;
+	}
+	std::vector<const BAPStatement *> children;
+	if (const auto *combiner = dynamic_cast<const BAPCombiner *>(&p_statement)) {
+		for (size_t i = 0; i < combiner->size(); ++i) {
+			children.push_back(&combiner->statement(i));
+		}
+	} else if (const auto *branch = dynamic_cast<const BAPFlowCIf *>(&p_statement)) {
+		children.push_back(branch->true_statement());
+		children.push_back(branch->false_statement());
+	} else if (const auto *loop = dynamic_cast<const BAPFlowCWhile *>(&p_statement)) {
+		children.push_back(loop->loop());
+	} else if (const auto *wrapper = dynamic_cast<const BAPInfoWrapper *>(&p_statement)) {
+		children.push_back(&wrapper->statement());
+	}
+	if (children.empty()) {
+		return out;
+	}
+	out += "(";
+	for (size_t i = 0; i < children.size(); ++i) {
+		out += (i == 0 ? "" : ",") + (children[i] != nullptr ? shape(*children[i]) : std::string("-"));
+	}
+	return out + ")";
+}
 
 struct CountingPattern final : BBPPattern {
 	int built = 0;
@@ -158,5 +225,57 @@ TEST_SUITE("ai-pattern") {
 		bot.id = 40;
 		CHECK(behaviour.active_urgency(&bot) == 1e-5f);
 		CHECK_FALSE(pattern.is_initiated(40));
+	}
+
+	TEST_CASE("BBSuicide and BBPSuicide: the urge is the man-down time left over its maximum, the plan presses alt "
+			  "fire") {
+		test::Knowledge knowledge;
+		test::FakeObject soldier;
+		soldier.body.down_left = 4.0f;
+		PatternRigBot rig;
+		rig.known = &knowledge.information;
+		rig.equipment = knowledge.soldier(soldier, 1);
+		std::unique_ptr<BBSuicide> behaviour = create_suicide(5, "BBPSuicide", 2, nullptr, nullptr);
+		REQUIRE(behaviour->pattern() != nullptr);
+		CHECK(create_suicide(5, "BBPIdle", 2, nullptr, nullptr)->pattern() == nullptr);
+		CHECK(behaviour->queue() == 2);
+		CHECK_FALSE(behaviour->target_changed_of(3));
+		BBPSuicide &pattern = static_cast<BBPSuicide &>(*behaviour->pattern());
+		CHECK_FALSE(pattern.is_initiated(3));
+		CHECK(behaviour->calculate_urgency(rig, false, 9.0f) == doctest::Approx(0.4f));
+		CHECK(behaviour->urgency_of(3) == doctest::Approx(0.4f));
+		CHECK(pattern.is_initiated(3));
+
+		BAPStatement *const plan = behaviour->generate_plan(rig);
+		REQUIRE(plan != nullptr);
+		CHECK(shape(*plan) == "Trigger");
+		CHECK(plan->pattern_id() == 5);
+		CHECK(plan->controls() == 0xFFFFFFFF80000000ull);
+		const BAPATrigger &trigger = static_cast<const BAPATrigger &>(*plan);
+		CHECK(trigger.input_map() == PlayerInputMap::AltFire);
+		CHECK_FALSE(trigger.release_after_press());
+		CHECK(trigger.end_time() == rig.now);
+		CHECK(rig.request_clears == 2);
+		CHECK(rig.sensed_new == 0);
+
+		CHECK(behaviour->generate_plan(rig) == plan);
+		CHECK(rig.request_clears == 3);
+		rig.held = std::make_unique<BAPAIdle>(std::make_unique<BAPConFalse>(), 0, 9);
+		behaviour->generate_plan(rig);
+		CHECK(rig.plan()->pattern_id() == 5);
+		CHECK(rig.sensed_new == 1);
+		rig.valid = false;
+		behaviour->generate_plan(rig);
+		CHECK(rig.plan()->pattern_id() == 5);
+		CHECK(rig.sensed_new == 1);
+
+		soldier.body.down_left = 10.0f;
+		CHECK(behaviour->calculate_urgency(rig, true, 1.0f) == 1.0f);
+		test::NullBot bot;
+		bot.id = 3;
+		behaviour->reset(&bot);
+		CHECK_FALSE(pattern.is_initiated(3));
+		CHECK(behaviour->generate_plan(rig) == nullptr);
+		CHECK(rig.plan() == nullptr);
 	}
 }

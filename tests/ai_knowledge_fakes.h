@@ -119,7 +119,8 @@ struct FakePhysical final : AiObjectPhysical {
 	bool is_in_air() const override { return false; }
 	bool is_in_water() const override { return false; }
 	int material() const override { return 0; }
-	float man_down_time_left() const override { return 0.0f; }
+	float down_left = 0.0f;
+	float man_down_time_left() const override { return down_left; }
 	float max_man_down_time() const override { return 10.0f; }
 	bool man_down() const override { return down; }
 };
