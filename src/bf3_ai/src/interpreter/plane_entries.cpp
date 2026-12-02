@@ -643,7 +643,6 @@ bool EntryPlaneAimAt::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r
 	Vec3 direction{};
 	Vec3 firing{};
 	float throttle = 1.0f;
-	float distance = 0.0f;
 	bool use_forward = false;
 	if (target->is_of_type(InformationType::Air)) {
 		shot.accuracy = 0.5f;
@@ -661,7 +660,6 @@ bool EntryPlaneAimAt::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r
 				direction = vec::scale(direction, 1.0f / length);
 			}
 		}
-		distance = std::sqrt(direction.x * direction.x + direction.z * direction.z);
 		use_forward = !solved;
 	} else {
 		shot.accuracy = 0.75f;
@@ -672,7 +670,7 @@ bool EntryPlaneAimAt::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r
 			firing = direction;
 			if (weapon->indirect()) {
 				const Vec3 offset = vec::sub(shot.origin.trans, target->transformation().trans);
-				distance = std::sqrt(vec::dot(offset, offset));
+				const float distance = std::sqrt(vec::dot(offset, offset));
 				if (distance < 60.0f || distance > 300.0f) {
 					direction.y = 0.0f;
 					const float length = std::sqrt(vec::dot(direction, direction));
@@ -680,17 +678,15 @@ bool EntryPlaneAimAt::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r
 						direction = vec::scale(direction, 1.0f / length);
 					}
 				}
-			} else {
-				distance = std::sqrt(direction.x * direction.x + direction.z * direction.z);
 			}
 		} else {
 			if (!aim.vector_to_target(p.info->position(), direction)) {
 				return failed(r_ok, r_finished);
 			}
 			direction.y = 20.0f + direction.y;
-			distance = std::sqrt(vec::dot(direction, direction));
-			if (distance > 1.0f) {
-				direction = vec::scale(direction, 1.0f / distance);
+			const float length = std::sqrt(vec::dot(direction, direction));
+			if (length > 1.0f) {
+				direction = vec::scale(direction, 1.0f / length);
 			} else {
 				use_forward = true;
 			}
@@ -699,7 +695,6 @@ bool EntryPlaneAimAt::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r
 	if (use_forward || -0.7f > direction.y) {
 		direction = p.info->facing();
 		direction.y = 0.0f;
-		distance = 1.0f;
 		normalize(direction);
 	}
 	aim.previous_velocity = p.mobile->speed();
@@ -711,6 +706,7 @@ bool EntryPlaneAimAt::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r
 	aim.right = p.info->transformation().right;
 	aim.up = p.info->transformation().up;
 	aim.errors[3] = p.info->position().y;
+	// WHY: the pin also works out a distance for aimAtDirection, which ignores it; only the indirect test reads one.
 	r_ok = plane_aim_at_direction(r_bot, *p.info, steering, throttle, aim.first_limit(), *p.input);
 	return true;
 }
