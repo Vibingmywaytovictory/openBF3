@@ -14,6 +14,7 @@
 namespace bf3::ai {
 
 class BAPEntry;
+class PatternBehaviour;
 
 class BBCreateFunction {
 public:
@@ -32,6 +33,9 @@ std::span<const BehaviourKind> behaviour_kinds();
 class BotBehaviourManager {
 public:
 	explicit BotBehaviourManager(const AiSettings &p_settings);
+	~BotBehaviourManager();
+	BotBehaviourManager(const BotBehaviourManager &) = delete;
+	BotBehaviourManager &operator=(const BotBehaviourManager &) = delete;
 
 	bool reset();
 	void set_behaviour_name(int p_id, const std::string &p_name);
@@ -49,6 +53,9 @@ public:
 			const std::string &p_name, float p_numerator, float p_offset, float p_slope, float p_bias);
 	const UrgeCurve *urge_curve(const std::string &p_name) const;
 	std::unique_ptr<BAPEntry> create_plan_entry(std::string_view p_name) const;
+	PatternBehaviour *last_created() const;
+	// WHY: the pin's create hands each behaviour to AIConsole's vehicle table; the manager keeps the ported ones.
+	void keep_created(std::unique_ptr<PatternBehaviour> p_behaviour);
 
 private:
 	struct NoCase {
@@ -65,6 +72,8 @@ private:
 	std::map<std::string, int, NoCase> behaviour_ids_;
 	std::map<std::string, std::unique_ptr<UrgeCurve>, NoCase> urge_curves_;
 	std::vector<std::string> behaviour_names_;
+	std::vector<std::unique_ptr<BBCreateFunction>> ported_functions_;
+	std::vector<std::unique_ptr<PatternBehaviour>> created_;
 };
 
 }

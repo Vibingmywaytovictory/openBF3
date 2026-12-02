@@ -2,6 +2,11 @@
 // order)
 #include "bf3/ai/main/behaviour_manager.h"
 
+#include "bf3/ai/behaviour/c4.h"
+#include "bf3/ai/behaviour/move_to_fixed.h"
+#include "bf3/ai/behaviour/run_over.h"
+#include "bf3/ai/behaviour/suicide.h"
+#include "bf3/ai/behaviour/triggerable.h"
 #include "bf3/ai/interpreter/bap_interpreter.h"
 #include "bf3/core/util/text.h"
 
@@ -12,6 +17,55 @@ namespace bf3::ai {
 namespace {
 
 using D = AiDomain;
+
+using PortedCreate = std::unique_ptr<PatternBehaviour> (*)(
+		int, const std::string &, int, const UrgeCurve *, const float *);
+
+class PortedCreateFunction final : public BBCreateFunction {
+public:
+	PortedCreateFunction(BotBehaviourManager &r_manager, PortedCreate p_create) :
+			manager_(r_manager), create_(p_create) {}
+	int operator()(int p_behaviour_id, const std::string &p_name, int p_mode, const UrgeCurve *p_urge_curve,
+			const float *p_weights) override {
+		manager_.keep_created(create_(p_behaviour_id, p_name, p_mode, p_urge_curve, p_weights));
+		return 1;
+	}
+
+private:
+	BotBehaviourManager &manager_;
+	PortedCreate create_;
+};
+
+struct PortedKind {
+	std::string_view name;
+	PortedCreate create;
+};
+
+const PortedKind kPorted[] = {
+	{ "BBMoveToFixed",
+			[](int p_id, const std::string &, int p_mode, const UrgeCurve *, const float *)
+					-> std::unique_ptr<PatternBehaviour> { return create_move_to_fixed(p_id, p_mode); } },
+	{ "BBSuicide",
+			[](int p_id, const std::string &p_name, int p_mode, const UrgeCurve *p_curve,
+					const float *p_weights) -> std::unique_ptr<PatternBehaviour> {
+				return create_suicide(p_id, p_name, p_mode, p_curve, p_weights);
+			} },
+	{ "BBC4",
+			[](int p_id, const std::string &p_name, int p_mode, const UrgeCurve *p_curve,
+					const float *p_weights) -> std::unique_ptr<PatternBehaviour> {
+				return create_c4(p_id, p_name, p_mode, p_curve, p_weights);
+			} },
+	{ "BBRunOverSoldier",
+			[](int p_id, const std::string &p_name, int p_mode, const UrgeCurve *p_curve,
+					const float *p_weights) -> std::unique_ptr<PatternBehaviour> {
+				return create_run_over_soldier(p_id, p_name, p_mode, p_curve, p_weights);
+			} },
+	{ "BBTriggerable",
+			[](int p_id, const std::string &p_name, int p_mode, const UrgeCurve *p_curve,
+					const float *p_weights) -> std::unique_ptr<PatternBehaviour> {
+				return create_triggerable(p_id, p_name, p_mode, p_curve, p_weights);
+			} },
+};
 
 // STAND-IN: each kind's domain (vehicle and air ones off unless enabled) is openBF3's. Settle: port the create functions.
 constexpr BehaviourKind kKinds[] = {
@@ -58,9 +112,16 @@ BotBehaviourManager::BotBehaviourManager(const AiSettings &p_settings) : setting
 	for (const BehaviourKind &kind : kKinds) {
 		create_functions_[std::string(kind.name)] = Registration{ kind.domain, nullptr };
 	}
+	for (const PortedKind &kind : kPorted) {
+		ported_functions_.push_back(std::make_unique<PortedCreateFunction>(*this, kind.create));
+		set_create_function(kind.name, ported_functions_.back().get());
+	}
 }
 
+BotBehaviourManager::~BotBehaviourManager() = default;
+
 bool BotBehaviourManager::reset() {
+	created_.clear();
 	behaviour_ids_.clear();
 	urge_curves_.clear();
 	behaviour_names_.clear();
@@ -150,6 +211,16 @@ const UrgeCurve *BotBehaviourManager::urge_curve(const std::string &p_name) cons
 
 std::unique_ptr<BAPEntry> BotBehaviourManager::create_plan_entry(std::string_view p_name) const {
 	return ai::create_plan_entry(p_name, settings_);
+}
+
+PatternBehaviour *BotBehaviourManager::last_created() const {
+	return created_.empty() ? nullptr : created_.back().get();
+}
+
+void BotBehaviourManager::keep_created(std::unique_ptr<PatternBehaviour> p_behaviour) {
+	if (p_behaviour != nullptr) {
+		created_.push_back(std::move(p_behaviour));
+	}
 }
 
 }

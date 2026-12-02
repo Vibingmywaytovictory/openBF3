@@ -18,6 +18,7 @@
 #include "bf3/ai/bot/sensed_object.h"
 #include "bf3/ai/knowledge/information.h"
 #include "bf3/ai/knowledge/plug_ins.h"
+#include "bf3/ai/main/behaviour_manager.h"
 #include "bf3/ai/strategic/strategic_object.h"
 #include "bf3/core/gameplay/kit_def.h"
 #include "bf3/host/ai_world.h"
@@ -656,4 +657,43 @@ TEST_SUITE("ai-pattern") {
 		CHECK(bot.told == 2);
 		CHECK_FALSE(behaviour->target_changed_of(4));
 	}
+
+	TEST_CASE("BotBehaviourManager: the ported behaviours' create functions are in the map by default") {
+		AiSettings settings;
+		BotBehaviourManager manager(settings);
+		const char *const names[] = { "Suicide", "C4", "Triggerable", "MoveToFixed", "RunOverSoldier" };
+		for (int id = 0; id < 5; ++id) {
+			manager.set_behaviour_name(id, names[id]);
+		}
+		std::string message;
+		struct Made {
+			const char *behaviour;
+			const char *function;
+			const char *pattern;
+			bool has_pattern;
+		};
+		const Made made[] = { { "Suicide", "BBSuicide", "BBPSuicide", true }, { "C4", "bbc4", "BBPC4", true },
+			{ "Triggerable", "BBTriggerable", "BBPTriggerable", true },
+			{ "MoveToFixed", "BBMoveToFixed", "BBPIdle", false } };
+		for (const Made &m : made) {
+			CHECK_MESSAGE(manager.create(m.behaviour, m.function, m.pattern, 2, "", nullptr, message) == 1, message);
+			PatternBehaviour *const behaviour = manager.last_created();
+			REQUIRE(behaviour != nullptr);
+			CHECK(int(behaviour->index()) == manager.behaviour_id(m.behaviour));
+			CHECK(behaviour->queue() == 2);
+			CHECK((behaviour->pattern() != nullptr) == m.has_pattern);
+		}
+		CHECK(manager.create("RunOverSoldier", "BBRunOverSoldier", "BBPRunOverSoldier", 0, "", nullptr, message) == 0);
+		CHECK(message.find("is off") != std::string::npos);
+		settings.enable_vehicle_ai = true;
+		CHECK(manager.create("RunOverSoldier", "BBRunOverSoldier", "BBPRunOverSoldier", 0, "", nullptr, message) == 1);
+		REQUIRE(manager.last_created() != nullptr);
+		CHECK(manager.last_created()->index() == 4);
+		CHECK(manager.last_created()->pattern() != nullptr);
+		CHECK(manager.create("Suicide", "BBRevive", "BBPRevive", 0, "", nullptr, message) == 0);
+		CHECK(message == "'BBRevive' has no create function");
+		manager.reset();
+		CHECK(manager.last_created() == nullptr);
+	}
+
 }
