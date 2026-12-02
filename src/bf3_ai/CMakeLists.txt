@@ -256,3 +256,8 @@ target_sources(bf3_ai PRIVATE
     include/bf3/ai/bot/cover_detection.h
     src/bot/cover_detection.cpp
 )
+
+target_sources(bf3_ai PRIVATE
+    include/bf3/ai/behaviour/patterns.h
+    src/behaviour/patterns.cpp
+)

@@ -1,0 +1,162 @@
+#include <doctest/doctest.h>
+
+#include "ai_bot_fake.h"
+#include "ai_plan_fakes.h"
+#include "bf3/ai/actionplan/conditions.h"
+#include "bf3/ai/actionplan/flow_control.h"
+#include "bf3/ai/behaviour/patterns.h"
+
+#include <map>
+#include <memory>
+
+using namespace bf3;
+using namespace bf3::ai;
+
+namespace {
+
+struct PatternRigBot final : PatternBot {
+	test::DirectInterpreter direct;
+	uint32_t id = 3;
+	uint32_t equipment = kNoHandle;
+	const InformationManager *known = nullptr;
+	PlanInput controls;
+	double now = 10.0;
+	int team = 1;
+	std::unique_ptr<BAPStatement> held;
+	bool valid = true;
+	BAPContext context;
+	bool lock = false;
+	int invalidations = 0;
+	int request_clears = 0;
+	int control_resets = 0;
+	int sensed_new = 0;
+	bool alive = true;
+	bool down = false;
+	std::map<uint32_t, SensedObject *> seen;
+	BotC4State charge;
+	AIStrategicObject *takeover = nullptr;
+	AIStrategicObject *owned_point = nullptr;
+	bool friendlies = false;
+	bool trace_reaches = false;
+	int traces = 0;
+
+	const PlanInterpreter &plan_interpreter() const override { return direct; }
+	bool is_just_spawned() override { return false; }
+	BotLodLevel lod_level() const override { return BotLodLevel::Full; }
+	double game_time() const override { return now; }
+	InfantryBody *infantry() override { return nullptr; }
+	uint32_t current_equipment() const override { return equipment; }
+	const InformationManager *information() const override { return known; }
+	PlanInput *input() override { return &controls; }
+	int side() const override { return team; }
+	double time_increase() const override { return 1.0 / 30.0; }
+
+	uint32_t bot_id() const override { return id; }
+	BAPStatement *plan() const override { return held.get(); }
+	bool has_plan() const override { return valid; }
+	void set_plan(std::unique_ptr<BAPStatement> p_plan) override { held = std::move(p_plan); }
+	BAPContext &script_context() override { return context; }
+	bool plan_lock() const override { return lock; }
+	void invalidate_plan() override { ++invalidations; }
+	void clear_request_action() override { ++request_clears; }
+	void reset_all_controls(bool, bool, bool) override { ++control_resets; }
+	void set_sensed_new_object() override { ++sensed_new; }
+	bool is_alive() const override { return alive; }
+	bool man_down() const override { return down; }
+	const std::map<uint32_t, SensedObject *> *sensed_objects() const override { return &seen; }
+	BotC4State c4() const override { return charge; }
+	bool hostile_takeover_in_progress(AIStrategicObject *&r_base, Vec2 &) const override {
+		r_base = takeover;
+		return takeover != nullptr;
+	}
+	bool inside_owned_control_point(AIStrategicObject *&r_object, const Vec3 &, float) const override {
+		r_object = owned_point;
+		return owned_point != nullptr;
+	}
+	bool friendlies_close_to(const Vec3 &, float, int) const override { return friendlies; }
+	bool nav_trace(const Vec3 &, uint64_t, uint32_t, int, const Vec3 &, int) const override {
+		++const_cast<PatternRigBot *>(this)->traces;
+		return trace_reaches;
+	}
+};
+
+struct CountingPattern final : BBPPattern {
+	int built = 0;
+	int pattern_id = 7;
+	std::unique_ptr<BAPStatement> create_plan(PatternBot &) override {
+		++built;
+		return std::make_unique<BAPAIdle>(std::make_unique<BAPConFalse>(), 0, pattern_id);
+	}
+};
+
+struct FixedBehaviour final : PatternBehaviour {
+	explicit FixedBehaviour(std::unique_ptr<PlanGenerator> p_pattern) :
+			PatternBehaviour(2, 1, std::move(p_pattern), nullptr, nullptr) {}
+	float value = 0.0f;
+	float calculate_urgency(PatternBot &r_bot, bool, float) override {
+		urgency_[r_bot.bot_id()] = value;
+		return value;
+	}
+};
+
+}
+
+TEST_SUITE("ai-pattern") {
+	TEST_CASE("PatternBehaviour: BotBehaviour's per-bot urgencies, quotient test, reset and plan generation") {
+		auto owned = std::make_unique<CountingPattern>();
+		CountingPattern &pattern = *owned;
+		FixedBehaviour behaviour(std::move(owned));
+		test::NullBot bot;
+		bot.id = 3;
+		PatternRigBot rig;
+		CHECK(behaviour.index() == 2);
+		CHECK(behaviour.queue() == 1);
+		CHECK(behaviour.active_urgency(&bot) == 1e-5f);
+		CHECK(behaviour.has_changed_target(&bot));
+		CHECK(behaviour.chosen_generator() == &behaviour);
+
+		behaviour.value = 4.0f;
+		CHECK(behaviour.calculate_urgency(rig, true, 1.0f) == 4.0f);
+		CHECK(behaviour.urgency(&bot) == 4.0f);
+		CHECK(behaviour.quotient_changed(&bot, 0.87f, 1.15f));
+		CHECK(behaviour.update_active_urgency(&bot) == 4.0f);
+		CHECK_FALSE(behaviour.quotient_changed(&bot, 0.87f, 1.15f));
+		behaviour.value = 4.5f;
+		behaviour.calculate_urgency(rig, true, 1.0f);
+		CHECK_FALSE(behaviour.quotient_changed(&bot, 0.87f, 1.15f));
+		behaviour.value = 5.0f;
+		behaviour.calculate_urgency(rig, true, 1.0f);
+		CHECK(behaviour.quotient_changed(&bot, 0.87f, 1.15f));
+		CHECK(behaviour.has_changed(&bot, 0.87f, 1.15f));
+		behaviour.value = 0.0f;
+		behaviour.calculate_urgency(rig, true, 1.0f);
+		CHECK(behaviour.quotient_changed(&bot, 0.87f, 1.15f));
+
+		CHECK(behaviour.generate_plan(rig) == nullptr);
+		CHECK(pattern.built == 0);
+		rig.held = std::make_unique<BAPAIdle>(std::make_unique<BAPConFalse>(), 0, 1);
+		CHECK(behaviour.generate_plan(rig) == nullptr);
+		CHECK(rig.held == nullptr);
+
+		pattern.force_initiated(rig.bot_id());
+		BAPStatement *const first = behaviour.generate_plan(rig);
+		REQUIRE(first != nullptr);
+		CHECK(first->pattern_id() == 7);
+		CHECK(pattern.built == 1);
+		CHECK(rig.sensed_new == 0);
+		BAPStatement *const second = behaviour.generate_plan(rig);
+		CHECK(rig.sensed_new == 1);
+		rig.lock = true;
+		CHECK(behaviour.generate_plan(rig) == second);
+		CHECK(pattern.built == 2);
+
+		behaviour.reset(&bot);
+		CHECK_FALSE(pattern.is_initiated(3));
+		CHECK(behaviour.active_urgency(&bot) == 1e-4f);
+		CHECK(behaviour.urgency(&bot) == 0.0f);
+		CHECK(behaviour.target_of(3) == kNoHandle);
+		bot.id = 40;
+		CHECK(behaviour.active_urgency(&bot) == 1e-5f);
+		CHECK_FALSE(pattern.is_initiated(40));
+	}
+}
