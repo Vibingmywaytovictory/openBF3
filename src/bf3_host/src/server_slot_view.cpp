@@ -73,4 +73,10 @@ void SlotView::post_order(uint8_t p_slot, const net::OrderRequest &p_request) co
 		spotting_->queue_order(p_slot, p_request);
 	}
 }
+
+void SlotView::post_spot_press(uint8_t p_slot) const {
+	if (spotting_ != nullptr && p_slot < slots_.size()) {
+		spotting_->queue_press(p_slot);
+	}
+}
 }

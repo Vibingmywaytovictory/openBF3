@@ -19,6 +19,7 @@
 #include "bf3/sim/static_world.h"
 
 #include "ai_infantry_fakes.h"
+#include "ai_knowledge_fakes.h"
 #include "ai_shipped_config.h"
 #include "gunplay_fixture.h"
 #include "squad_focus_orders.h"
@@ -139,6 +140,8 @@ struct FakeView final : host::ServerView {
 	net::MatchPhase phase() const override { return phase_; }
 	bool input_restricted() const override { return restricted; }
 	uint8_t kit(uint8_t p_slot) const override { return p_slot < kits.size() ? kits[p_slot] : 0; }
+	mutable std::vector<uint8_t> spot_presses;
+	void post_spot_press(uint8_t p_slot) const override { spot_presses.push_back(p_slot); }
 	mutable std::vector<std::pair<uint8_t, net::OrderRequest>> posted;
 	void post_order(uint8_t p_slot, const net::OrderRequest &p_request) const override {
 		posted.push_back({ p_slot, p_request });
@@ -952,6 +955,18 @@ TEST_SUITE("host-tdm-bots-unit") {
 		CHECK(said(ai::kRadioAttackAccepted, 900) == Posted{ { 0, sim::commo::OrderType::RogerThat, 1 } });
 		CHECK(said(ai::kRadioPositionUnreachable, 1200) == Posted{ { 0, sim::commo::OrderType::Negative, 1 } });
 		CHECK(said(ai::kRadioNeedOrders, 1500).empty());
+	}
+
+	TEST_CASE("bots through AIMain: the AI's enemySpottedByAI presses the spotting bot's spot key on the server") {
+		m2b_fake::FakeView view;
+		view.teams = { 1, 2 };
+		view.slots = { soldier_at({ 0, 0, 0 }), soldier_at({ 5, 0, 0 }) };
+		host::HostAiBots bots(view, 100.0f, 4.0f, [](uint8_t) { return std::optional<uint8_t>(); });
+		bf3::ai::test::FakeObject enemy;
+		bots.enemy_spotted_by_ai(1, enemy);
+		bots.enemy_spotted_by_ai(-1, enemy);
+		bots.enemy_spotted_by_ai(1000, enemy);
+		CHECK(view.spot_presses == std::vector<uint8_t>{ 1 });
 	}
 
 	TEST_CASE("squad focus orders (notes R13-SO-a B): one order per team and squad across the markers, a new order "

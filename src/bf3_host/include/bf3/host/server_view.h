@@ -61,6 +61,7 @@ public:
 		(void)p_slot;
 		(void)p_request;
 	}
+	virtual void post_spot_press(uint8_t p_slot) const { (void)p_slot; }
 };
 
 }

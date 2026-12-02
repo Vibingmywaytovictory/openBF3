@@ -1634,7 +1634,7 @@ bool HostAiBots::player_is_ai(int p_player_id) const {
 	return is_valid_player_id(p_player_id) && impl_->view.bot(uint8_t(p_player_id));
 }
 
-// WHY: the host admits, damages, respawns, names, spots, sides and scores its soldiers, so these game calls do nothing.
+// WHY: the host admits, damages, respawns, names, sides and scores its soldiers, so these game calls do nothing.
 bool HostAiBots::add_bot(int &, int &, std::string &) {
 	return false;
 }
@@ -1683,7 +1683,13 @@ bool HostAiBots::player_camera(int p_player_id, ai::Transform &r_camera) const {
 	return true;
 }
 
-void HostAiBots::enemy_spotted_by_ai(int, const ai::AiObject &) {}
+// SOURCE: OpenBF2 Code/BF2/AI/AIInterface/BFKnowledge/BFGame.cpp @c47317b (enemySpottedByAI: the engine sends the
+// spotter's spotted message for the object).
+void HostAiBots::enemy_spotted_by_ai(int p_spotter, const ai::AiObject &) {
+	if (p_spotter >= 0 && size_t(p_spotter) < kMaxAiSlots) {
+		impl_->view.post_spot_press(uint8_t(p_spotter));
+	}
+}
 
 int HostAiBots::player_score(int) const {
 	return 0;

@@ -246,6 +246,30 @@ TEST_SUITE("spotting-unit") {
 		CHECK(server.stats().spots_applied == 1u);
 	}
 
+	TEST_CASE("spotter: a press the bots' AI asks for is taken once on the bot's next update and runs through its cone "
+			  "and rays, so an enemy behind a wall stays unspotted and one in sight is spotted") {
+		host::ServerSpotting server;
+		server.configure(8, server_def());
+		const std::unique_ptr<sim::CollisionWorld> world = wall_world();
+		std::vector<host::SpotSubject> subjects{ subject(0, 1, 0.0f, 0.0f), subject(3, 2, 0.0f, 40.0f) };
+		const std::vector<uint8_t> alive{ 1, 0, 0, 1, 1, 0, 0, 0 };
+		const std::vector<host::BotEye> eyes{ { 0, 1, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } } };
+		const float dt = 1.0f / 60.0f;
+		server.queue_press(9);
+		server.queue_press(0);
+		server.step_bots(0.0, dt, eyes, subjects, world.get(), alive);
+		CHECK(server.ai_presses() == 1u);
+		CHECK(server.target(3).state == sp::SpotState::None);
+		server.step_bots(double(dt), dt, eyes, subjects, world.get(), alive);
+		CHECK(server.ai_presses() == 1u);
+		subjects.push_back(subject(4, 2, 0.0f, 10.0f));
+		server.queue_press(0);
+		server.step_bots(2.0 * double(dt), dt, eyes, subjects, world.get(), alive);
+		CHECK(server.ai_presses() == 2u);
+		CHECK(server.target(4).state == sp::SpotState::Active);
+		CHECK(server.target(4).spotter == 0);
+	}
+
 	TEST_CASE("spotter: the cool-down is ready while fewer than CoolDownAllowedSpotsWithinHistory presses lie inside "
 			  "CoolDownHistoryTime") {
 		const sp::SpotterDef def = retail();

@@ -45,6 +45,8 @@ public:
 	void step_bots(double p_clock, float p_dt, std::span<const BotEye> p_bots, std::span<const SpotSubject> p_subjects,
 			const sim::CollisionWorld *p_world, std::span<const uint8_t> p_alive);
 	void queue_order(uint8_t p_slot, const net::OrderRequest &p_request);
+	void queue_press(uint8_t p_slot);
+	uint64_t ai_presses() const { return ai_presses_; }
 	std::vector<std::pair<uint8_t, net::OrderRequest>> take_queued_orders();
 	void set_low_ammo(uint8_t p_slot, bool p_low);
 	void set_low_health(uint8_t p_slot, bool p_low);
@@ -68,6 +70,8 @@ private:
 	std::vector<net::SpotRow> sent_;
 	std::vector<StoredOrder> orders_;
 	std::vector<std::optional<Spotter>> bots_;
+	std::vector<uint8_t> pressed_;
+	uint64_t ai_presses_ = 0;
 	std::vector<std::pair<uint8_t, net::OrderRequest>> queued_orders_;
 	std::vector<net::SpotRow> rows_;
 	uint64_t order_serial_ = 0;

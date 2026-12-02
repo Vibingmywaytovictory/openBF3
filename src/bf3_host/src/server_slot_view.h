@@ -43,6 +43,7 @@ public:
 	net::SpotRow spot_row(uint8_t p_slot) const override;
 	StoredOrder stored_order(uint8_t p_slot) const override;
 	void post_order(uint8_t p_slot, const net::OrderRequest &p_request) const override;
+	void post_spot_press(uint8_t p_slot) const override;
 	std::span<const sim::vehicles::VehicleTarget> vehicle_targets() const override;
 	const ServerVehicles *server_vehicles() const override { return vehicles_; }
 

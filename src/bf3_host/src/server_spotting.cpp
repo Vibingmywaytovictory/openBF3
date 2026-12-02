@@ -180,13 +180,29 @@ void ServerSpotting::step_bots(double p_clock, float p_dt, std::span<const BotEy
 				break;
 			}
 		}
+		const bool asked = b.slot < pressed_.size() && pressed_[b.slot] != 0;
+		if (asked) {
+			pressed_[b.slot] = 0;
+			++ai_presses_;
+		}
 		// STAND-IN: a bot presses spot whenever its ray reaches an un-Active enemy in its cone and the press would be
 		// allowed. Settle: a playtest of the bots' spotting.
-		in.pressed = sees && s->ready(in);
+		in.pressed = (sees || asked) && s->ready(in);
 		const SpotterOutput out = s->update(in);
 		if (out.spot) {
 			spot(b.slot, *out.spot, p_alive);
 		}
+	}
+}
+
+// INFERRED: BF2's enemySpottedByAI spots the object; BF3 spots by the spotter's press (notes Q11 A-B, R-E1 4), so the
+// AI's report presses the bot's spot key and its cone and rays pick the target. Settle: the owner's bot playtest.
+void ServerSpotting::queue_press(uint8_t p_slot) {
+	if (pressed_.size() < targets_.size()) {
+		pressed_.resize(targets_.size(), 0);
+	}
+	if (p_slot < pressed_.size()) {
+		pressed_[p_slot] = 1;
 	}
 }
 
