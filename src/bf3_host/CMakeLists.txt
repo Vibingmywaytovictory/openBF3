@@ -258,6 +258,7 @@ target_sources(bf3_host PRIVATE
     src/strategic_map.cpp
     include/bf3/host/ai_world.h
     src/ai_world.h
+    src/bot_control_info.h
     src/ai_world.cpp
     include/bf3/host/ai_level_config.h
     src/ai_level_config.cpp

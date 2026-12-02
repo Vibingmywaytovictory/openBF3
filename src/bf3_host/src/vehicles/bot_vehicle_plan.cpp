@@ -1,5 +1,6 @@
 #include "bot_vehicle_plan.h"
 
+#include "../bot_control_info.h"
 #include "bf3/ai/knowledge/information.h"
 #include "bf3/ai/knowledge/plug_ins.h"
 
@@ -63,76 +64,17 @@ public:
 	bool man_down() const override { return false; }
 };
 
-// INFERRED: a BF3 driver's steer and throttle stand for BF2's drive turn (PIYaw) and throttle (PIThrottle), the
-// inputs CarControl's and TankControl's resets release. Settle: a BF2 vehicle template's drive control mapping.
-// STAND-IN: the aim and look controls and the controller constants are BF2's neutral 1 and 0; no hull entry reads
-// them. Settle: a BF3 seat's aim controller once a turret entry runs on a hull plan.
-class HullControls final : public ai::AiObjectControlInfo {
-public:
-	core::Transform camera;
-
-	uint64_t drive_controls() const override {
-		return (uint64_t(1) << unsigned(ai::PlayerInputMap::Yaw)) |
-				(uint64_t(1) << unsigned(ai::PlayerInputMap::Throttle));
-	}
-	ai::PlayerInputMap drive_throttle_control() const override { return ai::PlayerInputMap::Throttle; }
-	ai::PlayerInputMap drive_turn_control() const override { return ai::PlayerInputMap::Yaw; }
-	ai::PlayerInputMap drive_roll_control() const override { return ai::PlayerInputMap::Roll; }
-	ai::PlayerInputMap drive_pitch_control() const override { return ai::PlayerInputMap::Pitch; }
-	uint64_t aim_controls() const override { return 0; }
-	ai::PlayerInputMap aim_vertical_control() const override { return ai::PlayerInputMap::MouseLookY; }
-	ai::PlayerInputMap aim_horizontal_control() const override { return ai::PlayerInputMap::MouseLookX; }
-	ai::PlayerInputMap aim_throttle_control() const override { return ai::PlayerInputMap::None; }
-	ai::PlayerInputMap aim_roll_control() const override { return ai::PlayerInputMap::None; }
-	uint64_t look_controls() const override { return 0; }
-	ai::PlayerInputMap look_vertical_control() const override { return ai::PlayerInputMap::MouseLookY; }
-	ai::PlayerInputMap look_horizontal_control() const override { return ai::PlayerInputMap::MouseLookX; }
-	float throttle_sensitivity() const override { return 1.0f; }
-	float pitch_sensitivity() const override { return 1.0f; }
-	float roll_sensitivity() const override { return 1.0f; }
-	float yaw_sensitivity() const override { return 1.0f; }
-	float look_vertical_sensitivity() const override { return 1.0f; }
-	float look_horizontal_sensitivity() const override { return 1.0f; }
-	float proportional_constant() const override { return 1.0f; }
-	float derivative_constant() const override { return 0.0f; }
-	float angle_speed_constant() const override { return 1.0f; }
-	float throttle_look_ahead() const override { return 0.0f; }
-	float pitch_look_ahead() const override { return 0.0f; }
-	float roll_look_ahead() const override { return 0.0f; }
-	float yaw_look_ahead() const override { return 0.0f; }
-	float look_vertical_look_ahead() const override { return 0.0f; }
-	float look_horizontal_look_ahead() const override { return 0.0f; }
-	float throttle_scale() const override { return 1.0f; }
-	float pitch_scale() const override { return 1.0f; }
-	float roll_scale() const override { return 1.0f; }
-	float yaw_scale() const override { return 1.0f; }
-	float look_vertical_scale() const override { return 1.0f; }
-	float look_horizontal_scale() const override { return 1.0f; }
-	float max_speed_bumpiness_fall_off() const override { return 0.0f; }
-	float max_climb_angle() const override { return 0.0f; }
-	float max_roll_angle() const override { return 0.0f; }
-	float camera_relative_dof_rotation_offset() const override { return 0.0f; }
-	const ai::Vec3 &camera_relative_min_rotation() const override { return zero_; }
-	const ai::Vec3 &camera_relative_max_rotation() const override { return zero_; }
-	ai::Vec3 camera_relative_rotation() const override { return {}; }
-	const core::Transform &camera_transformation() const override { return camera; }
-	core::Transform camera_base_transformation() const override { return camera; }
-	bool validate_camera_direction(const ai::Vec3 &) const override { return true; }
-	bool validate_camera_direction_yaw(const ai::Vec3 &) const override { return true; }
-	bool validate_camera_direction_pitch(const ai::Vec3 &) const override { return true; }
-	bool validate_camera_direction_by_pos(const ai::Vec3 &) const override { return true; }
-
-private:
-	ai::Vec3 zero_{};
-};
-
 }
 
 class HullObject final : public ai::AiObject {
 public:
 	HullMobile mobile_part;
 	HullPhysical physical_part;
-	HullControls controls_part;
+	// INFERRED: a BF3 driver's steer and throttle stand for BF2's drive turn (PIYaw) and throttle (PIThrottle), the
+	// inputs CarControl's and TankControl's resets release. Settle: a BF2 vehicle template's drive control mapping.
+	// STAND-IN: a hull aims and looks with no input; no hull entry reads them. Settle: a BF3 seat's aim controller
+	// once a turret entry runs on a hull plan.
+	BotControlInfo controls_part{ 0, ai::PlayerInputMap::MouseLookY, ai::PlayerInputMap::MouseLookX };
 	core::Transform transform;
 	int team = 0;
 	uint32_t handle = ai::kNoHandle;
@@ -145,7 +87,7 @@ public:
 	ai::AiObjectMobile *mobile() const override { return const_cast<HullMobile *>(&mobile_part); }
 	ai::AiObjectPhysical *physical() const override { return const_cast<HullPhysical *>(&physical_part); }
 	ai::AiObjectUnit *unit() const override { return nullptr; }
-	ai::AiObjectControlInfo *control_info() const override { return const_cast<HullControls *>(&controls_part); }
+	ai::AiObjectControlInfo *control_info() const override { return const_cast<BotControlInfo *>(&controls_part); }
 	uint32_t information(int) const override { return handle; }
 	const ai::Vec3 &position() const override { return transform.trans; }
 	const core::Transform &transformation() const override { return transform; }
