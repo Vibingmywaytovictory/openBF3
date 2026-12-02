@@ -119,14 +119,41 @@ void BotMain::reset() {
 	}
 	decided_senses_ = InfantrySenses{};
 	ordered_behaviour_ = -1;
-	if (senses_ != nullptr) {
-		senses_->reset();
+	if (sensing_ != nullptr) {
+		sensing_->reset();
 	}
 	pose_test_target_ = -1;
 }
 
 void BotMain::attach_senses(const SenseServices &p_services) {
+	sensing_.reset();
 	senses_ = std::make_unique<BotSenses>(*this, p_services);
+	sensing_ = std::make_unique<SensingAgent>(*this, *this, *senses_, p_services);
+}
+
+void BotMain::detach_senses() {
+	sensing_.reset();
+	senses_.reset();
+}
+
+void BotMain::set_quad_seen() {
+	++stats_.quads_seen;
+	if (sensing_ != nullptr) {
+		sensing_->set_quad_seen();
+	}
+}
+
+void BotMain::set_sensed_new_object() {
+	++stats_.sensed_new_objects;
+	if (sensing_ != nullptr) {
+		sensing_->set_sensed_new_object();
+	}
+}
+
+void BotMain::set_move_direction(const Vec2 &p_direction) {
+	if (sensing_ != nullptr) {
+		sensing_->set_move_direction(p_direction);
+	}
 }
 
 bool BotMain::sense_camera(Transform &r_camera) const {
@@ -288,6 +315,17 @@ void BotMain::plan_execution(double) {
 		plan_invalid_ = true;
 		body_.reset_controls();
 		++stats_.plan_failures;
+		if (sensing_ != nullptr) {
+			sensing_->clear_plan_target_information();
+		}
+	}
+	if (sensing_ != nullptr) {
+		sensing_->update();
+		if (sensing_->plan() != nullptr) {
+			sensing_->disallow_override(true);
+			sensing_->execute_plan();
+			sensing_->disallow_override(false);
+		}
 	}
 }
 

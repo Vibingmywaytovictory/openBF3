@@ -354,7 +354,9 @@ struct SenseLog final : host::TdmBotObserver {
 	const sim::MotorParams &motor;
 	uint64_t samples = 0, sensing = 0, records = 0, direct = 0, max_records = 0;
 	uint64_t bodies = 0, bodies_off = 0, own_radii = 0, own_radii_off = 0;
+	uint64_t agents = 0, focused = 0, moving = 0;
 	std::array<uint64_t, kSlots> new_enemies{};
+	std::array<uint64_t, kSlots> look_plans{};
 
 	float body_radius(ai::SoldierPose p_pose) const {
 		const sim::Pose pose = p_pose == ai::SoldierPose::Crouching ? sim::Pose::Crouch
@@ -393,12 +395,20 @@ struct SenseLog final : host::TdmBotObserver {
 			own_radii_off += own_body->physical()->radius() != motor.radius ? 1u : 0u;
 		}
 		new_enemies[p_bot] = p_bot_main.stats().seen_new_enemies;
+		if (const ai::SensingAgent *agent = p_bot_main.sensing()) {
+			++agents;
+			focused += agent->focus_quadrant() >= 0 ? 1u : 0u;
+			const ai::Vec2 &move = agent->move_direction();
+			moving += move.x * move.x + move.y * move.y > 0.5f ? 1u : 0u;
+			look_plans[p_bot] = p_bot_main.look_pattern().look().plans;
+		}
 	}
 };
 
 struct Senses {
 	uint64_t samples = 0, sensing = 0, records = 0, direct = 0, max_records = 0, new_enemies = 0;
 	uint64_t bodies = 0, bodies_off = 0, own_radii = 0, own_radii_off = 0;
+	uint64_t agents = 0, focused = 0, moving = 0, look_plans = 0;
 	tt::TdmRunResult result;
 	std::string error;
 };
@@ -427,6 +437,12 @@ Senses run_senses(const tt::TdmLevel &p_level, uint64_t p_seed) {
 	out.bodies_off = log->bodies_off;
 	out.own_radii = log->own_radii;
 	out.own_radii_off = log->own_radii_off;
+	out.agents = log->agents;
+	out.focused = log->focused;
+	out.moving = log->moving;
+	for (const uint64_t n : log->look_plans) {
+		out.look_plans += n;
+	}
 	for (const uint64_t n : log->new_enemies) {
 		out.new_enemies += n;
 	}
@@ -669,6 +685,14 @@ TEST_SUITE("host-tdm-senses") {
 		CHECK(run.bodies_off == 0u);
 		CHECK(run.own_radii > 0u);
 		CHECK(run.own_radii_off == 0u);
+		std::printf("host.tdm.senses: %llu sensing agents sampled, %llu with a focus quadrant, %llu moving; %llu look "
+					"plans\n",
+				(unsigned long long)run.agents, (unsigned long long)run.focused, (unsigned long long)run.moving,
+				(unsigned long long)run.look_plans);
+		CHECK(run.agents == run.samples);
+		CHECK(run.focused > 0u);
+		CHECK(run.moving > 0u);
+		CHECK(run.look_plans > 0u);
 	}
 	TEST_CASE("host-tdm-senses: install unchanged") {
 		tt::TdmLevel *level = tt::load_tdm_level_once();

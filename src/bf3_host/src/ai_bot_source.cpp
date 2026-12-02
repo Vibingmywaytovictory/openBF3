@@ -93,6 +93,7 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 	bool lost = false;
 	sim::Tick plan_tick = UINT32_MAX;
 	uint64_t decisions = 0;
+	uint16_t last_yaw = 0;
 	uint64_t unplanned = 0;
 	std::optional<uint8_t> pressed_slot;
 
@@ -460,6 +461,26 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 		}
 	}
 
+	// INFERRED: a bot's throttle input is its command's forward push, its yaw input the turn of its view this tick in
+	// radians and its move direction the command's walk direction, as BF2's soldier inputs. Settle: BF2's PIYaw scale.
+	void report_controls(const sim::Command &p_command) {
+		if (bot == nullptr) {
+			return;
+		}
+		const float yaw = sim::yaw_radians(p_command.yaw);
+		const float turn = std::remainder(yaw - sim::yaw_radians(last_yaw), 2.0f * sim::kPi);
+		last_yaw = p_command.yaw;
+		bot->report_input(ai::PlayerInputMap::Throttle, sim::axis_value(p_command.move_forward));
+		bot->report_input(ai::PlayerInputMap::Yaw, std::fabs(turn));
+		const float forward = sim::axis_value(p_command.move_forward);
+		const float right = sim::axis_value(p_command.move_right);
+		ai::Vec2 move{ std::sin(yaw) * forward + std::cos(yaw) * right,
+			std::cos(yaw) * forward - std::sin(yaw) * right };
+		const float length = std::hypot(move.x, move.y);
+		move = length > 0.0f ? ai::Vec2{ move.x / length, move.y / length } : ai::Vec2{};
+		bot->set_move_direction(move);
+	}
+
 	sim::Command run(sim::Tick p_tick, const sim::SoldierState &p_state) {
 		sim::Command cmd = sim::idle_command(p_tick, p_state.yaw, p_state.pitch, p_state.target_pose);
 		cmd.flags = 0;
@@ -605,6 +626,7 @@ sim::Command AiBotSource::command(sim::Tick p_tick, const sim::SoldierState &p_s
 		sh.ai->step(p_tick);
 	}
 	const sim::Command c = m.run(p_tick, p_state);
+	m.report_controls(c);
 	sh.brains_ns += now_ns() - t0;
 	if (sh.stats != nullptr) {
 		sh.stats->last_perception_ns.store(sh.perception_ns, std::memory_order_relaxed);

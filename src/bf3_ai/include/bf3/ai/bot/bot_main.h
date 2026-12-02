@@ -1,6 +1,7 @@
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.h and BotOrder.h @c47317b
 #pragma once
 
+#include "bf3/ai/actionplan/plan_input.h"
 #include "bf3/ai/behaviour/behaviours.h"
 #include "bf3/ai/behaviour/curves.h"
 #include "bf3/ai/behaviour/urgency_merger.h"
@@ -8,6 +9,7 @@
 #include "bf3/ai/bot/bot_senses.h"
 #include "bf3/ai/bot/communication_agent.h"
 #include "bf3/ai/bot/infantry.h"
+#include "bf3/ai/bot/sensing_agent.h"
 #include "bf3/ai/interpreter/bot_plan.h"
 #include "bf3/ai/main/bot.h"
 #include "bf3/ai/squad/squad_world.h"
@@ -56,7 +58,7 @@ struct BotMainStats {
 	uint64_t sensed_new_objects = 0;
 };
 
-class BotMain final : public Bot, public SquadBot, public SensesOwner {
+class BotMain final : public Bot, public SquadBot, public SensesOwner, public SensingBot {
 public:
 	BotMain(uint32_t p_bot_id, int p_player_id, int p_side, InfantryBody &r_body, const BehaviourTuning &p_tuning,
 			const float *p_personality = nullptr);
@@ -140,14 +142,24 @@ public:
 	uint32_t firing_target() const override { return sense_.firing_target; }
 	void set_pose_status(int p_pose, uint32_t p_handle, bool p_visible, bool p_hit) override;
 	bool going_for_flag() const override { return sense_.going_for_flag; }
-	// STAND-IN: the senses' new enemies, seen quadrants and new objects are counted, where BF2 tells its communication
-	// and sensing agents. Settle: port CommunicationAgent::setSeenNewEnemy and SensingAgent.
+	// STAND-IN: the senses' new enemies are counted, where BF2 tells its communication agent.
+	// Settle: port CommunicationAgent::setSeenNewEnemy.
 	void set_seen_new_enemy(const Information &) override { ++stats_.seen_new_enemies; }
-	void set_quad_seen() override { ++stats_.quads_seen; }
-	void set_sensed_new_object() override { ++stats_.sensed_new_objects; }
+	void set_quad_seen() override;
+	void set_sensed_new_object() override;
+
+	// STAND-IN: a host bot is always allowed to fire, as no order holds a host bot's fire.
+	// Settle: BotMain's fire-allowed flag once the host passes hold-fire orders.
+	bool is_fire_allowed() const override { return true; }
+	float bound_input(PlayerInputMap p_input) const override { return bound_.input(p_input); }
+	void report_input(PlayerInputMap p_input, float p_value) { bound_.set_input(p_input, p_value); }
+	SensingPattern *sensing_pattern(int) const override { return &look_pattern_; }
+	SensingAgent *sensing() const { return sensing_.get(); }
+	const LookPattern &look_pattern() const { return look_pattern_; }
+	void set_move_direction(const Vec2 &p_direction);
 
 	void attach_senses(const SenseServices &p_services);
-	void detach_senses() { senses_.reset(); }
+	void detach_senses();
 	BotSenses *senses() const { return senses_.get(); }
 	void set_sense_state(const SenseState &p_state) { sense_ = p_state; }
 	const SenseState &sense_state() const { return sense_; }
@@ -243,6 +255,9 @@ private:
 	BotMainStats stats_;
 	SenseState sense_;
 	std::unique_ptr<BotSenses> senses_;
+	std::unique_ptr<SensingAgent> sensing_;
+	mutable LookPattern look_pattern_;
+	PlanInput bound_;
 	int pose_test_target_ = -1;
 	std::array<bool, 4> pose_test_results_{};
 };

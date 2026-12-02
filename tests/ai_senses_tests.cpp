@@ -6,6 +6,7 @@
 #include "bf3/ai/bot/bot_sub_objects.h"
 #include "bf3/ai/bot/cover_detection.h"
 #include "bf3/ai/bot/sensed_object.h"
+#include "bf3/ai/bot/sensing_agent.h"
 #include "bf3/ai/knowledge/information.h"
 #include "bf3/ai/main/ai_random.h"
 
@@ -150,6 +151,19 @@ struct Environment final : AiObjectEnvironment, SenseWorld {
 	void add_information_to_grid(const AiObject &, int) override { ++grid_adds; }
 };
 
+struct Looker final : SensingBot {
+	bool down = false;
+	float throttle = 0.0f;
+	float yaw = 0.0f;
+	mutable LookPattern pattern;
+	bool man_down() const override { return down; }
+	bool is_fire_allowed() const override { return true; }
+	float bound_input(PlayerInputMap p_input) const override {
+		return p_input == PlayerInputMap::Throttle ? throttle : p_input == PlayerInputMap::Yaw ? yaw : 0.0f;
+	}
+	SensingPattern *sensing_pattern(int) const override { return &pattern; }
+};
+
 struct Scene {
 	Knowledge k;
 	Soldier self;
@@ -196,6 +210,57 @@ struct Scene {
 }
 
 TEST_SUITE("ai-senses") {
+	TEST_CASE("SensingAgent: a position's two quadrants round the camera, the quadrant in focus, and a quadrant plan "
+			  "on the seen enemy's quadrant that holds until the period runs out") {
+		Scene s;
+		s.k.factory.request_information_plug_in(s.owner.equipment, PlugInRequest::Unit, true);
+		Looker bot;
+		SenseServices services = s.senses->services();
+		SensingAgent agent(s.owner, bot, *s.senses, services);
+		CHECK(agent.current_period() >= 0.5f);
+		CHECK(agent.current_period() < 1.0f);
+		int q[2] = { -1, -1 };
+		REQUIRE(agent.compute_quadrants_from_position({ 0.0f, 0.0f, 30.0f }, q));
+		CHECK((q[0] == 0 && q[1] == 4));
+		REQUIRE(agent.compute_quadrants_from_position({ 30.0f, 0.0f, 0.0f }, q));
+		CHECK((q[0] == 1 && q[1] == 4));
+		REQUIRE(agent.compute_quadrants_from_position({ 0.0f, 0.0f, -30.0f }, q));
+		CHECK((q[0] == 2 && q[1] == 5));
+		CHECK_FALSE(agent.compute_quadrants_from_position({ 0.0f, 5.0f, 0.0f }, q));
+		CHECK(agent.quad_in_focus(0));
+		CHECK_FALSE(agent.quad_in_focus(4));
+		CHECK(agent.is_forward(0, { 0.0f, 1.0f }));
+		CHECK_FALSE(agent.is_forward(4, { 0.0f, 1.0f }));
+		CHECK(agent.is_behind(4, { 0.0f, 1.0f }));
+
+		s.senses->see(1.0);
+		agent.update();
+		REQUIRE(agent.plan() != nullptr);
+		CHECK(agent.quadrant_plan());
+		CHECK(agent.focus_quadrant() == 0);
+		REQUIRE(agent.sensed_focus().size() == 1);
+		CHECK(bot.pattern.look().plans == 1);
+		CHECK(bot.pattern.look().direction.z == doctest::Approx(1.0f));
+		CHECK(agent.current_period() >= 1.5f);
+		CHECK(agent.current_period() < 2.0f);
+		agent.execute_plan();
+		agent.update();
+		CHECK(bot.pattern.look().plans == 1);
+		s.advance(4.0);
+		agent.update();
+		CHECK(bot.pattern.look().plans == 1);
+		CHECK(agent.plan() != nullptr);
+
+		agent.set_sensed_new_object();
+		agent.update();
+		CHECK(bot.pattern.look().plans == 2);
+		agent.set_quad_seen();
+		CHECK(agent.quadrant_weights()[0] == 0.0f);
+		bot.down = true;
+		agent.set_sensed_new_object();
+		agent.update();
+		CHECK(bot.pattern.look().plans == 2);
+	}
 	TEST_CASE("SensedObject: a seen record is SEEN, a heard one "
 			  "HEARD|INDIRECT|HEARD_NOW, a sided one SIDED; the last sense is SEEN and no attack is known") {
 		const SensedObject seen(3, true, false);

@@ -245,6 +245,8 @@ target_sources(bf3_ai PRIVATE
     include/bf3/ai/bot/sensed_object.h
     include/bf3/ai/bot/bot_senses.h
     src/bot/bot_senses.cpp
+    include/bf3/ai/bot/sensing_agent.h
+    src/bot/sensing_agent.cpp
 )
 
 target_sources(bf3_ai PRIVATE
