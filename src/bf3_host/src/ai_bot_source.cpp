@@ -515,8 +515,11 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 			i.trigger = Trigger::None;
 		}
 		if (pressed_slot.has_value() && i.trigger == Trigger::None) {
-			i.want_slot = *pressed_slot;
-			held.want_slot = *pressed_slot;
+			// STAND-IN: a press for the primary weapon keeps BotWeapons' sidearm while the primary is empty, the host's
+			// own rule. Settle: BF2's slot-2 activation on an empty primary.
+			const uint8_t slot = *pressed_slot == kSlotPrimary ? body.weapons.preferred_slot() : *pressed_slot;
+			i.want_slot = slot;
+			held.want_slot = slot;
 			body.shared->count(&TdmBotStats::squad_weapon_presses);
 		}
 		pressed_slot.reset();
