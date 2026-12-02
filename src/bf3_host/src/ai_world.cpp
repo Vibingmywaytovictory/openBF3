@@ -102,6 +102,22 @@ namespace {
 using BattleRow = std::array<int, ai::kBattleStrengthCount>;
 using StrategicRow = std::array<int, ai::kStrategicStrengthCount>;
 
+// INFERRED: BF2's one reload time is the reload from the weapon's magazine now, to the first shell for a shell reload,
+// as the gunplay times it. Settle: BF3's AI reload time.
+float reload_seconds(const sim::weapons::WeaponSimDef &p_def, int32_t p_magazine) {
+	return float(sim::weapons::units_to_seconds(
+			p_def.reload_delay + (p_magazine > 0 ? p_def.reload_tactical : p_def.reload_empty)));
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIInterface/BFKnowledge/WeaponObject.cpp @c47317b (1 without a projectile).
+// INFERRED: ProjectileData.Gravity is the round's signed fall, read against the AI world's gravity. Settle: BF3's AI.
+float gravity_modifier(const sim::weapons::WeaponSimDef &p_def, float p_world_gravity) {
+	if (!sim::weapons::fires_round(p_def.projectile) || !(p_world_gravity > 0.0f)) {
+		return 1.0f;
+	}
+	return -p_def.projectile.gravity / p_world_gravity;
+}
+
 // SOURCE: OpenBF2 Code/BF2/AI/AIInterface/BFKnowledge/AIObjectUnit.cpp @c47317b (a living soldier is a unit his
 // player occupies; every unit's entry radius is 10).
 class SlotUnit final : public ai::AiObjectUnit {
@@ -194,6 +210,10 @@ public:
 		ammo_ = p_ammo;
 		max_ammo_ = p_max_ammo;
 	}
+	void set_ballistics(float p_reload_seconds, float p_gravity_modifier) {
+		reload_time_ = p_reload_seconds;
+		gravity_modifier_ = p_gravity_modifier;
+	}
 
 	const ai::Transform &absolute_transformation() const override { return transform_; }
 	const ai::Vec3 &position() const override { return transform_.trans; }
@@ -205,7 +225,7 @@ public:
 	bool is_zoomed() const override { return false; }
 	int weapon_state() const override { return 0; }
 	float drag() const override { return 0.0f; }
-	float gravity_modifier() const override { return 0.0f; }
+	float gravity_modifier() const override { return gravity_modifier_; }
 	float exit_velocity() const override { return 0.0f; }
 	float min_range() const override { return 0.0f; }
 	float max_range() const override { return 0.0f; }
@@ -226,7 +246,7 @@ public:
 	int max_ammo_in_mag() const override { return max_ammo_; }
 	int number_of_mags() const override { return 1; }
 	bool has_auto_reload() const override { return true; }
-	float reload_time() const override { return 0.0f; }
+	float reload_time() const override { return reload_time_; }
 	int weapon_type() const override { return type_; }
 	int weapon_guiding_system() const override { return 0; }
 	sim::Tick time_of_firing() const override { return 0; }
@@ -253,6 +273,8 @@ private:
 	int type_ = 0;
 	int ammo_ = -1;
 	int max_ammo_ = 0;
+	float reload_time_ = 0.0f;
+	float gravity_modifier_ = 1.0f;
 };
 
 class SlotArmament final : public ai::AiObjectArmament {
@@ -512,6 +534,10 @@ struct HostAiWorld::Impl {
 					counted && config.full_rounds ? config.full_rounds(uint8_t(p_slot), slot, w.def, w.variant) : -1;
 			const int32_t rounds = full >= 0 ? std::max(w.magazine, 0) + std::max(w.reserve, 0) : -1;
 			arms.weapon(i).set(int(ai::PlayerInputMap::WeaponSelect1) + int(i), type, rounds, std::max(full, 0));
+			const sim::weapons::WeaponSimDef *def =
+					held && config.weapon_def ? config.weapon_def(w.def, w.variant) : nullptr;
+			arms.weapon(i).set_ballistics(def != nullptr ? reload_seconds(*def, w.magazine) : 0.0f,
+					def != nullptr ? gravity_modifier(*def, config.gravity) : 1.0f);
 			if (held && slot == p_weapons.active) {
 				arms.set_active(int(i));
 			}

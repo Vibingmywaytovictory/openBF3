@@ -117,6 +117,9 @@ core::Result<std::unique_ptr<TdmStrategy>> TdmStrategy::create(GameServer &r_ser
 			return full_rounds(gunplay->table().def(p_def, p_variant), p_weapon_slot, gunplay->effects(p_slot));
 		};
 		config.max_health = gunplay->level().max_health;
+		config.weapon_def = [gunplay](uint16_t p_def, uint8_t p_variant) {
+			return &gunplay->table().def(p_def, p_variant);
+		};
 	}
 	for (size_t i = 0; i < 3; ++i) {
 		config.eye_heights[i] = r_shared.host.eye_heights[i];

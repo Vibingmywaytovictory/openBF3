@@ -12,6 +12,7 @@
 #include "bf3/host/bot_fill.h"
 #include "bf3/host/squads.h"
 #include "bf3/sim/bots/perception.h"
+#include "bf3/sim/weapons/weapon_sim_def.h"
 
 #include <array>
 #include <cstdint>
@@ -51,6 +52,7 @@ struct AiWorldConfig {
 	std::vector<ai::StrategicAreaDef> areas;
 	std::function<int(uint16_t p_def)> weapon_type;
 	std::function<int32_t(uint8_t p_slot, uint8_t p_weapon_slot, uint16_t p_def, uint8_t p_variant)> full_rounds;
+	std::function<const sim::weapons::WeaponSimDef *(uint16_t p_def, uint8_t p_variant)> weapon_def;
 	float max_health = 100.0f;
 };
 

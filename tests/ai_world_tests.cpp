@@ -695,6 +695,7 @@ TEST_SUITE("ai-world-install") {
 		std::unique_ptr<host::HostAiWorld> world;
 		size_t player_mismatches = 0, players_seen = 0, downed_seen = 0;
 		size_t health_mismatches = 0, healths_seen = 0, full_mismatches = 0, fulls_seen = 0;
+		size_t reloads_seen = 0, tactical_seen = 0, falls_seen = 0, ballistic_off = 0;
 		std::array<uint32_t, 64> cursor{};
 		std::array<sim::Tick, 64> fired{};
 		std::vector<sim::bots::HeardShot> heard;
@@ -715,6 +716,9 @@ TEST_SUITE("ai-world-install") {
 								gunplay->table().def(p_def, p_variant), p_weapon, gunplay->effects(p_slot));
 					};
 					config.max_health = gunplay->level().max_health;
+					config.weapon_def = [gunplay](uint16_t p_def, uint8_t p_variant) {
+						return &gunplay->table().def(p_def, p_variant);
+					};
 				}
 				core::Result<std::unique_ptr<host::HostAiWorld>> made = host::HostAiWorld::create(config);
 				REQUIRE_MESSAGE(made.ok(), (made.ok() ? std::string() : made.error().message));
@@ -782,6 +786,25 @@ TEST_SUITE("ai-world-install") {
 										r_server.gunplay()->effects(slot));
 						full_mismatches += arms->weapons()[2]->max_ammo() != std::max(full, 0) ? 1 : 0;
 						++fulls_seen;
+					}
+					const sim::weapons::SoldierWeaponsState &ws = view.weapons(slot);
+					const sim::weapons::WeaponSlotState &held = ws.slots[ws.active];
+					const auto at =
+							std::find(host::kBf2ArmamentSlots.begin(), host::kBf2ArmamentSlots.end(), ws.active);
+					if (arms != nullptr && held.def != sim::weapons::kNoWeapon && at != host::kBf2ArmamentSlots.end()) {
+						const sim::weapons::WeaponSimDef &d = r_server.gunplay()->table().def(held.def, held.variant);
+						const ai::AiWeapon &w = *arms->weapons()[size_t(at - host::kBf2ArmamentSlots.begin())];
+						const sim::weapons::SimTime reload =
+								d.reload_delay + (held.magazine > 0 ? d.reload_tactical : d.reload_empty);
+						const float fall =
+								sim::weapons::fires_round(d.projectile) ? -d.projectile.gravity / config.gravity : 1.0f;
+						reloads_seen += w.reload_time() > 0.0f ? 1 : 0;
+						tactical_seen += held.magazine > 0 && d.reload_tactical != d.reload_empty ? 1 : 0;
+						falls_seen += w.gravity_modifier() != 1.0f ? 1 : 0;
+						ballistic_off += w.reload_time() != float(sim::weapons::units_to_seconds(reload)) ||
+										w.gravity_modifier() != fall
+								? 1
+								: 0;
 					}
 				}
 			}
@@ -867,6 +890,13 @@ TEST_SUITE("ai-world-install") {
 		CHECK(healths_seen > 0);
 		CHECK(full_mismatches == 0);
 		CHECK(fulls_seen > 0);
+		std::printf("ai world: %zu held weapons with a reload time (%zu tactical), %zu with a fall off the world's "
+					"gravity, %zu off the weapon data\n",
+				reloads_seen, tactical_seen, falls_seen, ballistic_off);
+		CHECK(reloads_seen > 0);
+		CHECK(tactical_seen > 0);
+		CHECK(falls_seen > 0);
+		CHECK(ballistic_off == 0);
 		std::printf("ai world: %zu soldier samples below full health, %zu primary maxima from the spawn fill\n",
 				healths_seen, fulls_seen);
 		CHECK(world->max_number_of_squads() == 33);
