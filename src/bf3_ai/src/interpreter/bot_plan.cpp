@@ -1,6 +1,7 @@
 #include "bf3/ai/interpreter/bot_plan.h"
 
 #include "bf3/ai/actionplan/conditions.h"
+#include "bf3/ai/actionplan/control_wrappers.h"
 #include "bf3/ai/actionplan/infantry_actions.h"
 
 namespace bf3::ai {
@@ -32,12 +33,24 @@ const char *infantry_activity_name(InfantryActivity p_activity) {
 }
 
 BotPlan::BotPlan(InfantryBody &r_body, const PlanInterpreter &p_interpreter) :
-		body_(r_body), interpreter_(p_interpreter), root_(std::make_unique<BAPCombinerParallel>(0, true, true)) {}
+		body_(r_body), interpreter_(p_interpreter) {
+	clear(InfantryActivity::Idle);
+}
 
 void BotPlan::clear(InfantryActivity p_activity) {
 	activity_ = p_activity;
-	root_ = std::make_unique<BAPCombinerParallel>(0, true, true);
+	top_.reset();
+	auto steps = std::make_unique<BAPCombinerParallel>(0, true, true);
+	root_ = steps.get();
+	top_ = std::move(steps);
 	context_.clear();
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviourPattern/BBPFireInfantery.cpp @c47317b (createPlanInternal drops
+// the old plan, then wraps the new fire plan's root in a BAPIWFire on its target).
+// STAND-IN: the wrapper's flags and weapon stay unset, as the steps are the host's. Settle: port createPlanInternal.
+void BotPlan::fire_on(uint32_t p_target) {
+	top_ = std::make_unique<BAPIWFire>(*this, p_target, false, false, -1, -1, std::move(top_), 0);
 }
 
 bool BotPlan::add(BAPStatementType p_type, const PlanArgs &p_args) {
@@ -68,7 +81,7 @@ bool BotPlan::execute(Bot *p_bot) {
 	bot_ = p_bot;
 	bool ok = true;
 	bool finished = false;
-	interpreter_.execute(*root_, *this, ok, finished);
+	interpreter_.execute(*top_, *this, ok, finished);
 	bot_ = owner_;
 	return ok;
 }

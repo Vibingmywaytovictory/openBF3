@@ -201,6 +201,23 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 	float repair_urgency() const override { return body.vehicles.repair_urgency(); }
 	void press(ai::PlayerInputMap p_input) override { pressed_slot = armament_slot_of_input(p_input); }
 
+	// WHY: the target is the handle the bot's senses hold for him in HostAiWorld's pool, which the squads read too,
+	// and a soldier the senses have not sensed has none.
+	uint32_t target_information() override {
+		const TdmStrategy *const strategy = body.shared->strategy.get();
+		const HostAiWorld *const world = strategy != nullptr ? strategy->world() : nullptr;
+		const int target = f().target;
+		return target >= 0 && world != nullptr ? world->sensed_information(bot->side(), uint8_t(target))
+											   : ai::kNoHandle;
+	}
+
+	void record_squad_firing_target() {
+		bot->set_squad_firing_target(bot->firing_target());
+		if (bot->firing_target() != ai::kNoHandle) {
+			body.shared->count(&TdmBotStats::fire_target_ticks);
+		}
+	}
+
 	ai::ChangeSense change_sense() override {
 		if (state == nullptr) {
 			return {};
@@ -462,6 +479,7 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 	}
 
 	void acted(sim::Tick p_tick) override {
+		record_squad_firing_target();
 		for (size_t i = 0; i < entries_counted.size(); ++i) {
 			const uint64_t runs = bot->plan().entry_runs(kInfantryEntryCounts[i].type);
 			if (runs != entries_counted[i]) {

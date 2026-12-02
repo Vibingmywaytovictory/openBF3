@@ -249,6 +249,9 @@ bool BBFireInfantery::plan(BotPlan &r_script, bool) {
 			r_script.add(BAPStatementType::Sense, sense_args(SenseFocus::Target));
 			r_script.add(BAPStatementType::Trigger, trigger_args(TriggerKind::Aimed));
 			r_script.add(BAPStatementType::MoveToObject, object_args(ObjectGoal::Target));
+			// STAND-IN: only the plan on a seen soldier is wrapped, as the host names no other fire target's
+			// Information. Settle: BBPFireInfantery's BAPIWFire on every fire plan's target.
+			r_script.fire_on(body_.target_information());
 			return true;
 		case Mode::Vehicle:
 			r_script.clear(InfantryActivity::Fight);

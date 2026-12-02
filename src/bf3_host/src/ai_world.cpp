@@ -939,6 +939,14 @@ uint32_t HostAiWorld::information_of(int p_side, uint8_t p_slot) const {
 	return own != ai::kNoHandle ? own : impl_->perceived[size_t(p_side - 1)][p_slot].information(p_side);
 }
 
+// WHY: a bot's senses name a soldier by his own object's Information (force_information), not the side's proxy.
+uint32_t HostAiWorld::sensed_information(int p_side, uint8_t p_slot) const {
+	if (p_slot >= kMaxAiSlots || (p_side != 1 && p_side != 2)) {
+		return ai::kNoHandle;
+	}
+	return impl_->soldiers[p_slot].information(p_side);
+}
+
 const ai::Vec3 *HostAiWorld::known_enemy(int p_side, uint8_t p_slot) const {
 	if (p_slot >= kMaxAiSlots || (p_side != 1 && p_side != 2)) {
 		return nullptr;

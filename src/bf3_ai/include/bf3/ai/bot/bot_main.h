@@ -146,8 +146,8 @@ public:
 	void set_firing_target(uint32_t p_handle) override;
 	sim::Tick firing_target_time() const override { return firing_target_time_; }
 	void set_is_firing(bool p_firing) override { is_firing_ = p_firing; }
-	// STAND-IN: the squads read the target from their own Information pool, kept apart from the bot's.
-	// Settle: one Information pool for the AI.
+	// STAND-IN: the squads read a copy the host sets each tick, where the pin's squads read the bot's one target.
+	// Settle: one Information pool for the AI's plans and knowledge.
 	uint32_t squad_firing_target() const override { return squad_firing_target_; }
 	void set_squad_firing_target(uint32_t p_handle) { squad_firing_target_ = p_handle; }
 	void set_pose_status(int p_pose, uint32_t p_handle, bool p_visible, bool p_hit) override;

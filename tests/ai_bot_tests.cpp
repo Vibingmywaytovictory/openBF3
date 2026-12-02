@@ -109,6 +109,23 @@ TEST_SUITE("ai-bot") {
 		CHECK(plan.firing_target() == kNoHandle);
 	}
 
+	TEST_CASE("BBPFireInfantery's BAPIWFire (OpenBF2 @c47317b) on BotMain's fire plan at a seen soldier: the plan "
+			  "records the body's target as the bot's firing target, and the next plan, dropping it, clears it") {
+		Rig r;
+		r.bot.update_bot(true, true);
+		r.body.target = 21u;
+		r.body.now = 300;
+		r.body.s.enemy_visible = true;
+		CHECK(r.decide() == InfantryBehaviour::FireInfantery);
+		CHECK(r.bot.firing_target() == 21u);
+		CHECK(r.bot.firing_target_time() == 300u);
+		CHECK(r.bot.is_firing());
+		r.body.s.enemy_visible = false;
+		r.body.now = 301;
+		CHECK(r.decide() != InfantryBehaviour::FireInfantery);
+		CHECK(r.bot.firing_target() == kNoHandle);
+	}
+
 	TEST_CASE("BotMain: every plan is UrgencyMerger's winner, ranked as TdmBrain's chain ranked its activities") {
 		Rig r;
 		r.bot.update_bot(true, true);

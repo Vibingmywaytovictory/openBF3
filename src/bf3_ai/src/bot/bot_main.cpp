@@ -127,8 +127,8 @@ void BotMain::reset() {
 	}
 	decided_senses_ = InfantrySenses{};
 	ordered_behaviour_ = -1;
-	// STAND-IN: a new life clears both targets, where the pin's BAPIWFire destructor clears them as reset deletes the
-	// plan; the behaviours' fire plans build none. Settle: BBPFireInfantery's plan wrapped in BAPIWFire.
+	// STAND-IN: a new life clears both targets, where the pin's one target clears only in BAPIWFire's destructor, which
+	// wraps only the plan on a seen soldier here. Settle: BBPFireInfantery's BAPIWFire on every fire plan.
 	firing_target_ = kNoHandle;
 	squad_firing_target_ = kNoHandle;
 	if (sensing_ != nullptr) {
@@ -355,7 +355,10 @@ int BotMain::decision_making(double) {
 // STAND-IN: the plan-execution body is openBF3's own; a failed plan releases the body's held input as BF2's
 // resetAllControls does. Settle: port planExecution once the BAP actions drive PlayerInput.
 void BotMain::plan_execution(double) {
+	// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.cpp @c47317b (planExecution deletes an invalid plan, so its
+	// BAPIWFire ends the fire).
 	if (plan_invalid_) {
+		plan_.clear(plan_.activity());
 		return;
 	}
 	body_.begin_plan(plan_.activity());

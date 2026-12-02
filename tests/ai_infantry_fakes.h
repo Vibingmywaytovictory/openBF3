@@ -25,6 +25,8 @@ struct FakeBody final : InfantryBody {
 	void see() override { ++sees; }
 	void update_sensing() override { ++sensings; }
 	const InfantrySenses &senses() const override { return s; }
+	uint32_t target = kNoHandle;
+	uint32_t target_information() override { return target; }
 	ChangeSense change;
 	int change_senses = 0;
 	ChangeSense change_sense() override {

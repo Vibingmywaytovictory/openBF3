@@ -28,6 +28,7 @@ public:
 
 	void clear(InfantryActivity p_activity);
 	bool add(BAPStatementType p_type, const PlanArgs &p_args);
+	void fire_on(uint32_t p_target);
 	bool execute(Bot *p_bot);
 
 	InfantryBody &body() const { return body_; }
@@ -65,7 +66,8 @@ private:
 	const Transform *camera_ = nullptr;
 	const InformationManager *information_ = nullptr;
 	PlanInput input_;
-	std::unique_ptr<BAPCombinerParallel> root_;
+	BAPCombinerParallel *root_ = nullptr;
+	std::unique_ptr<BAPStatement> top_;
 	BAPContext context_;
 	InfantryActivity activity_ = InfantryActivity::Idle;
 	bool spawn_pending_ = false;

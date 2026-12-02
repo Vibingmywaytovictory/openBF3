@@ -134,6 +134,7 @@ struct TdmBotStats {
 	std::atomic<uint64_t> squad_fire_holds{ 0 };
 	std::atomic<uint64_t> squad_flank_draws{ 0 };
 	std::atomic<uint64_t> squad_flanks{ 0 };
+	std::atomic<uint64_t> fire_target_ticks{ 0 };
 	std::atomic<uint64_t> squad_metres[ai::kCohesionBins]{};
 	std::atomic<uint64_t> vehicle_choices{ 0 };
 	std::atomic<uint64_t> vehicle_change_milli{ 0 };
