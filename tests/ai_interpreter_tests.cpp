@@ -226,14 +226,17 @@ TEST_SUITE("ai-interpreter") {
 	TEST_CASE("infantry interpreter: the five statements a behaviour builds go to the infantry entries, and the plan "
 			  "counts each dispatch") {
 		const BAPInterpreter &interpreter = infantry_interpreter();
-		CHECK(dynamic_cast<const EntryInfanteryMoveTo *>(
-				interpreter.entry(BAPStatementType::MoveTo, BotLodLevel::Full)));
-		CHECK(dynamic_cast<const EntryInfanteryMoveToObject *>(
-				interpreter.entry(BAPStatementType::MoveToObject, BotLodLevel::Full)));
-		CHECK(dynamic_cast<const EntrySoldierPose *>(
-				interpreter.entry(BAPStatementType::SoldierPose, BotLodLevel::Full)));
-		CHECK(dynamic_cast<const EntryTrigger *>(interpreter.entry(BAPStatementType::Trigger, BotLodLevel::Full)));
-		CHECK(dynamic_cast<const EntrySense *>(interpreter.entry(BAPStatementType::Sense, BotLodLevel::Full)));
+		for (BotLodLevel lod : { BotLodLevel::Full, BotLodLevel::Medium, BotLodLevel::Light }) {
+			CHECK(dynamic_cast<const EntryInfanteryMoveTo *>(interpreter.entry(BAPStatementType::MoveTo, lod)));
+			CHECK(dynamic_cast<const EntryInfanteryMoveToObject *>(
+					interpreter.entry(BAPStatementType::MoveToObject, lod)));
+			CHECK(dynamic_cast<const EntrySoldierPose *>(interpreter.entry(BAPStatementType::SoldierPose, lod)));
+			CHECK(dynamic_cast<const EntryTrigger *>(interpreter.entry(BAPStatementType::Trigger, lod)));
+			CHECK(dynamic_cast<const EntrySense *>(interpreter.entry(BAPStatementType::Sense, lod)));
+		}
+		LogBody plan_body;
+		const BotPlan default_plan(plan_body);
+		CHECK(&default_plan.plan_interpreter() == &interpreter);
 
 		LogBody body;
 		StubBot stub;
