@@ -41,6 +41,8 @@ constexpr double kEnemyKeyHold = 0.3;
 constexpr double kEnemySettle = 0.6;
 constexpr float kEnemyReachShare = 0.6f;
 constexpr float kEnemyReachSlack = 1.0f;
+constexpr uint32_t kEnemyAttempts = 6;
+constexpr double kLeaveTimeout = 10.0;
 
 uint8_t slot_team(const host::PresentationFrame &p_frame, uint8_t p_slot) {
 	for (size_t i = 0; i < p_frame.player_count && i < p_frame.players.size(); ++i) {
@@ -60,6 +62,41 @@ bool bot_slot(const host::PresentationFrame &p_frame, uint8_t p_slot) {
 	return false;
 }
 
+const host::PresentedVehicle *presented(const host::PresentationFrame &p_frame, uint16_t p_spawner) {
+	for (size_t i = 0; i < p_frame.vehicle_count && i < p_frame.vehicles.size(); ++i) {
+		if (p_frame.vehicles[i].spawner == p_spawner) {
+			return &p_frame.vehicles[i];
+		}
+	}
+	return nullptr;
+}
+
+bool held_by_enemy(const host::PresentationFrame &p_frame, uint16_t p_spawner) {
+	const host::PresentedVehicle *v = presented(p_frame, p_spawner);
+	if (v == nullptr || v->exploded || v->team == 0 || v->team == p_frame.own_team) {
+		return false;
+	}
+	for (size_t k = 0; k < v->seat_count && k < v->occupants.size(); ++k) {
+		const uint8_t slot = v->occupants[k];
+		if (slot != net::kNoVehicleOccupant && slot_team(p_frame, slot) != 0 &&
+				slot_team(p_frame, slot) != p_frame.own_team) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool seated_anywhere(const host::PresentationFrame &p_frame, uint8_t p_slot) {
+	for (size_t i = 0; i < p_frame.vehicle_count && i < p_frame.vehicles.size(); ++i) {
+		const host::PresentedVehicle &v = p_frame.vehicles[i];
+		for (size_t k = 0; k < v.seat_count && k < v.occupants.size(); ++k) {
+			if (v.occupants[k] == p_slot) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
 }
 
 BotVehiclesCheck::BotVehiclesCheck(std::string p_shots) : shots_(std::move(p_shots)) {}
@@ -221,10 +258,15 @@ bool BotVehiclesCheck::board_enemy_hull(Bf3LevelSession &r_session, const BotVeh
 			request_id_ = 0;
 			return false;
 		}
+		if (!friendly_ && !held_by_enemy(f, spawner_)) {
+			request_id_ = 0;
+			return false;
+		}
 		if (request_id_ != 0 && near < reach - kEnemyReachSlack && enemy_step_ > kEnemyPressAfter) {
 			mapper.script_hold(InputMapper::VehicleAction::Use, true);
 			enemy_near_ = true;
 			enemy_press_near_ = near;
+			enemy_held_ = true;
 			enemy_step_ = 0.0;
 			phase_ = Phase::EnemyUse;
 			return false;
@@ -251,6 +293,7 @@ bool BotVehiclesCheck::board_enemy_hull(Bf3LevelSession &r_session, const BotVeh
 	if (enemy_step_ >= kEnemyKeyHold) {
 		mapper.script_hold(InputMapper::VehicleAction::Use, false);
 	}
+	enemy_held_ = enemy_held_ && held_by_enemy(f, spawner_);
 	if (!p_in.alive) {
 		mapper.script_hold(InputMapper::VehicleAction::Use, false);
 		++enemy_deaths_;
@@ -274,14 +317,20 @@ bool BotVehiclesCheck::board_enemy_hull(Bf3LevelSession &r_session, const BotVeh
 					(target && v.occupants[k] != net::kNoVehicleOccupant && slot_team(f, v.occupants[k]) != f.own_team);
 		}
 	}
+	const std::string detail =
+			fmt("use key %.1f m from spawner %u, %.1f m at the check (entry radius %.1f m, hull team %u, enemy crew "
+				"%s, own team %u), alive %.1f s after it (%u deaths before, %u inconclusive attempts): %s",
+					double(enemy_press_near_), unsigned(spawner_), double(near), double(reach), unsigned(team),
+					enemy_crew ? "yes" : "no", unsigned(f.own_team), enemy_step_, enemy_deaths_, enemy_inconclusive_,
+					aboard ? "seated" : "still on foot");
+	// WHY: bots leave hulls at any time, so a refusal proves the team gate only while an enemy crew held the hull on
+	// every frame from the press to the check; otherwise the attempt proves nothing and is made again.
+	if (!friendly_ && !enemy_held_) {
+		return enemy_inconclusive(p_in, aboard, detail);
+	}
 	const bool pass = friendly_ ? enemy_near_ && aboard && team == f.own_team
 								: enemy_near_ && enemy_crew && !aboard && p_in.own_slot != 0xFF;
-	row(name, pass,
-			fmt("use key %.1f m from spawner %u, %.1f m at the check (entry radius %.1f m, hull team %u, enemy crew "
-				"%s, own team %u), alive %.1f s after it (%u deaths before): %s",
-					double(enemy_press_near_), unsigned(spawner_), double(near), double(reach), unsigned(team),
-					enemy_crew ? "yes" : "no", unsigned(f.own_team), enemy_step_, enemy_deaths_,
-					aboard ? "seated" : "still on foot"));
+	row(name, pass, detail);
 	if (!shots_.empty() && p_in.shot) {
 		const std::string shot = shots_ + "/" + name + ".png";
 		row(friendly_ ? "friendly_shot" : "enemy_shot", p_in.shot(shot), shot);
@@ -297,6 +346,51 @@ bool BotVehiclesCheck::board_enemy_hull(Bf3LevelSession &r_session, const BotVeh
 	enemy_near_ = false;
 	enemy_deaths_ = 0;
 	phase_ = Phase::Enemy;
+	return false;
+}
+
+bool BotVehiclesCheck::enemy_inconclusive(const BotVehiclesInputs &p_in, bool p_aboard, const std::string &p_detail) {
+	++enemy_inconclusive_;
+	UtilityFunctions::print(String::utf8(
+			("BOT VEHICLES ATTEMPT enemy_hull_refused inconclusive, the enemy crew left before the check: " + p_detail)
+					.c_str()));
+	if (enemy_inconclusive_ >= kEnemyAttempts) {
+		row("enemy_hull_refused", false,
+				fmt("every one of %u attempts lost its enemy crew between the press and the check; last: %s",
+						enemy_inconclusive_, p_detail.c_str()));
+		phase_ = Phase::Done;
+		return true;
+	}
+	request_id_ = 0;
+	enemy_wait_ = 0.0;
+	enemy_step_ = 0.0;
+	enemy_near_ = false;
+	leave_wait_ = 0.0;
+	phase_ = p_aboard && p_in.own_slot != 0xFF ? Phase::EnemyLeave : Phase::Enemy;
+	return false;
+}
+
+bool BotVehiclesCheck::leave_emptied_hull(Bf3LevelSession &r_session, const BotVehiclesInputs &p_in, double p_delta) {
+	InputMapper &mapper = r_session.mapper();
+	leave_wait_ += p_delta;
+	enemy_step_ += p_delta;
+	if (!p_in.alive || !seated_anywhere(r_session.frame(), p_in.own_slot)) {
+		mapper.script_hold(InputMapper::VehicleAction::Use, false);
+		phase_ = Phase::Enemy;
+		return false;
+	}
+	if (leave_wait_ > kLeaveTimeout) {
+		mapper.script_hold(InputMapper::VehicleAction::Use, false);
+		row("enemy_hull_refused", false,
+				fmt("still seated in spawner %u %.0f s after an inconclusive attempt", unsigned(spawner_),
+						kLeaveTimeout));
+		phase_ = Phase::Done;
+		return true;
+	}
+	mapper.script_hold(InputMapper::VehicleAction::Use, enemy_step_ >= kEnemySettle);
+	if (enemy_step_ >= kEnemySettle + kEnemyKeyHold) {
+		enemy_step_ = 0.0;
+	}
 	return false;
 }
 
@@ -483,6 +577,8 @@ bool BotVehiclesCheck::step(Bf3LevelSession &r_session, const BotVehiclesInputs 
 				return false;
 			}
 			return board_enemy_hull(r_session, p_in, p_delta);
+		case Phase::EnemyLeave:
+			return leave_emptied_hull(r_session, p_in, p_delta);
 		case Phase::Done:
 			return true;
 	}

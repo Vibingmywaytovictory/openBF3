@@ -34,7 +34,7 @@ public:
 	int exit_code() const { return failures_ == 0 && rows_ > 0 ? 0 : 1; }
 
 private:
-	enum class Phase : uint8_t { WaitSeated, Frame, Sides, Drive, Crew, CrewSides, Enemy, EnemyUse, Done };
+	enum class Phase : uint8_t { WaitSeated, Frame, Sides, Drive, Crew, CrewSides, Enemy, EnemyUse, EnemyLeave, Done };
 
 	void row(const std::string &p_name, bool p_pass, const std::string &p_detail);
 	void aim(Bf3LevelSession &r_session) const;
@@ -45,6 +45,8 @@ private:
 	bool find_enemy_hull(const host::PresentationFrame &p_frame);
 	bool find_friendly_hull(const host::PresentationFrame &p_frame);
 	bool board_enemy_hull(Bf3LevelSession &r_session, const BotVehiclesInputs &p_in, double p_delta);
+	bool leave_emptied_hull(Bf3LevelSession &r_session, const BotVehiclesInputs &p_in, double p_delta);
+	bool enemy_inconclusive(const BotVehiclesInputs &p_in, bool p_aboard, const std::string &p_detail);
 
 	std::string shots_;
 	Phase phase_ = Phase::WaitSeated;
@@ -76,6 +78,9 @@ private:
 	bool enemy_near_ = false;
 	float enemy_press_near_ = 0.0f;
 	uint32_t enemy_deaths_ = 0;
+	bool enemy_held_ = false;
+	uint32_t enemy_inconclusive_ = 0;
+	double leave_wait_ = 0.0;
 	bool friendly_ = false;
 	uint32_t request_id_ = 0;
 	uint32_t rows_ = 0;

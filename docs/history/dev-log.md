@@ -3954,3 +3954,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * UI: hudscreen's InteractionManager attaches the AS2 InteractionTag (ported) for a vehicle target: icon 9, ID_H_TO_ENTER_VEHICLE, the Use key's button, PRESS (R12-U-hud D1, D3); ui.hud.screen.interaction.
 * Godot: the native HUD draws the enter prompt at the target hull moved by VehicleEntityData.InteractionOffset, looked at by UIInteractionCompData's thresholds, with the Use key; godot.vehicle_drive enter_prompt and enter_prompt_gone.
 * Vehicles: the enter search and the Use cooldown run 0.2 s and 0.5 s of the 60 Hz sim (12 and 30 ticks; they were 6 and 15); the rows' presses lead by a search and space by a cooldown.
+* Godot: godot.bot_vehicles counts an enemy-hull refusal only while an enemy crew held the hull on every frame from the Use press to the check; an attempt whose crew left is retried (at most 6), leaving the emptied hull first; 5 of 5 window runs pass.
