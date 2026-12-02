@@ -32,7 +32,8 @@ bool CallRadioVoices::settings(int p_type, RadioMessageSettings &r_settings) con
 	}
 	// WHY: no reader takes a reply's modifier, so it keeps the settings' 1.0; a host without reply timings voices none.
 	if ((p_type == kRadioPositionAcknowledged || p_type == kRadioPositionUnreachable ||
-				p_type == kRadioAttackAccepted || p_type == kRadioDefendAccepted || p_type == kRadioMoveAccepted) &&
+				p_type == kRadioAttackAccepted || p_type == kRadioDefendAccepted || p_type == kRadioMoveAccepted ||
+				p_type == kRadioRejoinLeader) &&
 			reply_.time_to_live > 0.0f) {
 		r_settings = RadioMessageSettings{ p_type, 1.0f, reply_.time_to_live, reply_.send_period };
 		return true;

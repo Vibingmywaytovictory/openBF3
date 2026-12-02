@@ -1478,6 +1478,7 @@ struct HostAiBots::Impl {
 		int personality_side = 0;
 		bool alive = false;
 		bool down = false;
+		uint64_t order_serial = 0;
 	};
 
 	Impl(const ServerView &r_view, float p_call_seconds, MedicCall p_medic_call, ai::RadioReplyTiming p_reply) :
@@ -1507,6 +1508,22 @@ struct HostAiBots::Impl {
 	bool down(uint8_t p_slot) const {
 		const std::span<const DownedSoldier> downed = view.downed();
 		return std::any_of(downed.begin(), downed.end(), [&](const DownedSoldier &d) { return d.slot == p_slot; });
+	}
+
+	// SOURCE: notes R13-SO-b B1 and B2 (a rose command reaches every teammate's soldier, stored with its issuer).
+	// INFERRED: a human's FollowMe is the pin's radio 12, which updateIncomingMessages hears. Settle: BF2's name of 12.
+	void hear_rose_command(uint8_t p_slot) {
+		Seat &seat = seats[p_slot];
+		const StoredOrder order = view.stored_order(p_slot);
+		if (seat.bot == nullptr || order.serial <= seat.order_serial) {
+			return;
+		}
+		seat.order_serial = order.serial;
+		ai::RadioMessageSettings settings;
+		if (order.type == sim::commo::OrderType::FollowMe && valid(order.issuer) && !view.bot(order.issuer) &&
+				voices.settings(ai::kRadioRejoinLeader, settings)) {
+			events.event_radio_message(settings, order.issuer, p_slot);
+		}
 	}
 };
 
@@ -1622,6 +1639,9 @@ void HostAiBots::step(sim::Tick p_tick) {
 		if (prepared.state != nullptr) {
 			observe(s, *prepared.state, prepared.alive, p_tick);
 		}
+	}
+	for (uint8_t s = 0; s < kMaxAiSlots; ++s) {
+		m.hear_rose_command(s);
 	}
 	if (playing) {
 		m.main->action();

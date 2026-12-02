@@ -148,6 +148,12 @@ struct FakeView final : host::ServerView {
 	void post_order(uint8_t p_slot, const net::OrderRequest &p_request) const override {
 		posted.push_back({ p_slot, p_request });
 	}
+	std::vector<host::StoredOrder> orders;
+	std::vector<uint8_t> bots;
+	host::StoredOrder stored_order(uint8_t p_slot) const override {
+		return p_slot < orders.size() ? orders[p_slot] : host::StoredOrder{};
+	}
+	bool bot(uint8_t p_slot) const override { return p_slot < bots.size() && bots[p_slot] != 0; }
 };
 
 struct Recorder final : host::TdmBotObserver {
@@ -999,6 +1005,42 @@ TEST_SUITE("host-tdm-bots-unit") {
 		bots.observe(0, view.slots[0], true, 601);
 		CHECK(soldier->control_info()->camera_transformation().trans.y == doctest::Approx(1.1f));
 		CHECK(soldier->control_info()->camera_transformation().trans.z == doctest::Approx(9.0f));
+	}
+
+	TEST_CASE("bots through AIMain: a human's rose FollowMe stored on a bot (notes R13-SO-b B2) reaches its "
+			  "communication agent as the pin's radio 12, which SquadCoordinator's rejoin hears; a bot's FollowMe, "
+			  "another command or an old order does not") {
+		std::unique_ptr<sim::CollisionWorld> world = wall_world();
+		m2b_fake::FakeView view;
+		view.world_ = world.get();
+		view.restricted = true;
+		view.teams = { 1, 1, 1 };
+		view.slots = { soldier_at({ 0, 0, 0 }), soldier_at({ 5, 0, 0 }), soldier_at({ 9, 0, 0 }) };
+		view.bots = { 0, 1, 1 };
+		view.orders.resize(3);
+		core::audio::VoGlobalConstants vo;
+		vo.floats.emplace_back("IntervalDefault", 4.0f);
+		host::HostAiBots bots(
+				view, 100.0f, 4.0f, [](uint8_t) { return std::optional<uint8_t>(); }, {}, host::radio_reply_timing(vo));
+		ai::test::FakeBody body;
+		const ai::BehaviourTuning tuning = bf3::test::shipped_behaviour_tuning();
+		ai::BotMain *const bot = bots.admit(1, body, tuning);
+		REQUIRE(bot != nullptr);
+		bots.observe(1, view.slots[1], true, 600);
+		REQUIRE(bot->communication() != nullptr);
+		const auto heard = [&]() { return bot->communication()->received_messages(ai::kRadioRejoinLeader).size(); };
+		view.orders[1] = { 1, sim::commo::OrderType::FollowMe, 2 };
+		bots.step(600);
+		CHECK(heard() == 0u);
+		view.orders[1] = { 2, sim::commo::OrderType::GoGoGo, 0 };
+		bots.step(601);
+		CHECK(heard() == 0u);
+		view.orders[1] = { 3, sim::commo::OrderType::FollowMe, 0 };
+		bots.step(602);
+		REQUIRE(heard() == 1u);
+		CHECK(bot->communication()->received_message_exists(ai::kRadioRejoinLeader, 0));
+		bots.step(603);
+		CHECK(heard() == 1u);
 	}
 
 	TEST_CASE("bots through AIMain: the AI's enemySpottedByAI presses the spotting bot's spot key on the server") {
