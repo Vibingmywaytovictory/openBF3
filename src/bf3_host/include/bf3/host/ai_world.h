@@ -181,6 +181,7 @@ public:
 			uint8_t p_slot, ai::InfantryBody &r_body, const ai::BehaviourTuning &p_tuning, BotSeat *p_seat = nullptr);
 	void remove(uint8_t p_slot);
 	void set_max_health(float p_max_health);
+	void set_eye_heights(const float (&p_heights)[3]);
 	void observe(uint8_t p_slot, const sim::SoldierState &p_state, bool p_alive, sim::Tick p_tick);
 	void step(sim::Tick p_tick);
 	const ai::AIMain &main() const;

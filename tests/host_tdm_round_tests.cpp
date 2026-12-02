@@ -1,5 +1,7 @@
 #include <doctest/doctest.h>
 
+#include "bf3/ai/actionplan/aim_actions.h"
+#include "bf3/ai/actionplan/conditions.h"
 #include "bf3/ai/main/bot_skill.h"
 #include "bf3/core/gameplay/eor_timeline.h"
 #include "bf3/core/gameplay/logic_graph.h"
@@ -955,6 +957,48 @@ TEST_SUITE("host-tdm-bots-unit") {
 		CHECK(said(ai::kRadioAttackAccepted, 900) == Posted{ { 0, sim::commo::OrderType::RogerThat, 1 } });
 		CHECK(said(ai::kRadioPositionUnreachable, 1200) == Posted{ { 0, sim::commo::OrderType::Negative, 1 } });
 		CHECK(said(ai::kRadioNeedOrders, 1500).empty());
+	}
+
+	TEST_CASE("bots through AIMain: a bot's soldier camera sits at his eye every step, so BAPALookAtObject looks from "
+			  "there as the pin's equipment camera does") {
+		std::unique_ptr<sim::CollisionWorld> world = wall_world();
+		m2b_fake::FakeView view;
+		view.world_ = world.get();
+		view.teams = { 1, 2 };
+		view.slots = { soldier_at({ 3, 0, 4 }), soldier_at({ 13, 0, 4 }) };
+		host::HostAiBots bots(view, 100.0f, 4.0f, [](uint8_t) { return std::optional<uint8_t>(); });
+		const float eyes[3] = { 1.7f, 1.1f, 0.4f };
+		bots.set_eye_heights(eyes);
+		ai::test::FakeBody looker_body, target_body;
+		const ai::BehaviourTuning tuning = bf3::test::shipped_behaviour_tuning();
+		ai::BotMain *const looker = bots.admit(0, looker_body, tuning);
+		ai::BotMain *const target = bots.admit(1, target_body, tuning);
+		REQUIRE(looker != nullptr);
+		REQUIRE(target != nullptr);
+		bots.observe(0, view.slots[0], true, 600);
+		bots.observe(1, view.slots[1], true, 600);
+		const ai::AiObject *const soldier = bots.player_vehicle(0);
+		REQUIRE(soldier != nullptr);
+		REQUIRE(soldier->control_info() != nullptr);
+		const core::Transform &camera = soldier->control_info()->camera_transformation();
+		CHECK(camera.trans.x == doctest::Approx(3.0f));
+		CHECK(camera.trans.y == doctest::Approx(1.7f));
+		CHECK(camera.trans.z == doctest::Approx(4.0f));
+		ai::PlanBot &plan = looker->sensing_plan_bot();
+		ai::BAPALookAtObject look(plan, target->sensing_plan_bot().current_equipment(), 0.0f,
+				std::make_unique<ai::BAPConFalse>(), 0, 0, nullptr, 0.0f);
+		bool ok = false;
+		const ai::Vec3 direction = look.look_direction(ok);
+		REQUIRE(ok);
+		const float length = std::sqrt(10.0f * 10.0f + 1.7f * 1.7f);
+		CHECK(direction.x == doctest::Approx(10.0f / length));
+		CHECK(direction.y == doctest::Approx(-1.7f / length));
+		CHECK(direction.z == doctest::Approx(0.0f));
+		view.slots[0].position = { 3, 0, 9 };
+		view.slots[0].pose = sim::Pose::Crouch;
+		bots.observe(0, view.slots[0], true, 601);
+		CHECK(soldier->control_info()->camera_transformation().trans.y == doctest::Approx(1.1f));
+		CHECK(soldier->control_info()->camera_transformation().trans.z == doctest::Approx(9.0f));
 	}
 
 	TEST_CASE("bots through AIMain: the AI's enemySpottedByAI presses the spotting bot's spot key on the server") {

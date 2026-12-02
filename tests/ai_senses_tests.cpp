@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "ai_knowledge_fakes.h"
+#include "bf3/ai/actionplan/action_inline.h"
 #include "bf3/ai/actionplan/aim_actions.h"
 #include "bf3/ai/actionplan/conditions.h"
 #include "bf3/ai/actionplan/flow_control.h"
@@ -385,6 +386,39 @@ TEST_SUITE("ai-senses") {
 		CHECK(reset->look());
 		CHECK_FALSE(reset->trigger());
 		CHECK(agent.plans_built() == 5);
+
+		s.self.controls.camera.trans = { 2.0f, 1.6f, 4.0f };
+		const Vec3 seen = s.enemy_known().position();
+		Vec3 toward{ seen.x - 2.0f, seen.y - 1.6f, seen.z - 4.0f };
+		normalize(toward);
+		const auto looks_at_target = [&](const BAPStatement *p_look) {
+			auto *at = dynamic_cast<BAPALookAtObject *>(const_cast<BAPStatement *>(p_look));
+			REQUIRE(at != nullptr);
+			bool ok = false;
+			const Vec3 direction = at->look_direction(ok);
+			CHECK(ok);
+			CHECK(direction.x == doctest::Approx(toward.x));
+			CHECK(direction.y == doctest::Approx(toward.y));
+			CHECK(direction.z == doctest::Approx(toward.z));
+		};
+		agent.delete_plan();
+		const std::unique_ptr<BAPStatement> soldier_at =
+				patterns.soldier().create_plan(agent, bot.plan_bot, s.enemy_info);
+		const auto *soldier_parallel = dynamic_cast<const BAPCombinerParallel *>(soldier_at.get());
+		REQUIRE(soldier_parallel != nullptr);
+		REQUIRE(soldier_parallel->size() == 2u);
+		looks_at_target(&soldier_parallel->statement(0));
+		const std::unique_ptr<BAPStatement> turret_at =
+				patterns.turret().create_plan(agent, bot.plan_bot, s.enemy_info);
+		REQUIRE(turret_at != nullptr);
+		CHECK(turret_at->pattern_id() == patterns.turret().id());
+		looks_at_target(turret_at.get());
+		const std::unique_ptr<BAPStatement> free_at =
+				patterns.mouse_free_look().create_plan(agent, bot.plan_bot, s.enemy_info);
+		const auto *free_parallel = dynamic_cast<const BAPCombinerParallel *>(free_at.get());
+		REQUIRE(free_parallel != nullptr);
+		REQUIRE(free_parallel->size() == 2u);
+		looks_at_target(&free_parallel->statement(1));
 
 		s.self.with_controls = false;
 		agent.delete_plan();

@@ -325,6 +325,7 @@ public:
 	}
 	// WHY: a seat object answers no physical part, so SquadMember::vehicle_radius keeps reading the seated radius.
 	void set_has_physical(bool p_has) { has_physical_ = p_has; }
+	void set_camera(const ai::Transform &p_camera) { controls_.camera = p_camera; }
 	void place(const sim::Vec3 &p_position, uint16_t p_yaw, sim::Pose p_pose) {
 		position_ = p_position;
 		const float yaw = sim::yaw_radians(p_yaw);
@@ -470,6 +471,18 @@ private:
 // where BF2's comes from its mesh. Settle: a note on the bounds BF3's AI reads for a soldier.
 float sensed_soldier_radius(const AiWorldConfig &p_config, sim::Pose p_pose) {
 	return std::max(p_config.soldier_radius, 0.5f * p_config.pose_heights[size_t(p_pose)]);
+}
+
+// STAND-IN: a soldier's camera is his eye looking level along his yaw. Settle: his camera's pitch.
+ai::Transform soldier_eye_camera(const sim::SoldierState &p_state, const float (&p_eye_heights)[3]) {
+	const float yaw = sim::yaw_radians(p_state.yaw);
+	const float eye = p_eye_heights[std::min<size_t>(size_t(p_state.pose), 2)];
+	ai::Transform camera;
+	camera.forward = { std::sin(yaw), 0.0f, std::cos(yaw) };
+	camera.right = { std::cos(yaw), 0.0f, -std::sin(yaw) };
+	camera.up = { 0.0f, 1.0f, 0.0f };
+	camera.trans = { p_state.position.x, p_state.position.y + eye, p_state.position.z };
+	return camera;
 }
 
 struct HostAiWorld::Impl {
@@ -805,14 +818,7 @@ void HostAiWorld::step(const ServerView &p_view, std::span<const sim::bots::Hear
 		const int team = int(m.teams[s]);
 		if (m.alive[s] != 0 && (team == 1 || team == 2)) {
 			const sim::SoldierState &self = states[s];
-			const size_t pose = std::min<size_t>(size_t(self.pose), 2);
-			// STAND-IN: the senses' camera is the soldier's eye looking level along his yaw. Settle: his camera's
-			// pitch.
-			const float yaw = sim::yaw_radians(self.yaw);
-			sense.camera.forward = { std::sin(yaw), 0.0f, std::cos(yaw) };
-			sense.camera.right = { std::cos(yaw), 0.0f, -std::sin(yaw) };
-			sense.camera.up = { 0.0f, 1.0f, 0.0f };
-			sense.camera.trans = { self.position.x, self.position.y + m.config.eye_heights[pose], self.position.z };
+			sense.camera = soldier_eye_camera(self, m.config.eye_heights);
 			sense.camera_valid = true;
 			sense.equipment = m.soldiers[s].handle(team);
 			sense.requested_pose = self.target_pose == sim::Pose::Crouch ? int(ai::SoldierPose::Crouching)
@@ -1482,6 +1488,9 @@ struct HostAiBots::Impl {
 	MedicCall medic_call;
 	float view_distance = 0.0f;
 	float max_health = 100.0f;
+	// SOURCE: bf3dump soldier (stand, crouch and prone eye 1.6, 1.0 and 0.3 m), kept until set_eye_heights gives the
+	// motor's.
+	float eye_heights[3] = { 1.6f, 1.0f, 0.3f };
 	sim::Tick tick = 0;
 	sim::Tick stepped = UINT32_MAX;
 	ai::AiSettings settings;
@@ -1628,6 +1637,10 @@ void HostAiBots::set_max_health(float p_max_health) {
 	impl_->max_health = p_max_health;
 }
 
+void HostAiBots::set_eye_heights(const float (&p_heights)[3]) {
+	std::copy(std::begin(p_heights), std::end(p_heights), std::begin(impl_->eye_heights));
+}
+
 void HostAiBots::observe(uint8_t p_slot, const sim::SoldierState &p_state, bool p_alive, sim::Tick p_tick) {
 	Impl &m = *impl_;
 	m.tick = p_tick;
@@ -1640,6 +1653,7 @@ void HostAiBots::observe(uint8_t p_slot, const sim::SoldierState &p_state, bool 
 	const int side = int(m.view.team(p_slot));
 	soldier.set_side(side);
 	soldier.place(p_state.position, p_state.yaw, p_state.pose);
+	soldier.set_camera(soldier_eye_camera(p_state, m.eye_heights));
 	soldier.set_health(p_alive && m.max_health > 0.0f ? std::clamp(p_state.health / m.max_health, 0.0f, 1.0f) : 0.0f);
 	if (side != seat.personality_side) {
 		seat.personality_side = side;

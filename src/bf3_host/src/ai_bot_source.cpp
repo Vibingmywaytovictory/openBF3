@@ -680,6 +680,7 @@ void AiBotSource::admitted(uint8_t p_slot) {
 		if (sh->host.gunplay != nullptr) {
 			sh->ai->set_max_health(sh->host.gunplay->level().max_health);
 		}
+		sh->ai->set_eye_heights(sh->host.eye_heights);
 		if (sh->strategy != nullptr) {
 			sh->strategy->set_spot_game(sh->ai.get());
 		}
