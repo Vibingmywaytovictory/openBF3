@@ -69,8 +69,8 @@ struct ServerVehicleStats {
 // BF3 keeps a wreck's ghost.
 inline constexpr sim::Tick kWreckWireTicks = 6;
 
-// SOURCE: notes R10-E-entry C5 (vehicle-interact-cooldown-time 0.5 s), 15 ticks of 30 Hz.
-inline constexpr sim::Tick kUseCooldownTicks = 15;
+// SOURCE: notes R10-E-entry C5 (vehicle-interact-cooldown-time 0.5 s).
+inline constexpr sim::Tick kUseCooldownTicks = sim::seconds_to_ticks(0.5f);
 inline constexpr uint16_t kNoEnterTarget = 0xFFFF;
 
 struct ServerVehicle {

@@ -333,6 +333,11 @@ sim::Command aim_command(const Match &p_match, sim::Tick p_tick, const sim::Sold
 	return c;
 }
 
+// WHY: a human's Use enters only the target of the server's last 0.2 s search and waits out the 0.5 s cooldown of
+// the last enter or exit (notes R10-E-entry C2, C5), so presses here lead and space by those periods.
+constexpr sim::Tick kUseLead = host::kEnterSearchTicks + 2u;
+constexpr sim::Tick kUseGap = host::kUseCooldownTicks + 4u;
+
 uint16_t facing(const sim::Vec3 &p_from, const sim::Vec3 &p_to) {
 	return sim::quantize_yaw(std::atan2(p_to[0] - p_from[0], p_to[2] - p_from[2]));
 }
@@ -4723,7 +4728,7 @@ TEST_SUITE("host-vehicles") {
 		const sim::Vec3 beside = ground_at(*m->world, parked[0] + 0.6f * radius, parked[2], parked[1] + 5.0f);
 		m->teleport(p, beside, facing(beside, parked));
 		REQUIRE(m->until([&] { return horizontal(m->state(p.slot())->position, beside) < 0.5f; }, 30));
-		const sim::Tick use_at = m->now() + 8u;
+		const sim::Tick use_at = m->now() + kUseLead;
 		int8_t forward = 0;
 		m->scripts[0] = [&](sim::Tick p_tick, const sim::SoldierState &p_state) {
 			sim::Command c = sim::idle_command(p_tick, p_state.yaw, p_state.pitch, p_state.target_pose);
@@ -4962,7 +4967,7 @@ TEST_SUITE("host-vehicles-scope") {
 		const sim::Vec3 near = ground_at(*m->world, com[0] + 0.6f * radius, com[2], com[1] + 5.0f);
 		m->teleport(p, near, facing(near, com));
 		m->ticks(30);
-		const sim::Tick use_at = m->now() + 2u;
+		const sim::Tick use_at = m->now() + kUseLead;
 		int8_t forward = 0;
 		m->scripts[0] = [&](sim::Tick p_tick, const sim::SoldierState &p_state) {
 			sim::Command c = sim::idle_command(p_tick, p_state.yaw, p_state.pitch, p_state.target_pose);
@@ -5094,7 +5099,7 @@ TEST_SUITE("host-vehicles-net") {
 				parked.com_position[2] - 12.0f * heading[1] - 6.0f * heading[0], parked.com_position[1] + 5.0f);
 		m->teleport(watcher, behind);
 		REQUIRE(m->until([&] { return horizontal(m->state(watcher.slot())->position, behind) < 0.5f; }, 30));
-		const sim::Tick use_at = m->now() + 2u;
+		const sim::Tick use_at = m->now() + kUseLead;
 		int8_t forward = 0;
 		m->scripts[0] = [&](sim::Tick p_tick, const sim::SoldierState &p_state) {
 			sim::Command c = sim::idle_command(p_tick, p_state.yaw, p_state.pitch, p_state.target_pose);
@@ -5287,7 +5292,7 @@ TEST_SUITE("host-vehicles-seats") {
 		};
 		const auto press = [&](uint32_t &r_buttons, uint32_t p_buttons) {
 			r_buttons = p_buttons;
-			run(8);
+			run(kUseLead);
 			r_buttons = 0;
 			run(4);
 		};
@@ -5499,7 +5504,7 @@ TEST_SUITE("host-vehicles-armor") {
 		const uint16_t toward_hull = facing(beside, parked);
 		m->teleport(p, beside, toward_hull);
 		REQUIRE(m->until([&] { return horizontal(m->state(p.slot())->position, beside) < 0.5f; }, 30));
-		const sim::Tick use_at = m->now() + 8u;
+		const sim::Tick use_at = m->now() + kUseLead;
 		int8_t forward = 0;
 		uint16_t aim_yaw = 0;
 		int16_t aim_pitch = 0;
@@ -5879,7 +5884,7 @@ WreckRun wreck_and_respawn(tdm::TdmLevel &r_level, const std::function<bool(cons
 	run.disabled_at =
 			uint16_t(std::ceil(target_kind.damage.disabled_threshold / full * float(net::kVehicleHealthFull)));
 
-	const sim::Tick enemy_use = m->now() + 8u;
+	const sim::Tick enemy_use = m->now() + kUseLead;
 	enemy->fn = [&](sim::Tick p_tick, const sim::SoldierState &p_state) {
 		sim::Command c = sim::idle_command(p_tick, p_state.yaw, p_state.pitch, p_state.target_pose);
 		if (p_tick == enemy_use) {
@@ -5905,7 +5910,7 @@ WreckRun wreck_and_respawn(tdm::TdmLevel &r_level, const std::function<bool(cons
 	const uint16_t toward_tank = facing(gunner_at, tank_at);
 	m->teleport(p, gunner_at, toward_tank);
 	REQUIRE(m->until([&] { return horizontal(m->state(p.slot())->position, tank_at) < tank_kind.entry_radius; }, 30));
-	const sim::Tick use_at = m->now() + 8u;
+	const sim::Tick use_at = m->now() + kUseLead;
 	const sim::Vec3 gun = add(tank_at, 0.0f, 1.1f, 0.0f);
 	const sim::Vec3 aim = add(target_at, 0.0f, 0.3f, 0.0f);
 	const float dx = aim[0] - gun[0], dy = aim[1] - gun[1], dz = aim[2] - gun[2];
@@ -6732,7 +6737,7 @@ TEST_SUITE("host-vehicles-damage-team") {
 		REQUIRE(crew != nullptr);
 		const sim::Vec3 crew_at = beside_hull(*m, *watch.of(*theirs), -2.2f);
 		m->place(crew->slot, crew_at, facing(crew_at, watch.of(*theirs)->state.body.com_position));
-		const sim::Tick use_at = m->now() + 8u;
+		const sim::Tick use_at = m->now() + kUseLead;
 		crew->fn = [use_at](sim::Tick p_tick, const sim::SoldierState &p_state) {
 			sim::Command c = sim::idle_command(p_tick, p_state.yaw, p_state.pitch, p_state.target_pose);
 			c.buttons |= p_tick == use_at ? sim::buttons::kUse : 0u;
@@ -6878,7 +6883,7 @@ TEST_SUITE("host-vehicles-damage-team") {
 			const sim::Vec3 at = beside_hull(*m, *watch.of(*hull), 2.0f);
 			REQUIRE(m->until([&] { return horizontal(m->state(p_slot)->position, at) < 0.5f; }, 30));
 			wheel_at = watch.of(*hull)->state.body.com_position;
-			use_at = m->now() + 8u;
+			use_at = m->now() + kUseLead;
 			REQUIRE(m->until(
 					[&] {
 						watch.take(m->out, sapper.peer());
@@ -7612,7 +7617,7 @@ bool seat_driver(Match &r_match, VehicleWatch &r_watch, uint32_t p_watch_peer, s
 	const sim::Vec3 beside = beside_hull(r_match, *r_watch.of(p_spawner), 2.2f);
 	r_match.teleport(driver, beside, facing(beside, r_watch.of(p_spawner)->state.body.com_position));
 	r_match.ticks(5);
-	const sim::Tick use_at = r_match.now() + 3u;
+	const sim::Tick use_at = r_match.now() + kUseLead;
 	r_match.scripts[p_script] = [use_at](sim::Tick p_tick, const sim::SoldierState &p_state) {
 		sim::Command c = sim::idle_command(p_tick, p_state.yaw, p_state.pitch, p_state.target_pose);
 		c.buttons |= p_tick == use_at ? sim::buttons::kUse : 0u;
@@ -8027,7 +8032,7 @@ void run_over_case(tdm::TdmLevel &r_level, bool p_tracked) {
 	const sim::Vec3 door = beside_hull(m, j.parked, 2.0f);
 	m.teleport(*j.driver, door, facing(door, j.parked.state.body.com_position));
 	REQUIRE(m.until([&] { return horizontal(m.state(j.driver->slot())->position, door) < 0.5f; }, 30));
-	use_at = m.now() + 8u;
+	use_at = m.now() + kUseLead;
 	REQUIRE(m.until(
 			[&] {
 				j.watch.take(m.out, j.driver->peer());
@@ -9239,7 +9244,7 @@ std::vector<DriveTry> drive_every_vehicle(const tdm::TdmLevel &p_level, const ch
 			continue;
 		}
 		look_at = com;
-		run(8);
+		run(kUseLead);
 		buttons = sim::buttons::kUse;
 		run(2);
 		buttons = 0;
@@ -9693,13 +9698,13 @@ TEST_SUITE("host-vehicles-entry") {
 			return std::nullopt;
 		};
 		const auto press_use = [&](size_t p_peer) {
-			const sim::Tick at = m->now() + 8u;
+			const sim::Tick at = m->now() + kUseLead;
 			const sim::Vec3 centre = wire().state.body.com_position;
 			m->scripts[p_peer] = [&m, at, centre](sim::Tick p_tick, const sim::SoldierState &p_state) {
 				return aim_command(
 						*m, p_tick, p_state, centre, p_state.target_pose, p_tick == at ? sim::buttons::kUse : 0u);
 			};
-			m->ticks(20);
+			m->ticks(kUseGap);
 			m->scripts[p_peer] = nullptr;
 		};
 		const auto stand_beside = [&](size_t p_peer, float p_side) {
@@ -9955,13 +9960,13 @@ TEST_SUITE("host-vehicles-entry-team") {
 		CHECK(choice(*owner).side == int(owner_team));
 
 		const auto press_use = [&](size_t p_peer) {
-			const sim::Tick at = m->now() + 2u;
+			const sim::Tick at = m->now() + kUseLead;
 			m->scripts[p_peer] = [at](sim::Tick p_tick, const sim::SoldierState &p_state) {
 				sim::Command c = sim::idle_command(p_tick, p_state.yaw, p_state.pitch, p_state.target_pose);
 				c.buttons |= p_tick == at ? sim::buttons::kUse : 0u;
 				return c;
 			};
-			m->ticks(20);
+			m->ticks(kUseGap);
 			m->scripts[p_peer] = nullptr;
 		};
 		const auto seated = [&](size_t p_peer) {
@@ -10063,13 +10068,13 @@ TEST_SUITE("host-vehicles-entry-bot-seat") {
 			return std::nullopt;
 		};
 		const auto press = [&](size_t p_peer, uint32_t p_buttons) {
-			const sim::Tick at = m->now() + 8u;
+			const sim::Tick at = m->now() + kUseLead;
 			const sim::Vec3 centre = wire().state.body.com_position;
 			m->scripts[p_peer] = [&m, at, centre, p_buttons](sim::Tick p_tick, const sim::SoldierState &p_state) {
 				return aim_command(*m, p_tick, p_state, centre, p_state.target_pose,
 						p_tick >= at && p_tick < at + 4u ? p_buttons : 0u);
 			};
-			m->ticks(30);
+			m->ticks(kUseGap);
 			m->scripts[p_peer] = nullptr;
 		};
 		const auto stand_beside = [&](size_t p_peer, float p_side) {
@@ -10153,10 +10158,12 @@ TEST_SUITE("host-vehicles-entry-cooldown") {
 		};
 		m->teleport(*m->peers[0], beside_hull(*m, parked, 2.2f));
 		m->ticks(10);
-		const sim::Tick t0 = m->now() + 8u;
+		const sim::Tick t0 = m->now() + kUseLead;
+		const sim::Tick cool = host::kUseCooldownTicks;
 		const sim::Vec3 centre = parked.state.body.com_position;
-		const auto down = [t0](sim::Tick p_tick) {
-			return p_tick == t0 || p_tick == t0 + 5u || (p_tick >= t0 + 8u && p_tick < t0 + 30u) || p_tick == t0 + 40u;
+		const auto down = [t0, cool](sim::Tick p_tick) {
+			return p_tick == t0 || p_tick == t0 + 5u || (p_tick >= t0 + 8u && p_tick < t0 + 2u * cool + 5u) ||
+					p_tick == t0 + 2u * cool + 15u;
 		};
 		m->scripts[0] = [&m, centre, down](sim::Tick p_tick, const sim::SoldierState &p_state) {
 			return aim_command(
@@ -10164,7 +10171,7 @@ TEST_SUITE("host-vehicles-entry-cooldown") {
 		};
 		std::optional<sim::Tick> entered, left, again;
 		bool second_press_ignored = false;
-		while (m->now() < t0 + 50u) {
+		while (m->now() < t0 + 2u * cool + 25u) {
 			m->tick();
 			const bool in = seated();
 			if (!entered && in) {
@@ -10183,8 +10190,10 @@ TEST_SUITE("host-vehicles-entry-cooldown") {
 		CHECK(*entered == t0);
 		CHECK_MESSAGE(second_press_ignored, "vector 7: a press 5 ticks after the entry is ignored");
 		REQUIRE(left.has_value());
-		CHECK_MESSAGE(*left == t0 + 15u, "C5: the held Use exits once the 0.5 s cooldown ends");
-		CHECK_MESSAGE(again == std::optional<sim::Tick>(t0 + 40u), "C1: the latch holds until Use comes up");
+		CHECK(cool == 30u);
+		CHECK_MESSAGE(*left == t0 + cool, "C5: the held Use exits once the 0.5 s cooldown ends");
+		CHECK_MESSAGE(
+				again == std::optional<sim::Tick>(t0 + 2u * cool + 15u), "C1: the latch holds until Use comes up");
 		CHECK(m->rules().stats().runtime_faults == 0u);
 		tdm::check_install_unchanged(*level);
 	}
@@ -10239,12 +10248,12 @@ TEST_SUITE("host-vehicles-entry-reach") {
 		const sim::Vec3 beside = beside_hull(*m, parked, 2.2f);
 		const sim::Vec3 away = { 2.0f * beside[0] - centre[0], beside[1] + 1.6f, 2.0f * beside[2] - centre[2] };
 		const auto press_aiming = [&](const sim::Vec3 &p_at) {
-			const sim::Tick at = m->now() + 8u;
+			const sim::Tick at = m->now() + kUseLead;
 			m->scripts[0] = [&m, at, p_at](sim::Tick p_tick, const sim::SoldierState &p_state) {
 				return aim_command(
 						*m, p_tick, p_state, p_at, p_state.target_pose, p_tick == at ? sim::buttons::kUse : 0u);
 			};
-			m->ticks(30);
+			m->ticks(kUseGap);
 			m->scripts[0] = nullptr;
 		};
 		m->teleport(*m->peers[0], beside);

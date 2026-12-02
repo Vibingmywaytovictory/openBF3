@@ -24,10 +24,10 @@ struct EntryVehicle {
 	std::array<bool, net::kMaxVehicleSeats> ai_occupants{};
 };
 
-// SOURCE: notes R10-E-entry C2 (vehicles within 20 m, at most 10, searched every 0.2 s, here 6 ticks of 30 Hz).
+// SOURCE: notes R10-E-entry C2 (vehicles within 20 m, at most 10, searched every 0.2 s).
 inline constexpr float kEnterSearchRadius = 20.0f;
 inline constexpr size_t kEnterSearchVehicles = 10;
-inline constexpr sim::Tick kEnterSearchTicks = 6;
+inline constexpr sim::Tick kEnterSearchTicks = sim::seconds_to_ticks(0.2f);
 
 struct EnterView {
 	sim::Vec3 eye{};
