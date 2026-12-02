@@ -229,7 +229,7 @@ struct FakeBot final : SquadBot {
 	uint32_t target = kNoHandle;
 	std::vector<std::pair<int, float>> inputs;
 	CommunicationAgent *communication() const override { return radio.get(); }
-	uint32_t firing_target() const override { return target; }
+	uint32_t squad_firing_target() const override { return target; }
 	bool allow_fire = true;
 	int holds = 0;
 	void set_allow_fire(bool p_allow) override {

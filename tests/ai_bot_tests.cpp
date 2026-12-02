@@ -62,6 +62,28 @@ struct Rig {
 }
 
 TEST_SUITE("ai-bot") {
+	TEST_CASE("BotMain::setFiringTarget (OpenBF2 @c47317b): a new target stamps the game time, the same one keeps it; "
+			  "the squads' copy is held apart; a new life clearing both is the STAND-IN for BAPIWFire's destructor") {
+		Rig r;
+		CHECK(r.bot.firing_target() == kNoHandle);
+		r.body.now = 120;
+		r.bot.set_firing_target(7u);
+		CHECK(r.bot.firing_target() == 7u);
+		CHECK(r.bot.firing_target_time() == doctest::Approx(120.0 * sim::kTickSeconds));
+		r.body.now = 180;
+		r.bot.set_firing_target(7u);
+		CHECK(r.bot.firing_target_time() == doctest::Approx(120.0 * sim::kTickSeconds));
+		r.bot.set_squad_firing_target(9u);
+		CHECK(r.bot.squad_firing_target() == 9u);
+		CHECK(r.bot.firing_target() == 7u);
+		r.bot.set_firing_target(kNoHandle);
+		CHECK(r.bot.firing_target_time() == doctest::Approx(180.0 * sim::kTickSeconds));
+		r.bot.set_firing_target(7u);
+		r.bot.update_bot(true, true);
+		CHECK(r.bot.firing_target() == kNoHandle);
+		CHECK(r.bot.squad_firing_target() == kNoHandle);
+	}
+
 	TEST_CASE("BotMain: every plan is UrgencyMerger's winner, ranked as TdmBrain's chain ranked its activities") {
 		Rig r;
 		r.bot.update_bot(true, true);

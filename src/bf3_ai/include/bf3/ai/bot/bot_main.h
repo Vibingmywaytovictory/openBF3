@@ -41,7 +41,6 @@ struct SenseState {
 	float view_distance = 0.0f;
 	double last_fire = -1000.0;
 	int requested_pose = int(SoldierPose::Standing);
-	uint32_t firing_target = kNoHandle;
 	bool going_for_flag = false;
 	uint32_t equipment = kNoHandle;
 };
@@ -143,7 +142,13 @@ public:
 	float sense_view_distance() const override { return sense_.view_distance; }
 	double time_of_last_fire() const override { return sense_.last_fire; }
 	int requested_soldier_pose() const override { return sense_.requested_pose; }
-	uint32_t firing_target() const override { return sense_.firing_target; }
+	uint32_t firing_target() const override { return firing_target_; }
+	void set_firing_target(uint32_t p_handle);
+	double firing_target_time() const { return firing_target_time_; }
+	// STAND-IN: the squads read the target from their own Information pool, kept apart from the bot's.
+	// Settle: one Information pool for the AI.
+	uint32_t squad_firing_target() const override { return squad_firing_target_; }
+	void set_squad_firing_target(uint32_t p_handle) { squad_firing_target_ = p_handle; }
 	void set_pose_status(int p_pose, uint32_t p_handle, bool p_visible, bool p_hit) override;
 	bool going_for_flag() const override { return sense_.going_for_flag; }
 	// STAND-IN: the senses' new enemies are counted, where BF2 tells its communication agent.
@@ -252,6 +257,9 @@ private:
 	SquadMember *squad_member_ = nullptr;
 	bool takes_squads_ = true;
 	bool fire_allowed_ = true;
+	uint32_t firing_target_ = kNoHandle;
+	double firing_target_time_ = 0.0;
+	uint32_t squad_firing_target_ = kNoHandle;
 	SquadGoal squad_goal_;
 	int squad_ = 0;
 	BotMainStats stats_;

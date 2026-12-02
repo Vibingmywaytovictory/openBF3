@@ -147,7 +147,7 @@ void SquadCoordinator::shots_fired(int p_player_id, const Vec3 &p_direction) {
 	}
 	const sim::Tick now = services_.world != nullptr ? services_.world->game_tick() : now_;
 	const sim::Tick expires = now + kSquadFireRecordTicks;
-	const uint32_t target = shooter->is_bot() ? shooter->bot()->firing_target() : kNoHandle;
+	const uint32_t target = shooter->is_bot() ? shooter->bot()->squad_firing_target() : kNoHandle;
 	for (SquadMemberFire &fire : fires_) {
 		if (fire.player_id != p_player_id) {
 			continue;
@@ -761,7 +761,7 @@ void SquadCoordinator::squad_maneuver_alternate_fire() {
 	const InformationManager *const information = services_.information;
 	for (size_t i = start; i < end; ++i) {
 		SquadMember *const member = firing[i];
-		const uint32_t handle = member->bot()->firing_target();
+		const uint32_t handle = member->bot()->squad_firing_target();
 		const Information *const target =
 				information != nullptr && (handle & kHandleIndexMask) != 0 ? information->information(handle) : nullptr;
 		Vec3 position{};

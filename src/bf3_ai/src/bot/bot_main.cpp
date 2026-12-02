@@ -119,6 +119,10 @@ void BotMain::reset() {
 	}
 	decided_senses_ = InfantrySenses{};
 	ordered_behaviour_ = -1;
+	// STAND-IN: a new life clears both targets here; the pin clears it in BAPIWFire's destructor, which is not ported.
+	// Settle: that destructor's setFiringTarget(0xFFFFFFFF) when reset deletes the plan or a fire plan ends.
+	firing_target_ = kNoHandle;
+	squad_firing_target_ = kNoHandle;
 	if (sensing_ != nullptr) {
 		sensing_->reset();
 	}
@@ -191,6 +195,16 @@ void BotMain::call_for_medic() {
 	if (communication_ != nullptr) {
 		communication_->call_for_medic(double(body_.tick()) * sim::kTickSeconds, true);
 	}
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.cpp @c47317b (setFiringTarget: a new target stamps the game time,
+// and the fire correction and tracked projectile it also resets are not ported).
+void BotMain::set_firing_target(uint32_t p_handle) {
+	if (firing_target_ == p_handle) {
+		return;
+	}
+	firing_target_ = p_handle;
+	firing_target_time_ = double(body_.tick()) * sim::kTickSeconds;
 }
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotActionPlan/BAPIWFire.cpp @c47317b (a plan's wrapper sets isFiring from its

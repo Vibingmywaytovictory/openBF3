@@ -70,7 +70,7 @@ public:
 	virtual uint32_t current_equipment() const { return kNoHandle; }
 	virtual bool is_firing() const { return false; }
 	virtual bool is_idle() const { return false; }
-	virtual uint32_t firing_target() const { return kNoHandle; }
+	virtual uint32_t squad_firing_target() const { return kNoHandle; }
 	virtual void set_allow_fire(bool) {}
 	virtual void set_input(int, float) {}
 	virtual void seen_object(uint32_t, const Vec3 &, uint32_t, Information &) {}
