@@ -76,8 +76,8 @@ public:
 	virtual bool is_squad_leader(int p_squad, const SquadPlayer &p_player) const = 0;
 	virtual void request_new_commander_order(int p_squad, const SquadPlayer &p_player) = 0;
 	virtual bool squad_order_position(int, int, Vec3 &) const { return false; }
-	// STAND-IN: the game's answers to a commander's order below are empty in the host, where SquadOrders passes an
-	// accepted order down to the bots and the HUD. Settle: BF3's squad-order messages (analyst question Q-a).
+	// WHY: BF3 answers no squad or commander order (notes R13-SO-b A), so a host leaves the accepts and declines empty,
+	// and the issue below is the leader's order on a flag (notes R13-SO-a B).
 	virtual void accept_squad_order(int, const SquadPlayer &) {}
 	virtual void decline_squad_order(int, const SquadPlayer &) {}
 	virtual void issue_squad_order(int, int, int, const Vec3 &) {}

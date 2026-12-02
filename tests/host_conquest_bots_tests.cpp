@@ -485,7 +485,9 @@ TEST_SUITE("host-tdm-conquest-bots") {
 
 TEST_SUITE("host-tdm-conquest-orders") {
 	TEST_CASE("conquest squad orders (notes R13-SO-a B): a squad's order on a flag is kept per flag under its team and "
-			  "squad, a new one replaces it, a base takes none, and only the leader's reaches the squad's AI") {
+			  "squad, a new one replaces it, a base takes none, only the leader's reaches the squad's AI, and a bot "
+			  "leader's "
+			  "accepted order is his order on its flag") {
 		tt::TdmLevel *level = load_conquest_bots_level_once();
 		if (level == nullptr) {
 			return;
@@ -511,6 +513,7 @@ TEST_SUITE("host-tdm-conquest-orders") {
 			uint8_t team = 0, squad = 0, leader = 0, member = 0;
 			bool base_taken = true, first_kept = false, replaced = false, member_kept = false;
 			uint64_t leader_events = 0, after_member = 0;
+			bool bot_issued = false;
 		} seen;
 		c.on_tick = [&](sim::Tick p_tick, host::GameServer &r_server, tt::ScriptedPeer *) {
 			host::TdmRules *rules = r_server.rules();
@@ -537,6 +540,12 @@ TEST_SUITE("host-tdm-conquest-orders") {
 				return;
 			}
 			const host::SquadFocusOrders &orders = rules->focus_orders();
+			for (uint8_t team = 1; team <= host::kSquadTeams; ++team) {
+				for (uint8_t q = 1; q <= net::kMaxSquads; ++q) {
+					seen.bot_issued =
+							seen.bot_issued || ((team != seen.team || q != seen.squad) && orders.marker_of(team, q));
+				}
+			}
 			if (!seen.first_kept) {
 				seen.first_kept = orders.issuer(uint32_t(seen.flag_a), seen.team, seen.squad) ==
 						std::optional<uint8_t>(seen.leader);
@@ -573,5 +582,6 @@ TEST_SUITE("host-tdm-conquest-orders") {
 		CHECK(seen.leader_events == 2u);
 		CHECK(seen.member_kept);
 		CHECK(seen.after_member == 2u);
+		CHECK(seen.bot_issued);
 	}
 }
