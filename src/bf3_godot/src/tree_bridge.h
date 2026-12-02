@@ -6,11 +6,13 @@
 
 #include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/ref.hpp>
+#include <godot_cpp/variant/aabb.hpp>
 #include <godot_cpp/variant/rid.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -39,6 +41,7 @@ private:
 	std::unique_ptr<bf3::render::TreeForest> forest_;
 	std::vector<uint32_t> instance_of_tree_;
 	std::vector<int32_t> first_bone_;
+	std::vector<std::optional<godot::AABB>> bounds_;
 	std::vector<float> texels_;
 	uint32_t bones_placed_ = 0;
 	uint32_t rows_ = 0;
@@ -49,6 +52,7 @@ private:
 	bf3::render::LevelWind fed_{};
 	bool fed_level_ = false;
 	uint64_t posed_ = 0;
+	uint64_t bounds_set_ = 0;
 };
 
 }

@@ -32,6 +32,7 @@ void TreeBridge::free_all() {
 	image_.unref();
 	texels_.clear();
 	first_bone_.clear();
+	bounds_.clear();
 	bones_placed_ = 0;
 	rows_ = 0;
 	first_pose_.clear();
@@ -41,6 +42,7 @@ void TreeBridge::free_all() {
 	forest_.reset();
 	plan_.reset();
 	posed_ = 0;
+	bounds_set_ = 0;
 }
 
 uint32_t TreeBridge::place_bones(size_t p_bones) {
@@ -88,6 +90,7 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 		forest_->keep_poses(true);
 		instance_of_tree_.assign(plan_->trees.trees.size(), UINT32_MAX);
 		first_bone_.assign(plan_->trees.trees.size(), -1);
+		bounds_.assign(plan_->trees.trees.size(), std::nullopt);
 		first_pose_.assign(plan_->trees.trees.size(), {});
 		travel_.assign(plan_->trees.trees.size(), -1.0f);
 		for (size_t i = 0; i < plan_->instances.size(); ++i) {
@@ -138,11 +141,18 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 			rs->instance_geometry_set_shader_parameter(
 					instance, to_godot(std::string(render::kTreeBoneParam)), first_bone_[t]);
 		}
-		if (const std::optional<std::pair<bf3::core::Vec3, bf3::core::Vec3>> bounds =
+		// WHY: a box that only grows still holds every pose the tree has taken, and once the sway has filled it the
+		// steps stop moving the instance in Godot's culling tree.
+		if (const std::optional<std::pair<bf3::core::Vec3, bf3::core::Vec3>> posed =
 						render::tree_posed_bounds(boxes, poses)) {
-			const Vector3 lo(bounds->first.x, bounds->first.y, bounds->first.z);
-			const Vector3 hi(bounds->second.x, bounds->second.y, bounds->second.z);
-			rs->instance_set_custom_aabb(instance, AABB(lo, hi - lo));
+			const AABB box(Vector3(posed->first.x, posed->first.y, posed->first.z),
+					Vector3(posed->second.x - posed->first.x, posed->second.y - posed->first.y,
+							posed->second.z - posed->first.z));
+			if (!bounds_[t] || !bounds_[t]->encloses(box)) {
+				bounds_[t] = bounds_[t] ? bounds_[t]->merge(box) : box;
+				rs->instance_set_custom_aabb(instance, *bounds_[t]);
+				++bounds_set_;
+			}
 		}
 		moved_any = true;
 		const float scale = forest_->placement(t).transform.axis_scales().x;
@@ -176,12 +186,14 @@ std::string TreeBridge::describe() const {
 	std::sort(travel.begin(), travel.end());
 	char line[512];
 	std::snprintf(line, sizeof(line),
-			"[trees] %zu trees, %zu active, %zu posed skeletons, %llu steps, %llu poses; wind fed %s %.3f degrees at "
+			"[trees] %zu trees, %zu active, %zu posed skeletons, %llu steps, %llu poses, %llu bounds set; wind fed %s "
+			"%.3f degrees at "
 			"%.2f; bone travel since first posed over %zu trees: median %.3f m, largest %.3f m",
 			forest_ != nullptr ? forest_->trees() : size_t(0), forest_ != nullptr ? forest_->active() : size_t(0),
 			skeletons, (unsigned long long)(forest_ != nullptr ? forest_->steps() : 0), (unsigned long long)posed_,
-			fed_level_ ? "level" : "none", double(fed_.direction_degrees), double(fed_.strength), travel.size(),
-			travel.empty() ? 0.0 : double(travel[travel.size() / 2]), travel.empty() ? 0.0 : double(travel.back()));
+			(unsigned long long)bounds_set_, fed_level_ ? "level" : "none", double(fed_.direction_degrees),
+			double(fed_.strength), travel.size(), travel.empty() ? 0.0 : double(travel[travel.size() / 2]),
+			travel.empty() ? 0.0 : double(travel.back()));
 	return line;
 }
 
