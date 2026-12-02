@@ -114,16 +114,7 @@ void check_patterns(uint64_t p_seed) {
 }
 
 TEST_SUITE("host-tdm-conquest-patterns") {
-	TEST_CASE(
-			"conquest patterns: seed 1: the ported pattern behaviours bound in the AI config join every bot's merge") {
+	TEST_CASE("conquest patterns: the ported pattern behaviours bound in the AI config join every bot's merge") {
 		check_patterns(1);
-	}
-	TEST_CASE(
-			"conquest patterns: seed 2: the ported pattern behaviours bound in the AI config join every bot's merge") {
-		check_patterns(2);
-	}
-	TEST_CASE(
-			"conquest patterns: seed 3: the ported pattern behaviours bound in the AI config join every bot's merge") {
-		check_patterns(3);
 	}
 }

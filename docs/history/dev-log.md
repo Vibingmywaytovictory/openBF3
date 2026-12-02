@@ -3940,3 +3940,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Bots: HostAiBots declares its pattern behaviours, their manager and the host hooks before AIMain, so the bots AIMain owns are destroyed before what they point at.
 * Bots: make_tdm_shared again wants exactly ten basic weights from a config without Change, and eleven or more (Change and the pattern behaviours) with it.
 * Bots: ai.pattern.unit checks pattern_bindings (only Infantry's bindings after the eleven, with pattern, mode, curve and basic weight x Infantry mod) and create_pattern_behaviours (names, curves, refused create functions).
+* Bots: host.tdm.conquest_patterns runs seed 1 only; seeds 2 and 3 gave the same picture (418 and 421 refreshes per behaviour, none chosen) for 37 s each of branch time.
