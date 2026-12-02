@@ -1964,6 +1964,66 @@ TEST_SUITE("ai-squad") {
 		CHECK(own.is_firing(9));
 	}
 
+	TEST_CASE("SquadMember assist (OpenBF2 @c47317b): a member who is not firing assists the closest other shooter "
+			  "within 75 m at a valid point beside him, four of his radii along his firing direction turned 0.436 to "
+			  "1.221 rad to the member's side; a new shooter drops the path, no valid point or a far shooter gives "
+			  "none; moveToAssistSquadMember paths there only without a path") {
+		World world;
+		PatrolArea patrol;
+		PatrolWaypointAreas areas;
+		areas.area = &patrol;
+		SquadPatrolCounts counts;
+		AIRandom random(AIRandom::seed_for(3, 1));
+		SquadServices services = world.services();
+		services.waypoint_areas = &areas;
+		services.patrol = &counts;
+		services.random = &random;
+		SquadCoordinator squad(services, 0, 0);
+		join_bots(world, squad, { 1, 2, 3 }, { 0.0f, 0.0f, 0.0f });
+		world.players[2]->body.where = { 10.0f, 0.0f, 0.0f };
+		world.players[2]->body.reach = 0.5f;
+		world.players[3]->body.where = { 16.0f, 0.0f, 0.0f };
+		squad.update(++world.tick);
+		int index = 0;
+		SquadMember &shooter = *squad.squad_member(2, index);
+		SquadMember &helper = *squad.squad_member(3, index);
+		Vec3 at{};
+		CHECK(helper.assist_firing_squad_member(at) == nullptr);
+		squad.shots_fired(2, { 0.0f, 0.0f, 1.0f });
+		CHECK(shooter.assist_firing_squad_member(at) == nullptr);
+		helper.set_have_path(true);
+		REQUIRE(helper.assist_firing_squad_member(at) == &shooter);
+		CHECK(helper.assist_member() == &shooter);
+		CHECK_FALSE(helper.have_path());
+		const float along = (at.x - 10.0f) * 0.0f + at.z * 1.0f;
+		const float off = at.x - 10.0f;
+		const float reach = 0.5f * 4.0f;
+		CHECK(std::hypot(off, at.z) >= reach - 1e-4f);
+		CHECK(std::hypot(off, at.z) <= reach + 0.4f * 2.0f + 1.0f + 1e-4f);
+		CHECK(off > 0.0f);
+		CHECK(std::atan2(off, along) >= 0.436329991f - 1e-4f);
+		CHECK(std::atan2(off, along) <= 0.436329991f + 0.785398006f + 1e-4f);
+
+		const uint64_t laid = counts.slot_paths;
+		helper.set_have_path(true);
+		helper.move_to_assist_squad_member(shooter, at);
+		CHECK(counts.slot_paths == laid);
+		helper.set_have_path(false);
+		helper.move_to_assist_squad_member(shooter, at);
+		CHECK(counts.slot_paths == laid + 1u);
+		CHECK(helper.have_path());
+		CHECK(helper.ordered_goal() == at);
+
+		world.invalid_x = -1.0e9f;
+		CHECK(helper.random_assist_pos(shooter, { 10.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f }) == Vec3{});
+		CHECK(helper.assist_firing_squad_member(at) == nullptr);
+		CHECK(helper.assist_member() == nullptr);
+		world.invalid_x = 1.0e9f;
+		world.players[3]->body.where = { 90.0f, 0.0f, 0.0f };
+		squad.update(++world.tick);
+		CHECK(helper.assist_firing_squad_member(at) == nullptr);
+	}
+
 	TEST_CASE("SquadCoordinator: orders, fire records, repair requests and strategic strength") {
 		World world;
 		InformationManager information;

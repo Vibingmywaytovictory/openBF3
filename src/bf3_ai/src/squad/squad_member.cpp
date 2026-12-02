@@ -33,6 +33,14 @@ constexpr float kSameListSq = 100.0f;
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (moveWithFormation: a bot within sqrt(10) m of
 // its slot is at the slot).
 constexpr float kAtSlotSq = 10.0f;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (getRandomAssistPos: ten draws, a 0.436 to
+// 1.221 rad turn, four radii out; getAssistFiringSquadMember: a shooter within 75 m, a point beyond 0.001 squared).
+constexpr int kAssistTries = 10;
+constexpr float kAssistTurnBase = 0.436329991f;
+constexpr float kAssistTurnRange = 0.785398006f;
+constexpr float kAssistRadii = 4.0f;
+constexpr float kAssistRangeSq = 5625.0f;
+constexpr float kAssistFoundSq = 0.001f;
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (updateMemberPos: moved over 0.1 m since the last
 // update).
 constexpr float kMovedSq = 0.01f;
@@ -190,11 +198,83 @@ void SquadMember::update(sim::Tick p_tick) {
 			}
 		}
 	}
+	assist_member_ = nullptr;
 	if (squad_->formation().is_in_formation(member_index_)) {
 		move_with_formation();
 	} else {
 		move_without_formation();
 	}
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (moveToAssistSquadMember: without a path, a
+// slot path to the point, typed by the assisted member's object).
+void SquadMember::move_to_assist_squad_member(const SquadMember &p_member, const Vec3 &p_position) {
+	if (have_path_) {
+		return;
+	}
+	move_to_slot_pos(p_position, p_member);
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (getRandomAssistPos: the shooter's direction
+// turned to this member's side, four of his radii out plus a share of both diameters; zero when no draw is valid).
+Vec3 SquadMember::random_assist_pos(
+		const SquadMember &p_member, const Vec3 &p_position, const Vec3 &p_direction) const {
+	Vec3 result{};
+	AIRandom *const random = squad_->services().random;
+	const Vec2 normal{ p_direction.z, -p_direction.x };
+	const float radius = p_member.vehicle_radius();
+	const float diameter = radius + radius;
+	const float self_radius = vehicle_radius();
+	const float range = self_radius + self_radius + diameter;
+	Vec3 self{};
+	if (!position(self) || random == nullptr) {
+		return result;
+	}
+	for (int attempt = 0; attempt < kAssistTries; ++attempt) {
+		float angle = random->next_float() * kAssistTurnRange + kAssistTurnBase;
+		Vec2 toward{ self.x - p_position.x, self.z - p_position.z };
+		normalize(toward);
+		if (toward.x * normal.x + toward.y * normal.y > 0.0f) {
+			angle = -angle;
+		}
+		const Vec3 rotated = rotate_xz(p_direction, angle);
+		const Vec3 base{ radius * rotated.x * kAssistRadii + p_position.x,
+			radius * rotated.y * kAssistRadii + p_position.y, radius * rotated.z * kAssistRadii + p_position.z };
+		const float draw = random->next_float();
+		const Vec3 candidate{ rotated.x * draw * range + base.x, rotated.y * draw * range + base.y,
+			draw * rotated.z * range + base.z };
+		if (valid_position(candidate)) {
+			return candidate;
+		}
+	}
+	return result;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (getAssistFiringSquadMember: a member who is
+// not firing assists the closest other shooter within 75 m; a new one drops the path).
+SquadMember *SquadMember::assist_firing_squad_member(Vec3 &r_position) {
+	if (!squad_->any_firing() || squad_->is_firing(player_id_)) {
+		return nullptr;
+	}
+	float distance_sq_to = 0.0f;
+	SquadMember *const member = squad_->closest_firing_member(*this, distance_sq_to);
+	if (member == nullptr || !(distance_sq_to < kAssistRangeSq)) {
+		return nullptr;
+	}
+	if (assist_member_ != member) {
+		have_path_ = false;
+	}
+	assist_member_ = member;
+	Vec3 at{};
+	if (member->position(at)) {
+		r_position = random_assist_pos(*member, at, squad_->firing_dir(*member));
+		if (!(r_position.x * r_position.x + r_position.y * r_position.y + r_position.z * r_position.z <
+					kAssistFoundSq)) {
+			return member;
+		}
+	}
+	assist_member_ = nullptr;
+	return nullptr;
 }
 
 bool SquadMember::avoid_artillery(const Vec3 &p_position, int p_side) {

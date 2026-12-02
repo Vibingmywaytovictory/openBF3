@@ -76,6 +76,10 @@ public:
 	bool is_mobile() const;
 	void move_with_formation();
 	void move_to_slot_pos(const Vec3 &p_position, const SquadMember &p_dimensions);
+	void move_to_assist_squad_member(const SquadMember &p_member, const Vec3 &p_position);
+	Vec3 random_assist_pos(const SquadMember &p_member, const Vec3 &p_position, const Vec3 &p_direction) const;
+	SquadMember *assist_firing_squad_member(Vec3 &r_position);
+	const SquadMember *assist_member() const { return assist_member_; }
 	void move_without_formation();
 	float vehicle_radius() const;
 	bool avoid_artillery(const Vec3 &p_position, int p_side);
@@ -108,6 +112,7 @@ private:
 	float estimated_arrival_ = 1.0f;
 	float max_speed_ = 0.0f;
 	bool at_slot_ = false;
+	const SquadMember *assist_member_ = nullptr;
 	bool have_path_ = false;
 	Vec3 position_{};
 	bool position_valid_ = false;
