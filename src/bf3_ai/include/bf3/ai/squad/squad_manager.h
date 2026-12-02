@@ -96,6 +96,7 @@ public:
 	bool remove_squad_member(int p_player_id, int p_side) override;
 	SquadMember *squad_member(int p_player_id, int p_side) const;
 	SquadCoordinator *squad_from_player(int p_player_id, int p_side) const;
+	void shots_fired(int p_player_id, int p_side, const Vec3 &p_direction);
 	int squad_strengths(int p_side, int p_area_index, int p_type) const;
 	void clear_player_valid_positions() { player_valid_positions_.clear(); }
 	void reset(sim::Tick p_tick);

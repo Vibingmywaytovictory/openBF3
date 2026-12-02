@@ -68,6 +68,7 @@ public:
 	virtual uint32_t current_equipment() const { return kNoHandle; }
 	virtual bool is_firing() const { return false; }
 	virtual bool is_idle() const { return false; }
+	virtual uint32_t firing_target() const { return kNoHandle; }
 	virtual void set_input(int, float) {}
 };
 

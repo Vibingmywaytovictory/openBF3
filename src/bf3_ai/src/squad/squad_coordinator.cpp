@@ -1,6 +1,7 @@
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b
 #include "bf3/ai/squad/squad_coordinator.h"
 
+#include "bf3/ai/actionplan/action_inline.h"
 #include "bf3/ai/bot/communication_agent.h"
 #include "bf3/ai/knowledge/information_factory.h"
 #include "bf3/ai/knowledge/plug_ins.h"
@@ -17,6 +18,9 @@ namespace bf3::ai {
 namespace {
 
 constexpr float kShooterMovedSq = 25.0f;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (shotsFired: a shot whose XZ direction
+// turns from the record's re-path direction to a normalised dot below 0.1 re-paths the squad).
+constexpr float kRepathTurnDot = 0.1f;
 constexpr float kLeaderNearGotoSq = 225.0f;
 constexpr float kNoGotoDistanceSq = 1000.0f;
 constexpr float kSquadPositionSetSq = 0.001f;
@@ -109,26 +113,92 @@ void SquadCoordinator::update_squad_position() {
 	}
 }
 
-// STAND-IN: a record keeps the shooter's position only; the pin's shotsFired also clears every path when a record
-// starts or its direction turns (dot below 0.1). Settle: follow shotsFired(int, const Vec3 &) @c47317b.
-void SquadCoordinator::shots_fired(int p_player_id) {
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (shotsFired(int, const Vec3 &): the
+// shooter's record keeps its latest direction, position and the bot's firing target until the game time plus 10 s).
+// STAND-IN: a shooter who is not a member sends nothing; the pin reads him unguarded. Settle: a caller that reports
+// only squad members.
+void SquadCoordinator::shots_fired(int p_player_id, const Vec3 &p_direction) {
 	int index = 0;
-	const SquadMember *const member = squad_member(p_player_id, index);
-	if (member == nullptr) {
+	SquadMember *const shooter = squad_member(p_player_id, index);
+	Vec3 position{};
+	if (shooter == nullptr || !shooter->position(position)) {
 		return;
 	}
-	const sim::Tick expires = now_ + kSquadFireRecordTicks;
+	const sim::Tick now = services_.world != nullptr ? services_.world->game_tick() : now_;
+	const sim::Tick expires = now + kSquadFireRecordTicks;
+	const uint32_t target = shooter->is_bot() ? shooter->bot()->firing_target() : kNoHandle;
 	for (SquadMemberFire &fire : fires_) {
-		if (fire.player_id == p_player_id) {
-			fire.expires = expires;
-			return;
+		if (fire.player_id != p_player_id) {
+			continue;
 		}
+		Vec2 previous{ fire.repath_direction.x, fire.repath_direction.z };
+		Vec2 shot{ p_direction.x, p_direction.z };
+		normalize(previous);
+		normalize(shot);
+		if (shot.x * previous.x + shot.y * previous.y < kRepathTurnDot) {
+			fire.repath_direction = p_direction;
+			update_squad_paths();
+			formation_->update_movement_flag(true);
+		}
+		fire.direction = p_direction;
+		fire.latest_position = position;
+		fire.expires = expires;
+		fire.target = target;
+		return;
 	}
 	SquadMemberFire fire;
 	fire.expires = expires;
+	fire.direction = p_direction;
+	fire.repath_direction = p_direction;
 	fire.player_id = p_player_id;
-	member->position(fire.position);
+	fire.latest_position = position;
+	fire.position = position;
+	fire.target = target;
 	fires_.push_back(fire);
+	update_squad_paths();
+	formation_->update_movement_flag(true);
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (getClosestFiringMember: another live
+// shooter in formation whose target the asker can damage, not a leader the formation left; distance set on a find).
+SquadMember *SquadCoordinator::closest_firing_member(const SquadMember &p_member, float &r_distance_sq) const {
+	SquadMember *closest = nullptr;
+	Vec3 position{};
+	float nearest = std::numeric_limits<float>::max();
+	if (!p_member.position(position)) {
+		return closest;
+	}
+	for (const SquadMemberFire &fire : fires_) {
+		int index = 0;
+		SquadMember *const candidate = squad_member(fire.player_id, index);
+		Vec3 at{};
+		if (candidate == nullptr || candidate->player_id() == p_member.player_id() || !candidate->position(at) ||
+				!candidate->player().is_alive() || !formation_->is_in_formation(candidate->member_index()) ||
+				!p_member.can_damage_target(fire.target)) {
+			continue;
+		}
+		if (candidate->is_squad_leader() && formation_->should_leave_squad_leader()) {
+			continue;
+		}
+		const float d = distance_sq(position, at);
+		if (nearest > d) {
+			nearest = d;
+			closest = candidate;
+			r_distance_sq = d;
+		}
+	}
+	return closest;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (getFiringDir: the member's latest shot
+// direction, (1, 0, 0) without a record).
+Vec3 SquadCoordinator::firing_dir(const SquadMember &p_member) const {
+	for (const SquadMemberFire &fire : fires_) {
+		if (fire.player_id == p_member.player_id()) {
+			return fire.direction;
+		}
+	}
+	return { 1.0f, 0.0f, 0.0f };
 }
 
 void SquadCoordinator::update_shots_fired() {

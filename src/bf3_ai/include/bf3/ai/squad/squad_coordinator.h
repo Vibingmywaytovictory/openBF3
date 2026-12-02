@@ -31,8 +31,12 @@ class SquadCoordinator {
 public:
 	struct SquadMemberFire {
 		sim::Tick expires = 0;
+		Vec3 direction{};
+		Vec3 repath_direction{};
 		int player_id = -1;
+		Vec3 latest_position{};
 		Vec3 position{};
+		uint32_t target = kNoHandle;
 	};
 
 	SquadCoordinator(const SquadServices &p_services, int p_side, int p_squad_index);
@@ -85,7 +89,9 @@ public:
 	void reset_need_order_message_timer(sim::Tick p_tick) { need_order_message_tick_ = p_tick; }
 	sim::Tick need_order_message_tick() const { return need_order_message_tick_; }
 	sim::Tick last_update() const { return now_; }
-	void shots_fired(int p_player_id);
+	void shots_fired(int p_player_id, const Vec3 &p_direction);
+	SquadMember *closest_firing_member(const SquadMember &p_member, float &r_distance_sq) const;
+	Vec3 firing_dir(const SquadMember &p_member) const;
 	void reset(sim::Tick p_tick);
 	bool any_firing() const { return !fires_.empty(); }
 	bool is_firing(int p_player_id) const;

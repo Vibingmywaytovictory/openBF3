@@ -226,8 +226,10 @@ struct FakeBot final : SquadBot {
 	std::unique_ptr<CommunicationAgent> radio;
 	uint32_t equipment = kNoHandle;
 	bool firing = false;
+	uint32_t target = kNoHandle;
 	std::vector<std::pair<int, float>> inputs;
 	CommunicationAgent *communication() const override { return radio.get(); }
+	uint32_t firing_target() const override { return target; }
 	uint32_t current_equipment() const override { return equipment; }
 	bool is_firing() const override { return firing; }
 	void set_input(int p_input, float p_value) override { inputs.emplace_back(p_input, p_value); }
@@ -1280,8 +1282,8 @@ TEST_SUITE("ai-squad") {
 		REQUIRE(squad.number_of_squad_members() == 2);
 		squad.assign_squad(nullptr, { 5.0f, 0.0f, 5.0f }, SquadOrder::Attack, SquadMissionStatus::Accepted);
 		squad.request_mission(SquadOrder::Defend, { 9.0f, 0.0f, 9.0f }, nullptr);
-		squad.shots_fired(1);
-		squad.shots_fired(2);
+		squad.shots_fired(1, { 1.0f, 0.0f, 0.0f });
+		squad.shots_fired(2, { 1.0f, 0.0f, 0.0f });
 		squad.request_repair({ 1.0f, 0.0f, 1.0f }, 100);
 		squad.set_roger_that_position_message(true);
 		manager.incoming_artillery(1, { 0.0f, 0.0f });
@@ -1463,7 +1465,7 @@ TEST_SUITE("ai-squad") {
 		}
 		SquadCoordinator &squad = *manager.squad_from_player(2, 1);
 		CHECK_FALSE(squad.any_firing());
-		squad.shots_fired(2);
+		squad.shots_fired(2, { 1.0f, 0.0f, 0.0f });
 		CHECK(squad.any_firing());
 		CHECK(squad.is_firing(2));
 		CHECK_FALSE(squad.is_firing(3));
@@ -1870,6 +1872,98 @@ TEST_SUITE("ai-squad") {
 		CHECK(counts.slot_paths == 5u);
 	}
 
+	TEST_CASE("SquadCoordinator::shotsFired (OpenBF2 @c47317b): a new record, or a shot turned past a 0.1 dot from the "
+			  "record's re-path direction, re-paths the squad; the record keeps the latest direction, position and the "
+			  "bot's firing target until the game time plus 10 s; getFiringDir answers it or (1, 0, 0); "
+			  "getClosestFiringMember skips the asker, the dead and members out of formation; "
+			  "SquadManager::shotsFired passes only a type-0 active weapon") {
+		World world;
+		Knowledge knowledge;
+		SquadServices services = world.services();
+		services.information = &knowledge.information;
+		SquadCoordinator squad(services, 0, 0);
+		join_bots(world, squad, { 1, 2, 3 }, { 0.0f, 0.0f, 0.0f });
+		world.players[2]->body.where = { 4.0f, 0.0f, 0.0f };
+		world.players[3]->body.where = { 9.0f, 0.0f, 0.0f };
+		squad.update(++world.tick);
+		const auto settle = [&]() {
+			for (int id : { 1, 2, 3 }) {
+				int index = 0;
+				squad.squad_member(id, index)->set_have_path(true);
+			}
+		};
+		int index = 0;
+		SquadMember &first = *squad.squad_member(1, index);
+		SquadMember &second = *squad.squad_member(2, index);
+		SquadMember &third = *squad.squad_member(3, index);
+		settle();
+		world.bots[2]->target = 77u;
+		squad.shots_fired(2, { 0.0f, 0.0f, 1.0f });
+		REQUIRE(squad.fire_records().size() == 1u);
+		const SquadCoordinator::SquadMemberFire &fire = squad.fire_records().front();
+		CHECK(fire.expires == world.tick + kSquadFireRecordTicks);
+		CHECK(fire.target == 77u);
+		CHECK(fire.position.x == 4.0f);
+		CHECK_FALSE(first.have_path());
+		CHECK(first.force_path_update());
+		world.bots[2]->target = kNoHandle;
+
+		settle();
+		world.players[2]->body.where = { 5.0f, 0.0f, 0.0f };
+		squad.update(++world.tick);
+		settle();
+		world.tick += 3;
+		squad.shots_fired(2, { 0.2f, 0.0f, 1.0f });
+		CHECK(first.have_path());
+		CHECK(fire.direction.x == 0.2f);
+		CHECK(fire.repath_direction.x == 0.0f);
+		CHECK(fire.latest_position.x == 5.0f);
+		CHECK(fire.position.x == 4.0f);
+		CHECK(fire.expires == world.tick + kSquadFireRecordTicks);
+		squad.shots_fired(2, { 1.0f, 0.0f, 0.1f });
+		CHECK_FALSE(first.have_path());
+		CHECK(fire.repath_direction.x == 1.0f);
+		CHECK(squad.firing_dir(second).x == 1.0f);
+		CHECK(squad.firing_dir(second).z == 0.1f);
+		CHECK(squad.firing_dir(first) == Vec3{ 1.0f, 0.0f, 0.0f });
+
+		float d = -1.0f;
+		CHECK(squad.closest_firing_member(second, d) == nullptr);
+		CHECK(d == -1.0f);
+		CHECK(squad.closest_firing_member(third, d) == &second);
+		CHECK(d == doctest::Approx(16.0f));
+		squad.shots_fired(3, { 1.0f, 0.0f, 0.0f });
+		CHECK(squad.closest_firing_member(second, d) == &third);
+		world.players[3]->alive = false;
+		d = -1.0f;
+		CHECK(squad.closest_firing_member(second, d) == nullptr);
+		CHECK(d == -1.0f);
+		world.players[3]->alive = true;
+		squad.formation().leave_formation(third.member_index());
+		CHECK(squad.closest_firing_member(second, d) == nullptr);
+
+		bf3::ai::test::Knowledge k;
+		bf3::ai::test::FakeObject gear;
+		gear.arms.list = { &gear.rifle, &gear.pistol };
+		const uint32_t handle = k.factory.request_information_real(
+				kNoHandle, &gear, 1u << uint32_t(InformationType::Soldier), 0.5f, k.timer.tick, 30);
+		REQUIRE(k.factory.request_information_plug_in(handle, PlugInRequest::Armament, true));
+		SquadServices armed = world.services();
+		armed.information = &k.information;
+		SquadManager shooters(armed);
+		Player &shooter = world.add(9, true, { 0.0f, 0.0f, 0.0f });
+		shooter.body.handles[1] = handle;
+		shooters.add_squad_member(9, 1);
+		SquadCoordinator &own = *shooters.squad_from_player(9, 1);
+		own.update(++world.tick);
+		gear.rifle.kind = 1;
+		shooters.shots_fired(9, 1, { 1.0f, 0.0f, 0.0f });
+		CHECK_FALSE(own.any_firing());
+		gear.rifle.kind = 0;
+		shooters.shots_fired(9, 1, { 1.0f, 0.0f, 0.0f });
+		CHECK(own.is_firing(9));
+	}
+
 	TEST_CASE("SquadCoordinator: orders, fire records, repair requests and strategic strength") {
 		World world;
 		InformationManager information;
@@ -1894,8 +1988,8 @@ TEST_SUITE("ai-squad") {
 		CHECK(squad.mission_status() == SquadMissionStatus::None);
 		CHECK(squad.order() == SquadOrder::None);
 
-		squad.shots_fired(2);
-		squad.shots_fired(2);
+		squad.shots_fired(2, { 1.0f, 0.0f, 0.0f });
+		squad.shots_fired(2, { 1.0f, 0.0f, 0.0f });
 		REQUIRE(squad.fire_records().size() == 1);
 		squad.update(++world.tick);
 		CHECK(squad.fire_records().size() == 1);
@@ -1903,7 +1997,7 @@ TEST_SUITE("ai-squad") {
 		squad.update(++world.tick);
 		CHECK(squad.fire_records().empty());
 		CHECK(squad.squad_member(1)->force_path_update());
-		squad.shots_fired(2);
+		squad.shots_fired(2, { 1.0f, 0.0f, 0.0f });
 		world.tick += kSquadFireRecordTicks + 1;
 		squad.update(world.tick);
 		CHECK(squad.fire_records().empty());

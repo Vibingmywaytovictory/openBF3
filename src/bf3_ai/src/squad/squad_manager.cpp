@@ -4,6 +4,7 @@
 #include "bf3/ai/knowledge/information.h"
 #include "bf3/ai/knowledge/information_factory.h"
 #include "bf3/ai/knowledge/plug_ins.h"
+#include "bf3/ai/knowledge/weapon_info.h"
 #include "bf3/ai/main/ai_random.h"
 #include "bf3/ai/strategic/bot_spawner.h"
 
@@ -472,6 +473,28 @@ SquadMember *SquadManager::squad_member(int p_player_id, int p_side) const {
 		}
 	}
 	return nullptr;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadManager.cpp @c47317b (shotsFired(int, int, const Vec3 &): only a
+// type-0 active weapon of the player's current object reaches his squad's fire record).
+// STAND-IN: a missing player, object, Information or active weapon sends nothing; the pin reads them unguarded.
+// Settle: every caller reporting a live player whose object carries an armament with an active weapon.
+void SquadManager::shots_fired(int p_player_id, int p_side, const Vec3 &p_direction) {
+	const SquadPlayer *const player = services_.world != nullptr ? services_.world->player(p_player_id) : nullptr;
+	const AiObject *const vehicle = player != nullptr ? player->current_vehicle() : nullptr;
+	const Information *const info = vehicle != nullptr ? information(vehicle->information(p_side)) : nullptr;
+	const IPIArmament *const armament = info != nullptr ? info->armament() : nullptr;
+	const int active = armament != nullptr ? armament->active_weapon() : -1;
+	if (armament == nullptr || info->context().weapons == nullptr || active < 0 ||
+			size_t(active) >= armament->weapons().size()) {
+		return;
+	}
+	const WeaponInfo *const weapon = info->context().weapons->information(armament->weapon(active));
+	if (weapon != nullptr && weapon->weapon_type() == 0) {
+		if (SquadCoordinator *const squad = squad_from_player(p_player_id, p_side)) {
+			squad->shots_fired(p_player_id, p_direction);
+		}
+	}
 }
 
 SquadCoordinator *SquadManager::squad_from_player(int p_player_id, int p_side) const {
