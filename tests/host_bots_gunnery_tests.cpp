@@ -9,6 +9,7 @@
 #include "bf3/sim/soldier_motor.h"
 #include "bf3/sim/vehicles/vehicle_armament.h"
 #include "bf3/sim/vehicles/vehicle_input.h"
+#include "bf3/sim/weapons/weapon_sim_def.h"
 
 #include "ai_shipped_config.h"
 #include "tdm_bot_shared.h"
@@ -87,8 +88,12 @@ struct GunneryRun {
 	uint64_t shots = 0;
 	uint64_t hits = 0;
 	uint64_t fire_ticks = 0;
+	uint64_t trigger_entries = 0;
+	bool automatic = false;
 	float target_metres = 0.0f;
 };
+
+uint16_t seat_weapon_def(const host::LevelVehicleKind &p_kind, uint8_t p_seat);
 
 std::optional<sim::Vec3> ground_at(const sim::CollisionWorld &p_world, const sim::Vec3 &p_at) {
 	sim::StaticHit hit;
@@ -149,6 +154,10 @@ GunneryRun run_gunnery(const tt::TdmLevel &p_level, const std::function<bool(con
 		}
 		const host::LevelVehicleKind &kind = lv.kinds[lv.spawners[*vehicle].kind];
 		const int team = int(live->vehicles()[*vehicle].spawner_team);
+		const sim::weapons::WeaponTable *table = live->gunnery().table();
+		const uint16_t def = seat_weapon_def(kind, p_seat);
+		out.automatic = table != nullptr && def < table->defs.size() && table->defs[def].mode_count > 0 &&
+				table->defs[def].modes[0].logic == core::gameplay::FireLogic::Automatic;
 		if (gunner == nullptr) {
 			auto cfg = std::make_shared<host::TdmBotConfig>();
 			bf3::test::use_shipped_bot_ai(*cfg);
@@ -237,20 +246,28 @@ GunneryRun run_gunnery(const tt::TdmLevel &p_level, const std::function<bool(con
 		out.error = r.error().message;
 	}
 	out.fire_ticks = stats->vehicle_fire_ticks.load();
+	out.trigger_entries = stats->vehicle_trigger_entries.load();
 	return out;
 }
 
 void check_gunnery(const char *p_name, const GunneryRun &p_run) {
 	std::printf("host.bots.gunnery: %s: target %.1f m ahead; %llu ticks seated, %llu ticks holding fire, %llu "
-				"vehicle shots, %llu soldier hits\n",
+				"vehicle shots, %llu soldier hits, %s weapon, %llu ticks through EntryTriggerContinously\n",
 			p_name, double(p_run.target_metres), (unsigned long long)p_run.seated_ticks,
-			(unsigned long long)p_run.fire_ticks, (unsigned long long)p_run.shots, (unsigned long long)p_run.hits);
+			(unsigned long long)p_run.fire_ticks, (unsigned long long)p_run.shots, (unsigned long long)p_run.hits,
+			p_run.automatic ? "automatic" : "single-shot", (unsigned long long)p_run.trigger_entries);
 	CHECK_MESSAGE(p_run.error.empty(), p_run.error);
 	CHECK_MESSAGE(p_run.waiting.empty(), p_run.waiting);
 	CHECK(p_run.seated_ticks > 0u);
 	CHECK(p_run.fire_ticks > 0u);
 	CHECK(p_run.shots > 0u);
 	CHECK(p_run.hits > 0u);
+	if (p_run.automatic) {
+		CHECK(p_run.trigger_entries > 0u);
+		CHECK(p_run.trigger_entries >= p_run.fire_ticks);
+	} else {
+		CHECK(p_run.trigger_entries == 0u);
+	}
 }
 
 uint16_t seat_weapon_def(const host::LevelVehicleKind &p_kind, uint8_t p_seat) {
