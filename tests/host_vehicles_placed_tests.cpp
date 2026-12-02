@@ -78,6 +78,9 @@ struct PairCensus {
 	std::vector<std::string> granted;
 	std::vector<std::string> off_trigger;
 	std::vector<std::string> turned_sights;
+	std::vector<std::string> camera_switches;
+	std::vector<std::string> sweeps;
+	std::vector<std::string> seat_spotters;
 };
 
 PairCensus census(
@@ -128,6 +131,21 @@ PairCensus census(
 						(a.source < kind.weapons.size() ? kind.weapons[a.source].fire_input_action : std::string()) +
 						")");
 			}
+		}
+		for (const core::gameplay::VehicleCameraTurretSwitch &sw : kind.camera_turret_switches) {
+			c.camera_switches.push_back(kind.blueprint + " camera " + std::to_string(sw.camera) +
+					(sw.hidden_while_active ? " hides" : " shows") + " turret " + std::to_string(sw.turret));
+		}
+		if (!kind.radar_sweeps.empty()) {
+			c.sweeps.push_back(kind.blueprint + " " + std::to_string(kind.radar_sweeps.size()));
+		}
+		size_t spotters = 0;
+		for (const core::gameplay::VehicleSeatDef &seat : kind.seat_defs) {
+			spotters += seat.spotting.empty() ? 0u : 1u;
+		}
+		if (spotters > 0) {
+			c.seat_spotters.push_back(
+					kind.blueprint + " " + std::to_string(spotters) + " of " + std::to_string(kind.seat_defs.size()));
 		}
 		for (size_t t = 0; kind.armament != nullptr && t < kind.armament->turrets.size(); ++t) {
 			if (std::fabs(kind.armament->turrets[t].sight_yaw) > kTurnedSightRadians) {
@@ -300,11 +318,24 @@ TEST_SUITE("host-vehicles-census-all") {
 		}
 		std::printf("host.vehicles.census.all: %zu land vehicle kinds keep Jolt's hull inertia\n", jolt_inertia.size());
 		CHECK(jolt_inertia.empty());
-		std::set<std::string> granted, off_trigger, turned;
+		std::set<std::string> granted, off_trigger, turned, switches, sweeps, spotters;
 		for (const PairCensus &c : rows) {
 			granted.insert(c.granted.begin(), c.granted.end());
 			off_trigger.insert(c.off_trigger.begin(), c.off_trigger.end());
 			turned.insert(c.turned_sights.begin(), c.turned_sights.end());
+			switches.insert(c.camera_switches.begin(), c.camera_switches.end());
+			sweeps.insert(c.sweeps.begin(), c.sweeps.end());
+			spotters.insert(c.seat_spotters.begin(), c.seat_spotters.end());
+		}
+		for (const std::string &s : switches) {
+			std::printf("host.vehicles.census.all   default camera turret switch: %s\n", s.c_str());
+		}
+		for (const std::string &s : sweeps) {
+			std::printf("host.vehicles.census.all   default radar sweeps: %s\n", s.c_str());
+		}
+		std::printf("host.vehicles.census.all: %zu kinds give seats their own spotter by default\n", spotters.size());
+		for (const std::string &s : spotters) {
+			std::printf("host.vehicles.census.all   seats with their own spotter: %s\n", s.c_str());
 		}
 		for (const std::string &s : granted) {
 			std::printf("host.vehicles.census.all   %s loads differently under the stats grants than with none\n",
@@ -322,6 +353,9 @@ TEST_SUITE("host-vehicles-census-all") {
 				"R3-G2 D2: a default stance-0 vehicle weapon fires on EIAFire, or is a countermeasure on its own "
 				"input");
 		CHECK_MESSAGE(turned.empty(), "no default turret aims a turned sight");
+		CHECK_MESSAGE(std::none_of(switches.begin(), switches.end(),
+							  [](const std::string &p_s) { return p_s.find(" shows turret ") != std::string::npos; }),
+				"no default turret is hidden from every viewer who does not look through a camera");
 		const core::SnapshotDiff diff = core::diff_snapshots(m.before, m.reader.snapshot());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 		std::printf("install.unchanged: %s (%zu files)\n", diff.clean() ? "clean" : diff.summary().c_str(),
