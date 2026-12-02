@@ -78,6 +78,7 @@ public:
 	sim::Tick last_update() const { return now_; }
 	void shots_fired(int p_player_id);
 	void reset(sim::Tick p_tick);
+	bool is_any_squad_member_responding_to_request(uint32_t p_handle, int p_action) const;
 	void remove_all();
 	void remove_squad_member_fire(const SquadMember &p_member);
 	const std::list<SquadMemberFire> &fire_records() const { return fires_; }

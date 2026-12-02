@@ -1,8 +1,11 @@
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadManager.cpp @c47317b
 #include "bf3/ai/squad/squad_manager.h"
 
+#include "bf3/ai/knowledge/information.h"
 #include "bf3/ai/knowledge/information_factory.h"
+#include "bf3/ai/knowledge/plug_ins.h"
 #include "bf3/ai/main/ai_random.h"
+#include "bf3/ai/strategic/bot_spawner.h"
 
 namespace bf3::ai {
 
@@ -51,6 +54,125 @@ void SquadManager::reset(sim::Tick p_tick) {
 			coordinator->reset(p_tick);
 		}
 	}
+}
+
+const Information *SquadManager::information(uint32_t p_handle) const {
+	const InformationManager *const manager = services_.information;
+	return manager != nullptr && (p_handle & kHandleIndexMask) != 0 ? manager->information(p_handle) : nullptr;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadManager.cpp @c47317b (getSquadMember and getSquadFromPlayer by
+// handle: the object's occupying player selects them).
+SquadMember *SquadManager::squad_member_of_object(uint32_t p_handle, int p_side) const {
+	const Information *const info = information(p_handle);
+	const int player_id = info != nullptr && info->unit() != nullptr ? info->unit()->occupying_player_id() : -1;
+	return player_id != -1 ? squad_member(player_id, p_side) : nullptr;
+}
+
+SquadCoordinator *SquadManager::squad_of_object(uint32_t p_handle, int p_side) const {
+	const Information *const info = information(p_handle);
+	const int player_id = info != nullptr && info->unit() != nullptr ? info->unit()->occupying_player_id() : -1;
+	return player_id != -1 ? squad_from_player(player_id, p_side) : nullptr;
+}
+
+bool SquadManager::is_any_squad_member_responding_to_request(uint32_t p_handle, int p_action, int p_side) const {
+	if (p_side < 1 || p_side > 2) {
+		return false;
+	}
+	for (const std::unique_ptr<SquadCoordinator> &coordinator : coordinators_[size_t(p_side - 1)]) {
+		if (coordinator->is_any_squad_member_responding_to_request(p_handle, p_action)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadManager.cpp @c47317b (requestResponseModifier: 1 for the member's
+// own request, else its squad's answer, 0 without a squad).
+float SquadManager::request_response_modifier(
+		SquadMember &r_member, uint32_t p_handle, int p_action, int p_side) const {
+	const SquadCoordinator *const squad = squad_from_player(r_member.player_id(), p_side);
+	if (squad == nullptr) {
+		return 0.0f;
+	}
+	return r_member.is_same_request(p_handle, p_action) ? 1.0f
+														: squad_response_modifier(*squad, r_member, p_handle, p_action);
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (requestResponseModifier: the 20000 and
+// 1000 squared distances, the medic, kit-3 and kit-4 tests, x0.75 for action 5, 0.1 and 0.5, a human doubles it).
+// WHY: the body reads the manager's lookups, and the port's coordinators hold no manager, so it lives here.
+float SquadManager::squad_response_modifier(
+		const SquadCoordinator &p_squad, SquadMember &r_member, uint32_t p_handle, int p_action) const {
+	constexpr int kSupplyKit = 3;
+	const int side = p_squad.side() + 1;
+	Vec3 squad_position{};
+	p_squad.squad_position(squad_position);
+	SquadMember *const target = squad_member_of_object(p_handle, side);
+	float modifier = 1.0f;
+	bool zero = false;
+	if (target == nullptr) {
+		if (is_any_squad_member_responding_to_request(p_handle, p_action, side)) {
+			zero = true;
+		} else if (const Information *const info = information(p_handle)) {
+			if (distance_sq(info->position(), squad_position) > 20000.0f) {
+				modifier = 0.0f;
+			}
+			if (info->unit() != nullptr) {
+				const int occupant = info->unit()->occupying_player_id();
+				const SquadWorld *const world = services_.world;
+				if (occupant != -1 && world != nullptr && world->bot_from_player_id(occupant) == nullptr) {
+					modifier = modifier + modifier;
+				}
+			}
+		}
+	} else if (target->squad_index() == r_member.squad_index()) {
+		const Information *const info = information(p_handle);
+		const IPIPhysical *const physical = info != nullptr ? info->physical() : nullptr;
+		const bool living = physical != nullptr && 0.001f < physical->health();
+		const bool other = target->member_index() != r_member.member_index();
+		bool skip_requests = false;
+		if (other && p_action == 1 && living && target->player().spawn_kit() == kKitMedic) {
+			zero = true;
+		}
+		if (!zero && p_action == 4 && other && living && target->player().spawn_kit() == kSupplyKit) {
+			modifier = 0.0f;
+			skip_requests = true;
+		}
+		for (int i = 0; !zero && !skip_requests && i < p_squad.number_of_squad_members(); ++i) {
+			const SquadMember *const member = p_squad.squad_member(i);
+			if (member->member_index() != r_member.member_index() && member->is_same_request(p_handle, p_action)) {
+				if (p_action != 5) {
+					zero = true;
+				} else {
+					modifier = modifier * 0.75f;
+				}
+			}
+		}
+	} else {
+		const bool responding = is_any_squad_member_responding_to_request(p_handle, p_action, side);
+		float distance = 0.0f;
+		Vec3 position{};
+		if (target->position(position)) {
+			distance = distance_sq(position, squad_position);
+		}
+		const int kit = p_action == 1 ? kKitMedic : p_action == 2 ? kKitEngineer : p_action == 4 ? kSupplyKit : -1;
+		if (kit >= 0) {
+			const SquadCoordinator *const squad = squad_from_player(target->player_id(), side);
+			if (!responding && distance < 1000.0f && squad != nullptr) {
+				modifier = squad->has_member_with_kit(kit) ? 0.1f : 0.5f;
+			} else {
+				zero = true;
+			}
+		}
+	}
+	if (zero) {
+		modifier = 0.0f;
+	}
+	if (target != nullptr && !target->is_bot()) {
+		modifier = modifier + modifier;
+	}
+	return modifier;
 }
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadManager.cpp @c47317b (removeAllSquads: both sides' squads emptied,

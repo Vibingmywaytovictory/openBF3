@@ -497,6 +497,12 @@ void SquadCoordinator::remove_squad_member_fire(const SquadMember &p_member) {
 	fires_.remove_if([player_id](const SquadMemberFire &p_fire) { return p_fire.player_id == player_id; });
 }
 
+bool SquadCoordinator::is_any_squad_member_responding_to_request(uint32_t p_handle, int p_action) const {
+	return std::any_of(members_.begin(), members_.end(), [&](const std::unique_ptr<SquadMember> &p_member) {
+		return p_member->is_same_request(p_handle, p_action);
+	});
+}
+
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp @c47317b (removeAll: every member record goes).
 void SquadCoordinator::remove_all() {
 	for (const std::unique_ptr<SquadMember> &member : members_) {

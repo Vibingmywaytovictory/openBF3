@@ -11,6 +11,8 @@
 
 namespace bf3::ai {
 
+class Information;
+
 inline constexpr int kSquadSplitSize = 3;
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadManager.cpp @c47317b (the artillery safe distance 40 m and the 25 s
 // strike, whose warning the other side hears after a random delay in [12.5 s, 25 s)).
@@ -73,6 +75,10 @@ public:
 	int squad_strengths(int p_side, int p_area_index, int p_type) const;
 	void clear_player_valid_positions() { player_valid_positions_.clear(); }
 	void reset(sim::Tick p_tick);
+	SquadMember *squad_member_of_object(uint32_t p_handle, int p_side) const;
+	SquadCoordinator *squad_of_object(uint32_t p_handle, int p_side) const;
+	bool is_any_squad_member_responding_to_request(uint32_t p_handle, int p_action, int p_side) const;
+	float request_response_modifier(SquadMember &r_member, uint32_t p_handle, int p_action, int p_side) const;
 	void remove_all_squads(const std::vector<std::pair<int, int>> &p_bots);
 
 	int coordinator_count(int p_side) const { return int(coordinators_[size_t(p_side - 1)].size()); }
@@ -83,6 +89,9 @@ public:
 
 private:
 	void join(SquadCoordinator &r_squad, SquadPlayer &r_player);
+	float squad_response_modifier(
+			const SquadCoordinator &p_squad, SquadMember &r_member, uint32_t p_handle, int p_action) const;
+	const Information *information(uint32_t p_handle) const;
 
 	SquadServices services_;
 	SquadArtillery artillery_{ services_ };

@@ -60,6 +60,7 @@ struct Soldier final : AiObject, AiObjectMobile, AiObjectPhysical, AiObjectUnit 
 	int strength_class = 0;
 	float hp = 100.0f;
 	int kit = 0;
+	int occupant = -1;
 	std::map<int, uint32_t> handles;
 
 	const std::string &name() const override { return label; }
@@ -149,7 +150,7 @@ struct Soldier final : AiObject, AiObjectMobile, AiObjectPhysical, AiObjectUnit 
 	sim::Tick last_player_possession_tick() const override { return 0; }
 	int team_lock() const override { return 0; }
 	bool must_borrow_armament(const AiObject *) const override { return false; }
-	int occupying_player_id() const override { return -1; }
+	int occupying_player_id() const override { return occupant; }
 	void set_missile_lock_status(int) override {}
 	int missile_lock_status() const override { return 0; }
 	const Vec3 &entry_position_of_non_mobile() const override { return where; }
@@ -1313,6 +1314,80 @@ TEST_SUITE("ai-squad") {
 		manager.remove_all_squads({ { 1, 1 }, { 2, 1 } });
 		CHECK(manager.squad_member(1, 1) != nullptr);
 		CHECK(manager.squad_member(2, 1) != nullptr);
+	}
+	TEST_CASE(
+			"SquadManager::requestResponseModifier (OpenBF2 @c47317b): 1 for the member's own request; in the squad 0 "
+			"when another member answers, x0.75 each for action 5; another squad 0.1 or 0.5 by its kit while nobody "
+			"answers; no occupant 1 near the squad and 0 far; a human occupant doubles it") {
+		World world;
+		Knowledge knowledge;
+		SquadServices services = world.services();
+		services.information = &knowledge.information;
+		SquadManager manager(services);
+		for (const int id : { 1, 2, 3, 4, 5, 7, 8 }) {
+			Player &player = world.add(id, true, { float(id), 0.0f, 0.0f });
+			player.team = 1;
+			manager.add_squad_member(id, 1);
+		}
+		const SquadCoordinator *const first = manager.squad_from_player(2, 1);
+		REQUIRE(first != nullptr);
+		REQUIRE(first->number_of_squad_members() >= 3);
+		SquadMember *medic = nullptr;
+		SquadMember *mate = nullptr;
+		SquadMember *stranger = nullptr;
+		for (const int id : { 1, 3, 4, 5, 7, 8 }) {
+			SquadMember *const m = manager.squad_member(id, 1);
+			REQUIRE(m != nullptr);
+			if (manager.squad_from_player(id, 1) != first) {
+				stranger = stranger != nullptr ? stranger : m;
+			} else if (medic == nullptr) {
+				medic = m;
+			} else if (mate == nullptr) {
+				mate = m;
+			}
+		}
+		REQUIRE(medic != nullptr);
+		REQUIRE(mate != nullptr);
+		REQUIRE(stranger != nullptr);
+		world.players[medic->player_id()]->kit = kKitMedic;
+
+		Soldier &hurt = world.players[2]->body;
+		hurt.with_unit = true;
+		hurt.occupant = 2;
+		const uint32_t handle = knowledge.record(hurt, 1);
+		REQUIRE(manager.squad_member_of_object(handle, 1) == manager.squad_member(2, 1));
+		CHECK(manager.request_response_modifier(*medic, handle, 1, 1) == 1.0f);
+		medic->set_current_request_action(1, handle);
+		CHECK(manager.is_any_squad_member_responding_to_request(handle, 1, 1));
+		CHECK(manager.request_response_modifier(*medic, handle, 1, 1) == 1.0f);
+		CHECK(manager.request_response_modifier(*mate, handle, 1, 1) == 0.0f);
+		CHECK(manager.request_response_modifier(*stranger, handle, 1, 1) == 0.0f);
+		medic->set_current_request_action(5, handle);
+		CHECK(manager.request_response_modifier(*mate, handle, 5, 1) == doctest::Approx(0.75f));
+		medic->clear_request_action();
+		CHECK_FALSE(manager.is_any_squad_member_responding_to_request(handle, 1, 1));
+		CHECK(manager.request_response_modifier(*stranger, handle, 1, 1) == doctest::Approx(0.1f));
+		CHECK(manager.request_response_modifier(*stranger, handle, 2, 1) == doctest::Approx(0.5f));
+		Player &human = world.add(6, false, { 3.0f, 0.0f, 0.0f });
+		human.body.with_unit = true;
+		human.body.occupant = 6;
+		const uint32_t carried = knowledge.record(human.body, 1);
+		CHECK(manager.request_response_modifier(*mate, carried, 1, 1) == doctest::Approx(2.0f));
+
+		hurt.occupant = -1;
+		CHECK(manager.request_response_modifier(*mate, handle, 1, 1) == 1.0f);
+		Soldier wreck;
+		wreck.with_unit = true;
+		wreck.where = { 200.0f, 0.0f, 0.0f };
+		const uint32_t far = knowledge.record(wreck, 1);
+		CHECK(manager.request_response_modifier(*mate, far, 1, 1) == 0.0f);
+		medic->set_current_request_action(1, handle);
+		medic->remove_request();
+		int action = -1;
+		uint32_t held = 0;
+		medic->current_request_action(action, held);
+		CHECK(action == 0);
+		CHECK(held == kNoHandle);
 	}
 	TEST_CASE("SquadMember::avoidArtillery: within 40 m of its side's strike a bot flees at once to 45 m from the "
 			  "impact away through itself, of the other side's only after its warning delay, a later bot takes the "

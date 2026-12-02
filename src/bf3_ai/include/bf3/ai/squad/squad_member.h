@@ -46,6 +46,19 @@ public:
 	bool force_path_update() const { return force_path_; }
 	bool position_valid() const { return position_valid_; }
 	void reset();
+	void set_current_request_action(int p_action, uint32_t p_handle) {
+		request_action_ = p_action;
+		request_handle_ = p_handle;
+	}
+	void clear_request_action() { set_current_request_action(0, kNoHandle); }
+	void current_request_action(int &r_action, uint32_t &r_handle) const {
+		r_action = request_action_;
+		r_handle = request_handle_;
+	}
+	bool is_same_request(uint32_t p_handle, int p_action) const {
+		return request_handle_ == p_handle && request_action_ == p_action;
+	}
+	void remove_request() { clear_request_action(); }
 
 	void update(sim::Tick p_tick);
 	void update_formation_status();
@@ -99,6 +112,8 @@ private:
 	bool avoiding_artillery_ = false;
 	bool idle_ = false;
 	bool force_path_ = false;
+	int request_action_ = 0;
+	uint32_t request_handle_ = kNoHandle;
 	Vec3 flee_{};
 };
 
