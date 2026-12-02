@@ -132,6 +132,7 @@ public:
 	bool join_squad(int p_squad) override;
 	void set_squad_goal(const SquadGoal &p_goal) override { squad_goal_ = p_goal; }
 	bool is_firing() const override;
+	bool is_idle() const override;
 	void set_input(int p_input, float p_value) override;
 
 	uint32_t sense_equipment() const override { return sense_.equipment; }

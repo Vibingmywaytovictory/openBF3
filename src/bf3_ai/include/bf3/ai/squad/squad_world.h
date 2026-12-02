@@ -67,6 +67,7 @@ public:
 	virtual CommunicationAgent *communication() const { return nullptr; }
 	virtual uint32_t current_equipment() const { return kNoHandle; }
 	virtual bool is_firing() const { return false; }
+	virtual bool is_idle() const { return false; }
 	virtual void set_input(int, float) {}
 };
 
@@ -160,6 +161,7 @@ struct SquadPatrolCounts {
 	uint64_t window_spots = 0;
 	uint64_t window_drops = 0;
 	uint64_t outside_spots = 0;
+	uint64_t slot_paths = 0;
 };
 
 struct SquadServices {

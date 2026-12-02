@@ -1770,6 +1770,106 @@ TEST_SUITE("ai-squad") {
 		CHECK_FALSE(member->is_taking_flag());
 	}
 
+	TEST_CASE("SquadMember::moveToSlotPos (OpenBF2 @c47317b): an idle or forced follower paths a one-goal WPMoveTo to "
+			  "its slot and keeps that path while the slot moves; within sqrt(10) m it is at the slot (keeping the "
+			  "path); an aircraft flies a WPAltitudeMoveTo 70 m over the terrain at the slot's (x, y), a helicopter "
+			  "20 m") {
+		World world;
+		PatrolArea patrol;
+		PatrolWaypointAreas areas;
+		areas.area = &patrol;
+		SquadPatrolCounts counts;
+		Knowledge knowledge;
+		SquadServices services = world.services();
+		services.waypoint_areas = &areas;
+		services.patrol = &counts;
+		services.information = &knowledge.information;
+		SquadCoordinator squad(services, 0, 0);
+		join_bots(world, squad, { 1, 2 }, { 0.0f, 0.0f, 0.0f });
+		for (const int id : { 1, 2 }) {
+			knowledge.record(world.players[id]->body, 1);
+		}
+		int index = 0;
+		SquadMember &follower = *squad.squad_member(2, index);
+		REQUIRE(squad.formation().squad_member_index_at_slot(0) != follower.member_index());
+		follower.set_force_path_update(false);
+		follower.set_is_idle(false);
+		world.players[1]->body.where = { 20.0f, 0.0f, 0.0f };
+		for (int i = 0; i < 6; ++i) {
+			squad.update(++world.tick);
+		}
+		CHECK(counts.slot_paths == 0u);
+		CHECK(follower.slot_waypoints() == nullptr);
+
+		follower.set_force_path_update(true);
+		squad.update(++world.tick);
+		CHECK(counts.slot_paths == 1u);
+		CHECK_FALSE(follower.force_path_update());
+		CHECK(follower.have_path());
+		REQUIRE(follower.slot_waypoints() != nullptr);
+		CHECK(follower.slot_waypoints()->kind() == WaypointKind::MoveTo);
+		Vec3 slot{};
+		REQUIRE(squad.formation().slot_world_position(follower.member_index(), slot));
+		CHECK(follower.ordered_goal().x == doctest::Approx(slot.x));
+		CHECK(world.bots[2]->goal.kind == SquadGoalKind::Slot);
+		CHECK(world.bots[2]->goal.position.x == doctest::Approx(slot.x));
+		CHECK(follower.estimated_arrival() == doctest::Approx(distance_sq(slot, Vec3{}) / 7.0f));
+		CHECK(follower.max_speed() == 7.0f);
+
+		world.players[1]->body.where = { 40.0f, 0.0f, 0.0f };
+		for (int i = 0; i < 6; ++i) {
+			squad.update(++world.tick);
+		}
+		CHECK(counts.slot_paths == 1u);
+		CHECK(follower.ordered_goal().x == doctest::Approx(slot.x));
+		Vec3 laid{};
+		REQUIRE(follower.slot_waypoints()->goal_point(laid));
+		CHECK(laid.x == doctest::Approx(slot.x));
+		Vec3 live{};
+		REQUIRE(squad.formation().slot_world_position(follower.member_index(), live));
+		CHECK(live.x > slot.x + 10.0f);
+
+		follower.set_is_idle(true);
+		squad.update(++world.tick);
+		squad.update(++world.tick);
+		CHECK(counts.slot_paths == 3u);
+		REQUIRE(squad.formation().slot_world_position(follower.member_index(), slot));
+		CHECK(follower.ordered_goal().x == doctest::Approx(slot.x));
+
+		follower.set_is_idle(false);
+		world.players[2]->body.where = { slot.x + 3.0f, 0.0f, slot.z };
+		squad.update(++world.tick);
+		CHECK(follower.is_at_formation_slot());
+		CHECK(follower.have_path());
+		world.players[2]->body.where = { slot.x + 3.2f, 0.0f, slot.z };
+		squad.update(++world.tick);
+		CHECK_FALSE(follower.is_at_formation_slot());
+
+		world.ground = 5.0f;
+		Soldier jet;
+		Soldier heli;
+		knowledge.record(jet, 1, 1u << unsigned(InformationType::Air));
+		knowledge.record(
+				heli, 1, (1u << unsigned(InformationType::Air)) | (1u << unsigned(InformationType::Helicopter)));
+		const Vec3 high{ 30.0f, 12.0f, 40.0f };
+		world.players[1]->seat = &jet;
+		follower.move_to_slot_pos(high, *squad.squad_member(1, index));
+		REQUIRE(follower.slot_waypoints() != nullptr);
+		REQUIRE(follower.slot_waypoints()->kind() == WaypointKind::AltitudeMoveTo);
+		const auto &flight = static_cast<const WPAltitudeMoveTo &>(*follower.slot_waypoints());
+		CHECK(flight.radius() == 30.0f);
+		CHECK(flight.distance() == 70.0f);
+		Vec3 aim{};
+		REQUIRE(flight.goal_point(aim));
+		CHECK(aim.y == doctest::Approx(75.0f));
+		world.players[1]->seat = &heli;
+		follower.move_to_slot_pos(high, *squad.squad_member(1, index));
+		const auto &hover = static_cast<const WPAltitudeMoveTo &>(*follower.slot_waypoints());
+		CHECK(hover.radius() == 5.0f);
+		CHECK(hover.distance() == 20.0f);
+		CHECK(counts.slot_paths == 5u);
+	}
+
 	TEST_CASE("SquadCoordinator: orders, fire records, repair requests and strategic strength") {
 		World world;
 		InformationManager information;
@@ -1802,7 +1902,7 @@ TEST_SUITE("ai-squad") {
 		world.players[2]->body.where = { 51.0f, 0.0f, 45.0f };
 		squad.update(++world.tick);
 		CHECK(squad.fire_records().empty());
-		CHECK(squad.squad_member(1)->needs_path());
+		CHECK(squad.squad_member(1)->force_path_update());
 		squad.shots_fired(2);
 		world.tick += kSquadFireRecordTicks + 1;
 		squad.update(world.tick);

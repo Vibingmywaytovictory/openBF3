@@ -204,6 +204,12 @@ bool BotMain::is_firing() const {
 					b == InfantryBehaviour::Revive || b == InfantryBehaviour::Resupply);
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviourPattern/BBPIdleInfantery.cpp @c47317b (the idle pattern wraps
+// its plan in BAPIWIdle, which marks the squad member idle while the plan lives).
+bool BotMain::is_idle() const {
+	return has_plan() && behaviour() == InfantryBehaviour::Idle;
+}
+
 void BotMain::set_input(int p_input, float p_value) {
 	if (p_value > 0.0f) {
 		body_.press(PlayerInputMap(p_input));

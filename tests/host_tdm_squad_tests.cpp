@@ -76,6 +76,7 @@ struct Cohesion {
 	uint32_t bots = 0, unsquadded = 0, oversized = 0;
 	uint64_t squad_spawns = 0, spawns = 0, on_leader = 0, on_member = 0;
 	uint64_t weapon_presses = 0;
+	uint64_t slot_paths = 0;
 	tt::TdmRunResult result;
 	std::string error;
 };
@@ -178,6 +179,7 @@ Cohesion run_cohesion(const tt::TdmLevel &p_level, uint64_t p_seed, bool p_squad
 	out.squad_spawns = out.result.rules.squad_spawns;
 	out.spawns = out.result.rules.spawns_scored + out.result.rules.spawn_fallbacks + out.squad_spawns;
 	out.weapon_presses = stats->squad_weapon_presses.load();
+	out.slot_paths = stats->squad_slot_paths.load();
 	return out;
 }
 
@@ -501,6 +503,7 @@ TEST_SUITE("host-tdm-squads") {
 		const std::vector<Cohesion> runs = core::parallel_map<Cohesion>(
 				3, [&](size_t i) { return run_cohesion(*level, uint64_t(i + 1), true, kCohesionKills); }, 3);
 		uint64_t presses = 0;
+		uint64_t slot_paths = 0;
 		for (size_t i = 0; i < runs.size(); ++i) {
 			const Cohesion &run = runs[i];
 			REQUIRE_MESSAGE(run.error.empty(), run.error);
@@ -528,8 +531,12 @@ TEST_SUITE("host-tdm-squads") {
 			CHECK(run.on_leader > 0u);
 			CHECK(run.on_member == 0u);
 			presses += run.weapon_presses;
+			std::printf("host.tdm.squads seed %zu: %llu followers' slot paths (moveToSlotPos)\n", i + 1,
+					(unsigned long long)run.slot_paths);
+			slot_paths += run.slot_paths;
 		}
 		CHECK(presses > 0u);
+		CHECK(slot_paths > 0u);
 	}
 	TEST_CASE("host-tdm-squads: install unchanged") {
 		tt::TdmLevel *level = tt::load_tdm_level_once();

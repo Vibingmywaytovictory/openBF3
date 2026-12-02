@@ -30,6 +30,9 @@ constexpr float kUnmovedDropSq = 16.0f;
 constexpr float kReorderSq = 8.0f;
 constexpr float kStepRadius = 60.0f;
 constexpr float kSameListSq = 100.0f;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (moveWithFormation: a bot within sqrt(10) m of
+// its slot is at the slot).
+constexpr float kAtSlotSq = 10.0f;
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (updateMemberPos: moved over 0.1 m since the last
 // update).
 constexpr float kMovedSq = 0.01f;
@@ -108,13 +111,28 @@ void SquadMember::reset() {
 	ordered_ = {};
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (setHavePath writes the inverse into the flag
+// setForcePathUpdate sets).
 void SquadMember::set_have_path(bool p_have_path) {
 	have_path_ = p_have_path;
-	needs_path_ = !p_have_path;
+	force_path_ = !p_have_path;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotActionPlan/BAPIWIdle.cpp @c47317b (the idle wrapper sets the member idle
+// when it is built and clears it when it is destroyed).
+// INFERRED: the port's Idle behaviour's plan stands for the wrapped idle plan, so the flag follows its start and end.
+// Settle: port the idle patterns' BAPIWIdle wrappers.
+void SquadMember::follow_idle_plan() {
+	const bool idle_plan = bot_ != nullptr && bot_->is_idle();
+	if (idle_plan != idle_plan_) {
+		idle_ = idle_plan;
+		idle_plan_ = idle_plan;
+	}
 }
 
 void SquadMember::update(sim::Tick p_tick) {
 	update_member_pos();
+	follow_idle_plan();
 	if (p_tick > path_check_tick_ + kPathCheckTicks) {
 		if (distance_sq(path_goal_, ordered_) > kGoalDisplacedSq) {
 			set_have_path(false);
@@ -437,14 +455,36 @@ void SquadMember::hand_goal(const SquadGoal &p_goal) {
 	}
 }
 
-// STAND-IN: a member hands its bot a SquadGoal, the front of its WPMoveTo or its slot, where BF2 hands the bot the
-// waypoint list itself. Settle: port BF2's member movement once bots take waypoint lists.
+// STAND-IN: a member hands its bot a SquadGoal, the front of its WPMoveTo or, following, its live slot, where BF2 hands
+// the bot the waypoint list moveToSlotPos laid. Settle: BF2's BBMoveTo on the member's list and BAPIWIdle in the bots.
 void SquadMember::move_with_formation() {
 	const SquadFormation &formation = squad_->formation();
+	Vec3 slot{};
+	if (!formation.slot_world_position(member_index_, slot)) {
+		return;
+	}
+	const float slot_distance_sq = distance_sq(slot, position_);
+	const AiObject *const vehicle = player_->current_vehicle();
+	const AiObjectMobile *const mobile = vehicle != nullptr ? vehicle->mobile() : nullptr;
+	// STAND-IN: a member whose object has no mobile part keeps a zero speed; the pin reads the part unguarded.
+	// Settle: every member's Information carrying a mobile part.
+	max_speed_ = mobile != nullptr ? mobile->max_speed() : 0.0f;
+	estimated_arrival_ = float(double(slot_distance_sq) / double(max_speed_));
+	if (bot_ == nullptr) {
+		return;
+	}
+	// STAND-IN: arriving at the slot keeps the member's path where the pin drops it, as a re-order redraws the port's
+	// defend patrol spot. Settle: one waypoint list per bot, so a re-order keeps the same list.
+	if (slot_distance_sq <= kAtSlotSq) {
+		at_slot_ = true;
+	} else {
+		at_slot_ = false;
+	}
 	SquadGoal goal;
 	if (formation.squad_member_index_at_slot(0) == member_index_) {
 		const bool mission = squad_->mission_status() == SquadMissionStatus::Accepted;
 		if (mission && formation.should_squad_move_out()) {
+			max_speed_ = formation.formation_max_speed();
 			Vec3 target = squad_->squad_goto_position();
 			valid_sa_pos(target);
 			if (!have_path_ && distance_sq(target, position_) > kReorderSq) {
@@ -462,11 +502,46 @@ void SquadMember::move_with_formation() {
 		}
 		goal.max_speed = formation.formation_max_speed();
 		goal.wait_for_members = !formation.should_squad_move_out();
-	} else if (formation.slot_world_position(member_index_, goal.position)) {
+	} else {
+		if (idle_ || force_path_) {
+			force_path_ = false;
+			move_to_slot_pos(slot, *this);
+		}
 		goal.kind = SquadGoalKind::Slot;
-		ordered_ = goal.position;
+		goal.position = slot;
 	}
 	hand_goal(goal);
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (moveToSlotPos: a one-goal WPMoveTo(0, 60) on the
+// ground, an aircraft's WPAltitudeMoveTo as in moveToGoalPos, typed by the given member's object).
+// STAND-IN: the slot path is the member's own record beside its order list, where BF2's bot follows the one list this
+// replaces. Settle: BF2's BBMoveTo on the member's waypoint list, so bots take one list.
+// WHY: the pin samples the terrain under the slot at its (x, y), not (x, z), and so does this port.
+void SquadMember::move_to_slot_pos(const Vec3 &p_position, const SquadMember &p_dimensions) {
+	have_path_ = true;
+	ordered_ = p_position;
+	if (SquadPatrolCounts *const counts = squad_->services().patrol) {
+		++counts->slot_paths;
+	}
+	if (!p_dimensions.is_of_type(InformationType::Air)) {
+		const WaypointAreas *const areas = squad_->services().waypoint_areas;
+		if (areas == nullptr) {
+			slot_waypoints_.reset();
+			return;
+		}
+		SquadOrderGoals goals;
+		goals.emplace_back(p_position, -1);
+		slot_waypoints_ = std::make_unique<WPMoveTo>(0.0f, kStepRadius, goals, *areas);
+		return;
+	}
+	const bool helicopter = p_dimensions.is_of_type(InformationType::Helicopter);
+	const float altitude = helicopter ? kHelicopterAltitude : kAircraftAltitude;
+	const float radius = helicopter ? kHelicopterRadius : kAircraftRadius;
+	const SquadWorld *const world = squad_->services().world;
+	Vec3 raised = p_position;
+	raised.y = (world != nullptr ? world->terrain_altitude(p_position.x, p_position.y) : 0.0f) + altitude;
+	slot_waypoints_ = std::make_unique<WPAltitudeMoveTo>(radius, radius, altitude, std::vector<Vec3>{ raised });
 }
 
 void SquadMember::move_without_formation() {

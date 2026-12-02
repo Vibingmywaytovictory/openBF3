@@ -34,10 +34,10 @@ public:
 	bool is_moving() const { return moved_; }
 	void set_have_path(bool p_have_path);
 	bool have_path() const { return have_path_; }
-	bool needs_path() const { return needs_path_; }
 	float formation_distance_sq() const { return formation_distance_sq_; }
 	const SquadGoal &goal() const { return goal_; }
 	const WaypointList *waypoints() const { return waypoints_.get(); }
+	const WaypointList *slot_waypoints() const { return slot_waypoints_.get(); }
 	const Vec3 &ordered_goal() const { return ordered_; }
 	bool is_avoiding_artillery() const { return avoiding_artillery_; }
 	void set_is_idle(bool p_idle) { idle_ = p_idle; }
@@ -45,6 +45,9 @@ public:
 	void set_force_path_update(bool p_force) { force_path_ = p_force; }
 	bool force_path_update() const { return force_path_; }
 	bool position_valid() const { return position_valid_; }
+	float estimated_arrival() const { return estimated_arrival_; }
+	bool is_at_formation_slot() const { return at_slot_; }
+	float max_speed() const { return max_speed_; }
 	void reset();
 	void set_current_request_action(int p_action, uint32_t p_handle) {
 		request_action_ = p_action;
@@ -72,18 +75,20 @@ public:
 	void update_member_pos();
 	bool is_mobile() const;
 	void move_with_formation();
+	void move_to_slot_pos(const Vec3 &p_position, const SquadMember &p_dimensions);
 	void move_without_formation();
 	float vehicle_radius() const;
 	bool avoid_artillery(const Vec3 &p_position, int p_side);
 	bool valid_position(const Vec3 &p_position) const;
 	void switch_to_primary_weapon();
+	bool is_of_type(InformationType p_type) const;
 
 private:
 	void hand_goal(const SquadGoal &p_goal);
 	void move_to_goal_pos();
 	bool valid_sa_pos(Vec3 &r_position) const;
 	bool valid_sa_pos(const SquadArea &p_area, Vec3 &r_position) const;
-	bool is_of_type(InformationType p_type) const;
+	void follow_idle_plan();
 	bool follow_squad_leader();
 	void fly_to(const Vec3 &p_goal);
 	void acknowledge_position(int p_message);
@@ -100,8 +105,10 @@ private:
 	SquadCoordinator *squad_ = nullptr;
 	int side_ = 0;
 	sim::Tick path_check_tick_ = 0;
+	float estimated_arrival_ = 1.0f;
+	float max_speed_ = 0.0f;
+	bool at_slot_ = false;
 	bool have_path_ = false;
-	bool needs_path_ = false;
 	Vec3 position_{};
 	bool position_valid_ = false;
 	float formation_distance_sq_ = 900.0f;
@@ -111,8 +118,10 @@ private:
 	Vec3 ordered_{};
 	std::unique_ptr<WaypointList> waypoints_;
 	int waypoints_area_ = -1;
+	std::unique_ptr<WaypointList> slot_waypoints_;
 	bool avoiding_artillery_ = false;
 	bool idle_ = false;
+	bool idle_plan_ = false;
 	bool force_path_ = false;
 	int request_action_ = 0;
 	uint32_t request_handle_ = kNoHandle;
