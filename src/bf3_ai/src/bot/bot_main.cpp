@@ -65,7 +65,9 @@ BotMain::BotMain(uint32_t p_bot_id, int p_player_id, int p_side, InfantryBody &r
 	reset();
 }
 
-BotMain::~BotMain() = default;
+BotMain::~BotMain() {
+	plan_.bind(nullptr);
+}
 
 void BotMain::set_personality(const float *p_weights) {
 	for (size_t i = 0; i < behaviour_count_; ++i) {
@@ -125,8 +127,8 @@ void BotMain::reset() {
 	}
 	decided_senses_ = InfantrySenses{};
 	ordered_behaviour_ = -1;
-	// STAND-IN: a new life clears both targets here; the pin clears it in BAPIWFire's destructor, which is not ported.
-	// Settle: that destructor's setFiringTarget(0xFFFFFFFF) when reset deletes the plan or a fire plan ends.
+	// STAND-IN: a new life clears both targets, where the pin's BAPIWFire destructor clears them as reset deletes the
+	// plan; the behaviours' fire plans build none. Settle: BBPFireInfantery's plan wrapped in BAPIWFire.
 	firing_target_ = kNoHandle;
 	squad_firing_target_ = kNoHandle;
 	if (sensing_ != nullptr) {
@@ -223,7 +225,7 @@ void BotMain::set_firing_target(uint32_t p_handle) {
 		return;
 	}
 	firing_target_ = p_handle;
-	firing_target_time_ = double(body_.tick()) * sim::kTickSeconds;
+	firing_target_time_ = body_.tick();
 }
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotActionPlan/BAPIWFire.cpp @c47317b (a plan's wrapper sets isFiring from its
@@ -232,9 +234,10 @@ void BotMain::set_firing_target(uint32_t p_handle) {
 // Settle: port the patterns' BAPIWFire wrappers.
 bool BotMain::is_firing() const {
 	const InfantryBehaviour b = behaviour();
-	return has_plan() &&
-			(b == InfantryBehaviour::FireInfantery || b == InfantryBehaviour::MedicAssist ||
-					b == InfantryBehaviour::Revive || b == InfantryBehaviour::Resupply);
+	return is_firing_ ||
+			(has_plan() &&
+					(b == InfantryBehaviour::FireInfantery || b == InfantryBehaviour::MedicAssist ||
+							b == InfantryBehaviour::Revive || b == InfantryBehaviour::Resupply));
 }
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviourPattern/BBPIdleInfantery.cpp @c47317b (the idle pattern wraps

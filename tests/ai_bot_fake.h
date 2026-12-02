@@ -21,6 +21,8 @@ struct NullBot : Bot {
 	bool squad_member = false;
 	bool planned = false;
 	uint32_t mine = kNoHandle;
+	bool firing = false;
+	uint32_t target = kNoHandle;
 
 	uint32_t bot_id() const override { return id; }
 	int side() const override { return team; }
@@ -76,6 +78,10 @@ struct NullBot : Bot {
 	uint32_t mine_target() const override { return mine; }
 	void set_mine_target(uint32_t p_handle) override { mine = p_handle; }
 	void set_is_repaired(bool) override {}
+	void set_is_firing(bool p_firing) override { firing = p_firing; }
+	void set_firing_target(uint32_t p_handle) override { target = p_handle; }
+	uint32_t firing_target() const override { return target; }
+	sim::Tick firing_target_time() const override { return 0; }
 	BotCallBack *death_call_back() const override { return nullptr; }
 	BotCallBack *spawn_call_back() const override { return nullptr; }
 };

@@ -1,5 +1,7 @@
 #include <doctest/doctest.h>
 
+#include "bf3/ai/actionplan/control_wrappers.h"
+#include "bf3/ai/actionplan/misc_actions.h"
 #include "bf3/ai/behaviour/behaviours.h"
 #include "bf3/ai/bot/bot_main.h"
 #include "bf3/ai/interpreter/bot_plan.h"
@@ -63,25 +65,48 @@ struct Rig {
 
 TEST_SUITE("ai-bot") {
 	TEST_CASE("BotMain::setFiringTarget (OpenBF2 @c47317b): a new target stamps the game time, the same one keeps it; "
-			  "the squads' copy is held apart; a new life clearing both is the STAND-IN for BAPIWFire's destructor") {
+			  "the squads' copy is held apart; a new life clearing both is the STAND-IN for a fire plan's BAPIWFire") {
 		Rig r;
 		CHECK(r.bot.firing_target() == kNoHandle);
 		r.body.now = 120;
 		r.bot.set_firing_target(7u);
 		CHECK(r.bot.firing_target() == 7u);
-		CHECK(r.bot.firing_target_time() == doctest::Approx(120.0 * sim::kTickSeconds));
+		CHECK(r.bot.firing_target_time() == 120u);
 		r.body.now = 180;
 		r.bot.set_firing_target(7u);
-		CHECK(r.bot.firing_target_time() == doctest::Approx(120.0 * sim::kTickSeconds));
+		CHECK(r.bot.firing_target_time() == 120u);
 		r.bot.set_squad_firing_target(9u);
 		CHECK(r.bot.squad_firing_target() == 9u);
 		CHECK(r.bot.firing_target() == 7u);
 		r.bot.set_firing_target(kNoHandle);
-		CHECK(r.bot.firing_target_time() == doctest::Approx(180.0 * sim::kTickSeconds));
+		CHECK(r.bot.firing_target_time() == 180u);
 		r.bot.set_firing_target(7u);
 		r.bot.update_bot(true, true);
 		CHECK(r.bot.firing_target() == kNoHandle);
 		CHECK(r.bot.squad_firing_target() == kNoHandle);
+	}
+
+	TEST_CASE("BAPIWFire (OpenBF2 @c47317b) on a BotPlan bound to its BotMain: building it marks the bot firing on its "
+			  "target, stamped at the plan's tick, and destroying it ends the fire and clears the target") {
+		Rig r;
+		BotPlan plan(r.body);
+		plan.bind(&r.bot);
+		r.body.now = 240;
+		r.bot.update_bot(true, false);
+		CHECK_FALSE(r.bot.is_firing());
+		{
+			BAPIWFire fire(plan, 11u, false, false, 0, -1, std::make_unique<BAPADebug>(1), 3);
+			CHECK(r.bot.is_firing());
+			CHECK(r.bot.firing_target() == 11u);
+			CHECK(plan.firing_target() == 11u);
+			CHECK(plan.firing_target_time() == 240u);
+		}
+		CHECK_FALSE(r.bot.is_firing());
+		CHECK(r.bot.firing_target() == kNoHandle);
+		plan.bind(nullptr);
+		plan.set_firing_target(5u);
+		CHECK(r.bot.firing_target() == kNoHandle);
+		CHECK(plan.firing_target() == kNoHandle);
 	}
 
 	TEST_CASE("BotMain: every plan is UrgencyMerger's winner, ranked as TdmBrain's chain ranked its activities") {

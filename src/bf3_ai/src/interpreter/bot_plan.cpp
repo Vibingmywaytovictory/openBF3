@@ -107,4 +107,25 @@ int BotPlan::side() const {
 double BotPlan::time_increase() const {
 	return sim::kTickSeconds;
 }
+
+// WHY: the pin's plan statements hold the bot itself; a wrapper built or destroyed outside execute reaches it here.
+void BotPlan::set_is_firing(bool p_firing) {
+	if (owner_ != nullptr) {
+		owner_->set_is_firing(p_firing);
+	}
+}
+
+void BotPlan::set_firing_target(uint32_t p_handle) {
+	if (owner_ != nullptr) {
+		owner_->set_firing_target(p_handle);
+	}
+}
+
+uint32_t BotPlan::firing_target() const {
+	return owner_ != nullptr ? owner_->firing_target() : kNoHandle;
+}
+
+sim::Tick BotPlan::firing_target_time() const {
+	return owner_ != nullptr ? owner_->firing_target_time() : 0;
+}
 }

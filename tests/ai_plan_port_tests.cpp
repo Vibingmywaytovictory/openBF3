@@ -361,11 +361,15 @@ TEST_SUITE("ai-actionplan") {
 		BAPICTurnLock lock(true);
 		run(lock, s.bot);
 		CHECK(s.bot.lock);
-		BAPIWFire fire(s.bot, s.target, false, false, 2, 0, std::make_unique<BAPADebug>(1), 9);
-		CHECK(fire.info_type() == 0);
-		CHECK(fire.generator_id() == 9);
-		CHECK(s.bot.firing);
-		CHECK(s.bot.fire_target == s.target);
+		{
+			BAPIWFire fire(s.bot, s.target, false, false, 2, 0, std::make_unique<BAPADebug>(1), 9);
+			CHECK(fire.info_type() == 0);
+			CHECK(fire.generator_id() == 9);
+			CHECK(s.bot.firing);
+			CHECK(s.bot.fire_target == s.target);
+		}
+		CHECK_FALSE(s.bot.firing);
+		CHECK(s.bot.fire_target == kNoHandle);
 		BAPIWIdle idle({}, std::make_unique<BAPADebug>(1), 0, &s.bot);
 		CHECK(s.bot.idle);
 		CHECK(idle.info_type() == 4);

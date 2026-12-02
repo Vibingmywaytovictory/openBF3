@@ -143,8 +143,9 @@ public:
 	double time_of_last_fire() const override { return sense_.last_fire; }
 	int requested_soldier_pose() const override { return sense_.requested_pose; }
 	uint32_t firing_target() const override { return firing_target_; }
-	void set_firing_target(uint32_t p_handle);
-	double firing_target_time() const { return firing_target_time_; }
+	void set_firing_target(uint32_t p_handle) override;
+	sim::Tick firing_target_time() const override { return firing_target_time_; }
+	void set_is_firing(bool p_firing) override { is_firing_ = p_firing; }
 	// STAND-IN: the squads read the target from their own Information pool, kept apart from the bot's.
 	// Settle: one Information pool for the AI.
 	uint32_t squad_firing_target() const override { return squad_firing_target_; }
@@ -256,7 +257,8 @@ private:
 	bool takes_squads_ = true;
 	bool fire_allowed_ = true;
 	uint32_t firing_target_ = kNoHandle;
-	double firing_target_time_ = 0.0;
+	sim::Tick firing_target_time_ = 0;
+	bool is_firing_ = false;
 	uint32_t squad_firing_target_ = kNoHandle;
 	SquadGoal squad_goal_;
 	int squad_ = 0;

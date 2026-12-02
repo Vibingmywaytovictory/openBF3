@@ -49,6 +49,10 @@ public:
 	void bind(Bot *p_bot) { owner_ = bot_ = p_bot; }
 	const Transform *camera() const override { return camera_; }
 	void set_camera(const Transform *p_camera) { camera_ = p_camera; }
+	void set_is_firing(bool p_firing) override;
+	void set_firing_target(uint32_t p_handle) override;
+	uint32_t firing_target() const override;
+	sim::Tick firing_target_time() const override;
 	void entry_dispatched(BAPStatementType p_type) override { ++entry_runs_[size_t(p_type)]; }
 	uint64_t entry_runs(BAPStatementType p_type) const { return entry_runs_[size_t(p_type)]; }
 

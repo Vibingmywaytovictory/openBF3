@@ -78,6 +78,10 @@ public:
 	virtual uint32_t mine_target() const = 0;
 	virtual void set_mine_target(uint32_t p_handle) = 0;
 	virtual void set_is_repaired(bool p_repaired) = 0;
+	virtual void set_is_firing(bool p_firing) = 0;
+	virtual void set_firing_target(uint32_t p_handle) = 0;
+	virtual uint32_t firing_target() const = 0;
+	virtual sim::Tick firing_target_time() const = 0;
 	virtual BotCallBack *death_call_back() const = 0;
 	virtual BotCallBack *spawn_call_back() const = 0;
 };

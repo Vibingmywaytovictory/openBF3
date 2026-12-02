@@ -61,11 +61,20 @@ BAPIWDefuseMines::BAPIWDefuseMines(PlanBot &r_bot, uint32_t p_mine, std::unique_
 
 BAPIWFire::BAPIWFire(PlanBot &r_bot, uint32_t p_target, bool p_first_flag, bool p_second_flag, int p_weapon,
 		int p_second, std::unique_ptr<BAPStatement> p_statement, int p_pattern_id) :
-		BAPInfoWrapper(std::move(p_statement), p_pattern_id), target_(p_target), weapon_(p_weapon), second_(p_second),
-		first_flag_(p_first_flag), second_flag_(p_second_flag),
+		BAPInfoWrapper(std::move(p_statement), p_pattern_id), bot_(r_bot), target_(p_target), weapon_(p_weapon),
+		second_(p_second), first_flag_(p_first_flag), second_flag_(p_second_flag),
 		use_static_attack_(r_bot.fire_state() != nullptr && r_bot.fire_state()->use_static_attack) {
 	r_bot.set_is_firing(true);
 	r_bot.set_firing_target(p_target);
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotActionPlan/BAPIWFire.cpp @c47317b (the destructor ends isFiring and clears
+// the firing target).
+// STAND-IN: its bridge-repair, artillery, repair-target and going-for-flag resets and the target's engineer mark are
+// left out, as PlanBot holds none of them. Settle: port those BotMain records with their readers.
+BAPIWFire::~BAPIWFire() {
+	bot_.set_is_firing(false);
+	bot_.set_firing_target(kNoHandle);
 }
 
 BAPIWIdle::BAPIWIdle(const Vec3 &p_position, std::unique_ptr<BAPStatement> p_statement, int p_pattern_id,

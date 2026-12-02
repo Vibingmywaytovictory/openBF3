@@ -58,12 +58,16 @@ class BAPIWFire final : public BAPInfoWrapper {
 public:
 	BAPIWFire(PlanBot &r_bot, uint32_t p_target, bool p_first_flag, bool p_second_flag, int p_weapon, int p_second,
 			std::unique_ptr<BAPStatement> p_statement, int p_pattern_id);
+	~BAPIWFire() override;
+	BAPIWFire(const BAPIWFire &) = delete;
+	BAPIWFire &operator=(const BAPIWFire &) = delete;
 	int info_type() const override { return 0; }
 	uint32_t target() const { return target_; }
 	int weapon() const { return weapon_; }
 	bool use_static_attack() const { return use_static_attack_; }
 
 private:
+	PlanBot &bot_;
 	uint32_t target_ = kNoHandle;
 	int weapon_ = -1;
 	int second_ = 0;
