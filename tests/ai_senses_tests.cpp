@@ -1,15 +1,22 @@
 #include <doctest/doctest.h>
 
 #include "ai_knowledge_fakes.h"
+#include "bf3/ai/actionplan/aim_actions.h"
+#include "bf3/ai/actionplan/conditions.h"
+#include "bf3/ai/actionplan/flow_control.h"
+#include "bf3/ai/actionplan/misc_actions.h"
+#include "bf3/ai/actionplan/vehicle_actions.h"
 #include "bf3/ai/ai_world.h"
 #include "bf3/ai/bot/bot_senses.h"
 #include "bf3/ai/bot/bot_sub_objects.h"
 #include "bf3/ai/bot/cover_detection.h"
 #include "bf3/ai/bot/sensed_object.h"
 #include "bf3/ai/bot/sensing_agent.h"
+#include "bf3/ai/interpreter/bap_interpreter.h"
 #include "bf3/ai/knowledge/information.h"
 #include "bf3/ai/main/ai_random.h"
 
+#include <array>
 #include <cmath>
 #include <map>
 #include <memory>
@@ -18,6 +25,7 @@
 using namespace bf3;
 using namespace bf3::ai;
 using bf3::ai::test::FakeArmament;
+using bf3::ai::test::FakeControlInfo;
 using bf3::ai::test::FakeMobile;
 using bf3::ai::test::FakeObject;
 using bf3::ai::test::FakePhysical;
@@ -34,6 +42,8 @@ struct Soldier final : AiObject {
 	FakeUnit squad_unit;
 	FakeMobile legs;
 	FakeArmament arms;
+	FakeControlInfo controls;
+	bool with_controls = true;
 	Vec3 where{};
 	Transform transform;
 	int team = 1;
@@ -48,6 +58,9 @@ struct Soldier final : AiObject {
 	AiObjectMobile *mobile() const override { return const_cast<FakeMobile *>(&legs); }
 	AiObjectPhysical *physical() const override { return const_cast<FakePhysical *>(&body); }
 	AiObjectUnit *unit() const override { return const_cast<FakeUnit *>(&squad_unit); }
+	AiObjectControlInfo *control_info() const override {
+		return with_controls ? const_cast<FakeControlInfo *>(&controls) : nullptr;
+	}
 	uint32_t information(int p_side) const override {
 		const auto found = handles.find(p_side);
 		return found != handles.end() ? found->second : kNoHandle;
@@ -151,18 +164,46 @@ struct Environment final : AiObjectEnvironment, SenseWorld {
 	void add_information_to_grid(const AiObject &, int) override { ++grid_adds; }
 };
 
+struct LookBot final : PlanBot {
+	const InformationManager *known = nullptr;
+	uint32_t equipment = kNoHandle;
+	Transform view;
+	bool has_view = true;
+	PlanInput controls;
+	std::array<uint64_t, kBAPStatementTypeCount> dispatched{};
+	const PlanInterpreter &plan_interpreter() const override { return infantry_interpreter(); }
+	bool is_just_spawned() override { return false; }
+	BotLodLevel lod_level() const override { return BotLodLevel::Full; }
+	double game_time() const override { return 2.5; }
+	InfantryBody *infantry() override { return nullptr; }
+	uint32_t current_equipment() const override { return equipment; }
+	const InformationManager *information() const override { return known; }
+	PlanInput *input() override { return &controls; }
+	const Transform *camera() const override { return has_view ? &view : nullptr; }
+	void entry_dispatched(BAPStatementType p_type) override { ++dispatched[size_t(p_type)]; }
+};
+
 struct Looker final : SensingBot {
 	bool down = false;
 	float throttle = 0.0f;
 	float yaw = 0.0f;
-	mutable LookPattern pattern;
+	mutable SensingAgentPatterns patterns;
+	LookBot plan_bot;
+	Looker() { patterns.add_pattern(0, patterns.soldier()); }
 	bool man_down() const override { return down; }
 	bool is_fire_allowed() const override { return true; }
 	float bound_input(PlayerInputMap p_input) const override {
 		return p_input == PlayerInputMap::Throttle ? throttle : p_input == PlayerInputMap::Yaw ? yaw : 0.0f;
 	}
-	SensingPattern *sensing_pattern(int) const override { return &pattern; }
+	SensingAgentPatterns &sensing_patterns() const override { return patterns; }
+	PlanBot &sensing_plan_bot() override { return plan_bot; }
 };
+
+BAPALookInDir *soldier_look(const BAPStatement *p_plan) {
+	const auto *parallel = dynamic_cast<const BAPCombinerParallel *>(p_plan);
+	const BAPStatement *look = parallel != nullptr && parallel->size() == 2 ? &parallel->statement(0) : nullptr;
+	return dynamic_cast<BAPALookInDir *>(const_cast<BAPStatement *>(look));
+}
 
 struct Scene {
 	Knowledge k;
@@ -185,6 +226,7 @@ struct Scene {
 		k.factory.request_information_plug_in(own, PlugInRequest::Physical, true);
 		k.factory.request_information_plug_in(own, PlugInRequest::Mobile, true);
 		k.factory.request_information_plug_in(own, PlugInRequest::Armament, true);
+		k.factory.request_information_plug_in(own, PlugInRequest::ControlInfo, true);
 		enemy_info =
 				k.factory.request_information_known(kNoHandle, &enemy, kSoldierType, k.timer.tick, 10.0f, 0.5f, 0, 1);
 		enemy.handles[1] = enemy_info;
@@ -215,6 +257,8 @@ TEST_SUITE("ai-senses") {
 		Scene s;
 		s.k.factory.request_information_plug_in(s.owner.equipment, PlugInRequest::Unit, true);
 		Looker bot;
+		bot.plan_bot.known = &s.k.information;
+		bot.plan_bot.equipment = s.owner.equipment;
 		SenseServices services = s.senses->services();
 		SensingAgent agent(s.owner, bot, *s.senses, services);
 		CHECK(agent.current_period() >= 0.5f);
@@ -239,27 +283,117 @@ TEST_SUITE("ai-senses") {
 		CHECK(agent.quadrant_plan());
 		CHECK(agent.focus_quadrant() == 0);
 		REQUIRE(agent.sensed_focus().size() == 1);
-		CHECK(bot.pattern.look().plans == 1);
-		CHECK(bot.pattern.look().direction.z == doctest::Approx(1.0f));
+		CHECK(agent.plans_built() == 1);
+		BAPALookInDir *const look = soldier_look(agent.plan());
+		REQUIRE(look != nullptr);
+		bool direction_ok = false;
+		CHECK(look->look_direction(direction_ok).z == doctest::Approx(1.0f));
 		CHECK(agent.current_period() >= 1.5f);
 		CHECK(agent.current_period() < 2.0f);
 		agent.execute_plan();
+		CHECK(bot.plan_bot.dispatched[size_t(BAPStatementType::LookAt)] == 1);
+		CHECK_FALSE(agent.plan_invalid());
 		agent.update();
-		CHECK(bot.pattern.look().plans == 1);
+		CHECK(agent.plans_built() == 1);
 		s.advance(4.0);
 		agent.update();
-		CHECK(bot.pattern.look().plans == 1);
+		CHECK(agent.plans_built() == 1);
 		CHECK(agent.plan() != nullptr);
 
 		agent.set_sensed_new_object();
 		agent.update();
-		CHECK(bot.pattern.look().plans == 2);
+		CHECK(agent.plans_built() == 2);
 		agent.set_quad_seen();
 		CHECK(agent.quadrant_weights()[0] == 0.0f);
 		bot.down = true;
 		agent.set_sensed_new_object();
 		agent.update();
-		CHECK(bot.pattern.look().plans == 2);
+		CHECK(agent.plans_built() == 2);
+	}
+
+	TEST_CASE(
+			"SensingAgent patterns: the soldier's look in parallel with the merged inputs, the turret's 5 degree look "
+			"that keeps its own plan, the mouse free-look's held MouseLook and the null pattern's look reset") {
+		Scene s;
+		s.k.factory.request_information_plug_in(s.owner.equipment, PlugInRequest::Unit, true);
+		Looker bot;
+		bot.plan_bot.known = &s.k.information;
+		bot.plan_bot.equipment = s.owner.equipment;
+		SensingAgentPatterns &patterns = bot.patterns;
+		patterns.add_pattern(1, patterns.turret());
+		patterns.add_pattern(3, patterns.mouse_free_look());
+		patterns.set_null_pattern(&patterns.null());
+		SensingAgent agent(s.owner, bot, *s.senses, s.senses->services());
+		CHECK(patterns.soldier().id() == 0);
+		CHECK(patterns.turret().id() == 1);
+		CHECK(patterns.mouse_free_look().id() == 2);
+		CHECK(patterns.pattern(0) == &patterns.soldier());
+		CHECK(patterns.pattern(2) == nullptr);
+		const Vec3 ahead{ 0.0f, 0.0f, 1.0f };
+		const uint64_t look_controls = s.self.controls.look_controls();
+
+		agent.bap_context().add(1.0f);
+		agent.create_dir_plan(ahead, patterns.soldier());
+		CHECK(agent.bap_context().size() == 0u);
+		const auto *soldier = dynamic_cast<const BAPCombinerParallel *>(agent.plan());
+		REQUIRE(soldier != nullptr);
+		CHECK(soldier->pattern_id() == 0);
+		REQUIRE(soldier->size() == 2u);
+		const auto *look = dynamic_cast<const BAPALookInDir *>(&soldier->statement(0));
+		REQUIRE(look != nullptr);
+		CHECK(look->look_speed() == 0.0f);
+		CHECK(look->controls() == look_controls);
+		CHECK(look->end_condition().condition_type() == BAPConditionType::False);
+		CHECK(soldier->statement(1).id() == BAPStatementType::MergeSoldierInputs);
+		const BAPStatement *const first = agent.plan();
+		agent.create_dir_plan(ahead, patterns.soldier());
+		CHECK(agent.plan() != first);
+		CHECK(agent.plans_built() == 2);
+		agent.execute_plan();
+		CHECK(bot.plan_bot.dispatched[size_t(BAPStatementType::LookAt)] == 1);
+		CHECK_FALSE(agent.plan_invalid());
+
+		agent.create_dir_plan(ahead, patterns.turret());
+		const auto *turret = dynamic_cast<const BAPALookInDir *>(agent.plan());
+		REQUIRE(turret != nullptr);
+		CHECK(turret->pattern_id() == 1);
+		CHECK(turret->look_speed() == doctest::Approx(0.08726646f));
+		CHECK(turret->controls() == look_controls);
+		const BAPStatement *const kept = agent.plan();
+		agent.create_dir_plan({ 1.0f, 0.0f, 0.0f }, patterns.turret());
+		CHECK(agent.plan() == kept);
+		CHECK(agent.plans_built() == 3);
+
+		agent.create_dir_plan(ahead, patterns.mouse_free_look());
+		const auto *free_look = dynamic_cast<const BAPCombinerParallel *>(agent.plan());
+		REQUIRE(free_look != nullptr);
+		REQUIRE(free_look->size() == 2u);
+		const auto *held = dynamic_cast<const BAPATriggerContinously *>(&free_look->statement(0));
+		REQUIRE(held != nullptr);
+		CHECK(held->input() == PlayerInputMap::MouseLook);
+		CHECK(held->controls() == kMouseLookControls);
+		CHECK(held->end_time() == doctest::Approx(2.5));
+		CHECK(held->start_condition().condition_type() == BAPConditionType::True);
+		const auto *free_dir = dynamic_cast<const BAPALookInDir *>(&free_look->statement(1));
+		REQUIRE(free_dir != nullptr);
+		CHECK(free_dir->look_speed() == doctest::Approx(0.08726646f));
+
+		agent.create_null_plan();
+		const auto *reset = dynamic_cast<const BAPAResetControls *>(agent.plan());
+		REQUIRE(reset != nullptr);
+		CHECK_FALSE(reset->move());
+		CHECK(reset->look());
+		CHECK_FALSE(reset->trigger());
+		CHECK(agent.plans_built() == 5);
+
+		s.self.with_controls = false;
+		agent.delete_plan();
+		agent.create_dir_plan(ahead, patterns.soldier());
+		CHECK(agent.plan() == nullptr);
+		agent.create_dir_plan(ahead, patterns.turret());
+		CHECK(agent.plan() == nullptr);
+		agent.create_null_plan();
+		CHECK(agent.plan() != nullptr);
 	}
 	TEST_CASE("SensedObject: a seen record is SEEN, a heard one "
 			  "HEARD|INDIRECT|HEARD_NOW, a sided one SIDED; the last sense is SEEN and no attack is known") {

@@ -362,10 +362,11 @@ struct SenseLog final : host::TdmBotObserver {
 	const sim::MotorParams &motor;
 	uint64_t samples = 0, sensing = 0, records = 0, direct = 0, max_records = 0;
 	uint64_t bodies = 0, bodies_off = 0, own_radii = 0, own_radii_off = 0;
-	uint64_t agents = 0, focused = 0, moving = 0;
+	uint64_t agents = 0, focused = 0, moving = 0, soldier_plans = 0;
 	uint64_t armed = 0, reloads = 0, throttled = 0;
 	std::array<uint64_t, kSlots> new_enemies{};
 	std::array<uint64_t, kSlots> look_plans{};
+	std::array<uint64_t, kSlots> look_entries{};
 
 	float body_radius(ai::SoldierPose p_pose) const {
 		const sim::Pose pose = p_pose == ai::SoldierPose::Crouching ? sim::Pose::Crouch
@@ -415,7 +416,11 @@ struct SenseLog final : host::TdmBotObserver {
 			focused += agent->focus_quadrant() >= 0 ? 1u : 0u;
 			const ai::Vec2 &move = agent->move_direction();
 			moving += move.x * move.x + move.y * move.y > 0.5f ? 1u : 0u;
-			look_plans[p_bot] = p_bot_main.look_pattern().look().plans;
+			look_plans[p_bot] = agent->plans_built();
+			look_entries[p_bot] = p_bot_main.plan().entry_runs(ai::BAPStatementType::LookAt);
+			const ai::BAPStatement *plan = agent->plan();
+			soldier_plans +=
+					plan != nullptr && plan->pattern_id() == p_bot_main.sensing_patterns().soldier().id() ? 1u : 0u;
 		}
 	}
 };
@@ -423,7 +428,7 @@ struct SenseLog final : host::TdmBotObserver {
 struct Senses {
 	uint64_t samples = 0, sensing = 0, records = 0, direct = 0, max_records = 0, new_enemies = 0;
 	uint64_t bodies = 0, bodies_off = 0, own_radii = 0, own_radii_off = 0;
-	uint64_t agents = 0, focused = 0, moving = 0, look_plans = 0;
+	uint64_t agents = 0, focused = 0, moving = 0, look_plans = 0, look_entries = 0, soldier_plans = 0;
 	uint64_t armed = 0, reloads = 0, throttled = 0;
 	tt::TdmRunResult result;
 	std::string error;
@@ -462,6 +467,10 @@ Senses run_senses(const tt::TdmLevel &p_level, uint64_t p_seed) {
 	for (const uint64_t n : log->look_plans) {
 		out.look_plans += n;
 	}
+	for (const uint64_t n : log->look_entries) {
+		out.look_entries += n;
+	}
+	out.soldier_plans = log->soldier_plans;
 	for (const uint64_t n : log->new_enemies) {
 		out.new_enemies += n;
 	}
@@ -721,13 +730,16 @@ TEST_SUITE("host-tdm-senses") {
 		CHECK(run.own_radii > 0u);
 		CHECK(run.own_radii_off == 0u);
 		std::printf("host.tdm.senses: %llu sensing agents sampled, %llu with a focus quadrant, %llu moving; %llu look "
-					"plans\n",
+					"plans, %llu samples holding a soldier pattern plan, %llu look entries run\n",
 				(unsigned long long)run.agents, (unsigned long long)run.focused, (unsigned long long)run.moving,
-				(unsigned long long)run.look_plans);
+				(unsigned long long)run.look_plans, (unsigned long long)run.soldier_plans,
+				(unsigned long long)run.look_entries);
 		CHECK(run.agents == run.samples);
 		CHECK(run.focused > 0u);
 		CHECK(run.moving > 0u);
 		CHECK(run.look_plans > 0u);
+		CHECK(run.soldier_plans > 0u);
+		CHECK(run.look_entries > 0u);
 		std::printf("host.tdm.senses: %llu samples with an active weapon, %llu of them with a reload time; %llu with a "
 					"reported throttle\n",
 				(unsigned long long)run.armed, (unsigned long long)run.reloads, (unsigned long long)run.throttled);

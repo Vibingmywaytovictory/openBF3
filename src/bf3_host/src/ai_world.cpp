@@ -1,5 +1,6 @@
 #include "ai_world.h"
 
+#include "bot_control_info.h"
 #include "squad_focus_orders.h"
 #include "tdm_bot_shared.h"
 #include "vehicles/bot_crew.h"
@@ -354,6 +355,7 @@ public:
 	ai::AiObjectMobile *mobile() const override { return nullptr; }
 	ai::AiObjectPhysical *physical() const override { return has_physical_ ? &physical_ : nullptr; }
 	ai::AiObjectUnit *unit() const override { return &unit_; }
+	ai::AiObjectControlInfo *control_info() const override { return &controls_; }
 	uint32_t information(int p_side) const override {
 		return p_side == 1 || p_side == 2 ? handles_[size_t(p_side - 1)] : ai::kNoHandle;
 	}
@@ -397,6 +399,10 @@ private:
 	std::array<uint32_t, 2> handles_{ ai::kNoHandle, ai::kNoHandle };
 	mutable SlotUnit unit_;
 	mutable SlotPhysical physical_;
+	// STAND-IN: a soldier aims and looks with the yaw and pitch inputs and walks with throttle and yaw; no host part
+	// reads them. Settle: BF3's soldier look controller.
+	mutable BotControlInfo controls_{ BotControlInfo::inputs(ai::PlayerInputMap::Yaw, ai::PlayerInputMap::Pitch),
+		ai::PlayerInputMap::Pitch, ai::PlayerInputMap::Yaw };
 	bool has_physical_ = false;
 	SlotArmament *armament_ = nullptr;
 };
@@ -1495,6 +1501,7 @@ ai::BotMain *HostAiBots::admit(
 	m.soldiers[p_slot].set_side(side);
 	if (seat.equipment == ai::kNoHandle) {
 		seat.equipment = m.factory->request_information_real(ai::kNoHandle, &m.soldiers[p_slot], 0, 1.0f, m.tick, 0);
+		m.factory->request_information_plug_in(seat.equipment, ai::PlugInRequest::ControlInfo, true);
 	}
 	m.events.event_player_created(true);
 	if (!m.main->add_unspawned_bot(p_slot, side, m.settings.personality(side))) {

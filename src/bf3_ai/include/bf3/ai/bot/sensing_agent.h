@@ -1,7 +1,10 @@
-// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SensingAgent.h and SensingAgentPatterns.h @c47317b
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SensingAgent.h @c47317b
 #pragma once
 
+#include "bf3/ai/actionplan/statement.h"
+#include "bf3/ai/actionplan/variables.h"
 #include "bf3/ai/bot/bot_senses.h"
+#include "bf3/ai/bot/sensing_agent_patterns.h"
 #include "bf3/ai/knowledge/ai_object.h"
 
 #include <array>
@@ -14,44 +17,15 @@ namespace bf3::ai {
 
 class Information;
 
-class SensingPlan {
-public:
-	virtual ~SensingPlan() = default;
-	virtual bool execute() = 0;
-};
-
-class SensingPattern {
-public:
-	virtual ~SensingPattern() = default;
-	virtual void reset(int) {}
-	virtual std::unique_ptr<SensingPlan> create_plan(const Vec3 &p_direction) = 0;
-	virtual std::unique_ptr<SensingPlan> create_plan(uint32_t p_target) = 0;
-};
-
-// STAND-IN: the plan holds only its look direction or target, where the pin's four patterns build BAP look plans
-// (BAPALookInDir, BAPALookAtObject, BAPAMergeSoldierInputs, BAPAResetControls). Settle: port the four patterns.
-class LookPattern final : public SensingPattern {
-public:
-	struct Look {
-		Vec3 direction{};
-		uint32_t target = kNoHandle;
-		uint64_t plans = 0;
-	};
-	std::unique_ptr<SensingPlan> create_plan(const Vec3 &p_direction) override;
-	std::unique_ptr<SensingPlan> create_plan(uint32_t p_target) override;
-	const Look &look() const { return look_; }
-
-private:
-	Look look_;
-};
-
+// WHY: the pin's agent reads its BotMain; a bot answers here what the agent asks of it.
 class SensingBot {
 public:
 	virtual ~SensingBot() = default;
 	virtual bool man_down() const = 0;
 	virtual bool is_fire_allowed() const = 0;
 	virtual float bound_input(PlayerInputMap p_input) const = 0;
-	virtual SensingPattern *sensing_pattern(int p_equipment_type) const = 0;
+	virtual SensingAgentPatterns &sensing_patterns() const = 0;
+	virtual PlanBot &sensing_plan_bot() = 0;
 };
 
 class SensingAgent {
@@ -90,8 +64,9 @@ public:
 	void clear_information();
 	void calculate_current_period(
 			const QuadrantInformation &p_info, const Information &p_equipment, const Vec2 &p_direction);
-	void create_plan(SensingPattern &r_pattern, const QuadrantInformation &p_info);
-	void create_dir_plan(const Vec3 &p_direction, SensingPattern &r_pattern);
+	void create_plan(SensingAgentPattern &r_pattern, const QuadrantInformation &p_info);
+	void create_dir_plan(const Vec3 &p_direction, SensingAgentPattern &r_pattern);
+	void create_null_plan();
 	void insert_plan_direction_information(float p_weight, const Vec3 &p_direction, bool p_flag);
 	void set_quad_seen();
 	bool compute_quadrants_from_position(const Vec3 &p_position, int *r_quadrants) const;
@@ -103,7 +78,12 @@ public:
 	const Vec2 &move_direction() const { return move_direction_; }
 	void set_move_direction(const Vec2 &p_direction) { move_direction_ = p_direction; }
 
-	SensingPlan *plan() const { return plan_.get(); }
+	BAPStatement *plan() const { return plan_.get(); }
+	std::unique_ptr<BAPStatement> release_plan();
+	void drop_plan() { plan_.reset(); }
+	BAPContext &bap_context() { return context_; }
+	bool plan_invalid() const { return plan_invalid_; }
+	uint64_t plans_built() const { return plans_built_; }
 	int focus_quadrant() const { return focus_quadrant_; }
 	float focus_weight() const { return focus_weight_; }
 	bool focus_seen() const { return focus_seen_; }
@@ -119,6 +99,7 @@ private:
 	Vec3 camera_forward(const Information &p_equipment) const;
 	float random_between(float p_lo, float p_hi);
 	int random_quadrant();
+	void adopt(std::unique_ptr<BAPStatement> p_plan);
 
 	SensesOwner &owner_;
 	SensingBot &bot_;
@@ -142,7 +123,11 @@ private:
 	double override_time_ = 0.0;
 	bool override_disallowed_ = false;
 	bool focus_ahead_of_move_ = false;
-	std::unique_ptr<SensingPlan> plan_;
+	std::unique_ptr<BAPStatement> plan_;
+	BAPContext context_;
+	// WHY: the rows count the plans the patterns hand back; BF2's agent keeps no such count.
+	uint64_t plans_built_ = 0;
+	bool plan_kept_ = false;
 	bool plan_invalid_ = true;
 	bool quadrant_plan_ = true;
 	float current_period_ = 0.0f;

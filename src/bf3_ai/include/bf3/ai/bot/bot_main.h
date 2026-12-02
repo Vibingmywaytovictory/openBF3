@@ -159,15 +159,15 @@ public:
 
 	float bound_input(PlayerInputMap p_input) const override { return bound_.input(p_input); }
 	void report_input(PlayerInputMap p_input, float p_value) { bound_.set_input(p_input, p_value); }
-	SensingPattern *sensing_pattern(int) const override { return &look_pattern_; }
+	SensingAgentPatterns &sensing_patterns() const override { return sensing_patterns_; }
+	PlanBot &sensing_plan_bot() override { return plan_; }
 	SensingAgent *sensing() const { return sensing_.get(); }
-	const LookPattern &look_pattern() const { return look_pattern_; }
 	void set_move_direction(const Vec2 &p_direction);
 
 	void attach_senses(const SenseServices &p_services);
 	void detach_senses();
 	BotSenses *senses() const { return senses_.get(); }
-	void set_sense_state(const SenseState &p_state) { sense_ = p_state; }
+	void set_sense_state(const SenseState &p_state);
 	const SenseState &sense_state() const { return sense_; }
 	int pose_test_target() const { return pose_test_target_; }
 	const std::array<bool, 4> &pose_test_results() const { return pose_test_results_; }
@@ -266,7 +266,7 @@ private:
 	SenseState sense_;
 	std::unique_ptr<BotSenses> senses_;
 	std::unique_ptr<SensingAgent> sensing_;
-	mutable LookPattern look_pattern_;
+	mutable SensingAgentPatterns sensing_patterns_;
 	PlanInput bound_;
 	int pose_test_target_ = -1;
 	std::array<bool, 4> pose_test_results_{};

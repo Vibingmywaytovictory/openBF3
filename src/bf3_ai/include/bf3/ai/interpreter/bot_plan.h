@@ -46,6 +46,9 @@ public:
 	int side() const override;
 	double time_increase() const override;
 	void set_information(const InformationManager *p_information) { information_ = p_information; }
+	void bind(Bot *p_bot) { owner_ = bot_ = p_bot; }
+	const Transform *camera() const override { return camera_; }
+	void set_camera(const Transform *p_camera) { camera_ = p_camera; }
 	void entry_dispatched(BAPStatementType p_type) override { ++entry_runs_[size_t(p_type)]; }
 	uint64_t entry_runs(BAPStatementType p_type) const { return entry_runs_[size_t(p_type)]; }
 
@@ -54,6 +57,8 @@ private:
 	InfantryBody &body_;
 	const PlanInterpreter &interpreter_;
 	Bot *bot_ = nullptr;
+	Bot *owner_ = nullptr;
+	const Transform *camera_ = nullptr;
 	const InformationManager *information_ = nullptr;
 	PlanInput input_;
 	std::unique_ptr<BAPCombinerParallel> root_;

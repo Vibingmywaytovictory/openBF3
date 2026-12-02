@@ -55,6 +55,12 @@ BotMain::BotMain(uint32_t p_bot_id, int p_player_id, int p_side, InfantryBody &r
 		generators.push_back(behaviours_[i].get());
 	}
 	merger_ = std::make_unique<UrgencyMerger>(std::move(generators));
+	// STAND-IN: a soldier looks through the Soldier pattern, a tank through Turret and a car through none, with Null
+	// as the null pattern, as the BF2 research install's AIBehaviours.ai sets them. Settle: BF3's look per class.
+	sensing_patterns_.add_pattern(int(EquipmentClass::Infantry), sensing_patterns_.soldier());
+	sensing_patterns_.add_pattern(int(EquipmentClass::Tank), sensing_patterns_.turret());
+	sensing_patterns_.set_null_pattern(&sensing_patterns_.null());
+	plan_.bind(this);
 	set_personality(p_personality);
 	reset();
 }
@@ -158,6 +164,11 @@ void BotMain::set_move_direction(const Vec2 &p_direction) {
 	if (sensing_ != nullptr) {
 		sensing_->set_move_direction(p_direction);
 	}
+}
+
+void BotMain::set_sense_state(const SenseState &p_state) {
+	sense_ = p_state;
+	plan_.set_camera(sense_.camera_valid ? &sense_.camera : nullptr);
 }
 
 bool BotMain::sense_camera(Transform &r_camera) const {

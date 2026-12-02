@@ -58,24 +58,6 @@ float angle_to_quadrant(int p_quadrant, const Vec2 &p_direction) {
 	return std::acos(std::clamp(p_direction.x * q.x + p_direction.y * q.y, -1.0f, 1.0f));
 }
 
-class LookPlan final : public SensingPlan {
-public:
-	bool execute() override { return true; }
-};
-
-}
-
-std::unique_ptr<SensingPlan> LookPattern::create_plan(const Vec3 &p_direction) {
-	look_.direction = p_direction;
-	look_.target = kNoHandle;
-	++look_.plans;
-	return std::make_unique<LookPlan>();
-}
-
-std::unique_ptr<SensingPlan> LookPattern::create_plan(uint32_t p_target) {
-	look_.target = p_target;
-	++look_.plans;
-	return std::make_unique<LookPlan>();
 }
 
 SensingAgent::SensingAgent(
@@ -111,8 +93,6 @@ void SensingAgent::clear_plan_target_information() {
 	plan_weight_ = 0.0f;
 }
 
-// STAND-IN: the shared patterns are not reset by index, as the host's look pattern keeps no per-bot state.
-// Settle: the patterns' reset once the pin's four patterns are ported.
 void SensingAgent::reset() {
 	sensed_new_ = false;
 	enemy_fire_booked_ = false;
@@ -121,6 +101,7 @@ void SensingAgent::reset() {
 	override_disallowed_ = false;
 	plan_invalid_ = true;
 	focus_ahead_of_move_ = false;
+	bot_.sensing_patterns().reset_ids();
 	delete_plan();
 	focus_quadrant_ = -1;
 	focus_weight_ = 0.0f;
@@ -237,9 +218,15 @@ void SensingAgent::disallow_override(bool p_disallow) {
 	override_disallowed_ = p_disallow;
 }
 
+// WHY: the pin runs the plan unguarded; an agent without one counts as having failed it.
 void SensingAgent::execute_plan() {
-	const bool ok = plan_ != nullptr && plan_->execute();
-	plan_invalid_ = !ok;
+	bool ok = false;
+	bool finished = false;
+	if (plan_ != nullptr) {
+		PlanBot &bot = bot_.sensing_plan_bot();
+		bot.plan_interpreter().execute(*plan_, bot, ok, finished);
+	}
+	plan_invalid_ = finished || !ok;
 	if (plan_invalid_) {
 		clear_plan_target_information();
 	}
@@ -269,8 +256,8 @@ void SensingAgent::update() {
 	if (current == nullptr || bot_.man_down()) {
 		return;
 	}
-	SensingPattern *const pattern =
-			bot_.sensing_pattern(current->unit() != nullptr ? current->unit()->equipment_type() : 0);
+	SensingAgentPattern *const pattern =
+			bot_.sensing_patterns().pattern(current->unit() != nullptr ? current->unit()->equipment_type() : 0);
 	if (pattern == nullptr) {
 		delete_plan();
 		return;
@@ -617,7 +604,7 @@ void SensingAgent::calculate_current_period(
 	}
 }
 
-void SensingAgent::create_plan(SensingPattern &r_pattern, const QuadrantInformation &p_info) {
+void SensingAgent::create_plan(SensingAgentPattern &r_pattern, const QuadrantInformation &p_info) {
 	const Information *const current = equipment();
 	if (current == nullptr) {
 		return;
@@ -652,7 +639,7 @@ void SensingAgent::create_plan(SensingPattern &r_pattern, const QuadrantInformat
 		normalise3(direction);
 		focus_quadrant_ = p_info.quadrant;
 		focus_weight_ = p_info.weight;
-		plan_ = r_pattern.create_plan(direction);
+		adopt(r_pattern.create_plan(*this, bot_.sensing_plan_bot(), direction));
 		quadrant_plan_ = true;
 		focus_position_ = p_info.position;
 		focus_ahead_of_move_ = is_forward(focus_quadrant_, move_direction_);
@@ -660,9 +647,9 @@ void SensingAgent::create_plan(SensingPattern &r_pattern, const QuadrantInformat
 		if (plan_target_ == owner_.sense_equipment()) {
 			Vec3 direction = plan_direction_;
 			normalise3(direction);
-			plan_ = r_pattern.create_plan(direction);
+			adopt(r_pattern.create_plan(*this, bot_.sensing_plan_bot(), direction));
 		} else {
-			plan_ = r_pattern.create_plan(plan_target_);
+			adopt(r_pattern.create_plan(*this, bot_.sensing_plan_bot(), plan_target_));
 			focus_quadrant_ = -1;
 			focus_weight_ = 0.0f;
 		}
@@ -671,8 +658,28 @@ void SensingAgent::create_plan(SensingPattern &r_pattern, const QuadrantInformat
 	}
 }
 
-void SensingAgent::create_dir_plan(const Vec3 &p_direction, SensingPattern &r_pattern) {
-	plan_ = r_pattern.create_plan(p_direction);
+void SensingAgent::create_dir_plan(const Vec3 &p_direction, SensingAgentPattern &r_pattern) {
+	adopt(r_pattern.create_plan(*this, bot_.sensing_plan_bot(), p_direction));
+}
+
+// WHY: the pin's settings script names the null pattern; a bot given none builds no null plan.
+void SensingAgent::create_null_plan() {
+	if (SensingAgentPattern *const pattern = bot_.sensing_patterns().null_pattern()) {
+		adopt(pattern->create_plan(*this, bot_.sensing_plan_bot(), 0u));
+	}
+}
+
+std::unique_ptr<BAPStatement> SensingAgent::release_plan() {
+	plan_kept_ = true;
+	return std::move(plan_);
+}
+
+void SensingAgent::adopt(std::unique_ptr<BAPStatement> p_plan) {
+	if (p_plan != nullptr && !plan_kept_) {
+		++plans_built_;
+	}
+	plan_kept_ = false;
+	plan_ = std::move(p_plan);
 }
 
 void SensingAgent::insert_plan_direction_information(float p_weight, const Vec3 &p_direction, bool p_flag) {

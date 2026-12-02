@@ -50,7 +50,7 @@ constexpr PlanEntryKind kKinds[] = {
 	{ "EntryTriggerContinously", T::TriggerContinously, D::Any, true },
 	{ "EntryKeyTurretAimAt", T::AimAt, D::Vehicle, true },
 	{ "EntryMouseTurretAimAt", T::AimAt, D::Vehicle, true },
-	{ "EntryMouseTurretLookAt", T::LookAt, D::Vehicle, true },
+	{ "EntryMouseTurretLookAt", T::LookAt, D::Any, true },
 	{ "EntrySense", T::Sense, D::Any, true },
 	{ "EntrySoldierPose", T::SoldierPose, D::Infantry, true },
 	{ "EntryMoveToMedium", T::MoveTo, D::Any },
@@ -68,11 +68,12 @@ constexpr PlanEntryKind kKinds[] = {
 	{ "EntryHeliMoveAwayFromObject", T::MoveAwayFromObject, D::Air, true },
 };
 
-// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotActionPlan/ @c47317b: the ten ported statements whose hasDefault is true.
-// INFERRED: all ten are active at Full from the start, as BF2's .ai settings are taken to activate them.
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotActionPlan/ @c47317b: the eleven statements the infantry plans run whose
+// hasDefault is true, MergeSoldierInputs for SensingAgentSoldierPattern's plan.
+// INFERRED: all eleven are active at Full from the start, as BF2's .ai settings are taken to activate them.
 // Settle: the activation lines of BF2's AI .ai files.
 constexpr BAPStatementType kDefaultTypes[] = { T::Parallel, T::Serial, T::PlanEnd, T::If, T::Wait, T::While, T::Idle,
-	T::InfoWrapper, T::FinishedWrapper, T::EvaluateCondition };
+	T::InfoWrapper, T::FinishedWrapper, T::EvaluateCondition, T::MergeSoldierInputs };
 
 uint64_t type_bit(BAPStatementType p_type) {
 	return uint64_t(1) << unsigned(p_type);

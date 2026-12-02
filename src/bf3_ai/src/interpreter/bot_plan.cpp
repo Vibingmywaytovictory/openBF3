@@ -69,7 +69,7 @@ bool BotPlan::execute(Bot *p_bot) {
 	bool ok = true;
 	bool finished = false;
 	interpreter_.execute(*root_, *this, ok, finished);
-	bot_ = nullptr;
+	bot_ = owner_;
 	return ok;
 }
 
