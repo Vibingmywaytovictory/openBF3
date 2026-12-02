@@ -355,6 +355,25 @@ TEST_SUITE("ai-interpreter") {
 		CHECK((ok == true && finished == false));
 		CHECK(plan.input()->input(PlayerInputMap::Fire) == 0.0f);
 		CHECK(body.calls.empty());
+
+		struct Turning final : PlanBot {
+			PlanInput keys;
+			const PlanInterpreter &plan_interpreter() const override { return infantry_interpreter(); }
+			bool is_just_spawned() override { return false; }
+			BotLodLevel lod_level() const override { return BotLodLevel::Full; }
+			double game_time() const override { return 0.0; }
+			InfantryBody *infantry() override { return nullptr; }
+			PlanInput *input() override { return &keys; }
+			bool in_pose_transition() const override { return true; }
+		} turning;
+		BAPATrigger fire(PlayerInputMap::AltFire, std::make_unique<BAPConTrue>(), nullptr, 0u, 7, 0.0, 0.0, false);
+		entry.execute(fire, turning, ok, finished);
+		CHECK((ok == true && finished == false));
+		CHECK(turning.keys.input(PlayerInputMap::AltFire) == 0.0f);
+		BAPATrigger use(PlayerInputMap::Use, std::make_unique<BAPConTrue>(), nullptr, 0u, 7, 0.0, 0.0, false);
+		entry.execute(use, turning, ok, finished);
+		CHECK((ok == true && finished == true));
+		CHECK(turning.keys.input(PlayerInputMap::Use) == 1.0f);
 	}
 
 	TEST_CASE("EntrySense: the body senses its focus, the second condition ends it, else the first decides") {

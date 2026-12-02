@@ -14,15 +14,18 @@ bool without_body(bool &r_ok, bool &r_finished) {
 	return true;
 }
 
-// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/EntryTrigger.cpp @c47317b (a trigger that names an input
-// presses it on the start condition, releases it on the stop condition or after one press unless it holds).
-// STAND-IN: the pin's weapon-select, zoom, firing-pose and bot-skill arms are left out of the input form. Settle: port
-// them once a pattern's trigger runs in a match.
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/EntryTrigger.cpp @c47317b (press on the start condition but
+// not fire or alt fire in a pose transition; release on the stop condition or after one press unless it holds).
+// STAND-IN: the pin's weapon-select, zoom, firing-pose and bot-skill arms are left out of the input form, so a
+// weapon-select press finishes at once. Settle: port them once a pattern's trigger runs in a match.
 bool press_input(BAPATrigger &r_trigger, PlanBot &r_bot, bool &r_ok, bool &r_finished) {
 	PlanInput *const input = r_bot.input();
 	if (input == nullptr) {
 		return without_body(r_ok, r_finished);
 	}
+	const PlayerInputMap key = r_trigger.input_map();
+	const bool allow_press =
+			!((key == PlayerInputMap::Fire || key == PlayerInputMap::AltFire) && r_bot.in_pose_transition());
 	if (r_bot.game_time() < r_trigger.end_time()) {
 		return true;
 	}
@@ -34,7 +37,7 @@ bool press_input(BAPATrigger &r_trigger, PlanBot &r_bot, bool &r_ok, bool &r_fin
 		return true;
 	}
 	if (!r_trigger.started() || !r_trigger.release_after_press()) {
-		if (r_trigger.start_condition()->evaluate(r_bot)) {
+		if (allow_press && r_trigger.start_condition()->evaluate(r_bot)) {
 			input->set_input(r_trigger.input_map(), 1.0f);
 			r_trigger.set_started(true);
 			r_ok = true;
