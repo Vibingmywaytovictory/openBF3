@@ -355,6 +355,7 @@ struct SenseLog final : host::TdmBotObserver {
 	uint64_t samples = 0, sensing = 0, records = 0, direct = 0, max_records = 0;
 	uint64_t bodies = 0, bodies_off = 0, own_radii = 0, own_radii_off = 0;
 	uint64_t agents = 0, focused = 0, moving = 0;
+	uint64_t armed = 0, reloads = 0, throttled = 0;
 	std::array<uint64_t, kSlots> new_enemies{};
 	std::array<uint64_t, kSlots> look_plans{};
 
@@ -394,6 +395,12 @@ struct SenseLog final : host::TdmBotObserver {
 			++own_radii;
 			own_radii_off += own_body->physical()->radius() != motor.radius ? 1u : 0u;
 		}
+		const ai::AiObjectArmament *arms = own_body != nullptr ? own_body->armament() : nullptr;
+		if (arms != nullptr && arms->active_weapon() >= 0) {
+			++armed;
+			reloads += arms->weapons()[size_t(arms->active_weapon())]->reload_time() > 0.0f ? 1u : 0u;
+		}
+		throttled += p_bot_main.bound_input(ai::PlayerInputMap::Throttle) != 0.0f ? 1u : 0u;
 		new_enemies[p_bot] = p_bot_main.stats().seen_new_enemies;
 		if (const ai::SensingAgent *agent = p_bot_main.sensing()) {
 			++agents;
@@ -409,6 +416,7 @@ struct Senses {
 	uint64_t samples = 0, sensing = 0, records = 0, direct = 0, max_records = 0, new_enemies = 0;
 	uint64_t bodies = 0, bodies_off = 0, own_radii = 0, own_radii_off = 0;
 	uint64_t agents = 0, focused = 0, moving = 0, look_plans = 0;
+	uint64_t armed = 0, reloads = 0, throttled = 0;
 	tt::TdmRunResult result;
 	std::string error;
 };
@@ -440,6 +448,9 @@ Senses run_senses(const tt::TdmLevel &p_level, uint64_t p_seed) {
 	out.agents = log->agents;
 	out.focused = log->focused;
 	out.moving = log->moving;
+	out.armed = log->armed;
+	out.reloads = log->reloads;
+	out.throttled = log->throttled;
 	for (const uint64_t n : log->look_plans) {
 		out.look_plans += n;
 	}
@@ -693,6 +704,11 @@ TEST_SUITE("host-tdm-senses") {
 		CHECK(run.focused > 0u);
 		CHECK(run.moving > 0u);
 		CHECK(run.look_plans > 0u);
+		std::printf("host.tdm.senses: %llu samples with an active weapon, %llu of them with a reload time; %llu with a "
+					"reported throttle\n",
+				(unsigned long long)run.armed, (unsigned long long)run.reloads, (unsigned long long)run.throttled);
+		CHECK(run.reloads > 0u);
+		CHECK(run.throttled > 0u);
 	}
 	TEST_CASE("host-tdm-senses: install unchanged") {
 		tt::TdmLevel *level = tt::load_tdm_level_once();
