@@ -121,6 +121,7 @@ struct VehicleSeatDef {
 	int stance_count = 1;
 	std::vector<int> weapons;
 	std::vector<VehicleCameraDef> cameras;
+	std::vector<std::pair<std::string, double>> spotting;
 };
 
 struct VehicleRadarSweepDef {

@@ -35,29 +35,36 @@ bool excluded(std::span<const std::pair<std::string, double>> p_scalars) {
 
 }
 
+core::Result<SpotterDef> make_spotter_def(std::span<const std::pair<std::string, double>> p_spotting) {
+	SpotterDef s;
+	float allowed = 0;
+	float one = 0;
+	const Bound bounds[] = { { "SpottingFov", 180.0, &s.fov_deg }, { "TeamOrderFov", 180.0, &s.team_order_fov_deg },
+		{ "SpottingDistance", 100000.0, &s.distance }, { "PassiveSpottingTimeInterval", 3600.0, &s.passive_interval },
+		{ "TimeRequiredToPassiveSpot", 3600.0, &s.passive_required },
+		{ "CoolDownHistoryTime", 3600.0, &s.cooldown_history_time },
+		{ "CoolDownAllowedSpotsWithinHistory", 1000.0, &allowed }, { "OnlyAllowedToHaveOneSpottedPlayer", 1.0, &one },
+		{ "OrderNeedAmmoPercentage", 100.0, &s.order_need_ammo_percent },
+		{ "OrderHealPercentage", 100.0, &s.order_heal_percent },
+		{ "OrderRepairPercentage", 100.0, &s.order_repair_percent },
+		{ "PickupOrderDistance", 100000.0, &s.pickup_order_distance },
+		{ "HealOrderDistance", 100000.0, &s.heal_order_distance },
+		{ "AmmoOrderDistance", 100000.0, &s.ammo_order_distance },
+		{ "RepairOrderDistance", 100000.0, &s.repair_order_distance } };
+	BF3_TRY(read_bounds("SpottingComponentData", p_spotting, bounds));
+	s.cooldown_allowed = uint32_t(allowed);
+	s.one_spotted = one != 0.0f;
+	return s;
+}
+
 core::Result<SpottingDef> make_spotting_def(const core::gameplay::SoldierDef &p_soldier) {
 	SpottingDef out;
 	if (!excluded(p_soldier.spotting)) {
-		SpotterDef &s = out.spotter;
-		float allowed = 0;
-		float one = 0;
-		const Bound bounds[] = { { "SpottingFov", 180.0, &s.fov_deg }, { "TeamOrderFov", 180.0, &s.team_order_fov_deg },
-			{ "SpottingDistance", 100000.0, &s.distance },
-			{ "PassiveSpottingTimeInterval", 3600.0, &s.passive_interval },
-			{ "TimeRequiredToPassiveSpot", 3600.0, &s.passive_required },
-			{ "CoolDownHistoryTime", 3600.0, &s.cooldown_history_time },
-			{ "CoolDownAllowedSpotsWithinHistory", 1000.0, &allowed },
-			{ "OnlyAllowedToHaveOneSpottedPlayer", 1.0, &one },
-			{ "OrderNeedAmmoPercentage", 100.0, &s.order_need_ammo_percent },
-			{ "OrderHealPercentage", 100.0, &s.order_heal_percent },
-			{ "OrderRepairPercentage", 100.0, &s.order_repair_percent },
-			{ "PickupOrderDistance", 100000.0, &s.pickup_order_distance },
-			{ "HealOrderDistance", 100000.0, &s.heal_order_distance },
-			{ "AmmoOrderDistance", 100000.0, &s.ammo_order_distance },
-			{ "RepairOrderDistance", 100000.0, &s.repair_order_distance } };
-		BF3_TRY(read_bounds("SpottingComponentData", p_soldier.spotting, bounds));
-		s.cooldown_allowed = uint32_t(allowed);
-		s.one_spotted = one != 0.0f;
+		core::Result<SpotterDef> spotter = make_spotter_def(p_soldier.spotting);
+		if (!spotter) {
+			return spotter.error();
+		}
+		out.spotter = *spotter;
 		out.spotter_present = true;
 	}
 	if (!excluded(p_soldier.spotting_target)) {

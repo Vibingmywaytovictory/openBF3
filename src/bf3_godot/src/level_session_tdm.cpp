@@ -947,6 +947,10 @@ bool Bf3LevelSession::tdm_frame(uint64_t p_now_ns, [[maybe_unused]] double p_del
 		ci.view = { view.x, view.y, view.z };
 		ci.gunplay = level != nullptr ? level->gunplay.get() : nullptr;
 		ci.world = collision_world();
+		const SeatSpotting seat_spotting =
+				seat_spotting_of(f, level != nullptr ? level->vehicles.get() : nullptr, m.own_slot);
+		ci.seat_spotting = seat_spotting.scalars;
+		ci.seat_key = seat_spotting.key;
 		std::vector<host::FocusCandidate> focus;
 		if (level != nullptr && level->logic_natives != nullptr && level->logic_natives->conquest != nullptr) {
 			for (const sim::logic::ConquestPointData &p : level->logic_natives->conquest->points) {

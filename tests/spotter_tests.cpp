@@ -9,7 +9,9 @@
 
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -190,6 +192,61 @@ TEST_SUITE("spotting-unit") {
 }
 
 TEST_SUITE("spotting-unit") {
+	TEST_CASE("spotter: an entry's own SpottingComponentData makes its spotter: the M1A2 commander's 5 deg cone "
+			  "passively "
+			  "spots an enemy the soldier's 4 deg cone misses, after its 2 s (notes R2-E1 E, R12-U-seat A1)") {
+		std::vector<std::pair<std::string, double>> scalars{ { "SpottingFov", 5.0 }, { "TeamOrderFov", 15.0 },
+			{ "SpottingDistance", 1200.0 }, { "PassiveSpottingTimeInterval", 1.0 },
+			{ "TimeRequiredToPassiveSpot", 2.0 }, { "CoolDownHistoryTime", 3.0 },
+			{ "CoolDownAllowedSpotsWithinHistory", 3.0 }, { "OnlyAllowedToHaveOneSpottedPlayer", 0.0 },
+			{ "OrderNeedAmmoPercentage", 50.0 }, { "OrderHealPercentage", 60.0 }, { "OrderRepairPercentage", 75.0 },
+			{ "PickupOrderDistance", 50.0 }, { "HealOrderDistance", 30.0 }, { "AmmoOrderDistance", 30.0 },
+			{ "RepairOrderDistance", 50.0 } };
+		const core::Result<sp::SpotterDef> seat = sp::make_spotter_def(scalars);
+		REQUIRE(seat.ok());
+		CHECK(seat->fov_deg == 5.0f);
+		CHECK(seat->distance == 1200.0f);
+		CHECK(seat->passive_required == 2.0f);
+		CHECK(seat->passive_interval == 1.0f);
+		scalars.pop_back();
+		CHECK_FALSE(sp::make_spotter_def(scalars).ok());
+
+		const float off = 400.0f * std::tan(4.5f * 3.1415927f / 180.0f);
+		const std::vector<host::SpotSubject> subjects{ subject(3, 2, off, 400.0f) };
+		const auto first_passive = [&](const sp::SpotterDef &p_def) -> std::optional<double> {
+			host::Spotter s(p_def);
+			for (int i = 0; i < 4 * 60; ++i) {
+				const host::SpotterOutput out = s.update(input(subjects, i / 60.0, false));
+				if (out.spot && out.spot->type == uint8_t(sp::SpotType::Passive)) {
+					return i / 60.0;
+				}
+			}
+			return std::nullopt;
+		};
+		const std::optional<double> soldier_spot = first_passive(retail());
+		const std::optional<double> seat_spot = first_passive(*seat);
+		MESSAGE("enemy 4.5 deg off at 400 m: soldier ", soldier_spot.value_or(-1.0), " s, commander seat ",
+				seat_spot.value_or(-1.0), " s");
+		CHECK_FALSE(soldier_spot.has_value());
+		REQUIRE(seat_spot.has_value());
+		const std::vector<host::SpotSubject> ahead{ subject(3, 2, 0.0f, 400.0f) };
+		host::Spotter soldier_spotter(retail());
+		host::Spotter seat_spotter(*seat);
+		std::optional<double> soldier_ahead, seat_ahead;
+		for (int i = 0; i < 4 * 60; ++i) {
+			const host::SpotterOutput a = soldier_spotter.update(input(ahead, i / 60.0, false));
+			const host::SpotterOutput b = seat_spotter.update(input(ahead, i / 60.0, false));
+			soldier_ahead = !soldier_ahead && a.spot ? std::optional<double>(i / 60.0) : soldier_ahead;
+			seat_ahead = !seat_ahead && b.spot ? std::optional<double>(i / 60.0) : seat_ahead;
+		}
+		MESSAGE("enemy dead ahead: soldier ", soldier_ahead.value_or(-1.0), " s, commander seat ",
+				seat_ahead.value_or(-1.0), " s");
+		REQUIRE(soldier_ahead.has_value());
+		REQUIRE(seat_ahead.has_value());
+		CHECK(*seat_ahead > *soldier_ahead);
+		CHECK(*seat_spot == doctest::Approx(*seat_ahead));
+	}
+
 	TEST_CASE("spotter: bots press spot while an enemy stands in their cone and not Active, through the server's spot "
 			  "rule") {
 		host::ServerSpotting server;

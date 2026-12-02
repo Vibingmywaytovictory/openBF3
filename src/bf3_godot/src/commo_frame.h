@@ -3,6 +3,7 @@
 #include "bf3/core/ui/commo_rose.h"
 #include "bf3/host/client_session.h"
 #include "bf3/host/gunplay.h"
+#include "bf3/host/level_vehicles.h"
 #include "bf3/host/spotter.h"
 #include "bf3/net/protocol.h"
 #include "bf3/sim/collision_world.h"
@@ -12,6 +13,8 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
+#include <utility>
 
 namespace bf3::godot_side {
 
@@ -33,6 +36,8 @@ struct CommoFrameInput {
 	const host::GunplayLevel *gunplay = nullptr;
 	const sim::CollisionWorld *world = nullptr;
 	std::span<const host::FocusCandidate> focus_points;
+	std::span<const std::pair<std::string, double>> seat_spotting;
+	uint32_t seat_key = 0;
 };
 
 struct CommoFrameOutput {
@@ -51,7 +56,18 @@ struct CommoStats {
 	uint64_t rose_picks = 0;
 	uint64_t focus_orders = 0;
 	int32_t last_pick = -1;
+	float spotter_distance = 0.0f;
+	float spotter_fov_deg = 0.0f;
+	bool seat_spotter = false;
 };
+
+struct SeatSpotting {
+	std::span<const std::pair<std::string, double>> scalars;
+	uint32_t key = 0;
+};
+
+SeatSpotting seat_spotting_of(
+		const host::PresentationFrame &p_frame, const host::LevelVehicles *p_level, uint8_t p_own_slot);
 
 std::optional<sim::commo::OrderType> rose_command(const core::ui::CommoRoseEntry *p_entry, bool p_in_vehicle);
 
@@ -69,6 +85,8 @@ public:
 
 private:
 	std::optional<host::Spotter> spotter_;
+	std::optional<host::Spotter> seat_spotter_;
+	uint32_t seat_key_ = 0;
 	bool was_held_ = false;
 	double pressed_at_ = 0.0;
 	bool rose_ = false;

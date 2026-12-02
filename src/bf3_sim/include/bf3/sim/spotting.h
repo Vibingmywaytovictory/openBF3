@@ -9,7 +9,9 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace bf3::sim::spotting {
@@ -61,6 +63,7 @@ struct SpottingDef {
 	TargetDef target;
 };
 
+core::Result<SpotterDef> make_spotter_def(std::span<const std::pair<std::string, double>> p_spotting);
 core::Result<SpottingDef> make_spotting_def(const core::gameplay::SoldierDef &p_soldier);
 
 struct SpotTarget {

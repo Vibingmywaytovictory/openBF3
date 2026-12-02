@@ -86,6 +86,20 @@ size_t spot_subjects(const host::PresentationFrame &p_frame, uint64_t p_now_ns, 
 	return out;
 }
 
+SeatSpotting seat_spotting_of(
+		const host::PresentationFrame &p_frame, const host::LevelVehicles *p_level, uint8_t p_own_slot) {
+	const std::optional<host::PresentedSeat> seat = host::vehicle_seat_of(
+			std::span<const host::PresentedVehicle>(p_frame.vehicles.data(), p_frame.vehicle_count), p_own_slot);
+	if (!seat || p_level == nullptr || seat->spawner >= p_level->spawners.size()) {
+		return {};
+	}
+	const host::LevelVehicleKind &kind = p_level->kinds[p_level->spawners[seat->spawner].kind];
+	if (seat->seat >= kind.seat_defs.size()) {
+		return {};
+	}
+	return SeatSpotting{ kind.seat_defs[seat->seat].spotting, (uint32_t(seat->spawner) << 8) | seat->seat };
+}
+
 CommoFrameOutput CommoFrame::update(const CommoFrameInput &p_in) {
 	CommoFrameOutput out;
 	const host::PresentationFrame *f = p_in.frame;
@@ -102,6 +116,22 @@ CommoFrameOutput CommoFrame::update(const CommoFrameInput &p_in) {
 		}
 		spotter_.emplace(def->spotter);
 	}
+	// SOURCE: notes R2-E1 E (the client spotter is per entry, from the entry's own SpottingComponentData).
+	// INFERRED: a seat without one keeps the soldier's spotter. Settle: a note on spotting from an entry without one.
+	if (p_in.seat_spotting.empty() ||
+			core::gameplay::scalar_field(p_in.seat_spotting, "Excluded").value_or(0.0) != 0.0) {
+		seat_spotter_.reset();
+	} else if (!seat_spotter_ || seat_key_ != p_in.seat_key) {
+		seat_spotter_.reset();
+		seat_key_ = p_in.seat_key;
+		if (core::Result<sp::SpotterDef> def = sp::make_spotter_def(p_in.seat_spotting)) {
+			seat_spotter_.emplace(*def);
+		}
+	}
+	host::Spotter &spotter = seat_spotter_ ? *seat_spotter_ : *spotter_;
+	stats_.seat_spotter = seat_spotter_.has_value();
+	stats_.spotter_distance = spotter.def().distance;
+	stats_.spotter_fov_deg = spotter.def().fov_deg;
 	std::array<host::SpotSubject, net::kMaxSlots> subjects{};
 	const size_t n = spot_subjects(*f, p_in.now_ns, p_in.gunplay, subjects);
 	host::SpotterInput in;
@@ -143,22 +173,22 @@ CommoFrameOutput CommoFrame::update(const CommoFrameInput &p_in) {
 			// message naming the marker; no spot and no teammate order).
 			// STAND-IN: no gate before the pick; R13-SO-a A4's per-player test there is unconfirmed as the squad-leader
 			// test. Settle: R13-SO-a A4's checker.
-			if (spotter_->focus_press(p_in.now_s)) {
+			if (spotter.focus_press(p_in.now_s)) {
 				if (const std::optional<uint32_t> marker =
-								host::pick_focus_point(spotter_->def(), p_in.eye, p_in.view, p_in.focus_points)) {
+								host::pick_focus_point(spotter.def(), p_in.eye, p_in.view, p_in.focus_points)) {
 					out.focus = net::FocusPointRequest{ uint16_t(*marker) };
 					++stats_.focus_orders;
 				}
 			}
 		} else if (selected_) {
-			const std::optional<uint8_t> mate = host::order_teammate(spotter_->def(), in);
+			const std::optional<uint8_t> mate = host::order_teammate(spotter.def(), in);
 			out.order = net::OrderRequest{ *selected_, mate.value_or(net::kNoOrderTarget) };
 		}
 		selected_.reset();
 	}
 	was_held_ = p_in.held;
 	in.pressed = press;
-	host::SpotterOutput s = spotter_->update(in);
+	host::SpotterOutput s = spotter.update(in);
 	stats_.refused += s.refused ? 1u : 0u;
 	stats_.scans += s.scanned ? 1u : 0u;
 	if (s.spot) {

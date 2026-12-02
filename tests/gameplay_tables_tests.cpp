@@ -2883,6 +2883,10 @@ TEST_SUITE("tables-unlocks") {
 		summary("no grants", *plain);
 		summary("stats", stats);
 		CHECK_MESSAGE(stats.seats.size() == 2u, "vector 1: no stored stats, no seat 2");
+		for (size_t seat = 0; seat < stats.seats.size(); ++seat) {
+			std::printf("unlocks: stats: M1A2 seat %zu carries %s SpottingComponentData\n", seat,
+					stats.seats[seat].spotting.empty() ? "no" : "a");
+		}
 		CHECK(stats.components == plain->components);
 		CHECK(stats.weapons.size() == plain->weapons.size());
 		for (const VehicleWeaponDef &w : stats.weapons) {
@@ -2915,6 +2919,12 @@ TEST_SUITE("tables-unlocks") {
 			std::printf("unlocks: %s: %zu HUD switch terms on the commander's cameras of %zu switches\n", mode,
 					citv_switches, d.hud.switches.size());
 			CHECK_MESSAGE(citv_switches > 0, "R12-U-seat A2: the CITV camera's ACTIVE drives the HUD");
+			const std::vector<std::pair<std::string, double>> &spotting = d.seats[2].spotting;
+			CHECK_MESSAGE(scalar_field(spotting, "SpottingDistance") == std::optional<double>(1200.0),
+					"R12-U-seat A1: the seat's own spotter");
+			CHECK(scalar_field(spotting, "SpottingFov") == std::optional<double>(5.0));
+			CHECK(scalar_field(spotting, "TimeRequiredToPassiveSpot") == std::optional<double>(2.0));
+			CHECK(scalar_field(spotting, "PassiveSpottingTimeInterval") == std::optional<double>(1.0));
 			CHECK_MESSAGE(weapon(d, "M1A2 Coax LMG") == nullptr, "vector 2: no client selection, no coax");
 		}
 		const VehicleDef black = load("blacklist\nMbtTankCommander");

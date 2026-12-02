@@ -569,6 +569,11 @@ Result<VehicleDef> read_vehicle_def(
 			sweep.interval = static_cast<float>(number_or(node.data.data(), "ControllableSweepInterval", 0));
 			sweep.speed_threshold = static_cast<float>(number_or(node.data.data(), "ControllableSpeedThreshold", 0));
 			out.radar_sweeps.push_back(sweep);
+		} else if (node.data.is_a("SpottingComponentData")) {
+			// SOURCE: notes R2-E1 E (a SpottingComponentData under an entry is that entry's own spotter).
+			if (const int seat = seat_index(layout.enclosing(at, Role::Seat)); seat >= 0) {
+				out.seats[static_cast<size_t>(seat)].spotting = scalars(budget, node.data);
+			}
 		} else if (node.role == Role::ExitPoint) {
 			out.exit_points.push_back(model_transform(node.frame));
 		} else if (node.role == Role::Mesh) {
