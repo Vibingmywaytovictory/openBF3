@@ -2,6 +2,7 @@
 
 #include "level_session.h"
 
+#include "bf3/core/math.h"
 #include "bf3/core/util/format.h"
 #include "bf3/host/client_session.h"
 #include "bf3/net/protocol.h"
@@ -104,6 +105,38 @@ void BotVehiclesCheck::see_drawn(const host::PresentationFrame &p_frame, const B
 		on_entry_ += drawn_off_ < kSeatHipsMetres ? 1u : 0u;
 	}
 	last_roots_.assign(p_in.seat_roots.begin(), p_in.seat_roots.end());
+}
+
+// WHY: on a bot's first logically seated frame the crowd still draws his walking pose, so the drawn root must be the
+// last on-foot root, not the seat's.
+void BotVehiclesCheck::see_boarding(const host::PresentationFrame &p_frame, const BotVehiclesInputs &p_in) {
+	if (!p_in.drawn_root) {
+		return;
+	}
+	for (size_t i = 0; i < p_frame.player_count && i < p_frame.players.size(); ++i) {
+		const uint8_t slot = p_frame.players[i].slot;
+		sim::Vec3 root{};
+		bool seated = false, posed_seated = false;
+		if (!p_frame.players[i].bot || slot >= foot_seen_.size()) {
+			continue;
+		}
+		if (!p_in.drawn_root(slot, root, seated, posed_seated)) {
+			foot_seen_[slot] = 0;
+			continue;
+		}
+		if (!seated && !posed_seated) {
+			foot_root_[slot] = root;
+			foot_seen_[slot] = 1;
+			continue;
+		}
+		if (seated && !posed_seated && foot_seen_[slot] != 0) {
+			++boardings_;
+			const float off = core::vec::length(core::vec::sub(root, foot_root_[slot]));
+			boarding_worst_ = std::max(boarding_worst_, off);
+			boarding_held_ += off < kSeatHipsMetres ? 1u : 0u;
+		}
+		foot_seen_[slot] = 0;
+	}
 }
 
 bool BotVehiclesCheck::find_crew(const host::PresentationFrame &p_frame, const BotVehiclesInputs &p_in) {
@@ -236,6 +269,7 @@ bool BotVehiclesCheck::board_enemy_hull(Bf3LevelSession &r_session, const BotVeh
 bool BotVehiclesCheck::step(Bf3LevelSession &r_session, const BotVehiclesInputs &p_in, double p_delta) {
 	const host::PresentationFrame &f = r_session.frame();
 	t_ += p_delta;
+	see_boarding(f, p_in);
 	switch (phase_) {
 		case Phase::WaitSeated: {
 			seated_ = 0;
@@ -285,6 +319,9 @@ bool BotVehiclesCheck::step(Bf3LevelSession &r_session, const BotVehiclesInputs 
 			row("bot_drawn_seated", on_entry_ > 0 && on_entry_ == drawn_,
 					fmt("%u of %u bot-frames seated with the hips on the entry; last %.4f m, worst %.4f m off",
 							on_entry_, drawn_, double(drawn_off_), double(worst_off_)));
+			row("bot_drawn_boarding", boardings_ > 0 && boarding_held_ == boardings_,
+					fmt("%u of %u boardings drew the last on-foot root on the first seated frame; worst %.4f m off",
+							boarding_held_, boardings_, double(boarding_worst_)));
 			if (!shots_.empty() && p_in.shot) {
 				row("shot", p_in.shot(shots_ + "/bots_in_vehicle.png"), shots_ + "/bots_in_vehicle.png");
 			}

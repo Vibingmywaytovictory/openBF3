@@ -3,8 +3,10 @@
 #include "game_vehicles.h"
 
 #include "bf3/host/client_session.h"
+#include "bf3/net/protocol.h"
 #include "bf3/sim/sim_types.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <span>
@@ -18,6 +20,7 @@ class Bf3LevelSession;
 struct BotVehiclesInputs {
 	std::function<bool(const std::string &)> shot;
 	std::function<bool(uint8_t, sim::Vec3 &)> drawn_seated;
+	std::function<bool(uint8_t, sim::Vec3 &, bool &, bool &)> drawn_root;
 	std::span<const SeatedSoldierRoot> seat_roots;
 	const GameVehicles *vehicles = nullptr;
 	uint8_t own_slot = 0xFF;
@@ -38,6 +41,7 @@ private:
 	bool follow(const host::PresentationFrame &p_frame);
 	void see_drawn(const host::PresentationFrame &p_frame, const BotVehiclesInputs &p_in, int p_only = -1);
 	bool find_crew(const host::PresentationFrame &p_frame, const BotVehiclesInputs &p_in);
+	void see_boarding(const host::PresentationFrame &p_frame, const BotVehiclesInputs &p_in);
 	bool find_enemy_hull(const host::PresentationFrame &p_frame);
 	bool board_enemy_hull(Bf3LevelSession &r_session, const BotVehiclesInputs &p_in, double p_delta);
 
@@ -58,6 +62,11 @@ private:
 	uint32_t on_entry_ = 0;
 	float drawn_off_ = -1.0f;
 	float worst_off_ = 0.0f;
+	std::array<sim::Vec3, net::kMaxSlots> foot_root_{};
+	std::array<uint8_t, net::kMaxSlots> foot_seen_{};
+	uint32_t boardings_ = 0;
+	uint32_t boarding_held_ = 0;
+	float boarding_worst_ = 0.0f;
 	int crew_slot_ = -1;
 	size_t crew_seat_ = 0;
 	double crew_wait_ = 0.0;

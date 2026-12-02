@@ -1765,6 +1765,9 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 		in.drawn_seated = [&g](uint8_t p_slot, sim::Vec3 &r_at) {
 			return g.crowd != nullptr && g.crowd->seated_hips_at(p_slot, r_at);
 		};
+		in.drawn_root = [&g](uint8_t p_slot, sim::Vec3 &r_root, bool &r_seated, bool &r_posed_seated) {
+			return g.crowd != nullptr && g.crowd->drawn_root(p_slot, r_root, r_seated, r_posed_seated);
+		};
 		if (g.vehicles != nullptr) {
 			in.seat_roots = g.vehicles->seated_roots();
 		}

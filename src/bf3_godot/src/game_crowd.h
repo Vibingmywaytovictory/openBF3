@@ -92,6 +92,7 @@ public:
 	GameCrowdCorpse corpse_of(uint8_t p_slot) const;
 	bool vault_of(uint8_t p_slot, uint8_t &r_kind, float &r_seconds) const;
 	bool seated_hips_at(uint8_t p_slot, sim::Vec3 &r_hips) const;
+	bool drawn_root(uint8_t p_slot, sim::Vec3 &r_root, bool &r_seated, bool &r_posed_seated) const;
 	void shutdown();
 
 private:

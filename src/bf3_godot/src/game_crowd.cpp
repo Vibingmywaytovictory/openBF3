@@ -1237,6 +1237,22 @@ bool Bf3GameCrowd::seated_hips_at(uint8_t p_slot, sim::Vec3 &r_hips) const {
 	return true;
 }
 
+bool Bf3GameCrowd::drawn_root(uint8_t p_slot, sim::Vec3 &r_root, bool &r_seated, bool &r_posed_seated) const {
+	const Impl &m = *impl_;
+	if (!m.built || m.eval == nullptr || p_slot >= kSlotsPerTeam || !m.slots[p_slot].present) {
+		return false;
+	}
+	const Impl::Slot &s = m.slots[p_slot];
+	const uint32_t index = uint32_t(s.team) * kSlotsPerTeam + p_slot + uint32_t(s.lane) * kCamLaneOffset;
+	if (!m.eval->drawn(index)) {
+		return false;
+	}
+	r_root = { m.root_x[index].t.x, m.root_x[index].t.y, m.root_x[index].t.z };
+	r_seated = m.inputs[index].seated;
+	r_posed_seated = m.posed_seated[index] != 0;
+	return true;
+}
+
 GameCrowdStats Bf3GameCrowd::stats() const {
 	GameCrowdStats s = impl_->stats;
 	s.catalog_added = impl_->catalog_added;
