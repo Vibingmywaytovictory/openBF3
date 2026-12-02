@@ -5,6 +5,9 @@
 #include "bf3/ai/bot/infantry.h"
 #include "bf3/ai/interpreter/bap_interpreter.h"
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 
 namespace bf3::ai {
@@ -43,8 +46,11 @@ public:
 	int side() const override;
 	double time_increase() const override;
 	void set_information(const InformationManager *p_information) { information_ = p_information; }
+	void entry_dispatched(BAPStatementType p_type) override { ++entry_runs_[size_t(p_type)]; }
+	uint64_t entry_runs(BAPStatementType p_type) const { return entry_runs_[size_t(p_type)]; }
 
 private:
+	std::array<uint64_t, kBAPStatementTypeCount> entry_runs_{};
 	InfantryBody &body_;
 	const PlanInterpreter &interpreter_;
 	Bot *bot_ = nullptr;

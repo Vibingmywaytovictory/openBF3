@@ -1476,7 +1476,19 @@ TEST_SUITE("host-tdm-bots") {
 							(unsigned long long)st.medic_calls.load(), (unsigned long long)st.calls_answered.load(),
 							(unsigned long long)st.assists_given_up.load());
 					calls += st.medic_calls.load();
+					const uint64_t entries[] = { st.infantry_move_entries.load(),
+						st.infantry_move_object_entries.load(), st.infantry_pose_entries.load(),
+						st.infantry_trigger_entries.load(), st.infantry_sense_entries.load() };
+					std::printf("  infantry plan entries: EntryInfanteryMoveTo %llu, EntryInfanteryMoveToObject %llu, "
+								"EntrySoldierPose %llu, EntryTrigger %llu, EntrySense %llu\n",
+							(unsigned long long)entries[0], (unsigned long long)entries[1],
+							(unsigned long long)entries[2], (unsigned long long)entries[3],
+							(unsigned long long)entries[4]);
+					for (const uint64_t dispatched : entries) {
+						CHECK(dispatched > 0u);
+					}
 				}
+				CHECK(runs[i].checks != nullptr);
 				CHECK(r.failure.empty());
 				CHECK(r.round_over);
 				CHECK(r.sight_violations == 0u);

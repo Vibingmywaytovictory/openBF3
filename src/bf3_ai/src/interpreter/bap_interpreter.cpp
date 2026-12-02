@@ -205,8 +205,11 @@ bool BAPInterpreter::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r_
 	const size_t lod = size_t(r_bot.lod_level());
 	if (valid(type) && lod < kBotLodLevelCount && (active_[lod] & type_bit(type)) != 0) {
 		const BAPEntry *const handler = entries_[size_t(type)][lod];
-		return handler == nullptr ? r_statement.execute(r_bot, r_ok, r_finished)
-								  : handler->execute(r_statement, r_bot, r_ok, r_finished);
+		if (handler == nullptr) {
+			return r_statement.execute(r_bot, r_ok, r_finished);
+		}
+		r_bot.entry_dispatched(type);
+		return handler->execute(r_statement, r_bot, r_ok, r_finished);
 	}
 	r_finished = true;
 	r_ok = false;

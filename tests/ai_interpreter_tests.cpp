@@ -223,6 +223,38 @@ TEST_SUITE("ai-interpreter") {
 		CHECK(plan.activity() == InfantryActivity::Idle);
 	}
 
+	TEST_CASE("infantry interpreter: the five statements a behaviour builds go to the infantry entries, and the plan "
+			  "counts each dispatch") {
+		const BAPInterpreter &interpreter = infantry_interpreter();
+		CHECK(dynamic_cast<const EntryInfanteryMoveTo *>(
+				interpreter.entry(BAPStatementType::MoveTo, BotLodLevel::Full)));
+		CHECK(dynamic_cast<const EntryInfanteryMoveToObject *>(
+				interpreter.entry(BAPStatementType::MoveToObject, BotLodLevel::Full)));
+		CHECK(dynamic_cast<const EntrySoldierPose *>(
+				interpreter.entry(BAPStatementType::SoldierPose, BotLodLevel::Full)));
+		CHECK(dynamic_cast<const EntryTrigger *>(interpreter.entry(BAPStatementType::Trigger, BotLodLevel::Full)));
+		CHECK(dynamic_cast<const EntrySense *>(interpreter.entry(BAPStatementType::Sense, BotLodLevel::Full)));
+
+		LogBody body;
+		StubBot stub;
+		BotPlan plan(body);
+		plan.clear(InfantryActivity::Fight);
+		for (BAPStatementType type : { BAPStatementType::MoveTo, BAPStatementType::MoveToObject,
+					 BAPStatementType::SoldierPose, BAPStatementType::Trigger, BAPStatementType::Sense }) {
+			REQUIRE(plan.add(type, args()));
+			CHECK(plan.entry_runs(type) == 0u);
+		}
+		CHECK(plan.execute(&stub));
+		CHECK(plan.execute(&stub));
+		for (BAPStatementType type : { BAPStatementType::MoveTo, BAPStatementType::MoveToObject,
+					 BAPStatementType::SoldierPose, BAPStatementType::Trigger, BAPStatementType::Sense }) {
+			CHECK(plan.entry_runs(type) == 2u);
+		}
+		CHECK(plan.entry_runs(BAPStatementType::Parallel) == 0u);
+		plan.clear(InfantryActivity::Idle);
+		CHECK(plan.entry_runs(BAPStatementType::MoveTo) == 2u);
+	}
+
 	TEST_CASE("EntryTrigger: it waits for its end time, presses while its start condition holds, releases on its stop "
 			  "condition, and a tap presses once then releases") {
 		LogBody body;

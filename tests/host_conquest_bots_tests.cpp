@@ -87,6 +87,7 @@ struct ConquestRun {
 	uint64_t patrol_redraws = 0;
 	uint64_t routed_orders = 0;
 	uint64_t defend_windows = 0, window_orders = 0, window_spots = 0, window_drops = 0, outside_spots = 0;
+	std::array<uint64_t, 5> infantry_entries{};
 	std::vector<int> area_point;
 	std::vector<std::string> log;
 };
@@ -238,6 +239,11 @@ ConquestRun run_conquest(const tt::TdmLevel &p_level, uint64_t p_seed) {
 	out.window_spots = stats != nullptr ? stats->squad_window_spots.load() : 0;
 	out.window_drops = stats != nullptr ? stats->squad_window_drops.load() : 0;
 	out.outside_spots = stats != nullptr ? stats->squad_outside_spots.load() : 0;
+	if (stats != nullptr) {
+		out.infantry_entries = { stats->infantry_move_entries.load(), stats->infantry_move_object_entries.load(),
+			stats->infantry_pose_entries.load(), stats->infantry_trigger_entries.load(),
+			stats->infantry_sense_entries.load() };
+	}
 	if (!r) {
 		out.error = r.error().message;
 		return out;
@@ -295,6 +301,17 @@ void check_seat_fire(const ConquestRun &p_run, uint64_t p_seed) {
 	CHECK(p_run.seat_hits > 0u);
 }
 
+void check_infantry_entries(const ConquestRun &p_run, uint64_t p_seed) {
+	const std::array<uint64_t, 5> &e = p_run.infantry_entries;
+	std::printf("host.tdm.conquest_bots: seed %llu: the infantry plans ran EntryInfanteryMoveTo %llu, "
+				"EntryInfanteryMoveToObject %llu, EntrySoldierPose %llu, EntryTrigger %llu and EntrySense %llu times\n",
+			(unsigned long long)p_seed, (unsigned long long)e[0], (unsigned long long)e[1], (unsigned long long)e[2],
+			(unsigned long long)e[3], (unsigned long long)e[4]);
+	for (const uint64_t dispatched : e) {
+		CHECK(dispatched > 0u);
+	}
+}
+
 void check_seed(uint64_t p_seed) {
 	tt::TdmLevel *level = load_conquest_bots_level_once();
 	if (level == nullptr) {
@@ -304,6 +321,7 @@ void check_seed(uint64_t p_seed) {
 	check_orders(run, p_seed);
 	CHECK((run.result.winner == 1 || run.result.winner == 2));
 	check_seat_fire(run, p_seed);
+	check_infantry_entries(run, p_seed);
 }
 }
 
@@ -398,6 +416,7 @@ TEST_SUITE("host-tdm-conquest-bots") {
 		const ConquestRun run = run_conquest(*level, 1);
 		check_orders(run, 1);
 		check_seat_fire(run, 1);
+		check_infantry_entries(run, 1);
 		REQUIRE_MESSAGE(run.error.empty(), run.error);
 		std::vector<int> paired;
 		for (size_t i = 0; i < level->bots->areas.size(); ++i) {

@@ -15,7 +15,12 @@
 #include "vehicles/bot_gunner.h"
 #include "vehicles/server_vehicles.h"
 
+#include <array>
+#include <atomic>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -44,6 +49,17 @@ std::string_view change_step_name(ai::ChangeStep p_step) {
 	return "none";
 }
 
+struct InfantryEntryCount {
+	ai::BAPStatementType type;
+	std::atomic<uint64_t> TdmBotStats::*field;
+};
+
+constexpr InfantryEntryCount kInfantryEntryCounts[] = { { ai::BAPStatementType::MoveTo,
+																&TdmBotStats::infantry_move_entries },
+	{ ai::BAPStatementType::MoveToObject, &TdmBotStats::infantry_move_object_entries },
+	{ ai::BAPStatementType::SoldierPose, &TdmBotStats::infantry_pose_entries },
+	{ ai::BAPStatementType::Trigger, &TdmBotStats::infantry_trigger_entries },
+	{ ai::BAPStatementType::Sense, &TdmBotStats::infantry_sense_entries } };
 }
 
 TdmBotActivity tdm_activity(ai::InfantryActivity p_activity) {
@@ -96,6 +112,7 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 	uint16_t last_yaw = 0;
 	uint64_t unplanned = 0;
 	std::optional<uint8_t> pressed_slot;
+	std::array<uint64_t, std::size(kInfantryEntryCounts)> entries_counted{};
 
 	const ServerView &view() const { return *body.shared->host.view; }
 	const BotFrame &f() const { return *frame; }
@@ -443,6 +460,13 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 	}
 
 	void acted(sim::Tick p_tick) override {
+		for (size_t i = 0; i < entries_counted.size(); ++i) {
+			const uint64_t runs = bot->plan().entry_runs(kInfantryEntryCounts[i].type);
+			if (runs != entries_counted[i]) {
+				body.shared->count(kInfantryEntryCounts[i].field, runs - entries_counted[i]);
+				entries_counted[i] = runs;
+			}
+		}
 		const ai::BotMainStats &st = bot->stats();
 		if (st.decisions == decisions) {
 			return;

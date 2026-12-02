@@ -190,6 +190,8 @@ public:
 	virtual void event_airborn() {}
 	// WHY: CarControl's and TankControl's action status reads the engine's traces and obstacles; the host answers them.
 	virtual VehicleMoveContext *vehicle_move() { return nullptr; }
+	// WHY: the host counts the entries a bot's plan hands its statements to; BF2's interpreter keeps no such count.
+	virtual void entry_dispatched(BAPStatementType) {}
 };
 
 class BotScript {
