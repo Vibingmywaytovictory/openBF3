@@ -1232,6 +1232,33 @@ TEST_SUITE("ai-squad") {
 		CHECK_FALSE(commanded.bots[7]->radio->peek_radio_message(asked));
 	}
 
+	TEST_CASE("AIEventCourier::eventPlayerKilled: the dead player's squad member leaves its formation slot "
+			  "(SquadMember::squadMemberKilled); a player without a member changes nothing") {
+		World world;
+		SquadServices services = world.services();
+		SquadManager manager(services);
+		for (const int id : { 1, 2 }) {
+			Player &player = world.add(id, true, { float(id), 0.0f, 0.0f });
+			player.team = 1;
+			manager.add_squad_member(id, 1);
+		}
+		SquadCoordinator &squad = manager.coordinator(1, 1);
+		int index = 0;
+		const SquadMember *const second = squad.squad_member(2, index);
+		REQUIRE(second != nullptr);
+		if (!squad.formation().is_in_formation(second->member_index())) {
+			squad.formation().join_formation(second->member_index());
+		}
+		REQUIRE(squad.formation().is_in_formation(second->member_index()));
+		AIEventCourier courier;
+		AiEventServices events;
+		events.squads = &manager;
+		courier.attach(events);
+		courier.event_player_killed(7, 1);
+		CHECK(squad.formation().is_in_formation(second->member_index()));
+		courier.event_player_killed(2, 1);
+		CHECK_FALSE(squad.formation().is_in_formation(second->member_index()));
+	}
 	TEST_CASE("SquadMember::avoidArtillery: within 40 m of its side's strike a bot flees at once to 45 m from the "
 			  "impact away through itself, of the other side's only after its warning delay, a later bot takes the "
 			  "side's remembered flee point, and the strike's end after 25 s ends the flight") {

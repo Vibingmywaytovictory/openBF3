@@ -466,6 +466,7 @@ void TdmStrategy::step(sim::Tick p_tick) {
 	sync_control_points();
 	sync_squads();
 	take_focus_orders();
+	notify_deaths();
 	choose_spawns();
 	for (uint32_t i = 0; i < tuning_.squad_updates_per_tick; ++i) {
 		squads_->update(p_tick);
@@ -527,6 +528,28 @@ void TdmStrategy::take_focus_orders() {
 		courier_.event_recieved_defend_squad_order(last->issuer);
 	} else {
 		courier_.event_recieved_attack_squad_order(last->issuer);
+	}
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/Main/AIEventCourier.cpp @c47317b (eventPlayerKilled reaches the squad member's
+// squadMemberKilled on a death; a man down is its own event).
+void TdmStrategy::notify_deaths() {
+	constexpr uint8_t kDead = 0, kAlive = 1, kDown = 2;
+	const ServerView &view = server_.view();
+	std::array<uint8_t, 64> down{};
+	for (const DownedSoldier &d : view.downed()) {
+		if (d.slot < down.size()) {
+			down[d.slot] = 1;
+		}
+	}
+	const size_t n = std::min(view.states().size(), lives_.size());
+	for (size_t s = 0; s < n; ++s) {
+		const uint8_t slot = uint8_t(s);
+		const uint8_t now = view.alive(slot) ? kAlive : down[s] != 0 ? kDown : kDead;
+		if (now == kDead && lives_[s] != kDead) {
+			courier_.event_player_killed(int(slot), int(view.team(slot)));
+		}
+		lives_[s] = now;
 	}
 }
 }

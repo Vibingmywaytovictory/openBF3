@@ -297,6 +297,13 @@ void SquadManager::set_squad_received_order(int p_type, int p_player_id) {
 	}
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/Main/AIEventCourier.cpp @c47317b (eventPlayerKilled: the side's squad member).
+void SquadManager::squad_member_killed(int p_player_id, int p_side) {
+	if (SquadMember *const member = squad_member(p_player_id, p_side)) {
+		member->squad_member_killed();
+	}
+}
+
 void SquadManager::player_joins_squad(int p_player_id, int p_squad, int p_side) {
 	if (p_squad == 0 || p_side < 1 || p_side > 2 || p_squad > coordinator_count(p_side) ||
 			squad_member(p_player_id, p_side) != nullptr || services_.world == nullptr) {

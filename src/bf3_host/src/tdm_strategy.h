@@ -93,6 +93,7 @@ private:
 			int p_side, int p_squad, ai::SquadOrder p_order, int p_area, const ai::Vec3 &p_position) const;
 	void choose_spawns();
 	void take_focus_orders();
+	void notify_deaths();
 
 	GameServer &server_;
 	TdmShared &shared_;
@@ -125,6 +126,7 @@ private:
 	uint64_t revision_ = UINT64_MAX;
 	ai::AIEventCourier courier_;
 	uint64_t focus_serial_ = 0;
+	std::array<uint8_t, 64> lives_{};
 };
 
 }

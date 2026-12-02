@@ -43,6 +43,7 @@ public:
 
 	void update(sim::Tick p_tick);
 	void update_formation_status();
+	void squad_member_killed();
 	bool position(Vec3 &r_position) const;
 	bool is_close_to_non_owned_target() const;
 	bool is_taking_flag() const;

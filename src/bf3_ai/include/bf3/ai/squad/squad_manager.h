@@ -57,6 +57,7 @@ public:
 
 	void set_squad_received_order(int p_type, int p_player_id) override;
 	void incoming_artillery(int p_side, const Vec2 &p_position) override;
+	void squad_member_killed(int p_player_id, int p_side) override;
 	void update_artillery_status(sim::Tick p_tick);
 	SquadArtillery &artillery() { return artillery_; }
 	void update_human_players(sim::Tick p_tick);

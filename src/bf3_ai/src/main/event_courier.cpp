@@ -25,9 +25,12 @@ void AIEventCourier::event_player_spawned(int p_player_id) {
 	}
 }
 
-void AIEventCourier::event_player_killed(int p_player_id, int) {
+void AIEventCourier::event_player_killed(int p_player_id, int p_side) {
 	if (services_.main != nullptr) {
 		services_.main->bot_manager().set_bot_is_dead(p_player_id);
+	}
+	if (services_.squads != nullptr) {
+		services_.squads->squad_member_killed(p_player_id, p_side);
 	}
 }
 

@@ -270,6 +270,14 @@ void SquadMember::switch_to_primary_weapon() {
 	}
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/SquadMember.cpp @c47317b (squadMemberKilled).
+void SquadMember::squad_member_killed() {
+	SquadFormation &formation = squad_->formation();
+	if (formation.is_in_formation(member_index_)) {
+		formation.leave_formation(member_index_);
+	}
+}
+
 void SquadMember::update_formation_status() {
 	SquadFormation &formation = squad_->formation();
 	const bool allowed = is_allowed_in_formation();
