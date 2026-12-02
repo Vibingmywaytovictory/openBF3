@@ -5,6 +5,7 @@
 #include "bf3/ai/actionplan/action_inline.h"
 #include "bf3/ai/actionplan/move_actions.h"
 #include "bf3/ai/interpreter/control_functions.h"
+#include "bf3/ai/interpreter/entry_helpers.h"
 #include "bf3/ai/interpreter/infantry_control.h"
 #include "bf3/ai/knowledge/information.h"
 #include "bf3/ai/knowledge/plug_ins.h"
@@ -19,12 +20,6 @@
 namespace bf3::ai {
 
 namespace {
-
-bool failed(bool &r_ok, bool &r_finished) {
-	r_finished = true;
-	r_ok = false;
-	return true;
-}
 
 float forward_speed(const Information &p_equipment, const IPIMobile &p_mobile) {
 	return core::vec::dot(p_mobile.speed(), p_equipment.facing());
@@ -53,13 +48,13 @@ bool move_step(const MoveRules &p_rules, BAPStatement &r_statement, PlanBot &r_b
 	// STAND-IN: a missing part, input or host context fails the step, where the pin reads some unguarded. Settle: none
 	// needed while every vehicle bot carries them.
 	if (move == nullptr || info == nullptr || input == nullptr || context == nullptr || context->memory == nullptr) {
-		return failed(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	const IPIMobile *const mobile = info->mobile();
 	const IPIPhysical *const physical = info->physical();
 	if (mobile == nullptr || physical == nullptr || (!p_rules.object && info->control_info() == nullptr) ||
 			(p_rules.object && plan_information(r_bot, move->object()) == nullptr)) {
-		return failed(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	r_ok = true;
 	r_finished = false;
@@ -136,10 +131,6 @@ float clamp_cos(float p_value) {
 	return std::max(std::min(p_value, 1.0f), -1.0f);
 }
 
-float sign_of(float p_value) {
-	return p_value > 0.0f ? 1.0f : (p_value < 0.0f ? -1.0f : 0.0f);
-}
-
 }
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/CarControl.cpp @c47317b (actionStatusDecision: the slow-down
@@ -179,7 +170,7 @@ bool EntryTankMoveToDirection::execute(BAPStatement &r_statement, PlanBot &r_bot
 	const Information *const info = plan_information(r_bot, r_bot.current_equipment());
 	PlanInput *const input = r_bot.input();
 	if (move == nullptr || info == nullptr || info->mobile() == nullptr || input == nullptr) {
-		return failed(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	if (move->is_finished(r_bot)) {
 		r_finished = true;
@@ -193,14 +184,14 @@ bool EntryTankMoveToDirection::execute(BAPStatement &r_statement, PlanBot &r_bot
 	Vec2 normal = heading_normal(facing);
 	normalize(normal);
 	const IPIMobile &mobile = *info->mobile();
-	const float signed_speed = sign_of(forward_speed(*info, mobile)) * mobile.speed_magnitude();
+	const float signed_speed = entry_sign(forward_speed(*info, mobile)) * mobile.speed_magnitude();
 	float target_angle = 0.0f;
 	float target_speed = 0.0f;
 	if (move->condition() != nullptr && move->condition()->evaluate(r_bot)) {
 		const Vec2 direction{ move->direction().x, move->direction().z };
 		const float dot = direction.x * normal.x + direction.y * normal.y;
 		target_angle = facing.x * direction.x + facing.y * direction.y > 0.0f ? std::acos(clamp_cos(dot)) - 1.5707964f
-																			  : sign_of(clamp_cos(dot)) * 1.5707964f;
+																			  : entry_sign(clamp_cos(dot)) * 1.5707964f;
 	} else {
 		Vec2 point{};
 		bool flag = false;
@@ -217,7 +208,7 @@ bool EntryTankMoveToDirection::execute(BAPStatement &r_statement, PlanBot &r_bot
 			direction.y *= inverse;
 		}
 		target_angle = std::acos(clamp_cos(direction.x * normal.x + direction.y * normal.y)) - 1.5707964f;
-		const float angle_sign = sign_of(target_angle);
+		const float angle_sign = entry_sign(target_angle);
 		const float facing_dot = facing.x * direction.x + facing.y * direction.y;
 		normalize(facing);
 		if (std::fabs(target_angle) > 0.87266463f || facing_dot < 0.0f) {

@@ -204,6 +204,7 @@ target_sources(bf3_ai PRIVATE
     src/interpreter/move_entries.cpp
     include/bf3/ai/interpreter/boat_entries.h
     src/interpreter/boat_entries.cpp
+    include/bf3/ai/interpreter/entry_helpers.h
     include/bf3/ai/interpreter/heli_entries.h
     src/interpreter/heli_entries.cpp
     include/bf3/ai/interpreter/plane_entries.h

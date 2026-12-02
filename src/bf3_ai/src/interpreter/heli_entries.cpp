@@ -6,6 +6,7 @@
 #include "bf3/ai/actionplan/move_actions.h"
 #include "bf3/ai/actionplan/vehicle_actions.h"
 #include "bf3/ai/actionplan/weapon_conditions.h"
+#include "bf3/ai/interpreter/entry_helpers.h"
 #include "bf3/ai/knowledge/information.h"
 #include "bf3/ai/knowledge/plug_ins.h"
 #include "bf3/ai/knowledge/weapon_info.h"
@@ -22,10 +23,6 @@ namespace bf3::ai {
 namespace {
 
 namespace vec = core::vec;
-
-float clamp_input(float p_value, float p_minimum, float p_maximum) {
-	return p_value < p_minimum ? p_minimum : (p_value > p_maximum ? p_maximum : p_value);
-}
 
 // STAND-IN: a helicopter without equipment, input, controls or a mobile part leaves its controls alone, where the
 // pin reads them unguarded. Settle: none needed while every flying bot carries them.
@@ -54,27 +51,12 @@ float altitude_at(const PlanBot &p_bot, const Vec3 &p_position) {
 	return map != nullptr ? map->altitude(p_position) : p_position.y;
 }
 
-float ground_at(const PlanBot &p_bot, const Vec3 &p_position) {
-	const AerialHeightMap *const map = p_bot.aerial_height_map();
-	return map != nullptr ? map->ground_height(p_position) : 0.0f;
-}
-
-Vec3 local_rotation(const Transform &p_t, const Vec3 &p_rotation) {
-	return { vec::dot(p_rotation, p_t.right), vec::dot(p_rotation, p_t.up), vec::dot(p_rotation, p_t.forward) };
-}
-
 Vec3 acceleration_since(const Vec3 &p_speed, Vec3 &r_previous, double p_dt) {
 	const float inverse = 1.0f / float(p_dt);
 	const Vec3 a{ (p_speed.x - r_previous.x) * inverse, (p_speed.y - r_previous.y) * inverse,
 		(p_speed.z - r_previous.z) * inverse };
 	r_previous = p_speed;
 	return a;
-}
-
-bool failed(bool &r_ok, bool &r_finished) {
-	r_finished = true;
-	r_ok = false;
-	return true;
 }
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/HeliControl.cpp @c47317b (avoidRight: twelve 22 m samples
@@ -228,7 +210,7 @@ float heli_keep_height(PlanBot &r_bot, float p_clearance, float p_minimum_height
 	const Transform &t = h.info->transformation();
 	float highest = -999999.0f;
 	for (int i = 0; i < 5; ++i) {
-		highest = std::max(highest, ground_at(r_bot, vec::add(vec::scale(speed, float(i)), t.trans)));
+		highest = std::max(highest, aerial_ground_at(r_bot, vec::add(vec::scale(speed, float(i)), t.trans)));
 	}
 	const float height = std::max(p_clearance + highest, p_minimum_height);
 	heli_goto_height(r_bot, height, p_rotational_speed);
@@ -431,7 +413,7 @@ bool EntryHeliMoveTo::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r
 	BAPAMoveTo3d *const move = dynamic_cast<BAPAMoveTo3d *>(&r_statement);
 	const Information *const info = plan_information(r_bot, r_bot.current_equipment());
 	if (move == nullptr || info == nullptr || info->mobile() == nullptr) {
-		return failed(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	if (move->is_finished(r_bot)) {
 		r_finished = true;
@@ -451,7 +433,7 @@ bool EntryHeliMoveToDirection::execute(BAPStatement &r_statement, PlanBot &r_bot
 	BAPAMoveTo3dDirection *const move = dynamic_cast<BAPAMoveTo3dDirection *>(&r_statement);
 	const Information *const info = plan_information(r_bot, r_bot.current_equipment());
 	if (move == nullptr || info == nullptr || info->mobile() == nullptr) {
-		return failed(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	if (move->is_finished(r_bot)) {
 		r_finished = true;
@@ -473,7 +455,7 @@ bool EntryHeliMoveToObject::execute(BAPStatement &r_statement, PlanBot &r_bot, b
 	BAPAMoveTo3dObject *const move = dynamic_cast<BAPAMoveTo3dObject *>(&r_statement);
 	const Information *const info = plan_information(r_bot, r_bot.current_equipment());
 	if (move == nullptr || info == nullptr || info->mobile() == nullptr) {
-		return failed(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	const bool finished = move->is_finished(r_bot);
 	const Vec3 acceleration =
@@ -491,7 +473,7 @@ bool EntryHeliMoveAwayFromObject::execute(
 	const Information *const info = plan_information(r_bot, r_bot.current_equipment());
 	if (move == nullptr || info == nullptr || info->mobile() == nullptr ||
 			plan_information(r_bot, move->object()) == nullptr) {
-		return failed(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	const Transform &t = info->transformation();
 	const Vec3 acceleration =
@@ -508,8 +490,6 @@ bool EntryHeliMoveAwayFromObject::execute(
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/EntryHeliAimAt.cpp @c47317b (accuracy 0.5, an indirect
 // weapon's 0.75 from a still shooter on a ground target, the pitch rate held to 0.1 per second).
 bool EntryHeliAimAt::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r_ok, bool &r_finished) const {
-	constexpr float kPi = 3.1415927f;
-	constexpr float kHalfPi = 1.5707964f;
 	BAPAAimAt3d &aim = static_cast<BAPAAimAt3d &>(r_statement);
 	r_ok = true;
 	r_finished = aim.condition().evaluate(r_bot);
@@ -518,16 +498,16 @@ bool EntryHeliAimAt::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r_
 	// STAND-IN: equipment without an active weapon or a mobile part fails the aim, where the pin reads them unguarded.
 	// Settle: none needed while every flying bot's equipment carries both.
 	if (info == nullptr || weapon == nullptr || info->mobile() == nullptr) {
-		aim.errors[0] = kPi;
-		return failed(r_ok, r_finished);
+		aim.errors[0] = kEntryPi;
+		return entry_failed(r_ok, r_finished);
 	}
 	const IPIMobile &mobile = *info->mobile();
 	const Information *target = nullptr;
 	if (aim.aim_at_type() == AimAtType::Object) {
 		target = plan_information(r_bot, static_cast<const BAPAAimAtObject3d &>(aim).target());
 		if (target == nullptr) {
-			aim.errors[0] = kPi;
-			return failed(r_ok, r_finished);
+			aim.errors[0] = kEntryPi;
+			return entry_failed(r_ok, r_finished);
 		}
 	}
 	// STAND-IN: a point aim counts as a ground target, where the pin reads the null target of a point aim (a shipped
@@ -556,28 +536,15 @@ bool EntryHeliAimAt::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r_
 	} else if (aim.vector_to_target(info->position(), direction)) {
 		normalize(direction);
 	} else {
-		return failed(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	const Vec3 acceleration = acceleration_since(mobile.speed(), aim.previous_velocity, r_bot.time_increase());
 	// INFERRED: the projectile origin is a rigid frame, so the pin's inverse of it is its transpose. Settle: a BF2
 	// weapon whose projectile origin carries scale.
 	const Vec3 local = local_rotation(shot.origin, direction);
 	const Transform &t = info->transformation();
-	const Vec3 steering =
-			vec::add(vec::add(vec::scale(t.right, local.x), vec::scale(t.up, local.y)), vec::scale(t.forward, local.z));
-	if (aim.is_aim_vec_valid()) {
-		const Transform &w = weapon->absolute_transformation();
-		const float pitch = std::acos(clamp_input(vec::dot(firing, w.up), -1.0f, 1.0f)) - kHalfPi;
-		float yaw = std::acos(clamp_input(vec::dot(firing, w.right), -1.0f, 1.0f)) - kHalfPi;
-		if (vec::dot(firing, w.forward) < 0.0f) {
-			yaw = (yaw < 0.0f ? -kPi : kPi) - yaw;
-		}
-		aim.errors[1] = pitch;
-		aim.errors[0] = yaw;
-	} else {
-		aim.errors[1] = kPi;
-		aim.errors[0] = kPi;
-	}
+	const Vec3 steering = world_rotation(t, local);
+	weapon_aim_errors(aim, *weapon, firing);
 	aim.facing = info->facing();
 	aim.right = t.right;
 	aim.up = t.up;
@@ -595,7 +562,7 @@ bool EntryHeliResetControls::execute(BAPStatement &r_statement, PlanBot &r_bot, 
 	if (reset.has_single_input()) {
 		PlanInput *const input = r_bot.input();
 		if (input == nullptr) {
-			return failed(r_ok, r_finished);
+			return entry_failed(r_ok, r_finished);
 		}
 		input->set_input(reset.input(), 0.0f);
 	} else {

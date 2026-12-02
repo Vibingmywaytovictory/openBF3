@@ -4,6 +4,7 @@
 
 #include "bf3/ai/actionplan/action_inline.h"
 #include "bf3/ai/actionplan/vehicle_actions.h"
+#include "bf3/ai/interpreter/entry_helpers.h"
 #include "bf3/ai/knowledge/information.h"
 #include "bf3/ai/knowledge/plug_ins.h"
 #include "bf3/ai/vehicle/car_control.h"
@@ -15,12 +16,6 @@
 namespace bf3::ai {
 
 namespace {
-
-bool failed(bool &r_ok, bool &r_finished) {
-	r_finished = true;
-	r_ok = false;
-	return true;
-}
 
 float forward_speed(const Information &p_equipment, const IPIMobile &p_mobile) {
 	return core::vec::dot(p_mobile.speed(), p_equipment.facing());
@@ -74,13 +69,13 @@ bool EntryTankTurnTo::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r
 	const Information *const info = plan_information(r_bot, r_bot.current_equipment());
 	PlanInput *const input = r_bot.input();
 	if (info == nullptr || input == nullptr) {
-		return failed(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	const IPIMobile *const mobile = info->mobile();
 	const IPIControlInfo *const control_info = info->control_info();
 	if (mobile == nullptr || control_info == nullptr || control_info->controls() == nullptr ||
 			info->physical() == nullptr) {
-		return failed(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	const Vec3 target = turn.direction(r_ok);
 	if (!r_ok) {
@@ -117,14 +112,14 @@ bool EntryTankResetControls::execute(BAPStatement &r_statement, PlanBot &r_bot, 
 	const BAPAResetControls &reset = static_cast<const BAPAResetControls &>(r_statement);
 	PlanInput *const input = r_bot.input();
 	if (input == nullptr) {
-		return failed(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	if (reset.has_single_input()) {
 		return single_input(reset, *input, r_ok, r_finished);
 	}
 	const Information *const info = plan_information(r_bot, r_bot.current_equipment());
 	if (info == nullptr || info->mobile() == nullptr) {
-		return failed(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	r_finished = true;
 	r_ok = tank_reset_controls(
@@ -136,14 +131,14 @@ bool EntryCarResetControls::execute(BAPStatement &r_statement, PlanBot &r_bot, b
 	const BAPAResetControls &reset = static_cast<const BAPAResetControls &>(r_statement);
 	PlanInput *const input = r_bot.input();
 	if (input == nullptr) {
-		return failed(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	if (reset.has_single_input()) {
 		return single_input(reset, *input, r_ok, r_finished);
 	}
 	const Information *const info = plan_information(r_bot, r_bot.current_equipment());
 	if (info == nullptr || info->mobile() == nullptr) {
-		return failed(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	r_finished = true;
 	r_ok = car_reset_controls(
@@ -156,7 +151,7 @@ bool EntryInfanteryResetControls::execute(
 	const BAPAResetControls &reset = static_cast<const BAPAResetControls &>(r_statement);
 	PlanInput *const input = r_bot.input();
 	if (input == nullptr) {
-		return failed(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	if (reset.has_single_input()) {
 		input->set_input(reset.input(), 0.0f);

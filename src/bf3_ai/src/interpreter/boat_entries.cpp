@@ -5,6 +5,7 @@
 #include "bf3/ai/actionplan/move_actions.h"
 #include "bf3/ai/actionplan/vehicle_actions.h"
 #include "bf3/ai/interpreter/control_functions.h"
+#include "bf3/ai/interpreter/entry_helpers.h"
 #include "bf3/ai/interpreter/infantry_control.h"
 #include "bf3/ai/interpreter/move_entries.h"
 #include "bf3/ai/knowledge/information.h"
@@ -19,32 +20,18 @@ namespace bf3::ai {
 
 namespace {
 
-float sign_of(float p_value) {
-	return p_value > 0.0f ? 1.0f : (0.0f > p_value ? -1.0f : 0.0f);
-}
-
-float clamp(float p_value, float p_minimum, float p_maximum) {
-	return p_minimum > p_value ? p_minimum : (p_value > p_maximum ? p_maximum : p_value);
-}
-
 float mapped(const PlanInput &p_input, PlayerInputMap p_control) {
 	return p_input.is_mapped(p_control) ? p_input.input(p_control) : 0.0f;
 }
 
 float clamp_cos(float p_value) {
-	return clamp(p_value, -1.0f, 1.0f);
-}
-
-bool failed(bool &r_ok, bool &r_finished) {
-	r_finished = true;
-	r_ok = false;
-	return true;
+	return clamp_input(p_value, -1.0f, 1.0f);
 }
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/BoatControl.cpp @c47317b (the brake throttle
 // -sign(v) * log10(|v| * 9 + 1)).
 float brake_throttle(float p_forward_speed) {
-	return -sign_of(p_forward_speed) * std::log10(std::fabs(p_forward_speed) * 9.0f + 1.0f);
+	return -entry_sign(p_forward_speed) * std::log10(std::fabs(p_forward_speed) * 9.0f + 1.0f);
 }
 
 int move_to_status(PlanBot &r_bot) {
@@ -74,7 +61,7 @@ bool boat_speed_control(PlanBot &r_bot, const Information &p_equipment, const Ve
 		float turn = normal.x * p_direction.x + normal.y * p_direction.y;
 		const float alignment = facing.x * p_direction.x + facing.y * p_direction.y;
 		if (alignment <= 0.0f) {
-			turn = sign_of(turn);
+			turn = entry_sign(turn);
 		}
 		const float forward_speed = core::vec::dot(mobile->speed(), t.forward);
 		r_input.set_input(PlayerInputMap::Yaw, 0.0f);
@@ -82,7 +69,7 @@ bool boat_speed_control(PlanBot &r_bot, const Information &p_equipment, const Ve
 		if (alignment > 0.996f) {
 			float brake = 0.0f;
 			if (std::fabs(forward_speed) > 1.0f) {
-				brake = -sign_of(forward_speed);
+				brake = -entry_sign(forward_speed);
 			} else if (std::fabs(forward_speed) > 0.03f) {
 				brake = brake_throttle(forward_speed);
 			}
@@ -90,11 +77,11 @@ bool boat_speed_control(PlanBot &r_bot, const Information &p_equipment, const Ve
 			return true;
 		}
 		if (std::fabs(forward_speed) > 3.0f) {
-			r_input.set_input(PlayerInputMap::Throttle, -sign_of(forward_speed));
+			r_input.set_input(PlayerInputMap::Throttle, -entry_sign(forward_speed));
 		} else if (std::fabs(throttle) != 1.0f) {
-			r_input.set_input(PlayerInputMap::Throttle, sign_of(forward_speed));
+			r_input.set_input(PlayerInputMap::Throttle, entry_sign(forward_speed));
 		}
-		r_input.set_input(PlayerInputMap::Yaw, sign_of(turn) * sign_of(forward_speed));
+		r_input.set_input(PlayerInputMap::Yaw, entry_sign(turn) * entry_sign(forward_speed));
 		return true;
 	}
 	if (p_speed_fraction != p_selected_fraction && speed_magnitude > 1.0f) {
@@ -106,11 +93,12 @@ bool boat_speed_control(PlanBot &r_bot, const Information &p_equipment, const Ve
 	float throttle =
 			mapped(r_input, controller != nullptr ? controller->drive_throttle_control() : PlayerInputMap::Throttle);
 	simple_reg(target_speed - speed_magnitude, r_move.previous_speed() - speed_magnitude, throttle);
-	const float turn = clamp(
-			std::sin(clamp(p_angle, -1.5707964f, 1.5707964f)) - clamp(yaw_speed, -1.0f, 1.0f) * 0.1f, -1.0f, 1.0f);
+	const float turn = clamp_input(
+			std::sin(clamp_input(p_angle, -1.5707964f, 1.5707964f)) - clamp_input(yaw_speed, -1.0f, 1.0f) * 0.1f, -1.0f,
+			1.0f);
 	r_move.set_previous_heading(facing);
 	r_move.set_previous_speed(speed_magnitude);
-	r_input.set_input(PlayerInputMap::Yaw, sign_of(turn) * std::log10(std::fabs(turn) * 9.0f + 1.0f));
+	r_input.set_input(PlayerInputMap::Yaw, entry_sign(turn) * std::log10(std::fabs(turn) * 9.0f + 1.0f));
 	r_input.set_input(PlayerInputMap::Throttle, throttle);
 	return true;
 }
@@ -180,10 +168,10 @@ bool boat_move(BAPStatement &r_statement, PlanBot &r_bot, bool p_object, bool &r
 	r_finished = false;
 	if (move == nullptr || input == nullptr || info == nullptr || info->mobile() == nullptr ||
 			info->physical() == nullptr) {
-		return failed(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	if (p_object ? plan_information(r_bot, move->object()) == nullptr : info->control_info() == nullptr) {
-		return failed(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	if (move->is_finished(r_bot)) {
 		r_finished = true;
@@ -235,7 +223,7 @@ bool EntryBoatMoveToDirection::execute(BAPStatement &r_statement, PlanBot &r_bot
 	const Information *const info = plan_information(r_bot, r_bot.current_equipment());
 	PlanInput *const input = r_bot.input();
 	if (move == nullptr || info == nullptr || info->mobile() == nullptr || input == nullptr) {
-		return failed(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	if (move->is_finished(r_bot)) {
 		r_finished = true;
@@ -245,7 +233,7 @@ bool EntryBoatMoveToDirection::execute(BAPStatement &r_statement, PlanBot &r_bot
 	r_finished = false;
 	const IPIMobile &mobile = *info->mobile();
 	const Vec3 forward = info->transformation().forward;
-	const float signed_speed = sign_of(core::vec::dot(forward, mobile.speed())) * mobile.speed_magnitude();
+	const float signed_speed = entry_sign(core::vec::dot(forward, mobile.speed())) * mobile.speed_magnitude();
 	const float radius = mobile.turn_radius();
 	Vec2 point{};
 	bool flag = false;
@@ -270,7 +258,7 @@ bool EntryBoatMoveToDirection::execute(BAPStatement &r_statement, PlanBot &r_bot
 	} else {
 		target_angle = std::acos(clamp_cos(direction.x * normal.x + direction.y * normal.y)) - 1.5707964f;
 		if (direction.x * facing.x + direction.y * facing.y < 0.0f) {
-			target_angle = sign_of(target_angle) * 3.1415927f - target_angle;
+			target_angle = entry_sign(target_angle) * 3.1415927f - target_angle;
 		}
 		if (move->direction_slot_10() == 1 || std::fabs(target_angle) < 0.18325958f) {
 			move->set_direction_slot_11(1);
@@ -299,7 +287,7 @@ bool EntryBoatResetControls::execute(BAPStatement &r_statement, PlanBot &r_bot, 
 	if (reset.has_single_input()) {
 		PlanInput *const input = r_bot.input();
 		if (input == nullptr) {
-			return failed(r_ok, r_finished);
+			return entry_failed(r_ok, r_finished);
 		}
 		input->set_input(reset.input(), 0.0f);
 		r_ok = true;

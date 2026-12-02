@@ -7,6 +7,7 @@
 #include "bf3/ai/actionplan/vehicle_actions.h"
 #include "bf3/ai/actionplan/weapon_conditions.h"
 #include "bf3/ai/interpreter/control_functions.h"
+#include "bf3/ai/interpreter/entry_helpers.h"
 #include "bf3/ai/interpreter/infantry_control.h"
 #include "bf3/ai/knowledge/information.h"
 #include "bf3/ai/knowledge/plug_ins.h"
@@ -23,17 +24,7 @@ namespace {
 
 namespace vec = core::vec;
 
-constexpr float kPi = 3.1415927f;
-constexpr float kHalfPi = 1.5707964f;
 constexpr float kTwoPi = 6.2831855f;
-
-float clamp_plane(float p_value, float p_minimum, float p_maximum) {
-	return p_value < p_minimum ? p_minimum : (p_value > p_maximum ? p_maximum : p_value);
-}
-
-float plane_sign(float p_value) {
-	return p_value > 0.0f ? 1.0f : (p_value < 0.0f ? -1.0f : 0.0f);
-}
 
 float plane_impulse(float p_value) {
 	if (p_value < 0.0f && p_value > -0.15f) {
@@ -47,22 +38,6 @@ float plane_impulse(float p_value) {
 
 float plane_log_response(float p_value) {
 	return p_value < 0.0f ? -std::log10(1.0f - p_value * 9.0f) : std::log10(1.0f + p_value * 9.0f);
-}
-
-Vec3 rotate_into(const Transform &p_t, const Vec3 &p_value) {
-	return { vec::dot(p_value, p_t.right), vec::dot(p_value, p_t.up), vec::dot(p_value, p_t.forward) };
-}
-
-Vec3 rotate_out(const Transform &p_t, const Vec3 &p_local) {
-	return vec::add(vec::add(vec::scale(p_t.right, p_local.x), vec::scale(p_t.up, p_local.y)),
-			vec::scale(p_t.forward, p_local.z));
-}
-
-// STAND-IN: a plane bot without the level's aerial height map reads ground at 0 m. Settle: none needed while every
-// flying bot has the level's map.
-float ground_under(const PlanBot &p_bot, const Vec3 &p_position) {
-	const AerialHeightMap *const map = p_bot.aerial_height_map();
-	return map != nullptr ? map->ground_height(p_position) : 0.0f;
 }
 
 // STAND-IN: equipment without a mobile part, control info or the bot's input leaves the plane alone, where the pin
@@ -87,28 +62,6 @@ Plane plane_of(PlanBot &r_bot) {
 	return p;
 }
 
-bool failed(bool &r_ok, bool &r_finished) {
-	r_finished = true;
-	r_ok = false;
-	return true;
-}
-
-void aim_errors(BAPAAimAt3d &r_aim, const WeaponInfo &p_weapon, const Vec3 &p_firing) {
-	if (!r_aim.is_aim_vec_valid()) {
-		r_aim.errors[1] = kPi;
-		r_aim.errors[0] = kPi;
-		return;
-	}
-	const Transform &w = p_weapon.absolute_transformation();
-	const float pitch = std::acos(clamp_plane(vec::dot(p_firing, w.up), -1.0f, 1.0f)) - kHalfPi;
-	float yaw = std::acos(clamp_plane(vec::dot(p_firing, w.right), -1.0f, 1.0f)) - kHalfPi;
-	if (vec::dot(p_firing, w.forward) < 0.0f) {
-		yaw = (yaw < 0.0f ? -kPi : kPi) - yaw;
-	}
-	r_aim.errors[1] = pitch;
-	r_aim.errors[0] = yaw;
-}
-
 }
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/PlaneControl.cpp @c47317b (towardsPoint: a take-off point
@@ -128,7 +81,7 @@ bool plane_towards_point(
 	const float dz = t.trans.z - p_target.z;
 	const float horizontal_sq = dx * dx + dz * dz;
 	if (horizontal_sq < 10000.0f) {
-		const float ground = ground_under(r_bot, p_target) + p_clearance;
+		const float ground = aerial_ground_at(r_bot, p_target) + p_clearance;
 		const float floor = ground > t.trans.y ? ground : t.trans.y;
 		const float raised = (p_target.y - floor) * horizontal_sq * 0.0001f + floor;
 		if (raised > p_target.y) {
@@ -207,7 +160,7 @@ bool plane_aim_at_direction(PlanBot &r_bot, const Information &p_equipment, cons
 		const float step = float(i);
 		const Vec3 sample{ step * velocity.x * 0.25f + t.trans.x, velocity.y * step * 0.25f + t.trans.y,
 			velocity.z * step * 0.25f + t.trans.z };
-		const float above_ground = sample.y - ground_under(r_bot, sample);
+		const float above_ground = sample.y - aerial_ground_at(r_bot, sample);
 		if (lowest > above_ground) {
 			lowest = above_ground;
 		}
@@ -241,17 +194,17 @@ bool plane_towards_direction(const Vec3 &p_wanted, PlanInput &r_input, const Tra
 	normalize(level_right);
 	const Vec3 level_up = vec::cross(forward, level_right);
 	const bool behind = vec::dot(forward, direction) < 0.0f;
-	const Vec3 rotation = rotate_into(p_transformation, p_mobile.rotational_speed());
+	const Vec3 rotation = local_rotation(p_transformation, p_mobile.rotational_speed());
 	const float upright = vec::dot(up, level_up);
 	float bank = vec::dot(right, level_up);
 	const float ratio = p_height_error / (p_clearance - 10.0f);
-	const float altitude_factor = clamp_plane(plane_sign(ratio) * ratio * ratio, 0.0f, 1.0f);
+	const float altitude_factor = clamp_input(entry_sign(ratio) * ratio * ratio, 0.0f, 1.0f);
 	const float blend = 1.0f - altitude_factor;
 	float pitch = altitude_factor + altitude_factor;
-	const float speed_fraction = clamp_plane(p_speed / 43.0f, 0.0f, 1.0f);
-	const float exponential = std::exp(clamp_plane((1.0f - speed_fraction) * 2.302585125f, -10.0f, 10.0f));
+	const float speed_fraction = clamp_input(p_speed / 43.0f, 0.0f, 1.0f);
+	const float exponential = std::exp(clamp_input((1.0f - speed_fraction) * 2.302585125f, -10.0f, 10.0f));
 	const float climb = ((exponential - 1.0f) / 9.0f) * -0.833f + 0.333f;
-	const float climb_limit = clamp_plane(climb, -1.0f, p_controls.max_climb_angle());
+	const float climb_limit = clamp_input(climb, -1.0f, p_controls.max_climb_angle());
 	float pitch_limit = 1.0f;
 	if (level_up.y > 0.0f) {
 		if (forward.y > 0.0f) {
@@ -272,10 +225,10 @@ bool plane_towards_direction(const Vec3 &p_wanted, PlanInput &r_input, const Tra
 	float yaw = 0.0f;
 	if (!p_taking_off) {
 		const float wanted_yaw = vec::dot(level_right, direction);
-		yaw = behind ? plane_sign(wanted_yaw) : wanted_yaw;
+		yaw = behind ? entry_sign(wanted_yaw) : wanted_yaw;
 	}
 	if (p_aiming && pitch < 0.0f && vec::dot(forward, direction) > 0.9f && yaw < 0.1f) {
-		pitch = -clamp_plane(std::log10(1.0f - pitch * 18.0f), 0.3f, 1.0f);
+		pitch = -clamp_input(std::log10(1.0f - pitch * 18.0f), 0.3f, 1.0f);
 	}
 	if (climb_limit < forward.y) {
 		const float limited = -std::log10(1.0f + (forward.y - climb_limit) * 9.0f);
@@ -283,24 +236,24 @@ bool plane_towards_direction(const Vec3 &p_wanted, PlanInput &r_input, const Tra
 			pitch = limited;
 		}
 	}
-	pitch = clamp_plane(pitch + clamp_plane(rotation.x, -1.0f, 1.0f), -1.0f, 1.0f);
-	yaw = clamp_plane(yaw - clamp_plane(rotation.y, -1.0f, 1.0f) * 0.1f, -1.0f, 1.0f);
+	pitch = clamp_input(pitch + clamp_input(rotation.x, -1.0f, 1.0f), -1.0f, 1.0f);
+	yaw = clamp_input(yaw - clamp_input(rotation.y, -1.0f, 1.0f) * 0.1f, -1.0f, 1.0f);
 	const float max_roll = p_controls.max_roll_angle();
 	const float pitch_input = -(vec::dot(up, level_right) * yaw + upright * pitch) * 4.0f;
 	const float pitch_bank = vec::dot(right, level_up) * pitch;
 	const float yaw_input = pitch_bank + pitch_bank + vec::dot(right, level_right) * yaw;
 	if (upright < 0.0f) {
-		bank = plane_sign(bank) * 2.0f - bank;
+		bank = entry_sign(bank) * 2.0f - bank;
 	}
-	const float angle = std::asin(clamp_plane(yaw, -1.0f, 1.0f));
+	const float angle = std::asin(clamp_input(yaw, -1.0f, 1.0f));
 	const float wanted_bank = kUseAngle ? angle * 3.0f : yaw + yaw;
 	const float roll_input =
-			clamp_plane(rotation.z, -1.0f, 1.0f) * 0.5f + (bank + clamp_plane(wanted_bank, -max_roll, max_roll));
+			clamp_input(rotation.z, -1.0f, 1.0f) * 0.5f + (bank + clamp_input(wanted_bank, -max_roll, max_roll));
 	const float roll =
-			plane_impulse(clamp_plane(plane_log_response(clamp_plane(roll_input, -1.0f, 1.0f)), -1.0f, 1.0f));
-	const float turn = plane_impulse(clamp_plane(plane_log_response(clamp_plane(yaw_input, -1.0f, 1.0f)), -1.0f, 1.0f));
-	const float pitch_output = clamp_plane(clamp_plane(pitch_input, -1.0f, 1.0f), -1.0f, 1.0f);
-	r_input.set_input(p_controls.drive_throttle_control(), clamp_plane(throttle, 0.0f, 1.0f));
+			plane_impulse(clamp_input(plane_log_response(clamp_input(roll_input, -1.0f, 1.0f)), -1.0f, 1.0f));
+	const float turn = plane_impulse(clamp_input(plane_log_response(clamp_input(yaw_input, -1.0f, 1.0f)), -1.0f, 1.0f));
+	const float pitch_output = clamp_input(clamp_input(pitch_input, -1.0f, 1.0f), -1.0f, 1.0f);
+	r_input.set_input(p_controls.drive_throttle_control(), clamp_input(throttle, 0.0f, 1.0f));
 	r_input.set_input(p_controls.drive_pitch_control(), pitch_output);
 	r_input.set_input(p_controls.drive_roll_control(), roll);
 	r_input.set_input(p_controls.drive_turn_control(), turn);
@@ -318,10 +271,10 @@ bool plane_roll(float p_wanted_roll, PlanInput &r_input, const Transform &p_tran
 	float roll_input = r_input.mapped_input(p_controls.drive_roll_control());
 	const Vec3 up = p_transformation.up;
 	const Vec3 right = p_transformation.right;
-	const float first_pitch = std::acos(clamp_plane(vec::dot(up, p_reference_forward), -1.0f, 1.0f)) - kHalfPi;
-	const float second_pitch = std::acos(clamp_plane(vec::dot(up, p_reference_forward), -1.0f, 1.0f)) - kHalfPi;
-	const Vec3 local_up = rotate_into(p_transformation, { 0.0f, 1.0f, 0.0f });
-	const float elevation = std::asin(clamp_plane(local_up.z, -1.0f, 1.0f));
+	const float first_pitch = std::acos(clamp_input(vec::dot(up, p_reference_forward), -1.0f, 1.0f)) - kEntryHalfPi;
+	const float second_pitch = std::acos(clamp_input(vec::dot(up, p_reference_forward), -1.0f, 1.0f)) - kEntryHalfPi;
+	const Vec3 local_up = local_rotation(p_transformation, { 0.0f, 1.0f, 0.0f });
+	const float elevation = std::asin(clamp_input(local_up.z, -1.0f, 1.0f));
 	float throttle = p_throttle;
 	float pitch_demand = 0.0f;
 	float pitch_change = 0.0f;
@@ -332,13 +285,13 @@ bool plane_roll(float p_wanted_roll, PlanInput &r_input, const Transform &p_tran
 	if (p_taking_off) {
 		throttle = 1.0f;
 		float climb = (p_controls.max_climb_angle() - elevation) / (1.00001f - std::fabs(right.y));
-		if (climb > kHalfPi) {
-			climb = kHalfPi;
+		if (climb > kEntryHalfPi) {
+			climb = kEntryHalfPi;
 		}
 		pitch_demand = -climb;
-		float angle = std::acos(clamp_plane(right.y, -1.0f, 1.0f)) - kHalfPi;
+		float angle = std::acos(clamp_input(right.y, -1.0f, 1.0f)) - kEntryHalfPi;
 		if (up.y < 0.0f) {
-			angle = plane_sign(angle) * kPi - angle;
+			angle = entry_sign(angle) * kEntryPi - angle;
 		}
 		roll_change = angle;
 		roll_demand = -angle;
@@ -347,17 +300,17 @@ bool plane_roll(float p_wanted_roll, PlanInput &r_input, const Transform &p_tran
 		pitch_change = pitch_demand - p_previous_up.y * second_pitch;
 		yaw_demand = (1.0f - up.y) * first_pitch;
 		yaw_change = yaw_demand - (1.0f - p_previous_up.y) * second_pitch;
-		float angle = std::acos(clamp_plane(vec::dot(right, p_reference_up), -1.0f, 1.0f)) - kHalfPi;
+		float angle = std::acos(clamp_input(vec::dot(right, p_reference_up), -1.0f, 1.0f)) - kEntryHalfPi;
 		if (vec::dot(p_reference_right, right) < 0.0f) {
 			angle = kTwoPi - angle;
 		}
-		float previous = std::acos(clamp_plane(vec::dot(p_previous_right, p_reference_up), -1.0f, 1.0f)) - kHalfPi;
+		float previous = std::acos(clamp_input(vec::dot(p_previous_right, p_reference_up), -1.0f, 1.0f)) - kEntryHalfPi;
 		if (vec::dot(p_reference_right, p_previous_right) < 0.0f) {
 			previous = kTwoPi - previous;
 		}
 		roll_change = angle - previous;
 		roll_demand = angle - p_wanted_roll;
-		if (p_left ? roll_change < -kPi : roll_change > kPi) {
+		if (p_left ? roll_change < -kEntryPi : roll_change > kEntryPi) {
 			roll_change = p_left ? kTwoPi + roll_change : kTwoPi - roll_change;
 			r_wrapped = true;
 		} else {
@@ -416,7 +369,7 @@ bool EntryPlaneMoveTo::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &
 	BAPAMoveTo3d *const move = dynamic_cast<BAPAMoveTo3d *>(&r_statement);
 	const Plane p = plane_of(r_bot);
 	if (move == nullptr || !p.valid()) {
-		return failed(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	if (move->is_finished(r_bot)) {
 		r_finished = true;
@@ -440,7 +393,7 @@ bool EntryPlaneMoveToDirection::execute(BAPStatement &r_statement, PlanBot &r_bo
 	PlanInput *const input = r_bot.input();
 	const Information *const info = plan_information(r_bot, r_bot.current_equipment());
 	if (move == nullptr || input == nullptr || info == nullptr || info->mobile() == nullptr) {
-		return failed(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	float yaw_input = input->mapped_input(PlayerInputMap::Yaw);
 	float pitch_input = input->mapped_input(PlayerInputMap::Pitch);
@@ -488,7 +441,7 @@ bool EntryPlaneMoveToDirection::execute(BAPStatement &r_statement, PlanBot &r_bo
 	if (kRadius * 0.075f > centre_distance) {
 		direction = perpendicular();
 		move->state() = 2;
-		yaw_target = kHalfPi;
+		yaw_target = kEntryHalfPi;
 	} else {
 		float theta = std::acos(clamp_unit(std::fabs(centre_difference.y) / centre_distance));
 		if (centre_difference.x < 0.0f) {
@@ -499,7 +452,7 @@ bool EntryPlaneMoveToDirection::execute(BAPStatement &r_statement, PlanBot &r_bo
 			normal_theta = kTwoPi - normal_theta;
 		}
 		float difference = std::fabs(theta - normal_theta);
-		if (difference > kPi) {
+		if (difference > kEntryPi) {
 			difference = kTwoPi - difference;
 		}
 		if (move->state() == 1 || 0.18325958f > difference) {
@@ -508,20 +461,20 @@ bool EntryPlaneMoveToDirection::execute(BAPStatement &r_statement, PlanBot &r_bo
 			direction = vec::sub(turn_point, position);
 			Vec2 direction2{ direction.x, direction.z };
 			normalize(direction2);
-			yaw_target = std::acos(clamp_cos(normal.x * direction2.x + direction2.y * normal.y)) - kHalfPi;
+			yaw_target = std::acos(clamp_cos(normal.x * direction2.x + direction2.y * normal.y)) - kEntryHalfPi;
 			normalize(direction);
 			move->state() = 1;
 		} else {
 			direction = perpendicular();
-			yaw_target = kHalfPi;
+			yaw_target = kEntryHalfPi;
 		}
 	}
 	normalize(direction);
-	float roll_target = -(std::acos(clamp_cos(right.y)) - kHalfPi);
-	const float yaw_change = std::acos(clamp_cos(vec::dot(right, move->forward()))) - kHalfPi;
-	const float roll_change = roll_target + (std::acos(clamp_cos(right.y)) - kHalfPi);
-	const float pitch_change = std::acos(clamp_cos(vec::dot(up, move->forward()))) - kHalfPi;
-	const Vec3 local_up = rotate_into(t, { 0.0f, 1.0f, 0.0f });
+	float roll_target = -(std::acos(clamp_cos(right.y)) - kEntryHalfPi);
+	const float yaw_change = std::acos(clamp_cos(vec::dot(right, move->forward()))) - kEntryHalfPi;
+	const float roll_change = roll_target + (std::acos(clamp_cos(right.y)) - kEntryHalfPi);
+	const float pitch_change = std::acos(clamp_cos(vec::dot(up, move->forward()))) - kEntryHalfPi;
+	const Vec3 local_up = local_rotation(t, { 0.0f, 1.0f, 0.0f });
 	const float current_pitch = std::asin(clamp_unit(local_up.z));
 	float pitch_target = 0.0f;
 	if (height_error > move->altitude() * 0.1f) {
@@ -532,13 +485,13 @@ bool EntryPlaneMoveToDirection::execute(BAPStatement &r_statement, PlanBot &r_bo
 		if (!(0.21816616f > std::fabs(yaw_target))) {
 			const float angle = std::atan(vec::dot(direction, right));
 			yaw_target = 0.0f;
-			pitch_target = -kHalfPi;
+			pitch_target = -kEntryHalfPi;
 			roll_target = (angle / std::fabs(vec::dot(up, direction))) * 0.9f + 0.1f * roll_target;
 		} else {
-			const float angle = std::acos(clamp_cos(vec::dot(direction, up))) - kHalfPi;
+			const float angle = std::acos(clamp_cos(vec::dot(direction, up))) - kEntryHalfPi;
 			pitch_target = -(0.43633232f - current_pitch) / (1.0001f - std::sin(roll_target));
 			pitch_target = pitch_target > angle ? pitch_target : angle;
-			const float right_angle = std::acos(clamp_cos(vec::dot(direction, right))) - kHalfPi;
+			const float right_angle = std::acos(clamp_cos(vec::dot(direction, right))) - kEntryHalfPi;
 			roll_target = right_angle * -0.1f + roll_target * 0.9f;
 		}
 	} else {
@@ -546,10 +499,10 @@ bool EntryPlaneMoveToDirection::execute(BAPStatement &r_statement, PlanBot &r_bo
 		const float facing_pitch = std::atan(forward.y / std::fabs(forward.z));
 		const float pitch_difference = target_pitch - facing_pitch;
 		const float pitch_limit =
-				(1.0f - std::cos(std::fabs(roll_target))) * 1.2f * kHalfPi + (0.43633232f - current_pitch);
+				(1.0f - std::cos(std::fabs(roll_target))) * 1.2f * kEntryHalfPi + (0.43633232f - current_pitch);
 		pitch_target = -(pitch_limit > pitch_difference ? pitch_difference : pitch_limit);
-		roll_target = plane_sign(roll_target) * roll_target * roll_target;
-		yaw_target = plane_sign(yaw_target) * yaw_target * yaw_target;
+		roll_target = entry_sign(roll_target) * roll_target * roll_target;
+		yaw_target = entry_sign(yaw_target) * yaw_target * yaw_target;
 	}
 	const float dt = float(r_bot.time_increase());
 	update_angle(yaw_target, yaw_change, yaw_input, 1.0f, 1.0f, 1.5f, dt);
@@ -575,7 +528,7 @@ bool EntryPlaneMoveToObject::execute(BAPStatement &r_statement, PlanBot &r_bot, 
 	const Plane p = plane_of(r_bot);
 	const Information *const target = move != nullptr ? plan_information(r_bot, move->object()) : nullptr;
 	if (move == nullptr || !p.valid() || target == nullptr) {
-		return failed(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	if (move->is_finished(r_bot)) {
 		r_finished = true;
@@ -631,8 +584,8 @@ bool EntryPlaneAimAt::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r
 			? plan_information(r_bot, static_cast<const BAPAAimAtObject3d &>(aim).target())
 			: nullptr;
 	if (!p.valid() || weapon == nullptr || target == nullptr) {
-		aim.errors[0] = kPi;
-		return failed(r_ok, r_finished);
+		aim.errors[0] = kEntryPi;
+		return entry_failed(r_ok, r_finished);
 	}
 	AimShot shot;
 	shot.origin = weapon->projectile_origin();
@@ -652,7 +605,7 @@ bool EntryPlaneAimAt::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r
 			firing = direction;
 		} else {
 			if (!aim.vector_to_target(p.info->position(), direction)) {
-				return failed(r_ok, r_finished);
+				return entry_failed(r_ok, r_finished);
 			}
 			const float length = std::sqrt(vec::dot(direction, direction));
 			if (length > 1.0f) {
@@ -681,7 +634,7 @@ bool EntryPlaneAimAt::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r
 			}
 		} else {
 			if (!aim.vector_to_target(p.info->position(), direction)) {
-				return failed(r_ok, r_finished);
+				return entry_failed(r_ok, r_finished);
 			}
 			direction.y = 20.0f + direction.y;
 			const float length = std::sqrt(vec::dot(direction, direction));
@@ -700,8 +653,8 @@ bool EntryPlaneAimAt::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r
 	aim.previous_velocity = p.mobile->speed();
 	// INFERRED: the projectile origin is a rigid frame, so the pin's inverse of it is its transpose. Settle: a BF2
 	// weapon whose projectile origin carries scale.
-	const Vec3 steering = rotate_out(p.info->transformation(), rotate_into(shot.origin, direction));
-	aim_errors(aim, *weapon, firing);
+	const Vec3 steering = world_rotation(p.info->transformation(), local_rotation(shot.origin, direction));
+	weapon_aim_errors(aim, *weapon, firing);
 	aim.facing = p.info->facing();
 	aim.right = p.info->transformation().right;
 	aim.up = p.info->transformation().up;
@@ -716,7 +669,7 @@ bool EntryPlaneResetControls::execute(BAPStatement &r_statement, PlanBot &r_bot,
 	PlanInput *const input = r_bot.input();
 	const Information *const info = plan_information(r_bot, r_bot.current_equipment());
 	if (input == nullptr || (info == nullptr && !reset.has_single_input())) {
-		return failed(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	if (reset.has_single_input()) {
 		input->set_input(reset.input(), 0.0f);
@@ -740,7 +693,7 @@ bool EntryPlaneRoll::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r_
 	}
 	const Plane p = plane_of(r_bot);
 	if (!p.valid()) {
-		return failed(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	const Transform &t = p.info->transformation();
 	const Vec3 position = p.info->position();
