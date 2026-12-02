@@ -11,6 +11,9 @@ namespace bf3::ai {
 
 namespace {
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviour/BBMoveTo.cpp @c47317b (calculateUrgency's artillery urgency).
+constexpr float kAvoidArtilleryUrgency = 1000.0f;
+
 using core::KeyDef;
 using core::KeyKind;
 
@@ -348,6 +351,12 @@ bool BBAvoid::plan(BotPlan &r_script, bool) {
 float BBMoveTo::situation() {
 	squad_ = false;
 	hold_ = false;
+	// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviour/BBMoveTo.cpp @c47317b (a squad member avoiding artillery
+	// inside its danger zone moves first).
+	if (goal_.avoiding_artillery) {
+		squad_ = true;
+		return kAvoidArtilleryUrgency;
+	}
 	float x = body_.senses().hunt_target ? 1.0f : 0.0f;
 	const bool goal =
 			goal_.kind != SquadGoalKind::None && std::isfinite(goal_.position.x) && std::isfinite(goal_.position.z);

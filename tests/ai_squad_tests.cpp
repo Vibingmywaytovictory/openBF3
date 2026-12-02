@@ -1290,6 +1290,7 @@ TEST_SUITE("ai-squad") {
 		CHECK(goal == Vec3{ 50.0f, 3.0f, -15.0f });
 		CHECK(world.bots[1]->goal.kind == SquadGoalKind::SquadTarget);
 		CHECK(world.bots[1]->goal.position == Vec3{ 50.0f, 3.0f, -15.0f });
+		CHECK(world.bots[1]->goal.avoiding_artillery);
 		CHECK_FALSE(second->is_avoiding_artillery());
 		CHECK_FALSE(enemy->is_avoiding_artillery());
 

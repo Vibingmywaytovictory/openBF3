@@ -131,6 +131,7 @@ void SquadMember::update(sim::Tick p_tick) {
 				SquadGoal goal;
 				goal.kind = SquadGoalKind::SquadTarget;
 				goal.position = waypoint_goal(flee_);
+				goal.avoiding_artillery = true;
 				hand_goal(goal);
 				return;
 			}

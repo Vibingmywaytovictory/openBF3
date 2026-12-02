@@ -215,6 +215,31 @@ TEST_SUITE("ai-behaviour") {
 		CHECK(memory.modify_behaviour_urgency(b, 10.0) == 1.0f);
 	}
 
+	TEST_CASE("BBMoveTo: a squad member fleeing artillery inside its danger zone moves at urgency 1000 times the "
+			  "modifier, over a fight (OpenBF2 BBMoveTo.cpp calculateUrgency)") {
+		FakeBody body;
+		body.s.navigable = true;
+		BehaviourTuning tuning = bf3::test::shipped_behaviour_tuning();
+		BotMain bot(0, 3, 1, body, tuning);
+		bot.update_bot(true, true);
+		const float far = tuning.squad_far_m;
+		SquadGoal g;
+		g.kind = SquadGoalKind::SquadTarget;
+		g.position = { 0.64f * far, 0.0f, 0.0f };
+		bot.set_squad_goal(g);
+		body.now += 1;
+		bot.decision_making(sim::kTickSeconds);
+		const float modifier = bot.weighted_urgency(InfantryBehaviour::MoveTo) / 0.64f;
+		REQUIRE(modifier > 0.0f);
+		g.avoiding_artillery = true;
+		bot.set_squad_goal(g);
+		body.s.blind_fire = true;
+		body.now += 1;
+		bot.decision_making(sim::kTickSeconds);
+		CHECK(bot.behaviour() == InfantryBehaviour::MoveTo);
+		CHECK(bot.weighted_urgency(InfantryBehaviour::MoveTo) == doctest::Approx(1000.0f * modifier));
+	}
+
 	TEST_CASE("BotMain: a choice holds until an urgency leaves 0.87..1.15 of the active one or a target changes") {
 		FakeBody body;
 		body.s.navigable = true;

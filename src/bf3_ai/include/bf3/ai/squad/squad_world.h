@@ -54,6 +54,7 @@ struct SquadGoal {
 	Vec3 position{};
 	float max_speed = 0.0f;
 	bool wait_for_members = false;
+	bool avoiding_artillery = false;
 };
 
 class SquadBot {
