@@ -317,9 +317,9 @@ void Bf3LevelSession::game_parse_args() {
 		g.gadgets_draw = std::make_unique<GadgetsDrawRun>();
 	}
 	if (has_check_arg("vehicle-drive")) {
-		g.vehicle_drive =
-				std::make_unique<VehicleDriveRun>(user_arg_value("vehicle-shots"), has_user_arg("vehicle-zoom"),
-						has_user_arg("vehicle-ifv"), has_user_arg("vehicle-boost"), user_arg_value("vehicle-jeep"));
+		g.vehicle_drive = std::make_unique<VehicleDriveRun>(user_arg_value("vehicle-shots"),
+				has_user_arg("vehicle-zoom"), has_user_arg("vehicle-ifv"), has_user_arg("vehicle-boost"),
+				user_arg_value("vehicle-jeep"), has_user_arg("vehicle-commander"));
 	}
 	if (has_check_arg("vault-run")) {
 		g.vault_run = std::make_unique<VaultRunCheck>(user_arg_value("vault-shots"));
@@ -1874,6 +1874,7 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 		};
 		in.shot = [this](const std::string &p_path) { return save_screenshot(p_path); };
 		in.screens = g.tdm != nullptr ? &g.tdm->screen_records : nullptr;
+		in.commo = g.tdm != nullptr ? &g.tdm->commo.stats() : nullptr;
 		if (g.vehicle_drive->step(*this, in, p_delta)) {
 			g.finished = true;
 			UtilityFunctions::print(

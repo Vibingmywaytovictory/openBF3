@@ -104,7 +104,8 @@ Runtime options are Godot user args (`-- --bf3-install=...`, `--quit-after=`, `-
 read by `godot_util.h`'s `user_arg_value`. Tuning is `bf3-opensource/config/*.cfg`: key=value files, one `KeyDef`
 table each (motor, vehicle, mechanics, TDM rules, bot tuning, netsim) over `bf3/core/util/key_values.h`.
 `unlock_list.cfg` is BF3's UnlockList.txt (the mode line, unlock names, `Player.` console values), read by the server and
-every client (`parse_unlock_settings`); its `UnlockGrants` decide each vehicle UnlockComponentData once at level load.
+every client (`parse_unlock_settings`), or the file a listen game's `--unlock-list=` names; its `UnlockGrants` decide
+each vehicle UnlockComponentData once at level load.
 
 `OPENBF3_BUILD_CHECKS` (ON in the `dev` preset, OFF in `release`) compiles the `*_check`, `*_demo`, `s0_selftest` and
 `fx_ref` sources into `bf3_godot`; without it a check switch is reported and ignored (`TEST_HOOKS` in

@@ -33,6 +33,11 @@ std::string user_arg_value(const char *p_name) {
 	return {};
 }
 
+godot::String unlock_list_config() {
+	const std::string path = user_arg_value("unlock-list");
+	return path.empty() ? godot::String(kUnlockListConfig) : to_godot(path);
+}
+
 bool has_user_arg(const char *p_name) {
 	const PackedStringArray args = OS::get_singleton()->get_cmdline_user_args();
 	const std::string flag = std::string("--") + p_name;

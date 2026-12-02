@@ -1,5 +1,6 @@
 #include "vehicle_drive_check.h"
 
+#include "commo_frame.h"
 #include "eor_flash.h"
 #include "game_vehicles.h"
 #include "level_session.h"
@@ -537,6 +538,11 @@ bool VehicleDriveRun::guns(Bf3LevelSession &r_session, const VehicleDriveInputs 
 					def != nullptr && def->fire.magazine_capacity > 0);
 			shoot(p_in, (row_name + "_3p").c_str());
 			if (gun_seat_ != 0) {
+				if (commander_) {
+					camera_presses_ = 0;
+					enter(Phase::CommanderView);
+					return false;
+				}
 				phase_ = Phase::Done;
 				return true;
 			}
@@ -560,6 +566,170 @@ bool VehicleDriveRun::guns(Bf3LevelSession &r_session, const VehicleDriveInputs 
 			gun_seat_ = 1;
 			enter(Phase::GunFire);
 			return false;
+		default:
+			return true;
+	}
+}
+
+std::vector<bool> VehicleDriveRun::citv_parts_shown(const VehicleDriveInputs &p_in) const {
+	const host::LevelVehicles &lv = *p_in.vehicles->level();
+	const host::LevelVehicleKind &kind = lv.kinds[lv.spawners[spawner_].kind];
+	const size_t turrets = kind.armament != nullptr ? kind.armament->turrets.size() : 0;
+	std::vector<bool> citv(turrets, false);
+	for (const core::gameplay::VehicleCameraTurretSwitch &s : kind.camera_turret_switches) {
+		if (s.turret >= 0 && size_t(s.turret) < turrets) {
+			citv[size_t(s.turret)] = true;
+		}
+	}
+	for (size_t t = 0; t < turrets; ++t) {
+		for (int up = kind.armament->turrets[t].parent; up >= 0 && size_t(up) < turrets && !citv[t];
+				up = kind.armament->turrets[size_t(up)].parent) {
+			citv[t] = citv[size_t(up)];
+		}
+	}
+	std::vector<bool> out;
+	const std::optional<GameVehicleView> view = p_in.vehicles->view(spawner_);
+	for (size_t i = 0; view && i < view->turret_parts.size(); ++i) {
+		const int t = view->turret_parts[i].turret;
+		if (t >= 0 && size_t(t) < turrets && citv[size_t(t)]) {
+			out.push_back(view->turret_parts[i].visible);
+		}
+	}
+	return out;
+}
+
+bool VehicleDriveRun::commander(Bf3LevelSession &r_session, const VehicleDriveInputs &p_in) {
+	const host::PresentationFrame &f = r_session.frame();
+	InputMapper &mapper = r_session.mapper();
+	const host::LevelVehicles &lv = *p_in.vehicles->level();
+	const host::LevelVehicleKind &kind = lv.kinds[lv.spawners[spawner_].kind];
+	const std::optional<OwnVehicleSeat> seat = p_in.vehicles->own_seat();
+	const auto count = [](const std::vector<bool> &p_shown, bool p_value) {
+		return size_t(std::count(p_shown.begin(), p_shown.end(), p_value));
+	};
+	switch (phase_) {
+		case Phase::CommanderView: {
+			if (kind.seat_defs.size() < 3 || kind.camera_turret_switches.empty()) {
+				return fail("commander_citv_hidden",
+						fmt("the M1A2 loaded %zu seats and %zu camera turret switches; the unlock list grants no "
+							"seat 3",
+								kind.seat_defs.size(), kind.camera_turret_switches.size()));
+			}
+			if (!seat || seat->seat != 1) {
+				return fail("commander_citv_hidden", "not in the gunner seat");
+			}
+			const core::gameplay::VehicleCameraDef *camera =
+					host::vehicle_seat_camera(kind.seat_defs[1], p_in.camera_counter);
+			const int hider = kind.camera_turret_switches.front().camera;
+			if (camera == nullptr || camera->hud_camera != hider) {
+				if (camera_presses_ >= kind.seat_defs[1].cameras.size()) {
+					return fail("commander_citv_hidden", "no gunner camera is the one the CITV switch names");
+				}
+				if (t_ >= kSettle * double(camera_presses_)) {
+					mapper.script_press(InputMapper::VehicleAction::Camera);
+					++camera_presses_;
+				}
+				return false;
+			}
+			if (t_ < kSettle * double(camera_presses_ + 1u)) {
+				return false;
+			}
+			const std::vector<bool> shown = citv_parts_shown(p_in);
+			row("commander_citv_hidden", !shown.empty() && count(shown, true) == 0,
+					fmt("gunner camera %d (first person %s) active: %zu of %zu CITV turret parts drawn",
+							camera->hud_camera, camera->first_person ? "yes" : "no", count(shown, true), shown.size()));
+			shoot(p_in, "commander_gunner_1p");
+			mapper.script_hold(InputMapper::VehicleAction::Seat3, true);
+			enter(Phase::CommanderSeat);
+			return false;
+		}
+		case Phase::CommanderSeat: {
+			if (t_ >= kKeyHold) {
+				mapper.script_hold(InputMapper::VehicleAction::Seat3, false);
+			}
+			if (!seat || seat->seat != 2) {
+				return t_ > kSeatTimeout ? fail("commander_seat", "the third seat key did not move him to seat 3")
+										 : false;
+			}
+			if (t_ < kSettle + kZoomSettle) {
+				return false;
+			}
+			const core::gameplay::VehicleCameraDef *camera =
+					host::vehicle_seat_camera(kind.seat_defs[2], p_in.camera_counter);
+			const float fov = float(p_in.camera->get_fov());
+			float off_turret = -1.0f;
+			if (camera != nullptr && camera->turret >= 0 && size_t(camera->turret) < seat->turrets.size()) {
+				const core::Vec3 &at = camera->transform.trans;
+				const Vector3 placed =
+						seat->body.xform(seat->turrets[size_t(camera->turret)].xform(Vector3(at[0], at[1], at[2])));
+				off_turret = float(placed.distance_to(p_in.camera->get_global_position()));
+			}
+			row("commander_seat",
+					camera != nullptr && camera->first_person && off_turret >= 0.0f &&
+							off_turret < kCameraRideTolerance && std::fabs(fov - camera->regular_field_of_view) < 0.01f,
+					fmt("seat %u of spawner %u; its camera %d first person %s on turret %d, the view %.3f m from its "
+						"place on the drawn turret, FOV %.2f deg, the camera's RegularView %.1f deg (FieldOfView "
+						"%.1f)",
+							unsigned(seat->seat + 1u), unsigned(spawner_), camera != nullptr ? camera->hud_camera : -1,
+							camera != nullptr && camera->first_person ? "yes" : "no",
+							camera != nullptr ? camera->turret : -1, double(off_turret), double(fov),
+							camera != nullptr ? double(camera->regular_field_of_view) : 0.0,
+							camera != nullptr ? double(camera->field_of_view) : 0.0));
+			vehicle_screen_row(p_in, "commander", "/soflamscreen");
+			const std::vector<bool> shown = citv_parts_shown(p_in);
+			row("commander_citv_shown", !shown.empty() && count(shown, false) == 0,
+					fmt("CITV camera active: %zu of %zu CITV turret parts drawn", count(shown, true), shown.size()));
+			const bool seat_spotter = p_in.commo != nullptr && p_in.commo->seat_spotter;
+			row("commander_spotter",
+					seat_spotter && p_in.commo->spotter_distance == 1200.0f && p_in.commo->spotter_fov_deg == 5.0f,
+					fmt("the spotter in use: %s, SpottingDistance %.0f m, SpottingFov %.1f deg",
+							seat_spotter ? "the seat's" : "the soldier's",
+							p_in.commo != nullptr ? double(p_in.commo->spotter_distance) : 0.0,
+							p_in.commo != nullptr ? double(p_in.commo->spotter_fov_deg) : 0.0));
+			shoot(p_in, "commander_soflam");
+			int citv = -1;
+			for (size_t i = 0; kind.armament != nullptr && i < kind.armament->turrets.size() && citv < 0; ++i) {
+				const sim::vehicles::ArmamentTurret &t = kind.armament->turrets[i];
+				citv = t.seat == 2 && t.aim == sim::vehicles::TurretAimAxis::Yaw ? int(i) : -1;
+			}
+			const host::PresentedVehicle *v = presented(f, spawner_);
+			if (citv < 0 || v == nullptr || size_t(citv) >= v->turret_count) {
+				return fail(
+						"commander_turn", fmt("CITV yaw turret %d, presented %s", citv, v != nullptr ? "yes" : "no"));
+			}
+			citv_turret_ = uint8_t(citv);
+			citv_yaw_ = v->turret_angle[size_t(citv)];
+			turn_ += kTurretTurn;
+			mapper.script_view(seat->heading + turn_, 0.0f);
+			enter(Phase::CommanderTurn);
+			return false;
+		}
+		case Phase::CommanderTurn: {
+			if (!seat) {
+				return fail("commander_turn", "not seated");
+			}
+			mapper.script_view(seat->heading + turn_, 0.0f);
+			if (t_ < kTurretSettle) {
+				return false;
+			}
+			const host::PresentedVehicle *v = presented(f, spawner_);
+			if (v == nullptr) {
+				return fail("commander_turn", "the M1A2 went away");
+			}
+			const float turned = std::remainder(v->turret_angle[citv_turret_] - citv_yaw_, sim::kTwoPi);
+			std::string angles;
+			for (size_t t = 0; t < v->turret_count && t < v->turret_angle.size(); ++t) {
+				angles += fmt(" %.3f", double(v->turret_angle[t]));
+			}
+			row("commander_turn", seat->seat == 2 && std::fabs(turned - kTurretTurn) < kTurretYawTolerance,
+					fmt("the view turned on to %.3f rad off the hull: the CITV yaw turret %u's received angle moved "
+						"%.3f rad; received angles%s",
+							double(turn_), unsigned(citv_turret_), double(turned), angles.c_str()));
+			shoot(p_in, "commander_turn");
+			mapper.release_all();
+			phase_ = Phase::Done;
+			return true;
+		}
 		default:
 			return true;
 	}
@@ -1222,6 +1392,10 @@ bool VehicleDriveRun::step(Bf3LevelSession &r_session, const VehicleDriveInputs 
 		case Phase::GunFired:
 		case Phase::GunSeat:
 			return guns(r_session, p_in);
+		case Phase::CommanderView:
+		case Phase::CommanderSeat:
+		case Phase::CommanderTurn:
+			return commander(r_session, p_in);
 		case Phase::Done:
 			return true;
 	}

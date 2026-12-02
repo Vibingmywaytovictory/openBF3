@@ -26,6 +26,7 @@ class InputMapper;
 class EorFlash;
 class GameVehicles;
 class UiScreenRecords;
+struct CommoStats;
 
 struct VehicleWeaponSounds {
 	uint64_t shots = 0;
@@ -51,12 +52,15 @@ struct VehicleDriveInputs {
 	std::function<void()> deploy;
 	std::function<bool(const std::string &)> shot;
 	const UiScreenRecords *screens = nullptr;
+	const CommoStats *commo = nullptr;
 };
 
 class VehicleDriveRun {
 public:
-	VehicleDriveRun(std::string p_shots, bool p_zoom, bool p_ifv, bool p_boost = false, std::string p_jeep = {}) :
-			shots_(std::move(p_shots)), zoom_(p_zoom), ifv_(p_ifv), boost_(p_boost), jeep_(std::move(p_jeep)) {}
+	VehicleDriveRun(std::string p_shots, bool p_zoom, bool p_ifv, bool p_boost = false, std::string p_jeep = {},
+			bool p_commander = false) :
+			shots_(std::move(p_shots)), zoom_(p_zoom), ifv_(p_ifv), boost_(p_boost), jeep_(std::move(p_jeep)),
+			commander_(p_commander) {}
 	bool step(Bf3LevelSession &r_session, const VehicleDriveInputs &p_in, double p_delta);
 	int exit_code() const { return failures_ == 0 && rows_ > 0 ? 0 : 1; }
 
@@ -95,6 +99,9 @@ private:
 		GunFire,
 		GunFired,
 		GunSeat,
+		CommanderView,
+		CommanderSeat,
+		CommanderTurn,
 		Done
 	};
 
@@ -112,6 +119,8 @@ private:
 	void track_fade(const VehicleDriveInputs &p_in);
 	bool after_exit(InputMapper &r_mapper, const VehicleDriveInputs &p_in);
 	bool guns(Bf3LevelSession &r_session, const VehicleDriveInputs &p_in);
+	bool commander(Bf3LevelSession &r_session, const VehicleDriveInputs &p_in);
+	std::vector<bool> citv_parts_shown(const VehicleDriveInputs &p_in) const;
 	void hold_boost(InputMapper &r_mapper, bool p_held);
 	void sample_boost(const bf3::host::PresentationFrame &p_frame);
 	void boost_row(
@@ -122,6 +131,10 @@ private:
 	bool ifv_ = false;
 	bool boost_ = false;
 	std::string jeep_;
+	bool commander_ = false;
+	uint32_t camera_presses_ = 0;
+	float citv_yaw_ = 0.0f;
+	uint8_t citv_turret_ = 0;
 	uint32_t boost_frames_ = 0;
 	uint32_t boost_seen_ = 0;
 	uint8_t gun_seat_ = 0;
