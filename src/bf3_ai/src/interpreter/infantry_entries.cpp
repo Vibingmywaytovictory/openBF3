@@ -3,16 +3,11 @@
 #include "bf3/ai/interpreter/infantry_entries.h"
 
 #include "bf3/ai/actionplan/infantry_actions.h"
+#include "bf3/ai/interpreter/entry_helpers.h"
 
 namespace bf3::ai {
 
 namespace {
-
-bool without_body(bool &r_ok, bool &r_finished) {
-	r_finished = true;
-	r_ok = false;
-	return true;
-}
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/EntryTrigger.cpp @c47317b (press on the start condition but
 // not fire or alt fire in a pose transition; release on the stop condition or after one press unless it holds).
@@ -21,7 +16,7 @@ bool without_body(bool &r_ok, bool &r_finished) {
 bool press_input(BAPATrigger &r_trigger, PlanBot &r_bot, bool &r_ok, bool &r_finished) {
 	PlanInput *const input = r_bot.input();
 	if (input == nullptr) {
-		return without_body(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	const PlayerInputMap key = r_trigger.input_map();
 	const bool allow_press =
@@ -63,11 +58,11 @@ bool press_input(BAPATrigger &r_trigger, PlanBot &r_bot, bool &r_ok, bool &r_fin
 bool EntryInfanteryMoveTo::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r_ok, bool &r_finished) const {
 	InfantryBody *const body = r_bot.infantry();
 	if (body == nullptr) {
-		return without_body(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	const BAPAHostMoveTo *const move = dynamic_cast<const BAPAHostMoveTo *>(&r_statement);
 	if (move == nullptr) {
-		return without_body(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	r_finished = body->move_to(move->goal(), move->point());
 	r_ok = true;
@@ -78,11 +73,11 @@ bool EntryInfanteryMoveToObject::execute(
 		BAPStatement &r_statement, PlanBot &r_bot, bool &r_ok, bool &r_finished) const {
 	InfantryBody *const body = r_bot.infantry();
 	if (body == nullptr) {
-		return without_body(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	const BAPAHostMoveToObject *const move = dynamic_cast<const BAPAHostMoveToObject *>(&r_statement);
 	if (move == nullptr) {
-		return without_body(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	r_finished = body->move_to_object(move->object());
 	r_ok = true;
@@ -108,7 +103,7 @@ bool EntryTrigger::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r_ok
 	}
 	InfantryBody *const body = r_bot.infantry();
 	if (body == nullptr) {
-		return without_body(r_ok, r_finished);
+		return entry_failed(r_ok, r_finished);
 	}
 	if (r_bot.game_time() < trigger.end_time()) {
 		return true;

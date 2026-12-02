@@ -4,6 +4,8 @@
 
 #include "bf3/ai/actionplan/aim_actions.h"
 #include "bf3/ai/actionplan/statement.h"
+#include "bf3/ai/knowledge/information.h"
+#include "bf3/ai/knowledge/plug_ins.h"
 #include "bf3/ai/knowledge/weapon_info.h"
 #include "bf3/ai/vehicle/aerial_height_map.h"
 
@@ -24,6 +26,14 @@ inline bool entry_failed(bool &r_ok, bool &r_finished) {
 
 inline float clamp_input(float p_value, float p_minimum, float p_maximum) {
 	return p_value < p_minimum ? p_minimum : (p_value > p_maximum ? p_maximum : p_value);
+}
+
+inline float clamp_cos(float p_value) {
+	return clamp_input(p_value, -1.0f, 1.0f);
+}
+
+inline float entry_forward_speed(const Information &p_equipment, const IPIMobile &p_mobile) {
+	return core::vec::dot(p_mobile.speed(), p_equipment.facing());
 }
 
 inline float entry_sign(float p_value) {

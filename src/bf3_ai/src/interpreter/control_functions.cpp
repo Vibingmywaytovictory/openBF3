@@ -15,22 +15,6 @@ float axis_of(const Vec2 &p_v, int p_axis) {
 	return p_axis == 0 ? p_v.x : p_v.y;
 }
 
-// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/ControlFunctions.cpp @c47317b (a NaN fails the <= 0 test and
-// reads as 1; the clamp sends a NaN to -1).
-float sign_of(float p_v) {
-	if (p_v <= 0.0f) {
-		return 0.0f <= p_v ? 0.0f : -1.0f;
-	}
-	return 1.0f;
-}
-
-float clamp_unit(float p_v) {
-	if (!(-1.0f <= p_v)) {
-		return -1.0f;
-	}
-	return 1.0f < p_v ? 1.0f : p_v;
-}
-
 bool box_axis_intersection(const Vec2 &p_a_min, const Vec2 &p_a_max, const Vec2 &p_b_min, const Vec2 &p_b_max,
 		int p_axis, float &r_lo, float &r_hi, bool &r_spans, float &r_other) {
 	const int o = 1 - p_axis;
@@ -155,7 +139,7 @@ void update_linear(float p_target, float p_current, float p_previous, float &r_c
 		float p_look_ahead, float p_scale, float p_dt) {
 	const float rate = (p_current - p_previous) / p_dt;
 	float error = p_target - (p_look_ahead * rate + p_current);
-	const float sign = sign_of(error);
+	const float sign = control_sign(error);
 	if (error < 0.0f) {
 		error = -error;
 	}
@@ -181,7 +165,7 @@ void update_linear(float p_target, float p_current, float p_previous, float &r_c
 			step = relative < p_scale * 0.4f ? 0.55f : 1.0f;
 		}
 	}
-	r_control = clamp_unit(r_control - step * p_dt * sign * p_gain * error);
+	r_control = control_clamp_unit(r_control - step * p_dt * sign * p_gain * error);
 }
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/ControlFunctions.cpp @c47317b (updateAngle's thresholds 0.5,
@@ -190,7 +174,7 @@ void update_angle(float p_angle, float p_angle_change, float &r_control, float p
 		float p_scale, float p_dt) {
 	const float rate = p_angle_change / p_dt;
 	float error = rate * p_look_ahead + p_angle;
-	const float sign = sign_of(error);
+	const float sign = control_sign(error);
 	if (error < 0.0f) {
 		error = -error;
 	}
@@ -213,7 +197,7 @@ void update_angle(float p_angle, float p_angle_change, float &r_control, float p
 			k = p_scale * 0.0698131695f <= error ? 57.2957764f : 45.8366203f;
 		}
 	}
-	r_control = clamp_unit(r_control - sign * p_gain * p_dt * error * k);
+	r_control = control_clamp_unit(r_control - sign * p_gain * p_dt * error * k);
 }
 
 int get_line_intersections(const Vec2 &p_a, const Vec2 &p_b, const Vec2 &p_c, const Vec2 &p_d, Vec2 &r_out1,
@@ -304,7 +288,7 @@ void update_angle_acceleration_limit(float p_angle, float p_angle_change, float 
 }
 
 void internal_angle(float p_error, float p_level, float p_factor, float p_rate, float &r_control) {
-	const float sign = sign_of(p_error);
+	const float sign = control_sign(p_error);
 	const float error = p_error < 0.0f ? -p_error : p_error;
 	float k = 0.0f;
 	if (0.0f < sign * p_rate) {
@@ -321,7 +305,7 @@ void internal_angle(float p_error, float p_level, float p_factor, float p_rate, 
 			k = p_level < 4.0f ? 45.8366203f : 57.2957764f;
 		}
 	}
-	r_control = clamp_unit(r_control - p_factor * error * k);
+	r_control = control_clamp_unit(r_control - p_factor * error * k);
 }
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/ControlFunctions.cpp @c47317b (the response gain low-passed
@@ -338,13 +322,13 @@ void regulator(float p_target, float p_current, float &r_previous_value, float &
 		}
 	}
 	const float diff = p_target - p_current;
-	const float sign = sign_of(diff);
+	const float sign = control_sign(diff);
 	const float time = rate / std::fabs(g);
 	const float travel = -sign * g * time * time + rate * time;
 	const float remaining = p_target - (p_current + travel);
 	if (remaining != 0.0f) {
 		float next = 0.0f;
-		if (sign != sign_of(remaining)) {
+		if (sign != control_sign(remaining)) {
 			r_control_change = p_strength * sign + r_control;
 			next = -sign * p_strength;
 		} else {
@@ -366,7 +350,7 @@ void regulator(float p_target, float p_current, float &r_previous_value, float &
 
 // WHY: BF2 retired changeReg; it clamps the value and reports an error, which openBF3 has no use for.
 void change_reg(float p_value, float &r_control) {
-	r_control = clamp_unit(p_value);
+	r_control = control_clamp_unit(p_value);
 }
 
 void simple_reg(float p_target, float p_current, float &r_control) {

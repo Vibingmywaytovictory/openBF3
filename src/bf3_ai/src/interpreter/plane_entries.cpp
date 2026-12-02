@@ -427,11 +427,6 @@ bool EntryPlaneMoveToDirection::execute(BAPStatement &r_statement, PlanBot &r_bo
 		target_centre.y - (normal.y * kRadius + position2.y) };
 	const float centre_distance =
 			std::sqrt(centre_difference.x * centre_difference.x + centre_difference.y * centre_difference.y);
-	const auto clamp_unit = [](float p_value) { return -1.0f > p_value ? -1.0f : (p_value > 1.0f ? 1.0f : p_value); };
-	const auto clamp_cos = [](float p_value) {
-		const float upper = p_value > 1.0f ? 1.0f : p_value;
-		return upper > -1.0f ? upper : -1.0f;
-	};
 	// WHY: the pin's height slope divides by the length of the world position, not the distance to the target.
 	const auto perpendicular = [&]() {
 		return Vec3{ normal.x, (point.y - position.y) / std::sqrt(vec::dot(position, position)), normal.y };
@@ -443,11 +438,11 @@ bool EntryPlaneMoveToDirection::execute(BAPStatement &r_statement, PlanBot &r_bo
 		move->state() = 2;
 		yaw_target = kEntryHalfPi;
 	} else {
-		float theta = std::acos(clamp_unit(std::fabs(centre_difference.y) / centre_distance));
+		float theta = std::acos(clamp_cos(std::fabs(centre_difference.y) / centre_distance));
 		if (centre_difference.x < 0.0f) {
 			theta = kTwoPi - theta;
 		}
-		float normal_theta = std::acos(clamp_unit(normal.y));
+		float normal_theta = std::acos(clamp_cos(normal.y));
 		if (normal.x < 0.0f) {
 			normal_theta = kTwoPi - normal_theta;
 		}
@@ -461,7 +456,8 @@ bool EntryPlaneMoveToDirection::execute(BAPStatement &r_statement, PlanBot &r_bo
 			direction = vec::sub(turn_point, position);
 			Vec2 direction2{ direction.x, direction.z };
 			normalize(direction2);
-			yaw_target = std::acos(clamp_cos(normal.x * direction2.x + direction2.y * normal.y)) - kEntryHalfPi;
+			yaw_target =
+					std::acos(control_clamp_unit(normal.x * direction2.x + direction2.y * normal.y)) - kEntryHalfPi;
 			normalize(direction);
 			move->state() = 1;
 		} else {
@@ -470,12 +466,12 @@ bool EntryPlaneMoveToDirection::execute(BAPStatement &r_statement, PlanBot &r_bo
 		}
 	}
 	normalize(direction);
-	float roll_target = -(std::acos(clamp_cos(right.y)) - kEntryHalfPi);
-	const float yaw_change = std::acos(clamp_cos(vec::dot(right, move->forward()))) - kEntryHalfPi;
-	const float roll_change = roll_target + (std::acos(clamp_cos(right.y)) - kEntryHalfPi);
-	const float pitch_change = std::acos(clamp_cos(vec::dot(up, move->forward()))) - kEntryHalfPi;
+	float roll_target = -(std::acos(control_clamp_unit(right.y)) - kEntryHalfPi);
+	const float yaw_change = std::acos(control_clamp_unit(vec::dot(right, move->forward()))) - kEntryHalfPi;
+	const float roll_change = roll_target + (std::acos(control_clamp_unit(right.y)) - kEntryHalfPi);
+	const float pitch_change = std::acos(control_clamp_unit(vec::dot(up, move->forward()))) - kEntryHalfPi;
 	const Vec3 local_up = local_rotation(t, { 0.0f, 1.0f, 0.0f });
-	const float current_pitch = std::asin(clamp_unit(local_up.z));
+	const float current_pitch = std::asin(clamp_cos(local_up.z));
 	float pitch_target = 0.0f;
 	if (height_error > move->altitude() * 0.1f) {
 		pitch_target = -(0.43633232f - current_pitch);
@@ -488,10 +484,10 @@ bool EntryPlaneMoveToDirection::execute(BAPStatement &r_statement, PlanBot &r_bo
 			pitch_target = -kEntryHalfPi;
 			roll_target = (angle / std::fabs(vec::dot(up, direction))) * 0.9f + 0.1f * roll_target;
 		} else {
-			const float angle = std::acos(clamp_cos(vec::dot(direction, up))) - kEntryHalfPi;
+			const float angle = std::acos(control_clamp_unit(vec::dot(direction, up))) - kEntryHalfPi;
 			pitch_target = -(0.43633232f - current_pitch) / (1.0001f - std::sin(roll_target));
 			pitch_target = pitch_target > angle ? pitch_target : angle;
-			const float right_angle = std::acos(clamp_cos(vec::dot(direction, right))) - kEntryHalfPi;
+			const float right_angle = std::acos(control_clamp_unit(vec::dot(direction, right))) - kEntryHalfPi;
 			roll_target = right_angle * -0.1f + roll_target * 0.9f;
 		}
 	} else {

@@ -34,10 +34,6 @@ uint32_t primary_of(const PlanBot &p_bot, uint32_t p_handle) {
 	return info != nullptr && !info->is_primary() ? info->primary_object(p_bot.side()) : p_handle;
 }
 
-float mapped_input(const PlanInput &p_input, PlayerInputMap p_index) {
-	return p_input.is_mapped(p_index) ? p_input.input(p_index) : 0.0f;
-}
-
 }
 
 // INFERRED: BF2's getNormal of a heading is (y, -x). Settle: BF2's Math getNormal.
@@ -57,7 +53,7 @@ void remove_zoom(PlanBot &r_bot) {
 		return;
 	}
 	const PlayerInputMap zoom = PlayerInputMap(weapon->weapon_zoom());
-	if (!weapon->is_zoomed() || mapped_input(*input, zoom) != 0.0f) {
+	if (!weapon->is_zoomed() || input->mapped_input(zoom) != 0.0f) {
 		input->set_input(zoom, 0.0f);
 		return;
 	}

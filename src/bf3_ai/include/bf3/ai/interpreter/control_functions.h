@@ -5,6 +5,22 @@
 
 namespace bf3::ai {
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/ControlFunctions.cpp @c47317b (a NaN fails the <= 0 test and
+// reads as 1; the clamp sends a NaN to -1).
+inline float control_sign(float p_v) {
+	if (p_v <= 0.0f) {
+		return 0.0f <= p_v ? 0.0f : -1.0f;
+	}
+	return 1.0f;
+}
+
+inline float control_clamp_unit(float p_v) {
+	if (!(-1.0f <= p_v)) {
+		return -1.0f;
+	}
+	return 1.0f < p_v ? 1.0f : p_v;
+}
+
 // WHY: BF2's regulators read the frame time from its timer; each takes it as p_dt here.
 int get_intersection(
 		const Vec2 &p_box_min, const Vec2 &p_box_max, const Vec2 &p_normal, const Vec2 &p_point, Vec2 &r_out);

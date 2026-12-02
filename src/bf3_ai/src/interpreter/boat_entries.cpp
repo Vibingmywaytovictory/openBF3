@@ -20,14 +20,6 @@ namespace bf3::ai {
 
 namespace {
 
-float mapped(const PlanInput &p_input, PlayerInputMap p_control) {
-	return p_input.is_mapped(p_control) ? p_input.input(p_control) : 0.0f;
-}
-
-float clamp_cos(float p_value) {
-	return clamp_input(p_value, -1.0f, 1.0f);
-}
-
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/BoatControl.cpp @c47317b (the brake throttle
 // -sign(v) * log10(|v| * 9 + 1)).
 float brake_throttle(float p_forward_speed) {
@@ -65,7 +57,7 @@ bool boat_speed_control(PlanBot &r_bot, const Information &p_equipment, const Ve
 		}
 		const float forward_speed = core::vec::dot(mobile->speed(), t.forward);
 		r_input.set_input(PlayerInputMap::Yaw, 0.0f);
-		const float throttle = mapped(r_input, PlayerInputMap::Throttle);
+		const float throttle = r_input.mapped_input(PlayerInputMap::Throttle);
 		if (alignment > 0.996f) {
 			float brake = 0.0f;
 			if (std::fabs(forward_speed) > 1.0f) {
@@ -90,8 +82,8 @@ bool boat_speed_control(PlanBot &r_bot, const Information &p_equipment, const Ve
 	const float target_speed = std::min(mobile->max_speed(), p_speed_limit) * p_speed_fraction;
 	const IPIControlInfo *const control_info = p_equipment.control_info();
 	const AiObjectControlInfo *const controller = control_info != nullptr ? control_info->controls() : nullptr;
-	float throttle =
-			mapped(r_input, controller != nullptr ? controller->drive_throttle_control() : PlayerInputMap::Throttle);
+	float throttle = r_input.mapped_input(
+			controller != nullptr ? controller->drive_throttle_control() : PlayerInputMap::Throttle);
 	simple_reg(target_speed - speed_magnitude, r_move.previous_speed() - speed_magnitude, throttle);
 	const float turn = clamp_input(
 			std::sin(clamp_input(p_angle, -1.5707964f, 1.5707964f)) - clamp_input(yaw_speed, -1.0f, 1.0f) * 0.1f, -1.0f,
@@ -266,8 +258,8 @@ bool EntryBoatMoveToDirection::execute(BAPStatement &r_statement, PlanBot &r_bot
 			target_angle = -1.5707964f;
 		}
 	}
-	float turn = mapped(*input, PlayerInputMap::Yaw);
-	float throttle = mapped(*input, PlayerInputMap::Throttle);
+	float turn = input->mapped_input(PlayerInputMap::Yaw);
+	float throttle = input->mapped_input(PlayerInputMap::Throttle);
 	Vec3 &state = move->state();
 	const float previous = std::acos(clamp_cos(normal.x * state.y + normal.y * state.z)) - 1.5707964f;
 	const float dt = float(r_bot.time_increase());

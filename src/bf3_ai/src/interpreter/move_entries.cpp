@@ -21,10 +21,6 @@ namespace bf3::ai {
 
 namespace {
 
-float forward_speed(const Information &p_equipment, const IPIMobile &p_mobile) {
-	return core::vec::dot(p_mobile.speed(), p_equipment.facing());
-}
-
 struct MoveRules {
 	bool tracked = false;
 	bool object = false;
@@ -32,7 +28,7 @@ struct MoveRules {
 };
 
 bool reset(const MoveRules &p_rules, PlanInput &r_input, const Information &p_info, const IPIMobile &p_mobile) {
-	const float speed = forward_speed(p_info, p_mobile);
+	const float speed = entry_forward_speed(p_info, p_mobile);
 	return p_rules.tracked ? tank_reset_controls(r_input, true, false, false, speed)
 						   : car_reset_controls(r_input, true, false, false, speed);
 }
@@ -127,10 +123,6 @@ bool move_step(const MoveRules &p_rules, BAPStatement &r_statement, PlanBot &r_b
 	return true;
 }
 
-float clamp_cos(float p_value) {
-	return std::max(std::min(p_value, 1.0f), -1.0f);
-}
-
 }
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/CarControl.cpp @c47317b (actionStatusDecision: the slow-down
@@ -184,7 +176,7 @@ bool EntryTankMoveToDirection::execute(BAPStatement &r_statement, PlanBot &r_bot
 	Vec2 normal = heading_normal(facing);
 	normalize(normal);
 	const IPIMobile &mobile = *info->mobile();
-	const float signed_speed = entry_sign(forward_speed(*info, mobile)) * mobile.speed_magnitude();
+	const float signed_speed = entry_sign(entry_forward_speed(*info, mobile)) * mobile.speed_magnitude();
 	float target_angle = 0.0f;
 	float target_speed = 0.0f;
 	if (move->condition() != nullptr && move->condition()->evaluate(r_bot)) {
@@ -216,8 +208,8 @@ bool EntryTankMoveToDirection::execute(BAPStatement &r_statement, PlanBot &r_bot
 		}
 		target_speed = facing_dot < 0.0f ? 0.0f : std::min(move->max_speed(), mobile.max_speed());
 	}
-	float turn = input->is_mapped(PlayerInputMap::Yaw) ? input->input(PlayerInputMap::Yaw) : 0.0f;
-	float throttle = input->is_mapped(PlayerInputMap::Throttle) ? input->input(PlayerInputMap::Throttle) : 0.0f;
+	float turn = input->mapped_input(PlayerInputMap::Yaw);
+	float throttle = input->mapped_input(PlayerInputMap::Throttle);
 	Vec3 &state = move->state();
 	const float facing_change = std::acos(clamp_cos(facing.x * state.y + facing.y * state.z));
 	const float dt = float(r_bot.time_increase());

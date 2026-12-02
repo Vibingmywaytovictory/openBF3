@@ -25,20 +25,6 @@ namespace vec = core::vec;
 constexpr float kPi = 3.14159274f;
 constexpr float kHalfPi = 1.57079637f;
 
-float clamp_unit(float p_v) {
-	if (!(-1.0f <= p_v)) {
-		return -1.0f;
-	}
-	return 1.0f < p_v ? 1.0f : p_v;
-}
-
-float sign_of(float p_v) {
-	if (p_v <= 0.0f) {
-		return p_v < 0.0f ? -1.0f : 0.0f;
-	}
-	return 1.0f;
-}
-
 const IPIMobile *own_mobile(const PlanBot &p_bot, const Information &p_info) {
 	const IPIMobile *mobile = p_info.mobile();
 	if (mobile == nullptr && !p_info.is_primary()) {
@@ -74,9 +60,9 @@ MouseLook mouse_control_look_at_direction(PlanBot &r_bot, const Vec3 &p_directio
 	constexpr float kMinInput = 0.01f;
 	constexpr bool kUseAllowedDeviation = false;
 	MouseLook out;
-	const float up_cos = clamp_unit(vec::dot(p_camera.up, p_direction));
-	const float right_cos = clamp_unit(vec::dot(p_camera.right, p_direction));
-	const float forward_cos = clamp_unit(vec::dot(p_camera.forward, p_direction));
+	const float up_cos = control_clamp_unit(vec::dot(p_camera.up, p_direction));
+	const float right_cos = control_clamp_unit(vec::dot(p_camera.right, p_direction));
+	const float forward_cos = control_clamp_unit(vec::dot(p_camera.forward, p_direction));
 	out.pitch_error = -(std::acos(up_cos) - kHalfPi);
 	const float right_angle = std::acos(right_cos);
 	if (forward_cos < 0.0f) {
@@ -105,7 +91,7 @@ MouseLook mouse_control_look_at_direction(PlanBot &r_bot, const Vec3 &p_directio
 		max_x = (4.0f - 1.0f) * skill + 1.0f;
 	}
 	float feed_forward = angle_speed * p_target_pitch_speed;
-	if (sign_of(out.pitch_error) == sign_of(p_target_pitch_speed)) {
+	if (control_sign(out.pitch_error) == control_sign(p_target_pitch_speed)) {
 		feed_forward *= 0.5f;
 	}
 	float bias = 0.0f;
@@ -117,28 +103,28 @@ MouseLook mouse_control_look_at_direction(PlanBot &r_bot, const Vec3 &p_directio
 			proportional * out.pitch_error + (out.pitch_error - p_last_pitch_error) * derivative + feed_forward + bias;
 	if (!kUseAllowedDeviation || p_allowed_deviation <= std::fabs(out.pitch_error)) {
 		if (4.0f < std::fabs(vertical)) {
-			vertical = 4.0f * sign_of(vertical);
+			vertical = 4.0f * control_sign(vertical);
 		}
 	} else {
 		vertical = 0.0f;
 	}
 	vertical = vertical * (1.0f - skill * 0.5f) * 0.5f;
 	if (std::fabs(vertical) < kMinInput && vertical != 0.0f) {
-		vertical = sign_of(vertical) * kMinInput;
+		vertical = control_sign(vertical) * kMinInput;
 	}
 	const float vertical_input = -max_y <= vertical ? (max_y < vertical ? max_y : vertical) : -max_y;
 	r_input.set_input(p_controls.look_vertical_control(), vertical_input);
 	float yaw_feed_forward = angle_speed * p_target_yaw_speed;
-	if (sign_of(out.yaw_error) == sign_of(p_target_yaw_speed)) {
+	if (control_sign(out.yaw_error) == control_sign(p_target_yaw_speed)) {
 		yaw_feed_forward *= 0.5f;
 	}
 	const float raw = horizontal_p * out.yaw_error + (out.yaw_error - p_last_yaw_error) * derivative + yaw_feed_forward;
 	float horizontal = 0.0f;
 	if (!kUseAllowedDeviation || p_allowed_deviation <= std::fabs(out.yaw_error)) {
-		horizontal = 4.0f < std::fabs(raw) ? sign_of(raw) * 4.0f : raw;
+		horizontal = 4.0f < std::fabs(raw) ? control_sign(raw) * 4.0f : raw;
 	}
 	if (std::fabs(horizontal) < kMinInput && horizontal != 0.0f) {
-		horizontal = sign_of(horizontal) * kMinInput;
+		horizontal = control_sign(horizontal) * kMinInput;
 	}
 	const float horizontal_input = -max_x <= horizontal ? (max_x < horizontal ? max_x : horizontal) : -max_x;
 	r_input.set_input(p_controls.look_horizontal_control(), horizontal_input);

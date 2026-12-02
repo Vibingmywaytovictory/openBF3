@@ -15,14 +15,6 @@
 
 namespace bf3::ai {
 
-namespace {
-
-float forward_speed(const Information &p_equipment, const IPIMobile &p_mobile) {
-	return core::vec::dot(p_mobile.speed(), p_equipment.facing());
-}
-
-}
-
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIPlanInterpreter/InfanteryControl.cpp @c47317b (infanteryResetControls; look
 // levels the view by the forward vector's height).
 bool infantery_reset_controls(
@@ -89,7 +81,7 @@ bool EntryTankTurnTo::execute(BAPStatement &r_statement, PlanBot &r_bot, bool &r
 		tank_apply_turn(tank_turn_towards_direction(angle, true, { mobile->speed().x, mobile->speed().z }),
 				*control_info->controls(), *input);
 	} else {
-		tank_reset_controls(*input, true, false, false, forward_speed(*info, *mobile));
+		tank_reset_controls(*input, true, false, false, entry_forward_speed(*info, *mobile));
 	}
 	turn.set_turned(t.forward, mobile->speed_magnitude());
 	return true;
@@ -123,7 +115,7 @@ bool EntryTankResetControls::execute(BAPStatement &r_statement, PlanBot &r_bot, 
 	}
 	r_finished = true;
 	r_ok = tank_reset_controls(
-			*input, reset.move(), reset.look(), reset.trigger(), forward_speed(*info, *info->mobile()));
+			*input, reset.move(), reset.look(), reset.trigger(), entry_forward_speed(*info, *info->mobile()));
 	return true;
 }
 
@@ -142,7 +134,7 @@ bool EntryCarResetControls::execute(BAPStatement &r_statement, PlanBot &r_bot, b
 	}
 	r_finished = true;
 	r_ok = car_reset_controls(
-			*input, reset.move(), reset.look(), reset.trigger(), forward_speed(*info, *info->mobile()));
+			*input, reset.move(), reset.look(), reset.trigger(), entry_forward_speed(*info, *info->mobile()));
 	return true;
 }
 
