@@ -10,6 +10,7 @@
 #include "bf3/render/look_materials.h"
 #include "bf3/render/mesh_cache.h"
 #include "bf3/render/shader_database.h"
+#include "bf3/render/tree_skin.h"
 #include "bf3/render/tree_wind.h"
 #include "test_support.h"
 
@@ -355,6 +356,83 @@ TEST_SUITE("render-trees-unit") {
 		bare.frame(0.1f, Vec3{}, wind);
 		CHECK(bare.moved(0));
 		CHECK(bare.poses(0).empty());
+	}
+
+	TEST_CASE("render.trees.unit: the tree skin opens the vertex program, declares its bone and texture once, and "
+			  "refuses vertices outside model space") {
+		const std::string with_vertex = "shader_type spatial;\nrender_mode blend_mix, cull_back;\nuniform float a;\n"
+										"void vertex() {\n\tUV = UV;\n}\nvoid fragment() {\n\tALBEDO = vec3(a);\n}\n";
+		core::Result<std::string> skinned = render::tree_skin_shader(with_vertex);
+		REQUIRE(skinned.ok());
+		const std::string head = "render_mode blend_mix, cull_back;\ninstance uniform int " +
+				std::string(render::kTreeBoneParam) + " = -1;\nglobal uniform sampler2D " +
+				std::string(render::kTreeBonesGlobal) + ";\nuniform float a;\n";
+		CHECK(skinned->find(head) != std::string::npos);
+		const size_t vertex =
+				skinned->find("void vertex() {\n\tif (" + std::string(render::kTreeBoneParam) + " >= 0) {");
+		CHECK(vertex != std::string::npos);
+		CHECK(skinned->find("\tUV = UV;\n}\nvoid fragment()") > vertex);
+		CHECK(skinned->find("BONE_INDICES") != std::string::npos);
+		CHECK(!render::tree_skin_shader(*skinned).ok());
+
+		core::Result<std::string> added =
+				render::tree_skin_shader("shader_type spatial;\nvoid fragment() {\n\tALBEDO = vec3(1.0);\n}\n");
+		REQUIRE(added.ok());
+		CHECK(added->find("\t}\n}\nvoid fragment()") != std::string::npos);
+		CHECK(added->find("shader_type spatial;\ninstance uniform int ") == 0);
+		CHECK(!render::tree_skin_shader("shader_type spatial;\nrender_mode world_vertex_coords;\nvoid fragment() {}\n")
+						.ok());
+		CHECK(!render::tree_skin_shader("shader_type canvas_item;\nvoid fragment() {}\n").ok());
+	}
+
+	TEST_CASE("render.trees.unit: a tree's bone texels move a vertex as its poses do, and the posed bone boxes hold "
+			  "every skinned vertex") {
+		render::TreeSim sim(chain_rig());
+		for (int i = 0; i < 200; ++i) {
+			sim.step(Vec3{ 0.4f, 0.0f, 0.2f });
+		}
+		const std::vector<core::Transform> poses = sim.bone_offsets();
+		std::vector<float> texels(poses.size() * render::kTreeBoneFloats);
+		render::tree_bone_texels(poses, texels.data());
+		render::PreparedSurface surface;
+		uint32_t seed = 12345u;
+		auto next = [&seed] {
+			seed = seed * 1664525u + 1013904223u;
+			return float(seed >> 8) / float(1u << 24);
+		};
+		for (int v = 0; v < 64; ++v) {
+			surface.positions.insert(surface.positions.end(), { next() * 2.0f - 1.0f, next() * 4.0f, next() - 0.5f });
+			const float w[4] = { next(), next(), next(), 0.0f };
+			const float sum = w[0] + w[1] + w[2];
+			for (int l = 0; l < 4; ++l) {
+				surface.bones.push_back(int32_t(next() * float(poses.size())) % int32_t(poses.size()));
+				surface.weights.push_back(w[l] / sum);
+			}
+		}
+		std::vector<render::TreeBoneBox> boxes;
+		render::add_tree_bone_boxes(surface, boxes);
+		const std::optional<std::pair<Vec3, Vec3>> bounds = render::tree_posed_bounds(boxes, poses);
+		REQUIRE(bounds.has_value());
+		size_t outside = 0;
+		for (size_t v = 0; v < surface.vertex_count(); ++v) {
+			const Vec3 p{ surface.positions[v * 3], surface.positions[v * 3 + 1], surface.positions[v * 3 + 2] };
+			Vec3 by_pose{}, by_texel{};
+			for (size_t l = 0; l < 4; ++l) {
+				const size_t b = size_t(surface.bones[v * 4 + l]);
+				const float w = surface.weights[v * 4 + l];
+				by_pose = vec::add(by_pose, vec::scale(poses[b].transform_point(p), w));
+				for (size_t i = 0; i < 3; ++i) {
+					const float *row = &texels[b * render::kTreeBoneFloats + i * 4];
+					by_texel[i] += w * (row[0] * p.x + row[1] * p.y + row[2] * p.z + row[3]);
+				}
+			}
+			CHECK(vec::length(vec::sub(by_pose, by_texel)) <= 1e-4f);
+			for (size_t i = 0; i < 3; ++i) {
+				outside += by_pose[i] < bounds->first[i] - 1e-4f || by_pose[i] > bounds->second[i] + 1e-4f ? 1 : 0;
+			}
+		}
+		CHECK(outside == 0);
+		CHECK(vec::length(vec::sub(poses[3].trans, Vec3{})) > 0.0f);
 	}
 
 	TEST_CASE("render.trees.unit: a tree settles still without wind and keeps moving downwind with it") {
@@ -958,7 +1036,7 @@ TEST_SUITE("render-trees") {
 			}
 		}
 		CHECK(tree_instances == plan->trees.trees.size());
-		size_t skinned_vertices = 0;
+		size_t skinned_vertices = 0, posed_outside = 0;
 		for (size_t k = 0; k < requests.size(); ++k) {
 			core::Result<render::CachedMesh> mesh =
 					render::load_scene_request(nullptr, (*loaded)->mount(), *plan, requests[k]);
@@ -967,6 +1045,34 @@ TEST_SUITE("render-trees") {
 			const render::PreparedMesh &lod0 = mesh->mesh.meshes.front();
 			CHECK(lod0.skinned);
 			const size_t bones = plan->trees.rigs[rig_of_request[k]]->bones();
+			std::vector<render::TreeBoneBox> boxes;
+			for (const render::PreparedSurface &s : lod0.surfaces) {
+				render::add_tree_bone_boxes(s, boxes);
+			}
+			CHECK(boxes.size() <= bones);
+			render::TreeSim sim(plan->trees.rigs[rig_of_request[k]]);
+			for (int i = 0; i < 133; ++i) {
+				sim.step(Vec3{ 0.05f, 0.0f, 0.02f });
+			}
+			const std::vector<core::Transform> poses = sim.bone_offsets();
+			const std::optional<std::pair<Vec3, Vec3>> posed = render::tree_posed_bounds(boxes, poses);
+			REQUIRE(posed.has_value());
+			for (const render::PreparedSurface &s : lod0.surfaces) {
+				for (size_t v = 0; v < s.vertex_count(); ++v) {
+					const Vec3 p{ s.positions[v * 3], s.positions[v * 3 + 1], s.positions[v * 3 + 2] };
+					Vec3 skinned{};
+					for (size_t l = 0; l < 4; ++l) {
+						const size_t b = size_t(s.bones[v * 4 + l]);
+						skinned = vec::add(skinned,
+								vec::scale(b < poses.size() ? poses[b].transform_point(p) : p, s.weights[v * 4 + l]));
+					}
+					for (size_t i = 0; i < 3; ++i) {
+						const float slack = 1e-3f * std::max(1.0f, std::fabs(skinned[i]));
+						posed_outside +=
+								skinned[i] < posed->first[i] - slack || skinned[i] > posed->second[i] + slack ? 1 : 0;
+					}
+				}
+			}
 			for (const render::PreparedSurface &s : lod0.surfaces) {
 				REQUIRE(s.bones.size() == s.vertex_count() * 4);
 				for (size_t v = 0; v < s.vertex_count(); ++v) {
@@ -981,9 +1087,31 @@ TEST_SUITE("render-trees") {
 			}
 		}
 		std::printf("render.trees MP_007 plan: %zu tree instances of %zu rigs through %zu meshes, %zu skinned lod 0 "
-					"vertices\n",
-				tree_instances, plan->trees.rigs.size(), requests.size(), skinned_vertices);
+					"vertices, %zu skinned vertex coordinates outside their posed bone boxes\n",
+				tree_instances, plan->trees.rigs.size(), requests.size(), skinned_vertices, posed_outside);
 		CHECK(skinned_vertices > 0);
+		CHECK(posed_outside == 0);
+		size_t tree_programs = 0, skin_refused = 0;
+		std::set<int32_t> seen_programs;
+		for (const render::SceneInstancePlan &inst : plan->instances) {
+			if (inst.tree == render::kNoSceneTree || inst.mesh >= plan->meshes.size()) {
+				continue;
+			}
+			for (const uint32_t mat : plan->meshes[inst.mesh].surface_materials) {
+				const int32_t program = mat < plan->materials.size() ? plan->materials[mat].program : -1;
+				if (program < 0 || !seen_programs.insert(program).second) {
+					continue;
+				}
+				++tree_programs;
+				const core::Result<std::string> skin =
+						render::tree_skin_shader(plan->programs[size_t(program)]->translated.code);
+				skin_refused += skin.ok() ? 0 : 1;
+				CHECK_MESSAGE(skin.ok(), (skin.ok() ? std::string() : skin.error().message));
+			}
+		}
+		std::printf("render.trees MP_007 plan: %zu programs draw tree meshes, %zu refuse the tree skin\n",
+				tree_programs, skin_refused);
+		CHECK(tree_programs > 0);
 
 		std::set<std::string> shaders;
 		for (const render::SceneInstancePlan &inst : plan->instances) {

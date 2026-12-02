@@ -132,4 +132,6 @@ target_sources(bf3_render PRIVATE
 target_sources(bf3_render PRIVATE
     include/bf3/render/tree_wind.h
     src/tree_wind.cpp
+    include/bf3/render/tree_skin.h
+    src/tree_skin.cpp
 )
