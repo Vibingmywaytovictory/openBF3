@@ -19,7 +19,10 @@
 #include "bf3/ai/knowledge/information.h"
 #include "bf3/ai/knowledge/plug_ins.h"
 #include "bf3/ai/strategic/strategic_object.h"
+#include "bf3/core/gameplay/kit_def.h"
+#include "bf3/host/ai_world.h"
 
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <string>
@@ -515,6 +518,43 @@ TEST_SUITE("ai-pattern") {
 		charge.rounds = 2;
 		rig.down = true;
 		CHECK_FALSE(behaviour->is_applicable(info, rig));
+	}
+
+	TEST_CASE("BBPC4 keys the charge and then the primary weapon wherever the host's armament order puts a BF3 kit's "
+			  "C4") {
+		for (const core::gameplay::WeaponSlot slot : { core::gameplay::WeaponSlot::Gadget1,
+					 core::gameplay::WeaponSlot::KitItem, core::gameplay::WeaponSlot::Gadget2 }) {
+			CAPTURE(int(slot));
+			const auto at = [](core::gameplay::WeaponSlot p_slot) {
+				return size_t(
+						std::find(host::kBf2ArmamentSlots.begin(), host::kBf2ArmamentSlots.end(), uint8_t(p_slot)) -
+						host::kBf2ArmamentSlots.begin());
+			};
+			test::Knowledge knowledge;
+			test::FakeObject soldier;
+			soldier.with_controls = true;
+			std::vector<test::FakeWeapon> held(host::kBf2ArmamentSlots.size());
+			soldier.arms.list.clear();
+			for (size_t i = 0; i < held.size(); ++i) {
+				held[i].activation = int(PlayerInputMap::WeaponSelect1) + int(i);
+				held[i].kind = i == at(slot) ? int(WeaponType::C4) : 0;
+				soldier.arms.list.push_back(&held[i]);
+			}
+			PatternRigBot rig;
+			rig.known = &knowledge.information;
+			rig.equipment = typed_soldier(knowledge, soldier, 1);
+			std::unique_ptr<BBC4> behaviour = create_c4(9, "BBPC4", 0, nullptr, nullptr);
+			static_cast<BBPC4 &>(*behaviour->pattern()).init(3, false, nullptr);
+			BAPStatement *const plan = behaviour->generate_plan(rig);
+			REQUIRE(plan != nullptr);
+			const auto &serial =
+					static_cast<const BAPCombinerSerial &>(static_cast<const BAPInfoWrapper &>(*plan).statement());
+			REQUIRE(serial.size() == 7);
+			CHECK(static_cast<const BAPATrigger &>(serial.statement(1)).input_map() ==
+					PlayerInputMap(held[at(slot)].activation));
+			CHECK(static_cast<const BAPATrigger &>(serial.statement(6)).input_map() ==
+					PlayerInputMap(held[at(core::gameplay::WeaponSlot::Primary)].activation));
+		}
 	}
 
 	TEST_CASE(

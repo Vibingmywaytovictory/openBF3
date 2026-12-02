@@ -1885,7 +1885,7 @@ add_test(NAME ai.senses.unit COMMAND test_ai_senses --test-suite=ai-senses)
 set_tests_properties(ai.senses.unit PROPERTIES TIMEOUT 60 LABELS "unit")
 
 openbf3_test(test_ai_pattern test_main.cpp ai_pattern_tests.cpp ai_plan_fakes.h ai_bot_fake.h ai_knowledge_fakes.h)
-target_link_libraries(test_ai_pattern PRIVATE bf3_ai)
+target_link_libraries(test_ai_pattern PRIVATE bf3_ai bf3_host)
 add_test(NAME ai.pattern.unit COMMAND test_ai_pattern --test-suite=ai-pattern)
 set_tests_properties(ai.pattern.unit PROPERTIES TIMEOUT 60 LABELS "unit")
 

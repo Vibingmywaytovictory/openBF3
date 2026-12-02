@@ -28,18 +28,26 @@ constexpr float kControlPointRadius = 10.0f;
 constexpr float kMinUrgency = 0.001f;
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviourPattern/BBPC4.cpp @c47317b (a 0.7 s idle between the detonator
-// and the throw; BAPIWFire's weapon 4 and second -1).
-constexpr double kThrowIdle = 0.7;
+// and the throw; the fire wrapper's two unnamed integers 4 and -1).
+constexpr float kThrowIdle = 0.7f;
 constexpr int kFireWeapon = 4;
 constexpr int kFireSecond = -1;
 
-// STAND-IN: BF2's kit holds C4 in armament slot 4 and the weapon taken up after it in slot 2; the BF3 kit slots of
-// the C4 gadget and the weapon after it are not mapped. Settle: the BF3 kit slot each bot weapon template fills.
-constexpr int kC4Slot = 4;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviourPattern/BBPC4.cpp @c47317b (the weapon taken up after the throw
+// is armament index 2); the host's kBf2ArmamentSlots orders the armament so that index 2 is BF3's primary slot.
 constexpr int kAfterSlot = 2;
 
 bool is_c4(const WeaponInfo *p_weapon) {
 	return p_weapon != nullptr && p_weapon->weapon_type() == int(WeaponType::C4);
+}
+
+WeaponInfo *first_c4(const IPIArmament &p_armament, const WeaponInfoManager &p_weapons) {
+	for (const uint32_t handle : p_armament.weapons()) {
+		if (WeaponInfo *const weapon = p_weapons.information(handle); is_c4(weapon)) {
+			return weapon;
+		}
+	}
+	return nullptr;
 }
 
 // WHY: the pin shifts a 32-bit 1 by the key and widens it as an int, so a key of 31 sets every upper bit; x86 masks
@@ -79,7 +87,9 @@ std::unique_ptr<BAPStatement> BBPC4::create_plan(PatternBot &r_bot) {
 	if (armament == nullptr || weapons == nullptr) {
 		return nullptr;
 	}
-	WeaponInfo *const c4 = weapons->information(armament->weapon(kC4Slot));
+	// STAND-IN: the pin keys armament index 4, BF2's C4 slot, which the host's kBf2ArmamentSlots puts on BF3's unused
+	// slot; the plan takes the armament's first C4 by type, as BBC4 does. Settle: none needed while a kit has one C4.
+	WeaponInfo *const c4 = first_c4(*armament, *weapons);
 	if (c4 == nullptr) {
 		return nullptr;
 	}
