@@ -4,6 +4,8 @@
 
 #include "bf3/ai/bot/bot_main.h"
 #include "bf3/ai/interpreter/bot_plan.h"
+#include "bf3/ai/squad/squad_coordinator.h"
+#include "bf3/ai/squad/squad_member.h"
 #include "bf3/ai/squad/squad_world.h"
 
 #include <algorithm>
@@ -385,7 +387,11 @@ float BBMoveTo::situation() {
 		}
 		return urgency;
 	}
-	float x = body_.senses().hunt_target ? 1.0f : 0.0f;
+	const SquadMember *const member = bot_.squad_member();
+	const bool mission = member != nullptr && member->squad().mission_status() == SquadMissionStatus::Accepted;
+	// STAND-IN: openBF3's hunt urges only a bot whose squad holds an accepted mission; BBMoveTo.cpp @c47317b has no
+	// hunt, so a member of a squad without one idles. Settle: port BBMoveTo::calculateUrgency for every bot.
+	float x = mission && body_.senses().hunt_target ? 1.0f : 0.0f;
 	const bool goal =
 			goal_.kind != SquadGoalKind::None && std::isfinite(goal_.position.x) && std::isfinite(goal_.position.z);
 	const bool waiting = goal_.kind == SquadGoalKind::SquadTarget && goal_.wait_for_members;

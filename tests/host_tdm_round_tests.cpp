@@ -58,8 +58,8 @@ constexpr bool kRuNtLanded = true;
 
 constexpr float kDeg = sim::kPi / 180.0f;
 
-constexpr uint64_t kReplayDecisionHash = 0x629e2ba767449ad1ull;
-constexpr uint64_t kReplayWorldHash = 0xccf149904d498a57ull;
+constexpr uint64_t kReplayDecisionHash = 0x691a8e6c11a85df4ull;
+constexpr uint64_t kReplayWorldHash = 0xa880168abea815efull;
 
 void pending_skip(const char *p_row) {
 	std::printf("%s: PENDING (ru, nt): needs run_tdm and the v3 codecs on the branch\n", p_row);
@@ -1271,11 +1271,12 @@ struct [[maybe_unused]] GadgetUse {
 	}
 	std::printf(
 			"%s: detections %llu, aimed fire ticks %llu, blind fire ticks %llu, stuck windows %llu / %llu, %llu idle "
-			"ticks without a squad mission by %zu bots; bot-ticks:",
+			"ticks without a squad mission by %zu bots, %llu hunts without one by %zu bots; bot-ticks:",
 			p_row, (unsigned long long)p_checks.detections, (unsigned long long)p_checks.aimed_fire_ticks,
 			(unsigned long long)p_checks.blind_fire_ticks, (unsigned long long)p_checks.stuck_windows,
 			(unsigned long long)p_checks.windows, (unsigned long long)p_checks.mission_idle_ticks,
-			p_checks.mission_idle_slots.size());
+			p_checks.mission_idle_slots.size(), (unsigned long long)p_checks.missionless_hunts,
+			p_checks.missionless_hunters.size());
 	for (size_t i = 0; i < p_checks.activity_ticks.size(); ++i) {
 		std::printf(" %s %.1f%%", host::tdm_bot_activity_name(host::TdmBotActivity(i)), total > 0 ? 100.0 * double(p_checks.activity_ticks[i]) / double(total) : 0.0);
 	}
@@ -1417,6 +1418,7 @@ TEST_SUITE("host-tdm-round") {
 			CHECK(checks->stats->squad_resets.load() == 1u);
 			print_result("host.tdm.round", *r);
 			print_checks("host.tdm.round", *checks, false);
+			CHECK(checks->missionless_hunts == 0u);
 			CHECK(r->failure.empty());
 			CHECK_FALSE(r->runtime_faulted);
 			CHECK(r->rules.runtime_faults == 0u);
@@ -1506,7 +1508,7 @@ TEST_SUITE("host-tdm-round") {
 
 TEST_SUITE("host-tdm-bots") {
 	TEST_CASE("E2: bots-only TDM, seeds 1-3 to 50 kills: kills, team K/D reported, no sight through walls, no stuck "
-			  "bot, revives") {
+			  "bot, no hunt by a bot whose squad holds no accepted mission, revives") {
 		if constexpr (!kRuNtLanded) {
 			pending_skip("host.tdm.bots");
 		} else {
@@ -1577,6 +1579,7 @@ TEST_SUITE("host-tdm-bots") {
 					for (const uint64_t dispatched : entries) {
 						CHECK(dispatched > 0u);
 					}
+					CHECK(runs[i].checks->missionless_hunts == 0u);
 				}
 				CHECK(runs[i].checks != nullptr);
 				CHECK(r.failure.empty());

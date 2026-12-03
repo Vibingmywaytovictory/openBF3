@@ -7,6 +7,8 @@
 #include "bf3/ai/interpreter/bot_plan.h"
 #include "bf3/ai/knowledge/weapon_info.h"
 #include "bf3/ai/main/collision_handler.h"
+#include "bf3/ai/squad/squad_coordinator.h"
+#include "bf3/ai/squad/squad_member.h"
 #include "bf3/ai/strategic/strategy.h"
 #include "bf3/host/ai_bot_source.h"
 #include "bf3/host/game_server.h"
@@ -42,6 +44,33 @@ InfantryBehaviour argmax(const BotMain &p_bot) {
 	}
 	return best;
 }
+
+struct SquadPlayerFake final : SquadPlayer {
+	int id() const override { return 1; }
+	bool is_ai() const override { return true; }
+	bool is_alive() const override { return true; }
+	bool is_man_down() const override { return false; }
+	int side() const override { return 0; }
+	int spawn_group() const override { return 0; }
+	int spawn_kit() const override { return 0; }
+	AiObject *soldier() const override { return nullptr; }
+	AiObject *current_vehicle() const override { return nullptr; }
+};
+
+struct OneSquad {
+	BotMain *bot;
+	SquadPlayerFake player;
+	SquadCoordinator squad{ SquadServices{}, 0, 0 };
+
+	explicit OneSquad(BotMain &r_bot) : bot(&r_bot) {
+		squad.add_squad_member(player);
+		bot->set_squad_member(squad.squad_member(0));
+	}
+	~OneSquad() { bot->set_squad_member(nullptr); }
+	void set_mission(SquadMissionStatus p_status) {
+		squad.assign_squad(nullptr, { 40.0f, 0.0f, 0.0f }, SquadOrder::Attack, p_status);
+	}
+};
 
 struct Rig {
 	FakeBody body;
@@ -469,8 +498,11 @@ TEST_SUITE("ai-bot") {
 		CHECK(bot.has_squad_member());
 	}
 
-	TEST_CASE("BBMoveTo: the squad goal's urgency grows with distance") {
+	TEST_CASE("BBMoveTo: the squad goal's urgency grows with distance; a hunt target urges a bot whose squad holds an "
+			  "accepted mission") {
 		Rig r;
+		OneSquad squad(r.bot);
+		squad.set_mission(SquadMissionStatus::Accepted);
 		r.bot.update_bot(true, true);
 		r.body.s.navigable = true;
 		const float far = r.tuning.squad_far_m;
@@ -523,6 +555,8 @@ TEST_SUITE("ai-bot") {
 
 	TEST_CASE("BBMoveTo under a squad order: MoveTo outranks Idle and Random at any distance, holding at the goal") {
 		Rig r;
+		OneSquad squad(r.bot);
+		squad.set_mission(SquadMissionStatus::Accepted);
 		r.bot.update_bot(true, true);
 		r.body.s.navigable = true;
 		std::array<float, kInfantryBehaviourCount> order{};
@@ -582,6 +616,43 @@ TEST_SUITE("ai-bot") {
 		CHECK(r.bot.ordered_behaviour() == -1);
 		r.body.s.blind_fire = false;
 		CHECK(r.decide() != InfantryBehaviour::MoveTo);
+	}
+
+	TEST_CASE(
+			"BBMoveTo, the owner's 2026-12-03 decision (BBMoveTo.cpp @c47317b has no hunt): a member of a squad "
+			"with no accepted mission at its slot, with a hunt target and an enemy near, scores 0 and idles; the same "
+			"member hunts once its squad's mission is accepted") {
+		Rig r;
+		OneSquad squad(r.bot);
+		r.bot.update_bot(true, true);
+		r.body.s.navigable = true;
+		r.body.s.hunt_target = true;
+		r.body.s.hunt_near = true;
+		SquadGoal g;
+		g.kind = SquadGoalKind::Slot;
+		g.position = { 1.0f, 0.0f, 0.0f };
+		r.bot.set_squad_goal(g);
+		const auto &move_to = static_cast<const BBMoveTo &>(*r.bot.behaviour_of(InfantryBehaviour::MoveTo));
+		CHECK(squad.squad.mission_status() == SquadMissionStatus::None);
+		CHECK(r.decide() == InfantryBehaviour::Idle);
+		CHECK(r.bot.weighted_urgency(InfantryBehaviour::MoveTo) == 0.0f);
+		g.position = { 0.5f * r.tuning.squad_far_m, 0.0f, 0.0f };
+		r.bot.set_squad_goal(g);
+		CHECK(r.decide() == InfantryBehaviour::Idle);
+		CHECK(r.bot.weighted_urgency(InfantryBehaviour::MoveTo) == 0.0f);
+		squad.set_mission(SquadMissionStatus::Issued);
+		CHECK(r.decide() == InfantryBehaviour::Idle);
+		CHECK(r.bot.weighted_urgency(InfantryBehaviour::MoveTo) == 0.0f);
+		r.body.s.hunt_near = false;
+		CHECK(r.decide() == InfantryBehaviour::MoveTo);
+		CHECK(move_to.following_squad());
+		CHECK(r.bot.activity() == InfantryActivity::Roam);
+		squad.set_mission(SquadMissionStatus::Accepted);
+		r.body.s.hunt_near = true;
+		CHECK(r.decide() == InfantryBehaviour::MoveTo);
+		CHECK_FALSE(move_to.following_squad());
+		CHECK(r.bot.activity() == InfantryActivity::Hunt);
+		CHECK(r.body.calls == std::vector<std::string>{ "move_to 1" });
 	}
 
 	TEST_CASE("orders and personality: BF2's calculateMods scales each behaviour's urgency") {

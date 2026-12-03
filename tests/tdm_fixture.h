@@ -1003,8 +1003,8 @@ struct BotChecks final : host::TdmBotObserver {
 
 	uint64_t detections = 0, sight_violations = 0;
 	uint64_t aimed_fire_ticks = 0, stale_aim_shots = 0, blind_fire_ticks = 0;
-	uint64_t windows = 0, stuck_windows = 0, mission_idle_ticks = 0;
-	std::set<uint8_t> stuck_slots, mission_idle_slots;
+	uint64_t windows = 0, stuck_windows = 0, mission_idle_ticks = 0, missionless_hunts = 0;
+	std::set<uint8_t> stuck_slots, mission_idle_slots, missionless_hunters;
 	std::array<uint8_t, 256> idle_without_mission{};
 	std::array<uint64_t, host::kTdmBotActivityCount> activity_ticks{};
 	std::vector<double> perception_ms, brains_ms;
@@ -1079,6 +1079,11 @@ struct BotChecks final : host::TdmBotObserver {
 								(chosen == ai::InfantryBehaviour::MoveTo && move_to.holding()))
 				? 1
 				: 0;
+		if (missionless && chosen == ai::InfantryBehaviour::MoveTo && !move_to.following_squad() &&
+				!move_to.following_list()) {
+			++missionless_hunts;
+			missionless_hunters.insert(p_bot);
+		}
 	}
 	void activity(sim::Tick, uint8_t p_bot, host::TdmBotActivity p_activity) override {
 		last[p_bot] = p_activity;
