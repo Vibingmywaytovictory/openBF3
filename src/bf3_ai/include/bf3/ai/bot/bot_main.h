@@ -196,6 +196,9 @@ public:
 	float move_inclination() const { return move_inclination_; }
 	void step_move_inclination();
 	void insert_behaviour_information(float p_weight, const Vec3 &p_position, uint8_t p_index);
+	void set_grenade_warning(const Vec3 &p_position, double p_time, bool p_flag);
+	bool grenade_warning(Vec3 &r_position, double &r_time_left) const;
+	bool grenade_flag() const { return grenade_flag_; }
 	void calculate_mods();
 	bool set_equipment(EquipmentClass p_class);
 	EquipmentClass equipment() const { return equipment_; }
@@ -280,6 +283,9 @@ private:
 	float move_inclination_ = 0.0f;
 	// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.cpp @c47317b (the constructor starts the delta at 1.0).
 	float move_inclination_delta_ = 1.0f;
+	Vec3 grenade_position_{};
+	double grenade_time_ = 0.0;
+	bool grenade_flag_ = false;
 	bool takes_squads_ = true;
 	bool fire_allowed_ = true;
 	uint32_t firing_target_ = kNoHandle;

@@ -1,4 +1,5 @@
-// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.cpp and BotMemory.cpp, and Main/BotManager.cpp @c47317b
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.cpp, BotMemory.cpp and BotNavigation.cpp, and
+// Main/BotManager.cpp @c47317b
 #include "bf3/ai/bot/bot_main.h"
 
 #include "bf3/ai/bot/bot_patterns.h"
@@ -16,6 +17,8 @@ namespace {
 
 inline constexpr double kRearmPeriod = 6.0;
 inline constexpr float kRearmPercent = 0.125f;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.cpp @c47317b (getGrenadeWarning answers 2.8 s from the time).
+inline constexpr double kGrenadeWarningSeconds = 2.8;
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/Main/BotManager.cpp @c47317b (addBot's order weighs every behaviour 1).
 inline constexpr std::array<float, kBotBehaviourCount> kIdleOrderWeights = [] {
 	std::array<float, kBotBehaviourCount> out{};
@@ -561,6 +564,22 @@ void BotMain::insert_behaviour_information(float p_weight, const Vec3 &p_positio
 	if (sensing_ != nullptr) {
 		sensing_->insert_behaviour_information(p_weight, p_position, p_index);
 	}
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.cpp @c47317b (setGrenadeWarning keeps the grenade's
+// position, time and flag; getGrenadeWarning answers the time left of 2.8 s from it).
+// STAND-IN: the warning lives on BotMain, as BotMain runs no BotNavigation. Settle: run BotNavigation through BotMain.
+void BotMain::set_grenade_warning(const Vec3 &p_position, double p_time, bool p_flag) {
+	grenade_time_ = p_time;
+	grenade_position_ = p_position;
+	grenade_flag_ = p_flag;
+}
+
+bool BotMain::grenade_warning(Vec3 &r_position, double &r_time_left) const {
+	const double now = double(body_.tick()) * sim::kTickSeconds;
+	r_position = grenade_position_;
+	r_time_left = kGrenadeWarningSeconds - (now - grenade_time_);
+	return r_time_left > 0.0;
 }
 
 bool BotMain::join_squad(int p_squad) {

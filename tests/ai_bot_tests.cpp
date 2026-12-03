@@ -5,6 +5,8 @@
 #include "bf3/ai/behaviour/behaviours.h"
 #include "bf3/ai/bot/bot_main.h"
 #include "bf3/ai/interpreter/bot_plan.h"
+#include "bf3/ai/knowledge/weapon_info.h"
+#include "bf3/ai/main/collision_handler.h"
 #include "bf3/ai/strategic/strategy.h"
 #include "bf3/host/ai_bot_source.h"
 #include "bf3/host/game_server.h"
@@ -12,6 +14,7 @@
 #include "bf3/host/tdm_brain.h"
 
 #include "ai_infantry_fakes.h"
+#include "ai_knowledge_fakes.h"
 #include "ai_shipped_config.h"
 #include "gunplay_fixture.h"
 
@@ -580,6 +583,38 @@ TEST_SUITE("ai-bot") {
 		CHECK(r.bot.ordered_behaviour() == int(InfantryBehaviour::Idle));
 		r.decide();
 		CHECK(r.bot.weighted_urgency(InfantryBehaviour::Idle) == doctest::Approx(before));
+	}
+
+	TEST_CASE(
+			"AICollisionHandler::checkIfGrenade (OpenBF2 @c47317b): a thrown explosive landing within 10 m warns the "
+			"bot within 5 m or ahead of it, from its firing time for 2.8 s; only BF2's flashbang name sets the flag") {
+		Rig r;
+		r.body.now = 60;
+		bf3::ai::test::FakeWeapon frag;
+		frag.thrown = true;
+		frag.blast = 5.0f;
+		frag.label = "M67";
+		WeaponInfoReal info(&frag);
+		const Vec3 at{ 0.0f, 0.0f, 0.0f };
+		const Vec3 forward{ 0.0f, 0.0f, 1.0f };
+		CHECK_FALSE(check_if_grenade(r.bot, at, forward, &info, { 0.0f, 0.0f, 12.0f }));
+		CHECK_FALSE(check_if_grenade(r.bot, at, forward, &info, { 0.0f, 0.0f, -8.0f }));
+		CHECK_FALSE(check_if_grenade(r.bot, at, forward, &info, at));
+		CHECK(check_if_grenade(r.bot, at, forward, &info, { 0.0f, 0.0f, -4.0f }));
+		CHECK(check_if_grenade(r.bot, at, forward, &info, { 1.0f, 0.0f, 8.0f }));
+		CHECK_FALSE(r.bot.grenade_flag());
+		Vec3 where{};
+		double left = 0.0;
+		CHECK(r.bot.grenade_warning(where, left));
+		CHECK(where.x == 1.0f);
+		CHECK(left == doctest::Approx(2.8 - 1.0));
+		frag.label = std::string(kGrenadeWarningFlagWeapon);
+		CHECK(check_if_grenade(r.bot, at, forward, &info, { 0.0f, 0.0f, 8.0f }));
+		CHECK(r.bot.grenade_flag());
+		r.body.now = 60 + 4 * 60;
+		CHECK_FALSE(r.bot.grenade_warning(where, left));
+		frag.thrown = false;
+		CHECK_FALSE(check_if_grenade(r.bot, at, forward, &info, { 0.0f, 0.0f, 8.0f }));
 	}
 
 	TEST_CASE("equipment classes: a seated bot weighs its behaviours by its class's weights, as BF2's updateBot puts "
