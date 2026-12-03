@@ -9,6 +9,7 @@
 #include "bf3/ai/squad/squad_member.h"
 #include "bf3/core/thread_pool.h"
 #include "bf3/core/util/percentile.h"
+#include "bf3/host/ai_world.h"
 #include "bf3/host/game_server.h"
 #include "bf3/host/squads.h"
 #include "bf3/host/tdm_brain.h"
@@ -400,6 +401,7 @@ struct SenseLog final : host::TdmBotObserver {
 	uint64_t bodies = 0, bodies_off = 0, own_radii = 0, own_radii_off = 0;
 	uint64_t agents = 0, focused = 0, moving = 0, soldier_plans = 0;
 	uint64_t armed = 0, reloads = 0, throttled = 0;
+	uint64_t sensed_enemies = 0, gridded_enemies = 0, max_grid_enemies = 0;
 	std::array<uint64_t, kSlots> new_enemies{};
 	std::array<uint64_t, kSlots> look_plans{};
 	std::array<uint64_t, kSlots> look_entries{};
@@ -425,10 +427,27 @@ struct SenseLog final : host::TdmBotObserver {
 		records += n;
 		max_records = std::max(max_records, n);
 		const ai::InformationManager &information = *senses->services().information;
+		const auto *world = dynamic_cast<const host::HostAiWorld *>(senses->services().world);
+		std::vector<uint32_t> in_grid;
+		const ai::Information *self = information.information(p_bot_main.sense_equipment());
+		const int side = self != nullptr ? self->side() : 0;
+		if (world != nullptr && (side == 1 || side == 2)) {
+			world->grid(side).all_information(in_grid, nullptr);
+			uint64_t enemies = 0;
+			for (const uint32_t h : in_grid) {
+				const ai::Information *known = information.information(h);
+				enemies += known != nullptr && known->side() != side ? 1u : 0u;
+			}
+			max_grid_enemies = std::max(max_grid_enemies, enemies);
+		}
 		for (const auto &[handle, object] : senses->sensed_objects()) {
 			direct += (object->flags & ai::kSenseSeen) != 0 && (object->flags & ai::kSenseIndirect) == 0 ? 1u : 0u;
 			const ai::Information *sensed = information.information(handle);
 			const ai::AiObject *body = sensed != nullptr ? sensed->ai_object() : nullptr;
+			if (sensed != nullptr && sensed->side() != side && (object->flags & ai::kSenseSeen) != 0) {
+				++sensed_enemies;
+				gridded_enemies += std::find(in_grid.begin(), in_grid.end(), handle) != in_grid.end() ? 1u : 0u;
+			}
 			if (body != nullptr && body->is_of_type(ai::InformationType::Soldier)) {
 				++bodies;
 				bodies_off += body->bounding_radius() != body_radius(body->soldier_pose()) ? 1u : 0u;
@@ -467,6 +486,7 @@ struct Senses {
 	uint64_t agents = 0, focused = 0, moving = 0, look_plans = 0, look_entries = 0, soldier_plans = 0;
 	uint64_t spot_presses = 0, spots_applied = 0;
 	uint64_t armed = 0, reloads = 0, throttled = 0;
+	uint64_t sensed_enemies = 0, gridded_enemies = 0, max_grid_enemies = 0;
 	tt::TdmRunResult result;
 	std::string error;
 };
@@ -513,6 +533,9 @@ Senses run_senses(const tt::TdmLevel &p_level, uint64_t p_seed) {
 		out.look_entries += n;
 	}
 	out.soldier_plans = log->soldier_plans;
+	out.sensed_enemies = log->sensed_enemies;
+	out.gridded_enemies = log->gridded_enemies;
+	out.max_grid_enemies = log->max_grid_enemies;
 	for (const uint64_t n : log->new_enemies) {
 		out.new_enemies += n;
 	}
@@ -804,6 +827,13 @@ TEST_SUITE("host-tdm-senses") {
 				(unsigned long long)run.armed, (unsigned long long)run.reloads, (unsigned long long)run.throttled);
 		CHECK(run.reloads > 0u);
 		CHECK(run.throttled > 0u);
+		std::printf("host.tdm.senses: %llu seen enemy records, %llu of them on the side's grid; at most %llu enemies "
+					"on a side's grid\n",
+				(unsigned long long)run.sensed_enemies, (unsigned long long)run.gridded_enemies,
+				(unsigned long long)run.max_grid_enemies);
+		CHECK(run.sensed_enemies > 0u);
+		CHECK(run.gridded_enemies == run.sensed_enemies);
+		CHECK(run.max_grid_enemies > 0u);
 	}
 	TEST_CASE("host-tdm-senses: install unchanged") {
 		tt::TdmLevel *level = tt::load_tdm_level_once();

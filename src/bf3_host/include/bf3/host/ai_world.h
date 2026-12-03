@@ -77,8 +77,7 @@ public:
 
 	ai::AiWorld world();
 
-	void add_bot(uint8_t p_slot, bool p_perceive = true);
-	void set_perception_source(uint8_t p_slot, const sim::bots::Perception *p_perception);
+	void add_bot(uint8_t p_slot);
 	void step(const ServerView &p_view, std::span<const sim::bots::HeardShot> p_shots,
 			std::span<const uint8_t> p_firing, sim::Tick p_tick);
 	void set_area_temperature(size_t p_area, float p_temperature);
@@ -92,12 +91,10 @@ public:
 	uint32_t information_of(int p_side, uint8_t p_slot) const;
 	uint32_t sensed_information(int p_side, uint8_t p_slot) const;
 	const ai::Vec3 *known_enemy(int p_side, uint8_t p_slot) const;
-	const sim::bots::Perception *perception(uint8_t p_slot) const;
 	std::span<const uint8_t> bots() const;
 	ai::AIStrategicObjectManager &strategic();
 	const ai::AIStrategicObjectManager &strategic() const;
 	ai::AIStrategicArea *area(size_t p_index) const;
-	uint32_t perception_ticks() const;
 
 	sim::Tick game_tick() const override;
 	double tick_seconds() const override;

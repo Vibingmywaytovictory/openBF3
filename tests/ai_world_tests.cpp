@@ -655,8 +655,8 @@ void check_pathable(const host::BotLevel &p_level) {
 }
 
 TEST_SUITE("ai-world-install") {
-	TEST_CASE("ai world: Metro TDM areas, Metro CQL control points and the perception courier for 32 bots; the two "
-			  "levels' derived StrategicAreas.ai differ and round-trip through the cache") {
+	TEST_CASE("ai world: Metro TDM areas, Metro CQL control points and no enemy knowledge without senses for 32 bots; "
+			  "the two levels' derived StrategicAreas.ai differ and round-trip through the cache") {
 		test::tdm::TdmLevel *level = test::tdm::load_tdm_level_once();
 		if (level == nullptr) {
 			return;
@@ -699,7 +699,7 @@ TEST_SUITE("ai-world-install") {
 		std::array<uint32_t, 64> cursor{};
 		std::array<sim::Tick, 64> fired{};
 		std::vector<sim::bots::HeardShot> heard;
-		size_t compared = 0, detections = 0, partial = 0, live_facings = 0;
+		size_t compared = 0, enemy_knowledge = 0;
 		bool mismatch = false;
 		test::tdm::TdmRunConfig run;
 		run.peer = false;
@@ -810,79 +810,32 @@ TEST_SUITE("ai-world-install") {
 			}
 			player_mismatches += squad_world.all_players().size() != teamed ? 1 : 0;
 			for (int side = 1; side <= 2; ++side) {
-				std::map<uint8_t, const sim::bots::PerceivedEnemy *> detected;
-				size_t enemies_alive = 0;
-				for (size_t s = 0; s < slots; ++s) {
-					enemies_alive +=
-							view.alive(uint8_t(s)) && view.team(uint8_t(s)) != side && view.team(uint8_t(s)) != 0 ? 1
-																												  : 0;
-				}
-				for (const uint8_t bot : world->bots()) {
-					if (bot >= slots || view.team(bot) != side) {
-						continue;
-					}
-					for (const sim::bots::PerceivedEnemy &e : world->perception(bot)->enemies()) {
-						if (e.detected && (detected[e.slot] == nullptr || e.last_seen > detected[e.slot]->last_seen)) {
-							detected[e.slot] = &e;
-						}
-					}
-				}
-				size_t known_enemies = 0;
+				size_t own_alive = 0;
 				for (size_t s = 0; s < slots; ++s) {
 					const uint32_t handle = world->information_of(side, uint8_t(s));
-					const bool enemy = view.team(uint8_t(s)) != side;
-					if (!enemy) {
-						const bool own = view.alive(uint8_t(s)) && view.team(uint8_t(s)) == side;
-						if (own != (handle != ai::kNoHandle)) {
-							mismatch = true;
-						}
+					if (view.team(uint8_t(s)) != side) {
+						enemy_knowledge += handle != ai::kNoHandle || world->known_enemy(side, uint8_t(s)) != nullptr;
 						continue;
 					}
-					const auto found = detected.find(uint8_t(s));
-					if ((found != detected.end()) != (handle != ai::kNoHandle)) {
+					const bool own = view.alive(uint8_t(s));
+					own_alive += own ? 1 : 0;
+					if (own != (handle != ai::kNoHandle)) {
 						mismatch = true;
-						continue;
-					}
-					if (handle == ai::kNoHandle) {
-						continue;
-					}
-					++known_enemies;
-					const ai::Information *information = world->information().information(handle);
-					REQUIRE(information != nullptr);
-					const sim::Vec3 at = information->position();
-					const sim::Vec3 want = found->second->last_position;
-					if (at.x != want.x || at.y != want.y || at.z != want.z ||
-							information->side() != int(view.team(uint8_t(s)))) {
-						mismatch = true;
-					}
-					const ai::Vec3 facing = information->facing();
-					if (facing.x != 0.0f || facing.y != 0.0f || facing.z != 1.0f) {
-						++live_facings;
 					}
 				}
 				std::vector<uint32_t> in_grid;
 				world->grid(side).all_information(in_grid, nullptr);
-				size_t own_alive = 0;
-				for (size_t s = 0; s < slots; ++s) {
-					own_alive += view.alive(uint8_t(s)) && view.team(uint8_t(s)) == side ? 1 : 0;
-				}
-				CHECK(in_grid.size() == own_alive + known_enemies);
-				detections += known_enemies;
-				partial += known_enemies < enemies_alive ? 1 : 0;
+				CHECK(in_grid.size() == own_alive);
 				++compared;
 			}
 		};
 		core::Result<test::tdm::TdmRunResult> result = test::tdm::run_tdm(*level, run);
 		REQUIRE_MESSAGE(result.ok(), (result.ok() ? std::string() : result.error().message));
 		CHECK_FALSE(mismatch);
-		CHECK(live_facings == 0);
 		CHECK(compared > 600);
-		CHECK(detections > 0);
-		CHECK(partial > 0);
-		CHECK(world->perception_ticks() > 0);
-		std::printf("ai world: courier compared %zu side ticks, %zu perceived enemy records, %zu partial views, %u "
-					"perception updates\n",
-				compared, detections, partial, world->perception_ticks());
+		CHECK(enemy_knowledge == 0);
+		std::printf("ai world: compared %zu side ticks; without senses a side knows %zu enemies\n", compared,
+				enemy_knowledge);
 		CHECK(player_mismatches == 0);
 		CHECK(players_seen > 0);
 		CHECK(downed_seen > 0);

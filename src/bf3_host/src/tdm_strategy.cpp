@@ -184,12 +184,11 @@ core::Result<std::unique_ptr<TdmStrategy>> TdmStrategy::create(GameServer &r_ser
 	return s;
 }
 
-void TdmStrategy::add_bot(uint8_t p_slot, ai::BotMain &r_bot, const sim::bots::Perception *p_perception) {
+void TdmStrategy::add_bot(uint8_t p_slot, ai::BotMain &r_bot) {
 	if (p_slot >= bots_.size() || bots_[p_slot] != nullptr) {
 		return;
 	}
-	world_->add_bot(p_slot, false);
-	world_->set_perception_source(p_slot, p_perception);
+	world_->add_bot(p_slot);
 	world_->set_sensing_bot(p_slot, &r_bot);
 	if (!shared_.config->squads) {
 		return;
@@ -204,7 +203,6 @@ void TdmStrategy::add_bot(uint8_t p_slot, ai::BotMain &r_bot, const sim::bots::P
 }
 
 void TdmStrategy::remove_bot(uint8_t p_slot) {
-	world_->set_perception_source(p_slot, nullptr);
 	world_->set_sensing_bot(p_slot, nullptr);
 	if (p_slot >= bots_.size() || bots_[p_slot] == nullptr) {
 		return;

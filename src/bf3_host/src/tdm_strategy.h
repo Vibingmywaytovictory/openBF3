@@ -49,7 +49,7 @@ public:
 	TdmStrategy(const TdmStrategy &) = delete;
 	TdmStrategy &operator=(const TdmStrategy &) = delete;
 
-	void add_bot(uint8_t p_slot, ai::BotMain &r_bot, const sim::bots::Perception *p_perception = nullptr);
+	void add_bot(uint8_t p_slot, ai::BotMain &r_bot);
 	void remove_bot(uint8_t p_slot);
 	void set_spot_game(ai::AiGame *p_game) { world_->set_spot_game(p_game); }
 	void step(sim::Tick p_tick);

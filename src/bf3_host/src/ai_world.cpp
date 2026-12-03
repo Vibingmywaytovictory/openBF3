@@ -32,9 +32,6 @@ namespace {
 constexpr size_t kMaxAiSlots = 64;
 constexpr float kProbeAbove = 200.0f;
 constexpr float kProbeBelow = 400.0f;
-// STAND-IN: a perceived enemy's Information faces yaw 0, as the perception keeps no orientation.
-// Settle: keep the seen yaw in the perception.
-constexpr uint16_t kUnperceivedYaw = 0;
 // STAND-IN: a sensed soldier's knowledge degenerates over the senses' 60 s memory, where BF2 reads the time from
 // the AI template. Settle: BF3's knowledge degeneration time.
 constexpr float kSensedDegenerationSeconds = 60.0f;
@@ -315,9 +312,9 @@ private:
 
 class SlotObject final : public ai::AiObject {
 public:
-	void set_slot(uint8_t p_slot, bool p_perceived) {
+	void set_slot(uint8_t p_slot) {
 		slot_ = p_slot;
-		name_ = (p_perceived ? "perceived_" : "soldier_") + std::to_string(p_slot);
+		name_ = "soldier_" + std::to_string(p_slot);
 	}
 	void set_unit(const BattleRow &p_battle, int p_strength_type, const StrategicRow &p_strategic) {
 		unit_.set(slot_, side_, p_battle, p_strategic);
@@ -497,11 +494,11 @@ struct HostAiWorld::Impl {
 	std::unique_ptr<ai::InformationFactory> factory;
 	std::array<std::unique_ptr<ai::AIInformationGrid>, 2> grids;
 	std::array<SlotObject, kMaxAiSlots> soldiers;
-	std::array<std::array<SlotObject, kMaxAiSlots>, 2> perceived;
 	std::array<SlotPlayer, kMaxAiSlots> players;
 	std::array<SlotObject, kMaxAiSlots> seats;
 	std::array<SlotArmament, kMaxAiSlots> armaments;
 	std::array<ai::SquadBot *, kMaxAiSlots> squad_bots{};
+	std::array<std::array<uint8_t, kMaxAiSlots>, 2> gridded{};
 	std::array<BattleRow, kMaxAiSlots> battle_rows{};
 	std::array<int, kMaxAiSlots> strength_types{};
 	std::array<StrategicRow, kMaxAiSlots> strategic_rows{};
@@ -509,8 +506,6 @@ struct HostAiWorld::Impl {
 	std::array<uint8_t, kMaxAiSlots> alive{};
 	std::array<uint8_t, kMaxAiSlots> teams{};
 	std::vector<uint8_t> bots;
-	std::array<std::unique_ptr<sim::bots::Perception>, kMaxAiSlots> perceptions;
-	std::array<const sim::bots::Perception *, kMaxAiSlots> perception_sources{};
 	std::array<ai::BotMain *, kMaxAiSlots> sensing{};
 	std::array<std::unique_ptr<ai::AIRandom>, kMaxAiSlots> sense_randoms;
 	std::array<sim::Tick, kMaxAiSlots> last_fire{};
@@ -518,20 +513,19 @@ struct HostAiWorld::Impl {
 	std::unique_ptr<SenseClock> sense_clock;
 	std::unique_ptr<ai::CommunicationHub> spot_hub;
 
-	const sim::bots::Perception *perception_of(uint8_t p_slot) const {
-		return perceptions[p_slot] != nullptr ? perceptions[p_slot].get() : perception_sources[p_slot];
-	}
 	std::unique_ptr<ai::AIStrategicObjectManager> strategic;
 	std::vector<ai::AIStrategicArea *> areas;
 	std::vector<int> owners;
 	std::vector<float> take_over;
 	std::vector<ai::AiShot> shots;
 	sim::Tick tick = 0;
-	uint32_t perception_ticks = 0;
 	std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 
 	void forget(int p_side, SlotObject &r_object) {
 		uint32_t &h = r_object.handle(p_side);
+		if (r_object.object_id() < kMaxAiSlots) {
+			gridded[size_t(p_side - 1)][r_object.object_id()] = 0;
+		}
 		if (h != ai::kNoHandle) {
 			grids[size_t(p_side - 1)]->remove_info(h);
 			information.free_information(h);
@@ -644,14 +638,10 @@ core::Result<std::unique_ptr<HostAiWorld>> HostAiWorld::create(const AiWorldConf
 				m.information, side, dim, dim, ai::Vec2{ lo.x, lo.z }, ai::Vec2{ hi.x, hi.z });
 	}
 	for (uint8_t s = 0; s < kMaxAiSlots; ++s) {
-		m.soldiers[s].set_slot(s, false);
-		m.seats[s].set_slot(s, false);
-		m.perceived[0][s].set_slot(s, true);
+		m.soldiers[s].set_slot(s);
+		m.seats[s].set_slot(s);
 		m.soldiers[s].set_has_physical(true);
 		m.soldiers[s].set_armament(&m.armaments[s]);
-		m.perceived[0][s].set_has_physical(true);
-		m.perceived[1][s].set_has_physical(true);
-		m.perceived[1][s].set_slot(s, true);
 		m.players[s].bind(s, &m.soldiers[s]);
 	}
 	ai::StrategicServices services;
@@ -716,26 +706,14 @@ ai::AiWorld HostAiWorld::world() {
 	return w;
 }
 
-void HostAiWorld::add_bot(uint8_t p_slot, bool p_perceive) {
+void HostAiWorld::add_bot(uint8_t p_slot) {
 	Impl &m = *impl_;
-	if (p_slot >= kMaxAiSlots || m.perceptions[p_slot] != nullptr ||
-			std::find(m.bots.begin(), m.bots.end(), p_slot) != m.bots.end()) {
+	if (p_slot >= kMaxAiSlots || std::find(m.bots.begin(), m.bots.end(), p_slot) != m.bots.end()) {
 		return;
-	}
-	if (p_perceive) {
-		m.perceptions[p_slot] = std::make_unique<sim::bots::Perception>(m.config.perception);
 	}
 	m.players[p_slot].set_ai(true);
 	m.bots.push_back(p_slot);
 	std::sort(m.bots.begin(), m.bots.end());
-}
-
-// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotSenses.cpp @c47317b (what a bot senses is added to its side's
-// information grid, which the SAI and the strategic areas read).
-void HostAiWorld::set_perception_source(uint8_t p_slot, const sim::bots::Perception *p_perception) {
-	if (p_slot < kMaxAiSlots) {
-		impl_->perception_sources[p_slot] = p_perception;
-	}
 }
 
 void HostAiWorld::step(const ServerView &p_view, std::span<const sim::bots::HeardShot> p_shots,
@@ -801,6 +779,8 @@ void HostAiWorld::step(const ServerView &p_view, std::span<const sim::bots::Hear
 				m.know(side, own);
 			} else if (team == side || m.alive[s] == 0) {
 				m.forget(side, own);
+			} else if (own.handle(side) != ai::kNoHandle && m.gridded[size_t(side - 1)][s] != 0) {
+				m.grids[size_t(side - 1)]->add_info(own.handle(side));
 			}
 			m.seats[s].handle(side) = own.handle(side);
 		}
@@ -832,62 +812,6 @@ void HostAiWorld::step(const ServerView &p_view, std::span<const sim::bots::Hear
 	m.shots.clear();
 	for (const sim::bots::HeardShot &shot : p_shots) {
 		m.shots.push_back({ int(shot.shooter), shot.origin, shot.tick });
-	}
-	for (const uint8_t bot : m.bots) {
-		if (bot >= n || m.alive[bot] == 0 || m.perceptions[bot] == nullptr ||
-				!sim::bots::perception_tick(bot, p_tick, m.config.perception.update_ticks)) {
-			continue;
-		}
-		const sim::SoldierState &self = states[bot];
-		sim::bots::PerceptionInput in;
-		in.self = bot;
-		in.team = m.teams[bot];
-		in.tick = p_tick;
-		const size_t pose = std::min<size_t>(size_t(self.pose), 2);
-		in.eye = { self.position.x, self.position.y + m.config.eye_heights[pose], self.position.z };
-		in.yaw = self.yaw;
-		in.pitch = self.pitch;
-		in.states = states.first(n);
-		in.teams = std::span<const uint8_t>(m.teams.data(), n);
-		in.alive = std::span<const uint8_t>(m.alive.data(), n);
-		in.firing = p_firing.size() >= n ? p_firing.first(n) : std::span<const uint8_t>();
-		in.shots = p_shots;
-		in.world = &p_view.world();
-		in.vehicles = p_view.vehicle_targets();
-		in.seed = m.config.seed ^ (uint64_t(bot) << 32) ^ p_tick;
-		for (size_t i = 0; i < 3; ++i) {
-			in.eye_heights[i] = m.config.eye_heights[i];
-		}
-		m.perceptions[bot]->update(in);
-		++m.perception_ticks;
-	}
-	for (int side = 1; side <= 2; ++side) {
-		std::array<const sim::bots::PerceivedEnemy *, kMaxAiSlots> freshest{};
-		for (const uint8_t bot : m.bots) {
-			const sim::bots::Perception *const perception = m.perception_of(bot);
-			if (m.teams[bot] != side || perception == nullptr) {
-				continue;
-			}
-			for (const sim::bots::PerceivedEnemy &e : perception->enemies()) {
-				if (!e.detected || e.slot >= kMaxAiSlots) {
-					continue;
-				}
-				if (freshest[e.slot] == nullptr || e.last_seen > freshest[e.slot]->last_seen) {
-					freshest[e.slot] = &e;
-				}
-			}
-		}
-		for (size_t s = 0; s < kMaxAiSlots; ++s) {
-			SlotObject &proxy = m.perceived[size_t(side - 1)][s];
-			if (freshest[s] == nullptr || s >= n || m.teams[s] == side) {
-				m.forget(side, proxy);
-				continue;
-			}
-			proxy.set_side(m.teams[s]);
-			proxy.set_unit(m.battle_rows[s], m.strength_types[s], m.strategic_rows[s]);
-			proxy.place(freshest[s]->last_position, kUnperceivedYaw, sim::Pose::Stand);
-			m.know(side, proxy);
-		}
 	}
 }
 
@@ -929,14 +853,10 @@ const ai::AIInformationGrid &HostAiWorld::grid(int p_side) const {
 }
 
 uint32_t HostAiWorld::information_of(int p_side, uint8_t p_slot) const {
-	if (p_slot < kMaxAiSlots && (p_side == 1 || p_side == 2) && int(impl_->teams[p_slot]) != p_side) {
-		return impl_->perceived[size_t(p_side - 1)][p_slot].information(p_side);
-	}
 	if (p_slot >= kMaxAiSlots || (p_side != 1 && p_side != 2)) {
 		return ai::kNoHandle;
 	}
-	const uint32_t own = impl_->soldiers[p_slot].information(p_side);
-	return own != ai::kNoHandle ? own : impl_->perceived[size_t(p_side - 1)][p_slot].information(p_side);
+	return impl_->soldiers[p_slot].information(p_side);
 }
 
 // WHY: a bot's senses name a soldier by his own object's Information (force_information), not the side's proxy.
@@ -948,15 +868,12 @@ uint32_t HostAiWorld::sensed_information(int p_side, uint8_t p_slot) const {
 }
 
 const ai::Vec3 *HostAiWorld::known_enemy(int p_side, uint8_t p_slot) const {
-	if (p_slot >= kMaxAiSlots || (p_side != 1 && p_side != 2)) {
+	if (p_slot >= kMaxAiSlots || (p_side != 1 && p_side != 2) || int(impl_->teams[p_slot]) == p_side ||
+			impl_->gridded[size_t(p_side - 1)][p_slot] == 0) {
 		return nullptr;
 	}
-	const SlotObject &proxy = impl_->perceived[size_t(p_side - 1)][p_slot];
-	return proxy.information(p_side) != ai::kNoHandle ? &proxy.position() : nullptr;
-}
-
-const sim::bots::Perception *HostAiWorld::perception(uint8_t p_slot) const {
-	return p_slot < kMaxAiSlots ? impl_->perceptions[p_slot].get() : nullptr;
+	const ai::Information *known = impl_->information.information(impl_->soldiers[p_slot].information(p_side));
+	return known != nullptr ? &known->position() : nullptr;
 }
 
 std::span<const uint8_t> HostAiWorld::bots() const {
@@ -973,10 +890,6 @@ const ai::AIStrategicObjectManager &HostAiWorld::strategic() const {
 
 ai::AIStrategicArea *HostAiWorld::area(size_t p_index) const {
 	return p_index < impl_->areas.size() ? impl_->areas[p_index] : nullptr;
-}
-
-uint32_t HostAiWorld::perception_ticks() const {
-	return impl_->perception_ticks;
 }
 
 sim::Tick HostAiWorld::game_tick() const {
@@ -1215,9 +1128,20 @@ bool HostAiWorld::is_active_bot(const ai::AiObject &) const {
 	return false;
 }
 
-// STAND-IN: the side's grid keeps the host perception's proxies, so BotSenses' sightings are not added to it.
-// Settle: the proxies give way to BotSenses' knowledge.
-void HostAiWorld::add_information_to_grid(const ai::AiObject &, int) {}
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotSenses.cpp @c47317b (what a bot senses is added to its side's
+// information grid, which the SAI and the strategic areas read).
+void HostAiWorld::add_information_to_grid(const ai::AiObject &p_object, int p_side) {
+	Impl &m = *impl_;
+	const uint32_t id = p_object.object_id();
+	if (id >= kMaxAiSlots || (p_side != 1 && p_side != 2)) {
+		return;
+	}
+	const uint32_t handle = m.soldiers[id].handle(p_side);
+	if (handle != ai::kNoHandle) {
+		m.grids[size_t(p_side - 1)]->add_info(handle);
+		m.gridded[size_t(p_side - 1)][id] = 1;
+	}
+}
 
 std::span<const ai::AiShot> HostAiWorld::recent_shots() const {
 	return impl_->shots;
@@ -1564,7 +1488,7 @@ HostAiBots::HostAiBots(const ServerView &r_view, float p_view_distance, float p_
 	context.timer = this;
 	m.factory = std::make_unique<ai::InformationFactory>(context);
 	for (uint8_t s = 0; s < kMaxAiSlots; ++s) {
-		m.soldiers[s].set_slot(s, false);
+		m.soldiers[s].set_slot(s);
 	}
 	ai::AiMainServices services;
 	services.settings = &m.settings;
