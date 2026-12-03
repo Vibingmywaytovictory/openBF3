@@ -5,6 +5,8 @@
 #include "bf3/ai/knowledge/information.h"
 #include "bf3/ai/knowledge/information_factory.h"
 #include "bf3/ai/squad/bot_squad.h"
+#include "bf3/ai/squad/squad_coordinator.h"
+#include "bf3/ai/squad/squad_member.h"
 #include "bf3/core/thread_pool.h"
 #include "bf3/core/util/percentile.h"
 #include "bf3/host/game_server.h"
@@ -224,7 +226,11 @@ struct UrgencyLog final : host::TdmBotObserver {
 		}
 	}
 	void urgencies(sim::Tick, uint8_t p_bot, const ai::BotMain &p_bot_main) override {
-		if (p_bot >= kSlots || !holding[p_bot] || activity[p_bot] == host::TdmBotActivity::Fight ||
+		const ai::SquadMember *const member = p_bot_main.squad_member();
+		// WHY: the host's table shows a squad's order for a tick after the AI drops its mission and while a new one is
+		// issued; a bot whose squad holds no accepted mission idles as BF2's (the owner's 2026-12-03 decision).
+		const bool mission = member != nullptr && member->squad().mission_status() == ai::SquadMissionStatus::Accepted;
+		if (p_bot >= kSlots || !holding[p_bot] || !mission || activity[p_bot] == host::TdmBotActivity::Fight ||
 				tt::distance(position[p_bot], target[p_bot]) < far_m) {
 			return;
 		}
@@ -240,14 +246,16 @@ struct UrgencyLog final : host::TdmBotObserver {
 struct Mission {
 	uint8_t team = 0, squad = 0, slot = 0;
 	uint32_t life = 0;
-	sim::Tick start = 0;
+	// WHY: a squad without a mission idles as BF2's (the owner's 2026-12-03 decision), so a member's 60 s count only
+	// the ticks its squad holds the order, and a re-issued order resumes the member's mission.
+	sim::Tick held = 0;
 	host::SquadOrderState order;
 	bool open = true, reached = false, died = false, superseded = false, late = false;
 };
 
 struct Orders {
 	std::vector<Mission> missions;
-	uint64_t orders = 0;
+	uint64_t orders = 0, resumed = 0;
 	uint64_t urgency_samples = 0, move_to_first = 0;
 	tt::TdmRunResult result;
 	std::string error;
@@ -287,7 +295,7 @@ Orders run_orders(const tt::TdmLevel &p_level, uint64_t p_seed, float p_arrive_m
 				m.reached = true;
 			} else if (now.kind != net::SquadOrderKind::None && !same_order(now, m.order)) {
 				m.superseded = true;
-			} else if (p_tick - m.start > kReachTicks) {
+			} else if (same_order(now, m.order) && ++m.held > kReachTicks) {
 				m.late = true;
 			}
 			m.open = !(m.died || m.reached || m.superseded || m.late);
@@ -315,12 +323,18 @@ Orders run_orders(const tt::TdmLevel &p_level, uint64_t p_seed, float p_arrive_m
 					if (!tt::is_alive(s)) {
 						continue;
 					}
+					const bool resumed = std::any_of(out.missions.begin(), out.missions.end(), [&](const Mission &p_m) {
+						return p_m.open && p_m.slot == members[i] && p_m.life == s->life && same_order(p_m.order, now);
+					});
+					if (resumed) {
+						++out.resumed;
+						continue;
+					}
 					Mission m;
 					m.team = team;
 					m.squad = q;
 					m.slot = members[i];
 					m.life = s->life;
-					m.start = p_tick;
 					m.order = now;
 					out.missions.push_back(m);
 				}
@@ -800,8 +814,9 @@ TEST_SUITE("host-tdm-senses") {
 }
 
 TEST_SUITE("host-tdm-orders") {
-	TEST_CASE("bots-only TDM, seeds 4-6: members of a squad given a mission who live to a verdict reach its arrive "
-			  "radius within 60 s") {
+	TEST_CASE(
+			"bots-only TDM, seeds 4-6: members of a squad given a mission who live to a verdict reach its arrive "
+			"radius within 60 s of their squad holding it, and choose MoveTo while their squad's mission is accepted") {
 		tt::TdmLevel *level = tt::load_tdm_level_once();
 		if (level == nullptr) {
 			return;
@@ -828,15 +843,18 @@ TEST_SUITE("host-tdm-orders") {
 			const double share = judged > 0 ? double(reached) / double(judged) : 0.0;
 			pooled_judged += judged;
 			pooled_kept += reached;
-			std::printf("host.tdm.orders seed %zu: %llu orders passed down, %zu member missions: %llu reached %.0f m, "
-						"%llu late, %llu died with no verdict, "
-						"%llu superseded before 60 s, %llu open at the end; %.1f %% of the verdicts reached; "
-						"MoveTo above Idle and Random in %llu of %llu decisions %.0f m or more from the target; kills "
-						"%d / %d\n",
-					i + 4, (unsigned long long)run.orders, run.missions.size(), (unsigned long long)reached, arrive,
-					(unsigned long long)late, (unsigned long long)died, (unsigned long long)superseded,
-					(unsigned long long)open, 100.0 * share, (unsigned long long)run.move_to_first,
-					(unsigned long long)run.urgency_samples, far, run.result.kills[1], run.result.kills[2]);
+			std::printf(
+					"host.tdm.orders seed %zu: %llu orders passed down (%llu members' missions resumed), %zu member "
+					"missions: %llu reached %.0f m, "
+					"%llu late, %llu died with no verdict, "
+					"%llu superseded before 60 s held, %llu open at the end; %.1f %% of the verdicts reached; "
+					"MoveTo above Idle and Random in %llu of %llu decisions %.0f m or more from the target; kills "
+					"%d / %d\n",
+					i + 4, (unsigned long long)run.orders, (unsigned long long)run.resumed, run.missions.size(),
+					(unsigned long long)reached, arrive, (unsigned long long)late, (unsigned long long)died,
+					(unsigned long long)superseded, (unsigned long long)open, 100.0 * share,
+					(unsigned long long)run.move_to_first, (unsigned long long)run.urgency_samples, far,
+					run.result.kills[1], run.result.kills[2]);
 			CHECK(run.result.failure.empty());
 			CHECK(run.orders > 0u);
 			CHECK(judged > 0u);
