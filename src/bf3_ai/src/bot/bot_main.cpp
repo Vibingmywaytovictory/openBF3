@@ -17,7 +17,7 @@ namespace {
 
 inline constexpr double kRearmPeriod = 6.0;
 inline constexpr float kRearmPercent = 0.125f;
-// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.cpp @c47317b (getGrenadeWarning answers 2.8 s from the time).
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.cpp @c47317b (getGrenadeWarning: 2.8 s from the time).
 inline constexpr double kGrenadeWarningSeconds = 2.8;
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/Main/BotManager.cpp @c47317b (addBot's order weighs every behaviour 1).
 inline constexpr std::array<float, kBotBehaviourCount> kIdleOrderWeights = [] {
@@ -135,8 +135,8 @@ bool BotMain::set_equipment(EquipmentClass p_class) {
 	return true;
 }
 
-// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/Main/BotManager.cpp @c47317b (addBot hands a new or reused bot a BotOrder of its
-// weights and the Idle behaviour through recieveOrder, which a bot not taking orders refuses).
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/Main/BotManager.cpp @c47317b (addBot: a reused bot gets the Idle BotOrder
+// through recieveOrder, refused while not taking orders; a new bot's BotMain constructor takes it and never stores it).
 void BotMain::receive_idle_order(int p_idle_behaviour) {
 	receive_order(BotOrder(kIdleOrderWeights.data(), uint8_t(p_idle_behaviour)));
 }
