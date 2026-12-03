@@ -218,6 +218,29 @@ float drive_slack(const BotNav &p_nav, const LevelVehicleKind &p_kind) {
 	return mesh != nullptr ? std::max(mesh->params().agent_radius, sim::kNavCorridorSlack) : sim::kNavCorridorSlack;
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.cpp @c47317b (initPathfinding starts a search from the
+// vehicle's last valid position while the vehicle is within 10 m of it, and marks the bot stuck when it is not).
+constexpr float kPathStartReachMetres = 10.0f;
+
+enum class OffPath : uint8_t { OnPath, LeftCorridor, OffMesh, Unreachable };
+
+// INFERRED: a hull's last valid position is the nearest point of its mesh; off the mesh it follows its path from where
+// the corridor holds it. Settle: the last valid position BF2's engine keeps for a vehicle off its map.
+OffPath off_path(sim::NavQuery &r_query, const sim::Vec3 &p_position, const sim::Vec3 &p_on_path, float p_slack) {
+	sim::NavPolyRef poly = 0;
+	sim::Vec3 valid{};
+	const sim::Vec3 extent{ kPathStartReachMetres, kNavProbeHeight, kPathStartReachMetres };
+	if (!r_query.nearest(p_position, extent, &poly, &valid) || poly == 0 ||
+			core::vec::length(core::vec::sub(valid, p_position)) > kPathStartReachMetres) {
+		return OffPath::Unreachable;
+	}
+	if (core::vec::horizontal_distance(valid, p_position) <= p_slack ||
+			core::vec::length(core::vec::sub(p_on_path, p_position)) > kPathStartReachMetres) {
+		return OffPath::LeftCorridor;
+	}
+	return OffPath::OffMesh;
+}
+
 void trace_corners(AiDriveRecord *r_trace, const std::array<sim::NavCorner, sim::kMaxNavCorners> &p_corners,
 		uint32_t p_count, uint32_t p_first) {
 	r_trace->corner_count = uint8_t(p_count);
@@ -387,12 +410,23 @@ bool BotDriver::drive(TdmShared &r_shared, uint8_t p_slot, sim::Tick p_tick, con
 		trace(r_trace, stuck_ ? AiDriveState::Stuck : AiDriveState::Parked, p_goal, p_arrive_m, to_goal, r_cmd);
 		return true;
 	}
-	if (!corridor_.move_position(query, position, drive_slack(*r_shared.nav, kind))) {
+	const float slack = drive_slack(*r_shared.nav, kind);
+	const OffPath off = corridor_.move_position(query, position, slack)
+			? OffPath::OnPath
+			: off_path(query, position, corridor_.position(), slack);
+	if (off == OffPath::Unreachable) {
+		release(r_shared, r_cmd);
+		stuck_ = true;
+		trace_path(r_trace, query, kind, position, p_arrive_m);
+		trace(r_trace, AiDriveState::Stuck, p_goal, p_arrive_m, to_goal, r_cmd);
+		return true;
+	}
+	if (off == OffPath::LeftCorridor) {
 		trace_path(r_trace, query, kind, position, p_arrive_m);
 		request(r_shared, p_slot, kind, position, radius, *p_goal);
 		release(r_shared, r_cmd);
-		// WHY: a hull off its fresh corridor asks again every tick and never moves; counted as a wanted move, it is
-		// marked stuck like a hull that cannot drive on, and BBChange gets its driver out.
+		// WHY: a hull on its mesh but off its fresh corridor asks again every tick and never moves; as a wanted move it
+		// is marked stuck like a hull that cannot drive on, and BBChange gets its driver out.
 		stuck_ = !progressing(p_tick, position, 1.0f, 0.0f);
 		trace(r_trace, stuck_ ? AiDriveState::Stuck : AiDriveState::Parked, p_goal, p_arrive_m, to_goal, r_cmd);
 		return true;
