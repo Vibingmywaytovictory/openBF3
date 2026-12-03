@@ -17,7 +17,6 @@ namespace {
 
 constexpr double kMsPerTick = 1000.0 / double(sim::kSimHz);
 constexpr uint32_t kMaxRemoteTicksPerStep = 8;
-constexpr size_t kImpactOrdinals = 256;
 
 sw::TargetPose target_pose_of(const net::OtherPose &p_pose, uint32_t p_id) {
 	sw::TargetPose t;
@@ -124,7 +123,7 @@ struct ClientProjectiles::Impl {
 	mutable std::vector<sw::HitTarget> scratch;
 	mutable std::vector<OwnTestSample> samples;
 	mutable ClientProjectilesStats stats;
-	std::array<Ordinal, kImpactOrdinals> ordinals{};
+	std::vector<Ordinal> ordinals;
 	sw::ProjectileStepOutput out;
 	std::vector<sw::Projectile> before;
 	std::vector<Ended> ended;
@@ -183,13 +182,26 @@ struct ClientProjectiles::Impl {
 	}
 
 	uint32_t next_ordinal(uint8_t p_slot, uint32_t p_shot) {
-		Ordinal &o = ordinals[(size_t(p_shot) * 131u + p_slot) % kImpactOrdinals];
-		if (o.shot_index != p_shot || o.slot != p_slot) {
-			o.shot_index = p_shot;
-			o.slot = p_slot;
-			o.next = 0;
+		for (Ordinal &o : ordinals) {
+			if (o.shot_index == p_shot && o.slot == p_slot) {
+				return o.next++;
+			}
 		}
-		return o.next++;
+		ordinals.push_back(Ordinal{ p_shot, p_slot, 1 });
+		return 0;
+	}
+
+	// WHY: a shot keeps counting its impacts while any of its pellets flies, so no two of its impacts share a seed.
+	void drop_landed_ordinals() {
+		const auto flying = [](std::span<const sw::Projectile> p_live, const Ordinal &p_o) {
+			return std::any_of(p_live.begin(), p_live.end(), [&](const sw::Projectile &p_p) {
+				return p_p.shot_index == p_o.shot_index && p_p.player_slot == p_o.slot;
+			});
+		};
+		ordinals.erase(
+				std::remove_if(ordinals.begin(), ordinals.end(),
+						[&](const Ordinal &p_o) { return !flying(own->live(), p_o) && !flying(remote->live(), p_o); }),
+				ordinals.end());
 	}
 
 	std::span<const sw::HitTarget> own_targets(const sw::TargetQuery &p_query, const ReceivedRecordSource &p_records) const {
@@ -355,6 +367,7 @@ void ClientProjectiles::step_own(sim::Tick p_tick, const sim::CollisionWorld &p_
 	m.own->step(p_tick, p_world, provider, m.out);
 	m.stats.own_homing_ticks += homing(m.own->live());
 	m.emit_impacts(r_events, PresentTimeline::Predicted, true);
+	m.drop_landed_ordinals();
 	m.stats.live_own = uint32_t(m.own->live().size());
 }
 
@@ -397,6 +410,7 @@ void ClientProjectiles::step_remote(double p_render_ticks, const sim::CollisionW
 		m.remote->step(t, p_world, provider, m.out);
 		m.stats.remote_homing_ticks += homing(m.remote->live());
 		m.emit_impacts(r_events, PresentTimeline::Render, false);
+		m.drop_landed_ordinals();
 		if (m.out.removed > 0) {
 			m.note_ended();
 		}
