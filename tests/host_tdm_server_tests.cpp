@@ -45,6 +45,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cinttypes>
 #include <cmath>
@@ -2339,9 +2340,10 @@ std::optional<sim::Tick> rest_tick(Match &r_match, size_t p_count, uint32_t p_ma
 	return std::nullopt;
 }
 
-std::function<void(host::GameServerConfig &)> gadget_bot_server(
-		const tdm::TdmLevel &p_level, uint8_t p_kit, std::shared_ptr<host::TdmBotStats> p_stats, bool p_squads = true) {
-	return [&p_level, p_kit, p_stats, p_squads](host::GameServerConfig &r_cfg) {
+std::function<void(host::GameServerConfig &)> gadget_bot_server(const tdm::TdmLevel &p_level, uint8_t p_kit,
+		std::shared_ptr<host::TdmBotStats> p_stats, bool p_squads = true,
+		std::shared_ptr<host::TdmBotObserver> p_observer = nullptr) {
+	return [&p_level, p_kit, p_stats, p_squads, p_observer](host::GameServerConfig &r_cfg) {
 		auto shared = std::make_shared<host::SharedLevel>(*p_level.shared);
 		auto tuning = p_level.shared->tdm_tuning != nullptr
 				? std::make_shared<host::TdmTuning>(*p_level.shared->tdm_tuning)
@@ -2359,6 +2361,7 @@ std::function<void(host::GameServerConfig &)> gadget_bot_server(
 		bots->count = 1;
 		bots->stats = p_stats;
 		bots->squads = p_squads;
+		bots->observer = p_observer;
 		r_cfg.tdm_bots = bots;
 	};
 }
@@ -3640,7 +3643,7 @@ TEST_SUITE("host-tdm-server") {
 	}
 
 	TEST_CASE("nav: a bot standing 1.1 m off the nav mesh at Metro's (-189.1, 64.2, -542.7), where an E2 bot stood "
-			  "40 s, walks back onto the mesh") {
+			  "40 s, idles as BF2's until its squad's mission moves it out, then walks back onto the mesh") {
 		tdm::TdmLevel *level = tdm::load_tdm_level_once();
 		if (level == nullptr) {
 			return;
@@ -3660,7 +3663,19 @@ TEST_SUITE("host-tdm-server") {
 		};
 		const sim::Vec3 wedge{ -189.07f, 64.28f, -542.67f };
 		auto stats = std::make_shared<host::TdmBotStats>();
-		std::unique_ptr<Match> m = start_match(*level, true, 103u, 0, 1, gadget_bot_server(*level, 0, stats, false));
+		struct MoveLog final : host::TdmBotObserver {
+			std::atomic<sim::Tick> first_move{ 0 };
+			void urgencies(sim::Tick p_tick, uint8_t, const ai::BotMain &p_bot_main) override {
+				const auto &move_to =
+						static_cast<const ai::BBMoveTo &>(*p_bot_main.behaviour_of(ai::InfantryBehaviour::MoveTo));
+				if (first_move == 0 && p_bot_main.behaviour() == ai::InfantryBehaviour::MoveTo && !move_to.holding()) {
+					first_move = p_tick;
+				}
+			}
+		};
+		auto moves = std::make_shared<MoveLog>();
+		std::unique_ptr<Match> m =
+				start_match(*level, true, 103u, 0, 1, gadget_bot_server(*level, 0, stats, true, moves));
 		const GadgetBotMatch g = gadget_bot_match(*m);
 		REQUIRE(g.mate != nullptr);
 		if (g.mate == nullptr) {
@@ -3688,6 +3703,10 @@ TEST_SUITE("host-tdm-server") {
 		CHECK(start_off > 1.0f);
 		float off = start_off, moved = 0.0f;
 		const sim::Tick placed = m->now();
+		const bool handed_move = m->until(
+				[&] { return moves->first_move != 0; }, 600 + sim::seconds_to_ticks(ai::FormationTuning{}.max_wait_s));
+		const float idle_moved = core::vec::horizontal_distance(m->state(g.bot)->position, start);
+		const sim::Tick idled = m->now() - placed;
 		const bool back = m->until(
 				[&] {
 					const sim::SoldierState *b = m->state(g.bot);
@@ -3699,10 +3718,13 @@ TEST_SUITE("host-tdm-server") {
 					return off <= 0.5f && moved >= 1.0f;
 				},
 				600);
-		std::printf("wedge: bot placed at (%.2f %.2f %.2f), %.2f m off the mesh; after %u ticks %.2f m off, moved "
-					"%.2f m, %llu wedge exits\n",
-				start[0], start[1], start[2], start_off, unsigned(m->now() - placed), off, moved,
-				(unsigned long long)stats->wedge_exits.load());
+		std::printf(
+				"wedge: bot placed at (%.2f %.2f %.2f), %.2f m off the mesh; idled %u ticks (%.2f m) until its squad "
+				"moved out; %u ticks later %.2f m off, moved %.2f m, %llu wedge exits\n",
+				start[0], start[1], start[2], start_off, unsigned(idled), idle_moved,
+				unsigned(m->now() - placed - idled), off, moved, (unsigned long long)stats->wedge_exits.load());
+		CHECK(handed_move);
+		CHECK(idle_moved < 1.0f);
 		CHECK(back);
 		CHECK(stats->wedge_exits.load() >= 1u);
 	}

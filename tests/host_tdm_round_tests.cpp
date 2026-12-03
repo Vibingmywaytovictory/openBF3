@@ -58,8 +58,8 @@ constexpr bool kRuNtLanded = true;
 
 constexpr float kDeg = sim::kPi / 180.0f;
 
-constexpr uint64_t kReplayDecisionHash = 0xc1d211161a953a72ull;
-constexpr uint64_t kReplayWorldHash = 0xe7d29452ca724bd4ull;
+constexpr uint64_t kReplayDecisionHash = 0x629e2ba767449ad1ull;
+constexpr uint64_t kReplayWorldHash = 0xccf149904d498a57ull;
 
 void pending_skip(const char *p_row) {
 	std::printf("%s: PENDING (ru, nt): needs run_tdm and the v3 codecs on the branch\n", p_row);
@@ -1269,9 +1269,13 @@ struct [[maybe_unused]] GadgetUse {
 	for (const uint64_t n : p_checks.activity_ticks) {
 		total += n;
 	}
-	std::printf("%s: detections %llu, aimed fire ticks %llu, blind fire ticks %llu, stuck windows %llu / %llu; bot-ticks:", p_row,
-			(unsigned long long)p_checks.detections, (unsigned long long)p_checks.aimed_fire_ticks, (unsigned long long)p_checks.blind_fire_ticks,
-			(unsigned long long)p_checks.stuck_windows, (unsigned long long)p_checks.windows);
+	std::printf(
+			"%s: detections %llu, aimed fire ticks %llu, blind fire ticks %llu, stuck windows %llu / %llu, %llu idle "
+			"ticks without a squad mission by %zu bots; bot-ticks:",
+			p_row, (unsigned long long)p_checks.detections, (unsigned long long)p_checks.aimed_fire_ticks,
+			(unsigned long long)p_checks.blind_fire_ticks, (unsigned long long)p_checks.stuck_windows,
+			(unsigned long long)p_checks.windows, (unsigned long long)p_checks.mission_idle_ticks,
+			p_checks.mission_idle_slots.size());
 	for (size_t i = 0; i < p_checks.activity_ticks.size(); ++i) {
 		std::printf(" %s %.1f%%", host::tdm_bot_activity_name(host::TdmBotActivity(i)), total > 0 ? 100.0 * double(p_checks.activity_ticks[i]) / double(total) : 0.0);
 	}

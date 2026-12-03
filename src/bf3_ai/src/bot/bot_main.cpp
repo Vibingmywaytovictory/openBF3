@@ -46,9 +46,9 @@ BotMain::BotMain(uint32_t p_bot_id, int p_player_id, int p_side, InfantryBody &r
 			std::make_unique<BBTakeCoverInfantry>(curve(InfantryBehaviour::TakeCoverInfantry), body_);
 	behaviours_[size_t(InfantryBehaviour::Avoid)] = std::make_unique<BBAvoid>(curve(InfantryBehaviour::Avoid), body_);
 	behaviours_[size_t(InfantryBehaviour::MoveTo)] = std::make_unique<BBMoveTo>(
-			curve(InfantryBehaviour::MoveTo), body_, squad_goal_, tuning_, ordered_behaviour_);
+			curve(InfantryBehaviour::MoveTo), body_, *this, squad_goal_, tuning_, ordered_behaviour_);
 	behaviours_[size_t(InfantryBehaviour::Random)] =
-			std::make_unique<BBRandom>(curve(InfantryBehaviour::Random), body_);
+			std::make_unique<BBRandom>(curve(InfantryBehaviour::Random), body_, *this);
 	behaviours_[size_t(InfantryBehaviour::Idle)] = std::make_unique<BBIdle>(curve(InfantryBehaviour::Idle), body_);
 	behaviours_[size_t(InfantryBehaviour::MedicAssist)] =
 			std::make_unique<BBMedicAssist>(curve(InfantryBehaviour::MedicAssist), body_);

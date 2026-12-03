@@ -16,6 +16,8 @@
 #include "bf3/ai/vehicle/vehicle_change.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <vector>
 
 using namespace bf3;
@@ -279,42 +281,84 @@ TEST_SUITE("ai-behaviour") {
 		CHECK(bot.weighted_urgency(InfantryBehaviour::MoveTo) == doctest::Approx(1000.0f * modifier));
 	}
 
-	TEST_CASE("BotMain: a choice holds until an urgency leaves 0.87..1.15 of the active one or a target changes, and "
-			  "the bot is firing while its fire plan runs (OpenBF2 BAPIWFire @c47317b)") {
+	TEST_CASE(
+			"BBRandom (OpenBF2 BBRandom.cpp calculateUrgency @c47317b): only a flagged grenade warning urges, at 1000 "
+			"whatever the modifier, from the grenade's time to 5 s after it; without it the pattern is uninitiated "
+			"and no plan is built") {
+		FakeBody body;
+		BehaviourTuning tuning = bf3::test::shipped_behaviour_tuning();
+		BotMain bot(0, 3, 1, body, tuning);
+		bot.update_bot(true, true);
+		const UCLinear curve(0.0f, 1.0f);
+		BBRandom b(curve, body, bot);
+		body.s.navigable = true;
+		CHECK(b.calculate_urgency(nullptr, 3.0f) == 0.0f);
+		CHECK_FALSE(b.is_initiated());
+		BotPlan plan(body);
+		CHECK_FALSE(b.plan(plan, false));
+		const double start = double(body.now) * sim::kTickSeconds;
+		bot.set_grenade_warning({ 1.0f, 0.0f, 0.0f }, start, false);
+		CHECK(b.calculate_urgency(nullptr, 3.0f) == 0.0f);
+		CHECK_FALSE(b.grenade_warning());
+		bot.set_grenade_warning({ 1.0f, 0.0f, 0.0f }, start, true);
+		CHECK(b.calculate_urgency(nullptr, 3.0f) == 0.0f);
+		CHECK(b.grenade_warning());
+		body.now += sim::seconds_to_ticks(2.0f);
+		CHECK(b.calculate_urgency(nullptr, 3.0f) == 0.0f);
+		body.now += sim::seconds_to_ticks(1.0f);
+		CHECK(b.calculate_urgency(nullptr, 3.0f) == 1000.0f);
+		CHECK(b.is_initiated());
+		CHECK(b.plan(plan, false));
+		CHECK(b.calculate_urgency(false) == 1000.0f);
+		body.now += sim::seconds_to_ticks(5.5f);
+		CHECK(b.calculate_urgency(nullptr, 3.0f) == 1000.0f);
+		CHECK_FALSE(b.grenade_warning());
+		CHECK(b.calculate_urgency(nullptr, 3.0f) == 0.0f);
+		CHECK_FALSE(b.is_initiated());
+		CHECK(b.calculate_urgency(false) == 0.0f);
+	}
+
+	TEST_CASE(
+			"BotMain: BBRandom's target never settles (OpenBF2 BBRandom.cpp @c47317b writes no targetChanged), so "
+			"every decision re-merges past the 0.87..1.15 hold and the higher urgency wins at once; the bot is firing "
+			"while its fire plan runs (OpenBF2 BAPIWFire @c47317b)") {
 		FakeBody body;
 		body.s.navigable = true;
 		BehaviourTuning tuning = bf3::test::shipped_behaviour_tuning();
 		BotMain bot(0, 3, 1, body, tuning);
 		bot.update_bot(true, true);
-		const float far = tuning.squad_far_m;
-		SquadGoal g;
-		g.kind = SquadGoalKind::Slot;
-		const auto decide = [&](float p_distance) {
-			g.position = { p_distance * far, 0.0f, 0.0f };
-			bot.set_squad_goal(g);
+		bf3::ai::test::NoWaypointAreas areas;
+		WPMoveTo route = bf3::ai::test::point_list(areas, { 0.0f, 0.0f, 0.0f }, 10.0f);
+		bot.set_waypoints(&route);
+		std::array<float, kBotBehaviourCount> eager{};
+		eager.fill(1.0f);
+		eager[size_t(InfantryBehaviour::Idle)] = 2.04f;
+		bot.set_personality(eager.data());
+		const auto decide = [&](float p_list) {
+			body.at = { std::sqrt(p_list * 150.0f), 0.0f, 0.0f };
 			body.now += 1;
 			bot.decision_making(sim::kTickSeconds);
 			return bot.behaviour();
 		};
 		CHECK(decide(0.7f) == InfantryBehaviour::MoveTo);
 		CHECK(bot.chosen_urgency() == doctest::Approx(1.05f));
-		CHECK(decide(0.64f) == InfantryBehaviour::MoveTo);
-		CHECK(bot.weighted_urgency(InfantryBehaviour::MoveTo) == doctest::Approx(0.96f));
-		CHECK(bot.weighted_urgency(InfantryBehaviour::Random) == doctest::Approx(1.0f));
-		CHECK(bot.chosen_urgency() == doctest::Approx(1.05f));
-		CHECK(decide(0.6f) == InfantryBehaviour::Random);
-		CHECK(bot.chosen_urgency() == doctest::Approx(1.0f));
+		CHECK(decide(0.672f) == InfantryBehaviour::Idle);
+		CHECK(bot.weighted_urgency(InfantryBehaviour::MoveTo) == doctest::Approx(1.008f));
+		CHECK(bot.weighted_urgency(InfantryBehaviour::Idle) == doctest::Approx(1.02f));
+		CHECK(bot.chosen_urgency() == doctest::Approx(1.02f));
 		CHECK(decide(0.7f) == InfantryBehaviour::MoveTo);
+		CHECK(decide(0.0f) == InfantryBehaviour::Idle);
+		CHECK(bot.chosen_urgency() == doctest::Approx(1.02f));
 		CHECK_FALSE(bot.is_firing());
 		body.s.blind_fire = true;
-		CHECK(decide(0.7f) == InfantryBehaviour::FireInfantery);
+		CHECK(decide(0.0f) == InfantryBehaviour::FireInfantery);
 		CHECK(bot.is_firing());
 		CHECK(bot.memory().last_behaviour == int(InfantryBehaviour::FireInfantery));
 		CHECK(bot.memory().chosen_time == doctest::Approx(double(body.now) * sim::kTickSeconds));
 		body.s.blind_fire = false;
 		bot.invalidate_plan();
 		CHECK_FALSE(bot.is_firing());
-		CHECK(decide(0.64f) == InfantryBehaviour::Random);
+		CHECK(decide(0.0f) == InfantryBehaviour::Idle);
 		CHECK_FALSE(bot.is_firing());
 	}
 
@@ -322,19 +366,23 @@ TEST_SUITE("ai-behaviour") {
 		FakeBody body;
 		body.s.navigable = true;
 		BehaviourTuning tuning = bf3::test::shipped_behaviour_tuning();
-		tuning.curves[size_t(InfantryBehaviour::Random)] = { 1.0f, -6.0f, 1.0f };
+		tuning.curves[size_t(InfantryBehaviour::Idle)] = { 1.0f, -6.0f, 1.0f };
+		tuning.curves[size_t(InfantryBehaviour::MoveTo)].weight = 0.5f;
 		BotMain bot(0, 3, 1, body, tuning);
 		bot.update_bot(true, true);
+		bf3::ai::test::NoWaypointAreas areas;
+		WPMoveTo route = bf3::ai::test::point_list(areas, { 40.0f, 0.0f, 0.0f }, 4.0f);
+		bot.set_waypoints(&route);
 		bot.decision_making(sim::kTickSeconds);
-		CHECK(bot.behaviour() == InfantryBehaviour::Random);
-		body.now += 6;
-		bot.decision_making(sim::kTickSeconds);
-		CHECK(bot.weighted_urgency(InfantryBehaviour::Random) == doctest::Approx(0.4f));
 		CHECK(bot.behaviour() == InfantryBehaviour::Idle);
 		body.now += 6;
 		bot.decision_making(sim::kTickSeconds);
-		CHECK(bot.weighted_urgency(InfantryBehaviour::Random) == doctest::Approx(1.0f));
-		CHECK(bot.behaviour() == InfantryBehaviour::Random);
+		CHECK(bot.weighted_urgency(InfantryBehaviour::Idle) == doctest::Approx(0.4f));
+		CHECK(bot.behaviour() == InfantryBehaviour::MoveTo);
+		body.now += 6;
+		bot.decision_making(sim::kTickSeconds);
+		CHECK(bot.weighted_urgency(InfantryBehaviour::Idle) == doctest::Approx(1.0f));
+		CHECK(bot.behaviour() == InfantryBehaviour::Idle);
 	}
 
 	TEST_CASE("WPMoveTo: intermediate goals pop within the step radius or inside their area, the last one's urgency") {

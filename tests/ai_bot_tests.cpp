@@ -47,6 +47,7 @@ struct Rig {
 	FakeBody body;
 	BehaviourTuning tuning = bf3::test::shipped_behaviour_tuning();
 	BotMain bot{ 0, 3, 1, body, tuning };
+	bf3::ai::test::NoWaypointAreas areas;
 
 	InfantryBehaviour decide() {
 		bot.update_bot(true, false);
@@ -180,9 +181,13 @@ TEST_SUITE("ai-bot") {
 		CHECK(r.body.ends == 1);
 
 		r.body.s.navigable = true;
-		CHECK(r.decide() == InfantryBehaviour::Random);
+		CHECK(r.decide() == InfantryBehaviour::Idle);
+		WPMoveTo route = bf3::ai::test::point_list(r.areas, { 40.0f, 0.0f, 0.0f }, 4.0f);
+		r.bot.set_waypoints(&route);
+		CHECK(r.decide() == InfantryBehaviour::MoveTo);
 		CHECK(r.bot.activity() == InfantryActivity::Roam);
-		CHECK(r.body.calls == std::vector<std::string>{ "move_to 0" });
+		CHECK(r.body.calls == std::vector<std::string>{ "move_to 3" });
+		r.bot.set_waypoints(nullptr);
 
 		CHECK_FALSE(r.bot.is_firing());
 		r.body.s.heal_target = true;
@@ -204,10 +209,17 @@ TEST_SUITE("ai-bot") {
 		CHECK(r.body.calls == std::vector<std::string>{ "trigger 6", "move_to 4" });
 		r.body.s.call_medic = false;
 
+		r.bot.set_grenade_warning(r.body.at, double(r.body.now) * sim::kTickSeconds, true);
+		CHECK(r.decide() == InfantryBehaviour::Idle);
+		r.body.now += sim::seconds_to_ticks(3.0f);
+		CHECK(r.decide() == InfantryBehaviour::Random);
+		CHECK(r.bot.activity() == InfantryActivity::Idle);
+		CHECK(r.body.calls == std::vector<std::string>{ "pose 0" });
+		r.body.now += sim::seconds_to_ticks(6.0f);
+		CHECK(r.decide() == InfantryBehaviour::Random);
+		CHECK(r.decide() == InfantryBehaviour::Idle);
 		r.body.s.hunt_target = true;
-		CHECK(r.decide() == InfantryBehaviour::MoveTo);
-		CHECK(r.bot.activity() == InfantryActivity::Hunt);
-		CHECK(r.body.calls == std::vector<std::string>{ "move_to 1" });
+		CHECK(r.decide() == InfantryBehaviour::Idle);
 
 		r.body.s.shot_at = true;
 		CHECK(r.decide() == InfantryBehaviour::Avoid);
@@ -411,7 +423,7 @@ TEST_SUITE("ai-bot") {
 		CHECK(r.body.waits == 1);
 		r.body.recovered = true;
 		r.body.s.low_health = false;
-		CHECK(r.decide() == InfantryBehaviour::Random);
+		CHECK(r.decide() == InfantryBehaviour::Idle);
 		CHECK(static_cast<const BBTakeCoverInfantry &>(*r.bot.behaviour_of(InfantryBehaviour::TakeCoverInfantry))
 						.phase() == BBTakeCoverInfantry::Phase::None);
 		r.body.recovered = false;
@@ -472,15 +484,41 @@ TEST_SUITE("ai-bot") {
 		CHECK(r.bot.weighted_urgency(InfantryBehaviour::MoveTo) == doctest::Approx(1.5f * 0.8f));
 		g.position = { 0.4f * far, 0.0f, 0.0f };
 		r.bot.set_squad_goal(g);
-		CHECK(r.decide() == InfantryBehaviour::Random);
+		CHECK(r.decide() == InfantryBehaviour::MoveTo);
 		CHECK(r.bot.weighted_urgency(InfantryBehaviour::MoveTo) == doctest::Approx(1.5f * 0.4f));
 		g.position = { 2.0f, 0.0f, 0.0f };
 		r.bot.set_squad_goal(g);
-		CHECK(r.decide() == InfantryBehaviour::Random);
+		CHECK(r.decide() == InfantryBehaviour::Idle);
 		CHECK(r.bot.weighted_urgency(InfantryBehaviour::MoveTo) == 0.0f);
 		r.body.s.hunt_target = true;
 		CHECK(r.decide() == InfantryBehaviour::MoveTo);
 		CHECK(r.bot.activity() == InfantryActivity::Hunt);
+	}
+
+	TEST_CASE("BBMoveTo with no squad goal and no order (OpenBF2 BBMoveTo.cpp @c47317b): the urgency is the bot's "
+			  "waypoint list's and the plan moves to its goal; an empty or finished list scores 0 with a hunt target, "
+			  "so the bot idles") {
+		Rig r;
+		r.bot.update_bot(true, true);
+		r.body.s.navigable = true;
+		r.body.s.hunt_target = true;
+		const auto &move_to = static_cast<const BBMoveTo &>(*r.bot.behaviour_of(InfantryBehaviour::MoveTo));
+		CHECK(r.decide() == InfantryBehaviour::Idle);
+		CHECK(r.bot.weighted_urgency(InfantryBehaviour::MoveTo) == 0.0f);
+		WPMoveTo route = bf3::ai::test::point_list(r.areas, { 40.0f, 0.0f, 0.0f }, 4.0f);
+		r.bot.set_waypoints(&route);
+		CHECK(r.decide() == InfantryBehaviour::MoveTo);
+		CHECK(move_to.following_list());
+		CHECK(move_to.situation_value() > 0.0f);
+		CHECK(r.bot.activity() == InfantryActivity::Roam);
+		CHECK(r.body.calls == std::vector<std::string>{ "move_to 3" });
+		r.body.at = { 38.0f, 0.0f, 0.0f };
+		CHECK(r.decide() == InfantryBehaviour::Idle);
+		CHECK(r.bot.weighted_urgency(InfantryBehaviour::MoveTo) == 0.0f);
+		CHECK(route.finished());
+		r.bot.set_waypoints(nullptr);
+		CHECK(r.decide() == InfantryBehaviour::Idle);
+		CHECK_FALSE(move_to.following_list());
 	}
 
 	TEST_CASE("BBMoveTo under a squad order: MoveTo outranks Idle and Random at any distance, holding at the goal") {
@@ -489,7 +527,7 @@ TEST_SUITE("ai-bot") {
 		r.body.s.navigable = true;
 		std::array<float, kInfantryBehaviourCount> order{};
 		order.fill(1.0f);
-		order[size_t(InfantryBehaviour::Random)] = 0.4f;
+		order[size_t(InfantryBehaviour::Idle)] = 0.4f;
 		r.bot.set_taking_orders(true);
 		REQUIRE(r.bot.receive_order(BotOrder(order.data(), uint8_t(InfantryBehaviour::MoveTo))));
 		SquadGoal g;
@@ -500,7 +538,7 @@ TEST_SUITE("ai-bot") {
 		CHECK(r.bot.activity() == InfantryActivity::Idle);
 		CHECK(r.body.calls == std::vector<std::string>{ "sense 4", "sense 3" });
 		CHECK(r.bot.weighted_urgency(InfantryBehaviour::MoveTo) == doctest::Approx(1.5f));
-		CHECK(r.bot.weighted_urgency(InfantryBehaviour::Random) == doctest::Approx(0.4f));
+		CHECK(r.bot.weighted_urgency(InfantryBehaviour::Idle) == doctest::Approx(0.2f));
 		g.position = { 40.0f, 0.0f, 0.0f };
 		r.bot.set_squad_goal(g);
 		CHECK(r.decide() == InfantryBehaviour::MoveTo);
@@ -554,20 +592,20 @@ TEST_SUITE("ai-bot") {
 		CHECK(r.decide() == InfantryBehaviour::FireInfantery);
 		std::array<float, kInfantryBehaviourCount> order{};
 		order.fill(1.0f);
-		order[size_t(InfantryBehaviour::Random)] = 10.0f;
-		CHECK_FALSE(r.bot.receive_order(BotOrder(order.data(), uint8_t(InfantryBehaviour::Random))));
+		order[size_t(InfantryBehaviour::Idle)] = 10.0f;
+		CHECK_FALSE(r.bot.receive_order(BotOrder(order.data(), uint8_t(InfantryBehaviour::Idle))));
 		r.bot.set_taking_orders(true);
-		CHECK(r.bot.receive_order(BotOrder(order.data(), uint8_t(InfantryBehaviour::Random))));
-		CHECK(r.bot.ordered_behaviour() == int(InfantryBehaviour::Random));
-		CHECK(r.decide() == InfantryBehaviour::Random);
-		CHECK(r.bot.weighted_urgency(InfantryBehaviour::Random) == doctest::Approx(10.0f));
+		CHECK(r.bot.receive_order(BotOrder(order.data(), uint8_t(InfantryBehaviour::Idle))));
+		CHECK(r.bot.ordered_behaviour() == int(InfantryBehaviour::Idle));
+		CHECK(r.decide() == InfantryBehaviour::Idle);
+		CHECK(r.bot.weighted_urgency(InfantryBehaviour::Idle) == doctest::Approx(5.0f));
 		r.bot.set_taking_orders(false);
 		CHECK(r.decide() == InfantryBehaviour::FireInfantery);
 		std::array<float, kInfantryBehaviourCount> calm{};
 		calm.fill(1.0f);
 		calm[size_t(InfantryBehaviour::FireInfantery)] = 0.0f;
 		r.bot.set_personality(calm.data());
-		CHECK(r.decide() == InfantryBehaviour::Random);
+		CHECK(r.decide() == InfantryBehaviour::Idle);
 	}
 
 	TEST_CASE("BotManager::addBot's order (OpenBF2 @c47317b): the idle order weighs every behaviour 1 and orders Idle, "
@@ -627,13 +665,13 @@ TEST_SUITE("ai-bot") {
 		std::array<float, kBotBehaviourCount> &tank = r.tuning.class_weights[size_t(EquipmentClass::Tank)];
 		tank = r.tuning.class_weights[size_t(EquipmentClass::Infantry)];
 		tank[size_t(InfantryBehaviour::FireInfantery)] = 0.0f;
-		tank[size_t(InfantryBehaviour::Random)] = 10.0f;
+		tank[size_t(InfantryBehaviour::Idle)] = 10.0f;
 		CHECK_FALSE(r.bot.set_equipment(EquipmentClass::Infantry));
 		CHECK(r.bot.set_equipment(EquipmentClass::Tank));
 		CHECK_FALSE(r.bot.set_equipment(EquipmentClass::Tank));
 		CHECK(r.bot.equipment() == EquipmentClass::Tank);
-		CHECK(r.decide() == InfantryBehaviour::Random);
-		CHECK(r.bot.weighted_urgency(InfantryBehaviour::Random) == doctest::Approx(10.0f));
+		CHECK(r.decide() == InfantryBehaviour::Idle);
+		CHECK(r.bot.weighted_urgency(InfantryBehaviour::Idle) == doctest::Approx(10.0f));
 		CHECK(r.bot.set_equipment(EquipmentClass::Infantry));
 		CHECK(r.decide() == InfantryBehaviour::FireInfantery);
 	}
@@ -648,20 +686,20 @@ TEST_SUITE("ai-bot") {
 		CHECK(r.decide() == InfantryBehaviour::FireInfantery);
 		BehaviourRow &after_fire =
 				r.tuning.binding_rows[size_t(EquipmentClass::Infantry)][size_t(InfantryBehaviour::FireInfantery)];
-		after_fire[size_t(InfantryBehaviour::Random)] = 10.0f;
-		CHECK(r.decide() == InfantryBehaviour::Random);
-		CHECK(r.bot.weighted_urgency(InfantryBehaviour::Random) == doctest::Approx(10.0f));
+		after_fire[size_t(InfantryBehaviour::Idle)] = 10.0f;
+		CHECK(r.decide() == InfantryBehaviour::Idle);
+		CHECK(r.bot.weighted_urgency(InfantryBehaviour::Idle) == doctest::Approx(5.0f));
 		CHECK(r.decide() == InfantryBehaviour::FireInfantery);
-		CHECK(r.decide() == InfantryBehaviour::Random);
+		CHECK(r.decide() == InfantryBehaviour::Idle);
 		CHECK(r.decide() == InfantryBehaviour::FireInfantery);
 		r.tuning.binding_rows[size_t(EquipmentClass::Tank)][size_t(InfantryBehaviour::FireInfantery)]
 							 [size_t(InfantryBehaviour::FireInfantery)] = 0.0f;
-		CHECK(r.decide() == InfantryBehaviour::Random);
+		CHECK(r.decide() == InfantryBehaviour::Idle);
 		std::array<float, kBotBehaviourCount> &tank = r.tuning.class_weights[size_t(EquipmentClass::Tank)];
 		tank = r.tuning.class_weights[size_t(EquipmentClass::Infantry)];
 		CHECK(r.bot.set_equipment(EquipmentClass::Tank));
 		CHECK(r.decide() == InfantryBehaviour::FireInfantery);
-		CHECK(r.decide() == InfantryBehaviour::Random);
+		CHECK(r.decide() == InfantryBehaviour::Idle);
 	}
 
 	TEST_CASE("bb.* tuning: the defaults round-trip, out-of-range and unknown keys refused, the weights and curves "
@@ -690,18 +728,18 @@ TEST_SUITE("ai-bot") {
 		CHECK(t == def);
 
 		Rig r;
-		r.tuning.curves[size_t(InfantryBehaviour::Random)].weight = 20.0f;
+		r.tuning.curves[size_t(InfantryBehaviour::Idle)].weight = 20.0f;
 		BotMain tuned(1, 1, 1, r.body, r.tuning);
 		tuned.update_bot(true, true);
 		r.body.s.navigable = true;
 		r.body.s.enemy_visible = true;
 		tuned.decision_making(sim::kTickSeconds);
-		CHECK(tuned.behaviour() == InfantryBehaviour::Random);
-		r.tuning.curves[size_t(InfantryBehaviour::Random)].offset = 0.1f;
+		CHECK(tuned.behaviour() == InfantryBehaviour::Idle);
+		r.tuning.curves[size_t(InfantryBehaviour::Idle)].offset = 0.1f;
 		BotMain sloped(2, 2, 1, r.body, r.tuning);
 		sloped.update_bot(true, true);
 		sloped.decision_making(sim::kTickSeconds);
-		CHECK(sloped.behaviour() == InfantryBehaviour::Random);
+		CHECK(sloped.behaviour() == InfantryBehaviour::Idle);
 		sloped.decision_making(sim::kTickSeconds);
 		CHECK(sloped.behaviour() == InfantryBehaviour::FireInfantery);
 	}

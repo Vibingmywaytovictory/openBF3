@@ -1,11 +1,24 @@
 #pragma once
 
 #include "bf3/ai/bot/infantry.h"
+#include "bf3/ai/bot/waypoints.h"
 
 #include <string>
 #include <vector>
 
 namespace bf3::ai::test {
+
+struct NoWaypointAreas final : WaypointAreas {
+	bool exists(int) const override { return false; }
+	bool owned(int, int) const override { return false; }
+	bool inside(int, const Vec3 &) const override { return false; }
+	float size(int, int) const override { return 0.0f; }
+	void randomize_position(int, int, float, Vec3 &) const override {}
+};
+
+inline WPMoveTo point_list(const WaypointAreas &p_areas, const Vec3 &p_goal, float p_radius) {
+	return WPMoveTo(p_radius, 60.0f, WPMoveTo::Goals{ { p_goal, -1 } }, p_areas);
+}
 
 struct FakeBody final : InfantryBody {
 	sim::Tick now = 1;

@@ -42,15 +42,24 @@ constexpr uint32_t kPaceTicks = 1200 * 60;
 constexpr uint32_t kPaceFullTicks = 60 * 60;
 constexpr int kCohesionKills = 50;
 constexpr int kSquadsOffKills = 25;
+constexpr uint32_t kSquadsOffTicks = 180 * 60;
 constexpr float kOnMateMetres = 2.0f;
 
 struct ActivityLog final : host::TdmBotObserver {
 	std::array<host::TdmBotActivity, kSlots> activity{};
+	uint64_t decisions = 0, listless = 0, move_to = 0, idle = 0;
 
 	void commanded(sim::Tick, uint8_t p_bot, host::TdmBotActivity p_activity, const sim::Command &) override {
 		if (p_bot < kSlots) {
 			activity[p_bot] = p_activity;
 		}
+	}
+	void urgencies(sim::Tick, uint8_t, const ai::BotMain &p_bot_main) override {
+		const ai::WaypointList *const list = p_bot_main.waypoints();
+		++decisions;
+		listless += list == nullptr || list->kind() == ai::WaypointKind::Empty ? 1u : 0u;
+		move_to += p_bot_main.behaviour() == ai::InfantryBehaviour::MoveTo ? 1u : 0u;
+		idle += p_bot_main.behaviour() == ai::InfantryBehaviour::Idle ? 1u : 0u;
 	}
 };
 
@@ -72,6 +81,7 @@ tt::TdmRunConfig bots_only(uint64_t p_seed, int p_kill_limit) {
 
 struct Cohesion {
 	std::vector<float> distances;
+	uint64_t decisions = 0, listless = 0, move_to = 0, idle = 0;
 	uint64_t samples = 0, near = 0;
 	uint32_t bots = 0, unsquadded = 0, oversized = 0;
 	uint64_t squad_spawns = 0, spawns = 0, on_leader = 0, on_member = 0;
@@ -83,9 +93,13 @@ struct Cohesion {
 	std::string error;
 };
 
-Cohesion run_cohesion(const tt::TdmLevel &p_level, uint64_t p_seed, bool p_squads, int p_kill_limit) {
+Cohesion run_cohesion(
+		const tt::TdmLevel &p_level, uint64_t p_seed, bool p_squads, int p_kill_limit, uint32_t p_max_ticks = 0) {
 	Cohesion out;
 	tt::TdmRunConfig c = bots_only(p_seed, p_kill_limit);
+	if (p_max_ticks > 0) {
+		c.max_ticks = p_max_ticks;
+	}
 	const auto log = std::make_shared<ActivityLog>();
 	const auto stats = std::make_shared<host::TdmBotStats>();
 	c.configure_bots = [log, stats, p_squads](host::TdmBotConfig &r_bots) {
@@ -178,6 +192,10 @@ Cohesion run_cohesion(const tt::TdmLevel &p_level, uint64_t p_seed, bool p_squad
 		return out;
 	}
 	out.result = std::move(*r);
+	out.decisions = log->decisions;
+	out.listless = log->listless;
+	out.move_to = log->move_to;
+	out.idle = log->idle;
 	out.squad_spawns = out.result.rules.squad_spawns;
 	out.spawns = out.result.rules.spawns_scored + out.result.rules.spawn_fallbacks + out.squad_spawns;
 	out.weapon_presses = stats->squad_weapon_presses.load();
@@ -594,26 +612,29 @@ TEST_SUITE("host-tdm-squads") {
 }
 
 TEST_SUITE("host-tdm-squads-off") {
-	TEST_CASE("bots-only TDM, seed 1, the bots' squads off: every bot still in a squad, members do not keep up with a "
-			  "leader who left its deploy point") {
+	TEST_CASE(
+			"bots-only TDM, seed 1, the bots' squads off: every bot still in a squad, but no bot is handed a waypoint "
+			"list, so none chooses BBMoveTo and each idles as BF2's bot without one; the run is bounded by its ticks") {
 		tt::TdmLevel *level = tt::load_tdm_level_once();
 		if (level == nullptr) {
 			return;
 		}
-		const Cohesion run = run_cohesion(*level, 1, false, kSquadsOffKills);
+		const Cohesion run = run_cohesion(*level, 1, false, kSquadsOffKills, kSquadsOffTicks);
 		REQUIRE_MESSAGE(run.error.empty(), run.error);
-		const float median = core::nearest_rank(run.distances, 0.5);
-		const double near = run.samples > 0 ? double(run.near) / double(run.samples) : 0.0;
-		std::printf("host.tdm.squads_off: %u bots, %u without a squad; %llu member ticks, median %.1f m to the leader, "
-					"%.1f %% within %.0f m; spawns on a squad mate %llu; kills %d / %d in %u ticks\n",
-				run.bots, run.unsquadded, (unsigned long long)run.samples, median, 100.0 * near, host::kSquadNearMetres,
-				(unsigned long long)run.squad_spawns, run.result.kills[1], run.result.kills[2], run.result.ticks);
+		std::printf(
+				"host.tdm.squads_off: %u bots, %u without a squad; %llu decisions, %llu with no waypoint list, %llu "
+				"BBMoveTo, %llu BBIdle; %llu member ticks with the leader away from where it deployed; kills %d / %d "
+				"in %u ticks, round over %d\n",
+				run.bots, run.unsquadded, (unsigned long long)run.decisions, (unsigned long long)run.listless,
+				(unsigned long long)run.move_to, (unsigned long long)run.idle, (unsigned long long)run.samples,
+				run.result.kills[1], run.result.kills[2], run.result.ticks, int(run.result.round_over));
 		CHECK(run.result.failure.empty());
-		CHECK(run.result.round_over);
 		CHECK(run.bots == 32u);
 		CHECK(run.unsquadded == 0u);
-		CHECK(run.samples > 0u);
-		CHECK((median > kMedianMetres || near < kNearShare));
+		CHECK(run.decisions > 0u);
+		CHECK(run.listless == run.decisions);
+		CHECK(run.move_to == 0u);
+		CHECK(run.idle > 0u);
 	}
 	TEST_CASE("host-tdm-squads-off: install unchanged") {
 		tt::TdmLevel *level = tt::load_tdm_level_once();

@@ -15,6 +15,7 @@
 
 namespace bf3::ai {
 
+class BotMain;
 class BotPlan;
 struct SquadGoal;
 
@@ -109,7 +110,7 @@ public:
 	bool has_changed(Bot *p_bot, float p_low, float p_high) override;
 	UrgencyGenerator *chosen_generator() override { return this; }
 	void reset(Bot *p_bot) override;
-	float calculate_urgency(Bot *p_bot, float p_modifier);
+	virtual float calculate_urgency(Bot *p_bot, float p_modifier);
 
 	void refuse(sim::Tick p_tick) { refused_tick_ = p_tick; }
 	virtual bool plan(BotPlan &r_script, bool p_was_active) = 0;
@@ -189,34 +190,52 @@ protected:
 
 class BBMoveTo final : public BotBehaviour {
 public:
-	BBMoveTo(const UrgeCurve &p_curve, InfantryBody &r_body, const SquadGoal &p_goal, const BehaviourTuning &p_tuning,
-			const int &p_ordered) :
-			BotBehaviour(InfantryBehaviour::MoveTo, p_curve, r_body), goal_(p_goal), tuning_(p_tuning),
+	BBMoveTo(const UrgeCurve &p_curve, InfantryBody &r_body, const BotMain &p_bot, const SquadGoal &p_goal,
+			const BehaviourTuning &p_tuning, const int &p_ordered) :
+			BotBehaviour(InfantryBehaviour::MoveTo, p_curve, r_body), bot_(p_bot), goal_(p_goal), tuning_(p_tuning),
 			ordered_(p_ordered) {}
 	bool plan(BotPlan &r_script, bool p_was_active) override;
 	bool following_squad() const { return squad_; }
+	bool following_list() const { return list_; }
 	bool holding() const { return squad_ && hold_; }
 
 protected:
 	float situation() override;
-	int target() const override { return (squad_ ? 1 : 0) | (hold_ ? 2 : 0); }
+	int target() const override { return (squad_ ? 1 : 0) | (hold_ ? 2 : 0) | (list_ ? 4 : 0) | (list_serial_ << 3); }
 
 private:
+	const BotMain &bot_;
 	const SquadGoal &goal_;
 	const BehaviourTuning &tuning_;
 	const int &ordered_;
 	bool squad_ = false;
 	bool hold_ = false;
+	bool list_ = false;
+	int list_serial_ = 0;
+	Vec3 list_goal_{};
 };
 
 class BBRandom final : public BotBehaviour {
 public:
-	BBRandom(const UrgeCurve &p_curve, InfantryBody &r_body) :
-			BotBehaviour(InfantryBehaviour::Random, p_curve, r_body) {}
+	BBRandom(const UrgeCurve &p_curve, InfantryBody &r_body, BotMain &r_bot) :
+			BotBehaviour(InfantryBehaviour::Random, p_curve, r_body), bot_(r_bot) {}
+	float calculate_urgency(Bot *p_bot, float p_modifier) override;
+	float calculate_urgency(bool p_active);
 	bool plan(BotPlan &r_script, bool p_was_active) override;
+	void reset(Bot *p_bot) override;
+	bool is_initiated() const { return initiated_; }
+	bool grenade_warning() const { return grenade_warning_; }
 
 protected:
-	float situation() override;
+	float situation() override { return situation_; }
+
+private:
+	BotMain &bot_;
+	bool initiated_ = false;
+	bool grenade_warning_ = false;
+	double warning_time_ = 0.0;
+	double grenade_time_ = 0.0;
+	Vec3 grenade_position_{};
 };
 
 class BBIdle final : public BotBehaviour {

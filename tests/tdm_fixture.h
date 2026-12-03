@@ -1,5 +1,8 @@
 #pragma once
 
+#include "bf3/ai/bot/bot_main.h"
+#include "bf3/ai/squad/squad_coordinator.h"
+#include "bf3/ai/squad/squad_member.h"
 #include "bf3/core/install.h"
 #include "bf3/core/install_reader.h"
 #include "bf3/core/install_snapshot.h"
@@ -1000,8 +1003,9 @@ struct BotChecks final : host::TdmBotObserver {
 
 	uint64_t detections = 0, sight_violations = 0;
 	uint64_t aimed_fire_ticks = 0, stale_aim_shots = 0, blind_fire_ticks = 0;
-	uint64_t windows = 0, stuck_windows = 0;
-	std::set<uint8_t> stuck_slots;
+	uint64_t windows = 0, stuck_windows = 0, mission_idle_ticks = 0;
+	std::set<uint8_t> stuck_slots, mission_idle_slots;
+	std::array<uint8_t, 256> idle_without_mission{};
 	std::array<uint64_t, host::kTdmBotActivityCount> activity_ticks{};
 	std::vector<double> perception_ms, brains_ms;
 
@@ -1063,6 +1067,19 @@ struct BotChecks final : host::TdmBotObserver {
 			++stale_aim_shots;
 		}
 	}
+	void urgencies(sim::Tick, uint8_t p_bot, const ai::BotMain &p_bot_main) override {
+		const ai::SquadMember *const member = p_bot_main.squad_member();
+		const bool missionless =
+				member == nullptr || member->squad().mission_status() != ai::SquadMissionStatus::Accepted;
+		const auto &move_to =
+				static_cast<const ai::BBMoveTo &>(*p_bot_main.behaviour_of(ai::InfantryBehaviour::MoveTo));
+		const ai::InfantryBehaviour chosen = p_bot_main.behaviour();
+		idle_without_mission[p_bot] = missionless &&
+						(chosen == ai::InfantryBehaviour::Idle ||
+								(chosen == ai::InfantryBehaviour::MoveTo && move_to.holding()))
+				? 1
+				: 0;
+	}
 	void activity(sim::Tick, uint8_t p_bot, host::TdmBotActivity p_activity) override {
 		last[p_bot] = p_activity;
 		is_bot[p_bot] = 1;
@@ -1107,8 +1124,15 @@ struct BotChecks final : host::TdmBotObserver {
 			}
 			Window &w = win[s];
 			const host::TdmBotActivity a = last[s];
-			const bool exempt = a == host::TdmBotActivity::Dead || a == host::TdmBotActivity::Restricted || a == host::TdmBotActivity::RegenWait ||
-					a == host::TdmBotActivity::Revive || !r_server.view().alive(uint8_t(s));
+			// WHY: a bot whose squad has no mission idles where it stands, as BF2's does (the owner's choice).
+			const bool idle = idle_without_mission[s] != 0 && r_server.view().alive(uint8_t(s));
+			mission_idle_ticks += idle ? 1u : 0u;
+			if (idle) {
+				mission_idle_slots.insert(uint8_t(s));
+			}
+			const bool exempt = a == host::TdmBotActivity::Dead || a == host::TdmBotActivity::Restricted ||
+					a == host::TdmBotActivity::RegenWait || a == host::TdmBotActivity::Revive ||
+					!r_server.view().alive(uint8_t(s)) || idle;
 			if (exempt || !w.open || w.life != states[s].life) {
 				w.open = !exempt;
 				w.life = states[s].life;

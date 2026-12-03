@@ -1,6 +1,8 @@
-// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviour/BotBehaviour.cpp, BBFireInfantery.cpp and BBMedicAssist.cpp @c47317b
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviour/BotBehaviour.cpp, BBFireInfantery.cpp, BBMedicAssist.cpp and
+// BBRandom.cpp, and AIBotBehaviourPattern/BBPRandom.cpp @c47317b
 #include "bf3/ai/behaviour/behaviours.h"
 
+#include "bf3/ai/bot/bot_main.h"
 #include "bf3/ai/interpreter/bot_plan.h"
 #include "bf3/ai/squad/squad_world.h"
 
@@ -13,6 +15,11 @@ namespace {
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviour/BBMoveTo.cpp @c47317b (calculateUrgency's artillery urgency).
 constexpr float kAvoidArtilleryUrgency = 1000.0f;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviour/BBRandom.cpp @c47317b (the grenade urgency 1000, the warning
+// dropped 5 s after the grenade's time, the pattern initiated from 0.001).
+constexpr float kGrenadeUrgency = 1000.0f;
+constexpr float kGrenadeWarningLinger = 5.0f;
+constexpr float kInitiateUrgency = 0.001f;
 
 using core::KeyDef;
 using core::KeyKind;
@@ -354,11 +361,29 @@ bool BBAvoid::plan(BotPlan &r_script, bool) {
 float BBMoveTo::situation() {
 	squad_ = false;
 	hold_ = false;
+	list_ = false;
 	// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviour/BBMoveTo.cpp @c47317b (a squad member avoiding artillery
 	// inside its danger zone moves first).
 	if (goal_.avoiding_artillery) {
 		squad_ = true;
 		return kAvoidArtilleryUrgency;
+	}
+	// STAND-IN: only a bot with no squad goal and no order scores its waypoint list's urgency, as BBMoveTo.cpp
+	// @c47317b, without the order weight or move inclination. Settle: port BBMoveTo::calculateUrgency for every bot.
+	if (goal_.kind == SquadGoalKind::None && ordered_ != int(InfantryBehaviour::MoveTo)) {
+		WaypointList *const waypoints = bot_.waypoints();
+		const float urgency = waypoints->urgency(body_.position(), bot_.waypoint_bot());
+		if (!(urgency > 0.0f) || waypoints->error() || !waypoints->goal_point(list_goal_)) {
+			return 0.0f;
+		}
+		list_ = true;
+		// STAND-IN: a new goal on the list is a new target here, where the pin's plan clears the list's changed flag.
+		// Settle: port BBPGotoWaypointSoldier's plans.
+		if (waypoints->changed()) {
+			waypoints->clear_changed();
+			++list_serial_;
+		}
+		return urgency;
 	}
 	float x = body_.senses().hunt_target ? 1.0f : 0.0f;
 	const bool goal =
@@ -392,6 +417,9 @@ bool BBMoveTo::plan(BotPlan &r_script, bool) {
 		r_script.clear(InfantryActivity::Idle);
 		r_script.add(BAPStatementType::Sense, sense_args(SenseFocus::Around));
 		r_script.add(BAPStatementType::Sense, sense_args(SenseFocus::ShotOrigin));
+	} else if (list_) {
+		r_script.clear(InfantryActivity::Roam);
+		r_script.add(BAPStatementType::MoveTo, move_args(MoveGoal::Squad, list_goal_));
 	} else if (squad_) {
 		r_script.clear(InfantryActivity::Roam);
 		r_script.add(BAPStatementType::MoveTo, move_args(MoveGoal::Squad, goal_.position));
@@ -405,13 +433,66 @@ bool BBMoveTo::plan(BotPlan &r_script, bool) {
 	return true;
 }
 
-float BBRandom::situation() {
-	return body_.senses().navigable ? 1.0f : 0.0f;
+float BBRandom::calculate_urgency(Bot *, float) {
+	return calculate_urgency(true);
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviour/BBRandom.cpp @c47317b (calculateUrgency: only BotNavigation's
+// grenade warning with its flag urges, at 1000 from the grenade's time to 5 s after it; the modifier is not read).
+// INFERRED: each bot keeps its own warning, as the port gives every bot its own behaviours where the pin's object
+// serves every bot of the vehicle type. Settle: one behaviour object per equipment type.
+// WHY: the pin's line trace to the grenade is left out; its result is not used.
+float BBRandom::calculate_urgency(bool p_active) {
+	if (!p_active) {
+		if (initiated_) {
+			return urgency_;
+		}
+		urgency_ = 0.0f;
+		return 0.0f;
+	}
+	const double now = double(body_.tick()) * sim::kTickSeconds;
+	situation_ = 0.0f;
+	if (!grenade_warning_) {
+		Vec3 position{};
+		double time_left = 0.0;
+		if (bot_.grenade_warning(position, time_left) && bot_.grenade_flag()) {
+			grenade_warning_ = true;
+			warning_time_ = now;
+			grenade_time_ = time_left;
+			grenade_position_ = position;
+		}
+	} else {
+		const double end = grenade_time_ + warning_time_;
+		if (now > end) {
+			if (now > end + double(kGrenadeWarningLinger)) {
+				grenade_warning_ = false;
+			}
+			initiated_ = true;
+			situation_ = kGrenadeUrgency;
+			urgency_ = kGrenadeUrgency;
+			return kGrenadeUrgency;
+		}
+	}
+	initiated_ = situation_ >= kInitiateUrgency;
+	urgency_ = situation_;
+	return urgency_;
+}
+
+void BBRandom::reset(Bot *p_bot) {
+	BotBehaviour::reset(p_bot);
+	initiated_ = false;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviourPattern/BBPRandom.cpp @c47317b (createPlan: no plan while the
+// pattern is not initiated).
+// STAND-IN: the plan crouches, where BBPRandom draws a crouch or a lie and may hold weapon 1's fire under BAPIWIdle.
+// Settle: port BBPRandom's plan.
 bool BBRandom::plan(BotPlan &r_script, bool) {
-	r_script.clear(InfantryActivity::Roam);
-	r_script.add(BAPStatementType::MoveTo, move_args(MoveGoal::Roam));
+	if (!initiated_) {
+		return false;
+	}
+	r_script.clear(InfantryActivity::Idle);
+	r_script.add(BAPStatementType::SoldierPose, pose_args(PoseRequest::Crouch));
 	return true;
 }
 
