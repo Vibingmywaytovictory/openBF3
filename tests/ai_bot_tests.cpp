@@ -567,6 +567,21 @@ TEST_SUITE("ai-bot") {
 		CHECK(r.decide() == InfantryBehaviour::Random);
 	}
 
+	TEST_CASE("BotManager::addBot's order (OpenBF2 @c47317b): the idle order weighs every behaviour 1 and orders Idle, "
+			  "and a bot not taking orders refuses it") {
+		Rig r;
+		r.bot.update_bot(true, true);
+		r.decide();
+		const float before = r.bot.weighted_urgency(InfantryBehaviour::Idle);
+		r.bot.receive_idle_order(int(InfantryBehaviour::Idle));
+		CHECK(r.bot.ordered_behaviour() == -1);
+		r.bot.set_taking_orders(true);
+		r.bot.receive_idle_order(int(InfantryBehaviour::Idle));
+		CHECK(r.bot.ordered_behaviour() == int(InfantryBehaviour::Idle));
+		r.decide();
+		CHECK(r.bot.weighted_urgency(InfantryBehaviour::Idle) == doctest::Approx(before));
+	}
+
 	TEST_CASE("equipment classes: a seated bot weighs its behaviours by its class's weights, as BF2's updateBot puts "
 			  "getVehicleMods on an equipment change, and by Infantry's again on foot") {
 		Rig r;

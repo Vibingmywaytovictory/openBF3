@@ -1,4 +1,4 @@
-// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.cpp and BotMemory.cpp @c47317b
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.cpp and BotMemory.cpp, and Main/BotManager.cpp @c47317b
 #include "bf3/ai/bot/bot_main.h"
 
 #include "bf3/ai/bot/bot_patterns.h"
@@ -16,7 +16,12 @@ namespace {
 
 inline constexpr double kRearmPeriod = 6.0;
 inline constexpr float kRearmPercent = 0.125f;
-
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/Main/BotManager.cpp @c47317b (addBot's order weighs every behaviour 1).
+inline constexpr std::array<float, kBotBehaviourCount> kIdleOrderWeights = [] {
+	std::array<float, kBotBehaviourCount> out{};
+	out.fill(1.0f);
+	return out;
+}();
 }
 
 // WHY: Change joins the merge as behaviour 10 only when the loaded config binds it, so a config without it keeps ten.
@@ -125,6 +130,12 @@ bool BotMain::set_equipment(EquipmentClass p_class) {
 	}
 	calculate_mods();
 	return true;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/Main/BotManager.cpp @c47317b (addBot hands a new or reused bot a BotOrder of its
+// weights and the Idle behaviour through recieveOrder, which a bot not taking orders refuses).
+void BotMain::receive_idle_order(int p_idle_behaviour) {
+	receive_order(BotOrder(kIdleOrderWeights.data(), uint8_t(p_idle_behaviour)));
 }
 
 bool BotMain::receive_order(const BotOrder &p_order) {

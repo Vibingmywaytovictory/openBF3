@@ -82,7 +82,7 @@ public:
 	const std::string &name() const override { return name_; }
 	void set_name(const std::string &p_name) override { name_ = p_name; }
 	void set_personality(const float *p_weights) override;
-	void receive_idle_order(int p_idle_behaviour) override { idle_behaviour_ = p_idle_behaviour; }
+	void receive_idle_order(int p_idle_behaviour) override;
 	bool is_dead() const override { return deactivated_ || !alive_; }
 	bool man_down() const override { return man_down_; }
 	void set_man_down(bool p_down) override { man_down_ = p_down; }
@@ -269,7 +269,6 @@ private:
 	bool plan_lock_ = false;
 	bool taking_orders_ = false;
 	int ordered_behaviour_ = -1;
-	int idle_behaviour_ = -1;
 	bool alive_ = false;
 	bool man_down_ = false;
 	bool deactivated_ = false;
