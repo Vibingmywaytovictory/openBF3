@@ -5,6 +5,7 @@
 
 #include "bf3/render/tree_skin.h"
 
+#include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/variant/aabb.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
@@ -29,8 +30,9 @@ void TreeBridge::free_all() {
 		rs->free_rid(texture_);
 	}
 	texture_ = RID();
-	image_.unref();
+	texture_rows_ = 0;
 	texels_.clear();
+	texel_data_ = nullptr;
 	first_bone_.clear();
 	bounds_.clear();
 	grew_.clear();
@@ -52,26 +54,28 @@ uint32_t TreeBridge::place_bones(size_t p_bones) {
 	const uint32_t rows = (bones_placed_ + render::kTreeBonesPerRow - 1) / render::kTreeBonesPerRow;
 	if (rows > rows_) {
 		rows_ = std::max(rows, rows_ * 2);
-		texels_.resize(size_t(rows_) * render::kTreeBonesPerRow * render::kTreeBoneFloats, 0.0f);
+		const int64_t had = texels_.size();
+		texels_.resize(int64_t(rows_) * render::kTreeBonesPerRow * render::kTreeBoneFloats * int64_t(sizeof(float)));
+		std::memset(texels_.ptrw() + had, 0, size_t(texels_.size() - had));
 	}
+	texel_data_ = reinterpret_cast<float *>(texels_.ptrw());
 	const std::vector<bf3::core::Transform> rest(p_bones);
-	render::tree_bone_texels(rest, texels_.data() + size_t(first) * render::kTreeBoneFloats);
+	render::tree_bone_texels(rest, texel_data_ + size_t(first) * render::kTreeBoneFloats);
 	return first;
 }
 
 void TreeBridge::upload_bones() {
 	RenderingServer *rs = RenderingServer::get_singleton();
-	PackedByteArray bytes;
-	bytes.resize(int64_t(texels_.size() * sizeof(float)));
-	std::memcpy(bytes.ptrw(), texels_.data(), texels_.size() * sizeof(float));
-	const int32_t width = int32_t(render::kTreeBoneTextureWidth);
-	if (image_.is_valid() && image_->get_height() == int32_t(rows_)) {
-		image_->set_data(width, int32_t(rows_), false, Image::FORMAT_RGBAF, bytes);
-		rs->texture_2d_update(texture_, image_, 0);
+	// WHY: the image shares the texels' buffer and is dropped after the call, so the next step can write that
+	// buffer in place unless Godot still holds the image, in which case ptrw() copies it.
+	const Ref<Image> image = Image::create_from_data(
+			int32_t(render::kTreeBoneTextureWidth), int32_t(rows_), false, Image::FORMAT_RGBAF, texels_);
+	if (texture_.is_valid() && texture_rows_ == rows_) {
+		rs->texture_2d_update(texture_, image, 0);
 		return;
 	}
-	image_ = Image::create_from_data(width, int32_t(rows_), false, Image::FORMAT_RGBAF, bytes);
-	const RID texture = rs->texture_2d_create(image_);
+	texture_rows_ = rows_;
+	const RID texture = rs->texture_2d_create(image);
 	rs->global_shader_parameter_set(to_godot(std::string(render::kTreeBonesGlobal)), texture);
 	if (texture_.is_valid()) {
 		rs->free_rid(texture_);
@@ -112,6 +116,9 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 			: std::nullopt;
 	fed_level_ = level.has_value();
 	fed_ = level.value_or(render::LevelWind{});
+	if (!texels_.is_empty()) {
+		texel_data_ = reinterpret_cast<float *>(texels_.ptrw());
+	}
 	forest_->frame(float(p_delta), { float(p_camera.x), float(p_camera.y), float(p_camera.z) },
 			render::tree_wind({}, level), [&](size_t p_tree) {
 				if (first_bone_[p_tree] >= 0) {
@@ -165,7 +172,7 @@ void TreeBridge::pose(const LevelUpload &p_upload, size_t p_tree) {
 		return;
 	}
 	const std::vector<render::TreeBoneBox> &boxes = p_upload.bone_boxes(plan_->instances[index].mesh);
-	render::tree_bone_texels(poses, texels_.data() + size_t(first_bone_[p_tree]) * render::kTreeBoneFloats);
+	render::tree_bone_texels(poses, texel_data_ + size_t(first_bone_[p_tree]) * render::kTreeBoneFloats);
 	// WHY: a box that only grows still holds every pose the tree has taken, and once the sway has filled it the
 	// steps stop moving the instance in Godot's culling tree.
 	if (const std::optional<std::pair<bf3::core::Vec3, bf3::core::Vec3>> posed =

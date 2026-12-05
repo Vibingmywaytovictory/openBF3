@@ -4,9 +4,8 @@
 #include "bf3/render/look_environment.h"
 #include "bf3/render/tree_wind.h"
 
-#include <godot_cpp/classes/image.hpp>
-#include <godot_cpp/classes/ref.hpp>
 #include <godot_cpp/variant/aabb.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/rid.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 
@@ -44,10 +43,11 @@ private:
 	std::vector<int32_t> first_bone_;
 	std::vector<std::optional<godot::AABB>> bounds_;
 	std::vector<uint8_t> grew_;
-	std::vector<float> texels_;
+	godot::PackedByteArray texels_;
+	float *texel_data_ = nullptr;
 	uint32_t bones_placed_ = 0;
 	uint32_t rows_ = 0;
-	godot::Ref<godot::Image> image_;
+	uint32_t texture_rows_ = 0;
 	godot::RID texture_;
 	std::vector<std::vector<bf3::core::Vec3>> first_pose_;
 	std::vector<float> travel_;
