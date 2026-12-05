@@ -88,6 +88,48 @@ struct Voices final : RadioVoices {
 	}
 };
 
+struct IdlePlayer final : SquadPlayer {
+	int player = 5;
+	AiObject *vehicle = nullptr;
+	int id() const override { return player; }
+	bool is_ai() const override { return false; }
+	bool is_alive() const override { return true; }
+	bool is_man_down() const override { return false; }
+	int side() const override { return 1; }
+	int spawn_group() const override { return 0; }
+	int spawn_kit() const override { return 0; }
+	AiObject *soldier() const override { return vehicle; }
+	AiObject *current_vehicle() const override { return vehicle; }
+};
+
+struct IdleSender final : SquadBot {
+	CommunicationAgent *agent = nullptr;
+	void set_squad_member(SquadMember *) override {}
+	bool join_squad(int) override { return false; }
+	void set_squad_goal(const SquadGoal &) override {}
+	CommunicationAgent *communication() const override { return agent; }
+};
+
+struct IdleWorld final : SquadWorld {
+	IdlePlayer *caller = nullptr;
+	IdlePlayer *driver = nullptr;
+	IdleSender *sender_bot = nullptr;
+	int max_number_of_squads() const override { return 0; }
+	int max_number_of_squad_members() const override { return 0; }
+	sim::Tick game_tick() const override { return 0; }
+	SquadPlayer *player(int p_player_id) const override {
+		if (caller != nullptr && caller->player == p_player_id) {
+			return caller;
+		}
+		return driver != nullptr && driver->player == p_player_id ? driver : nullptr;
+	}
+	std::vector<SquadPlayer *> all_players() const override { return {}; }
+	SquadBot *bot_from_player_id(int p_player_id) const override {
+		return caller != nullptr && caller->player == p_player_id ? sender_bot : nullptr;
+	}
+	bool is_valid_position(const Vec3 &) const override { return true; }
+};
+
 struct Hub final : RadioComm {
 	struct Sent {
 		int sender = -1;
@@ -316,6 +358,286 @@ TEST_SUITE("ai-behaviour") {
 		CHECK(b.calculate_urgency(nullptr, 3.0f) == 0.0f);
 		CHECK_FALSE(b.is_initiated());
 		CHECK(b.calculate_urgency(false) == 0.0f);
+	}
+
+	TEST_CASE("BBIdle::calculateUrgency (OpenBF2 BBIdle.cpp @c47317b): on foot the bot idles at the modifier; a "
+			  "damaged vehicle told it is repaired waits at 60 x the modifier and stops after 3 s, then acknowledges a "
+			  "gain over 0.25 once; a soldier's pickup offer within 25 m is waited for at the modifier times the "
+			  "offer's; a horn call from the bot's own vehicle is answered") {
+		FakeBody body;
+		BehaviourTuning tuning = bf3::test::shipped_behaviour_tuning();
+		BotMain bot(0, 3, 1, body, tuning);
+		bot.update_bot(true, true);
+		Voices voices;
+		Hub hub;
+		bot.attach_communication(voices, hub);
+		CommunicationAgent &agent = *bot.communication();
+		Knowledge k;
+		bot.set_plan_information(&k.information);
+		IdleWorld world;
+		bot.set_players(&world);
+		const UCLinear curve(0.0f, 1.0f);
+		BBIdle idle(curve, body, bot);
+
+		FakeObject man;
+		const uint32_t man_info = k.factory.request_information_real(
+				kNoHandle, &man, 1u << uint32_t(InformationType::Soldier), 0.5f, k.timer.tick, 30);
+		man.handles[1] = man_info;
+		k.factory.request_information_plug_in(man_info, PlugInRequest::Mobile, true);
+		k.factory.request_information_plug_in(man_info, PlugInRequest::Physical, true);
+		bot.set_current_equipment(man_info);
+		man.body.hp = 10.0f;
+		bot.set_is_repaired(true);
+		CHECK(idle.calculate_urgency(&bot, 2.0f) == 2.0f);
+		CHECK_FALSE(bot.should_wait_for_repairs());
+		CHECK_FALSE(bot.is_repaired());
+
+		FakeObject tank;
+		tank.primary = true;
+		tank.root = &tank;
+		tank.body.hp = 50.0f;
+		const uint32_t tank_info = k.soldier(tank, 1);
+		bot.set_current_equipment(tank_info);
+		CHECK(idle.calculate_urgency(&bot, 2.0f) == 2.0f);
+		CHECK_FALSE(bot.should_wait_for_repairs());
+		bot.set_is_repaired(true);
+		CHECK(idle.calculate_urgency(&bot, 2.0f) == 120.0f);
+		CHECK(bot.should_wait_for_repairs());
+		CHECK(idle.wait_start_time() == double(body.now) * sim::kTickSeconds);
+		CHECK(idle.health_at_wait_start() == 0.5f);
+		body.now += sim::seconds_to_ticks(3.5f);
+		CHECK(idle.calculate_urgency(&bot, 2.0f) == 120.0f);
+		CHECK_FALSE(bot.is_repaired());
+		tank.body.hp = 80.0f;
+		const size_t queued = agent.queued();
+		CHECK(idle.calculate_urgency(&bot, 2.0f) == 2.0f);
+		CHECK_FALSE(bot.should_wait_for_repairs());
+		REQUIRE(agent.queued() == queued + 1u);
+		RadioMessage told;
+		REQUIRE(agent.peek_radio_message(told));
+		CHECK(told.type == 8);
+		CHECK(told.channel == kRadioChannelVehicle);
+		CHECK(idle.health_at_wait_start() == 0.0f);
+		CHECK(idle.calculate_urgency(&bot, 2.0f) == 2.0f);
+		CHECK(agent.queued() == queued + 1u);
+
+		FakeObject carrier;
+		carrier.where = { 20.0f, 0.0f, 0.0f };
+		const uint32_t carrier_info = k.factory.request_information_real(
+				kNoHandle, &carrier, 1u << uint32_t(InformationType::Soldier), 0.5f, k.timer.tick, 30);
+		carrier.handles[1] = carrier_info;
+		IdlePlayer caller;
+		caller.vehicle = &carrier;
+		world.caller = &caller;
+		RadioMessageSettings offer;
+		offer.type = 2;
+		offer.modifier = 1.5f;
+		agent.receive_radio_message(offer, caller.player, false, double(body.now) * sim::kTickSeconds);
+		CHECK(idle.calculate_urgency(&bot, 2.0f) == 3.0f);
+		CHECK(idle.pickup_player() == caller.player);
+		CHECK(idle.waiting_for_pickup());
+		carrier.where = { 30.0f, 0.0f, 0.0f };
+		CHECK(idle.calculate_urgency(&bot, 2.0f) == 2.0f);
+		CHECK(idle.pickup_player() == -1);
+		CHECK_FALSE(idle.waiting_for_pickup());
+
+		caller.vehicle = &tank;
+		RadioMessageSettings horn;
+		horn.type = kRadioHorn;
+		agent.receive_radio_message(horn, caller.player, false, double(body.now) * sim::kTickSeconds);
+		const size_t before = agent.queued();
+		CHECK(idle.calculate_urgency(&bot, 2.0f) == 2.0f);
+		CHECK(agent.queued() == before + 1u);
+		idle.reset(&bot);
+		CHECK(idle.urgency_value() == 1.0f);
+	}
+
+	TEST_CASE(
+			"BBIdle::waitForPickup and BBPIdle::freePosition (OpenBF2 BBIdle.cpp, BBPIdle.cpp @c47317b): an offer to "
+			"anyone (sender 0xFF) is waited for within 50 m while the vehicle's unit or one of its seats is free; with "
+			"none free it is declined once as radio 7 on channel 6 at priority 3; a horn call is not answered while "
+			"the pickup is for anyone") {
+		FakeBody body;
+		BehaviourTuning tuning = bf3::test::shipped_behaviour_tuning();
+		BotMain bot(0, 3, 1, body, tuning);
+		bot.update_bot(true, true);
+		Voices voices;
+		Hub hub;
+		bot.attach_communication(voices, hub);
+		CommunicationAgent &agent = *bot.communication();
+		Knowledge k;
+		bot.set_plan_information(&k.information);
+		IdleWorld world;
+		bot.set_players(&world);
+		const UCLinear curve(0.0f, 1.0f);
+		BBIdle idle(curve, body, bot);
+		const double now = double(body.now) * sim::kTickSeconds;
+
+		FakeObject tank;
+		tank.primary = true;
+		tank.root = &tank;
+		tank.squad_unit.occupied = false;
+		const uint32_t tank_info = k.soldier(tank, 1);
+		FakeObject seat;
+		seat.squad_unit.occupied = true;
+		k.soldier(seat, 1);
+		tank.seats = { &seat };
+		bot.set_current_equipment(tank_info);
+
+		FakeObject carrier;
+		carrier.where = { 40.0f, 0.0f, 0.0f };
+		const uint32_t carrier_info = k.factory.request_information_real(
+				kNoHandle, &carrier, 1u << uint32_t(InformationType::Soldier), 0.5f, k.timer.tick, 30);
+		carrier.handles[1] = carrier_info;
+		IdlePlayer caller;
+		caller.player = 0xFF;
+		caller.vehicle = &carrier;
+		world.caller = &caller;
+		RadioMessageSettings offer;
+		offer.type = 2;
+		offer.modifier = 1.5f;
+		agent.receive_radio_message(offer, caller.player, false, now);
+
+		CHECK(idle.calculate_urgency(&bot, 2.0f) == 3.0f);
+		CHECK(idle.pickup_player() == 0xFF);
+		CHECK(idle.waiting_for_pickup());
+		CHECK(agent.queued() == 0u);
+
+		IdlePlayer driver;
+		driver.player = 6;
+		driver.vehicle = &tank;
+		world.driver = &driver;
+		RadioMessageSettings horn;
+		horn.type = kRadioHorn;
+		agent.receive_radio_message(horn, driver.player, false, now);
+		CHECK(idle.calculate_urgency(&bot, 2.0f) == 3.0f);
+		CHECK(agent.queued() == 0u);
+
+		tank.squad_unit.occupied = true;
+		seat.squad_unit.occupied = false;
+		CHECK(idle.calculate_urgency(&bot, 2.0f) == 3.0f);
+		CHECK(idle.pickup_player() == 0xFF);
+
+		seat.squad_unit.occupied = true;
+		CHECK(idle.calculate_urgency(&bot, 2.0f) == 2.0f);
+		CHECK(idle.pickup_player() == -1);
+		CHECK_FALSE(idle.waiting_for_pickup());
+		RadioMessage declined;
+		REQUIRE(agent.dequeue_radio_message(declined));
+		CHECK(declined.type == 7);
+		CHECK(declined.channel == kRadioChannelVehicle);
+		CHECK(declined.priority == 3);
+		CHECK(agent.queued() == 0u);
+		CHECK(idle.calculate_urgency(&bot, 2.0f) == 2.0f);
+		CHECK(agent.queued() == 0u);
+
+		tank.squad_unit.occupied = false;
+		carrier.where = { 60.0f, 0.0f, 0.0f };
+		CHECK(idle.calculate_urgency(&bot, 2.0f) == 2.0f);
+		CHECK(idle.pickup_player() == -1);
+	}
+
+	TEST_CASE("BBIdle::waitForPickup (OpenBF2 BBIdle.cpp @c47317b): a soldier's own offer reaches 50 m for an air or "
+			  "helicopter vehicle and 25 m on the ground, beyond which it is declined once as radio 7 on channel 6 and "
+			  "the "
+			  "offers after it wait for the next call; an air vehicle faster than 3 m/s takes none; an offer from a "
+			  "bot with an agent is skipped while no agent names this vehicle's driver") {
+		FakeBody body;
+		BehaviourTuning tuning = bf3::test::shipped_behaviour_tuning();
+		BotMain bot(0, 3, 1, body, tuning);
+		bot.update_bot(true, true);
+		Voices voices;
+		Hub hub;
+		bot.attach_communication(voices, hub);
+		CommunicationAgent &agent = *bot.communication();
+		Knowledge k;
+		bot.set_plan_information(&k.information);
+		IdleWorld world;
+		bot.set_players(&world);
+		const UCLinear curve(0.0f, 1.0f);
+		const double now = double(body.now) * sim::kTickSeconds;
+
+		FakeObject carrier;
+		carrier.where = { 40.0f, 0.0f, 0.0f };
+		const uint32_t carrier_info = k.factory.request_information_real(
+				kNoHandle, &carrier, 1u << uint32_t(InformationType::Soldier), 0.5f, k.timer.tick, 30);
+		carrier.handles[1] = carrier_info;
+		IdlePlayer caller;
+		caller.vehicle = &carrier;
+		world.caller = &caller;
+		RadioMessageSettings offer;
+		offer.type = 2;
+		offer.modifier = 1.5f;
+		agent.receive_radio_message(offer, caller.player, false, now);
+
+		const auto vehicle = [&](FakeObject &r_object, InformationType p_type) {
+			r_object.primary = true;
+			r_object.root = &r_object;
+			const uint32_t handle = k.factory.request_information_real(
+					kNoHandle, &r_object, 1u << uint32_t(p_type), 0.5f, k.timer.tick, 30);
+			r_object.handles[1] = handle;
+			k.factory.request_information_plug_in(handle, PlugInRequest::Mobile, true);
+			k.factory.request_information_plug_in(handle, PlugInRequest::Physical, true);
+			k.factory.request_information_plug_in(handle, PlugInRequest::Unit, true);
+			return handle;
+		};
+		FakeObject jet;
+		FakeObject heli;
+		FakeObject tank;
+		const uint32_t jet_info = vehicle(jet, InformationType::Air);
+		const uint32_t heli_info = vehicle(heli, InformationType::Helicopter);
+		const uint32_t tank_info = vehicle(tank, InformationType::Ground);
+
+		jet.legs.velocity = {};
+		bot.set_current_equipment(jet_info);
+		BBIdle in_jet(curve, body, bot);
+		CHECK(in_jet.calculate_urgency(&bot, 2.0f) == 3.0f);
+		CHECK(in_jet.pickup_player() == caller.player);
+		bot.set_current_equipment(heli_info);
+		BBIdle in_heli(curve, body, bot);
+		CHECK(in_heli.calculate_urgency(&bot, 2.0f) == 3.0f);
+		CHECK(agent.queued() == 0u);
+
+		CommunicationAgent sender_agent(voices, hub);
+		IdleSender sender;
+		sender.agent = &sender_agent;
+		world.sender_bot = &sender;
+		CHECK(in_heli.calculate_urgency(&bot, 2.0f) == 2.0f);
+		CHECK(in_heli.pickup_player() == -1);
+		CHECK(agent.queued() == 0u);
+		world.sender_bot = nullptr;
+
+		FakeObject walker;
+		walker.where = { 20.0f, 0.0f, 0.0f };
+		const uint32_t walker_info = k.factory.request_information_real(
+				kNoHandle, &walker, 1u << uint32_t(InformationType::Soldier), 0.5f, k.timer.tick, 30);
+		walker.handles[1] = walker_info;
+		IdlePlayer second;
+		second.player = 6;
+		second.vehicle = &walker;
+		world.driver = &second;
+		agent.receive_radio_message(offer, second.player, false, now);
+
+		bot.set_current_equipment(tank_info);
+		BBIdle in_tank(curve, body, bot);
+		CHECK(in_tank.calculate_urgency(&bot, 2.0f) == 2.0f);
+		CHECK(in_tank.pickup_player() == -1);
+		RadioMessage declined;
+		REQUIRE(agent.dequeue_radio_message(declined));
+		CHECK(declined.type == 7);
+		CHECK(declined.channel == kRadioChannelVehicle);
+		CHECK(declined.priority == 3);
+		CHECK(in_tank.calculate_urgency(&bot, 2.0f) == 3.0f);
+		CHECK(in_tank.pickup_player() == second.player);
+		CHECK(agent.queued() == 0u);
+		carrier.where = { 20.0f, 0.0f, 0.0f };
+		CHECK(in_tank.calculate_urgency(&bot, 2.0f) == 3.0f);
+		CHECK(in_tank.pickup_player() == caller.player);
+
+		jet.legs.velocity = { 4.0f, 0.0f, 0.0f };
+		bot.set_current_equipment(jet_info);
+		CHECK(in_jet.calculate_urgency(&bot, 2.0f) == 2.0f);
+		CHECK(in_jet.pickup_player() == -1);
 	}
 
 	TEST_CASE(

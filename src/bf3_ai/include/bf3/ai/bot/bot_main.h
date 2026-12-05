@@ -228,6 +228,13 @@ public:
 	double last_change_time() const { return last_change_time_; }
 	const Vec3 &spawn_coord() const { return spawn_coord_; }
 	bool is_repaired() const { return is_repaired_; }
+	bool is_engineer_target() const { return is_engineer_target_; }
+	void set_is_engineer_target(bool p_target) { is_engineer_target_ = p_target; }
+	bool should_wait_for_repairs() const { return should_wait_for_repairs_; }
+	void set_should_wait_for_repairs(bool p_wait) { should_wait_for_repairs_ = p_wait; }
+	// WHY: BBIdle asks the pin's player factory and BotManager about other players; the host's world answers.
+	const SquadWorld *players() const { return players_; }
+	void set_players(const SquadWorld *p_players) { players_ = p_players; }
 	const std::array<int, 4> &assigned_areas() const { return assigned_areas_; }
 	int ordered_behaviour() const { return ordered_behaviour_; }
 	void add_pattern_behaviour(PatternBehaviour &r_behaviour, float p_weight);
@@ -263,6 +270,9 @@ private:
 	bool bot_stuck_ = false;
 	bool c4_placed_ = false;
 	bool is_repaired_ = false;
+	bool is_engineer_target_ = false;
+	bool should_wait_for_repairs_ = false;
+	const SquadWorld *players_ = nullptr;
 	uint32_t mine_target_ = kNoHandle;
 	uint32_t stalled_plan_ticks_ = 0;
 	double rearm_timer_ = 0.0;

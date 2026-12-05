@@ -1130,6 +1130,7 @@ void HostAiWorld::set_sensing_bot(uint8_t p_slot, ai::BotMain *p_bot) {
 	services.world = this;
 	services.random = m.sense_randoms[p_slot].get();
 	p_bot->attach_senses(services);
+	p_bot->set_players(this);
 	if (ai::CommunicationAgent *const agent = p_bot->communication()) {
 		agent->set_spot_hub(m.spot_hub.get());
 	}

@@ -136,7 +136,8 @@ struct FakeUnit final : AiObjectUnit {
 	bool use_no_pathfinding_to_get_to_object() const override { return false; }
 	bool has_exposed_soldier() const override { return true; }
 	bool always_target_soldier() const override { return false; }
-	bool is_occupied() const override { return true; }
+	bool occupied = true;
+	bool is_occupied() const override { return occupied; }
 	float cull_distance() const override { return 100.0f; }
 	float cull_distance_sqr() const override { return 10000.0f; }
 	float entry_radius() const override { return 1.0f; }
@@ -244,6 +245,7 @@ struct FakeObject final : AiObject {
 	Transform transform;
 	int team = 1;
 	bool primary = false;
+	AiObject *root = nullptr;
 	std::map<int, uint32_t> handles;
 
 	FakeObject() {
@@ -271,9 +273,16 @@ struct FakeObject final : AiObject {
 	SoldierPose soldier_pose() const override { return SoldierPose::Crouching; }
 	int kit_type() const override { return 0; }
 	bool is_primary() const override { return primary; }
-	AiObject *primary_object() const override { return nullptr; }
-	AiObject *secondary_object(int &) const override { return nullptr; }
-	AiObject *first_secondary_object(int &) const override { return nullptr; }
+	AiObject *primary_object() const override { return root; }
+	std::vector<AiObject *> seats;
+	AiObject *secondary_object(int &r_iterator) const override {
+		++r_iterator;
+		return size_t(r_iterator) < seats.size() ? seats[size_t(r_iterator)] : nullptr;
+	}
+	AiObject *first_secondary_object(int &r_iterator) const override {
+		r_iterator = 0;
+		return seats.empty() ? nullptr : seats.front();
+	}
 	int first_secondary_object_iterator() const override { return -1; }
 	int side() const override { return team; }
 	bool object_spawner_holding() const override { return false; }

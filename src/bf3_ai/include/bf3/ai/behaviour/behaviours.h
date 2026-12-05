@@ -17,6 +17,7 @@ namespace bf3::ai {
 
 class BotMain;
 class BotPlan;
+class Information;
 struct SquadGoal;
 
 enum class InfantryBehaviour : uint8_t {
@@ -240,11 +241,31 @@ private:
 
 class BBIdle final : public BotBehaviour {
 public:
-	BBIdle(const UrgeCurve &p_curve, InfantryBody &r_body) : BotBehaviour(InfantryBehaviour::Idle, p_curve, r_body) {}
+	BBIdle(const UrgeCurve &p_curve, InfantryBody &r_body, BotMain &r_bot) :
+			BotBehaviour(InfantryBehaviour::Idle, p_curve, r_body), bot_(r_bot) {
+		reset(nullptr);
+	}
+	float calculate_urgency(Bot *p_bot, float p_modifier) override;
 	bool plan(BotPlan &r_script, bool p_was_active) override;
+	void reset(Bot *p_bot) override;
+	double wait_start_time() const { return wait_start_time_; }
+	bool waiting_for_pickup() const { return waiting_for_pickup_; }
+	float health_at_wait_start() const { return health_at_wait_start_; }
+	int pickup_player() const { return pickup_player_; }
 
 protected:
-	float situation() override;
+	float situation() override { return situation_; }
+
+private:
+	void wait_for_pickup(const Information &p_equipment, bool p_moving, float p_modifier, float &r_urgency,
+			int &r_pickup_player, bool &r_active);
+	bool free_position(uint32_t p_equipment, int p_side) const;
+
+	BotMain &bot_;
+	double wait_start_time_ = 0.0;
+	bool waiting_for_pickup_ = false;
+	float health_at_wait_start_ = 0.0f;
+	int pickup_player_ = -1;
 };
 
 class BBMedicAssist final : public BotBehaviour {

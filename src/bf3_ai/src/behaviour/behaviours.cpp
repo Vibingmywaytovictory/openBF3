@@ -1,9 +1,12 @@
-// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviour/BotBehaviour.cpp, BBFireInfantery.cpp, BBMedicAssist.cpp and
-// BBRandom.cpp, and AIBotBehaviourPattern/BBPRandom.cpp @c47317b
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviour/BotBehaviour.cpp, BBFireInfantery.cpp, BBMedicAssist.cpp,
+// BBRandom.cpp and BBIdle.cpp, and AIBotBehaviourPattern/BBPRandom.cpp and BBPIdle.cpp @c47317b
 #include "bf3/ai/behaviour/behaviours.h"
 
 #include "bf3/ai/bot/bot_main.h"
+#include "bf3/ai/bot/communication_agent.h"
 #include "bf3/ai/interpreter/bot_plan.h"
+#include "bf3/ai/knowledge/information_factory.h"
+#include "bf3/ai/knowledge/plug_ins.h"
 #include "bf3/ai/squad/squad_coordinator.h"
 #include "bf3/ai/squad/squad_member.h"
 #include "bf3/ai/squad/squad_world.h"
@@ -22,6 +25,35 @@ constexpr float kAvoidArtilleryUrgency = 1000.0f;
 constexpr float kGrenadeUrgency = 1000.0f;
 constexpr float kGrenadeWarningLinger = 5.0f;
 constexpr float kInitiateUrgency = 0.001f;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviour/BBIdle.cpp @c47317b (calculateUrgency and waitForPickup: an air
+// vehicle above 3 m/s moves, under 0.9 health is damaged, a repair waits at 60 x the modifier and ends after 3 s).
+constexpr float kIdleMovingSpeed = 3.0f;
+constexpr float kIdleDamagedHealth = 0.9f;
+constexpr float kIdleRepairUrgency = 60.0f;
+constexpr double kIdleRepairSeconds = 3.0;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviour/BBIdle.cpp @c47317b (a repair gaining over 0.25 health is
+// acknowledged once; a pickup is waited for under 10 s within 50 m of an air vehicle or an open call, else 25 m).
+constexpr float kIdleRepairGain = 0.25f;
+constexpr double kIdlePickupSeconds = 10.0;
+constexpr float kIdleAirPickupDistanceSqr = 2500.0f;
+constexpr float kIdlePickupDistanceSqr = 625.0f;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviour/BBIdle.cpp @c47317b (the sender 0xFF calls anyone, pickup
+// offers are radio type 2, a repair is told as type 8, a horn call is answered 6 or 7 on channel 7).
+constexpr int kIdleAnySender = 0xFF;
+constexpr int kIdleRadioPickup = 2;
+constexpr int kIdleRadioRepaired = 8;
+constexpr int kIdleRadioComing = 6;
+constexpr int kIdleRadioDecline = 7;
+constexpr int kIdleRadioAnswerChannel = 7;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviour/BBIdle.cpp @c47317b (every message it sends has priority 3 and
+// delay 1, a repair and a declined pickup on channel 6, a declined pickup as type 7).
+constexpr unsigned kIdleRadioPriority = 3;
+constexpr float kIdleRadioDelay = 1.0f;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/CommunicationAgent.cpp @c47317b (reset sets m_int92 to -1, and
+// waitForPickup compares a sender agent's with the pickup's primary player).
+// STAND-IN: every sender agent keeps -1, as BBPChange::createPlan's ride request (it sets the driver's player or 0xFF)
+// is not ported. Settle: port that ride request and read the sender agent's m_int92.
+constexpr int kIdleSenderAgentPlayer = -1;
 
 using core::KeyDef;
 using core::KeyKind;
@@ -502,8 +534,194 @@ bool BBRandom::plan(BotPlan &r_script, bool) {
 	return true;
 }
 
-float BBIdle::situation() {
-	return 1.0f;
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviour/BBIdle.cpp @c47317b (reset: urgency 1, no changed target, no
+// repair or pickup wait, and BotBehaviour::reset uncalled).
+// STAND-IN: only this bot's slot is cleared, where the pin's BBIdle, shared by the bots, clears every bot's slot.
+// Settle: share one BBIdle among the bots, as the pin's AI settings do.
+void BBIdle::reset(Bot *) {
+	urgency_ = 1.0f;
+	target_changed_ = false;
+	wait_start_time_ = 0.0;
+	waiting_for_pickup_ = false;
+	health_at_wait_start_ = 0.0f;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviour/BBIdle.cpp @c47317b (calculateUrgency: a primary vehicle waits
+// for a repair or a pickup and answers horn calls from its own vehicle, anything else idles at the modifier).
+// WHY: the pin's bot always has its agent and the Information pool; a bot without either idles at the modifier.
+// STAND-IN: the vehicle idle patterns BBPIdle2d and BBPIdle3d are not ported, so the pickup player is only kept.
+// Settle: port BBPIdle2d::init and BBPIdle3d::init.
+float BBIdle::calculate_urgency(Bot *p_bot, float p_modifier) {
+	const InformationManager *const pool = bot_.plan().information();
+	const uint32_t equipment = p_bot != nullptr ? p_bot->current_equipment() : kNoHandle;
+	Information *const info = pool != nullptr ? pool->information(equipment) : nullptr;
+	CommunicationAgent *const agent = p_bot != nullptr ? p_bot->communication() : nullptr;
+	const double now = double(body_.tick()) * sim::kTickSeconds;
+	bool active = false;
+	float urgency = p_modifier;
+	int pickup_player = -1;
+	if (info != nullptr && agent != nullptr && info->is_primary() && !info->is_of_type(InformationType::Soldier) &&
+			info->mobile() != nullptr) {
+		const int side = p_bot->side();
+		const bool moving = bot_.plan().is_air_born() ||
+				(info->is_of_type(InformationType::Air) && info->mobile()->speed_magnitude() > kIdleMovingSpeed);
+		IPIPhysical *const physical = info->physical();
+		const bool damaged = physical != nullptr && physical->health() < kIdleDamagedHealth;
+		const bool wait = !moving && damaged && (bot_.is_repaired() || bot_.is_engineer_target());
+		bot_.set_should_wait_for_repairs(wait);
+		if (!wait && health_at_wait_start_ > 0.0f && physical != nullptr &&
+				physical->health() - health_at_wait_start_ > kIdleRepairGain) {
+			agent->enqueue_radio_message(
+					kIdleRadioRepaired, kRadioChannelVehicle, kIdleRadioPriority, kIdleRadioDelay, -1, now);
+			health_at_wait_start_ = 0.0f;
+		}
+		const std::list<ReceivedRadioMessage> &calls = agent->received_messages(kRadioHorn);
+		bool had_calls = false;
+		if (wait) {
+			if (waiting_for_pickup_ || wait_start_time_ == 0.0) {
+				wait_start_time_ = now;
+				health_at_wait_start_ = physical->health();
+			}
+			if (now - wait_start_time_ > kIdleRepairSeconds) {
+				bot_.set_is_repaired(false);
+			}
+			had_calls = !calls.empty();
+			waiting_for_pickup_ = false;
+			urgency = p_modifier * kIdleRepairUrgency;
+			active = true;
+		} else {
+			wait_for_pickup(*info, moving, p_modifier, urgency, pickup_player, active);
+		}
+		const SquadWorld *const players = bot_.players();
+		if (!calls.empty() && agent->general_confirm_received_message(kRadioHorn) && pickup_player != kIdleAnySender &&
+				players != nullptr) {
+			for (const ReceivedRadioMessage &call : calls) {
+				const SquadPlayer *const player = players->player(call.sender);
+				const AiObject *const vehicle = player != nullptr ? player->current_vehicle() : nullptr;
+				const Information *const vehicle_info =
+						vehicle != nullptr ? pool->information(vehicle->information(side)) : nullptr;
+				if (vehicle_info == nullptr ||
+						pool->information(vehicle_info->primary_object(side)) !=
+								pool->information(info->primary_object(side))) {
+					continue;
+				}
+				agent->enqueue_radio_message(had_calls ? kIdleRadioDecline : kIdleRadioComing, kIdleRadioAnswerChannel,
+						kIdleRadioPriority, kIdleRadioDelay, -1, now);
+				active = active && had_calls;
+			}
+		}
+	}
+	if (!active) {
+		bot_.set_is_repaired(false);
+		bot_.set_should_wait_for_repairs(false);
+		wait_start_time_ = 0.0;
+		waiting_for_pickup_ = false;
+		health_at_wait_start_ = 0.0f;
+		urgency = p_modifier;
+	}
+	pickup_player_ = pickup_player;
+	situation_ = urgency;
+	urgency_ = urgency;
+	target_changed_ = false;
+	return urgency_;
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviour/BBIdle.cpp @c47317b (waitForPickup: the first received pickup
+// offer from a soldier close enough to the bot's own vehicle is waited for; a refused one is declined once).
+// WHY: the pin reads the bot's primary Information and its object unchecked; a missing one skips the offer.
+void BBIdle::wait_for_pickup(const Information &p_equipment, bool p_moving, float p_modifier, float &r_urgency,
+		int &r_pickup_player, bool &r_active) {
+	CommunicationAgent *const agent = bot_.communication();
+	const InformationManager *const pool = bot_.plan().information();
+	const SquadWorld *const players = bot_.players();
+	if (agent == nullptr || pool == nullptr || players == nullptr) {
+		return;
+	}
+	const int side = bot_.side();
+	const double now = double(body_.tick()) * sim::kTickSeconds;
+	const std::list<ReceivedRadioMessage> &offers = agent->received_messages(kIdleRadioPickup);
+	for (const ReceivedRadioMessage &offer : offers) {
+		const SquadBot *const sender = players->bot_from_player_id(offer.sender);
+		const Information *const primary = pool->information(p_equipment.primary_object(side));
+		const AiObject *const primary_object = primary != nullptr ? primary->ai_object() : nullptr;
+		if (primary_object == nullptr) {
+			continue;
+		}
+		const bool from_anyone = offer.sender == kIdleAnySender;
+		if ((r_pickup_player >= 0 && !from_anyone) || p_equipment.is_of_type(InformationType::Soldier)) {
+			continue;
+		}
+		if (sender != nullptr && sender->communication() != nullptr &&
+				kIdleSenderAgentPlayer != primary_object->player_id()) {
+			continue;
+		}
+		const SquadPlayer *const player = players->player(offer.sender);
+		const AiObject *const vehicle = player != nullptr ? player->current_vehicle() : nullptr;
+		const Information *const carrier = vehicle != nullptr ? pool->information(vehicle->information(side)) : nullptr;
+		if (carrier == nullptr || !carrier->is_of_type(InformationType::Soldier)) {
+			continue;
+		}
+		const float max_distance_sqr = p_equipment.is_of_type(InformationType::Helicopter) ||
+						p_equipment.is_of_type(InformationType::Air) || from_anyone
+				? kIdleAirPickupDistanceSqr
+				: kIdlePickupDistanceSqr;
+		const Vec3 &own = primary->position();
+		const Vec3 &at = carrier->position();
+		const float dx = own.x - at.x;
+		const float dy = own.y - at.y;
+		const float dz = own.z - at.z;
+		const float distance_sqr = dx * dx + dy * dy + dz * dz;
+		const bool decline = from_anyone
+				? !free_position(p_equipment.handle(), side) || distance_sqr > max_distance_sqr || p_moving
+				: distance_sqr > max_distance_sqr || p_moving;
+		if (decline) {
+			if (!agent->confirm_received_message(offer)) {
+				continue;
+			}
+			agent->enqueue_radio_message(
+					kIdleRadioDecline, kRadioChannelVehicle, kIdleRadioPriority, kIdleRadioDelay, -1, now);
+			return;
+		}
+		if (!waiting_for_pickup_ || wait_start_time_ == 0.0) {
+			wait_start_time_ = now;
+		}
+		const double waited = now - wait_start_time_;
+		if (primary != &p_equipment || p_equipment.mobile() == nullptr || p_moving || !(waited < kIdlePickupSeconds)) {
+			continue;
+		}
+		r_urgency = p_modifier * offer.modifier;
+		r_active = true;
+		r_pickup_player = offer.sender;
+		waiting_for_pickup_ = true;
+		if (r_pickup_player == kIdleAnySender) {
+			return;
+		}
+	}
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBotBehaviourPattern/BBPIdle.cpp @c47317b (freePosition: an unoccupied unit
+// or any unoccupied seat of the primary object).
+// WHY: the pin reads the primary's Information unchecked; a missing one has no free position.
+bool BBIdle::free_position(uint32_t p_equipment, int p_side) const {
+	const InformationManager *const pool = bot_.plan().information();
+	const Information *info = pool != nullptr ? pool->information(p_equipment) : nullptr;
+	if (info != nullptr && !info->is_primary()) {
+		info = pool->information(info->primary_object(p_side));
+	}
+	if (info == nullptr || info->unit() == nullptr) {
+		return false;
+	}
+	if (!info->unit()->is_occupied()) {
+		return true;
+	}
+	int iterator = 0;
+	for (const Information *seat = pool->information(info->first_secondary_object(iterator, p_side)); seat != nullptr;
+			seat = pool->information(info->secondary_object(iterator, p_side))) {
+		if (seat->unit() != nullptr && !seat->unit()->is_occupied()) {
+			return true;
+		}
+	}
+	return false;
 }
 
 bool BBIdle::plan(BotPlan &r_script, bool) {
