@@ -819,8 +819,8 @@ void HostAiWorld::step(const ServerView &p_view, std::span<const sim::bots::Hear
 
 // SOURCE: OpenBF2 Code/BF2/AI/AIInterface/BFKnowledge/BFCollisionHandler.cpp @c47317b (handleCollision tells
 // victimUpdate of a round on a player's object, and each hit, miss and timeout reaches updateBotsOnProjectile).
-// INFERRED: a bounce ends no round, so only a static or target hit, an expiry and a detonation are a round's end.
-// Settle: the BF2 or BF3 collision call a bouncing round makes.
+// INFERRED: every impact but a bounce is a hit or miss the pin reports, a penetrating one too, and every detonation or
+// expiry a timeout. Settle: the BF2 or BF3 collision call a bouncing or penetrating round makes.
 // STAND-IN: only the soldiers' rounds reach the bots; the vehicles' gunnery rounds and a hit on a seated bot's hull
 // do not. Settle: hand VehicleGunnery's output and a hull's occupant here.
 void HostAiWorld::projectiles(sim::Tick p_step_tick, const sim::weapons::ProjectileStepOutput &p_out) {

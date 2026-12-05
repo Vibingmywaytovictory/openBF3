@@ -55,8 +55,8 @@ public:
 	virtual uint32_t force_information(AiObject &r_object, int p_side, bool p_add_to_grid) = 0;
 };
 
-// STAND-IN: the host's recent shots stand in for BF2's per-projectile fire and damage calls of IBFCollisionHandler.
-// Settle: port those calls once the host forwards each projectile to the AI.
+// STAND-IN: the host's recent shots stand in for BF2's handleProjectileFire and the bots' hearing of each shot.
+// Settle: port handleProjectileFire on the host's fired rounds.
 struct AiShot {
 	int player_id = -1;
 	Vec3 origin{};

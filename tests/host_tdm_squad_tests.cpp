@@ -405,6 +405,7 @@ struct SenseLog final : host::TdmBotObserver {
 	uint64_t fired_at = 0, direct_fire = 0, indirect_fire = 0;
 	std::array<uint64_t, kSlots> new_enemies{};
 	std::array<uint64_t, kSlots> incoming{};
+	std::array<uint64_t, kSlots> warnings{};
 	std::array<uint64_t, kSlots> look_plans{};
 	std::array<uint64_t, kSlots> look_entries{};
 
@@ -469,6 +470,7 @@ struct SenseLog final : host::TdmBotObserver {
 		throttled += p_bot_main.bound_input(ai::PlayerInputMap::Throttle) != 0.0f ? 1u : 0u;
 		new_enemies[p_bot] = p_bot_main.stats().seen_new_enemies;
 		incoming[p_bot] = p_bot_main.stats().incoming_projectiles;
+		warnings[p_bot] = p_bot_main.stats().grenade_warnings;
 		fired_at += senses->incoming_fire().empty() ? 0u : 1u;
 		for (const ai::BotSenses::FireEntry &fire : senses->incoming_fire()) {
 			direct_fire += fire.first->is_direct() ? 1u : 0u;
@@ -495,7 +497,7 @@ struct Senses {
 	uint64_t spot_presses = 0, spots_applied = 0;
 	uint64_t armed = 0, reloads = 0, throttled = 0;
 	uint64_t sensed_enemies = 0, gridded_enemies = 0, max_grid_enemies = 0;
-	uint64_t incoming = 0, fired_at = 0, direct_fire = 0, indirect_fire = 0;
+	uint64_t incoming = 0, fired_at = 0, direct_fire = 0, indirect_fire = 0, warnings = 0;
 	tt::TdmRunResult result;
 	std::string error;
 };
@@ -550,6 +552,9 @@ Senses run_senses(const tt::TdmLevel &p_level, uint64_t p_seed) {
 	}
 	for (const uint64_t n : log->incoming) {
 		out.incoming += n;
+	}
+	for (const uint64_t n : log->warnings) {
+		out.warnings += n;
 	}
 	out.fired_at = log->fired_at;
 	out.direct_fire = log->direct_fire;
@@ -857,6 +862,7 @@ TEST_SUITE("host-tdm-senses") {
 		CHECK(run.fired_at > 0u);
 		CHECK(run.direct_fire > 0u);
 		CHECK(run.indirect_fire > 0u);
+		std::printf("host.tdm.senses: %llu grenade warnings set by the rounds\n", (unsigned long long)run.warnings);
 	}
 	TEST_CASE("host-tdm-senses: install unchanged") {
 		tt::TdmLevel *level = tt::load_tdm_level_once();

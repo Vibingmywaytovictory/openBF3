@@ -62,6 +62,7 @@ struct BotMainStats {
 	uint64_t quads_seen = 0;
 	uint64_t sensed_new_objects = 0;
 	uint64_t incoming_projectiles = 0;
+	uint64_t grenade_warnings = 0;
 	std::vector<uint64_t> pattern_refreshed;
 	std::vector<uint64_t> pattern_chosen;
 	uint64_t pattern_plan_runs = 0;

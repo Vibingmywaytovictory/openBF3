@@ -579,6 +579,7 @@ void BotMain::insert_behaviour_information(float p_weight, const Vec3 &p_positio
 // position, time and flag; getGrenadeWarning answers the time left of 2.8 s from it).
 // STAND-IN: the warning lives on BotMain, as BotMain runs no BotNavigation. Settle: run BotNavigation through BotMain.
 void BotMain::set_grenade_warning(const Vec3 &p_position, double p_time, bool p_flag) {
+	++stats_.grenade_warnings;
 	grenade_time_ = p_time;
 	grenade_position_ = p_position;
 	grenade_flag_ = p_flag;
