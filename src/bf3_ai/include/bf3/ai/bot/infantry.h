@@ -70,7 +70,8 @@ enum class TriggerKind : uint8_t {
 };
 enum class SenseFocus : uint8_t { Target, BlindPoint, Threat, ShotOrigin, Around, Vehicle, Repair, SeatTarget };
 
-// WHY: BotSenses, SensingAgent, SensedObject and CoverDetection are not ported; the host's perception answers here.
+// STAND-IN: the infantry behaviours read the host's perception here, where the pin's read BotSenses' sensed objects
+// and incoming fire. Settle: port each behaviour's calculateUrgency over BotSenses.
 class InfantryBody {
 public:
 	virtual ~InfantryBody() = default;
