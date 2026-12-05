@@ -55,6 +55,9 @@ private:
 	bool fed_level_ = false;
 	uint64_t posed_ = 0;
 	uint64_t bounds_set_ = 0;
+	std::vector<float> step_us_;
+	std::vector<float> upload_us_;
+	uint64_t step_frames_ = 0;
 };
 
 }

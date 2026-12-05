@@ -3,6 +3,7 @@
 #include "godot_util.h"
 #include "level_upload.h"
 
+#include "bf3/core/util/percentile.h"
 #include "bf3/render/tree_skin.h"
 
 #include <godot_cpp/classes/image.hpp>
@@ -11,6 +12,7 @@
 #include <godot_cpp/variant/packed_byte_array.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 
@@ -18,6 +20,19 @@ namespace bf3::godot_side {
 
 using namespace godot;
 namespace render = bf3::render;
+
+namespace {
+
+using bf3::core::rank_above;
+using Clock = std::chrono::steady_clock;
+// WHY: the last 65536 step frames, about 16 minutes at the 0.015 s step, bound what a long session keeps.
+constexpr size_t kTimedStepFrames = 65536;
+
+float micros(Clock::time_point p_from, Clock::time_point p_to) {
+	return std::chrono::duration<float, std::micro>(p_to - p_from).count();
+}
+
+}
 
 TreeBridge::~TreeBridge() {
 	free_all();
@@ -46,6 +61,9 @@ void TreeBridge::free_all() {
 	plan_.reset();
 	posed_ = 0;
 	bounds_set_ = 0;
+	step_us_.clear();
+	upload_us_.clear();
+	step_frames_ = 0;
 }
 
 uint32_t TreeBridge::place_bones(size_t p_bones) {
@@ -116,6 +134,7 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 			: std::nullopt;
 	fed_level_ = level.has_value();
 	fed_ = level.value_or(render::LevelWind{});
+	const Clock::time_point began = Clock::now();
 	if (!texels_.is_empty()) {
 		texel_data_ = reinterpret_cast<float *>(texels_.ptrw());
 	}
@@ -161,7 +180,14 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 		++posed_;
 	}
 	if (moved_any) {
+		const Clock::time_point uploading = Clock::now();
 		upload_bones();
+		const Clock::time_point done = Clock::now();
+		const size_t slot = size_t(step_frames_++ % kTimedStepFrames);
+		upload_us_.resize(std::max(upload_us_.size(), slot + 1));
+		step_us_.resize(upload_us_.size());
+		upload_us_[slot] = micros(uploading, done);
+		step_us_[slot] = micros(began, done);
 	}
 }
 
@@ -211,16 +237,19 @@ std::string TreeBridge::describe() const {
 		}
 	}
 	std::sort(travel.begin(), travel.end());
-	char line[512];
+	char line[768];
 	std::snprintf(line, sizeof(line),
 			"[trees] %zu trees, %zu active, %zu posed skeletons, %llu steps, %llu poses, %llu bounds set; wind fed %s "
 			"%.3f degrees at "
-			"%.2f; bone travel since first posed over %zu trees: median %.3f m, largest %.3f m",
+			"%.2f; bone travel since first posed over %zu trees: median %.3f m, largest %.3f m; main thread over %zu "
+			"step frames: p50 %.0f us, p99 %.0f us, of which the upload p50 %.0f us, p99 %.0f us, %lld bytes each",
 			forest_ != nullptr ? forest_->trees() : size_t(0), forest_ != nullptr ? forest_->active() : size_t(0),
 			skeletons, (unsigned long long)(forest_ != nullptr ? forest_->steps() : 0), (unsigned long long)posed_,
 			(unsigned long long)bounds_set_, fed_level_ ? "level" : "none", double(fed_.direction_degrees),
 			double(fed_.strength), travel.size(), travel.empty() ? 0.0 : double(travel[travel.size() / 2]),
-			travel.empty() ? 0.0 : double(travel.back()));
+			travel.empty() ? 0.0 : double(travel.back()), size_t(step_frames_), rank_above(step_us_, 0.5),
+			rank_above(step_us_, 0.99), rank_above(upload_us_, 0.5), rank_above(upload_us_, 0.99),
+			(long long)texels_.size());
 	return line;
 }
 
