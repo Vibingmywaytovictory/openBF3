@@ -477,6 +477,9 @@ void TdmStrategy::step(sim::Tick p_tick) {
 	TdmShared &sh = shared_;
 	sync_units();
 	world_->step(server_.view(), sh.heard, sh.firing, p_tick);
+	if (sh.host.gunplay != nullptr) {
+		world_->projectiles(sh.host.gunplay->step_tick(), sh.host.gunplay->step_output());
+	}
 	sync_control_points();
 	sync_squads();
 	reset_on_restart(p_tick);

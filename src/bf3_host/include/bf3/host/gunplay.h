@@ -212,6 +212,7 @@ public:
 	void take_damage_if(const std::function<bool(const sim::weapons::DamageEvent &)> &p_take,
 			std::vector<sim::weapons::DamageEvent> &r_taken);
 	const sim::weapons::ProjectileStepOutput &step_output() const;
+	sim::Tick step_tick() const;
 	const sim::weapons::SoldierWeaponsState &weapons(uint8_t p_slot) const;
 	uint64_t weapon_hash() const;
 	uint64_t match_seed() const;

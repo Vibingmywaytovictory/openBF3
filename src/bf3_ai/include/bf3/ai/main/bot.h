@@ -9,6 +9,7 @@
 namespace bf3::ai {
 
 class CommunicationAgent;
+class FireObject;
 class Information;
 class WeaponInfoManager;
 
@@ -56,6 +57,8 @@ public:
 	virtual void see(double p_slice) = 0;
 	virtual void update_sensing(double p_slice) = 0;
 	virtual void heard_object(uint32_t p_information) = 0;
+	virtual void event_projectile(std::unique_ptr<FireObject> p_fire, uint32_t p_handle) = 0;
+	virtual void set_grenade_warning(const Vec3 &p_position, double p_time, bool p_flag) = 0;
 	virtual void update_communication() = 0;
 	virtual CommunicationAgent *communication() const = 0;
 	virtual bool path_search_pending() const = 0;

@@ -237,6 +237,14 @@ void BotMain::heard_object(uint32_t p_information) {
 	}
 }
 
+// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/AIBot/BotMain.cpp @c47317b (event_projectile hands the round to the senses).
+void BotMain::event_projectile(std::unique_ptr<FireObject> p_fire, uint32_t p_handle) {
+	++stats_.incoming_projectiles;
+	if (senses_ != nullptr) {
+		senses_->event_projectile(std::move(p_fire), p_handle);
+	}
+}
+
 // WHY: the pin's bot always has its agent; a bot the host gives none only counts the sighting.
 void BotMain::set_seen_new_enemy(const Information &p_enemy) {
 	++stats_.seen_new_enemies;

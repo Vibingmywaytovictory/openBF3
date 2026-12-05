@@ -994,6 +994,10 @@ const sw::ProjectileStepOutput &Gunplay::step_output() const {
 	return impl_->step_out;
 }
 
+sim::Tick Gunplay::step_tick() const {
+	return impl_->step_tick;
+}
+
 void Gunplay::apply_rules(uint32_t p_tick, std::span<sim::SoldierState> p_states, CombatEventSink &r_sink) {
 	Impl &m = *impl_;
 	m.tick_damage = m.step_out.damage;

@@ -402,7 +402,9 @@ struct SenseLog final : host::TdmBotObserver {
 	uint64_t agents = 0, focused = 0, moving = 0, soldier_plans = 0;
 	uint64_t armed = 0, reloads = 0, throttled = 0;
 	uint64_t sensed_enemies = 0, gridded_enemies = 0, max_grid_enemies = 0;
+	uint64_t fired_at = 0, direct_fire = 0, indirect_fire = 0;
 	std::array<uint64_t, kSlots> new_enemies{};
+	std::array<uint64_t, kSlots> incoming{};
 	std::array<uint64_t, kSlots> look_plans{};
 	std::array<uint64_t, kSlots> look_entries{};
 
@@ -466,6 +468,12 @@ struct SenseLog final : host::TdmBotObserver {
 		}
 		throttled += p_bot_main.bound_input(ai::PlayerInputMap::Throttle) != 0.0f ? 1u : 0u;
 		new_enemies[p_bot] = p_bot_main.stats().seen_new_enemies;
+		incoming[p_bot] = p_bot_main.stats().incoming_projectiles;
+		fired_at += senses->incoming_fire().empty() ? 0u : 1u;
+		for (const ai::BotSenses::FireEntry &fire : senses->incoming_fire()) {
+			direct_fire += fire.first->is_direct() ? 1u : 0u;
+			indirect_fire += fire.first->is_direct() ? 0u : 1u;
+		}
 		if (const ai::SensingAgent *agent = p_bot_main.sensing()) {
 			++agents;
 			focused += agent->focus_quadrant() >= 0 ? 1u : 0u;
@@ -487,6 +495,7 @@ struct Senses {
 	uint64_t spot_presses = 0, spots_applied = 0;
 	uint64_t armed = 0, reloads = 0, throttled = 0;
 	uint64_t sensed_enemies = 0, gridded_enemies = 0, max_grid_enemies = 0;
+	uint64_t incoming = 0, fired_at = 0, direct_fire = 0, indirect_fire = 0;
 	tt::TdmRunResult result;
 	std::string error;
 };
@@ -539,6 +548,12 @@ Senses run_senses(const tt::TdmLevel &p_level, uint64_t p_seed) {
 	for (const uint64_t n : log->new_enemies) {
 		out.new_enemies += n;
 	}
+	for (const uint64_t n : log->incoming) {
+		out.incoming += n;
+	}
+	out.fired_at = log->fired_at;
+	out.direct_fire = log->direct_fire;
+	out.indirect_fire = log->indirect_fire;
 	return out;
 }
 
@@ -834,6 +849,14 @@ TEST_SUITE("host-tdm-senses") {
 		CHECK(run.sensed_enemies > 0u);
 		CHECK(run.gridded_enemies == run.sensed_enemies);
 		CHECK(run.max_grid_enemies > 0u);
+		std::printf("host.tdm.senses: %llu rounds told to the bots' senses; %llu samples under incoming fire, %llu "
+					"direct and %llu indirect fire records\n",
+				(unsigned long long)run.incoming, (unsigned long long)run.fired_at, (unsigned long long)run.direct_fire,
+				(unsigned long long)run.indirect_fire);
+		CHECK(run.incoming > 0u);
+		CHECK(run.fired_at > 0u);
+		CHECK(run.direct_fire > 0u);
+		CHECK(run.indirect_fire > 0u);
 	}
 	TEST_CASE("host-tdm-senses: install unchanged") {
 		tt::TdmLevel *level = tt::load_tdm_level_once();

@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "ai_bot_fake.h"
 #include "ai_knowledge_fakes.h"
 #include "bf3/ai/actionplan/action_inline.h"
 #include "bf3/ai/actionplan/aim_actions.h"
@@ -16,6 +17,7 @@
 #include "bf3/ai/interpreter/bap_interpreter.h"
 #include "bf3/ai/knowledge/information.h"
 #include "bf3/ai/main/ai_random.h"
+#include "bf3/ai/main/collision_handler.h"
 
 #include <array>
 #include <cmath>
@@ -584,6 +586,82 @@ TEST_SUITE("ai-senses") {
 		CHECK(s.senses->incoming_fire().size() == 1);
 		s.senses->update_fire_objects(1.0);
 		CHECK(s.senses->incoming_fire().empty());
+	}
+
+	TEST_CASE("AIVectorMath::objFireLineDist (OpenBF2 @c47317b): the distance to the segment's nearer end before or "
+			  "past it, square to it between, and 0 for a segment shorter than 0.001") {
+		const Vec3 from{ 0.0f, 0.0f, 0.0f };
+		const Vec3 to{ 0.0f, 0.0f, 10.0f };
+		CHECK(obj_fire_line_dist({ 3.0f, 0.0f, 5.0f }, from, to) == doctest::Approx(3.0f));
+		CHECK(obj_fire_line_dist({ 0.0f, 4.0f, -3.0f }, from, to) == doctest::Approx(5.0f));
+		CHECK(obj_fire_line_dist({ 0.0f, 3.0f, 14.0f }, from, to) == doctest::Approx(5.0f));
+		CHECK(obj_fire_line_dist({ 7.0f, 0.0f, 0.0f }, from, { 0.0f, 0.0f, 0.0005f }) == 0.0f);
+	}
+
+	TEST_CASE("AICollisionHandler::victimUpdate and updateBotsOnProjectile (OpenBF2 @c47317b): a hit bot takes direct "
+			  "fire from the shooter; a live enemy bot within 10 m of the round's line takes indirect fire; a thrown "
+			  "explosive warns any live bot near its landing") {
+		Scene s;
+		const uint32_t own = s.owner.equipment;
+		test::NullBot near_bot;
+		near_bot.team = 1;
+		near_bot.equipment = own;
+		ProjectileServices services;
+		services.information = &s.k.information;
+		services.weapons = &s.k.weapons;
+		services.objects = &s.env;
+		services.timer = &s.k.timer;
+		s.k.timer.tick = 600;
+
+		CHECK(victim_update(&near_bot, &s.enemy, { 0.0f, 1.0f, 0.0f }, services));
+		REQUIRE(near_bot.fire.size() == 1);
+		CHECK(near_bot.fire[0].second == s.enemy_info);
+		CHECK(near_bot.fire[0].first->is_direct());
+		CHECK(near_bot.fire[0].first->time() == 600u);
+		CHECK(near_bot.fire[0].first->origin().z == 30.0f);
+		CHECK(near_bot.fire[0].first->target().y == 1.0f);
+		near_bot.deactivated = true;
+		CHECK_FALSE(victim_update(&near_bot, &s.enemy, { 0.0f, 1.0f, 0.0f }, services));
+		near_bot.deactivated = false;
+		near_bot.fire.clear();
+
+		test::NullBot far_bot;
+		far_bot.team = 1;
+		far_bot.equipment = own;
+		test::NullBot dead_bot;
+		dead_bot.team = 1;
+		dead_bot.equipment = own;
+		dead_bot.dead = true;
+		test::NullBot mate;
+		mate.team = 2;
+		mate.equipment = own;
+		const std::array<Bot *, 3> bots{ &near_bot, &dead_bot, &mate };
+		update_bots_on_projectile(bots, &s.enemy, { 9.0f, 0.0f, 0.0f }, services);
+		REQUIRE(near_bot.fire.size() == 1);
+		CHECK_FALSE(near_bot.fire[0].first->is_direct());
+		CHECK(near_bot.fire[0].second == s.enemy_info);
+		CHECK(near_bot.fire[0].first->target().x == 9.0f);
+		CHECK(dead_bot.fire.empty());
+		CHECK(mate.fire.empty());
+		const std::array<Bot *, 1> far{ &far_bot };
+		update_bots_on_projectile(far, &s.enemy, { 11.0f, 0.0f, 30.0f }, services);
+		CHECK(far_bot.fire.empty());
+
+		bf3::ai::test::FakeWeapon frag;
+		frag.thrown = true;
+		frag.blast = 5.0f;
+		s.enemy.arms.list = { &frag };
+		s.enemy.arms.active = 0;
+		const uint32_t thrower =
+				s.k.factory.request_information_real(kNoHandle, &s.enemy, kSoldierType, 0.5f, s.k.timer.tick, 0);
+		s.enemy.handles[2] = thrower;
+		s.k.factory.request_information_plug_in(thrower, PlugInRequest::Armament, true);
+		update_bots_on_projectile(far, &s.enemy, { 0.0f, 0.0f, 4.0f }, services);
+		CHECK(far_bot.grenade_warnings == 1);
+		CHECK(far_bot.grenade_at.z == 4.0f);
+		update_bots_on_projectile(bots, &s.enemy, { 0.0f, 0.0f, 4.0f }, services);
+		CHECK(mate.grenade_warnings == 1);
+		CHECK(dead_bot.grenade_warnings == 0);
 	}
 
 	TEST_CASE("BotSenses::reset drops every record and releases its contacts") {

@@ -1,9 +1,13 @@
 #pragma once
 
+#include "bf3/ai/knowledge/fire_object.h"
 #include "bf3/ai/main/bot.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace bf3::ai::test {
 
@@ -23,6 +27,9 @@ struct NullBot : Bot {
 	uint32_t mine = kNoHandle;
 	bool firing = false;
 	uint32_t target = kNoHandle;
+	std::vector<std::pair<std::unique_ptr<FireObject>, uint32_t>> fire;
+	int grenade_warnings = 0;
+	Vec3 grenade_at{};
 
 	uint32_t bot_id() const override { return id; }
 	int side() const override { return team; }
@@ -56,6 +63,13 @@ struct NullBot : Bot {
 	void see(double) override {}
 	void update_sensing(double) override {}
 	void heard_object(uint32_t) override {}
+	void event_projectile(std::unique_ptr<FireObject> p_fire, uint32_t p_handle) override {
+		fire.emplace_back(std::move(p_fire), p_handle);
+	}
+	void set_grenade_warning(const Vec3 &p_position, double, bool) override {
+		++grenade_warnings;
+		grenade_at = p_position;
+	}
 	void update_communication() override {}
 	CommunicationAgent *communication() const override { return nullptr; }
 	bool path_search_pending() const override { return false; }

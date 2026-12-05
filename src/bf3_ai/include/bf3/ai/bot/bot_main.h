@@ -61,6 +61,7 @@ struct BotMainStats {
 	uint64_t seen_new_enemies = 0;
 	uint64_t quads_seen = 0;
 	uint64_t sensed_new_objects = 0;
+	uint64_t incoming_projectiles = 0;
 	std::vector<uint64_t> pattern_refreshed;
 	std::vector<uint64_t> pattern_chosen;
 	uint64_t pattern_plan_runs = 0;
@@ -107,6 +108,7 @@ public:
 	void see(double p_slice) override;
 	void update_sensing(double p_slice) override;
 	void heard_object(uint32_t p_information) override;
+	void event_projectile(std::unique_ptr<FireObject> p_fire, uint32_t p_handle) override;
 	void update_communication() override;
 	CommunicationAgent *communication() const override { return communication_.get(); }
 	// STAND-IN: the path search and navigation calls below do nothing; the host's walker paths the bot's plan.
@@ -196,7 +198,7 @@ public:
 	float move_inclination() const { return move_inclination_; }
 	void step_move_inclination();
 	void insert_behaviour_information(float p_weight, const Vec3 &p_position, uint8_t p_index);
-	void set_grenade_warning(const Vec3 &p_position, double p_time, bool p_flag);
+	void set_grenade_warning(const Vec3 &p_position, double p_time, bool p_flag) override;
 	bool grenade_warning(Vec3 &r_position, double &r_time_left) const;
 	bool grenade_flag() const { return grenade_flag_; }
 	void calculate_mods();

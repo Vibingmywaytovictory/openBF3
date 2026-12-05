@@ -11,6 +11,7 @@
 #include "bf3/ai/knowledge/information.h"
 #include "bf3/ai/knowledge/plug_ins.h"
 #include "bf3/ai/main/ai_random.h"
+#include "bf3/ai/main/collision_handler.h"
 #include "bf3/ai/strategic/bot_spawner.h"
 #include "bf3/host/kits.h"
 #include "bf3/host/server_view.h"
@@ -519,6 +520,7 @@ struct HostAiWorld::Impl {
 	std::vector<float> take_over;
 	std::vector<ai::AiShot> shots;
 	sim::Tick tick = 0;
+	sim::Tick projectile_step = UINT32_MAX;
 	std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 
 	void forget(int p_side, SlotObject &r_object) {
@@ -812,6 +814,49 @@ void HostAiWorld::step(const ServerView &p_view, std::span<const sim::bots::Hear
 	m.shots.clear();
 	for (const sim::bots::HeardShot &shot : p_shots) {
 		m.shots.push_back({ int(shot.shooter), shot.origin, shot.tick });
+	}
+}
+
+// SOURCE: OpenBF2 Code/BF2/AI/AIInterface/BFKnowledge/BFCollisionHandler.cpp @c47317b (handleCollision tells
+// victimUpdate of a round on a player's object, and each hit, miss and timeout reaches updateBotsOnProjectile).
+// INFERRED: a bounce ends no round, so only a static or target hit, an expiry and a detonation are a round's end.
+// Settle: the BF2 or BF3 collision call a bouncing round makes.
+// STAND-IN: only the soldiers' rounds reach the bots; the vehicles' gunnery rounds and a hit on a seated bot's hull
+// do not. Settle: hand VehicleGunnery's output and a hull's occupant here.
+void HostAiWorld::projectiles(sim::Tick p_step_tick, const sim::weapons::ProjectileStepOutput &p_out) {
+	Impl &m = *impl_;
+	if (p_step_tick == m.projectile_step) {
+		return;
+	}
+	m.projectile_step = p_step_tick;
+	// WHY: the pin walks BotManager's bots; every host bot is a sensing bot of this world.
+	std::vector<ai::Bot *> bots;
+	for (ai::BotMain *const bot : m.sensing) {
+		if (bot != nullptr) {
+			bots.push_back(bot);
+		}
+	}
+	ai::ProjectileServices services;
+	services.information = &m.information;
+	services.weapons = &m.weapons;
+	services.objects = this;
+	services.timer = this;
+	services.world = this;
+	const auto shooter = [&](uint32_t p_slot) -> ai::AiObject * {
+		return p_slot < m.slots ? m.players[p_slot].current_vehicle() : nullptr;
+	};
+	for (const sim::weapons::ImpactEvent &i : p_out.impacts) {
+		if (i.kind == sim::weapons::ImpactKind::Bounce) {
+			continue;
+		}
+		ai::AiObject *const from = shooter(i.player_slot);
+		if (i.kind == sim::weapons::ImpactKind::Target && i.target < m.slots) {
+			ai::victim_update(m.sensing[i.target], from, i.position, services);
+		}
+		ai::update_bots_on_projectile(bots, from, i.position, services);
+	}
+	for (const sim::weapons::DetonationEvent &d : p_out.detonations) {
+		ai::update_bots_on_projectile(bots, shooter(d.player_slot), d.position, services);
 	}
 }
 
