@@ -952,6 +952,8 @@ void LookResolver::attach_program(LookMaterial &r_out, const SurfaceShader &p_sh
 					(cube ? "cube" : "2D") + " texture";
 			return;
 		}
+		// INFERRED: a program samples through an sRGB view when the texture's header says sRGB (R12-VG-leaf L4).
+		// Settle: the view the engine binds for a simple-surface leaf texture traced.
 		srgb |= h->srgb ? uint64_t(1) << i : 0;
 		textures.push_back(name);
 	}
