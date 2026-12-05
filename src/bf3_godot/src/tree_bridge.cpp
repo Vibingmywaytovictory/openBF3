@@ -33,6 +33,7 @@ void TreeBridge::free_all() {
 	texels_.clear();
 	first_bone_.clear();
 	bounds_.clear();
+	grew_.clear();
 	bones_placed_ = 0;
 	rows_ = 0;
 	first_pose_.clear();
@@ -91,6 +92,7 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 		instance_of_tree_.assign(plan_->trees.trees.size(), UINT32_MAX);
 		first_bone_.assign(plan_->trees.trees.size(), -1);
 		bounds_.assign(plan_->trees.trees.size(), std::nullopt);
+		grew_.assign(plan_->trees.trees.size(), 0);
 		first_pose_.assign(plan_->trees.trees.size(), {});
 		travel_.assign(plan_->trees.trees.size(), -1.0f);
 		for (size_t i = 0; i < plan_->instances.size(); ++i) {
@@ -110,8 +112,12 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 			: std::nullopt;
 	fed_level_ = level.has_value();
 	fed_ = level.value_or(render::LevelWind{});
-	forest_->frame(
-			float(p_delta), { float(p_camera.x), float(p_camera.y), float(p_camera.z) }, render::tree_wind({}, level));
+	forest_->frame(float(p_delta), { float(p_camera.x), float(p_camera.y), float(p_camera.z) },
+			render::tree_wind({}, level), [&](size_t p_tree) {
+				if (first_bone_[p_tree] >= 0) {
+					pose(p_upload, p_tree);
+				}
+			});
 	RenderingServer *rs = RenderingServer::get_singleton();
 	bool moved_any = false;
 	for (size_t t = 0; t < forest_->trees(); ++t) {
@@ -132,45 +138,59 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 		if (!instance.is_valid() || poses.empty() || index >= plan_->instances.size()) {
 			continue;
 		}
-		const std::vector<render::TreeBoneBox> &boxes = p_upload.bone_boxes(plan_->instances[index].mesh);
 		if (fresh) {
+			const std::vector<render::TreeBoneBox> &boxes = p_upload.bone_boxes(plan_->instances[index].mesh);
 			first_bone_[t] = int32_t(place_bones(std::max(poses.size(), boxes.size())));
-		}
-		render::tree_bone_texels(poses, texels_.data() + size_t(first_bone_[t]) * render::kTreeBoneFloats);
-		if (fresh) {
 			rs->instance_geometry_set_shader_parameter(
 					instance, to_godot(std::string(render::kTreeBoneParam)), first_bone_[t]);
+			pose(p_upload, t);
 		}
-		// WHY: a box that only grows still holds every pose the tree has taken, and once the sway has filled it the
-		// steps stop moving the instance in Godot's culling tree.
-		if (const std::optional<std::pair<bf3::core::Vec3, bf3::core::Vec3>> posed =
-						render::tree_posed_bounds(boxes, poses)) {
-			const AABB box(Vector3(posed->first.x, posed->first.y, posed->first.z),
-					Vector3(posed->second.x - posed->first.x, posed->second.y - posed->first.y,
-							posed->second.z - posed->first.z));
-			if (!bounds_[t] || !bounds_[t]->encloses(box)) {
-				bounds_[t] = bounds_[t] ? bounds_[t]->merge(box) : box;
-				rs->instance_set_custom_aabb(instance, *bounds_[t]);
-				++bounds_set_;
-			}
+		if (grew_[t] != 0) {
+			grew_[t] = 0;
+			rs->instance_set_custom_aabb(instance, *bounds_[t]);
+			++bounds_set_;
 		}
 		moved_any = true;
-		const float scale = forest_->placement(t).transform.axis_scales().x;
-		std::vector<bf3::core::Vec3> &first = first_pose_[t];
-		if (first.empty()) {
-			for (const bf3::core::Transform &f : sim->frames()) {
-				first.push_back(f.trans);
-			}
-			travel_[t] = 0.0f;
-		}
-		for (size_t b = 0; b < first.size(); ++b) {
-			const float moved = bf3::core::vec::length(bf3::core::vec::sub(sim->frames()[b].trans, first[b])) * scale;
-			travel_[t] = std::max(travel_[t], moved);
-		}
 		++posed_;
 	}
 	if (moved_any) {
 		upload_bones();
+	}
+}
+
+void TreeBridge::pose(const LevelUpload &p_upload, size_t p_tree) {
+	const uint32_t index = instance_of_tree_[p_tree];
+	const std::vector<bf3::core::Transform> &poses = forest_->poses(p_tree);
+	if (!p_upload.plan_instance(index).is_valid() || poses.empty() || index >= plan_->instances.size()) {
+		return;
+	}
+	const std::vector<render::TreeBoneBox> &boxes = p_upload.bone_boxes(plan_->instances[index].mesh);
+	render::tree_bone_texels(poses, texels_.data() + size_t(first_bone_[p_tree]) * render::kTreeBoneFloats);
+	// WHY: a box that only grows still holds every pose the tree has taken, and once the sway has filled it the
+	// steps stop moving the instance in Godot's culling tree.
+	if (const std::optional<std::pair<bf3::core::Vec3, bf3::core::Vec3>> posed =
+					render::tree_posed_bounds(boxes, poses)) {
+		const AABB box(Vector3(posed->first.x, posed->first.y, posed->first.z),
+				Vector3(posed->second.x - posed->first.x, posed->second.y - posed->first.y,
+						posed->second.z - posed->first.z));
+		std::optional<AABB> &bounds = bounds_[p_tree];
+		if (!bounds || !bounds->encloses(box)) {
+			bounds = bounds ? bounds->merge(box) : box;
+			grew_[p_tree] = 1;
+		}
+	}
+	const render::TreeSim *sim = forest_->sim(p_tree);
+	const float scale = forest_->placement(p_tree).transform.axis_scales().x;
+	std::vector<bf3::core::Vec3> &first = first_pose_[p_tree];
+	if (first.empty()) {
+		for (const bf3::core::Transform &f : sim->frames()) {
+			first.push_back(f.trans);
+		}
+		travel_[p_tree] = 0.0f;
+	}
+	for (size_t b = 0; b < first.size(); ++b) {
+		const float moved = bf3::core::vec::length(bf3::core::vec::sub(sim->frames()[b].trans, first[b])) * scale;
+		travel_[p_tree] = std::max(travel_[p_tree], moved);
 	}
 }
 

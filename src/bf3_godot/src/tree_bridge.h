@@ -36,12 +36,14 @@ public:
 private:
 	uint32_t place_bones(size_t p_bones);
 	void upload_bones();
+	void pose(const LevelUpload &p_upload, size_t p_tree);
 
 	std::shared_ptr<const bf3::render::LevelScenePlan> plan_;
 	std::unique_ptr<bf3::render::TreeForest> forest_;
 	std::vector<uint32_t> instance_of_tree_;
 	std::vector<int32_t> first_bone_;
 	std::vector<std::optional<godot::AABB>> bounds_;
+	std::vector<uint8_t> grew_;
 	std::vector<float> texels_;
 	uint32_t bones_placed_ = 0;
 	uint32_t rows_ = 0;
