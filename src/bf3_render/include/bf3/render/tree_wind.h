@@ -7,6 +7,7 @@
 #include "bf3/core/worker_group.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -172,7 +173,10 @@ public:
 	TreeForest(std::vector<std::shared_ptr<const TreeRig>> p_rigs, std::vector<TreePlacement> p_trees,
 			const VegetationSystemSettings &p_settings = {});
 
-	void frame(float p_dt, const core::Vec3 &p_camera, const TreeWind &p_wind);
+	// WHY: p_posed runs on the step lanes for each tree whose poses that step set, so work on a tree's own poses
+	// leaves the main thread; it must touch only that tree's data.
+	void frame(float p_dt, const core::Vec3 &p_camera, const TreeWind &p_wind,
+			const std::function<void(size_t)> &p_posed = {});
 	void keep_poses(bool p_keep) { keep_poses_ = p_keep; }
 
 	size_t trees() const { return trees_.size(); }

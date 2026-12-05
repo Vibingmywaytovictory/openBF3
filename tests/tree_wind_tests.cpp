@@ -358,6 +358,43 @@ TEST_SUITE("render-trees-unit") {
 		CHECK(bare.poses(0).empty());
 	}
 
+	TEST_CASE("render.trees.unit: the posed hook runs on the step lanes once per tree a step poses, with that step's "
+			  "poses, and never on a frame without a step") {
+		const render::TreeWind wind = render::tree_wind({}, render::LevelWind{ 91.485f, 2.0f });
+		std::vector<render::TreePlacement> crowd;
+		for (int k = 0; k < 24; ++k) {
+			core::level::LevelTransform placed;
+			placed.trans = Vec3{ float(k) * 3.0f, 0.0f, float(k % 5) };
+			crowd.push_back(render::TreePlacement{ 0, placed });
+		}
+		render::TreeForest forest({ chain_rig() }, crowd);
+		forest.keep_poses(true);
+		std::vector<int> calls(crowd.size(), 0);
+		std::vector<std::vector<core::Transform>> seen(crowd.size());
+		const auto hook = [&](size_t p_tree) {
+			++calls[p_tree];
+			seen[p_tree] = forest.poses(p_tree);
+		};
+		size_t step_frames = 0, quiet_frames = 0;
+		for (const float dt : { 0.1f, 0.005f, 0.012f, 0.004f, 0.004f, 0.02f, 0.001f }) {
+			std::fill(calls.begin(), calls.end(), 0);
+			forest.frame(dt, Vec3{}, wind, hook);
+			size_t moved = 0;
+			for (size_t t = 0; t < crowd.size(); ++t) {
+				const bool posed_now = forest.moved(t) && forest.posed(t);
+				CHECK_MESSAGE(calls[t] == (posed_now ? 1 : 0), "tree " << t << " dt " << dt);
+				if (posed_now) {
+					CHECK(seen[t] == render::tree_bone_poses(*forest.sim(t), crowd[t].transform));
+					++moved;
+				}
+			}
+			step_frames += moved > 0 ? 1 : 0;
+			quiet_frames += moved == 0 ? 1 : 0;
+		}
+		CHECK(step_frames >= 3);
+		CHECK(quiet_frames >= 2);
+	}
+
 	TEST_CASE("render.trees.unit: the tree skin opens the vertex program, declares its bone and texture once, and "
 			  "refuses vertices outside model space") {
 		const std::string with_vertex = "shader_type spatial;\nrender_mode blend_mix, cull_back;\nuniform float a;\n"

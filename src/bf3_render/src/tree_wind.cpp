@@ -446,7 +446,8 @@ size_t TreeForest::active() const {
 // INFERRED: the activation budget's worker count is JobCount. Settle: the job system's worker count traced.
 // SOURCE: notes R6-VG2-rate rules 1 and 3 and its checker: one accumulator, which every tree steps a copy of (with
 // the 2.0 s pre-simulation added to a new tree's copy once), and which loses its whole steps each frame.
-void TreeForest::frame(float p_dt, const Vec3 &p_camera, const TreeWind &p_wind) {
+void TreeForest::frame(
+		float p_dt, const Vec3 &p_camera, const TreeWind &p_wind, const std::function<void(size_t)> &p_posed) {
 	++frames_;
 	const float advance = std::clamp(settings_.time_scale * p_dt, 0.0f, kTreeMaxAdvance);
 	clock_ += advance;
@@ -513,6 +514,9 @@ void TreeForest::frame(float p_dt, const Vec3 &p_camera, const TreeWind &p_wind)
 		s.moved_frame = frames_;
 		if (keep_poses_ && s.posed) {
 			tree_bone_poses(*s.sim, tree.transform, s.poses);
+			if (p_posed) {
+				p_posed(due[k]);
+			}
 		}
 	};
 	if (due.size() > 1) {
