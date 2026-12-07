@@ -3,6 +3,7 @@
 #include "bf3/render/level_scene.h"
 #include "bf3/render/look_environment.h"
 #include "bf3/render/tree_wind.h"
+#include "tree_sources.h"
 
 #include <godot_cpp/variant/aabb.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
@@ -16,16 +17,9 @@
 #include <string>
 #include <vector>
 
-namespace bf3::host {
-struct PresentationFrame;
-}
-
 namespace bf3::godot_side {
 
 class LevelUpload;
-
-std::vector<bf3::render::TreeInfluence> tree_soldier_sources(
-		const bf3::host::PresentationFrame *p_frame, uint64_t p_now_ns);
 
 class TreeBridge {
 public:

@@ -4,6 +4,7 @@
 #include "bf3/core/level/level.h"
 #include "bf3/core/level/world.h"
 #include "bf3/core/util/text.h"
+#include "bf3/host/client_session.h"
 #include "bf3/render/dxbc.h"
 #include "bf3/render/level_scene.h"
 #include "bf3/render/look_environment.h"
@@ -13,6 +14,7 @@
 #include "bf3/render/tree_skin.h"
 #include "bf3/render/tree_wind.h"
 #include "test_support.h"
+#include "tree_sources.h"
 
 #include <algorithm>
 #include <array>
@@ -643,6 +645,28 @@ TEST_SUITE("render-trees-unit") {
 		CHECK(vec::length(vec::sub(broken.frames()[2].up, fallen.up)) == 0.0f);
 		CHECK(vec::length(vec::sub(
 					  broken.positions()[3], vec::add(fallen.trans, vec::scale(fallen.up, rig.length[2])))) < 1e-5f);
+	}
+
+	TEST_CASE("render.trees.unit: the own soldier feeds the trees a soldier sphere on foot and none when seated") {
+		const std::unique_ptr<host::PresentationFrame> frame = std::make_unique<host::PresentationFrame>();
+		frame->valid = true;
+		frame->stats.spawned = true;
+		frame->stats.slot = 3;
+		frame->own_curr.mode = sim::MoveMode::OnGround;
+		frame->own_curr.flags = sim::soldier_flags::kAlive;
+		frame->own_curr.life = 100;
+		frame->own_curr.position = { 4.0f, 2.0f, -6.0f };
+		REQUIRE(host::present_own_alive(*frame));
+		const std::vector<render::TreeInfluence> on_foot = godot_side::tree_soldier_sources(frame.get(), 0);
+		REQUIRE(on_foot.size() == 1);
+		CHECK(on_foot[0].kind == render::TreeInfluenceKind::Soldier);
+		CHECK(vec::length(vec::sub(on_foot[0].centre, Vec3{ 4.0f, 3.0f, -6.0f })) < 1e-6f);
+
+		frame->vehicle_count = 1;
+		frame->vehicles[0].seat_count = 2;
+		frame->vehicles[0].occupants.fill(uint8_t(net::kNoVehicleOccupant));
+		frame->vehicles[0].occupants[1] = 3;
+		CHECK(godot_side::tree_soldier_sources(frame.get(), 0).empty());
 	}
 }
 

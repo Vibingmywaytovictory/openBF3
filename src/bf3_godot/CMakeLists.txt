@@ -425,4 +425,6 @@ target_sources(bf3_godot PRIVATE
 target_sources(bf3_godot PRIVATE
     src/tree_bridge.cpp
     src/tree_bridge.h
+    src/tree_sources.cpp
+    src/tree_sources.h
 )

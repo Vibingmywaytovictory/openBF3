@@ -3998,3 +3998,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Look: visual environments blend OverrideVisibility first, then by ascending reference Priority (R13-VG-nodes V1); MP_007's key is 1001 and no MP level sets the flag.
 * Trees: the [trees] line prints how near the nearest influence sphere came to a tree's box (godot.trees_wind: 39.9 m, so no record was taken).
 * Trees: render.programs checks MP_007's billboard tree program against R13-VG-nodes B2 (raw texture, alpha cut 0.6, T 0, terrain-atlas normal); which of its solutions the scatter draws stays an open question.
+* Trees: a seated own soldier is no longer fed to the forest as a soldier sphere (the own slot gets the vehicle_seat_of check the others had); the source builders move to tree_sources.cpp, which render.trees.unit compiles and checks.
