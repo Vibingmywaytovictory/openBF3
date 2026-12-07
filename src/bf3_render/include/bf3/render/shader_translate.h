@@ -116,6 +116,7 @@ struct TranslatedProgram {
 	std::string gloss_refusal;
 	bool translucent = false;
 	std::string translucency_refusal;
+	bool probe = false;
 };
 
 inline constexpr uint32_t kDxgiR32G32B32A32Float = 2;

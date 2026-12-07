@@ -995,6 +995,8 @@ TEST_SUITE("render-programs") {
 				continue;
 			}
 			++translucent;
+			CHECK(p.probe);
+			CHECK(p.code.find(light_pass_probe()) != std::string::npos);
 			std::string writes;
 			for (size_t at = p.code.find("\to0."); at != std::string::npos; at = p.code.find("\to0.", at + 1)) {
 				const std::string line = p.code.substr(at + 1, p.code.find('\n', at) - at - 1);
@@ -1269,6 +1271,9 @@ TEST_SUITE("render-programs") {
 				CHECK_MESSAGE(std::fabs(probe.rows[row][c] - pv1[row][c]) <= 5e-7f, "PV1 row ", row, " lane ", c);
 			}
 		}
+		CHECK(leaf_program.probe);
+		CHECK(leaf_program.code.find(light_pass_probe_head()) != std::string::npos);
+		CHECK(leaf_program.code.find(light_pass_probe()) != std::string::npos);
 		// SOURCE: notes R14-EN-probe-vectors PV2 to PV5: E at up, down, +x and +z, the sun-facing card (PV3), the
 		// away-facing card (PV4), and a x E for the two cards with R13-VG-vectors' leaf albedo.
 		struct ProbeVector {

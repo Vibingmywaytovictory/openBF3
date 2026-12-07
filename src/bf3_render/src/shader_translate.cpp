@@ -1499,6 +1499,7 @@ public:
 				(lit() ? light_pass_code() : std::string());
 		out_.gloss = gloss_;
 		out_.translucent = translucent_;
+		out_.probe = probe_;
 		return out_;
 	}
 
@@ -1555,6 +1556,8 @@ private:
 					std::none_of(ps_.outputs.begin(), ps_.outputs.end(), [](const dxbc::SignatureElement &p_e) {
 						return p_e.name == "SV_Target" && p_e.reg != kGbufferNormal && p_e.reg != kGbufferAlbedo;
 					});
+			// SOURCE: notes R13-VG-leaf-probe P4: the fixup gives every stencil-1 pixel the global probe at its normal.
+			probe_ = request_.target == ProgramTarget::Deferred && request_.translucent && normal && two_targets;
 			if (request_.target == ProgramTarget::Deferred && request_.translucent && normal && two_targets &&
 					!page_normal_) {
 				translucent_ = true;
@@ -2015,6 +2018,7 @@ private:
 			return std::string();
 		}
 		return light_pass_head() + (translucent_ ? light_pass_translucency_head() : std::string()) +
+				(probe_ ? light_pass_probe_head() : std::string()) +
 				R"(uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool has_normal = false;
 uniform int normal_uv = 0;
@@ -2055,11 +2059,13 @@ uniform float roughness_value = 0.6;
 										 : light_pass_gloss("1.0 - roughness_value", std::to_string(kLookSpecular));
 		if (request_.target == ProgramTarget::Deferred && page_normal_) {
 			return "\tALBEDO = o1.xyz * o1.xyz;\n" + gloss +
-					"\tNORMAL = normalize((VIEW_MATRIX * vec4(o0.xyz * 2.0 - 1.0, 0.0)).xyz);\n";
+					"\tNORMAL = normalize((VIEW_MATRIX * vec4(o0.xyz * 2.0 - 1.0, 0.0)).xyz);\n" +
+					(probe_ ? light_pass_probe() : std::string());
 		}
 		if (request_.target == ProgramTarget::Deferred) {
 			return "\tALBEDO = o1.xyz * o1.xyz;\n" + gloss +
 					(translucent_ ? light_pass_translucency("o0.w") : std::string()) +
+					(probe_ ? light_pass_probe() : std::string()) +
 					R"(	if (has_normal) {
 		NORMAL_MAP = vec3(texture(normal_tex, (normal_uv == 1 ? UV2 : UV) * normal_scale).rg, 1.0);
 	}
@@ -2092,6 +2098,7 @@ uniform float roughness_value = 0.6;
 	std::set<uint32_t> outputs_used_;
 	bool gloss_ = false;
 	bool translucent_ = false;
+	bool probe_ = false;
 	std::vector<uint32_t> textures_;
 	Emitter emitter_{ ConstantNames::Locals };
 	bool depth_ = false;

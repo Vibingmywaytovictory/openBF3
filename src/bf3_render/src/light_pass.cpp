@@ -217,8 +217,8 @@ std::string light_pass_gloss(std::string_view p_smoothness, std::string_view p_s
 // g_keyColor.w, no Fresnel term; notes R5-VG1 3: g_keyColor.w is OutdoorLightComponentData.SunSpecularScale.
 // STAND-IN: a point or spot light's specular scale is its Godot specular amount x 0.5.
 // Settle: the local light programs read.
-// STAND-IN: the gbuffer3 x 8 radiance term of notes R5-VG1 7 is drawn as zero, R13-VG-leaf-probe's no-probe case.
-// Settle: the frame's global probe values, Enlighten runtime output no note gives (R13-VG-leaf-probe Not found).
+// STAND-IN: a full surface's gbuffer3 x 8 radiance term of notes R5-VG1 7 is zero; simple surfaces get the probe.
+// Settle: the per-tree and per-vertex SH of full surfaces built (R13-VG-leaf-probe P5, R12-VG-leaf checker).
 // INFERRED: Godot's LIGHT_COLOR carries a factor of pi, which / PI takes back. Settle: a lit frame against the program.
 std::string light_pass_code() {
 	char lobe[256];
@@ -247,6 +247,25 @@ std::string light_pass_translucency_head() {
 std::string light_pass_translucency(std::string_view p_amount) {
 	return "\tEMISSION = ALBEDO * " + std::string(kTranslucencyGlobal) + " * clamp(" + std::string(p_amount) +
 			", 0.0, 1.0);\n";
+}
+
+std::string light_pass_probe_head() {
+	std::string head;
+	for (std::string_view row : kShProbeGlobals) {
+		head += "global uniform vec4 " + std::string(row) + ";\n";
+	}
+	return head;
+}
+
+// SOURCE: notes R12-VG-leaf L2 and L3, R14-EN-probe-vectors rule chain 3 and 4: albedo x max(0, row . (n, 1)) per
+// channel; the fixup's / 8 and its multiplier rounded up to 1/255 cancel in the light pass's x 8 decode.
+// INFERRED: n is the world normal on Godot's axes, the sun's mapping (R14-EN-probe-solve: world, consistent only),
+// and target 3 is not 8-bit rounded (R14-EN-probe-vectors PV6). Settle: the normal's space and target 3's format read.
+std::string light_pass_probe() {
+	return "\tvec4 bf3_probe_normal = vec4(normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz), 1.0);\n"
+		   "\tEMISSION += ALBEDO * max(vec3(dot(" +
+			std::string(kShProbeGlobals[0]) + ", bf3_probe_normal), dot(" + std::string(kShProbeGlobals[1]) +
+			", bf3_probe_normal), dot(" + std::string(kShProbeGlobals[2]) + ", bf3_probe_normal)), vec3(0.0));\n";
 }
 
 bool unshaded(std::string_view p_code) {

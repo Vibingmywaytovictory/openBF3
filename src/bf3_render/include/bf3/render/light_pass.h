@@ -3,6 +3,7 @@
 #include "bf3/core/result.h"
 #include "bf3/render/dxbc.h"
 
+#include <array>
 #include <string>
 #include <string_view>
 
@@ -19,6 +20,8 @@ inline constexpr float kEnvmapMipScale = 10.0f;
 inline constexpr float kLookSpecular = 0.04f;
 inline constexpr std::string_view kSunSpecularScaleGlobal = "bf3_sun_specular_scale";
 inline constexpr std::string_view kTranslucencyGlobal = "bf3_translucency";
+inline constexpr std::array<std::string_view, 3> kShProbeGlobals{ "bf3_sh_probe_r", "bf3_sh_probe_g",
+	"bf3_sh_probe_b" };
 inline constexpr std::string_view kOutdoorLightProgram =
 		"Dx11/DeferredOutdoorLight_shadow=0,trans=0,shadowQuality=0,transShadow=0,cloud=0,skyVis=0,msaa=1,gbLayout=0";
 
@@ -41,6 +44,10 @@ std::string light_pass_code();
 std::string light_pass_translucency_head();
 
 std::string light_pass_translucency(std::string_view p_amount);
+
+std::string light_pass_probe_head();
+
+std::string light_pass_probe();
 
 bool uses_light_pass(std::string_view p_code);
 
