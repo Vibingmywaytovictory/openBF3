@@ -606,8 +606,8 @@ void TreeForest::frame(float p_dt, const Vec3 &p_camera, const TreeWind &p_wind,
 				s.posed = moved;
 				++activated;
 			}
-			// INFERRED: a tree within MaxActiveDistance counts as refreshed by the draw pass, drawn or not.
-			// Settle: the draw/cull pass's frame stamp traced.
+			// INFERRED: a tree within MaxActiveDistance counts as stamped, in view or not. Settle: whether culling
+			// hands the tree callback trees no view sees (notes R13-VG-rate, unconfirmed by its checker).
 			if (s.sim != nullptr) {
 				s.touched_frame = frames_;
 			}
