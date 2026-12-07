@@ -6,6 +6,7 @@
 
 #include "bf3/core/util/format.h"
 #include "bf3/render/light_pass.h"
+#include "bf3/render/light_probe.h"
 
 #include <godot_cpp/classes/camera_attributes_practical.hpp>
 #include <godot_cpp/classes/compositor.hpp>
@@ -22,6 +23,7 @@
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/typed_array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
+#include <godot_cpp/variant/vector4.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -123,6 +125,26 @@ float sun_shadow_distance(const render::LookFrame &p_f) {
 Vector3 vector3(const render::LookVec3 &p_v) {
 	return Vector3(p_v[0], p_v[1], p_v[2]);
 }
+
+void set_probe(const render::GlobalProbe &p_probe) {
+	const bool on = p_probe.on && !debug_off("probe");
+	std::string rows;
+	for (size_t c = 0; c < render::kShProbeGlobals.size(); ++c) {
+		const core::res::Vec4 &r = on ? p_probe.rows[c] : core::res::Vec4{};
+		RenderingServer::get_singleton()->global_shader_parameter_set(
+				to_godot(std::string(render::kShProbeGlobals[c])), Vector4(r[0], r[1], r[2], r[3]));
+		char row[96];
+		std::snprintf(row, sizeof(row), " %c %.6f %.6f %.6f %.6f", "RGB"[c], double(r[0]), double(r[1]), double(r[2]),
+				double(r[3]));
+		rows += row;
+	}
+	const std::string from = p_probe.chosen >= 0 && size_t(p_probe.chosen) < p_probe.databases.size()
+			? p_probe.databases[size_t(p_probe.chosen)].partner + " record " + std::to_string(p_probe.record) + " of " +
+					p_probe.probe_set
+			: std::string("no qualifying database");
+	UtilityFunctions::print(
+			to_godot("[look] global probe " + std::string(on ? "on" : "off") + " from " + from + ":" + rows));
+}
 }
 
 LookBridge::LookBridge() = default;
@@ -135,6 +157,7 @@ LookBridge::~LookBridge() {
 void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelScenePlan> p_plan) {
 	register_light_pass_globals();
 	plan_ = std::move(p_plan);
+	set_probe(plan_->probe);
 	sun_ = memnew(DirectionalLight3D);
 	sun_->set_name("Sun");
 	sun_->set_shadow(true);

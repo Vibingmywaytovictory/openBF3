@@ -227,6 +227,10 @@ void register_light_pass_globals() {
 				to_godot(std::string(render::kSunSpecularScaleGlobal)), RenderingServer::GLOBAL_VAR_TYPE_FLOAT, 1.0f);
 		rs->global_shader_parameter_add(
 				to_godot(std::string(render::kTranslucencyGlobal)), RenderingServer::GLOBAL_VAR_TYPE_VEC3, Vector3());
+		for (std::string_view row : render::kShProbeGlobals) {
+			rs->global_shader_parameter_add(
+					to_godot(std::string(row)), RenderingServer::GLOBAL_VAR_TYPE_VEC4, Vector4());
+		}
 		rs->global_shader_parameter_add(
 				to_godot(std::string(render::kTreeBonesGlobal)), RenderingServer::GLOBAL_VAR_TYPE_SAMPLER2D, RID());
 	}
