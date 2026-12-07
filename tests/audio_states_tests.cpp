@@ -2,10 +2,12 @@
 
 #include "bf3/audio/audio_config.h"
 #include "bf3/audio/audio_load.h"
+#include "bf3/audio/master_mix.h"
 #include "bf3/audio/mixer_core.h"
 #include "bf3/audio/voice_cull.h"
 #include "bf3/audio/weapon_audio.h"
 #include "bf3/client_audio/game_audio_frame.h"
+#include "bf3/client_audio/local_sound_states.h"
 #include "bf3/client_audio/sound_fate_ledger.h"
 #include "bf3/client_audio/sound_state_audio.h"
 #include "bf3/core/audio/sound_states.h"
@@ -158,6 +160,56 @@ std::vector<float> decode_wave(const ca::WaveBank &p_bank, std::string_view p_na
 	return {};
 }
 
+struct StateRig {
+	const StatesFixture &f;
+	ba::MixerCore mixer;
+	ba::SoundStateAudio states;
+	ba::LocalSoundStates local;
+	ba::ListenerState listener;
+	std::vector<float> buffer;
+	std::vector<ba::MixerCutEvent> cuts;
+	int updates = 0;
+	bool own_alive = true;
+
+	static ba::MixerConfig config(const StatesFixture &p_f) {
+		const ba::GameMixerSizes sizes = ba::game_mixer_sizes(p_f.tuning);
+		ba::MixerConfig mc = ba::game_mixer_config(p_f.tuning, sizes, 8192);
+		ba::apply_mixer_a3(p_f.a3, mc);
+		mc.mix_groups = p_f.states->groups;
+		return mc;
+	}
+	explicit StateRig(const StatesFixture &p_f) : f(p_f), mixer(config(p_f)), buffer(size_t(ba::kMixRate / 30) * 2) {
+		mixer.record_cuts(true);
+		states.set_assets(p_f.states);
+	}
+	void update() {
+		local.step(states, mixer, own_alive, f.tuning, listener);
+		states.step(mixer, 1.0f / 30.0f);
+		mixer.mix(buffer.data(), ba::kMixRate / 30);
+		std::array<ba::MixerCutEvent, 256> batch;
+		for (size_t n = mixer.poll_cuts(batch); n > 0; n = mixer.poll_cuts(batch)) {
+			for (size_t i = 0; i < n; ++i) {
+				states.on_cut(batch[i]);
+				cuts.push_back(batch[i]);
+			}
+		}
+		++updates;
+	}
+	float group(std::string_view p_name) const {
+		const std::optional<uint16_t> g = f.states->groups->index_named(p_name);
+		REQUIRE(g.has_value());
+		return mixer.mix_group_gain_db(*g);
+	}
+	float pitch(std::string_view p_name) const {
+		const std::optional<uint16_t> g = f.states->groups->index_named(p_name);
+		REQUIRE(g.has_value());
+		return mixer.mix_group_pitch(*g);
+	}
+	bool cut(ba::InstanceHandle p_handle, ba::MixerCutKind p_kind) const {
+		return std::any_of(cuts.begin(), cuts.end(),
+				[&](const ba::MixerCutEvent &e) { return e.handle == p_handle && e.kind == p_kind; });
+	}
+};
 }
 
 TEST_SUITE("audio-states") {
@@ -223,7 +275,7 @@ TEST_SUITE("audio-states") {
 					states.enable(mixer, name, f->tuning, listener);
 				} else {
 					exit_s = exit_s < 0.0 && name == "Menu" ? double(p_tick) / 60.0 : exit_s;
-					states.disable(name);
+					states.disable(mixer, name);
 				}
 			}
 			cursor = feed.end();
@@ -388,5 +440,311 @@ TEST_SUITE("audio-states") {
 		// tM + 1.04 s, before the unidentified X, D and Dir terms).
 		CHECK(std::fabs(level_db + 28.0) <= 1.0);
 		CHECK(first_rms < out_rms * 0.1);
+	}
+	TEST_CASE("Caspian's first deploy screen: the Menu state's cutoff, mixer groups, drone gain and release on the "
+			  "client mixer (R13-SS-states Rules 1, 2, 4 and 5, R13-SS-vectors V4)") {
+		StatesFixture *f = states_fixture();
+		if (f == nullptr) {
+			return;
+		}
+		REQUIRE(f->states->groups != nullptr);
+		REQUIRE_MESSAGE(
+				f->states->failures == 0, (f->states->errors.empty() ? std::string() : f->states->errors.front()));
+		StateRig rig(*f);
+		REQUIRE(rig.states.enable(rig.mixer, "Menu", f->tuning, rig.listener));
+		const ba::InstanceHandle drone = rig.states.bypass_of("Menu");
+		REQUIRE(drone != ba::kNoInstance);
+		// SOURCE: notes R13-SS-vectors V4 (cutoff 21111, 18222, 12444, 888.9 Hz after 1, 2, 4, 8 updates of 1/30 s and
+		// 600 Hz from the 9th; mixer groups at their targets after 3 updates).
+		const std::array<std::pair<int, float>, 5> steps{ { { 1, 21111.1f }, { 2, 18222.2f }, { 4, 12444.4f },
+				{ 8, 888.9f }, { 9, 600.0f } } };
+		for (const auto &[at, hz] : steps) {
+			while (rig.updates < at) {
+				rig.update();
+			}
+			CAPTURE(at);
+			CHECK(rig.states.cutoff_hz("Menu") == doctest::Approx(hz).epsilon(1.0e-3));
+			CHECK(rig.states.global_cutoff_hz() == doctest::Approx(hz).epsilon(1.0e-3));
+			if (at == 1) {
+				CHECK(rig.states.weight("Menu") == doctest::Approx(1.0f / 30.0f / 0.27f).epsilon(1.0e-3));
+			}
+		}
+		CHECK(rig.mixer.stats().state_low_pass_hz.load() == doctest::Approx(600.0f));
+		CHECK(rig.states.weight("Menu") == doctest::Approx(1.0f));
+		const std::array<std::pair<std::string_view, float>, 13> want{ { { "Bullet_FlyBys", -60.0f },
+				{ "Bullet_Impacts", -60.0f }, { "HUD", -60.0f }, { "Game", -10.0f }, { "Weapons", -10.0f },
+				{ "Vehicles", -10.0f }, { "World", -15.0f }, { "Ambients", -15.0f }, { "Music", -6.0f },
+				{ "CinematicMusic", -6.0f }, { "RadioVO", -6.0f }, { "Cutscenes", 0.0f }, { "MenuSounds", 0.0f } } };
+		for (const auto &[group, db] : want) {
+			CAPTURE(group);
+			CHECK(rig.group(group) == doctest::Approx(db).epsilon(1.0e-4));
+		}
+		CHECK(rig.pitch("Bullet_FlyBys") == doctest::Approx(0.85f));
+		CHECK(rig.pitch("Bullet_Impacts") == doctest::Approx(0.85f));
+		CHECK(rig.pitch("Weapons") == doctest::Approx(1.0f));
+		CHECK(rig.mixer.stats().pushed_mixers.load() == 1);
+		while (rig.updates < 60) {
+			rig.update();
+		}
+		REQUIRE(rig.states.disable(rig.mixer, "Menu"));
+		for (int u = 0; u < 15; ++u) {
+			rig.update();
+		}
+		// SOURCE: notes R13-SS-vectors V4 (after Exit the cutoff rises at 23400 Hz/s, the groups are back at 0 dB in
+		// 0.2 s and the drone is stopped on the first update after 1.0 s).
+		CHECK(rig.states.cutoff_hz("Menu") == doctest::Approx(600.0f + 23400.0f * 0.5f).epsilon(1.0e-3));
+		CHECK(rig.group("Game") == doctest::Approx(0.0f));
+		CHECK(rig.group("Bullet_FlyBys") == doctest::Approx(0.0f));
+		CHECK(rig.pitch("Bullet_FlyBys") == doctest::Approx(1.0f));
+		CHECK(rig.states.active("Menu"));
+		CHECK(rig.states.weight("Menu") == doctest::Approx(0.5f).epsilon(1.0e-3));
+		while (rig.updates < 60 + 29) {
+			rig.update();
+		}
+		CHECK(rig.states.active("Menu"));
+		rig.update();
+		CHECK(rig.states.global_cutoff_hz() == doctest::Approx(24000.0f));
+		rig.update();
+		CHECK_FALSE(rig.states.active("Menu"));
+		for (int u = 0; u < 30; ++u) {
+			rig.update();
+		}
+		CHECK(rig.cut(drone, ba::MixerCutKind::Finish));
+		CHECK(rig.mixer.stats().pushed_mixers.load() == 0);
+		CHECK(rig.states.stats().finishes == 1);
+		CHECK(rig.states.stats().push_failures == 0);
+	}
+
+	TEST_CASE("Dead from the local soldier's death to the new soldier, under the deploy screen's Menu (R13-SS-drivers "
+			  "Rule 1, R13-SS-vectors V5)") {
+		StatesFixture *f = states_fixture();
+		if (f == nullptr) {
+			return;
+		}
+		const ca::SoundStateDef *dead = f->states->settings.find("Dead");
+		REQUIRE(dead != nullptr);
+		CHECK(dead->lp_cutoff_hz == doctest::Approx(950.0f));
+		CHECK(dead->mixer == "sound/mixers/mandown_soundstate_mixer");
+		StateRig rig(*f);
+		rig.update();
+		CHECK_FALSE(rig.states.active("Dead"));
+		rig.own_alive = false;
+		for (int u = 0; u < 9; ++u) {
+			rig.update();
+		}
+		// SOURCE: notes R13-SS-vectors V5 (950 Hz 0.3 s after the death, ScriptedVO -100 dB from 0.1 s; tS = 5 s,
+		// 600 Hz from tS + 0.30 s; tD = tN = 12 s, 24000 Hz at 13.0 s).
+		CHECK(rig.states.active("Dead"));
+		CHECK(rig.states.global_cutoff_hz() == doctest::Approx(950.0f));
+		CHECK(rig.group("ScriptedVO") == doctest::Approx(-100.0f));
+		while (rig.updates < 1 + 150) {
+			rig.update();
+		}
+		REQUIRE(rig.states.enable(rig.mixer, "Menu", f->tuning, rig.listener));
+		for (int u = 0; u < 7; ++u) {
+			rig.update();
+		}
+		CHECK(rig.states.global_cutoff_hz() == doctest::Approx(950.0f));
+		rig.update();
+		CHECK(rig.states.global_cutoff_hz() == doctest::Approx(888.9f).epsilon(1.0e-3));
+		rig.update();
+		CHECK(rig.states.global_cutoff_hz() == doctest::Approx(600.0f));
+		CHECK(rig.group("ScriptedVO") == doctest::Approx(-100.0f));
+		CHECK(rig.group("Game") == doctest::Approx(-10.0f));
+		CHECK(rig.mixer.stats().pushed_mixers.load() == 2);
+		while (rig.updates < 1 + 360) {
+			rig.update();
+		}
+		REQUIRE(rig.states.disable(rig.mixer, "Menu"));
+		rig.own_alive = true;
+		for (int u = 0; u < 30; ++u) {
+			rig.update();
+		}
+		CHECK_FALSE(rig.local.dead_on());
+		CHECK(rig.states.global_cutoff_hz() == doctest::Approx(24000.0f));
+		CHECK(rig.group("ScriptedVO") == doctest::Approx(0.0f));
+		rig.update();
+		CHECK_FALSE(rig.states.active("Dead"));
+		CHECK_FALSE(rig.states.active("Menu"));
+		CHECK(rig.local.stats().deaths == 1);
+		CHECK(rig.local.stats().respawns == 1);
+		CHECK(rig.mixer.stats().pushed_mixers.load() == 0);
+	}
+
+	TEST_CASE("Duration states end themselves: ImpairedHearing's 90 Hz held 1.4 s and open at 1.9 s; no Flashbang in "
+			  "MP (R13-SS-states Rule 6, R13-SS-drivers Rule 3, R13-SS-vectors V6)") {
+		StatesFixture *f = states_fixture();
+		if (f == nullptr) {
+			return;
+		}
+		StateRig rig(*f);
+		REQUIRE(rig.states.enable(rig.mixer, "ImpairedHearing", f->tuning, rig.listener));
+		const ba::InstanceHandle bypass = rig.states.bypass_of("ImpairedHearing");
+		CHECK(bypass != ba::kNoInstance);
+		rig.update();
+		CHECK(rig.states.global_cutoff_hz() == doctest::Approx(90.0f));
+		while (rig.updates < 30) {
+			rig.update();
+		}
+		REQUIRE(rig.states.enable(rig.mixer, "ImpairedHearing", f->tuning, rig.listener));
+		while (rig.updates < 42) {
+			rig.update();
+		}
+		CHECK(rig.states.global_cutoff_hz() == doctest::Approx(90.0f));
+		while (rig.updates < 57) {
+			rig.update();
+		}
+		CHECK(rig.states.global_cutoff_hz() == doctest::Approx(24000.0f).epsilon(2.0e-3));
+		rig.update();
+		rig.update();
+		CHECK_FALSE(rig.states.active("ImpairedHearing"));
+		CHECK(rig.states.stats().bypass_starts == 1);
+		for (int u = 0; u < 30; ++u) {
+			rig.update();
+		}
+		CHECK(rig.cut(bypass, ba::MixerCutKind::Finish));
+
+		const ca::SoundStateDef *flash = f->states->settings.find("Flashbang");
+		REQUIRE(flash != nullptr);
+		CHECK(flash->lp_cutoff_hz == doctest::Approx(50.0f));
+		CHECK(flash->duration_s == doctest::Approx(5.0f));
+		host::UiFlowSessionOptions options;
+		options.initialize_screens = false;
+		core::Result<std::unique_ptr<host::UiFlowSession>> session =
+				host::UiFlowSession::create(*f->db->level, options);
+		REQUIRE(session.ok());
+		std::vector<std::string> named;
+		const host::SoundStateFeed &feed = (*session)->sound_state_feed();
+		for (const auto &[node, port] : feed.watch_ports()) {
+			(void)port;
+			named.emplace_back(feed.state_of(node));
+		}
+		std::sort(named.begin(), named.end());
+		named.erase(std::unique(named.begin(), named.end()), named.end());
+		std::string list;
+		for (const std::string &n : named) {
+			list += (list.empty() ? "" : ", ") + n;
+		}
+		std::printf("audio.states.spawn_screen: MP_007 ConquestLarge0 client logic SoundStateEntity states: %s\n",
+				list.c_str());
+		CHECK(std::find(named.begin(), named.end(), "Flashbang") == named.end());
+		CHECK(std::find(named.begin(), named.end(), "Menu") != named.end());
+		CHECK(std::string(ba::kDeadSoundState) != "Flashbang");
+	}
+	TEST_CASE("every MP mode's deploy screen enters Menu and its deploy exits it, so the 600 Hz cutoff is lifted "
+			  "(R12-VS-drops Rule 3b, R13-SS-drivers Checker Rule 3)") {
+		test::Mounted mount;
+		if (!test::open_install(mount)) {
+			test::skip_install_case("no BF3 install found");
+			return;
+		}
+		const std::array<std::pair<const char *, const char *>, 8> modes{ { { "MP_Subway", "ConquestLarge0" },
+				{ "MP_Subway", "ConquestSmall0" }, { "MP_Subway", "RushLarge0" }, { "MP_Subway", "SquadDeathMatch0" },
+				{ "MP_Subway", "SquadRush0" }, { "MP_Subway", "TeamDeathMatch0" }, { "MP_Subway", "TeamDeathMatchC0" },
+				{ "XP5_001", "CaptureTheFlag0" } } };
+		int flows = 0;
+		for (const auto &[level, mode] : modes) {
+			CAPTURE(std::string(level));
+			CAPTURE(std::string(mode));
+			core::Result<host::LevelDatabase> db = host::open_level_database(mount.install, level, mode, 0, nullptr);
+			REQUIRE_MESSAGE(db.ok(), (db.ok() ? std::string() : db.error().message));
+			host::UiFlowSessionOptions options;
+			options.initialize_screens = false;
+			core::Result<std::unique_ptr<host::UiFlowSession>> session =
+					host::UiFlowSession::create(*db->level, options);
+			if (!session.ok()) {
+				std::printf("audio.states.spawn_screen: %s %s: no client UI flow, the game does not run it (%s)\n",
+						level, mode, session.error().message.c_str());
+				CHECK(session.error().message.find("no scope ui/flow/logic/uigamelogic") != std::string::npos);
+				continue;
+			}
+			++flows;
+			host::UiFlowSession &flow = **session;
+			const host::SoundStateFeed &feed = flow.sound_state_feed();
+			host::UiGameState game;
+			game.joined = true;
+			game.phase = net::MatchPhase::InRound;
+			uint64_t cursor = feed.end();
+			int depth = 0, enters = 0, exits = 0;
+			for (int t = 0; t < 360; ++t) {
+				if (t == 180) {
+					game.own_spawns = 1;
+				}
+				REQUIRE(flow.update(game).ok());
+				for (const host::SoundStateEvent &e : feed.since(cursor)) {
+					if (feed.state_of(e.node) != "Menu") {
+						continue;
+					}
+					enters += e.enter ? 1 : 0;
+					exits += e.enter ? 0 : 1;
+					depth = e.enter ? 1 : 0;
+				}
+				cursor = feed.end();
+				if (t == 179) {
+					CHECK(depth == 1);
+				}
+			}
+			std::printf("audio.states.spawn_screen: %s %s: Menu %d Enter, %d Exit, %s after the deploy\n", level, mode,
+					enters, exits, depth == 0 ? "off" : "ON");
+			CHECK(enters >= 1);
+			CHECK(exits >= 1);
+			CHECK(depth == 0);
+		}
+		CHECK(flows >= 4);
+	}
+	TEST_CASE(
+			"the state cutoff low-passes GameMixMain at the master and leaves GameMixAlt, Music and LoadingMusic open "
+			"(R13-SS-states Rule 3 and its Checker)") {
+		StatesFixture *f = states_fixture();
+		if (f == nullptr) {
+			return;
+		}
+		REQUIRE(f->a3.master != nullptr);
+		const auto level_db = [&](ca::MasterBus p_bus, float p_cutoff_hz) {
+			ba::MasterMixer master;
+			master.configure(f->a3.master, ba::kMixRate, 0.70710678f);
+			master.set_state_low_pass(p_cutoff_hz);
+			std::vector<float> storage(size_t(ca::MasterBus::Unknown) * 2 * ba::kBlockFrames, 0.0f);
+			ba::BusBuffers buses;
+			for (size_t b = 0; b < size_t(ca::MasterBus::Unknown); ++b) {
+				for (size_t c = 0; c < 2; ++c) {
+					buses.channels[b][c] = storage.data() + (b * 2 + c) * ba::kBlockFrames;
+				}
+			}
+			buses.frames = ba::kBlockFrames;
+			std::array<float, size_t(ca::MasterBus::Unknown)> gains;
+			gains.fill(1.0f);
+			std::vector<float> out(size_t(ba::kBlockFrames) * 2);
+			double energy = 0.0;
+			for (uint32_t block = 0; block < 40; ++block) {
+				std::fill(storage.begin(), storage.end(), 0.0f);
+				for (uint32_t i = 0; i < ba::kBlockFrames; ++i) {
+					const double t = double(block * ba::kBlockFrames + i) / double(ba::kMixRate);
+					const float v = 0.1f * float(std::sin(2.0 * 3.14159265358979 * 4000.0 * t));
+					buses.channels[size_t(p_bus)][0][i] = v;
+					buses.channels[size_t(p_bus)][1][i] = v;
+				}
+				master.process(buses, gains.data(), out.data(), ba::kBlockFrames);
+				if (block >= 20) {
+					for (const float x : out) {
+						energy += double(x) * double(x);
+					}
+				}
+			}
+			return 10.0 * std::log10(std::max(energy, 1.0e-30));
+		};
+		for (const ca::MasterBus bus : { ca::MasterBus::GameMixMain, ca::MasterBus::GameMixAlt, ca::MasterBus::Music,
+					 ca::MasterBus::LoadingMusic }) {
+			const double open = level_db(bus, 24000.0f), menu = level_db(bus, 600.0f);
+			std::printf("audio.states.spawn_screen: a 4 kHz tone on %s through the master: %.1f dB at a 600 Hz state "
+						"cutoff against 24000 Hz\n",
+					std::string(ca::kMasterBusNames[size_t(bus)]).c_str(), menu - open);
+			CAPTURE(std::string(ca::kMasterBusNames[size_t(bus)]));
+			if (bus == ca::MasterBus::GameMixMain) {
+				CHECK(menu - open < -20.0);
+			} else {
+				CHECK(std::fabs(menu - open) < 0.1);
+			}
+		}
 	}
 }

@@ -68,7 +68,7 @@ void PatchInstance::State::loop_player_events(uint32_t p_node_index, const Sound
 	}
 	const float amp = read(port(n, cp::DlpAmplitude));
 	const float amplitude = std::isfinite(amp) ? std::clamp(amp, 0.0f, 16.0f) : 0.0f;
-	const float pitch = std::clamp(program->master_pitch, 1.0f / 64.0f, 64.0f);
+	const float pitch = std::clamp(program->master_pitch * group_pitch, 1.0f / 64.0f, 64.0f);
 	for (uint32_t k = 0; k < l.samplers_count; ++k) {
 		samplers[l.samplers_begin + k].amplitude = amplitude;
 		samplers[l.samplers_begin + k].pitch = pitch;

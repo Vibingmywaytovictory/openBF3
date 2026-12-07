@@ -19,7 +19,7 @@
 
 namespace bf3::core::audio {
 
-inline constexpr uint32_t kSoundProgramFormatVersion = 4;
+inline constexpr uint32_t kSoundProgramFormatVersion = 5;
 
 inline constexpr uint32_t kSoundProgramConverterVersion = 3;
 inline constexpr const char *kSoundProgramCacheKind = "sound-patch";
@@ -207,6 +207,7 @@ struct SoundProgram {
 	float ai_loudness = 0.0f;
 	bool is_looping = false;
 	bool is_persistent = false;
+	uint16_t mix_group = 0;
 	uint32_t start_event = 0;
 	uint32_t stop_event = 0;
 

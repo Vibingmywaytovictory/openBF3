@@ -341,10 +341,12 @@ void PatchInstance::State::cut_slots(SamplerState &r_sampler) {
 
 void PatchInstance::State::sampler_events(uint32_t p_node_index, const SoundNode &n, uint64_t p_frame) {
 	SamplerState &s = samplers[nodes[p_node_index].index];
-	// SOURCE: notes R5-AU1 Rule 1 (pitch = BasePitch x the patch master pitch x the Pitch port).
+	// SOURCE: notes R5-AU1 Rule 1 (pitch = BasePitch x the patch master pitch x the Pitch port) and R13-SS-states
+	// Rule 4c (the mix group's effective Pitch multiplies the master pitch).
 	// STAND-IN: no doppler factor (notes R-D5 doppler). Settle: apply R-D5's smoothed doppler pitch.
 	const float pitch = s.pitch = [&] {
-		const double v = double(flt(n, cp::SmpBasePitch)) * read(port(n, cp::SmpPitch)) * program->master_pitch;
+		const double v =
+				double(flt(n, cp::SmpBasePitch)) * read(port(n, cp::SmpPitch)) * program->master_pitch * group_pitch;
 		return std::isfinite(v) && v > 0.0 ? float(std::clamp(v, 1.0 / 64.0, 64.0)) : 1.0f;
 	}();
 	const ca::SoundPort &amplitude = port(n, cp::SmpAmplitude);

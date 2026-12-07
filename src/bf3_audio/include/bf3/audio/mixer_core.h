@@ -1,8 +1,10 @@
 #pragma once
 
 #include "bf3/audio/master_mix.h"
+#include "bf3/audio/mix_group_mix.h"
 #include "bf3/audio/patch_instance.h"
 #include "bf3/core/audio/hdr_setting.h"
+#include "bf3/core/audio/mix_groups.h"
 #include "bf3/core/audio/sound_scope.h"
 #include "bf3/core/audio/wave_bank.h"
 
@@ -50,6 +52,7 @@ struct MixerConfig {
 	// INFERRED: a Butterworth Q for the master patch's IIR2 filters, which carry no Q. Settle: a note on those plugins' Q.
 	float master_iir2_q = 0.70710678f;
 	std::shared_ptr<const ImpulseBank> impulses;
+	std::shared_ptr<const core::audio::MixGroupSystem> mix_groups;
 
 	float limit_ceiling = 0.966f;
 	uint32_t limit_attack_frames = 48;
@@ -73,6 +76,10 @@ enum class MixerCommandType : uint8_t {
 	SetMasterPreset,
 	SetReverbSlot,
 	AudioUpdate,
+	SetStateLowPass,
+	SetInstanceGain,
+	PushMixer,
+	PopMixer,
 };
 
 struct MixerCommand {
@@ -84,6 +91,7 @@ struct MixerCommand {
 	PatchInstance *instance = nullptr;
 	InstanceHandle join = kNoInstance;
 	const core::audio::WaveBank *bank = nullptr;
+	const core::audio::MixPreset *preset = nullptr;
 	uint32_t impulse = kNoImpulse;
 	uint64_t epoch = 0;
 	EmitterState emitter;
@@ -121,6 +129,9 @@ struct MixerStats {
 	std::atomic<float> window_energy{ 0.0f };
 	std::atomic<float> window_release_s{ 0.0f };
 	std::atomic<float> listener_occlusion{ 0.0f };
+	std::atomic<float> state_low_pass_hz{ 0.0f };
+	std::atomic<uint32_t> pushed_mixers{ 0 };
+	std::atomic<uint64_t> mixer_push_refusals{ 0 };
 };
 
 struct MixerFeedback {
@@ -236,6 +247,8 @@ public:
 	void set_sum_tap(MixTap *p_tap);
 	float bus_gain(core::audio::MasterBus p_bus) const;
 	std::optional<float> mixer_value(uint32_t p_name_hash) const;
+	float mix_group_gain_db(uint16_t p_group) const;
+	float mix_group_pitch(uint16_t p_group) const;
 	IrSlot reverb_slot(uint32_t p_slot) const;
 	uint64_t reverb_lane_blocks() const;
 

@@ -123,7 +123,9 @@ void MasterMixer::process(
 				case ca::MasterStepKind::LowShelf:
 				case ca::MasterStepKind::Peaking: {
 					BiquadCoefficients c;
-					const float f = s.values[0];
+					// SOURCE: notes R13-SS-states Rule 2 and 3 (the global state cutoff is the sound/master parameter
+					// 3581847085 that drives its one LowPassIir2's Frequency).
+					const float f = s.state_low_pass && state_low_pass_hz_ > 0.0f ? state_low_pass_hz_ : s.values[0];
 					switch (s.kind) {
 						case ca::MasterStepKind::HighPass:
 							c = BiquadCoefficients::design(BiquadShape::HighPass, float(rate_), f, iir2_q_, 0.0f);

@@ -42,3 +42,14 @@ godot_run(SKIP_WITHOUT_INSTALL TIMEOUT 420
         "--audio-ingame-phase=${PHASE}" ${extra} "--bf3-cache=${cache}")
 godot_require_pass("AUDIO INGAME: PASS")
 godot_require_pass("\\[level\\] install unchanged: yes")
+if(PHASE STREQUAL "breath")
+    # SOURCE: notes R13-SS-drivers Rule 1 and R13-SS-vectors V5 (the local soldier's death enables Dead, 950 Hz, until
+    # the local player owns a new soldier).
+    if(NOT out MATCHES "\\[audio\\] sound state mix: [^\r\n]*, now ([0-9]+) Hz;[^\r\n]* ([0-9]+) deaths, ([0-9]+) respawns, Dead (on|off);")
+        message(FATAL_ERROR "${ROW}: no sound state mix line")
+    endif()
+    message("${ROW}: ${CMAKE_MATCH_2} deaths, ${CMAKE_MATCH_3} respawns, Dead ${CMAKE_MATCH_4}, cutoff ${CMAKE_MATCH_1} Hz at the quit")
+    if(CMAKE_MATCH_2 LESS 1 OR NOT CMAKE_MATCH_4 STREQUAL "on" OR CMAKE_MATCH_1 GREATER 950)
+        message(FATAL_ERROR "${ROW}: the own death did not leave Dead on at 950 Hz or below")
+    endif()
+endif()

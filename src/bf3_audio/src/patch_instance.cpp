@@ -685,7 +685,7 @@ void PatchInstance::render(uint64_t p_frame, uint32_t p_offset, uint32_t p_frame
 							// SOURCE: notes R9-VS-hdr Rule 2 and its Checker (EnableHdr off: G0 + D + Dir + Gain, with
 							// no loudness term), so the fixed window applies to HDR outputs only.
 							const float window = p.outputs[ps.output].enable_hdr ? window_db : st.tuning.master_gain_db;
-							target = db_to_gain(o.curve_gain_db + o.cone_db + window);
+							target = db_to_gain(o.curve_gain_db + o.cone_db + window + st.g0_db());
 							o.send_gain = target;
 						}
 						// SOURCE: notes R-D5 reverb send (ReverbGain dB times the output's linear gain).
@@ -1096,6 +1096,15 @@ void PatchInstance::set_hdr_window(const HdrVoiceWindow &p_window) {
 	state_->hdr = p_window;
 }
 
+void PatchInstance::set_instance_gain_db(float p_gain_db) {
+	state_->instance_gain_db = std::isfinite(p_gain_db) ? p_gain_db : 0.0f;
+}
+
+void PatchInstance::set_mix_group(float p_gain_db, float p_pitch) {
+	state_->group_gain_db = std::isfinite(p_gain_db) ? p_gain_db : 0.0f;
+	state_->group_pitch = std::isfinite(p_pitch) && p_pitch > 0.0f ? p_pitch : 1.0f;
+}
+
 void PatchInstance::set_occlusion(float p_occlusion) {
 	state_->occlusion = std::isfinite(p_occlusion) ? std::clamp(p_occlusion, 0.0f, 1.0f) : 0.0f;
 }
@@ -1268,7 +1277,7 @@ void PatchInstance::State::quiet_plugin(PluginState &r_ps, float p_rate, float p
 					target = hdr_send_gain(o);
 				} else {
 					const float window = p.outputs[r_ps.output].enable_hdr ? p_window_db : tuning.master_gain_db;
-					target = db_to_gain(o.curve_gain_db + o.cone_db + window);
+					target = db_to_gain(o.curve_gain_db + o.cone_db + window + g0_db());
 					o.send_gain = target;
 				}
 				if (r_ps.reverb_send) {
@@ -1376,12 +1385,13 @@ void PatchInstance::skip_stop_event() {
 	state_->stop_seen = true;
 }
 
-// SOURCE: notes R-D3 HDR output gain, with P = Loudness + distance gain + cone gain + max(0, measured).
+// SOURCE: notes R-D3 HDR output gain, with P = Loudness + distance gain + cone gain + max(0, measured), and notes
+// R13-SS-states Rule 4c (L also holds the instance gain and the mix group's effective Gain).
 // INFERRED: OutputNodeData.Gain counts in P, as if folded into L upstream. Settle: R9-VS-hdr's writer of L.
 float PatchInstance::State::hdr_send_gain(detail::OutputState &r_o) const {
 	const ca::SoundProgram &p = *program;
 	const float measured = r_o.vu_valid && r_o.vu_peak > 1.0f ? gain_to_db(r_o.vu_peak) : 0.0f;
-	r_o.send_level_db = std::max(0.0f, p.loudness_db + r_o.curve_gain_db + r_o.cone_db + measured);
+	r_o.send_level_db = std::max(0.0f, p.loudness_db + r_o.curve_gain_db + r_o.cone_db + measured + g0_db());
 	r_o.send_top_db = hdr.top_db;
 	r_o.send_gain = !r_o.bypass_headroom && hdr.suspended
 			? 0.0f

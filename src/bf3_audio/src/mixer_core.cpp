@@ -200,6 +200,10 @@ struct MixerCore::Impl {
 	std::atomic<bool> master_stats_reset{ false };
 	std::atomic<int32_t> master_preset{ -1 };
 	std::atomic<uint32_t> master_speakers{ 0 };
+	MixGroupMix groups;
+	std::array<std::atomic<float>, core::audio::kMaxMixGroups> group_gain_seen{};
+	std::array<std::atomic<float>, core::audio::kMaxMixGroups> group_pitch_seen{};
+	void step_mix_groups(MixerStats &stats);
 	void publish_master();
 	void meter_block(const BusBuffers &p_buses);
 	uint64_t block_first = 0;
@@ -237,6 +241,10 @@ struct MixerCore::Impl {
 		mixer_values.resize(kMixerValueSlots);
 		output_gain = db_to_gain(p_config.output_gain_db);
 		master.configure(p_config.master, p_config.mix_rate, p_config.master_iir2_q);
+		groups.set_system(p_config.mix_groups.get());
+		for (size_t g = 0; g < group_pitch_seen.size(); ++g) {
+			group_pitch_seen[g].store(1.0f, std::memory_order_relaxed);
+		}
 		reverb.configure(p_config.impulses);
 		master.attach_reverb(&reverb);
 		for (std::atomic<uint32_t> &i : reverb_impulse_seen) {
@@ -555,6 +563,27 @@ void MixerCore::Impl::render_block(MixerStats &stats) {
 					m.publish_master();
 				}
 				break;
+			case MixerCommandType::SetStateLowPass:
+				if (std::isfinite(cmd.value) && cmd.value > 0.0f) {
+					m.master.set_state_low_pass(cmd.value);
+					stats.state_low_pass_hz.store(cmd.value, std::memory_order_relaxed);
+				}
+				break;
+			case MixerCommandType::SetInstanceGain:
+				if (InstanceSlot *s = find_slot(m.instances, cmd.handle); s != nullptr && std::isfinite(cmd.value)) {
+					s->instance->set_instance_gain_db(cmd.value);
+				}
+				break;
+			case MixerCommandType::PushMixer:
+				if (cmd.preset == nullptr || !m.groups.push(*cmd.preset)) {
+					stats.mixer_push_refusals.fetch_add(1, std::memory_order_relaxed);
+				}
+				stats.pushed_mixers.store(uint32_t(m.groups.pushed()), std::memory_order_relaxed);
+				break;
+			case MixerCommandType::PopMixer:
+				(void)m.groups.pop(cmd.name_hash);
+				stats.pushed_mixers.store(uint32_t(m.groups.pushed()), std::memory_order_relaxed);
+				break;
 			case MixerCommandType::SetReverbSlot:
 				if (cmd.name_hash < kIrSlots && m.reverb.set_slot(cmd.name_hash, cmd.impulse, cmd.value)) {
 					const IrSlot seen = m.reverb.slot(cmd.name_hash);
@@ -571,6 +600,7 @@ void MixerCore::Impl::render_block(MixerStats &stats) {
 		}
 	}
 	m.pending_count = write;
+	m.step_mix_groups(stats);
 	m.a3_block(stats, first);
 
 	std::fill(m.bus_storage.begin(), m.bus_storage.end(), 0.0f);
@@ -732,6 +762,16 @@ std::optional<float> MixerCore::mixer_value(uint32_t p_name_hash) const {
 		}
 	}
 	return std::nullopt;
+}
+
+float MixerCore::mix_group_gain_db(uint16_t p_group) const {
+	return p_group < core::audio::kMaxMixGroups ? impl_->group_gain_seen[p_group].load(std::memory_order_relaxed)
+												: 0.0f;
+}
+
+float MixerCore::mix_group_pitch(uint16_t p_group) const {
+	return p_group < core::audio::kMaxMixGroups ? impl_->group_pitch_seen[p_group].load(std::memory_order_relaxed)
+												: 1.0f;
 }
 
 IrSlot MixerCore::reverb_slot(uint32_t p_slot) const {
@@ -1217,6 +1257,22 @@ void MixerCore::Impl::meter_block(const BusBuffers &p_buses) {
 	level_master_clipped.store(master.stats().ceiling_clipped_samples, std::memory_order_relaxed);
 	level_master_compressor.store(master.stats().compressor_min_db, std::memory_order_relaxed);
 	level_blocks.fetch_add(1, std::memory_order_release);
+}
+
+// STAND-IN: the mix groups step once per 512-frame block, where notes R13-SS-states Rule 4b step them per client
+// sound update. Settle: step them from the frame updates.
+void MixerCore::Impl::step_mix_groups(MixerStats &) {
+	groups.step(float(kBlockFrames) / float(std::max<uint32_t>(config.mix_rate, 1)));
+	for (uint16_t g = 0; g < core::audio::kMaxMixGroups; ++g) {
+		group_gain_seen[g].store(groups.gain_db(g), std::memory_order_relaxed);
+		group_pitch_seen[g].store(groups.pitch(g), std::memory_order_relaxed);
+	}
+	for (InstanceSlot &s : instances) {
+		if (s.instance != nullptr) {
+			const uint16_t g = s.instance->program().mix_group;
+			s.instance->set_mix_group(groups.gain_db(g), groups.pitch(g));
+		}
+	}
 }
 
 void MixerCore::Impl::publish_master() {

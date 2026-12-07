@@ -213,6 +213,8 @@ public:
 	const core::audio::SoundProgram &program() const;
 	const PatchInstanceStats &stats() const;
 	void set_hdr_window(const HdrVoiceWindow &p_window);
+	void set_instance_gain_db(float p_gain_db);
+	void set_mix_group(float p_gain_db, float p_pitch);
 	void set_occlusion(float p_occlusion);
 	void set_metering(bool p_on);
 	void reset_out_peak();

@@ -366,6 +366,7 @@ std::vector<uint8_t> encode_sound_program(const SoundProgram &p) {
 	w.f32(p.ai_loudness);
 	w.boolean(p.is_looping);
 	w.boolean(p.is_persistent);
+	w.u16(p.mix_group);
 	w.u32(p.start_event);
 	w.u32(p.stop_event);
 	w.u32(p.registers);
@@ -457,6 +458,7 @@ Result<SoundProgram> decode_sound_program(std::span<const uint8_t> p_blob) {
 	p.ai_loudness = r.f32();
 	p.is_looping = r.boolean();
 	p.is_persistent = r.boolean();
+	p.mix_group = r.u16();
 	p.start_event = r.u32();
 	p.stop_event = r.u32();
 	p.registers = r.u32();

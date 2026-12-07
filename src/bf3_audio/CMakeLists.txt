@@ -95,3 +95,8 @@ target_sources(bf3_audio PRIVATE
     include/bf3/audio/vehicle_weapon_audio.h
     src/vehicle_weapon_audio.cpp
 )
+
+target_sources(bf3_audio PRIVATE
+    include/bf3/audio/mix_group_mix.h
+    src/mix_group_mix.cpp
+)

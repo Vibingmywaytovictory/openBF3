@@ -523,3 +523,8 @@ target_sources(bf3_core PRIVATE
     include/bf3/core/gameplay/vehicle_sound.h
     src/gameplay/vehicle_sound.cpp
 )
+
+target_sources(bf3_core PRIVATE
+    include/bf3/core/audio/mix_groups.h
+    src/audio/mix_groups.cpp
+)

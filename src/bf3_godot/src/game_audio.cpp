@@ -12,6 +12,7 @@
 #endif
 #include "bf3/client_audio/game_audio_frame.h"
 #include "bf3/client_audio/kit_audio.h"
+#include "bf3/client_audio/local_sound_states.h"
 #include "bf3/client_audio/sound_state_audio.h"
 #include "bf3/client_audio/vehicle_sounds.h"
 #include "bf3/client_audio/vehicle_trigger_sounds.h"
@@ -95,7 +96,8 @@ template <class Impl>
 void capture_end(Impl &r_m);
 template <class Impl> void drain_mixer_events(Impl &r_m, const Bf3GameAudio &p_audio);
 template <class Impl> void print_sound_fates(Impl &r_m, bool p_always);
-template <class Impl> void step_sound_states(Impl &r_m, const ba::ListenerState &p_listener, float p_dt);
+template <class Impl>
+void step_sound_states(Impl &r_m, const ba::ListenerState &p_listener, float p_dt, bool p_own_alive);
 
 namespace {
 
@@ -166,6 +168,10 @@ struct Bf3GameAudio::Impl {
 	const host::SoundStateFeed *state_feed = nullptr;
 	const host::SoundStateFeed *state_feed_bound = nullptr;
 	uint64_t state_cursor = 0;
+	ba::LocalSoundStates local_states;
+	float lowest_cutoff_hz = ba::kSoundStateOpenHz;
+	float lowest_game_gain_db = 0.0f;
+	float lowest_music_gain_db = 0.0f;
 	std::vector<ba::VehicleSoundSource> vehicle_sources;
 	ba::VehicleSoundMemory vehicle_memory;
 	std::vector<ba::FootstepSoldier> step_soldiers;
@@ -330,6 +336,7 @@ bool Bf3GameAudio::build(godot::Node *p_parent, std::string *r_error) {
 		mc.voice_hold_blocks = 0;
 		mc.resume_margin = 0;
 	}
+	mc.mix_groups = m.state_assets ? m.state_assets->groups : nullptr;
 	if (user_arg_value("audio-limit") == "0") {
 		mc.limit_ceiling = 0.0f;
 	}
@@ -365,6 +372,12 @@ bool Bf3GameAudio::build(godot::Node *p_parent, std::string *r_error) {
 	m.beds.set_assets(m.bed_assets);
 	m.states.set_assets(m.state_assets);
 	m.state_feed_bound = nullptr;
+	m.local_states.reset();
+	m.lowest_cutoff_hz = ba::kSoundStateOpenHz;
+	m.lowest_game_gain_db = m.lowest_music_gain_db = 0.0f;
+	if (has_user_arg("audio-meter")) {
+		m.mixer->meter(true);
+	}
 	if (m.vehicles) {
 		m.vehicle_triggers =
 				std::make_unique<ba::VehicleTriggerSounds>(m.vehicle_assets->programs, m.bank, m.tuning, *m.pool);
@@ -456,7 +469,7 @@ void Bf3GameAudio::step(const GameFrame &p_frame, std::span<const fx::ImpactSoun
 	}
 	m.area_feed.step(*m.mixer, m.areas);
 	m.beds.step(*m.mixer, m.areas, m.tuning, in.listener);
-	step_sound_states(m, in.listener, float(p_frame.dt));
+	step_sound_states(m, in.listener, float(p_frame.dt), p_frame.own_alive);
 	m.areas = nullptr;
 	m.ir_feed.step(*m.mixer, m.reverbs, m.impulses.get());
 	m.reverbs = nullptr;
@@ -1013,7 +1026,8 @@ template <class Impl> void drain_mixer_events(Impl &r_m, const Bf3GameAudio &p_a
 	}
 }
 
-template <class Impl> void step_sound_states(Impl &r_m, const ba::ListenerState &p_listener, float p_dt) {
+template <class Impl>
+void step_sound_states(Impl &r_m, const ba::ListenerState &p_listener, float p_dt, bool p_own_alive) {
 	if (r_m.state_feed != r_m.state_feed_bound) {
 		r_m.states.stop_all(*r_m.mixer);
 		r_m.state_feed_bound = r_m.state_feed;
@@ -1025,12 +1039,20 @@ template <class Impl> void step_sound_states(Impl &r_m, const ba::ListenerState 
 			if (e.enter) {
 				r_m.states.enable(*r_m.mixer, name, r_m.tuning, p_listener);
 			} else {
-				r_m.states.disable(name);
+				r_m.states.disable(*r_m.mixer, name);
 			}
 		}
 		r_m.state_cursor = r_m.state_feed->end();
 	}
+	r_m.local_states.step(r_m.states, *r_m.mixer, p_own_alive, r_m.tuning, p_listener);
 	r_m.states.step(*r_m.mixer, p_dt);
+	r_m.lowest_cutoff_hz = std::min(r_m.lowest_cutoff_hz, r_m.states.global_cutoff_hz());
+	if (const core::audio::MixGroupSystem *groups = r_m.state_assets ? r_m.state_assets->groups.get() : nullptr) {
+		const std::optional<uint16_t> game = groups->index_named("Game"), music = groups->index_named("Music");
+		r_m.lowest_game_gain_db = std::min(r_m.lowest_game_gain_db, game ? r_m.mixer->mix_group_gain_db(*game) : 0.0f);
+		r_m.lowest_music_gain_db =
+				std::min(r_m.lowest_music_gain_db, music ? r_m.mixer->mix_group_gain_db(*music) : 0.0f);
+	}
 }
 
 template <class Impl> void print_sound_fates(Impl &r_m, bool p_always) {
@@ -1121,6 +1143,29 @@ void capture_end(Impl &r_m) {
 			std::to_string(ss.disables) + " disabled, " + std::to_string(ss.bypass_starts) +
 			" bypass sounds started, " + std::to_string(ss.unknown_names) + " unknown names")
 					.c_str()));
+	char mix_line[640];
+	const ba::MixerLevels levels = r_m.mixer->levels();
+	const auto bus_db = [&](core::audio::MasterBus p_bus, bool p_rms) {
+		const size_t b = size_t(p_bus);
+		const double frames = double(levels.blocks) * double(ba::kBlockFrames) * 2.0;
+		const double v =
+				p_rms ? (frames > 0.0 ? std::sqrt(levels.bus_energy[b] / frames) : 0.0) : double(levels.bus_peak[b]);
+		return v > 0.0 ? 20.0 * std::log10(v) : -999.0;
+	};
+	std::snprintf(mix_line, sizeof(mix_line),
+			"[audio] sound state mix: %llu finished, %llu mixer pushes, %llu pops, %u pushed now, %llu refused; "
+			"lowest cutoff %.0f Hz, now %.0f Hz; lowest Game group gain %.1f dB, lowest Music group gain %.1f dB; "
+			"%llu deaths, %llu respawns, Dead %s; metered %llu blocks: Music bus rms %.1f dBFS peak %.1f dBFS, "
+			"LoadingMusic bus rms %.1f dBFS",
+			(unsigned long long)ss.finishes, (unsigned long long)ss.mixer_pushes, (unsigned long long)ss.mixer_pops,
+			unsigned(r_m.mixer->stats().pushed_mixers.load()),
+			(unsigned long long)r_m.mixer->stats().mixer_push_refusals.load(), double(r_m.lowest_cutoff_hz),
+			double(r_m.states.global_cutoff_hz()), double(r_m.lowest_game_gain_db), double(r_m.lowest_music_gain_db),
+			(unsigned long long)r_m.local_states.stats().deaths, (unsigned long long)r_m.local_states.stats().respawns,
+			r_m.states.active(ba::kDeadSoundState) ? "on" : "off", (unsigned long long)levels.blocks,
+			bus_db(core::audio::MasterBus::Music, true), bus_db(core::audio::MasterBus::Music, false),
+			bus_db(core::audio::MasterBus::LoadingMusic, true));
+	UtilityFunctions::print(mix_line);
 	if (r_m.router) {
 		const ba::WeaponAudioStats &rs = r_m.router->stats();
 		UtilityFunctions::print(String::utf8(("[audio] weapon foley: " + std::to_string(rs.reloads) + " reloads, " + std::to_string(rs.foley) + " foley one-shots, " +

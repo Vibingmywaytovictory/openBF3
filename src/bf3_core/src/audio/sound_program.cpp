@@ -1,5 +1,6 @@
 #include "bf3/core/audio/sound_program.h"
 
+#include "bf3/core/audio/mix_groups.h"
 #include "bf3/core/audio/sound_ports.h"
 
 #include <algorithm>
@@ -792,6 +793,11 @@ struct Compiler {
 			prog.ai_loudness = read_float(pd, "AILoudness");
 			prog.is_looping = read_bool(pd, "IsLooping");
 			prog.is_persistent = read_bool(pd, "IsPersistent");
+			Result<uint16_t> group = read_patch_mix_group(db, pd);
+			if (!group) {
+				return group.error();
+			}
+			prog.mix_group = *group;
 			for (auto [field, out] : { std::pair{ "DefaultStartEvent", &prog.start_event }, std::pair{ "DefaultStopEvent", &prog.stop_event } }) {
 				if (std::optional<EbxValue> e = pd.get(field)) {
 					Result<std::optional<EbxInstance>> ei = internal(*e);

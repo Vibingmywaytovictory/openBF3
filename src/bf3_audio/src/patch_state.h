@@ -275,6 +275,12 @@ struct PatchInstance::State {
 	HdrVoiceWindow hdr;
 	Vec3 emitter_position;
 	uint64_t loudness_hint = 0;
+	float instance_gain_db = 0.0f;
+	float group_gain_db = 0.0f;
+	float group_pitch = 1.0f;
+	// SOURCE: notes R13-SS-states Rule 4c (G0 = instance gain + the mix group's effective Gain + X).
+	// STAND-IN: X is 0. Settle: notes R13-SS-states Not found (the per-instance term X).
+	float g0_db() const { return instance_gain_db + group_gain_db; }
 	float hdr_send_gain(detail::OutputState &r_o) const;
 	float damping_cutoff(uint32_t p_output) const;
 
