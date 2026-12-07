@@ -401,6 +401,7 @@ void PatchInstance::State::sampler_events(uint32_t p_node_index, const SoundNode
 			s.stepped = s.step_connected && on(read(port(n, cp::SmpEnableStep)));
 			s.released = false;
 			s.cut = false;
+			s.position_base = 0;
 			// SOURCE: notes R5-AU2 A3 (a Trigger while busy cuts every voice and starts afresh on the first slot, Delay later).
 			// STAND-IN: the new start does not wait for the cut voices to report idle. Settle: follow R5-AU2 A3.
 			cut_slots(s);
@@ -485,7 +486,13 @@ void PatchInstance::State::sampler_events(uint32_t p_node_index, const SoundNode
 	// STAND-IN: Buffered always reads 1, as every wave is resident before it plays. Settle: a note on Buffered.
 	write(port(n, cp::SmpBuffered), 1.0f);
 	const SlotState &latest = slots[s.slots_begin + std::min<uint32_t>(s.last_slot, s.slots_count ? s.slots_count - 1 : 0)];
-	write(port(n, cp::SmpPosition), s.slots_count && latest.play.active ? float(latest.play.frames_out) / float(mix_rate) : 0.0f);
+	// SOURCE: notes R13-SS-drone Rule 3 and its Checker (Position is the length of the loop passes completed since the
+	// trigger plus the play position in the current one; a new trigger zeroes it).
+	// INFERRED: Position is in seconds. Settle: notes R13-SS-drone Checker (the unit of Position: unconfirmed).
+	write(port(n, cp::SmpPosition),
+			s.slots_count && latest.play.active
+					? float(double(s.position_base + latest.play.frames_out) / double(mix_rate))
+					: 0.0f);
 	(void)pitch;
 }
 
@@ -566,7 +573,9 @@ void PatchInstance::State::render_slot(SamplerState &s, uint32_t p_slot, float *
 
 				const double ratio_now = std::max(1e-9, double(play.rate) / double(mix_rate) * double(s.pitch));
 				const uint64_t heard = p_frame + uint64_t(std::max(0.0, std::ceil((2.0 - play.frac) / ratio_now - 1e-9)));
+				const uint32_t pass_frames = play.frames_out;
 				if (open_segment(*this, s, play, next.segment)) {
+					s.position_base += pass_frames;
 					s.last_segment = next.segment;
 					trace_entry(heard, s, uint8_t(p_slot), next.segment, next.kind, s.pitch, heard);
 					continue;

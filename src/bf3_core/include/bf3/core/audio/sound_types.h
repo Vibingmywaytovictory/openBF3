@@ -79,6 +79,7 @@ enum class SoundNodeType : uint8_t {
 	SwitcherEntry,
 	ValueSelectorEntry,
 	DeltaGroup,
+	SendEntry,
 	Count,
 };
 
@@ -102,7 +103,7 @@ struct SoundNodeTypeInfo {
 };
 
 inline constexpr size_t kPatchNodeTypes = 46;
-inline constexpr size_t kA2NodeTypes = 35;
+inline constexpr size_t kA2NodeTypes = 36;
 inline constexpr size_t kAllNodeTypes = 58;
 
 std::span<const SoundNodeTypeInfo> sound_node_types();

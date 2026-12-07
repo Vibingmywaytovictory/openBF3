@@ -70,6 +70,7 @@ constexpr std::string_view kSwitcherEntryFloats[] = { "CaseValue" };
 constexpr std::string_view kValueSelectorEntryPorts[] = { "Input" };
 constexpr std::string_view kValueSelectorEntryFloats[] = { "CaseValue" };
 constexpr std::string_view kDeltaGroupPorts[] = { "Delta", "In" };
+constexpr std::string_view kSendEntryPorts[] = { "In" };
 
 constexpr SoundNodeTypeInfo kTypes[] = {
 	{ SoundNodeType::Adsr, "AdsrNodeData", SoundNodeRole::Patch, true, false, kAdsrPorts, kNone, "", "" },
@@ -116,7 +117,7 @@ constexpr SoundNodeTypeInfo kTypes[] = {
 	{ SoundNodeType::Orientation, "OrientationNodeData", SoundNodeRole::Patch, true, false, kOrientationPorts, kNone, "", "" },
 	{ SoundNodeType::ParameterFilterLp, "ParameterFilterLpNodeData", SoundNodeRole::Patch, false, false, kNone, kNone, "", "" },
 	{ SoundNodeType::Route, "RouteNodeData", SoundNodeRole::Patch, false, false, kNone, kNone, "", "" },
-	{ SoundNodeType::Send, "SendNodeData", SoundNodeRole::Patch, false, false, kNone, kNone, "", "" },
+	{ SoundNodeType::Send, "SendNodeData", SoundNodeRole::Patch, true, false, kNone, kNone, "", "Entries" },
 	{ SoundNodeType::SequenceGenerator, "SequenceGeneratorNodeData", SoundNodeRole::Patch, false, false, kNone, kNone, "", "" },
 	{ SoundNodeType::Bus, "BusNodeData", SoundNodeRole::MasterOrMixer, false, false, kNone, kNone, "", "" },
 	{ SoundNodeType::Compressor, "CompressorNodeData", SoundNodeRole::MasterOrMixer, false, false, kNone, kNone, "", "" },
@@ -139,6 +140,7 @@ constexpr SoundNodeTypeInfo kTypes[] = {
 	{ SoundNodeType::SwitcherEntry, "SwitcherEntry", SoundNodeRole::Child, true, false, kSwitcherEntryPorts, kSwitcherEntryFloats, "", "" },
 	{ SoundNodeType::ValueSelectorEntry, "ValueSelectorEntry", SoundNodeRole::Child, true, false, kValueSelectorEntryPorts, kValueSelectorEntryFloats, "", "" },
 	{ SoundNodeType::DeltaGroup, "DeltaGroup", SoundNodeRole::Child, true, false, kDeltaGroupPorts, kNone, "", "" },
+	{ SoundNodeType::SendEntry, "SendEntry", SoundNodeRole::Child, true, false, kSendEntryPorts, kNone, "", "" },
 };
 static_assert(std::size(kTypes) == size_t(SoundNodeType::Count));
 

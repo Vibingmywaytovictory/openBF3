@@ -121,6 +121,7 @@ struct SamplerState {
 	bool cut = false;
 	bool trigger_was_on = false;
 	uint8_t trace_slot = 0;
+	uint64_t position_base = 0;
 };
 
 struct LoopPlayerState {

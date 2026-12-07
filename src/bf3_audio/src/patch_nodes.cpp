@@ -111,6 +111,14 @@ void PatchInstance::State::evaluate_program(uint64_t p_frame, bool p_timed) {
 					write(port(e, cp::ReceiveOut), read(port(e, cp::ReceiveSource)));
 				}
 				break;
+			case SoundNodeType::Send:
+				// SOURCE: notes R13-SS-drone Checker (Send copies its In into the target parameter's value slot, which
+				// a Receive reads on the next update).
+				for (uint16_t c = 0; c < n.children_count; ++c) {
+					const SoundNode &e = child(n, c);
+					write(port(e, cp::SendTarget), read(port(e, cp::SendIn)));
+				}
+				break;
 			case SoundNodeType::MixerReceive:
 				for (uint16_t c = 0; c < n.children_count; ++c) {
 					const SoundNode &e = child(n, c);

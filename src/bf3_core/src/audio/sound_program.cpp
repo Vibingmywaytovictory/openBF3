@@ -430,10 +430,9 @@ struct Compiler {
 			rec.source_index = uint32_t(r_node.children_count);
 			BF3_TRY(read_body(child, (*ci)->data(), rec));
 			const EbxStruct cd = (*ci)->data();
-			if (child == SoundNodeType::ReceiveEntry) {
-
+			if (child == SoundNodeType::ReceiveEntry || child == SoundNodeType::SendEntry) {
 				SoundPort source;
-				if (std::optional<EbxValue> src = cd.get("Source")) {
+				if (std::optional<EbxValue> src = cd.get(child == SoundNodeType::SendEntry ? "Target" : "Source")) {
 					Result<std::optional<EbxInstance>> si = internal(*src);
 					if (!si) {
 						return si.error();

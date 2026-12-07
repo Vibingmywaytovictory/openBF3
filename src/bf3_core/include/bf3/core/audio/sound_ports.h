@@ -61,6 +61,7 @@ enum ReceiveEntry : uint8_t { ReceiveOut, ReceiveSource   };
 enum SwitcherEntry : uint8_t { SwitchCaseTrigger };
 enum ValueSelectorEntry : uint8_t { VsEntryInput };
 enum DeltaGroupPort : uint8_t { DeltaGroupDelta, DeltaGroupIn };
+enum SendEntryPort : uint8_t { SendIn, SendTarget };
 
 enum ConeFloat : uint8_t { ConeGain, ConeHfAngle, ConeHfDistance, ConeHfObstruction, ConeHfOcclusion, ConeMinDistance, ConeOutsideGain, ConePanSize, ConeReverbGain };
 enum DelayFloat : uint8_t { DelayMax };
@@ -80,7 +81,7 @@ enum CaseFloat : uint8_t { CaseValue };
 inline constexpr uint8_t kSimpleTransformDegrees = 0x80;
 
 constexpr uint16_t extra_ports(SoundNodeType p_type) {
-	return p_type == SoundNodeType::ReceiveEntry ? 1 : 0;
+	return p_type == SoundNodeType::ReceiveEntry || p_type == SoundNodeType::SendEntry ? 1 : 0;
 }
 
 constexpr uint32_t output_ports(SoundNodeType p_type) {
@@ -184,6 +185,8 @@ constexpr SoundNodeType child_type(SoundNodeType p_type) {
 			return SoundNodeType::ValueSelectorEntry;
 		case SoundNodeType::Delta:
 			return SoundNodeType::DeltaGroup;
+		case SoundNodeType::Send:
+			return SoundNodeType::SendEntry;
 		default:
 			return SoundNodeType::Count;
 	}

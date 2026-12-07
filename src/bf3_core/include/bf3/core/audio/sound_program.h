@@ -19,7 +19,7 @@
 
 namespace bf3::core::audio {
 
-inline constexpr uint32_t kSoundProgramFormatVersion = 3;
+inline constexpr uint32_t kSoundProgramFormatVersion = 4;
 
 inline constexpr uint32_t kSoundProgramConverterVersion = 3;
 inline constexpr const char *kSoundProgramCacheKind = "sound-patch";

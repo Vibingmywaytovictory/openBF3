@@ -9,6 +9,7 @@
 #include "bf3/client_audio/sound_fate_ledger.h"
 #include "bf3/client_audio/sound_state_audio.h"
 #include "bf3/core/audio/sound_states.h"
+#include "bf3/core/audio/sound_stream.h"
 #include "bf3/core/audio/wave_bank.h"
 #include "bf3/host/level_load.h"
 #include "bf3/host/sound_state_feed.h"
@@ -18,9 +19,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <memory>
+#include <span>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -116,6 +119,43 @@ ba::InstanceHandle start_at(ba::MixerCore &r_mixer, const StatesFixture &p_f, si
 		REQUIRE(r_mixer.push(ev));
 	}
 	return c.handle;
+}
+
+struct SumCapture final : ba::MixTap {
+	std::vector<float> samples;
+	void on_block(const float *p_interleaved_stereo, uint32_t p_frames, uint64_t) override {
+		samples.insert(samples.end(), p_interleaved_stereo, p_interleaved_stereo + size_t(p_frames) * 2);
+	}
+};
+
+double rms(std::span<const float> p_samples) {
+	double sum = 0.0;
+	for (const float v : p_samples) {
+		sum += double(v) * double(v);
+	}
+	return p_samples.empty() ? 0.0 : std::sqrt(sum / double(p_samples.size()));
+}
+
+std::vector<float> decode_wave(const ca::WaveBank &p_bank, std::string_view p_name_part, float &r_seconds) {
+	for (size_t w = 0; w < p_bank.waves().size(); ++w) {
+		const ca::SoundWaveInfo &info = p_bank.waves()[w];
+		if (info.name.find(p_name_part) == std::string::npos || info.variations.empty()) {
+			continue;
+		}
+		const ca::WaveVariation &var = info.variations.front();
+		REQUIRE_FALSE(var.segments.empty());
+		r_seconds = var.segments.front().length_seconds;
+		ca::StreamDecoder dec;
+		REQUIRE(dec.open(p_bank.chunk(ca::WaveId(w), var.chunk_index), var.segments.front().samples_offset).ok());
+		REQUIRE(dec.header().channels == 2);
+		std::vector<float> out(size_t(dec.header().total_frames) * 2);
+		core::Result<uint32_t> n = dec.read(out.data(), dec.header().total_frames);
+		REQUIRE(n.ok());
+		out.resize(size_t(*n) * 2);
+		return out;
+	}
+	FAIL("no wave named like " << p_name_part);
+	return {};
 }
 
 }
@@ -304,5 +344,49 @@ TEST_SUITE("audio-states") {
 		CHECK(states.stats().unknown_names == 0);
 		const core::SnapshotDiff diff = core::diff_snapshots(f->mount.before, f->mount.reader.snapshot());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
+	}
+	TEST_CASE("the Menu state's drone is audible on the spawn screen at its data level, -28 dB, from about 1 s after "
+			  "Enter (R13-SS-drone, R13-SS-vectors V4)") {
+		StatesFixture *f = states_fixture();
+		if (f == nullptr) {
+			return;
+		}
+		const ba::GameMixerSizes sizes = ba::game_mixer_sizes(f->tuning);
+		ba::MixerConfig mc = ba::game_mixer_config(f->tuning, sizes, 8192);
+		ba::apply_mixer_a3(f->a3, mc);
+		ba::MixerCore mixer(mc);
+		SumCapture sum;
+		mixer.set_sum_tap(&sum);
+		ba::SoundStateAudio states;
+		states.set_assets(f->states);
+		ba::ListenerState listener;
+		constexpr uint32_t kUpdate = ba::kMixRate / 30;
+		std::vector<float> buffer(size_t(kUpdate) * 2);
+		REQUIRE(states.enable(mixer, "Menu", f->tuning, listener));
+		for (int u = 0; u < 150; ++u) {
+			states.step(mixer, 1.0f / 30.0f);
+			ba::MixerCommand listen;
+			listen.type = ba::MixerCommandType::SetListener;
+			listen.listener = listener;
+			REQUIRE(mixer.push(listen));
+			mixer.mix(buffer.data(), kUpdate);
+		}
+		float loop_s = 0.0f;
+		const std::vector<float> wave = decode_wave(*f->states->bank, "spawnmenu_drone_wave", loop_s);
+		REQUIRE(loop_s > 2.0f);
+		const size_t from = size_t(1.2 * ba::kMixRate) * 2, count = size_t(double(loop_s) * ba::kMixRate) * 2;
+		REQUIRE(sum.samples.size() >= from + count);
+		const double wave_rms = rms(wave);
+		const double out_rms = rms(std::span<const float>(sum.samples).subspan(from, count));
+		const double first_rms = rms(std::span<const float>(sum.samples).subspan(0, size_t(0.1 * ba::kMixRate) * 2));
+		const double level_db = 20.0 * std::log10(std::max(out_rms, 1.0e-12) / std::max(wave_rms, 1.0e-12));
+		std::printf(
+				"audio.states.spawn_screen: Menu drone, one %.3f s loop from 1.2 s after Enter: %.2f dB against its "
+				"wave (rms %.6f of %.6f); first 0.1 s rms %.6f\n",
+				double(loop_s), level_db, out_rms, wave_rms, first_rms);
+		// SOURCE: notes R13-SS-drone Rule 3 and 4 and R13-SS-vectors V4 (a = clamp(play time, 0, 1); -28 dB from about
+		// tM + 1.04 s, before the unidentified X, D and Dir terms).
+		CHECK(std::fabs(level_db + 28.0) <= 1.0);
+		CHECK(first_rms < out_rms * 0.1);
 	}
 }

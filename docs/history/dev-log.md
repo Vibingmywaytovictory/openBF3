@@ -4005,3 +4005,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Audio check: godot.audio_ingame counts a loop held unstarted below the window, and one its owner stopped before it started, as not dropped, as SoundFateLedger does (R12-VS-drops Checker).
 * Audio: non-HDR outputs play at G0 + distance + direction + Gain with no loudness window (R9-VS-hdr Rule 2, Checker); the window stays on HDR outputs only.
 * Audio: a SoundPatchConfiguration's Loudness replaces the patch's only when above 0 (R13-SS-states Rule 4c).
+* Audio: SendNodeData writes its target parameter and the sampler's Position counts every loop pass, so the Menu drone plays at -28 dB from about 1 s after Enter (R13-SS-drone); audio.states.spawn_screen measures it (silent on 81b114627).
