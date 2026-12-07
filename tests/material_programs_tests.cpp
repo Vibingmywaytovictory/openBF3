@@ -12,6 +12,7 @@
 #include "bf3/render/dxbc.h"
 #include "bf3/render/level_scene.h"
 #include "bf3/render/light_pass.h"
+#include "bf3/render/light_probe.h"
 #include "bf3/render/look_environment.h"
 #include "bf3/render/mesh_cache.h"
 #include "bf3/render/shader_database.h"
@@ -713,6 +714,7 @@ struct LevelCensus {
 	std::vector<std::string> mask_colours;
 	std::vector<std::string> hidden;
 	std::set<std::string> through_programs;
+	GlobalProbe probe;
 };
 
 LevelCensus level_census(const std::shared_ptr<bf3::core::Install> &p_install, const char *p_level) {
@@ -738,6 +740,7 @@ LevelCensus level_census(const std::shared_ptr<bf3::core::Install> &p_install, c
 		out.error = plan.error().message;
 		return out;
 	}
+	out.probe = plan->probe;
 	std::vector<bool> used(plan->materials.size(), false);
 	for (const SceneMeshPlan &m : plan->meshes) {
 		for (uint32_t s : m.surface_materials) {
@@ -901,6 +904,26 @@ TEST_SUITE("render-programs") {
 			for (const std::string &h : c.hidden) {
 				seen_hidden.insert(ledger_name(h));
 				CHECK_MESSAGE(in_ledger(kHiddenLedger, ledger_name(h)), kCensusLevels[i], " hides ", h);
+			}
+			const GlobalProbe &probe = c.probe;
+			const ProbeDatabase *chosen = probe.chosen >= 0 && size_t(probe.chosen) < probe.databases.size()
+					? &probe.databases[size_t(probe.chosen)]
+					: nullptr;
+			std::printf("render.programs %s global probe %s: %zu databases, %s with %s, record %u of %s; R constant "
+						"%.5f\n",
+					kCensusLevels[i], probe.on ? "on" : "off", probe.databases.size(),
+					chosen ? chosen->database.c_str() : "-", chosen ? chosen->partner.c_str() : "-", probe.record,
+					probe.probe_set.c_str(), double(probe.rows[0][3]));
+			// SOURCE: notes R14-EN-probe-data TV4 and its checker: every MP and XP level pairs a non-dynamic database
+			// with a static one, so its global probe is on and is record 0 of probe set 0.
+			CHECK_MESSAGE(probe.on, kCensusLevels[i]);
+			CHECK_MESSAGE(probe.record == 0, kCensusLevels[i]);
+			CHECK_MESSAGE((chosen != nullptr && !chosen->partner.empty() && !chosen->dynamic), kCensusLevels[i]);
+			// SOURCE: notes R14-EN-probe-data checker: MP_Subway's databases have Priority 1000 and 500, so its global
+			// probe is record 0 of mp_subway_static_2.
+			if (std::string_view(kCensusLevels[i]) == "MP_Subway") {
+				CHECK(probe.databases.size() == 2);
+				CHECK((chosen != nullptr && chosen->partner == "levels/mp_subway/lighting/mp_subway_static_2"));
 			}
 			std::printf("render.programs %s: %zu drawn materials, %zu through their programs (%zu forward), %zu plain, "
 						"%zu draw a mask as "
@@ -1209,6 +1232,81 @@ TEST_SUITE("render-programs") {
 			CHECK(add_measured[c] > 0.0f);
 		}
 		CHECK(srgb == 0);
+
+		const GlobalProbe &probe = plan->probe;
+		const ProbeDatabase *chosen = probe.chosen >= 0 && size_t(probe.chosen) < probe.databases.size()
+				? &probe.databases[size_t(probe.chosen)]
+				: nullptr;
+		std::printf("render.programs MP_007 global probe %s: runtime %d, probes %d, environment %d, %zu databases, "
+					"chosen %s with %s, record %u of %s; R (%.7f, %.7f, %.7f, %.7f) G (%.7f, %.7f, %.7f, %.7f) B "
+					"(%.7f, %.7f, %.7f, %.7f)\n",
+				probe.on ? "on" : "off", int(probe.runtime_enable), int(probe.probe_enable),
+				int(probe.environment_enable), probe.databases.size(), chosen ? chosen->database.c_str() : "-",
+				chosen ? chosen->partner.c_str() : "-", probe.record, probe.probe_set.c_str(), double(probe.rows[0][0]),
+				double(probe.rows[0][1]), double(probe.rows[0][2]), double(probe.rows[0][3]), double(probe.rows[1][0]),
+				double(probe.rows[1][1]), double(probe.rows[1][2]), double(probe.rows[1][3]), double(probe.rows[2][0]),
+				double(probe.rows[2][1]), double(probe.rows[2][2]), double(probe.rows[2][3]));
+		for (const std::string &note : probe.notes) {
+			std::printf("render.programs MP_007 global probe note: %s\n", note.c_str());
+		}
+		// SOURCE: notes R14-EN-probe-data R4 to R6 and TV1 to TV3: the database levels/mp_007/lighting/enlighten
+		// paired with mp_forest_static gives probe set 0's first record, 0.
+		REQUIRE(probe.on);
+		REQUIRE(chosen != nullptr);
+		CHECK(chosen->database == "levels/mp_007/lighting/enlighten");
+		CHECK(chosen->partner == "levels/mp_007/lighting/mp_forest_static");
+		CHECK(chosen->priority == 2000);
+		CHECK_FALSE(chosen->dynamic);
+		CHECK(chosen->probe_count == 1952);
+		CHECK(probe.probe_set == "levels/mp_007/lighting/enlightenprobeset0");
+		CHECK(probe.record == 0);
+		// SOURCE: notes R14-EN-probe-vectors PV1: g_shProbeR, g_shProbeG and g_shProbeB.
+		const std::array<std::array<float, 4>, 3> pv1{ { { 0.022832016f, -0.034511145f, -0.018697711f, 0.27968410f },
+				{ 0.014317766f, -0.055535208f, 0.014781088f, 0.31800905f },
+				{ 0.0064185443f, -0.014978863f, 0.046775248f, 0.28460106f } } };
+		for (size_t row = 0; row < 3; ++row) {
+			for (size_t c = 0; c < 4; ++c) {
+				CHECK_MESSAGE(std::fabs(probe.rows[row][c] - pv1[row][c]) <= 5e-7f, "PV1 row ", row, " lane ", c);
+			}
+		}
+		// SOURCE: notes R14-EN-probe-vectors PV2 to PV5: E at up, down, +x and +z, the sun-facing card (PV3), the
+		// away-facing card (PV4), and a x E for the two cards with R13-VG-vectors' leaf albedo.
+		struct ProbeVector {
+			const char *name;
+			LookVec3 n;
+			std::array<float, 3> e;
+			std::array<float, 3> ae;
+		};
+		const ProbeVector vectors[] = {
+			{ "PV2 up", { 0.0f, 1.0f, 0.0f }, { 0.24517f, 0.26247f, 0.26962f }, {} },
+			{ "PV2 down", { 0.0f, -1.0f, 0.0f }, { 0.31420f, 0.37354f, 0.29958f }, {} },
+			{ "PV2 +x", { 1.0f, 0.0f, 0.0f }, { 0.30252f, 0.33233f, 0.29102f }, {} },
+			{ "PV2 +z", { 0.0f, 0.0f, 1.0f }, { 0.26099f, 0.33279f, 0.33138f }, {} },
+			{ "PV3", toward_sun_card, { 0.30905f, 0.31768f, 0.25606f }, { 0.04849f, 0.04757f, 0.01705f } },
+			{ "PV4", away_card, { 0.25032f, 0.31834f, 0.31314f }, { 0.03927f, 0.04767f, 0.02085f } },
+		};
+		for (const ProbeVector &v : vectors) {
+			const std::array<float, 3> e = probe_irradiance(probe, v.n);
+			std::printf("render.programs MP_007 probe %s: E (%.5f, %.5f, %.5f), a x E (%.5f, %.5f, %.5f)\n", v.name,
+					double(e[0]), double(e[1]), double(e[2]), double(albedo[0] * e[0]), double(albedo[1] * e[1]),
+					double(albedo[2] * e[2]));
+			for (size_t c = 0; c < 3; ++c) {
+				CHECK_MESSAGE(std::fabs(e[c] - v.e[c]) <= 6e-5f, v.name, " E channel ", c);
+				if (v.ae[0] > 0.0f) {
+					CHECK_MESSAGE(std::fabs(albedo[c] * e[c] - v.ae[c]) <= 1e-3f, v.name, " a x E channel ", c);
+				}
+			}
+		}
+		// WHY: openBF3 lights the leaf's hemisphere with Godot's sky ambient, not BF3's hemisphere; the gap to PV3 and
+		// PV4's lit pixels is printed, not gated.
+		for (const ProbeVector &v : { vectors[4], vectors[5] }) {
+			const std::array<float, 3> e = probe_irradiance(probe, v.n);
+			std::printf("render.programs MP_007 probe %s lit red at T 1: BF3 hemisphere %.4f, openBF3 sky ambient "
+						"between %.4f and %.4f, plus direct %.4f, probe %.4f and translucency %.4f\n",
+					v.name, double(albedo[0] * hemisphere(v.n)), double(albedo[0] * ambient_low),
+					double(albedo[0] * ambient_high), double(albedo[0] * direct(v.n)), double(albedo[0] * e[0]),
+					double(albedo[0] * frame.translucency[0]));
+		}
 
 		// SOURCE: notes R13-VG-nodes B2 and R13-VG-leaf-srgb S4: MP_007's billboard tree samples its texture raw,
 		// cuts alpha at 0.6, writes T 0 and takes its normal from the terrain atlas at the instance.

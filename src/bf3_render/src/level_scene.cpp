@@ -1072,6 +1072,13 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 	} else {
 		plan.failures.emplace_back("level lights", lights.error().message);
 	}
+	if (p_options.mount != nullptr) {
+		if (core::Result<GlobalProbe> probe = read_global_probe(p_resolver, p_world, *p_options.mount)) {
+			plan.probe = std::move(*probe);
+		} else {
+			plan.failures.emplace_back("global light probe", probe.error().message);
+		}
+	}
 	if (resolver != nullptr) {
 		plan.look_stats = resolver->stats();
 		core::Result<LookEnvironment> env = read_look_environment(p_resolver, p_world);

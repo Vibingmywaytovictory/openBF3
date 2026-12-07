@@ -102,6 +102,8 @@ target_sources(bf3_render PRIVATE
     src/program_database.cpp
     include/bf3/render/light_pass.h
     src/light_pass.cpp
+    include/bf3/render/light_probe.h
+    src/light_probe.cpp
     include/bf3/render/shader_translate.h
     include/bf3/render/terrain_look.h
     include/bf3/render/terrain_scatter.h

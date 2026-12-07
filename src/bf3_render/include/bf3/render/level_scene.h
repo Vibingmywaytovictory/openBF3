@@ -6,6 +6,7 @@
 #include "bf3/core/math.h"
 #include "bf3/core/result.h"
 #include "bf3/render/level_lights.h"
+#include "bf3/render/light_probe.h"
 #include "bf3/render/look_environment.h"
 #include "bf3/render/look_materials.h"
 #include "bf3/render/material_lookup.h"
@@ -166,6 +167,7 @@ struct LevelScenePlan {
 	LookStats look_stats;
 
 	LookEnvironment look_environment;
+	GlobalProbe probe;
 	LevelTrees trees;
 	int32_t sky_panorama = -1, sky_panorama_alpha = -1, sky_gradient = -1;
 	SceneLightPlan lights;
