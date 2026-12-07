@@ -3994,3 +3994,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Trees: every living soldier on foot is a kind 0 influence source for the forest, and the [trees] line counts sources fed, records taken and steps pushed.
 * Leaves: the probe term stays zero as R13-VG-leaf-probe's no-probe case (its values are Enlighten runtime output), and the fixup's INFERRED names the unconfirmed stencil-1 writer.
 * Trees: out-of-view trees keep stepping; the INFERRED cites R13-VG-rate's unconfirmed culling producer.
+* Trees: TreeSim has R13-VG-nodes' node states and impact bend (torn off, frozen, driven by a falling part; TV5's 2.0081 D and 1.9836 D), not yet called by the game.

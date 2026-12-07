@@ -314,6 +314,94 @@ TreeSim::TreeSim(std::shared_ptr<const TreeRig> p_rig, const Transform &p_root) 
 	if (n > 0) {
 		frames_[0] = Transform{ p_root.right, p_root.up, p_root.forward, Vec3{} };
 	}
+	states_.assign(n, 0);
+	stiffness_ = rig_->stiffness;
+	wind_ = rig_->wind;
+}
+
+// SOURCE: notes R13-VG-nodes N3 and its checker: a torn-off node is passed over but its children are pushed, stem ones
+// too even when a body came with the impact.
+void TreeSim::bend_below(uint32_t p_node, float p_hit_height, const Vec3 &p_push, bool p_skip_stems) {
+	const TreeRig &r = *rig_;
+	for (const uint32_t c : r.children[p_node]) {
+		if (has(c, kTreeNodeDetached)) {
+			bend_below(c, p_hit_height, p_push, false);
+			continue;
+		}
+		if (!(p_skip_stems && r.stem[c] != 0)) {
+			const float share = kTreeBendShare * (r.height[c] - p_hit_height + 1.0f) / stiffness_[c];
+			velocities_[c] = vec::add(velocities_[c], vec::scale(p_push, share));
+		}
+		bend_below(c, p_hit_height, p_push, p_skip_stems);
+	}
+}
+
+// SOURCE: notes R13-VG-nodes N3: a branch node hit takes M D / K itself; every node below it the subtree share, but
+// stem nodes when a physics body came with the impact.
+void TreeSim::bend(uint32_t p_node, float p_magnitude, const Vec3 &p_direction, bool p_with_body) {
+	const TreeRig &r = *rig_;
+	if (p_node >= r.bones()) {
+		return;
+	}
+	const Vec3 push = vec::scale(p_direction, p_magnitude);
+	if (p_node > r.stem_bones && !has(p_node, kTreeNodeDetached)) {
+		velocities_[p_node] = vec::add(velocities_[p_node], vec::scale(push, 1.0f / stiffness_[p_node]));
+	}
+	bend_below(p_node, r.height[p_node], push, p_with_body);
+}
+
+// SOURCE: notes R13-VG-nodes N4 and its checker: W and K scale by 0.85 and stem nodes lose their W, recursing only
+// into children that have children of their own.
+void TreeSim::scale_broken(uint32_t p_node) {
+	const TreeRig &r = *rig_;
+	stiffness_[p_node] *= kTreeBreakScale;
+	wind_[p_node] = r.stem[p_node] != 0 ? 0.0f : wind_[p_node] * kTreeBreakScale;
+	for (const uint32_t c : r.children[p_node]) {
+		if (!r.children[c].empty()) {
+			scale_broken(c);
+		}
+	}
+}
+
+// SOURCE: notes R13-VG-nodes N4: the broken node is driven by its falling part from then on.
+// STAND-IN: no physics part is made and no TreeFallEffect spawned; drive() sets the frame. Settle: the break's
+// physics parts (notes R13-VG-nodes Not found).
+void TreeSim::break_stem(uint32_t p_node) {
+	if (p_node == 0 || p_node >= rig_->bones() || has(p_node, kTreeNodePhysics)) {
+		return;
+	}
+	states_[p_node] |= kTreeNodePhysics;
+	stiffness_[p_node] = kTreeBreakStiffness;
+	scale_broken(p_node);
+}
+
+void TreeSim::drive(uint32_t p_node, const Transform &p_frame) {
+	if (p_node < frames_.size() && has(p_node, kTreeNodePhysics)) {
+		frames_[p_node] = p_frame;
+		positions_[p_node] = p_frame.trans;
+	}
+}
+
+// SOURCE: notes R13-VG-nodes N5 and its checker: an uprooted tree's node 1 is frozen, then torn off with only its own
+// skin zeroed.
+void TreeSim::uproot() {
+	if (rig_->bones() > 1) {
+		states_[1] |= kTreeNodeFrozen | kTreeNodeDetached | kTreeNodeHidden;
+	}
+}
+
+// SOURCE: notes R13-VG-nodes N6 and its checker: a ripped piece and its descendants not frozen are torn off with zero
+// skins.
+void TreeSim::rip(uint32_t p_node) {
+	if (p_node == 0 || p_node >= rig_->bones()) {
+		return;
+	}
+	states_[p_node] |= kTreeNodeDetached | kTreeNodeHidden;
+	for (const uint32_t j : rig_->descendants[p_node]) {
+		if (!has(j, kTreeNodeFrozen)) {
+			states_[j] |= kTreeNodeDetached | kTreeNodeHidden;
+		}
+	}
 }
 
 void TreeSim::hold_above_ground(uint32_t p_node) {
@@ -343,11 +431,11 @@ void TreeSim::restore(uint32_t p_bone, const Vec3 &p_direction, const Transform 
 		return;
 	}
 	const Vec3 n = vec::normalize(toward);
-	const float f = kTreeStep * bend * kTreeRestoring * r.length[p_bone] * r.stiffness[p_bone];
+	const float f = kTreeStep * bend * kTreeRestoring * r.length[p_bone] * stiffness_[p_bone];
 	const Vec3 base = frames_[p_bone].trans;
 	for (const uint32_t j : r.descendants[p_bone]) {
 		const float lever = vec::dot(vec::sub(frames_[j].trans, base), p_direction);
-		const Vec3 d = vec::scale(n, lever * f * r.stiffness[j]);
+		const Vec3 d = vec::scale(n, lever * f * stiffness_[j]);
 		velocities_[j] = vec::add(velocities_[j], d);
 		positions_[j] = vec::add(positions_[j], vec::scale(d, kTreeRestoringStep));
 		hold_above_ground(j);
@@ -361,6 +449,21 @@ void TreeSim::rebuild(uint32_t p_parent) {
 	const bool fork = r.children[p_parent].size() > 1;
 	for (const uint32_t c : r.children[p_parent]) {
 		const uint32_t t = r.tips[c];
+		// SOURCE: notes R13-VG-nodes N7: the rebuild only passes through a torn-off node.
+		if (has(c, kTreeNodeDetached)) {
+			rebuild(c);
+			continue;
+		}
+		// SOURCE: notes R13-VG-nodes N7: a frozen node keeps its own frame with its tip along its up row, unrestored.
+		// INFERRED: a node driven by its falling part is rebuilt the same way. Settle: the driven node's rebuild read.
+		if (has(c, kTreeNodeFrozen) || has(c, kTreeNodePhysics)) {
+			positions_[c] = frames_[c].trans;
+			if (t != c && !has(t, kTreeNodeDetached)) {
+				positions_[t] = vec::add(positions_[c], vec::scale(frames_[c].up, r.length[c]));
+			}
+			rebuild(c);
+			continue;
+		}
 		hold_above_ground(t);
 		const Vec3 reach = vec::sub(positions_[t], positions_[c]);
 		const float reach_length = vec::length(reach);
@@ -390,7 +493,7 @@ void TreeSim::push_influences(std::span<const TreeInfluence> p_influences, float
 	const TreeRig &r = *rig_;
 	const float g = tree_influence_gust(p_clock);
 	for (const uint32_t j : r.driven) {
-		if (r.rigid[j] != 0) {
+		if (r.rigid[j] != 0 || has(j, kTreeNodeDetached | kTreeNodePhysics)) {
 			continue;
 		}
 		const Vec3 x = frames_[j].trans;
@@ -405,8 +508,8 @@ void TreeSim::push_influences(std::span<const TreeInfluence> p_influences, float
 			const Vec3 away = vec::scale(d, 1.0f / dist);
 			const float pushed = std::min(kTreeInfluenceCap, (record.radius - dist) * s);
 			const float aligned = 0.5f * std::fabs(vec::dot(away, frames_[j].up)) + 0.5f;
-			const float push = pushed * kTreeStep * aligned * kTreeInfluenceFactor * (r.height[j] + 1.0f) * r.wind[j] /
-					(r.stiffness[j] + 1.0f);
+			const float push = pushed * kTreeStep * aligned * kTreeInfluenceFactor * (r.height[j] + 1.0f) * wind_[j] /
+					(stiffness_[j] + 1.0f);
 			velocities_[j] = vec::add(velocities_[j], vec::scale(away, push));
 		}
 	}
@@ -414,19 +517,22 @@ void TreeSim::push_influences(std::span<const TreeInfluence> p_influences, float
 
 // SOURCE: notes R6-VG2-bones S2 1 and 2: the wind push on node 1's subtree, then the free nodes integrated.
 // SOURCE: notes R13-VG-nodes L3 and its checker: the local-influence push falls between the two.
-// STAND-IN: no detached or frozen nodes. Settle: those built.
+// SOURCE: notes R13-VG-nodes N7: torn-off nodes take neither push nor integration, driven ones no integration.
 // SOURCE: bf3dump looks MP_007: no tree mesh's vertex program reads vegetationWiggle (notes R5-VG2 A5) or the time.
 void TreeSim::step(const Vec3 &p_local_force, std::span<const TreeInfluence> p_influences, float p_clock) {
 	const TreeRig &r = *rig_;
 	for (const uint32_t j : r.driven) {
-		const float weight = (r.height[j] + 1.0f) * 0.5f * r.wind[j] / r.stiffness[j];
+		if (has(j, kTreeNodeDetached)) {
+			continue;
+		}
+		const float weight = (r.height[j] + 1.0f) * 0.5f * wind_[j] / stiffness_[j];
 		velocities_[j] = vec::add(velocities_[j], vec::scale(p_local_force, weight));
 	}
 	if (!p_influences.empty()) {
 		push_influences(p_influences, p_clock);
 	}
 	for (const uint32_t j : r.driven) {
-		if (r.rigid[j] != 0) {
+		if (r.rigid[j] != 0 || has(j, kTreeNodeDetached | kTreeNodePhysics)) {
 			continue;
 		}
 		Vec3 v = velocities_[j];
@@ -444,7 +550,8 @@ void TreeSim::step(const Vec3 &p_local_force, std::span<const TreeInfluence> p_i
 void TreeSim::bone_offsets(std::vector<Transform> &r_offsets) const {
 	r_offsets.assign(frames_.size(), Transform{});
 	for (size_t i = 1; i < frames_.size(); ++i) {
-		r_offsets[i] = frames_[i].then_inner(rig_->rest_frames_inverse[i]);
+		r_offsets[i] = has(uint32_t(i), kTreeNodeHidden) ? Transform{ Vec3{}, Vec3{}, Vec3{}, Vec3{} }
+														 : frames_[i].then_inner(rig_->rest_frames_inverse[i]);
 	}
 }
 

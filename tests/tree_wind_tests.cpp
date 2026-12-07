@@ -589,6 +589,61 @@ TEST_SUITE("render-trees-unit") {
 		CHECK(!forest.moved(0));
 		CHECK(forest.influences(0).empty());
 	}
+
+	TEST_CASE("render.trees.unit: R13-VG-nodes' node states: a ripped piece hides and stops, an uprooted node 1 hides "
+			  "alone, a broken stem scales its W and K and follows its part") {
+		const render::TreeWind wind = render::tree_wind({}, render::LevelWind{ 0.0f, 2.0f });
+		render::TreeSim ripped(chain_rig());
+		for (int k = 0; k < 200; ++k) {
+			ripped.step(render::tree_gust(wind, Vec3{}, float(k) * render::kTreeStep));
+		}
+		ripped.rip(4);
+		CHECK(ripped.states()[4] == (render::kTreeNodeDetached | render::kTreeNodeHidden));
+		CHECK(ripped.states()[3] == 0);
+		const Vec3 moving = ripped.positions()[3];
+		float moved = 0.0f;
+		for (int k = 200; k < 600; ++k) {
+			ripped.step(render::tree_gust(wind, Vec3{}, float(k) * render::kTreeStep));
+			moved = std::max(moved, vec::length(vec::sub(ripped.positions()[3], moving)));
+		}
+		CHECK(moved > 1e-4f);
+		const std::vector<core::Transform> ripped_skins = ripped.bone_offsets();
+		CHECK(ripped_skins[4].determinant() == 0.0f);
+		CHECK(vec::length(ripped_skins[4].trans) == 0.0f);
+		CHECK(ripped_skins[3].determinant() == doctest::Approx(1.0f).epsilon(1e-4));
+
+		render::TreeSim uprooted(chain_rig());
+		uprooted.uproot();
+		CHECK(uprooted.states()[1] == (render::kTreeNodeFrozen | render::kTreeNodeDetached | render::kTreeNodeHidden));
+		const std::vector<core::Transform> uprooted_skins = uprooted.bone_offsets();
+		CHECK(uprooted_skins[1].determinant() == 0.0f);
+		for (size_t i = 2; i < uprooted_skins.size(); ++i) {
+			CHECK(uprooted.states()[i] == 0);
+			CHECK(uprooted_skins[i].determinant() == doctest::Approx(1.0f).epsilon(1e-4));
+		}
+
+		render::TreeSim broken(chain_rig());
+		const TreeRig &rig = broken.rig();
+		broken.break_stem(2);
+		CHECK(broken.states()[2] == render::kTreeNodePhysics);
+		// SOURCE: notes R13-VG-nodes N4 checker: the broken node's K ends at 1 x 0.85 and its W, a stem node's, at 0,
+		// while its childless children keep theirs.
+		CHECK(broken.stiffness()[2] == doctest::Approx(0.85f));
+		CHECK(broken.wind()[2] == 0.0f);
+		for (const size_t i : { size_t(1), size_t(3), size_t(4) }) {
+			CHECK(broken.stiffness()[i] == rig.stiffness[i]);
+			CHECK(broken.wind()[i] == rig.wind[i]);
+		}
+		const core::Transform fallen{ Vec3{ 1, 0, 0 }, Vec3{ 0, 0, 1 }, Vec3{ 0, -1, 0 }, Vec3{ 2.0f, 0.5f, 0.0f } };
+		for (int k = 0; k < 50; ++k) {
+			broken.drive(2, fallen);
+			broken.step(render::tree_gust(wind, Vec3{}, float(k) * render::kTreeStep));
+		}
+		CHECK(vec::length(vec::sub(broken.frames()[2].trans, fallen.trans)) == 0.0f);
+		CHECK(vec::length(vec::sub(broken.frames()[2].up, fallen.up)) == 0.0f);
+		CHECK(vec::length(vec::sub(
+					  broken.positions()[3], vec::add(fallen.trans, vec::scale(fallen.up, rig.length[2])))) < 1e-5f);
+	}
 }
 
 TEST_SUITE("render-trees") {
@@ -1066,6 +1121,18 @@ TEST_SUITE("render-trees") {
 				nv2_steps, bone_turns(rotor_sim)[7], bone_turns(rotor_sim)[16], bone_turns(rotor_sim)[18],
 				bone_turns(stood)[16]);
 		CHECK(std::fabs(bone_turns(stood)[16] - 4.53) <= 0.015);
+
+		// SOURCE: notes R13-VG-nodes TV5: a bullet of M 1 on node 1 pushes node 8 by 2.0081 D and node 18 by 1.9836 D,
+		// and with a physics body the stem nodes take nothing.
+		const Vec3 shot = vec::normalize(Vec3{ 1.0f, 0.0f, 1.0f });
+		render::TreeSim hit(beech), hit_body(beech);
+		hit.bend(1, 1.0f, shot, false);
+		hit_body.bend(1, 1.0f, shot, true);
+		CHECK(vec::length(vec::sub(hit.velocities()[8], vec::scale(shot, 2.0081f))) < 1e-4f);
+		CHECK(vec::length(vec::sub(hit.velocities()[18], vec::scale(shot, 1.9836f))) < 1e-4f);
+		CHECK(vec::length(hit_body.velocities()[8]) == 0.0f);
+		CHECK(vec::length(vec::sub(hit_body.velocities()[18], vec::scale(shot, 1.9836f))) < 1e-4f);
+		CHECK(vec::length(hit.velocities()[1]) == 0.0f);
 		const core::SnapshotDiff diff = core::diff_snapshots(m.before, m.reader.snapshot());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 	}

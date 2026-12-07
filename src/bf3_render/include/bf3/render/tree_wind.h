@@ -76,6 +76,21 @@ inline constexpr float kTreeExplosionRadiusAdd = 10.0f;
 inline constexpr float kTreeExplosionImpulseScale = 1.0f / 40.0f;
 inline constexpr float kTreeExplosionStrengthAdd = 0.3f;
 
+// SOURCE: notes R13-VG-nodes N3 and N4 with its checker: the bend's subtree share 0.5, and a stem break's K of 1 at the
+// broken node before W and K scale by 0.85.
+inline constexpr float kTreeBendShare = 0.5f;
+inline constexpr float kTreeBreakStiffness = 1.0f;
+inline constexpr float kTreeBreakScale = 0.85f;
+
+// SOURCE: notes R13-VG-nodes N4 to N7: torn off, held in its own frame after an uproot, driven by a falling part after
+// a stem break, and drawn with an all-zero skin.
+enum TreeNodeState : uint8_t {
+	kTreeNodeDetached = 1,
+	kTreeNodeFrozen = 2,
+	kTreeNodePhysics = 4,
+	kTreeNodeHidden = 8,
+};
+
 struct TreeInfluence {
 	TreeInfluenceKind kind = TreeInfluenceKind::Soldier;
 	float strength = 0.0f;
@@ -168,8 +183,16 @@ public:
 
 	void step(const core::Vec3 &p_local_force, std::span<const TreeInfluence> p_influences = {}, float p_clock = 0.0f);
 	void push_influences(std::span<const TreeInfluence> p_influences, float p_clock);
+	void bend(uint32_t p_node, float p_magnitude, const core::Vec3 &p_direction, bool p_with_body);
+	void break_stem(uint32_t p_node);
+	void drive(uint32_t p_node, const core::Transform &p_frame);
+	void uproot();
+	void rip(uint32_t p_node);
 
 	const TreeRig &rig() const { return *rig_; }
+	const std::vector<uint8_t> &states() const { return states_; }
+	const std::vector<float> &stiffness() const { return stiffness_; }
+	const std::vector<float> &wind() const { return wind_; }
 	const std::vector<core::Vec3> &positions() const { return positions_; }
 	const std::vector<core::Vec3> &velocities() const { return velocities_; }
 	const std::vector<core::Transform> &frames() const { return frames_; }
@@ -181,11 +204,17 @@ private:
 	void rebuild(uint32_t p_parent);
 	void restore(uint32_t p_bone, const core::Vec3 &p_direction, const core::Transform &p_parent);
 	void hold_above_ground(uint32_t p_node);
+	void bend_below(uint32_t p_node, float p_hit_height, const core::Vec3 &p_push, bool p_skip_stems);
+	void scale_broken(uint32_t p_node);
+	bool has(uint32_t p_node, uint8_t p_state) const { return (states_[p_node] & p_state) != 0; }
 
 	std::shared_ptr<const TreeRig> rig_;
 	std::vector<core::Vec3> positions_;
 	std::vector<core::Vec3> velocities_;
 	std::vector<core::Transform> frames_;
+	std::vector<uint8_t> states_;
+	std::vector<float> stiffness_;
+	std::vector<float> wind_;
 };
 
 std::vector<core::Transform> tree_bone_poses(const TreeSim &p_sim, const core::level::LevelTransform &p_tree);
