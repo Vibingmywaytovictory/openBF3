@@ -100,7 +100,8 @@ target_link_libraries(test_host PRIVATE bf3_host)
 openbf3_test(test_ant test_main.cpp ant_tests.cpp test_support.h)
 target_link_libraries(test_ant PRIVATE bf3_core antdump_lib)
 
-openbf3_test(test_res test_main.cpp res_tests.cpp terrain_decals_tests.cpp res_ragdoll_tests.cpp test_support.h)
+openbf3_test(test_res test_main.cpp res_tests.cpp terrain_decals_tests.cpp res_ragdoll_tests.cpp enlighten_tests.cpp
+    test_support.h)
 target_link_libraries(test_res PRIVATE bf3_core)
 
 add_test(NAME core.guard COMMAND test_core --test-suite-exclude=install,containers,fuzz)
@@ -131,6 +132,10 @@ set_tests_properties(core.res.terrain_decals PROPERTIES SKIP_RETURN_CODE 77)
 set_tests_properties(core.res.terrain_decals.unit core.res.terrain_decals PROPERTIES TIMEOUT 300)
 add_test(NAME core.res.ragdoll COMMAND test_res --test-suite=res-ragdoll)
 set_tests_properties(core.res.ragdoll PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+add_test(NAME core.res.enlighten.unit COMMAND test_res --test-suite=res_enlighten_unit)
+add_test(NAME core.res.enlighten COMMAND test_res --test-suite=res_enlighten)
+set_tests_properties(core.res.enlighten PROPERTIES SKIP_RETURN_CODE 77)
+set_tests_properties(core.res.enlighten.unit core.res.enlighten PROPERTIES TIMEOUT 300)
 
 openbf3_test(test_res_install test_main.cpp res_install_tests.cpp test_support.h)
 target_link_libraries(test_res_install PRIVATE bf3_core)

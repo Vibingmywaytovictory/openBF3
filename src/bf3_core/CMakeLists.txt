@@ -119,6 +119,8 @@ target_sources(bf3_core PRIVATE
 target_sources(bf3_core PRIVATE
     src/res/terrain_decals.cpp
     include/bf3/core/res/terrain_decals.h
+    src/res/enlighten.cpp
+    include/bf3/core/res/enlighten.h
 )
 
 target_sources(bf3_core PRIVATE
