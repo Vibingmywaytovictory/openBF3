@@ -3996,3 +3996,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Trees: out-of-view trees keep stepping; the INFERRED cites R13-VG-rate's unconfirmed culling producer.
 * Trees: TreeSim has R13-VG-nodes' node states and impact bend (torn off, frozen, driven by a falling part; TV5's 2.0081 D and 1.9836 D), not yet called by the game.
 * Look: visual environments blend OverrideVisibility first, then by ascending reference Priority (R13-VG-nodes V1); MP_007's key is 1001 and no MP level sets the flag.
+* Trees: the [trees] line prints how near the nearest influence sphere came to a tree's box (godot.trees_wind: 39.9 m, so no record was taken).

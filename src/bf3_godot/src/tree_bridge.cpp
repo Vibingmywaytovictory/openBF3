@@ -270,13 +270,18 @@ std::string TreeBridge::describe() const {
 		}
 	}
 	std::sort(travel.begin(), travel.end());
+	const std::optional<float> gap = forest_ != nullptr ? forest_->nearest_influence_gap() : std::nullopt;
+	char nearest[96] = "no sphere offered to a set-up tree";
+	if (gap) {
+		std::snprintf(nearest, sizeof(nearest), "nearest sphere of the run %.1f m from a tree's box", double(*gap));
+	}
 	char line[1024];
 	std::snprintf(line, sizeof(line),
 			"[trees] %zu trees, %zu active, %zu posed skeletons, %llu steps, %llu poses, %llu bounds set; wind fed %s "
 			"%.3f degrees at "
 			"%.2f; bone travel since first posed over %zu trees: median %.3f m, largest %.3f m; main thread over %zu "
 			"step frames: p50 %.0f us, p99 %.0f us, of which the upload p50 %.0f us, p99 %.0f us, %lld bytes each; "
-			"local influences: %llu sources fed, %llu records taken, %llu steps pushed",
+			"local influences: %llu sources fed, %llu records taken, %llu steps pushed, %s",
 			forest_ != nullptr ? forest_->trees() : size_t(0), forest_ != nullptr ? forest_->active() : size_t(0),
 			skeletons, (unsigned long long)(forest_ != nullptr ? forest_->steps() : 0), (unsigned long long)posed_,
 			(unsigned long long)bounds_set_, fed_level_ ? "level" : "none", double(fed_.direction_degrees),
@@ -284,7 +289,7 @@ std::string TreeBridge::describe() const {
 			travel.empty() ? 0.0 : double(travel.back()), size_t(step_frames_), rank_above(step_us_, 0.5),
 			rank_above(step_us_, 0.99), rank_above(upload_us_, 0.5), rank_above(upload_us_, 0.99),
 			(long long)texels_.size(), (unsigned long long)sources_fed_, (unsigned long long)records_taken_,
-			(unsigned long long)(forest_ != nullptr ? forest_->influenced_steps() : 0));
+			(unsigned long long)(forest_ != nullptr ? forest_->influenced_steps() : 0), nearest);
 	return line;
 }
 

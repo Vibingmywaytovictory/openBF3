@@ -266,6 +266,7 @@ public:
 	}
 	const std::vector<std::pair<size_t, TreeInfluenceEvent>> &events() const { return events_; }
 	uint64_t influenced_steps() const { return influenced_steps_; }
+	std::optional<float> nearest_influence_gap() const { return nearest_gap_; }
 
 private:
 	struct State {
@@ -294,6 +295,7 @@ private:
 	std::vector<Bounds> bounds_;
 	std::vector<std::pair<size_t, TreeInfluenceEvent>> events_;
 	uint64_t influenced_steps_ = 0;
+	std::optional<float> nearest_gap_;
 	VegetationSystemSettings settings_;
 	std::optional<core::Vec3> last_camera_;
 	float clock_ = 0.0f;

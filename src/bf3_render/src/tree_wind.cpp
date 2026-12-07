@@ -656,7 +656,10 @@ void TreeForest::take_influences(std::span<const TreeInfluence> p_sources) {
 			if (s.held == kTreeMaxInfluences) {
 				break;
 			}
-			if (vec::length(vec::sub(source.centre, bounds_[t].centre)) > bounds_[t].half_diagonal + source.radius) {
+			const float gap =
+					vec::length(vec::sub(source.centre, bounds_[t].centre)) - bounds_[t].half_diagonal - source.radius;
+			nearest_gap_ = std::min(nearest_gap_.value_or(gap), gap);
+			if (gap > 0.0f) {
 				continue;
 			}
 			TreeInfluence &record = s.influences[s.held++];
