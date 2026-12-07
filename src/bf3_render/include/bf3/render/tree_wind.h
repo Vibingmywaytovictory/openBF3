@@ -6,10 +6,12 @@
 #include "bf3/core/result.h"
 #include "bf3/core/worker_group.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -50,6 +52,45 @@ inline constexpr core::Vec3 kTreeDefaultWindDirection{ 0.4f, 0.0f, 0.8434434f };
 // SOURCE: notes R5-VG2 A4 and its checker: the four gust frequencies.
 inline constexpr float kTreeGustFrequencies[4] = { 4.585867f, 1.485746f, 9.654985f, 31.567549f };
 
+// SOURCE: notes R13-VG-nodes L1: the local-influence kinds, soldiers 0, helicopter rotors and missiles 2, explosions 4.
+enum class TreeInfluenceKind : uint8_t { Soldier = 0, Rotor = 2, Explosion = 4 };
+// SOURCE: notes R13-VG-nodes L2 and L3: at most 2 records a tree a frame; the push's 500 cap and 0.1 factor, strength
+// x 4 for kinds other than 2, the gust's u = 3.9 t with its three sines, and the 0.5 near-splash split.
+inline constexpr size_t kTreeMaxInfluences = 2;
+inline constexpr float kTreeInfluenceCap = 500.0f;
+inline constexpr float kTreeInfluenceFactor = 0.1f;
+inline constexpr float kTreeInfluenceSteady = 4.0f;
+inline constexpr float kTreeInfluenceClock = 3.9f;
+inline constexpr float kTreeInfluenceGustRates[3] = { 23.585867f, 11.485745f, 18.476854f };
+inline constexpr float kTreeInfluenceGustWeights[3] = { 0.5f, 1.0f, 0.25f };
+inline constexpr float kTreeInfluenceGustOffsets[3] = { 0.1f, 0.2f, 0.1f };
+inline constexpr float kTreeInfluenceGustScale = 0.7f;
+inline constexpr float kTreeSplashNear = 0.5f;
+// SOURCE: notes R13-VG-nodes L1: a soldier's sphere is 3 m around his position 1 m up at strength 1, a rotor's 45 r^2 m
+// at strength r^2, an explosion's 2 x ShockwaveRadius + 10 m at ShockwaveImpulse / 40 + 0.3 for one frame.
+inline constexpr float kTreeSoldierRadius = 3.0f;
+inline constexpr float kTreeSoldierLift = 1.0f;
+inline constexpr float kTreeRotorRadius = 45.0f;
+inline constexpr float kTreeExplosionRadiusScale = 2.0f;
+inline constexpr float kTreeExplosionRadiusAdd = 10.0f;
+inline constexpr float kTreeExplosionImpulseScale = 1.0f / 40.0f;
+inline constexpr float kTreeExplosionStrengthAdd = 0.3f;
+
+struct TreeInfluence {
+	TreeInfluenceKind kind = TreeInfluenceKind::Soldier;
+	float strength = 0.0f;
+	float radius = 0.0f;
+	core::Vec3 centre;
+};
+
+enum class TreeInfluenceEvent : uint8_t { None, LocalWind, SplashNear, SplashDistant };
+
+TreeInfluence soldier_influence(const core::Vec3 &p_position);
+TreeInfluence rotor_influence(const core::Vec3 &p_position, float p_speed_ratio);
+TreeInfluence explosion_influence(const core::Vec3 &p_position, float p_shockwave_radius, float p_shockwave_impulse);
+float tree_influence_gust(float p_clock);
+TreeInfluenceEvent tree_influence_event(const TreeInfluence &p_record, const core::Vec3 &p_tree_position);
+
 // SOURCE: notes R5-VG2: the engine's VegetationSystemSettings defaults, as no bundle holds an instance.
 struct VegetationSystemSettings {
 	float wind_strength = 2.0f;
@@ -60,6 +101,7 @@ struct VegetationSystemSettings {
 	uint32_t max_pre_sims_per_job = 4;
 	uint32_t job_count = 6;
 	bool draw = true;
+	bool local_influences = true;
 };
 
 struct TreeRig {
@@ -124,7 +166,8 @@ class TreeSim {
 public:
 	explicit TreeSim(std::shared_ptr<const TreeRig> p_rig, const core::Transform &p_root = {});
 
-	void step(const core::Vec3 &p_local_force);
+	void step(const core::Vec3 &p_local_force, std::span<const TreeInfluence> p_influences = {}, float p_clock = 0.0f);
+	void push_influences(std::span<const TreeInfluence> p_influences, float p_clock);
 
 	const TreeRig &rig() const { return *rig_; }
 	const std::vector<core::Vec3> &positions() const { return positions_; }
@@ -176,7 +219,7 @@ public:
 	// WHY: p_posed runs on the step lanes for each tree whose poses that step set, so work on a tree's own poses
 	// leaves the main thread; it must touch only that tree's data.
 	void frame(float p_dt, const core::Vec3 &p_camera, const TreeWind &p_wind,
-			const std::function<void(size_t)> &p_posed = {});
+			const std::function<void(size_t)> &p_posed = {}, std::span<const TreeInfluence> p_sources = {});
 	void keep_poses(bool p_keep) { keep_poses_ = p_keep; }
 
 	size_t trees() const { return trees_.size(); }
@@ -189,6 +232,11 @@ public:
 	float clock() const { return clock_; }
 	uint64_t steps() const { return steps_; }
 	size_t active() const;
+	std::span<const TreeInfluence> influences(size_t p_tree) const {
+		return { states_[p_tree].influences.data(), states_[p_tree].held };
+	}
+	const std::vector<std::pair<size_t, TreeInfluenceEvent>> &events() const { return events_; }
+	uint64_t influenced_steps() const { return influenced_steps_; }
 
 private:
 	struct State {
@@ -200,11 +248,23 @@ private:
 		uint64_t stepped_frame = 0;
 		uint64_t moved_frame = 0;
 		std::vector<core::Transform> poses;
+		std::array<TreeInfluence, kTreeMaxInfluences> influences{};
+		size_t held = 0;
 	};
+
+	struct Bounds {
+		core::Vec3 centre;
+		float half_diagonal = 0.0f;
+	};
+
+	void take_influences(std::span<const TreeInfluence> p_sources);
 
 	std::vector<std::shared_ptr<const TreeRig>> rigs_;
 	std::vector<TreePlacement> trees_;
 	std::vector<State> states_;
+	std::vector<Bounds> bounds_;
+	std::vector<std::pair<size_t, TreeInfluenceEvent>> events_;
+	uint64_t influenced_steps_ = 0;
 	VegetationSystemSettings settings_;
 	std::optional<core::Vec3> last_camera_;
 	float clock_ = 0.0f;

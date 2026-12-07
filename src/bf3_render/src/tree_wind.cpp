@@ -250,6 +250,48 @@ Vec3 tree_gust(const TreeWind &p_wind, const Vec3 &p_tree_position, float p_cloc
 	return vec::scale(p_wind.direction, (g * v + (1.0f - v)) * kTreeForceScale * p_wind.strength);
 }
 
+TreeInfluence soldier_influence(const Vec3 &p_position) {
+	return TreeInfluence{ TreeInfluenceKind::Soldier, 1.0f, kTreeSoldierRadius,
+		vec::add(p_position, Vec3{ 0.0f, kTreeSoldierLift, 0.0f }) };
+}
+
+// INFERRED: the rotor's ratio is its current over its maximum speed. Settle: the two values the rotor source divides.
+TreeInfluence rotor_influence(const Vec3 &p_position, float p_speed_ratio) {
+	const float r2 = p_speed_ratio * p_speed_ratio;
+	return TreeInfluence{ TreeInfluenceKind::Rotor, r2, kTreeRotorRadius * r2, p_position };
+}
+
+TreeInfluence explosion_influence(const Vec3 &p_position, float p_shockwave_radius, float p_shockwave_impulse) {
+	return TreeInfluence{ TreeInfluenceKind::Explosion,
+		p_shockwave_impulse * kTreeExplosionImpulseScale + kTreeExplosionStrengthAdd,
+		kTreeExplosionRadiusScale * p_shockwave_radius + kTreeExplosionRadiusAdd, p_position };
+}
+
+// SOURCE: notes R13-VG-nodes L3: g = max(0, 0.7 x sum of w (sin(rate x 3.9 t) + offset)).
+float tree_influence_gust(float p_clock) {
+	const float u = kTreeInfluenceClock * p_clock;
+	float g = 0.0f;
+	for (size_t i = 0; i < 3; ++i) {
+		g += kTreeInfluenceGustWeights[i] * (std::sin(kTreeInfluenceGustRates[i] * u) + kTreeInfluenceGustOffsets[i]);
+	}
+	return std::max(0.0f, kTreeInfluenceGustScale * g);
+}
+
+// SOURCE: notes R13-VG-nodes L2 and its checker: the event subtracts the tree position from the already tree-relative
+// record a second time, so a kind 4 splash is near only when |P - 2T| / R <= 0.5.
+TreeInfluenceEvent tree_influence_event(const TreeInfluence &p_record, const Vec3 &p_tree_position) {
+	switch (p_record.kind) {
+		case TreeInfluenceKind::Rotor:
+			return TreeInfluenceEvent::LocalWind;
+		case TreeInfluenceKind::Explosion: {
+			const float q = vec::length(vec::sub(p_record.centre, p_tree_position)) / p_record.radius;
+			return q <= kTreeSplashNear ? TreeInfluenceEvent::SplashNear : TreeInfluenceEvent::SplashDistant;
+		}
+		default:
+			return TreeInfluenceEvent::None;
+	}
+}
+
 // SOURCE: notes R6-VG2-bones S0: the force is taken into the tree frame divided by the instance scale.
 Vec3 tree_local_force(const core::level::LevelTransform &p_tree, const Vec3 &p_force) {
 	const float scale = p_tree.axis_scales().x;
@@ -342,14 +384,46 @@ void TreeSim::rebuild(uint32_t p_parent) {
 	}
 }
 
+// SOURCE: notes R13-VG-nodes L3: each free node below node 1 inside a record's sphere is pushed away from its centre
+// by min(500, (R - dist) s) dt (0.5 |cos| + 0.5) 0.1 (h + 1) W / (K + 1), s = g S for kind 2 and 4 S otherwise.
+void TreeSim::push_influences(std::span<const TreeInfluence> p_influences, float p_clock) {
+	const TreeRig &r = *rig_;
+	const float g = tree_influence_gust(p_clock);
+	for (const uint32_t j : r.driven) {
+		if (r.rigid[j] != 0) {
+			continue;
+		}
+		const Vec3 x = frames_[j].trans;
+		for (const TreeInfluence &record : p_influences) {
+			const float s = record.kind == TreeInfluenceKind::Rotor ? g * record.strength
+																	: kTreeInfluenceSteady * record.strength;
+			const Vec3 d = vec::sub(x, record.centre);
+			const float dist = vec::length(d);
+			if (dist > record.radius || !(dist > 0.0f)) {
+				continue;
+			}
+			const Vec3 away = vec::scale(d, 1.0f / dist);
+			const float pushed = std::min(kTreeInfluenceCap, (record.radius - dist) * s);
+			const float aligned = 0.5f * std::fabs(vec::dot(away, frames_[j].up)) + 0.5f;
+			const float push = pushed * kTreeStep * aligned * kTreeInfluenceFactor * (r.height[j] + 1.0f) * r.wind[j] /
+					(r.stiffness[j] + 1.0f);
+			velocities_[j] = vec::add(velocities_[j], vec::scale(away, push));
+		}
+	}
+}
+
 // SOURCE: notes R6-VG2-bones S2 1 and 2: the wind push on node 1's subtree, then the free nodes integrated.
-// STAND-IN: no detached or frozen nodes or local influences. Settle: those built.
+// SOURCE: notes R13-VG-nodes L3 and its checker: the local-influence push falls between the two.
+// STAND-IN: no detached or frozen nodes. Settle: those built.
 // SOURCE: bf3dump looks MP_007: no tree mesh's vertex program reads vegetationWiggle (notes R5-VG2 A5) or the time.
-void TreeSim::step(const Vec3 &p_local_force) {
+void TreeSim::step(const Vec3 &p_local_force, std::span<const TreeInfluence> p_influences, float p_clock) {
 	const TreeRig &r = *rig_;
 	for (const uint32_t j : r.driven) {
 		const float weight = (r.height[j] + 1.0f) * 0.5f * r.wind[j] / r.stiffness[j];
 		velocities_[j] = vec::add(velocities_[j], vec::scale(p_local_force, weight));
+	}
+	if (!p_influences.empty()) {
+		push_influences(p_influences, p_clock);
 	}
 	for (const uint32_t j : r.driven) {
 		if (r.rigid[j] != 0) {
@@ -433,9 +507,61 @@ LevelTrees level_trees(const core::level::World &p_world) {
 	return out;
 }
 
+// INFERRED: a tree's bounding box for the influence intake is its rest nodes' box set in place. Settle: the box the
+// intake reads (notes R13-VG-nodes L2) traced to its source.
 TreeForest::TreeForest(std::vector<std::shared_ptr<const TreeRig>> p_rigs, std::vector<TreePlacement> p_trees,
 		const VegetationSystemSettings &p_settings) :
-		rigs_(std::move(p_rigs)), trees_(std::move(p_trees)), states_(trees_.size()), settings_(p_settings) {}
+		rigs_(std::move(p_rigs)), trees_(std::move(p_trees)), states_(trees_.size()), bounds_(trees_.size()),
+		settings_(p_settings) {
+	for (size_t t = 0; t < trees_.size(); ++t) {
+		const TreePlacement &tree = trees_[t];
+		if (tree.rig >= rigs_.size() || rigs_[tree.rig] == nullptr || rigs_[tree.rig]->rest.empty()) {
+			bounds_[t] = Bounds{ tree.transform.trans, 0.0f };
+			continue;
+		}
+		Vec3 low{ 1e30f, 1e30f, 1e30f }, high{ -1e30f, -1e30f, -1e30f };
+		const float k = tree.transform.scale;
+		const Transform placed{ vec::scale(tree.transform.right, k), vec::scale(tree.transform.up, k),
+			vec::scale(tree.transform.forward, k), tree.transform.trans };
+		for (const Transform &rest : rigs_[tree.rig]->rest) {
+			const Vec3 p = placed.transform_point(rest.trans);
+			low = { std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z) };
+			high = { std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z) };
+		}
+		bounds_[t] = Bounds{ vec::scale(vec::add(low, high), 0.5f), 0.5f * vec::length(vec::sub(high, low)) };
+	}
+}
+
+// SOURCE: notes R13-VG-nodes L2 and its checker: each set-up tree takes, in source order, up to 2 sources whose sphere
+// reaches its box (centre distance <= half diagonal + radius), made relative to the tree with no rotation or scale.
+// STAND-IN: the frame after an explosion offers every source. Settle: the source list's order traced (the intake
+// stops at an expiring explosion).
+void TreeForest::take_influences(std::span<const TreeInfluence> p_sources) {
+	events_.clear();
+	for (size_t t = 0; t < trees_.size(); ++t) {
+		State &s = states_[t];
+		s.held = 0;
+		if (s.sim == nullptr || !settings_.local_influences) {
+			continue;
+		}
+		const Vec3 &at = trees_[t].transform.trans;
+		for (const TreeInfluence &source : p_sources) {
+			if (s.held == kTreeMaxInfluences) {
+				break;
+			}
+			if (vec::length(vec::sub(source.centre, bounds_[t].centre)) > bounds_[t].half_diagonal + source.radius) {
+				continue;
+			}
+			TreeInfluence &record = s.influences[s.held++];
+			record = source;
+			record.centre = vec::sub(source.centre, at);
+			const TreeInfluenceEvent event = tree_influence_event(record, at);
+			if (event != TreeInfluenceEvent::None) {
+				events_.emplace_back(t, event);
+			}
+		}
+	}
+}
 
 size_t TreeForest::active() const {
 	return size_t(std::count_if(states_.begin(), states_.end(),
@@ -446,8 +572,8 @@ size_t TreeForest::active() const {
 // INFERRED: the activation budget's worker count is JobCount. Settle: the job system's worker count traced.
 // SOURCE: notes R6-VG2-rate rules 1 and 3 and its checker: one accumulator, which every tree steps a copy of (with
 // the 2.0 s pre-simulation added to a new tree's copy once), and which loses its whole steps each frame.
-void TreeForest::frame(
-		float p_dt, const Vec3 &p_camera, const TreeWind &p_wind, const std::function<void(size_t)> &p_posed) {
+void TreeForest::frame(float p_dt, const Vec3 &p_camera, const TreeWind &p_wind,
+		const std::function<void(size_t)> &p_posed, std::span<const TreeInfluence> p_sources) {
 	++frames_;
 	const float advance = std::clamp(settings_.time_scale * p_dt, 0.0f, kTreeMaxAdvance);
 	clock_ += advance;
@@ -467,6 +593,7 @@ void TreeForest::frame(
 	const uint32_t pre_simulations = settings_.max_pre_sims_per_job * kTreeJobsPerFrame;
 	uint32_t activated = 0, pre_simulated = 0;
 	std::vector<uint32_t> due;
+	take_influences(p_sources);
 	for (size_t t = 0; t < trees_.size(); ++t) {
 		State &s = states_[t];
 		const TreePlacement &tree = trees_[t];
@@ -485,7 +612,8 @@ void TreeForest::frame(
 				s.touched_frame = frames_;
 			}
 		}
-		if (s.sim == nullptr || frames_ - s.touched_frame > kTreeIdleFrames) {
+		// SOURCE: notes R13-VG-rate R3 (R6-VG2-rate): a tree holding influence records steps even when stale.
+		if (s.sim == nullptr || (frames_ - s.touched_frame > kTreeIdleFrames && s.held == 0)) {
 			continue;
 		}
 		if (s.wants_pre_simulation && pre_simulated < pre_simulations) {
@@ -506,8 +634,11 @@ void TreeForest::frame(
 		const Vec3 force = tree_local_force(tree.transform, tree_gust(p_wind, tree.transform.trans, clock_));
 		float copy = available + s.pre_simulation;
 		s.pre_simulation = 0.0f;
+		const std::span<const TreeInfluence> held(s.influences.data(), s.held);
+		// INFERRED: the influence gust reads the frame's wind clock, as the level gust does. Settle: the clock the
+		// push's t reads (notes R13-VG-nodes L3).
 		while (copy >= kTreeStep) {
-			s.sim->step(force);
+			s.sim->step(force, held, clock_);
 			copy -= kTreeStep;
 			++stepped[k];
 		}
@@ -530,8 +661,9 @@ void TreeForest::frame(
 	} else if (!due.empty()) {
 		step(0);
 	}
-	for (const uint64_t n : stepped) {
-		steps_ += n;
+	for (size_t k = 0; k < due.size(); ++k) {
+		steps_ += stepped[k];
+		influenced_steps_ += states_[due[k]].held > 0 ? stepped[k] : 0;
 	}
 }
 

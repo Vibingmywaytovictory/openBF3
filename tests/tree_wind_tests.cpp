@@ -506,6 +506,89 @@ TEST_SUITE("render-trees-unit") {
 			CHECK(offsets[i].determinant() == doctest::Approx(1.0f).epsilon(1e-4));
 		}
 	}
+
+	TEST_CASE("render.trees.unit: R13-VG-nodes' local-influence gust, sources and splash choice") {
+		// SOURCE: notes R13-VG-nodes TV1: g(0.015 s) = 1.12629, g(0.5 s) = 0.05862, g(1.0 s) = 0.46529.
+		CHECK(render::tree_influence_gust(0.015f) == doctest::Approx(1.12629f).epsilon(2e-5));
+		CHECK(render::tree_influence_gust(0.5f) == doctest::Approx(0.05862f).epsilon(5e-4));
+		CHECK(render::tree_influence_gust(1.0f) == doctest::Approx(0.46529f).epsilon(5e-5));
+		float lowest = 1.0f;
+		for (int k = 0; k < 4000; ++k) {
+			lowest = std::min(lowest, render::tree_influence_gust(float(k) * 0.01f));
+		}
+		CHECK(lowest == 0.0f);
+
+		const render::TreeInfluence soldier = render::soldier_influence(Vec3{ 1.0f, 0.0f, 0.0f });
+		CHECK(soldier.kind == render::TreeInfluenceKind::Soldier);
+		CHECK(soldier.radius == 3.0f);
+		CHECK(soldier.strength == 1.0f);
+		CHECK(vec::length(vec::sub(soldier.centre, Vec3{ 1.0f, 1.0f, 0.0f })) == 0.0f);
+		const render::TreeInfluence rotor = render::rotor_influence(Vec3{ 6.0f, 12.0f, 0.0f }, 0.5f);
+		CHECK(rotor.kind == render::TreeInfluenceKind::Rotor);
+		CHECK(rotor.strength == doctest::Approx(0.25f));
+		CHECK(rotor.radius == doctest::Approx(11.25f));
+		// SOURCE: notes R13-VG-nodes TV4: ShockwaveRadius 5 m and ShockwaveImpulse 200 give radius 20 m and strength
+		// 5.3; the splash for a tree at (500, 30, -200) 5 m from the explosion is the distant one, q = 26.7.
+		const Vec3 tree{ 500.0f, 30.0f, -200.0f };
+		render::TreeInfluence blast = render::explosion_influence(Vec3{ 505.0f, 30.0f, -200.0f }, 5.0f, 200.0f);
+		CHECK(blast.kind == render::TreeInfluenceKind::Explosion);
+		CHECK(blast.radius == doctest::Approx(20.0f));
+		CHECK(blast.strength == doctest::Approx(5.3f));
+		blast.centre = vec::sub(blast.centre, tree);
+		CHECK(render::tree_influence_event(blast, tree) == render::TreeInfluenceEvent::SplashDistant);
+		CHECK(std::fabs(vec::length(vec::sub(blast.centre, tree)) / blast.radius - 26.7f) <= 0.05f);
+		CHECK(render::tree_influence_event(blast, Vec3{}) == render::TreeInfluenceEvent::SplashNear);
+		CHECK(render::tree_influence_event(rotor, tree) == render::TreeInfluenceEvent::LocalWind);
+		CHECK(render::tree_influence_event(soldier, tree) == render::TreeInfluenceEvent::None);
+	}
+
+	TEST_CASE(
+			"render.trees.unit: a tree takes up to two influence records a frame from the spheres that reach its box, "
+			"and steps with them when stale") {
+		const std::shared_ptr<const TreeRig> rig = chain_rig();
+		core::level::LevelTransform near_tree, far_tree;
+		near_tree.trans = Vec3{ 0.0f, 0.0f, 0.0f };
+		far_tree.trans = Vec3{ 40.0f, 0.0f, 0.0f };
+		render::TreeForest forest(
+				{ rig }, { render::TreePlacement{ 0, near_tree }, render::TreePlacement{ 0, far_tree } });
+		const render::TreeWind calm{};
+		forest.frame(render::kTreeStep, Vec3{}, calm);
+		REQUIRE(forest.sim(0) != nullptr);
+		REQUIRE(forest.sim(1) != nullptr);
+		const std::vector<render::TreeInfluence> sources = { render::soldier_influence(Vec3{ 1.0f, 0.0f, 0.0f }),
+			render::rotor_influence(Vec3{ 42.0f, 2.0f, 0.0f }, 0.5f),
+			render::soldier_influence(Vec3{ -1.0f, 0.0f, 0.0f }),
+			render::explosion_influence(Vec3{ 30.0f, 0.0f, 0.0f }, 5.0f, 200.0f),
+			render::soldier_influence(Vec3{ 44.5f, 0.0f, 0.0f }) };
+		forest.frame(render::kTreeStep, Vec3{}, calm, {}, sources);
+		REQUIRE(forest.influences(0).size() == 2);
+		CHECK(vec::length(vec::sub(forest.influences(0)[0].centre, Vec3{ 1.0f, 1.0f, 0.0f })) < 1e-6f);
+		CHECK(vec::length(vec::sub(forest.influences(0)[1].centre, Vec3{ -1.0f, 1.0f, 0.0f })) < 1e-6f);
+		REQUIRE(forest.influences(1).size() == 2);
+		CHECK(forest.influences(1)[0].kind == render::TreeInfluenceKind::Rotor);
+		CHECK(vec::length(vec::sub(forest.influences(1)[0].centre, Vec3{ 2.0f, 2.0f, 0.0f })) < 1e-5f);
+		CHECK(forest.influences(1)[1].kind == render::TreeInfluenceKind::Explosion);
+		CHECK(vec::length(vec::sub(forest.influences(1)[1].centre, Vec3{ -10.0f, 0.0f, 0.0f })) < 1e-5f);
+		using Event = std::pair<size_t, render::TreeInfluenceEvent>;
+		CHECK(forest.events() ==
+				std::vector<Event>{ { 1, render::TreeInfluenceEvent::LocalWind },
+						{ 1, render::TreeInfluenceEvent::SplashDistant } });
+
+		const Vec3 away{ 1000.0f, 0.0f, 0.0f };
+		for (int k = 0; k <= int(render::kTreeIdleFrames); ++k) {
+			forest.frame(render::kTreeStep, away, calm);
+		}
+		const uint64_t before = forest.steps();
+		forest.frame(render::kTreeStep, away, calm);
+		CHECK(forest.steps() == before);
+		forest.frame(render::kTreeStep, away, calm, {}, std::span(sources.data(), 1));
+		CHECK(forest.moved(0));
+		CHECK(!forest.moved(1));
+		CHECK(forest.influenced_steps() > 0);
+		forest.frame(render::kTreeStep, away, calm);
+		CHECK(!forest.moved(0));
+		CHECK(forest.influences(0).empty());
+	}
 }
 
 TEST_SUITE("render-trees") {
@@ -540,6 +623,22 @@ TEST_SUITE("render-trees") {
 			}
 			CHECK(trees.failures.empty());
 			REQUIRE(!trees.trees.empty());
+			// SOURCE: notes R13-VG-nodes: LocalWindEffect is null on every MP tree type, so a rotor's record spawns
+			// nothing and only its push bends the tree.
+			size_t local_wind_effects = 0, splashes_near = 0, splashes_distant = 0;
+			for (const core::EbxInstance &entity : trees.entities) {
+				const auto set = [&](std::string_view p_field) {
+					const std::optional<core::EbxValue> v = entity.get(p_field);
+					return v && !v->is_null();
+				};
+				local_wind_effects += set("LocalWindEffect") ? 1 : 0;
+				splashes_near += set("SplashNearEffect") ? 1 : 0;
+				splashes_distant += set("SplashDistantEffect") ? 1 : 0;
+			}
+			std::printf("render.trees %s: %zu tree types; LocalWindEffect set on %zu, SplashNearEffect on %zu, "
+						"SplashDistantEffect on %zu\n",
+					c.level, trees.entities.size(), local_wind_effects, splashes_near, splashes_distant);
+			CHECK(local_wind_effects == 0);
 			size_t chained = 0, decisive = 0;
 			for (const std::shared_ptr<const TreeRig> &rig : trees.rigs) {
 				REQUIRE(rig != nullptr);
@@ -896,6 +995,77 @@ TEST_SUITE("render-trees") {
 				CHECK(offsets[3].determinant() == doctest::Approx(0.614f).epsilon(2e-3));
 			}
 		}
+
+		// SOURCE: notes R13-VG-nodes TV2 and R13-VG-vectors NV1: a full-speed rotor (strength 1, radius 45 m) at (6,
+		// 12, 0) m, no level wind: first-step pushes of nodes 8, 16 and 18, and node 8's velocity after the step.
+		const std::vector<render::TreeInfluence> rotor = { render::rotor_influence(Vec3{ 6.0f, 12.0f, 0.0f }, 1.0f) };
+		render::TreeSim pushed(beech);
+		pushed.push_influences(rotor, render::kTreeStep);
+		for (const NodeAt &e :
+				{ NodeAt{ 8, { -0.08372f, -0.08010f, -0.01438f } }, NodeAt{ 16, { -0.15245f, -0.24943f, 0.01273f } },
+						NodeAt{ 18, { -0.21389f, -0.25362f, 0.06956f } } }) {
+			const Vec3 dv = pushed.velocities()[e.node];
+			CHECK_MESSAGE(vec::length(vec::sub(dv, e.x)) < 3e-5f,
+					"NV1 dv node " << e.node << ": " << dv.x << " " << dv.y << " " << dv.z);
+		}
+		render::TreeSim stepped(beech);
+		stepped.step(Vec3{}, rotor, render::kTreeStep);
+		CHECK(vec::length(vec::sub(stepped.velocities()[8], Vec3{ -0.07786f, -0.26055f, -0.01337f })) < 3e-5f);
+
+		// SOURCE: notes R13-VG-vectors NV2: bone 7, 16 and 18 angles (degrees) and node 8's position under the rotor,
+		// with the no-influence angles of R6-VG2-vectors V3.
+		// INFERRED: the note's 0.5 s row is after 34 steps and its other rows after t / 0.015 rounded. Settle: the step
+		// counts the vectors' simulation ran.
+		struct Nv2 {
+			int steps;
+			std::array<double, 3> pushed, calm;
+			Vec3 top;
+		};
+		render::TreeSim rotor_sim(beech), calm_sim(beech);
+		int nv2_steps = 0;
+		for (const Nv2 &e : { Nv2{ 34, { 10.36, 7.71, 12.18 }, { 8.78, 2.96, 11.66 }, { -1.5953f, 4.8719f, -1.4268f } },
+					 Nv2{ 67, { 10.19, 5.15, 11.77 }, { 7.97, 3.50, 10.63 }, { -1.6043f, 4.8859f, -1.4144f } },
+					 Nv2{ 133, { 10.30, 5.58, 10.86 }, { 7.73, 3.34, 10.67 }, { -1.5617f, 4.8926f, -1.4030f } },
+					 Nv2{ 333, { 8.81, 5.77, 10.72 }, { 8.34, 3.26, 10.44 }, { -1.5499f, 4.9093f, -1.4049f } },
+					 Nv2{ 667, { 8.79, 5.71, 10.65 }, { 8.32, 3.26, 10.44 }, { -1.5487f, 4.9101f, -1.4042f } } }) {
+			for (; nv2_steps < e.steps; ++nv2_steps) {
+				rotor_sim.step(Vec3{}, rotor, float(nv2_steps + 1) * render::kTreeStep);
+				calm_sim.step(Vec3{});
+			}
+			const std::vector<double> turned = bone_turns(rotor_sim), still_turns = bone_turns(calm_sim);
+			const size_t bones[3] = { 7, 16, 18 };
+			for (size_t b = 0; b < 3; ++b) {
+				CHECK_MESSAGE(std::fabs(turned[bones[b]] - e.pushed[b]) <= 0.015,
+						"NV2 " << e.steps << " steps bone " << bones[b] << ": " << turned[bones[b]] << ", note "
+							   << e.pushed[b]);
+				CHECK_MESSAGE(std::fabs(still_turns[bones[b]] - e.calm[b]) <= 0.015,
+						"NV2 " << e.steps << " steps calm bone " << bones[b] << ": " << still_turns[bones[b]]);
+			}
+			CHECK_MESSAGE(vec::length(vec::sub(rotor_sim.positions()[8], e.top)) < 2e-4f,
+					"NV2 " << e.steps << " steps node 8: " << rotor_sim.positions()[8].x << " "
+						   << rotor_sim.positions()[8].y << " " << rotor_sim.positions()[8].z);
+		}
+
+		// SOURCE: notes R13-VG-nodes TV3 and R13-VG-vectors NV3: a soldier standing at (1, 0, 0) m; first-step dv of
+		// nodes 5 and 16, none on node 8, and bone 16 settled at 4.53 degrees.
+		const std::vector<render::TreeInfluence> soldier = { render::soldier_influence(Vec3{ 1.0f, 0.0f, 0.0f }) };
+		render::TreeSim first_push(beech), stood(beech);
+		first_push.push_influences(soldier, render::kTreeStep);
+		stood.step(Vec3{}, soldier, render::kTreeStep);
+		for (const NodeAt &e : { NodeAt{ 5, { -0.01271f, 0.00647f, -0.00533f } },
+					 NodeAt{ 16, { -0.02495f, 0.02984f, 0.01255f } }, NodeAt{ 8, {} } }) {
+			const Vec3 dv = first_push.velocities()[e.node];
+			CHECK_MESSAGE(vec::length(vec::sub(dv, e.x)) < 3e-5f,
+					"NV3 dv node " << e.node << ": " << dv.x << " " << dv.y << " " << dv.z);
+		}
+		for (int k = 1; k < 2000; ++k) {
+			stood.step(Vec3{}, soldier, float(k + 1) * render::kTreeStep);
+		}
+		std::printf("render.trees beech under R13-VG-vectors' rotor: bones 7, 16, 18 at %d steps %.2f %.2f %.2f; "
+					"soldier-held bone 16 after 30 s %.2f degrees\n",
+				nv2_steps, bone_turns(rotor_sim)[7], bone_turns(rotor_sim)[16], bone_turns(rotor_sim)[18],
+				bone_turns(stood)[16]);
+		CHECK(std::fabs(bone_turns(stood)[16] - 4.53) <= 0.015);
 		const core::SnapshotDiff diff = core::diff_snapshots(m.before, m.reader.snapshot());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 	}
