@@ -572,9 +572,9 @@ SurfaceShaderType surface_shader_type(uint32_t p_value) {
 	return p_value <= 4 ? SurfaceShaderType(p_value) : SurfaceShaderType::Other;
 }
 
-// INFERRED: bit 0 of a solution's flags byte marks it double-sided. Settle: a solution's raster state read.
 bool SurfaceShader::double_sided() const {
-	return std::any_of(solutions.begin(), solutions.end(), [](const ShaderSolution &s) { return (s.flags & 1u) != 0; });
+	return std::any_of(solutions.begin(), solutions.end(),
+			[](const ShaderSolution &s) { return (s.flags & kSolutionCullNone) != 0; });
 }
 
 const ShaderTextureParameter *SurfaceShader::parameter(std::string_view p_name) const {

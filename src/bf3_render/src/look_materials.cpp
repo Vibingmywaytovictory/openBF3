@@ -25,6 +25,9 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 constexpr uint8_t kColor = 0, kNormal = 1, kSpecular = 2, kEmissive = 3;
+// SOURCE: notes R13-VG-leaf-srgb and its checker: no bundle holds a ShaderSystemSettings, so
+// TextureGammaCorrectionEnable keeps its default, on.
+constexpr bool kTextureGammaCorrectionEnable = true;
 constexpr uint32_t kGbufferSpecularTarget = 1;
 
 // STAND-IN: slot parameter names ranked best first per role (colour, normal, specular, emissive), a hand-made list.
@@ -879,7 +882,7 @@ core::Result<TranslatedProgram> LookResolver::translate(
 	request.blend = blend == 2			 ? ProgramBlend::Multiply
 			: (blend == 1 || blend == 3) ? ProgramBlend::Add
 										 : ProgramBlend::Mix;
-	request.double_sided = (p_info.solution->flags & 1u) != 0;
+	request.double_sided = (p_info.solution->flags & kSolutionCullNone) != 0;
 	// INFERRED: OpaqueAlphaTestSimple pixels get the translucent lighting model via the fixup (notes R12-VG-leaf L2).
 	// Settle: the fixup's outputs traced to G-buffer targets 2 and 3 on exactly those pixels.
 	// SOURCE: notes R5-VG1 5: TranslucencyLightingEnable is on unless a settings file turns it off.
@@ -935,7 +938,12 @@ void LookResolver::attach_program(LookMaterial &r_out, const SurfaceShader &p_sh
 	}
 	std::vector<std::string> textures;
 	std::vector<std::string> parameters;
+	// SOURCE: notes R13-VG-leaf-srgb S1 and S2: a texture whose header says sRGB is sampled through its sRGB view only
+	// when the solution's flags ask for sRGB views and TextureGammaCorrectionEnable is on; otherwise raw.
+	const bool srgb_views = kTextureGammaCorrectionEnable && info.solution != nullptr &&
+			(info.solution->flags & kSolutionSrgbViews) != 0;
 	uint64_t srgb = 0;
+	uint64_t header_srgb = 0;
 	for (size_t i = 0; i < info.used.size(); ++i) {
 		const ProgramBinding &b = info.bindings.at(info.used[i]);
 		parameters.push_back(b.parameter.empty() ? b.name : b.parameter);
@@ -952,9 +960,8 @@ void LookResolver::attach_program(LookMaterial &r_out, const SurfaceShader &p_sh
 					(cube ? "cube" : "2D") + " texture";
 			return;
 		}
-		// INFERRED: a program samples through an sRGB view when the texture's header says sRGB (R12-VG-leaf L4).
-		// Settle: the view the engine binds for a simple-surface leaf texture traced.
-		srgb |= h->srgb ? uint64_t(1) << i : 0;
+		srgb |= h->srgb && srgb_views ? uint64_t(1) << i : 0;
+		header_srgb |= h->srgb ? uint64_t(1) << i : 0;
 		textures.push_back(name);
 	}
 	bool mask_colour = false;
@@ -964,8 +971,9 @@ void LookResolver::attach_program(LookMaterial &r_out, const SurfaceShader &p_sh
 	}
 	const bool pages = !info.variants.empty() && info.variants.begin()->second->translated.terrain_pages;
 	const bool lanes = deferred && (r_out.blend != LookBlend::AlphaTest || info.alpha_cut);
+	// WHY: the plain look decodes its colour as the header says, so a raw view of an sRGB texture keeps the program.
 	if (info.target == ProgramTarget::Deferred && !mask_colour && !pages && !lanes && textures.size() == 1 &&
-			r_out.color && textures.front() == r_out.color->name) {
+			srgb == header_srgb && r_out.color && textures.front() == r_out.color->name) {
 		r_out.graph_plain = true;
 		return;
 	}

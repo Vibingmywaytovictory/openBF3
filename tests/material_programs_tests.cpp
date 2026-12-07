@@ -656,6 +656,12 @@ constexpr const char *kCensusLevels[] = { "MP_001", "MP_003", "MP_007", "MP_011"
 	"XP2_Skybar", "XP3_Alborz", "XP3_Desert", "XP3_Shield", "XP3_Valley", "XP4_FD", "XP4_Parl", "XP4_Quake",
 	"XP4_Rubble", "XP5_001", "XP5_002", "XP5_003", "XP5_004" };
 constexpr const char *kCensusMode = "TeamDeathMatchC0";
+// SOURCE: notes R13-VG-vectors LV1 and LV2: the beech leaf atlas texel (756, 384) of mip 0, with vertex blue 1 and the
+// note's Colorvariation (0.009, 0.006, 0).
+constexpr std::string_view kBeechLeafAtlas = "levels/mp_007/props/mp_007_treebeechatlas_01_d";
+constexpr uint32_t kBeechLeafTexelX = 756, kBeechLeafTexelY = 384;
+constexpr float kLeafVariationWeight = 1.0f;
+constexpr std::array<float, 3> kNoteColorVariation{ 0.009f, 0.006f, 0.0f };
 constexpr const char *kPalaceEnvmap = "levels/xp2_palace/lighting/palaceenvmap_01";
 constexpr float kEnvmapBrightShare = 0.95f;
 constexpr float kEnvmapSunDegrees = 15.0f;
@@ -1011,6 +1017,13 @@ TEST_SUITE("render-programs") {
 			size_t surfaces = 0, uncoloured = 0, bark_half = 0, no_uv = 0;
 		};
 		std::map<std::pair<std::string, uint32_t>, LeafColours> leaf_colours;
+		std::vector<uint8_t> atlas_t;
+		auto uses_atlas = [&](uint32_t p_material) {
+			const std::optional<LookMaterial> &look = plan->materials[p_material].look;
+			return look &&
+					std::find(look->graph_textures.begin(), look->graph_textures.end(), kBeechLeafAtlas) !=
+					look->graph_textures.end();
+		};
 		size_t leaf_meshes = 0;
 		std::set<uint32_t> requests;
 		for (const SceneMeshPlan &mesh : plan->meshes) {
@@ -1050,6 +1063,9 @@ TEST_SUITE("render-programs") {
 						}
 						c.t.push_back(s.colors[v * 4 + 1]);
 						c.blue.push_back(s.colors[v * 4 + 2]);
+						if (!halves && uses_atlas(mesh.surface_materials[s.material_index])) {
+							atlas_t.push_back(s.colors[v * 4 + 1]);
+						}
 					}
 				}
 			}
@@ -1118,5 +1134,79 @@ TEST_SUITE("render-programs") {
 		CHECK(std::fabs(hemisphere(away_card) - note_away) <= 0.002f);
 		CHECK(ambient_low >= hemisphere(away_card));
 		CHECK(std::fabs(frame.translucency[0] - note_add) <= 1e-3f);
+
+		const SceneMaterialPlan *beech_leaf = nullptr;
+		for (uint32_t i = 0; i < plan->materials.size(); ++i) {
+			if (beech_leaf == nullptr && leaf_material(i) && uses_atlas(i) &&
+					!bf3::core::to_lower_ascii(plan->materials[i].slot.shader).ends_with("lodpreset")) {
+				beech_leaf = &plan->materials[i];
+			}
+		}
+		REQUIRE(beech_leaf != nullptr);
+		const TranslatedProgram &leaf_program = plan->programs[size_t(beech_leaf->program)]->translated;
+		const std::vector<std::string> &bound = beech_leaf->look->graph_textures;
+		const size_t atlas_at = size_t(std::find(bound.begin(), bound.end(), kBeechLeafAtlas) - bound.begin());
+		REQUIRE(atlas_at < leaf_program.textures.size());
+		const std::string atlas_sampler = "uniform sampler2D t" + std::to_string(leaf_program.textures[atlas_at]);
+		const size_t declared = leaf_program.code.find(atlas_sampler + " ");
+		REQUIRE(declared != std::string::npos);
+		const bool decoded = leaf_program.code.substr(declared, leaf_program.code.find('\n', declared) - declared)
+									 .find("source_color") != std::string::npos;
+		CHECK(leaf_program.code.find("ALBEDO = o1.xyz * o1.xyz;") != std::string::npos);
+		bf3::core::Result<bf3::core::res::LoadedTexture> atlas =
+				bf3::core::res::load_texture((*level)->mount(), std::string(kBeechLeafAtlas));
+		REQUIRE(atlas.ok());
+		std::vector<bf3::core::res::MipSlice> atlas_mips;
+		REQUIRE(atlas->mips(atlas_mips).ok());
+		std::vector<std::array<float, 4>> atlas_texels;
+		REQUIRE((!atlas_mips.empty() && atlas_mips.front().mip == 0 &&
+				atlas_mips.front().texels(atlas->texture.format, atlas_texels)));
+		const std::array<float, 4> &texel =
+				atlas_texels[size_t(kBeechLeafTexelY) * atlas_mips.front().width + kBeechLeafTexelX];
+		const std::array<float, 4> *variation = beech_leaf->slot.vector("Colorvariation");
+		REQUIRE(variation != nullptr);
+		std::array<float, 3> sampled{}, stored{}, albedo{}, add_one{}, data_albedo{}, add_measured{};
+		std::vector<uint8_t> sorted_t;
+		std::copy_if(atlas_t.begin(), atlas_t.end(), std::back_inserter(sorted_t), [](uint8_t p_t) { return p_t > 0; });
+		std::sort(sorted_t.begin(), sorted_t.end());
+		REQUIRE(!sorted_t.empty());
+		const float measured_t = float(sorted_t[sorted_t.size() / 2]) / 255.0f;
+		for (size_t c = 0; c < 3; ++c) {
+			sampled[c] = decoded ? srgb_to_linear(texel[c]) : texel[c];
+			stored[c] = sampled[c] + kNoteColorVariation[c] * kLeafVariationWeight;
+			albedo[c] = stored[c] * stored[c];
+			add_one[c] = albedo[c] * frame.translucency[c];
+			const float data_stored = sampled[c] + (*variation)[c] * kLeafVariationWeight;
+			data_albedo[c] = data_stored * data_stored;
+			add_measured[c] = data_albedo[c] * frame.translucency[c] * measured_t;
+		}
+		std::printf(
+				"render.programs MP_007 beech leaf pixel: atlas texel (%u, %u) raw (%.4f, %.4f, %.4f) sampled %s; "
+				"with the note's Colorvariation "
+				"target 1 (%.4f, %.4f, %.4f), albedo (%.4f, %.4f, %.4f), translucency add at T 1 (%.5f, %.5f, %.5f); "
+				"the material's own Colorvariation (%.3f, %.3f, %.3f), albedo (%.4f, %.4f, %.4f); its leaf T above 0 "
+				"on %zu of %zu vertices, median of those %.3f, add "
+				"(%.5f, %.5f, %.5f)\n",
+				unsigned(kBeechLeafTexelX), unsigned(kBeechLeafTexelY), double(texel[0]), double(texel[1]),
+				double(texel[2]), decoded ? "through sRGB decode" : "raw", double(stored[0]), double(stored[1]),
+				double(stored[2]), double(albedo[0]), double(albedo[1]), double(albedo[2]), double(add_one[0]),
+				double(add_one[1]), double(add_one[2]), double((*variation)[0]), double((*variation)[1]),
+				double((*variation)[2]), double(data_albedo[0]), double(data_albedo[1]), double(data_albedo[2]),
+				sorted_t.size(), atlas_t.size(), double(measured_t), double(add_measured[0]), double(add_measured[1]),
+				double(add_measured[2]));
+		// SOURCE: notes R13-VG-vectors LV1 to LV3: sampled (0.3871, 0.3810, 0.2581) within 0.004, target 1 (0.3961,
+		// 0.3870, 0.2581), albedo (0.1569, 0.1497, 0.0666), translucency add at T 1 (0.03216, 0.02992, 0.01261).
+		const std::array<float, 3> lv1{ 0.3871f, 0.3810f, 0.2581f };
+		const std::array<float, 3> lv2{ 0.3961f, 0.3870f, 0.2581f }, lv3{ 0.1569f, 0.1497f, 0.0666f };
+		const std::array<float, 3> lv3_add{ 0.03216f, 0.02992f, 0.01261f };
+		CHECK(!decoded);
+		for (size_t c = 0; c < 3; ++c) {
+			CHECK_MESSAGE(std::fabs(sampled[c] - lv1[c]) <= 0.004f, "LV1 sampled channel " << c);
+			CHECK_MESSAGE(std::fabs(stored[c] - lv2[c]) <= 0.004f, "LV2 target 1 channel " << c);
+			CHECK_MESSAGE(std::fabs(albedo[c] - lv3[c]) <= 0.003f, "LV3 albedo channel " << c);
+			CHECK_MESSAGE(std::fabs(add_one[c] - lv3_add[c]) <= 6e-4f, "LV3 translucency add channel " << c);
+			CHECK(add_measured[c] > 0.0f);
+		}
+		CHECK(srgb == 0);
 	}
 }

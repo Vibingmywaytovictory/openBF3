@@ -16,6 +16,10 @@ namespace bf3::render {
 
 inline constexpr uint32_t kShaderDatabaseResType = 0x36F3F2C0u;
 inline constexpr uint32_t kShaderDatabaseVersion = 182;
+// SOURCE: notes R13-VG-leaf-srgb S2 and S3: a solution's flags bit of value 2 binds sRGB texture views, 1 culls none.
+// INFERRED: the byte the renderer tests is the solution record's byte 8. Settle: the record's reader traced.
+inline constexpr uint8_t kSolutionCullNone = 1;
+inline constexpr uint8_t kSolutionSrgbViews = 2;
 
 enum class SurfaceShaderType : uint8_t {
 	Opaque = 0,
