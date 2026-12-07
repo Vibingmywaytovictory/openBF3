@@ -669,6 +669,27 @@ TEST_SUITE("render-trees-unit") {
 		CHECK(godot_side::tree_soldier_sources(frame.get(), 0).empty());
 	}
 
+	TEST_CASE(
+			"render.trees.unit: R13-VG-nodes V1's blend order puts OverrideVisibility first, then ascending Priority") {
+		CHECK(render::blends_before(true, 5000, false, 1));
+		CHECK(!render::blends_before(false, 1, true, 5000));
+		CHECK(render::blends_before(true, 1, true, 2));
+		CHECK(!render::blends_before(true, 2, true, 1));
+		CHECK(render::blends_before(false, 1, false, 1001));
+		CHECK(!render::blends_before(false, 1001, false, 1001));
+		std::vector<render::LookEnvironmentKey> keys = { { "late", 1001, false }, { "override_late", 20, true },
+			{ "early", 6, false }, { "override_early", 3, true } };
+		std::stable_sort(
+				keys.begin(), keys.end(), [](const render::LookEnvironmentKey &a, const render::LookEnvironmentKey &b) {
+					return render::blends_before(a.override_visibility, a.priority, b.override_visibility, b.priority);
+				});
+		std::vector<std::string> order;
+		for (const render::LookEnvironmentKey &k : keys) {
+			order.push_back(k.name);
+		}
+		CHECK(order == std::vector<std::string>{ "override_early", "override_late", "early", "late" });
+	}
+
 	TEST_CASE("render.trees.unit: a presented detonation feeds the trees its explosion's one-frame sphere, TV4's") {
 		std::vector<core::gameplay::WeaponDef> defs(2);
 		defs[1].projectile.explosion = core::gameplay::Explosion{ .present = true };
@@ -759,12 +780,18 @@ TEST_SUITE("render-trees") {
 			REQUIRE(look.ok());
 			REQUIRE(look->base.wind);
 			size_t overriding = 0;
+			size_t excluding = 0;
 			for (const render::LookEnvironmentKey &k : look->keys) {
-				std::printf("render.trees %s visual environment %s: sort key %lld, OverrideVisibility %d\n", c.level,
-						k.name.c_str(), (long long)k.priority, int(k.override_visibility));
+				std::printf(
+						"render.trees %s visual environment %s: sort key %lld, OverrideVisibility %d, %u events in, "
+						"Disable %u, Enable %u\n",
+						c.level, k.name.c_str(), (long long)k.priority, int(k.override_visibility), k.events,
+						k.disable_events, k.enable_events);
 				overriding += k.override_visibility ? 1 : 0;
+				excluding += k.disable_events + k.enable_events;
 			}
 			CHECK(overriding == 0);
+			CHECK(excluding == 0);
 			if (std::string_view(c.level) == "MP_007") {
 				// SOURCE: notes R13-VG-nodes TV6: MP_007's one environment has sort key 1001 and OverrideVisibility
 				// false.

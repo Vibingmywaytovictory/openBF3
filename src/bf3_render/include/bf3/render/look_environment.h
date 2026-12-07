@@ -109,6 +109,10 @@ struct LookEnvironmentKey {
 	std::string name;
 	int64_t priority = 0;
 	bool override_visibility = false;
+	uint32_t events = 0;
+	// SOURCE: notes R13-VG-nodes V1: the "Disable" event sets the environment's excluded byte and "Enable" clears it.
+	uint32_t disable_events = 0;
+	uint32_t enable_events = 0;
 };
 
 struct LookEnvironment {
@@ -121,6 +125,7 @@ struct LookEnvironment {
 	std::vector<std::string> notes;
 };
 
+bool blends_before(bool p_a_override, int64_t p_a_priority, bool p_b_override, int64_t p_b_priority);
 core::Result<LookEnvironment> read_look_environment(const core::EbxResolver &p_db, const core::level::World &p_world);
 
 void decode_look_textures(const core::LevelMount &p_mount, LookEnvironment &r_env);

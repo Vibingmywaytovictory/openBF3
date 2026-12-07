@@ -256,12 +256,6 @@ struct Ve {
 	bool switched = false;
 };
 
-// SOURCE: notes R13-VG-nodes V1 and its checker: environments with OverrideVisibility blend first, then the rest in
-// ascending Priority, so at full visibility the last one wins.
-bool blends_before(bool p_a_override, int64_t p_a_priority, bool p_b_override, int64_t p_b_priority) {
-	return p_a_override != p_b_override ? p_a_override : p_a_priority < p_b_priority;
-}
-
 std::optional<LookArea> area_shape(const World &p_world, uint32_t p_scope, const EbxInstance &p_proximity) {
 	const core::level::Connections &connections = p_world.scopes.connections(p_scope);
 	std::optional<EbxInstance> polygon, box;
@@ -482,6 +476,12 @@ std::string lut_key(const LookEnvState &p_s) {
 
 }
 
+// SOURCE: notes R13-VG-nodes V1 and its checker: environments with OverrideVisibility blend first, then the rest in
+// ascending Priority, so at full visibility the last one wins.
+bool blends_before(bool p_a_override, int64_t p_a_priority, bool p_b_override, int64_t p_b_priority) {
+	return p_a_override != p_b_override ? p_a_override : p_a_priority < p_b_priority;
+}
+
 const char *look_tonemap_name(LookTonemap p_tonemap) {
 	return p_tonemap == LookTonemap::Filmic ? "Filmic" : "FilmicNeutral";
 }
@@ -645,6 +645,8 @@ core::Result<LookEnvironment> read_look_environment(const EbxResolver &p_db, con
 	LookEnvironment env;
 	read_logic_environments(p_db, p_world, env);
 	const int32_t visibility_field = core::level::field_id("Visibility");
+	const int32_t disable_event = core::level::field_id("Disable");
+	const int32_t enable_event = core::level::field_id("Enable");
 	std::vector<Ve> ves;
 	for (const PlacedObject &object : p_world.objects) {
 		if (object.kind != ObjectKind::VisualEnvironment || !object.reference || !object.entity.is_a("VisualEnvironmentEntityData")) {
@@ -676,6 +678,9 @@ core::Result<LookEnvironment> read_look_environment(const EbxResolver &p_db, con
 		for (const core::level::Connection &c : connections.event) {
 			if (c.target == ve.reference || c.target == object.entity) {
 				ve.switched = true;
+				++env.keys.back().events;
+				env.keys.back().disable_events += c.target_field == disable_event ? 1u : 0u;
+				env.keys.back().enable_events += c.target_field == enable_event ? 1u : 0u;
 			}
 		}
 		ves.push_back(std::move(ve));
