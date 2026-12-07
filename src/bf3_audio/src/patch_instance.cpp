@@ -682,7 +682,10 @@ void PatchInstance::render(uint64_t p_frame, uint32_t p_offset, uint32_t p_frame
 						if (st.hdr.active && p.outputs[ps.output].enable_hdr) {
 							target = st.hdr_send_gain(o);
 						} else {
-							target = db_to_gain(o.curve_gain_db + o.cone_db + window_db);
+							// SOURCE: notes R9-VS-hdr Rule 2 and its Checker (EnableHdr off: G0 + D + Dir + Gain, with
+							// no loudness term), so the fixed window applies to HDR outputs only.
+							const float window = p.outputs[ps.output].enable_hdr ? window_db : st.tuning.master_gain_db;
+							target = db_to_gain(o.curve_gain_db + o.cone_db + window);
 							o.send_gain = target;
 						}
 						// SOURCE: notes R-D5 reverb send (ReverbGain dB times the output's linear gain).
@@ -1264,7 +1267,8 @@ void PatchInstance::State::quiet_plugin(PluginState &r_ps, float p_rate, float p
 				if (hdr.active && p.outputs[r_ps.output].enable_hdr) {
 					target = hdr_send_gain(o);
 				} else {
-					target = db_to_gain(o.curve_gain_db + o.cone_db + p_window_db);
+					const float window = p.outputs[r_ps.output].enable_hdr ? p_window_db : tuning.master_gain_db;
+					target = db_to_gain(o.curve_gain_db + o.cone_db + window);
 					o.send_gain = target;
 				}
 				if (r_ps.reverb_send) {

@@ -4003,3 +4003,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Look: render.trees.unit checks V1's blend order with OverrideVisibility set, and render.trees counts the event connections into each placed visual environment in the scope that places it: the reader finds none, Disable or Enable included, on MP_007, MP_Subway or MP_001, so nothing sets their excluded byte there (R13-VG-nodes V1).
 * Audio: the bus-sum tap that godot.audio_ingame compares with the output leaves out the LFE bus, which the master's stereo fold-down drops.
 * Audio check: godot.audio_ingame counts a loop held unstarted below the window, and one its owner stopped before it started, as not dropped, as SoundFateLedger does (R12-VS-drops Checker).
+* Audio: non-HDR outputs play at G0 + distance + direction + Gain with no loudness window (R9-VS-hdr Rule 2, Checker); the window stays on HDR outputs only.

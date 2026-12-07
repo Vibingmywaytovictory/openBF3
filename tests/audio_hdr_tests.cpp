@@ -1488,10 +1488,10 @@ TEST_SUITE("audio-cuts") {
 
 		for (const bool hold : { false, true }) {
 			Rig rig(cut_config(512, 1, hold));
-			rig.start(Source{ 90.0f, false, true, 1, 1.0f }, 1.0f);
+			rig.start(Source{ 90.0f, true, true, 1, 1.0f }, 1.0f);
 			rig.step(4);
 			const double pa = peak_of(rig.rec.left, rig.frames() - ba::kBlockFrames, rig.frames());
-			rig.start(Source{ 91.0f, false, true, 2, 1.0f }, 1.0f);
+			rig.start(Source{ 91.0f, true, true, 2, 1.0f }, 1.0f);
 			rig.step(4);
 			const double p1 = peak_of(rig.rec.left, rig.frames() - ba::kBlockFrames, rig.frames());
 			const ba::MixerCutStats &cs = rig.mixer->cut_stats();
@@ -1501,7 +1501,7 @@ TEST_SUITE("audio-cuts") {
 			if (hold) {
 				CHECK(p1 == doctest::Approx(pa).epsilon(0.02));
 				CHECK(parks == 0);
-				rig.start(Source{ 95.0f, false, true, 3, 1.0f }, 1.0f);
+				rig.start(Source{ 95.0f, true, true, 3, 1.0f }, 1.0f);
 				rig.step(4);
 				CHECK(cs.events[size_t(ba::MixerCutKind::Pend)].load() == 1);
 				const double p2 = peak_of(rig.rec.left, rig.frames() - ba::kBlockFrames, rig.frames());
@@ -1572,7 +1572,7 @@ TEST_SUITE("audio-cuts") {
 			c.output_gain_db = 45.0f;
 			c.limit_ceiling = ceiling;
 			Rig rig(c);
-			const ba::InstanceHandle h = rig.start(Source{ 90.0f, false, true, 1 });
+			const ba::InstanceHandle h = rig.start(Source{ 90.0f, true, true, 1 });
 			rig.step(8);
 			const double peak = peak_of(rig.rec.left, 0, rig.frames());
 			const double step = max_step(rig.rec.left);
