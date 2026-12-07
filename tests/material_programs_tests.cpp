@@ -662,6 +662,7 @@ constexpr std::string_view kBeechLeafAtlas = "levels/mp_007/props/mp_007_treebee
 constexpr uint32_t kBeechLeafTexelX = 756, kBeechLeafTexelY = 384;
 constexpr float kLeafVariationWeight = 1.0f;
 constexpr std::array<float, 3> kNoteColorVariation{ 0.009f, 0.006f, 0.0f };
+constexpr std::string_view kBillboardTree = "mp_007_billboardtree_02";
 constexpr const char *kPalaceEnvmap = "levels/xp2_palace/lighting/palaceenvmap_01";
 constexpr float kEnvmapBrightShare = 0.95f;
 constexpr float kEnvmapSunDegrees = 15.0f;
@@ -1208,5 +1209,27 @@ TEST_SUITE("render-programs") {
 			CHECK(add_measured[c] > 0.0f);
 		}
 		CHECK(srgb == 0);
+
+		// SOURCE: notes R13-VG-nodes B2 and R13-VG-leaf-srgb S4: MP_007's billboard tree samples its texture raw,
+		// cuts alpha at 0.6, writes T 0 and takes its normal from the terrain atlas at the instance.
+		const auto billboard =
+				std::find_if(plan->materials.begin(), plan->materials.end(), [](const SceneMaterialPlan &p_m) {
+					return bf3::core::to_lower_ascii(p_m.slot.shader).ends_with(kBillboardTree);
+				});
+		REQUIRE(billboard != plan->materials.end());
+		REQUIRE(billboard->program >= 0);
+		const std::string &board = plan->programs[size_t(billboard->program)]->translated.code;
+		std::printf("render.programs MP_007 billboard tree: program %d, %s colour decode, alpha cut 0.6 %s, T 0 %s, "
+					"terrain-atlas normal %s\n",
+				billboard->program, board.find("source_color") == std::string::npos ? "no" : "an sRGB",
+				board.find("(-0.6)") != std::string::npos ? "yes" : "no",
+				board.find("o0.w = ((vec4(0.0") != std::string::npos ? "yes" : "no",
+				board.find("terrain_atlas1(") != std::string::npos ? "yes" : "no");
+		CHECK(board.find("source_color") == std::string::npos);
+		CHECK(board.find("(-0.6)") != std::string::npos);
+		CHECK(board.find("discard;") != std::string::npos);
+		CHECK(board.find("o0.w = ((vec4(0.0") != std::string::npos);
+		CHECK(board.find("terrain_atlas1(") != std::string::npos);
+		CHECK(board.find("cull_disabled") != std::string::npos);
 	}
 }
