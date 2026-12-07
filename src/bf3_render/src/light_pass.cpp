@@ -217,7 +217,8 @@ std::string light_pass_gloss(std::string_view p_smoothness, std::string_view p_s
 // g_keyColor.w, no Fresnel term; notes R5-VG1 3: g_keyColor.w is OutdoorLightComponentData.SunSpecularScale.
 // STAND-IN: a point or spot light's specular scale is its Godot specular amount x 0.5.
 // Settle: the local light programs read.
-// STAND-IN: the gbuffer3 x 8 radiance term of notes R5-VG1 7 is not drawn. Settle: the probe's choice (R12-VG-leaf).
+// STAND-IN: the gbuffer3 x 8 radiance term of notes R5-VG1 7 is drawn as zero, R13-VG-leaf-probe's no-probe case.
+// Settle: the frame's global probe values, Enlighten runtime output no note gives (R13-VG-leaf-probe Not found).
 // INFERRED: Godot's LIGHT_COLOR carries a factor of pi, which / PI takes back. Settle: a lit frame against the program.
 std::string light_pass_code() {
 	char lobe[256];
