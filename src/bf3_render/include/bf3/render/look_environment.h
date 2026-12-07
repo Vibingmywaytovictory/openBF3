@@ -87,6 +87,7 @@ struct LookEnvState {
 struct LookArea {
 	std::string name;
 	int64_t priority = 0;
+	bool override_visibility = false;
 	core::level::AreaVolume volume;
 	float fade = 0.0f;
 	LookEnvState state;
@@ -102,8 +103,17 @@ struct LookLogicWeight {
 	float weight = 0.0f;
 };
 
+// SOURCE: notes R13-VG-nodes V1: a placed environment's blend key is its reference object's Priority and its leading
+// flag its OverrideVisibility.
+struct LookEnvironmentKey {
+	std::string name;
+	int64_t priority = 0;
+	bool override_visibility = false;
+};
+
 struct LookEnvironment {
 	bool from_data = false;
+	std::vector<LookEnvironmentKey> keys;
 	LookEnvState base;
 	std::vector<LookArea> areas;
 	std::vector<LookLogicEnvironment> logic;

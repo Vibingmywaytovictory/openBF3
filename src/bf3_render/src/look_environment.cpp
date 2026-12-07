@@ -250,10 +250,17 @@ struct Ve {
 	const PlacedObject *object = nullptr;
 	EbxInstance reference;
 	int64_t priority = 0;
+	bool override_visibility = false;
 	std::string name;
 	std::optional<EbxInstance> proximity;
 	bool switched = false;
 };
+
+// SOURCE: notes R13-VG-nodes V1 and its checker: environments with OverrideVisibility blend first, then the rest in
+// ascending Priority, so at full visibility the last one wins.
+bool blends_before(bool p_a_override, int64_t p_a_priority, bool p_b_override, int64_t p_b_priority) {
+	return p_a_override != p_b_override ? p_a_override : p_a_priority < p_b_priority;
+}
 
 std::optional<LookArea> area_shape(const World &p_world, uint32_t p_scope, const EbxInstance &p_proximity) {
 	const core::level::Connections &connections = p_world.scopes.connections(p_scope);
@@ -652,7 +659,9 @@ core::Result<LookEnvironment> read_look_environment(const EbxResolver &p_db, con
 		ve.reference = *object.reference;
 		const std::optional<EbxValue> priority = ve.reference.get("Priority");
 		ve.priority = priority ? priority->as_i64().value_or(0) : 0;
+		ve.override_visibility = flag(ve.reference, "OverrideVisibility", false);
 		ve.name = partition_name(p_db, object.entity);
+		env.keys.push_back(LookEnvironmentKey{ ve.name, ve.priority, ve.override_visibility });
 		const core::level::Connections &connections = p_world.scopes.connections(object.scope);
 		for (const core::level::Connection &c : connections.property) {
 			if (!(c.target == ve.reference) && !(c.target == object.entity)) {
@@ -705,14 +714,16 @@ core::Result<LookEnvironment> read_look_environment(const EbxResolver &p_db, con
 			if (!found) {
 				continue;
 			}
-			// INFERRED: the base takes each component from the always-on environment of highest Priority; when every one that
-			// holds it is switched by logic, from the lowest-priority switched one. Settle: a note on environment priority.
+			// INFERRED: when every environment that holds a component is switched by logic, the base takes it from the
+			// lowest-priority switched one. Settle: a note on logic-switched environments at the start of a round.
 			bool better = best == nullptr;
 			if (!better) {
 				if (best->switched != ve.switched) {
 					better = !ve.switched;
 				} else {
-					better = ve.switched ? ve.priority < best->priority : ve.priority > best->priority;
+					better = ve.switched ? ve.priority < best->priority
+										 : blends_before(best->override_visibility, best->priority,
+												   ve.override_visibility, ve.priority);
 				}
 			}
 			if (better) {
@@ -761,6 +772,7 @@ core::Result<LookEnvironment> read_look_environment(const EbxResolver &p_db, con
 		}
 		area->name = ve.name;
 		area->priority = ve.priority;
+		area->override_visibility = ve.override_visibility;
 		size_t seen = 0, read = 0;
 		for (const EbxInstance &c : p_db.follow_all(ve.object->entity.data(), "Components")) {
 			if (++seen > kMaxComponents) {
@@ -774,8 +786,9 @@ core::Result<LookEnvironment> read_look_environment(const EbxResolver &p_db, con
 		}
 		env.areas.push_back(std::move(*area));
 	}
-	// INFERRED: areas blend over the base in ascending Priority. Settle: a retail frame where areas overlap.
-	std::stable_sort(env.areas.begin(), env.areas.end(), [](const LookArea &a, const LookArea &b) { return a.priority < b.priority; });
+	std::stable_sort(env.areas.begin(), env.areas.end(), [](const LookArea &a, const LookArea &b) {
+		return blends_before(a.override_visibility, a.priority, b.override_visibility, b.priority);
+	});
 	return env;
 }
 

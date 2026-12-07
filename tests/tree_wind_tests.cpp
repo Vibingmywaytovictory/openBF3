@@ -669,6 +669,19 @@ TEST_SUITE("render-trees") {
 			core::Result<render::LookEnvironment> look = render::read_look_environment((*loaded)->db(), **world);
 			REQUIRE(look.ok());
 			REQUIRE(look->base.wind);
+			size_t overriding = 0;
+			for (const render::LookEnvironmentKey &k : look->keys) {
+				std::printf("render.trees %s visual environment %s: sort key %lld, OverrideVisibility %d\n", c.level,
+						k.name.c_str(), (long long)k.priority, int(k.override_visibility));
+				overriding += k.override_visibility ? 1 : 0;
+			}
+			CHECK(overriding == 0);
+			if (std::string_view(c.level) == "MP_007") {
+				// SOURCE: notes R13-VG-nodes TV6: MP_007's one environment has sort key 1001 and OverrideVisibility
+				// false.
+				REQUIRE(look->keys.size() == 1);
+				CHECK(look->keys[0].priority == 1001);
+			}
 			CHECK(look->base.wind_direction == doctest::Approx(c.direction));
 			CHECK(look->base.wind_strength == doctest::Approx(c.strength));
 
