@@ -751,6 +751,9 @@ void Bf3LevelSession::game_presented(double p_delta, uint64_t p_now_ns) {
 		return;
 	}
 	Game &g = *game_;
+	if (g.audio != nullptr) {
+		g.audio->set_state_follower(loading_music_.mixer());
+	}
 
 	g.events.clear();
 	{

@@ -1,8 +1,6 @@
 #include "bf3/client_audio/area_beds.h"
 
 #include "bf3/audio/audio_load.h"
-#include "bf3/core/audio/sound_patch_config.h"
-#include "bf3/core/gameplay/work_budget.h"
 #include "bf3/core/level/level.h"
 #include "bf3/core/util/splitmix64.h"
 
@@ -14,39 +12,6 @@ namespace bf3::audio {
 namespace ca = core::audio;
 
 namespace {
-
-core::Result<std::shared_ptr<const ca::SoundProgram>> bed_program(
-		const core::EbxResolver &p_db, const core::Guid &p_sound) {
-	const core::EbxPartition *part = p_db.partition(p_sound);
-	if (part == nullptr) {
-		return core::make_error("area bed " + p_sound.to_string() + ": not on the level");
-	}
-	core::gameplay::WorkBudget budget;
-	if (part->primary().is_a("SoundPatchAsset")) {
-		core::Result<ca::SoundProgram> prog = ca::compile_sound_patch(p_db, *part, ca::CompileOptions{}, budget);
-		if (!prog) {
-			return prog.error();
-		}
-		return std::shared_ptr<const ca::SoundProgram>(std::make_shared<ca::SoundProgram>(std::move(*prog)));
-	}
-	core::Result<ca::SoundPatchConfiguration> config = ca::read_sound_patch_configuration(p_db, *part);
-	if (!config) {
-		return config.error();
-	}
-	const core::EbxPartition *patch = p_db.partition(config->patch);
-	if (patch == nullptr) {
-		return core::make_error(config->name + ": its patch is not on the level");
-	}
-	core::Result<ca::SoundProgram> prog = ca::compile_sound_patch(p_db, *patch, ca::CompileOptions{}, budget);
-	if (!prog) {
-		return core::make_error(config->name + ": " + prog.error().message);
-	}
-	core::Result<ca::SoundProgram> configured = ca::configure_sound_program(std::move(*prog), *config);
-	if (!configured) {
-		return configured.error();
-	}
-	return std::shared_ptr<const ca::SoundProgram>(std::make_shared<ca::SoundProgram>(std::move(*configured)));
-}
 
 float amplitude_input(const ca::SoundProgram &p_program) {
 	for (const ca::SoundInput &in : p_program.inputs) {
@@ -75,7 +40,7 @@ core::Result<std::shared_ptr<const AreaBedAssets>> load_area_beds(const core::In
 			continue;
 		}
 		tried.push_back(a.sound);
-		core::Result<std::shared_ptr<const ca::SoundProgram>> prog = bed_program(db, a.sound);
+		core::Result<std::shared_ptr<const ca::SoundProgram>> prog = compile_sound_asset(db, a.sound);
 		if (!prog) {
 			++out->failures;
 			out->errors.push_back(prog.error().message);

@@ -15,3 +15,9 @@ godot_run(SKIP_WITHOUT_INSTALL TIMEOUT 115 HEADER "${LEVEL} TeamDeathMatch0"
         "--audio-areas-points=${points}" --bots=0 --deploy-screen=0 --preround=0 --min-players=1 "--bf3-cache=${cache}")
 godot_require_pass("AUDIO AREAS: PASS")
 godot_require_pass("\\[level\\] install unchanged: yes")
+if(LEVEL STREQUAL "MP_Subway")
+    # SOURCE: notes R13-SS-loading Rule 1 and 5 (MP_Subway's LoadingMusicPath is MP15's config, started while the level
+    # loads and stopped once it is in).
+    godot_require_pass("\\[audio\\] loading music: sound/levels/mp15/music/mp15_music_loading_01_patchconfig started")
+    godot_require_pass("\\[audio\\] loading music: sound/levels/mp15/music/mp15_music_loading_01_patchconfig stopped")
+endif()

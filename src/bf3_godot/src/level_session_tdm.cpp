@@ -1270,7 +1270,9 @@ bool Bf3LevelSession::tdm_frame(uint64_t p_now_ns, [[maybe_unused]] double p_del
 			return true;
 		}
 	}
-	if (m.audio_ingame_on && r_game.audio != nullptr && !m.finished) {
+	// WHY: the check compares Godot's Master bus with the game mixer, so it starts once the loading music's own player
+	// has faded out.
+	if (m.audio_ingame_on && r_game.audio != nullptr && !m.finished && !loading_music_.playing()) {
 		if (m.audio_ingame == nullptr) {
 			AudioIngamePhase phase = AudioIngamePhase::Mix;
 			if (!parse_audio_ingame_phase(user_arg_value("audio-ingame-phase"), phase)) {

@@ -4007,3 +4007,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Audio: a SoundPatchConfiguration's Loudness replaces the patch's only when above 0 (R13-SS-states Rule 4c).
 * Audio: SendNodeData writes its target parameter and the sampler's Position counts every loop pass, so the Menu drone plays at -28 dB from about 1 s after Enter (R13-SS-drone); audio.states.spawn_screen measures it (silent on 81b114627).
 * Audio: sound states run by R13-SS-states (timers, Duration, FadeSound gain, the lowest cutoff on the master low-pass), mixer presets apply through MixGroupMix in MixerCore, and Dead follows the local soldier's death and new soldier (R13-SS-drivers Rule 1).
+* Audio: the level's loading music (UILevelDescriptionComponent.LoadingMusicPath) plays on its own mixer while the level loads and fades out over 6 s once it is in (R13-SS-loading); audio.loading_music lists it for all 29 shipped levels.

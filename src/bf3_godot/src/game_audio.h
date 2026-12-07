@@ -110,6 +110,7 @@ public:
 	const audio::AreaFeedStats &area_feed() const;
 	void set_ir_reverbs(const sim::logic::IrReverbNatives *p_reverbs);
 	void set_sound_states(const host::SoundStateFeed *p_feed);
+	void set_state_follower(audio::MixerCore *p_follower);
 	const audio::SoundStateAudio &sound_states() const;
 	const audio::IrReverbFeedStats &ir_feed() const;
 	const audio::AreaBeds &area_beds() const;

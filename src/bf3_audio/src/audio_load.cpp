@@ -1,5 +1,6 @@
 #include "bf3/audio/audio_load.h"
 
+#include "bf3/core/audio/sound_patch_config.h"
 #include "bf3/core/gameplay/work_budget.h"
 
 #include <set>
@@ -71,4 +72,36 @@ core::Result<std::vector<ca::SoundWaveInfo>> read_program_waves(const core::EbxR
 	return out;
 }
 
+core::Result<std::shared_ptr<const ca::SoundProgram>> compile_sound_asset(
+		const core::EbxResolver &p_db, const core::Guid &p_sound) {
+	const core::EbxPartition *part = p_db.partition(p_sound);
+	if (part == nullptr) {
+		return core::make_error("sound " + p_sound.to_string() + ": not in the database");
+	}
+	core::gameplay::WorkBudget budget;
+	if (part->primary().is_a("SoundPatchAsset")) {
+		core::Result<ca::SoundProgram> prog = ca::compile_sound_patch(p_db, *part, ca::CompileOptions{}, budget);
+		if (!prog) {
+			return prog.error();
+		}
+		return std::shared_ptr<const ca::SoundProgram>(std::make_shared<ca::SoundProgram>(std::move(*prog)));
+	}
+	core::Result<ca::SoundPatchConfiguration> config = ca::read_sound_patch_configuration(p_db, *part);
+	if (!config) {
+		return config.error();
+	}
+	const core::EbxPartition *patch = p_db.partition(config->patch);
+	if (patch == nullptr) {
+		return core::make_error(config->name + ": its patch is not in the database");
+	}
+	core::Result<ca::SoundProgram> prog = ca::compile_sound_patch(p_db, *patch, ca::CompileOptions{}, budget);
+	if (!prog) {
+		return core::make_error(config->name + ": " + prog.error().message);
+	}
+	core::Result<ca::SoundProgram> configured = ca::configure_sound_program(std::move(*prog), *config);
+	if (!configured) {
+		return configured.error();
+	}
+	return std::shared_ptr<const ca::SoundProgram>(std::make_shared<ca::SoundProgram>(std::move(*configured)));
+}
 }

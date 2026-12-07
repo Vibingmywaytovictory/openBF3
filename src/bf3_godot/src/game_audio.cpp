@@ -169,6 +169,7 @@ struct Bf3GameAudio::Impl {
 	const host::SoundStateFeed *state_feed_bound = nullptr;
 	uint64_t state_cursor = 0;
 	ba::LocalSoundStates local_states;
+	ba::MixerCore *state_follower = nullptr;
 	float lowest_cutoff_hz = ba::kSoundStateOpenHz;
 	float lowest_game_gain_db = 0.0f;
 	float lowest_music_gain_db = 0.0f;
@@ -730,6 +731,10 @@ const audio::AreaBeds &Bf3GameAudio::area_beds() const {
 	return impl_->beds;
 }
 
+void Bf3GameAudio::set_state_follower(audio::MixerCore *p_follower) {
+	impl_->state_follower = p_follower;
+}
+
 std::optional<float> Bf3GameAudio::mixer_value(uint32_t p_name_hash) const {
 	return impl_->mixer != nullptr ? impl_->mixer->mixer_value(p_name_hash) : std::nullopt;
 }
@@ -870,6 +875,8 @@ void Bf3GameAudio::shutdown() {
 	m.deaths.reset();
 	m.vehicles.reset();
 	m.vehicle_triggers.reset();
+	m.states.set_follower(nullptr);
+	m.state_follower = nullptr;
 	m.states.set_assets(m.state_assets);
 	m.state_feed = nullptr;
 	m.state_feed_bound = nullptr;
@@ -1028,6 +1035,7 @@ template <class Impl> void drain_mixer_events(Impl &r_m, const Bf3GameAudio &p_a
 
 template <class Impl>
 void step_sound_states(Impl &r_m, const ba::ListenerState &p_listener, float p_dt, bool p_own_alive) {
+	r_m.states.set_follower(r_m.state_follower);
 	if (r_m.state_feed != r_m.state_feed_bound) {
 		r_m.states.stop_all(*r_m.mixer);
 		r_m.state_feed_bound = r_m.state_feed;

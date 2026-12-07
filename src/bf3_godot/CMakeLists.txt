@@ -179,6 +179,11 @@ target_sources(bf3_godot PRIVATE
 )
 
 target_sources(bf3_godot PRIVATE
+    src/loading_music_player.cpp
+    src/loading_music_player.h
+)
+
+target_sources(bf3_godot PRIVATE
     src/game_fx.cpp
     src/fx_decals.cpp
     src/fx_decals.h

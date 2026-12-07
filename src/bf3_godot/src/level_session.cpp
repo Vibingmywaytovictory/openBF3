@@ -1,5 +1,6 @@
 #include "level_session.h"
 
+#include "bf3_localisation.h"
 #include "godot_cache.h"
 #include "godot_util.h"
 #include "match_host.h"
@@ -149,6 +150,7 @@ void Bf3LevelSession::shutdown() {
 	}
 	shut_down_ = true;
 	stop_.store(true, std::memory_order_release);
+	loading_music_.shutdown();
 	if (lanes_ != nullptr) {
 		lanes_->cancel();
 	}
@@ -1024,6 +1026,7 @@ void Bf3LevelSession::try_done() {
 	progress_.begin(host::LoadStage::Done);
 	progress_.end(host::LoadStage::Done);
 	loading_.remove(double(timings_.done_us) / 1e6);
+	loading_music_.entered_ingame(double(timings_.done_us) / 1e6);
 	set_loading_display(false);
 	if (!mapper_.scripted() && !headless_) {
 		mapper_.set_capture(true);
@@ -1176,6 +1179,13 @@ void Bf3LevelSession::_process(double p_delta) {
 		client_->set_input(mapper_.sample());
 		game_presented(p_delta, now_ns);
 	}
+	if (!headless_ && !loading_music_.requested()) {
+		if (const Bf3Localisation *loc = Bf3Localisation::current();
+				loc != nullptr && loc->is_loaded() && loc->install()) {
+			loading_music_.request(this, loc->install(), level_, double(now_us()) / 1e6);
+		}
+	}
+	loading_music_.update(double(now_us()) / 1e6);
 	loading_.update(double(now_us()) / 1e6, progress_);
 	try_done();
 	if (!done_) {

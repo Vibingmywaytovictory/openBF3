@@ -4,6 +4,7 @@
 #include "input_mapper.h"
 #include "level_lights.h"
 #include "level_upload.h"
+#include "loading_music_player.h"
 #include "look_bridge.h"
 #include "memory_report.h"
 #include "native_loading.h"
@@ -226,6 +227,7 @@ private:
 	InputMapper mapper_;
 	FpCamera cameras_;
 	NativeLoading loading_;
+	LoadingMusicPlayer loading_music_;
 	godot::DirectionalLight3D *sun_ = nullptr;
 	godot::WorldEnvironment *environment_ = nullptr;
 	LookBridge look_;

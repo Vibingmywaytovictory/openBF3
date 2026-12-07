@@ -7,6 +7,7 @@
 #include "bf3/audio/voice_cull.h"
 #include "bf3/audio/weapon_audio.h"
 #include "bf3/client_audio/game_audio_frame.h"
+#include "bf3/client_audio/loading_music.h"
 #include "bf3/client_audio/local_sound_states.h"
 #include "bf3/client_audio/sound_fate_ledger.h"
 #include "bf3/client_audio/sound_state_audio.h"
@@ -746,5 +747,60 @@ TEST_SUITE("audio-states") {
 				CHECK(std::fabs(menu - open) < 0.1);
 			}
 		}
+	}
+	TEST_CASE("the deploy screen's Menu preset reaches the loading music's own mixer: CinematicMusic -6 dB under it "
+			  "(R13-SS-loading Rule 3, R13-SS-states Rule 5)") {
+		StatesFixture *f = states_fixture();
+		if (f == nullptr) {
+			return;
+		}
+		core::Result<std::shared_ptr<const ba::LoadingMusicAssets>> music =
+				ba::load_loading_music(*f->mount.install, "MP_007", 0, true);
+		REQUIRE_MESSAGE(music.ok(), (music.ok() ? std::string() : music.error().message));
+		REQUIRE(*music != nullptr);
+		const ba::GameMixerSizes sizes = ba::game_mixer_sizes(f->tuning, 0, 8);
+		ba::MixerConfig mc = ba::game_mixer_config(f->tuning, sizes, 256);
+		ba::apply_mixer_a3((*music)->a3, mc);
+		mc.mix_groups = (*music)->groups;
+		ba::MixerCore loading(mc);
+		SumCapture sum;
+		loading.set_sum_tap(&sum);
+		ba::LoadingMusic player;
+		REQUIRE(player.start(loading, *music, f->tuning));
+		StateRig rig(*f);
+		rig.states.set_follower(&loading);
+		std::vector<float> buffer(size_t(ba::kMixRate / 30) * 2);
+		const auto run = [&](int p_updates) {
+			for (int u = 0; u < p_updates; ++u) {
+				rig.update();
+				loading.mix(buffer.data(), ba::kMixRate / 30);
+			}
+		};
+		float loop_s = 0.0f;
+		const std::vector<float> wave = decode_wave(*(*music)->bank, "mp07_music_loading_01", loop_s);
+		const auto level_db = [&](double p_from, double p_to) {
+			const size_t a = size_t(p_from * ba::kMixRate) * 2, n = size_t((p_to - p_from) * ba::kMixRate) * 2;
+			REQUIRE(a + n <= sum.samples.size());
+			REQUIRE(a + n <= wave.size());
+			const double out = rms(std::span<const float>(sum.samples).subspan(a, n));
+			const double in = rms(std::span<const float>(wave).subspan(a, n));
+			return 20.0 * std::log10(std::max(out, 1.0e-12) / std::max(in, 1.0e-12));
+		};
+		run(60);
+		const double before = level_db(1.0, 2.0);
+		REQUIRE(rig.states.enable(rig.mixer, "Menu", f->tuning, rig.listener));
+		run(30);
+		const std::optional<uint16_t> cinematic = f->states->groups->index_named("CinematicMusic");
+		REQUIRE(cinematic.has_value());
+		const double under = level_db(2.3, 3.0);
+		std::printf("audio.states.spawn_screen: MP_007's loading music %.2f dB before Menu, %.2f dB under it; "
+					"CinematicMusic %.1f dB on the loading mixer\n",
+				before, under, double(loading.mix_group_gain_db(*cinematic)));
+		// SOURCE: notes R13-SS-vectors V1 (under the Menu state CinematicMusic is -6 dB after 0.1 s, so the loading
+		// music reads -13 dB + 20 log10(amplitude)).
+		CHECK(loading.mix_group_gain_db(*cinematic) == doctest::Approx(-6.0f));
+		CHECK(before == doctest::Approx(-7.0).epsilon(0.02));
+		CHECK(under - before == doctest::Approx(-6.0).epsilon(0.05));
+		rig.states.set_follower(nullptr);
 	}
 }
