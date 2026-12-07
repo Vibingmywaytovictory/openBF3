@@ -943,7 +943,14 @@ void AudioIngameCheck::analyse(Bf3GameAudio &r_audio) {
 			++c.reasons["requested, never started or dropped"];
 		}
 		const std::string scope(r_audio.scope_name(f.scope));
-		if (f.cull != 0 && !f.dropped_while_parked) {
+		// SOURCE: notes R12-VS-drops Checker (a loop below the window at its request is held, unstarted, and its
+		// owner's stop cancels it: neither is a drop, as SoundFateLedger counts them).
+		const bool held = !f.started && f.parks > 0 && f.park == uint8_t(ba::CullVerdict::Precull);
+		if (held) {
+			++c.reasons[f.cull == uint8_t(ba::CullVerdict::Pending)
+							? "not dropped: stopped by its owner before it started"
+							: "not dropped: held unstarted below the window"];
+		} else if (f.cull != 0 && !f.dropped_while_parked) {
 			(data_reason(f.cull) ? c.data_drops : c.other_drops) += 1;
 			++c.reasons["dropped: " + reason_text(f.cull, scope)];
 		} else if (f.dropped_while_parked) {
