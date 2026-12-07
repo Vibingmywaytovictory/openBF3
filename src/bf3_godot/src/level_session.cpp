@@ -1138,7 +1138,8 @@ void Bf3LevelSession::_process(double p_delta) {
 		const Camera3D *camera = get_viewport() != nullptr ? get_viewport()->get_camera_3d() : nullptr;
 		look_.update(upload_, camera != nullptr ? camera->get_global_position() : Vector3());
 		trees_.update(upload_, look_.plan(), look_.frame() ? &*look_.frame() : nullptr,
-				camera != nullptr ? camera->get_global_position() : Vector3(), p_delta);
+				camera != nullptr ? camera->get_global_position() : Vector3(), p_delta,
+				tree_soldier_sources(frame_.get(), now_ns));
 		if (drawn_diagonal_ > 0.0f) {
 			const float view_distance = look_.view_distance(drawn_diagonal_);
 			if (view_distance != view_distance_) {

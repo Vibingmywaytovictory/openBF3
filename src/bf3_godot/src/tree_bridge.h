@@ -12,12 +12,20 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
+
+namespace bf3::host {
+struct PresentationFrame;
+}
 
 namespace bf3::godot_side {
 
 class LevelUpload;
+
+std::vector<bf3::render::TreeInfluence> tree_soldier_sources(
+		const bf3::host::PresentationFrame *p_frame, uint64_t p_now_ns);
 
 class TreeBridge {
 public:
@@ -27,7 +35,8 @@ public:
 	TreeBridge &operator=(const TreeBridge &) = delete;
 
 	void update(const LevelUpload &p_upload, const std::shared_ptr<const bf3::render::LevelScenePlan> &p_plan,
-			const bf3::render::LookFrame *p_look, const godot::Vector3 &p_camera, double p_delta);
+			const bf3::render::LookFrame *p_look, const godot::Vector3 &p_camera, double p_delta,
+			std::span<const bf3::render::TreeInfluence> p_sources = {});
 	void free_all();
 
 	std::string describe() const;
@@ -58,6 +67,8 @@ private:
 	std::vector<float> step_us_;
 	std::vector<float> upload_us_;
 	uint64_t step_frames_ = 0;
+	uint64_t sources_fed_ = 0;
+	uint64_t records_taken_ = 0;
 };
 
 }

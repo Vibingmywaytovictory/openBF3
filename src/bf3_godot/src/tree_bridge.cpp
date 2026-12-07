@@ -4,6 +4,8 @@
 #include "level_upload.h"
 
 #include "bf3/core/util/percentile.h"
+#include "bf3/host/client_session.h"
+#include "bf3/host/presented_vehicle.h"
 #include "bf3/render/tree_skin.h"
 
 #include <godot_cpp/classes/image.hpp>
@@ -32,6 +34,28 @@ float micros(Clock::time_point p_from, Clock::time_point p_to) {
 	return std::chrono::duration<float, std::micro>(p_to - p_from).count();
 }
 
+}
+
+// INFERRED: every living soldier, the local one too, is a source; seated ones are not. Settle: the soldier code that
+// registers the source traced (notes R13-VG-nodes L1 names its owner inferred-strong).
+std::vector<render::TreeInfluence> tree_soldier_sources(const host::PresentationFrame *p_frame, uint64_t p_now_ns) {
+	std::vector<render::TreeInfluence> out;
+	if (p_frame == nullptr || !p_frame->valid) {
+		return out;
+	}
+	const auto at = [](const bf3::sim::Vec3 &p_v) { return bf3::core::Vec3{ p_v[0], p_v[1], p_v[2] }; };
+	if (host::present_own_alive(*p_frame)) {
+		out.push_back(render::soldier_influence(at(p_frame->own_curr.position)));
+	}
+	std::array<host::PresentedSoldier, bf3::net::kMaxSlots> others{};
+	const size_t n = host::present_others(*p_frame, p_now_ns, others);
+	const std::span<const host::PresentedVehicle> vehicles(p_frame->vehicles.data(), p_frame->vehicle_count);
+	for (size_t i = 0; i < n; ++i) {
+		if (others[i].mode != bf3::sim::MoveMode::Dead && !host::vehicle_seat_of(vehicles, others[i].slot)) {
+			out.push_back(render::soldier_influence(at(others[i].position)));
+		}
+	}
+	return out;
 }
 
 TreeBridge::~TreeBridge() {
@@ -64,6 +88,8 @@ void TreeBridge::free_all() {
 	step_us_.clear();
 	upload_us_.clear();
 	step_frames_ = 0;
+	sources_fed_ = 0;
+	records_taken_ = 0;
 }
 
 uint32_t TreeBridge::place_bones(size_t p_bones) {
@@ -102,7 +128,8 @@ void TreeBridge::upload_bones() {
 }
 
 void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const render::LevelScenePlan> &p_plan,
-		const render::LookFrame *p_look, const Vector3 &p_camera, double p_delta) {
+		const render::LookFrame *p_look, const Vector3 &p_camera, double p_delta,
+		std::span<const render::TreeInfluence> p_sources) {
 	if (p_plan != plan_) {
 		free_all();
 		plan_ = p_plan;
@@ -138,12 +165,18 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 	if (!texels_.is_empty()) {
 		texel_data_ = reinterpret_cast<float *>(texels_.ptrw());
 	}
-	forest_->frame(float(p_delta), { float(p_camera.x), float(p_camera.y), float(p_camera.z) },
-			render::tree_wind({}, level), [&](size_t p_tree) {
+	forest_->frame(
+			float(p_delta), { float(p_camera.x), float(p_camera.y), float(p_camera.z) }, render::tree_wind({}, level),
+			[&](size_t p_tree) {
 				if (first_bone_[p_tree] >= 0) {
 					pose(p_upload, p_tree);
 				}
-			});
+			},
+			p_sources);
+	sources_fed_ += p_sources.size();
+	for (size_t t = 0; t < forest_->trees() && !p_sources.empty(); ++t) {
+		records_taken_ += forest_->influences(t).size();
+	}
 	RenderingServer *rs = RenderingServer::get_singleton();
 	bool moved_any = false;
 	for (size_t t = 0; t < forest_->trees(); ++t) {
@@ -237,19 +270,21 @@ std::string TreeBridge::describe() const {
 		}
 	}
 	std::sort(travel.begin(), travel.end());
-	char line[768];
+	char line[1024];
 	std::snprintf(line, sizeof(line),
 			"[trees] %zu trees, %zu active, %zu posed skeletons, %llu steps, %llu poses, %llu bounds set; wind fed %s "
 			"%.3f degrees at "
 			"%.2f; bone travel since first posed over %zu trees: median %.3f m, largest %.3f m; main thread over %zu "
-			"step frames: p50 %.0f us, p99 %.0f us, of which the upload p50 %.0f us, p99 %.0f us, %lld bytes each",
+			"step frames: p50 %.0f us, p99 %.0f us, of which the upload p50 %.0f us, p99 %.0f us, %lld bytes each; "
+			"local influences: %llu sources fed, %llu records taken, %llu steps pushed",
 			forest_ != nullptr ? forest_->trees() : size_t(0), forest_ != nullptr ? forest_->active() : size_t(0),
 			skeletons, (unsigned long long)(forest_ != nullptr ? forest_->steps() : 0), (unsigned long long)posed_,
 			(unsigned long long)bounds_set_, fed_level_ ? "level" : "none", double(fed_.direction_degrees),
 			double(fed_.strength), travel.size(), travel.empty() ? 0.0 : double(travel[travel.size() / 2]),
 			travel.empty() ? 0.0 : double(travel.back()), size_t(step_frames_), rank_above(step_us_, 0.5),
 			rank_above(step_us_, 0.99), rank_above(upload_us_, 0.5), rank_above(upload_us_, 0.99),
-			(long long)texels_.size());
+			(long long)texels_.size(), (unsigned long long)sources_fed_, (unsigned long long)records_taken_,
+			(unsigned long long)(forest_ != nullptr ? forest_->influenced_steps() : 0));
 	return line;
 }
 
