@@ -97,7 +97,11 @@ Result<SoundProgram> configure_sound_program(SoundProgram p_patch, const SoundPa
 		in->default_value = prm.value;
 	}
 	p_patch.name = p_config.name;
-	p_patch.loudness_db = p_config.loudness_db;
+	// SOURCE: notes R13-SS-states Rule 4c and its Checker (Loudness is the configuration's when it is above 0, else the
+	// patch's).
+	if (p_config.loudness_db > 0.0f) {
+		p_patch.loudness_db = p_config.loudness_db;
+	}
 	BF3_TRY(validate_sound_program(p_patch));
 	return p_patch;
 }
