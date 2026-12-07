@@ -266,6 +266,7 @@ void GameVehicles::step(
 		const host::PresentationFrame &p_frame, uint64_t p_now_ns, uint8_t p_own_slot, Bf3GameFx *p_fx) {
 	own_.reset();
 	seated_.clear();
+	wreck_sources_.clear();
 	if (root_ == nullptr || ObjectDB::get_instance(root_id_) == nullptr || level_ == nullptr) {
 		return;
 	}
@@ -292,6 +293,12 @@ void GameVehicles::step(
 		placed[v.spawner] = { body, to_vector(v.linear_velocity) };
 		if (wreck.explosion) {
 			++stats_.wrecks;
+			// INFERRED: the wreck's explosion source sits at the body origin, where its DetonationEffect starts.
+			// Settle: where the vehicle's Explosion entity is spawned.
+			if (const std::optional<render::TreeInfluence> source = tree_explosion_source(level_->kinds[kind].explosion,
+						core::Vec3{ float(body.origin.x), float(body.origin.y), float(body.origin.z) })) {
+				wreck_sources_.push_back(*source);
+			}
 			if (p_fx != nullptr && !level_->kinds[kind].explosion_effect.empty() &&
 					!p_fx->start_effect(level_->kinds[kind].explosion_effect, to_fx_transform(body))) {
 				++stats_.fx_failures;

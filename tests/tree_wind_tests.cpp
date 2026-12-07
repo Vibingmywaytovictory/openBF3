@@ -668,6 +668,71 @@ TEST_SUITE("render-trees-unit") {
 		frame->vehicles[0].occupants[1] = 3;
 		CHECK(godot_side::tree_soldier_sources(frame.get(), 0).empty());
 	}
+
+	TEST_CASE("render.trees.unit: a presented detonation feeds the trees its explosion's one-frame sphere, TV4's") {
+		std::vector<core::gameplay::WeaponDef> defs(2);
+		defs[1].projectile.explosion = core::gameplay::Explosion{ .present = true };
+		defs[1].projectile.explosion.shockwave_radius = 5.0f;
+		defs[1].projectile.explosion.shockwave_impulse = 200.0f;
+		defs[1].projectile.dud_explosion = core::gameplay::Explosion{ .present = true };
+		defs[1].projectile.dud_explosion.shockwave_radius = 1.0f;
+		std::vector<core::gameplay::WeaponDef> vehicle_defs(1);
+		vehicle_defs[0].projectile.explosion = defs[1].projectile.explosion;
+		const auto detonation = [](uint16_t p_def, uint8_t p_flags, const Vec3 &p_at) {
+			present::PresentEvent e;
+			e.kind = present::PresentKind::Detonation;
+			e.def = p_def;
+			e.flags = p_flags;
+			e.pos[0] = p_at.x;
+			e.pos[1] = p_at.y;
+			e.pos[2] = p_at.z;
+			return e;
+		};
+		const std::vector<present::PresentEvent> events = { detonation(1, 0, Vec3{ 30.0f, 0.0f, 0.0f }),
+			detonation(0, 0, Vec3{}), detonation(1, present::flags::kDud, Vec3{ 1.0f, 0.0f, 0.0f }),
+			detonation(2, 0, Vec3{ 2.0f, 0.0f, 0.0f }), detonation(3, 0, Vec3{}) };
+		std::vector<render::TreeInfluence> sources;
+		godot_side::tree_detonation_sources(events, defs, vehicle_defs, sources);
+		REQUIRE(sources.size() == 3);
+		// SOURCE: notes R13-VG-nodes TV4: ShockwaveRadius 5 and ShockwaveImpulse 200 give a kind 4 record of radius
+		// 20 m and strength 5.3.
+		CHECK(sources[0].kind == render::TreeInfluenceKind::Explosion);
+		CHECK(sources[0].radius == doctest::Approx(20.0f));
+		CHECK(sources[0].strength == doctest::Approx(5.3f));
+		CHECK(vec::length(vec::sub(sources[0].centre, Vec3{ 30.0f, 0.0f, 0.0f })) == 0.0f);
+		CHECK(sources[1].radius == doctest::Approx(12.0f));
+		CHECK(sources[1].strength == doctest::Approx(0.3f));
+		CHECK(sources[2].radius == doctest::Approx(20.0f));
+		CHECK(vec::length(vec::sub(sources[2].centre, Vec3{ 2.0f, 0.0f, 0.0f })) == 0.0f);
+
+		core::level::LevelTransform far_tree;
+		far_tree.trans = Vec3{ 40.0f, 0.0f, 0.0f };
+		render::TreeForest forest({ chain_rig() }, { render::TreePlacement{ 0, far_tree } });
+		const render::TreeWind calm{};
+		const Vec3 away{ 1000.0f, 0.0f, 0.0f };
+		forest.frame(render::kTreeStep, Vec3{ 40.0f, 0.0f, 0.0f }, calm);
+		REQUIRE(forest.sim(0) != nullptr);
+		const uint64_t pushed = forest.influenced_steps();
+		forest.frame(render::kTreeStep, away, calm, {}, std::span(sources.data(), 1));
+		REQUIRE(forest.influences(0).size() == 1);
+		CHECK(forest.influences(0)[0].kind == render::TreeInfluenceKind::Explosion);
+		CHECK(forest.influenced_steps() > pushed);
+		forest.frame(render::kTreeStep, away, calm);
+		CHECK(forest.influences(0).empty());
+
+		// INFERRED: a frame too short for a 0.015 s step takes the one-frame record and pushes nothing with it.
+		// Settle: whether R13-VG-nodes L2's clear after a frame's steps also runs on a frame with none.
+		render::TreeForest short_frames({ chain_rig() }, { render::TreePlacement{ 0, far_tree } });
+		short_frames.frame(render::kTreeStep, Vec3{ 40.0f, 0.0f, 0.0f }, calm);
+		REQUIRE(short_frames.sim(0) != nullptr);
+		const uint64_t before = short_frames.influenced_steps();
+		short_frames.frame(0.25f * render::kTreeStep, away, calm, {}, std::span(sources.data(), 1));
+		CHECK(short_frames.influences(0).size() == 1);
+		CHECK(short_frames.influenced_steps() == before);
+		short_frames.frame(render::kTreeStep, away, calm);
+		CHECK(short_frames.influences(0).empty());
+		CHECK(short_frames.influenced_steps() == before);
+	}
 }
 
 TEST_SUITE("render-trees") {

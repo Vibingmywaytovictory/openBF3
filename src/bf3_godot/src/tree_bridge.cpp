@@ -66,6 +66,12 @@ void TreeBridge::free_all() {
 	step_frames_ = 0;
 	sources_fed_ = 0;
 	records_taken_ = 0;
+	one_frame_.clear();
+	one_frame_fed_ = 0;
+}
+
+void TreeBridge::add_one_frame_sources(std::span<const render::TreeInfluence> p_sources) {
+	one_frame_.insert(one_frame_.end(), p_sources.begin(), p_sources.end());
 }
 
 uint32_t TreeBridge::place_bones(size_t p_bones) {
@@ -128,8 +134,14 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 		}
 	}
 	if (forest_ == nullptr) {
+		one_frame_.clear();
 		return;
 	}
+	// SOURCE: notes R13-VG-nodes L1: an explosion's source is offered for exactly one frame.
+	fed_now_.assign(p_sources.begin(), p_sources.end());
+	fed_now_.insert(fed_now_.end(), one_frame_.begin(), one_frame_.end());
+	one_frame_fed_ += one_frame_.size();
+	one_frame_.clear();
 	// SOURCE: notes R12-VG-wind W2 and W3: with a visual-environment manager the trees read its blended wind, the
 	// default block when no environment has a wind.
 	const std::optional<render::LevelWind> level = p_look != nullptr
@@ -148,9 +160,9 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 					pose(p_upload, p_tree);
 				}
 			},
-			p_sources);
-	sources_fed_ += p_sources.size();
-	for (size_t t = 0; t < forest_->trees() && !p_sources.empty(); ++t) {
+			fed_now_);
+	sources_fed_ += fed_now_.size();
+	for (size_t t = 0; t < forest_->trees() && !fed_now_.empty(); ++t) {
 		records_taken_ += forest_->influences(t).size();
 	}
 	RenderingServer *rs = RenderingServer::get_singleton();
@@ -257,14 +269,15 @@ std::string TreeBridge::describe() const {
 			"%.3f degrees at "
 			"%.2f; bone travel since first posed over %zu trees: median %.3f m, largest %.3f m; main thread over %zu "
 			"step frames: p50 %.0f us, p99 %.0f us, of which the upload p50 %.0f us, p99 %.0f us, %lld bytes each; "
-			"local influences: %llu sources fed, %llu records taken, %llu steps pushed, %s",
+			"local influences: %llu sources fed (%llu explosions), %llu records taken, %llu steps pushed, %s",
 			forest_ != nullptr ? forest_->trees() : size_t(0), forest_ != nullptr ? forest_->active() : size_t(0),
 			skeletons, (unsigned long long)(forest_ != nullptr ? forest_->steps() : 0), (unsigned long long)posed_,
 			(unsigned long long)bounds_set_, fed_level_ ? "level" : "none", double(fed_.direction_degrees),
 			double(fed_.strength), travel.size(), travel.empty() ? 0.0 : double(travel[travel.size() / 2]),
 			travel.empty() ? 0.0 : double(travel.back()), size_t(step_frames_), rank_above(step_us_, 0.5),
 			rank_above(step_us_, 0.99), rank_above(upload_us_, 0.5), rank_above(upload_us_, 0.99),
-			(long long)texels_.size(), (unsigned long long)sources_fed_, (unsigned long long)records_taken_,
+			(long long)texels_.size(), (unsigned long long)sources_fed_, (unsigned long long)one_frame_fed_,
+			(unsigned long long)records_taken_,
 			(unsigned long long)(forest_ != nullptr ? forest_->influenced_steps() : 0), nearest);
 	return line;
 }

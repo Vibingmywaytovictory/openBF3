@@ -31,6 +31,7 @@ public:
 	void update(const LevelUpload &p_upload, const std::shared_ptr<const bf3::render::LevelScenePlan> &p_plan,
 			const bf3::render::LookFrame *p_look, const godot::Vector3 &p_camera, double p_delta,
 			std::span<const bf3::render::TreeInfluence> p_sources = {});
+	void add_one_frame_sources(std::span<const bf3::render::TreeInfluence> p_sources);
 	void free_all();
 
 	std::string describe() const;
@@ -63,6 +64,9 @@ private:
 	uint64_t step_frames_ = 0;
 	uint64_t sources_fed_ = 0;
 	uint64_t records_taken_ = 0;
+	std::vector<bf3::render::TreeInfluence> one_frame_;
+	std::vector<bf3::render::TreeInfluence> fed_now_;
+	uint64_t one_frame_fed_ = 0;
 };
 
 }

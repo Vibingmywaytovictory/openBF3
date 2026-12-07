@@ -32,4 +32,38 @@ std::vector<render::TreeInfluence> tree_soldier_sources(const host::Presentation
 	return out;
 }
 
+std::optional<render::TreeInfluence> tree_explosion_source(
+		const core::gameplay::Explosion &p_explosion, const core::Vec3 &p_at) {
+	if (!p_explosion.present) {
+		return std::nullopt;
+	}
+	return render::explosion_influence(p_at, p_explosion.shockwave_radius, p_explosion.shockwave_impulse);
+}
+
+// INFERRED: a dud's source is its DudExplosion's, as the server blasts that one. Settle: whether a dud's explosion
+// registers a vegetation source (notes R13-VG-nodes L1 read the explosion's).
+void tree_detonation_sources(std::span<const present::PresentEvent> p_events,
+		std::span<const core::gameplay::WeaponDef> p_defs, std::span<const core::gameplay::WeaponDef> p_vehicle_defs,
+		std::vector<render::TreeInfluence> &r_out) {
+	for (const present::PresentEvent &e : p_events) {
+		if (e.kind != present::PresentKind::Detonation) {
+			continue;
+		}
+		const size_t index = e.def;
+		const core::gameplay::WeaponDef *def = index < p_defs.size() ? &p_defs[index]
+				: index - p_defs.size() < p_vehicle_defs.size()		 ? &p_vehicle_defs[index - p_defs.size()]
+																	 : nullptr;
+		if (def == nullptr) {
+			continue;
+		}
+		const bool dud = (e.flags & present::flags::kDud) != 0;
+		const std::optional<render::TreeInfluence> source =
+				tree_explosion_source(dud ? def->projectile.dud_explosion : def->projectile.explosion,
+						core::Vec3{ e.pos[0], e.pos[1], e.pos[2] });
+		if (source) {
+			r_out.push_back(*source);
+		}
+	}
+}
+
 }

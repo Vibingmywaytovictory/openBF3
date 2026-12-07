@@ -807,6 +807,14 @@ void Bf3LevelSession::game_presented(double p_delta, uint64_t p_now_ns) {
 		g.weapon = host::present_weapon(f.own_weapons_prev, f.own_weapons_curr, f.tick,
 				host::present_own_fraction(f, p_now_ns), *g.gunplay->table, sway, f.own_variants);
 	}
+	if (level != nullptr && level->gunplay != nullptr) {
+		std::vector<bf3::render::TreeInfluence> blasts;
+		tree_detonation_sources(g.events, level->gunplay->defs,
+				level->vehicles != nullptr ? std::span<const bf3::core::gameplay::WeaponDef>(level->vehicles->weapons)
+										   : std::span<const bf3::core::gameplay::WeaponDef>(),
+				blasts);
+		trees_.add_one_frame_sources(blasts);
+	}
 
 	for (const host::PresentEvent &e : g.events) {
 		switch (e.kind) {
@@ -1469,6 +1477,7 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 	if (g.vehicles != nullptr && g.vehicles->built()) {
 		g.vehicles->step(f, p_now_ns, g.alive ? g.own_slot : uint8_t(bf3::net::kNoVehicleOccupant),
 				g.fx != nullptr && g.fx->built() ? g.fx.get() : nullptr);
+		trees_.add_one_frame_sources(g.vehicles->wreck_sources());
 	}
 	const std::optional<OwnVehicleSeat> seat = g.vehicles != nullptr ? g.vehicles->own_seat() : std::nullopt;
 	mapper_.set_seated(seat.has_value());

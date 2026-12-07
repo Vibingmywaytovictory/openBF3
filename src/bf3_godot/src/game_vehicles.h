@@ -10,6 +10,7 @@
 #include "bf3/render/vehicle_meshes.h"
 #include "death_camera.h"
 #include "game_frame.h"
+#include "tree_sources.h"
 
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/node3d.hpp>
@@ -113,6 +114,7 @@ public:
 	void step(const host::PresentationFrame &p_frame, uint64_t p_now_ns, uint8_t p_own_slot, Bf3GameFx *p_fx);
 	std::optional<OwnVehicleSeat> own_seat() const { return own_; }
 	std::span<const SeatedSoldierRoot> seated_roots() const { return seated_; }
+	std::span<const render::TreeInfluence> wreck_sources() const { return wreck_sources_; }
 	const host::LevelVehicles *level() const { return level_.get(); }
 	const GameVehiclesStats &stats() const { return stats_; }
 	std::optional<GameVehicleView> view(uint16_t p_spawner) const;
@@ -166,6 +168,7 @@ private:
 	std::optional<OwnVehicleSeat> own_;
 	std::optional<std::pair<uint16_t, int>> own_camera_;
 	std::vector<SeatedSoldierRoot> seated_;
+	std::vector<render::TreeInfluence> wreck_sources_;
 	ChaseCamera chase_;
 	std::optional<std::array<uint32_t, 3>> chase_key_;
 	present::VehicleZoom zoom_;
