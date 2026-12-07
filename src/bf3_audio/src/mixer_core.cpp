@@ -661,7 +661,9 @@ void MixerCore::Impl::render_block(MixerStats &stats) {
 		for (uint32_t i = 0; i < kBlockFrames; ++i) {
 			float l = 0.0f, r = 0.0f;
 			for (size_t b = 0; b < size_t(core::audio::MasterBus::Unknown); ++b) {
-				if (b != size_t(core::audio::MasterBus::Reverb)) {
+				// WHY: the sum stands for what reaches the stereo output before the master, and the master's stereo
+				// fold-down drops the LFE role (MasterMixer::process).
+				if (b != size_t(core::audio::MasterBus::Reverb) && b != size_t(core::audio::MasterBus::Lfe)) {
 					l += m.buses.channels[b][0][i] * m.bus_gain[b];
 					r += m.buses.channels[b][1][i] * m.bus_gain[b];
 				}
