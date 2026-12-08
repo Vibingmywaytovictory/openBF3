@@ -1302,6 +1302,53 @@ TEST_SUITE("render-programs") {
 				}
 			}
 		}
+		// SOURCE: notes R15-EN-object-probe TV1, TV2 and R15-EN-vectors V3: the tree takes set 52 alone, (-100, 147,
+		// 700) set 139 at 0.0646 and set 79 at 0.9354; the bark's E at three normals.
+		const ProbeField &field = plan->probe_field;
+		REQUIRE(field.on);
+		CHECK(field.volumes.size() == 153);
+		CHECK(field.records.size() == 1952);
+		const auto volume_name = [&](const ProbeWeight &p_w) { return field.volumes[p_w.volume].name; };
+		const ProbeSample tree = sample_probe_field(field, { 89.3f, 135.2f, 413.5f });
+		const ProbeSample blended = sample_probe_field(field, { -100.0f, 147.0f, 700.0f });
+		std::printf("render.programs MP_007 object probe at the tree: %zu volumes, first %s at %.4f; at (-100, 147, "
+					"700): %zu volumes, global %.4f\n",
+				tree.weights.size(), tree.weights.empty() ? "-" : volume_name(tree.weights.front()).c_str(),
+				tree.weights.empty() ? 0.0 : double(tree.weights.front().weight), blended.weights.size(),
+				double(blended.global_weight));
+		REQUIRE(tree.weights.size() == 1);
+		CHECK(volume_name(tree.weights[0]) == "levels/mp_007/lighting/enlightenprobeset52");
+		CHECK(tree.weights[0].inside);
+		CHECK(tree.weights[0].weight == 1.0f);
+		const std::array<std::array<float, 4>, 4> tv1{ { { 0.015073f, 0.051068f, -0.017849f, 0.163200f },
+				{ 0.007019f, 0.046625f, 0.013033f, 0.176967f }, { 0.002438f, 0.082656f, 0.042652f, 0.139988f },
+				{ -0.010646f, 0.431044f, -0.000943f, 0.543700f } } };
+		const std::array<std::array<float, 4>, 4> tv2{ { { 0.018532f, 0.044726f, -0.014585f, 0.158525f },
+				{ 0.011783f, 0.039807f, 0.014513f, 0.172131f }, { 0.005586f, 0.075042f, 0.042445f, 0.135511f },
+				{ 0.000881f, 0.402611f, 0.003037f, 0.510175f } } };
+		for (size_t row = 0; row < 4; ++row) {
+			for (size_t c = 0; c < 4; ++c) {
+				CHECK_MESSAGE(std::fabs(tree.rows[row][c] - tv1[row][c]) <= 2e-6f, "TV1 row ", row, " lane ", c);
+				CHECK_MESSAGE(std::fabs(blended.rows[row][c] - tv2[row][c]) <= 5e-6f, "TV2 row ", row, " lane ", c);
+			}
+		}
+		REQUIRE(blended.weights.size() == 2);
+		CHECK(volume_name(blended.weights[0]) == "levels/mp_007/lighting/enlightenprobeset139");
+		CHECK(blended.weights[0].weight == doctest::Approx(0.0646f).epsilon(2e-3));
+		CHECK(volume_name(blended.weights[1]) == "levels/mp_007/lighting/enlightenprobeset79");
+		CHECK(blended.weights[1].weight == doctest::Approx(0.9354f).epsilon(2e-4));
+		CHECK(blended.global_weight == 0.0f);
+		const std::pair<bf3::core::Vec3, std::array<float, 3>> bark[] = {
+			{ { 0.7071f, 0.0f, -0.7071f }, { 0.18648f, 0.17271f, 0.11155f } },
+			{ { -0.7071f, 0.0f, 0.7071f }, { 0.13992f, 0.18122f, 0.16842f } },
+			{ { 0.0f, 1.0f, 0.0f }, { 0.21427f, 0.22359f, 0.22264f } },
+		};
+		for (const auto &[n, e] : bark) {
+			const std::array<float, 3> got = probe_irradiance(tree.rows, n);
+			for (size_t c = 0; c < 3; ++c) {
+				CHECK_MESSAGE(std::fabs(got[c] - e[c]) <= 3e-5f, "V3 bark E channel ", c);
+			}
+		}
 		// WHY: openBF3 lights the leaf's hemisphere with Godot's sky ambient, not BF3's hemisphere; the gap to PV3 and
 		// PV4's lit pixels is printed, not gated.
 		for (const ProbeVector &v : { vectors[4], vectors[5] }) {

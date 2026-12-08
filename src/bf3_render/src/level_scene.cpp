@@ -1078,6 +1078,11 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 		} else {
 			plan.failures.emplace_back("global light probe", probe.error().message);
 		}
+		if (core::Result<ProbeField> field = read_probe_field(plan.probe, *p_options.mount)) {
+			plan.probe_field = std::move(*field);
+		} else {
+			plan.failures.emplace_back("light probe sets", field.error().message);
+		}
 	}
 	if (resolver != nullptr) {
 		plan.look_stats = resolver->stats();

@@ -11,6 +11,7 @@
 #include "bf3/render/look_materials.h"
 #include "bf3/render/material_lookup.h"
 #include "bf3/render/mesh_cache.h"
+#include "bf3/render/object_probe.h"
 #include "bf3/render/roads.h"
 #include "bf3/render/surface_decals.h"
 #include "bf3/render/terrain_look.h"
@@ -168,6 +169,7 @@ struct LevelScenePlan {
 
 	LookEnvironment look_environment;
 	GlobalProbe probe;
+	ProbeField probe_field;
 	LevelTrees trees;
 	int32_t sky_panorama = -1, sky_panorama_alpha = -1, sky_gradient = -1;
 	SceneLightPlan lights;
