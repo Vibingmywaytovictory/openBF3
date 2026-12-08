@@ -1172,8 +1172,8 @@ TEST_SUITE("render-programs") {
 				frame.sun_lobe.color[0] + frame.back_lobe.color[0];
 		std::printf("render.programs MP_007 leaf light (red, per unit albedo): direct %.4f toward the sun (note %.3f), "
 					"%.4f away (note 0); BF3 hemisphere from the level's SkyColor and GroundColor %.4f toward, %.4f "
-					"away (note %.3f, %.4f); openBF3's sky ambient on any normal between %.4f and %.4f (bands up %.4f, "
-					"horizon %.4f, down %.4f, lobes %.4f and %.4f); translucency %.4f x T\n",
+					"away (note %.3f, %.4f); Godot's sky ambient, on draws with no target 3 term, between %.4f and "
+					"%.4f (bands up %.4f, horizon %.4f, down %.4f, lobes %.4f and %.4f); translucency %.4f x T\n",
 				double(direct(toward_sun_card)), double(note_direct), double(direct(away_card)),
 				double(hemisphere(toward_sun_card)), double(hemisphere(away_card)), double(note_toward),
 				double(note_away), double(ambient_low), double(ambient_high), double(frame.ambient_up[0]),
