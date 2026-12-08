@@ -532,8 +532,8 @@ struct GameServer::Impl {
 		}
 	}
 
-	// WHY: a dev request runs a weapon's real tree rules at a point, so a check can break a chosen tree: a detonation
-	// of the weapon (yaw 0), or `ticks` of its rounds from 8 m flying along +x into the static surface there (yaw 1).
+	// WHY: a dev request runs a weapon's tree rules so a check can break a chosen tree: a detonation at the point (yaw
+	// 0), or `ticks` rounds from 8 m along +x into the trunk of the tree there, 1.5 m before it (yaw 1).
 	void tree_hit(size_t p_slot, const net::DebugRequest &p_request) {
 		const Gunplay *g = combat.gunplay();
 		if (!config.dev_commands || g == nullptr || !trees.on()) {
@@ -559,9 +559,11 @@ struct GameServer::Impl {
 			d.player_slot = uint32_t(p_slot);
 			out.detonations.push_back(d);
 		} else {
-			const sim::Vec3 from{ p_request.position[0] - 4.0f, p_request.position[1], p_request.position[2] };
+			const std::optional<size_t> tree = trees.tree_at(p_request.position);
+			const sim::Vec3 aim = tree ? trees.stem_point(*tree) : p_request.position;
+			const sim::Vec3 from{ aim[0] - 1.5f, aim[1], aim[2] };
 			sim::StaticHit hit;
-			if (!world->ray(from, sim::Vec3{ 8.0f, 0.0f, 0.0f }, sim::query_mask::kProjectile, &hit)) {
+			if (!world->ray(from, sim::Vec3{ 3.0f, 0.0f, 0.0f }, sim::query_mask::kProjectile, &hit)) {
 				dev.report(uint32_t(p_slot), p_request.id, false, "tree hit: no static surface along +x");
 				return;
 			}
@@ -570,8 +572,10 @@ struct GameServer::Impl {
 				property = table->materials->static_pair(hit.tag.material).property;
 				const core::gameplay::DamageRelation rel =
 						table->materials->relation(table->defs[def].projectile.property, property);
+				const float off = std::hypot(hit.position[0] - aim[0], hit.position[2] - aim[2]);
 				material = std::to_string(property) + " multiplier " + std::to_string(rel.protection_multiplier) +
-						" threshold " + std::to_string(rel.protection_threshold) + (rel.present ? "" : " (no relation)");
+						" threshold " + std::to_string(rel.protection_threshold) +
+						(rel.present ? "" : " (no relation)") + " at " + std::to_string(off) + " m from the stem";
 			}
 			for (uint32_t k = 0; k < std::max<uint32_t>(p_request.ticks, 1); ++k) {
 				sim::weapons::ImpactEvent i;
@@ -588,7 +592,7 @@ struct GameServer::Impl {
 		const size_t before = trees.breaks().size();
 		trees.take(out, *table);
 		dev.report(uint32_t(p_slot), p_request.id, true,
-				"tree hit: " + std::to_string(trees.breaks().size() - before) + " breaks; hit material " + material);
+				"tree hit: " + std::to_string(trees.breaks().size() - before) + " breaks, hit material " + material);
 	}
 
 	void send_trees(sim::Tick p_tick) {

@@ -89,6 +89,17 @@ std::optional<size_t> ServerTrees::tree_at(const sim::Vec3 &p_point) const {
 	return best;
 }
 
+// WHY: the dev aim point is the middle of the stem, clear of the ground's bumps around the base.
+sim::Vec3 ServerTrees::stem_point(size_t p_tree) const {
+	if (p_tree >= damage_.size() || !damage_[p_tree]) {
+		return p_tree < boxes_.size() ? boxes_[p_tree].low : sim::Vec3{};
+	}
+	const gp::TreeDamage &tree = *damage_[p_tree];
+	const gp::TreeRig &rig = tree.rig();
+	const uint32_t node = std::min<uint32_t>(rig.stem_bones / 2u + 1u, uint32_t(rig.bones() - 1));
+	return tree.placement().transform_point(rig.rest[node].trans);
+}
+
 void ServerTrees::take(const sw::ProjectileStepOutput &p_out, const sw::WeaponTable &p_table) {
 	if (!on()) {
 		return;
@@ -109,6 +120,11 @@ void ServerTrees::take(const sw::ProjectileStepOutput &p_out, const sw::WeaponTa
 // threshold) x the bullet's penetration scale.
 void ServerTrees::impact(const sw::ImpactEvent &p_impact, const sw::WeaponTable &p_table) {
 	if (p_impact.def >= p_table.defs.size()) {
+		return;
+	}
+	// WHY: the terrain is not a tree's body, so a hit on it under a canopy names no tree.
+	const sim::SurfaceTag terrain = sim::static_terrain_tag();
+	if (p_impact.material_value == terrain.material && p_impact.surface == terrain.surface) {
 		return;
 	}
 	const std::optional<size_t> tree = tree_at(p_impact.position);

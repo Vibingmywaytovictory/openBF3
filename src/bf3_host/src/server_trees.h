@@ -46,6 +46,7 @@ public:
 	std::vector<TreeMessage> messages(size_t p_slot, sim::Tick p_tick);
 
 	std::optional<size_t> tree_at(const sim::Vec3 &p_point) const;
+	sim::Vec3 stem_point(size_t p_tree) const;
 	size_t trees() const { return damage_.size(); }
 	const core::gameplay::TreeDamage *damage(size_t p_tree) const {
 		return damage_[p_tree] ? &*damage_[p_tree] : nullptr;
