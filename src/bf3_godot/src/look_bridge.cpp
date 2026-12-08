@@ -118,10 +118,6 @@ bool moved_lobe(const render::LookSkyLobe &p_a, const render::LookSkyLobe &p_b) 
 	return moved3(p_a.axis, p_b.axis) || moved3(p_a.color, p_b.color) || moved(p_a.size, p_b.size);
 }
 
-float sun_shadow_distance(const render::LookFrame &p_f) {
-	return p_f.sun_shadow_distance > 0.0f ? p_f.sun_shadow_distance : kSunShadowDistance;
-}
-
 Vector3 vector3(const render::LookVec3 &p_v) {
 	return Vector3(p_v[0], p_v[1], p_v[2]);
 }
@@ -145,6 +141,10 @@ void set_probe(const render::GlobalProbe &p_probe) {
 	UtilityFunctions::print(
 			to_godot("[look] global probe " + std::string(on ? "on" : "off") + " from " + from + ":" + rows));
 }
+}
+
+float sun_shadow_distance(const render::LookFrame &p_f) {
+	return p_f.sun_shadow_distance > 0.0f ? p_f.sun_shadow_distance : kSunShadowDistance;
 }
 
 LookBridge::LookBridge() = default;

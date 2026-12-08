@@ -18,6 +18,10 @@
 #include <string>
 #include <vector>
 
+namespace godot {
+class Camera3D;
+}
+
 namespace bf3::godot_side {
 
 class LevelUpload;
@@ -30,7 +34,7 @@ public:
 	TreeBridge &operator=(const TreeBridge &) = delete;
 
 	void update(const LevelUpload &p_upload, const std::shared_ptr<const bf3::render::LevelScenePlan> &p_plan,
-			const bf3::render::LookFrame *p_look, const godot::Vector3 &p_camera, double p_delta,
+			const bf3::render::LookFrame *p_look, const godot::Camera3D *p_camera, double p_delta,
 			std::span<const bf3::render::TreeInfluence> p_sources = {});
 	void add_one_frame_sources(std::span<const bf3::render::TreeInfluence> p_sources);
 	void free_all();
@@ -38,6 +42,8 @@ public:
 	std::string describe() const;
 
 private:
+	void set_views(const bf3::render::LookFrame *p_look, const godot::Camera3D *p_camera);
+	void set_cull_boxes(const LevelUpload &p_upload);
 	bool place_bones(const LevelUpload &p_upload, size_t p_tree);
 	void drop_bones(const LevelUpload &p_upload, size_t p_tree);
 	void upload_bones();
@@ -50,6 +56,7 @@ private:
 	std::vector<int32_t> first_bone_;
 	std::vector<std::optional<godot::AABB>> bounds_;
 	std::vector<uint8_t> grew_;
+	std::vector<uint32_t> unboxed_;
 	bf3::render::TreeBoneSlots slots_;
 	std::vector<godot::PackedByteArray> layers_;
 	std::vector<float *> layer_data_;

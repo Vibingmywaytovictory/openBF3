@@ -2,14 +2,17 @@
 
 #include "godot_util.h"
 #include "level_upload.h"
+#include "look_bridge.h"
 
 #include "bf3/core/util/percentile.h"
 #include "bf3/render/tree_skin.h"
 
+#include <godot_cpp/classes/camera3d.hpp>
 #include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/variant/aabb.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
+#include <godot_cpp/variant/plane.hpp>
 #include <godot_cpp/variant/typed_array.hpp>
 
 #include <algorithm>
@@ -28,9 +31,16 @@ using bf3::core::rank_above;
 using Clock = std::chrono::steady_clock;
 // WHY: the last 65536 step frames, about 16 minutes at the 0.015 s step, bound what a long session keeps.
 constexpr size_t kTimedStepFrames = 65536;
+// STAND-IN: the sun's shadow views hold casters up to ShadowmapExtrusionLength's 150 m code default toward the sun.
+// Settle: how the sun cascades' frusta are fitted (notes R15-VG-cull Not found).
+constexpr float kSunCasterReach = 150.0f;
 
 float micros(Clock::time_point p_from, Clock::time_point p_to) {
 	return std::chrono::duration<float, std::micro>(p_to - p_from).count();
+}
+
+render::TreePlane tree_plane(const Plane &p_plane) {
+	return render::TreePlane{ { p_plane.normal.x, p_plane.normal.y, p_plane.normal.z }, float(p_plane.d) };
 }
 
 }
@@ -50,6 +60,7 @@ void TreeBridge::free_all() {
 	layer_data_.clear();
 	dirty_.clear();
 	slots_ = render::TreeBoneSlots();
+	unboxed_.clear();
 	first_bone_.clear();
 	bounds_.clear();
 	grew_.clear();
@@ -144,8 +155,66 @@ void TreeBridge::upload_bones() {
 	layers_per_step_[size_t(step_frames_ % kTimedStepFrames)] = float(sent);
 }
 
+void TreeBridge::set_views(const render::LookFrame *p_look, const Camera3D *p_camera) {
+	const TypedArray<Plane> planes = p_camera != nullptr ? p_camera->get_frustum() : TypedArray<Plane>();
+	if (planes.size() != 6) {
+		forest_->set_views(std::nullopt);
+		return;
+	}
+	render::TreeView main;
+	for (int64_t i = 0; i < 6; ++i) {
+		main.planes[size_t(i)] = tree_plane(planes[i]);
+	}
+	std::vector<render::TreeView> views{ main };
+	const Vector3 light = p_look != nullptr
+			? Vector3(p_look->sun_direction[0], p_look->sun_direction[1], p_look->sun_direction[2])
+			: Vector3();
+	// SOURCE: notes R15-VG-cull K12: the sun slices are built only when the sun direction is non-zero.
+	// INFERRED: K12's second sun value above 0.2 is read as a lit sun. Settle: that value's meaning (K12, inferred).
+	if (light.length_squared() > 1e-8f && p_look->sun_energy > 0.0f) {
+		// INFERRED: the sun cascades cover the main view out to the sun's shadow distance, as the drawn shadows do.
+		// Settle: how the sun cascades' frusta are fitted (notes R15-VG-cull Not found).
+		render::TreeView sun = main;
+		const Transform3D at = p_camera->get_global_transform();
+		const Vector3 forward = -at.basis.get_column(2).normalized();
+		sun.planes[1] = tree_plane(Plane(forward, at.origin + forward * sun_shadow_distance(*p_look)));
+		const Vector3 sweep = light.normalized() * kSunCasterReach;
+		sun.sweep = { sweep.x, sweep.y, sweep.z };
+		views.push_back(sun);
+	}
+	forest_->set_views(std::move(views));
+}
+
+// INFERRED: the box over the mesh's rest bone vertices stands in for the local box a tree registers with.
+// Settle: which box R1's local box is (notes R15-VG-cull R1).
+void TreeBridge::set_cull_boxes(const LevelUpload &p_upload) {
+	size_t kept = 0;
+	for (const uint32_t t : unboxed_) {
+		const uint32_t index = instance_of_tree_[t];
+		const std::optional<std::pair<bf3::core::Vec3, bf3::core::Vec3>> rest = p_upload.plan_instance(index).is_valid()
+				? render::tree_posed_bounds(p_upload.bone_boxes(plan_->instances[index].mesh), {})
+				: std::nullopt;
+		if (!rest) {
+			unboxed_[kept++] = t;
+			continue;
+		}
+		const bf3::core::level::LevelTransform &placed = forest_->placement(t).transform;
+		bf3::core::Vec3 low{ 1e30f, 1e30f, 1e30f }, high{ -1e30f, -1e30f, -1e30f };
+		for (int corner = 0; corner < 8; ++corner) {
+			const bf3::core::Vec3 p = placed.transform_point({ (corner & 1) ? rest->second.x : rest->first.x,
+					(corner & 2) ? rest->second.y : rest->first.y, (corner & 4) ? rest->second.z : rest->first.z });
+			for (size_t i = 0; i < 3; ++i) {
+				low[i] = std::min(low[i], p[i]);
+				high[i] = std::max(high[i], p[i]);
+			}
+		}
+		forest_->set_cull_box(t, low, high);
+	}
+	unboxed_.resize(kept);
+}
+
 void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const render::LevelScenePlan> &p_plan,
-		const render::LookFrame *p_look, const Vector3 &p_camera, double p_delta,
+		const render::LookFrame *p_look, const Camera3D *p_camera, double p_delta,
 		std::span<const render::TreeInfluence> p_sources) {
 	if (p_plan != plan_) {
 		free_all();
@@ -166,6 +235,11 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 			const uint32_t tree = plan_->instances[i].tree;
 			if (tree < instance_of_tree_.size()) {
 				instance_of_tree_[tree] = uint32_t(i);
+			}
+		}
+		for (size_t t = 0; t < trees; ++t) {
+			if (instance_of_tree_[t] < plan_->instances.size()) {
+				unboxed_.push_back(uint32_t(t));
 			}
 		}
 		size_t slot_bones = 1;
@@ -198,11 +272,14 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 	fed_level_ = level.has_value();
 	fed_ = level.value_or(render::LevelWind{});
 	const Clock::time_point began = Clock::now();
+	set_cull_boxes(p_upload);
+	set_views(p_look, p_camera);
 	for (size_t l = 0; l < layers_.size(); ++l) {
 		layer_data_[l] = reinterpret_cast<float *>(layers_[l].ptrw());
 	}
+	const Vector3 camera = p_camera != nullptr ? p_camera->get_global_position() : Vector3();
 	forest_->frame(
-			float(p_delta), { float(p_camera.x), float(p_camera.y), float(p_camera.z) }, render::tree_wind({}, level),
+			float(p_delta), { float(camera.x), float(camera.y), float(camera.z) }, render::tree_wind({}, level),
 			[&](size_t p_tree) {
 				if (first_bone_[p_tree] >= 0) {
 					pose(p_upload, p_tree);

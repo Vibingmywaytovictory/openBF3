@@ -70,4 +70,6 @@ private:
 	bool sky_full_ = false;
 };
 
+float sun_shadow_distance(const bf3::render::LookFrame &p_f);
+
 }
