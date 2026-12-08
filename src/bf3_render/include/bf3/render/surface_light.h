@@ -7,6 +7,7 @@
 #include "bf3/core/res/enlighten.h"
 #include "bf3/core/result.h"
 #include "bf3/render/light_probe.h"
+#include "bf3/render/object_probe.h"
 
 #include <array>
 #include <cstdint>
@@ -19,6 +20,19 @@ namespace bf3::core {
 class LevelMount;
 }
 namespace bf3::render {
+
+inline constexpr std::string_view kSurfaceLightGlobal = "bf3_surface_light";
+inline constexpr std::string_view kLightMapGlobal = "bf3_light_map";
+inline constexpr std::string_view kLightMapLumaGlobal = "bf3_light_map_luma";
+inline constexpr std::string_view kLightMapChromaGlobal = "bf3_light_map_chroma";
+inline constexpr std::string_view kLightMapDirectionGlobal = "bf3_light_map_direction";
+inline constexpr std::string_view kTerrainTilesGlobal = "bf3_terrain_light_tiles";
+inline constexpr std::string_view kTerrainTileCountGlobal = "bf3_terrain_light_tile_count";
+inline constexpr std::array<std::string_view, 3> kObjectProbeInstance{ "bf3_object_probe_r", "bf3_object_probe_g",
+	"bf3_object_probe_b" };
+inline constexpr std::string_view kLightMapUvInstance = "bf3_light_map_uv";
+inline constexpr std::string_view kLightMapOffsetInstance = "bf3_light_map_offset";
+inline constexpr uint32_t kTerrainTileTexels = 3;
 
 enum class EnlightenType : uint8_t {
 	Dynamic = 0,
@@ -64,5 +78,29 @@ std::array<float, 3> mesh_light_map_irradiance(
 		const LightMapImages &p_images, float p_u, float p_v, const core::Vec3 &p_normal);
 
 std::array<float, 3> target3_round_trip(const std::array<float, 3> &p_e);
+
+std::vector<std::array<float, 4>> terrain_tile_texels(const LightMapSet &p_set);
+
+struct LevelScenePlan;
+struct SceneInstancePlan;
+
+struct ObjectSurfaceLight {
+	bool probe = false;
+	ProbeRows rows{};
+	bool light_map = false;
+	core::res::Vec4 uv_transform{};
+	core::res::Vec2 uv_translation{};
+};
+
+ObjectSurfaceLight instance_surface_light(const LevelScenePlan &p_plan, const SceneInstancePlan &p_instance,
+		const std::optional<std::array<core::Vec3, 2>> &p_local_box);
+
+std::string surface_light_head();
+
+std::string surface_light_vertex();
+
+std::string surface_light_fragment(std::string_view p_normal);
+
+std::string terrain_light_fragment(std::string_view p_world_normal);
 
 }

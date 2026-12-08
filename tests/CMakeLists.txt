@@ -448,7 +448,8 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
         ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DMAGENTA_LIMIT=0.0005 -DMIN_MATERIALS=7 -DMIN_INSTANCES=301
         "-DTRANSLUCENCY=0.205|0.200|0.189"
         "-DPROBE_FROM=levels/mp_007/lighting/mp_forest_static record 0 of levels/mp_007/lighting/enlightenprobeset0"
-        "-DPROBE=R|0.022832|-0.034511|-0.018698|0.279684|G|0.014318|-0.055535|0.014781|0.318009|B|0.006419|-0.014979|0.046775|0.284601")
+        "-DPROBE=R|0.022832|-0.034511|-0.018698|0.279684|G|0.014318|-0.055535|0.014781|0.318009|B|0.006419|-0.014979|0.046775|0.284601"
+        "-DSURFACE_LIGHT=object probes on over 153 probe volumes, light maps on from levels/mp_007/lighting/enlighten with 28 terrain tiles, 591 mesh entries, 512 x 1024")
     set_tests_properties(godot.look_programs PROPERTIES RUN_SERIAL TRUE)
     openbf3_godot_row(godot.look_programs.mp018 godot_look_programs.cmake WINDOW TIMEOUT 400
         ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DMAGENTA_LIMIT=0.0005 -DLEVEL=MP_018

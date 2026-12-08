@@ -217,8 +217,8 @@ std::string light_pass_gloss(std::string_view p_smoothness, std::string_view p_s
 // g_keyColor.w, no Fresnel term; notes R5-VG1 3: g_keyColor.w is OutdoorLightComponentData.SunSpecularScale.
 // STAND-IN: a point or spot light's specular scale is its Godot specular amount x 0.5.
 // Settle: the local light programs read.
-// STAND-IN: a full surface's gbuffer3 x 8 radiance term of notes R5-VG1 7 is zero; simple surfaces get the probe.
-// Settle: the per-tree and per-vertex SH of full surfaces built (R13-VG-leaf-probe P5, R12-VG-leaf checker).
+// STAND-IN: a draw with no target 3 term of its own (plain look materials, deferred decals) keeps Godot's sky ambient.
+// Settle: those draws' light map or object probe built (notes R15-EN-surfaces S3).
 // INFERRED: Godot's LIGHT_COLOR carries a factor of pi, which / PI takes back. Settle: a lit frame against the program.
 std::string light_pass_code() {
 	char lobe[256];

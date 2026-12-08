@@ -1351,6 +1351,19 @@ TEST_SUITE("render-programs") {
 				CHECK_MESSAGE(std::fabs(got[c] - e[c]) <= 3e-5f, "V3 bark E channel ", c);
 			}
 		}
+		// SOURCE: notes R15-EN-surfaces S3 and checker C13: the bark (vegetationpreset) program writes its object's
+		// probe into target 3; the leaf takes the fixup's global probe and no object term.
+		const auto bark_material =
+				std::find_if(plan->materials.begin(), plan->materials.end(), [](const SceneMaterialPlan &p_m) {
+					return bf3::core::to_lower_ascii(p_m.slot.shader).ends_with("/vegetationpreset") &&
+							p_m.program >= 0;
+				});
+		REQUIRE(bark_material != plan->materials.end());
+		const std::string &bark_code = plan->programs[size_t(bark_material->program)]->translated.code;
+		CHECK(bark_code.find(surface_light_head()) != std::string::npos);
+		CHECK(bark_code.find(surface_light_fragment("NORMAL")) != std::string::npos);
+		CHECK(bark_code.find(surface_light_vertex()) != std::string::npos);
+		CHECK(leaf_program.code.find(surface_light_fragment("NORMAL")) == std::string::npos);
 		// SOURCE: notes R15-VG-gbuf3 GV1 and GV2: target 3's 8-bit round trip of PV3's and PV4's E.
 		const std::pair<std::array<float, 3>, std::array<float, 3>> gv[] = {
 			{ { 0.30905f, 0.31768f, 0.25606f }, { 0.30856f, 0.31803f, 0.25578f } },

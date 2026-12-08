@@ -7,6 +7,7 @@
 #include "bf3/render/light_pass.h"
 #include "bf3/render/look_materials.h"
 #include "bf3/render/shader_translate.h"
+#include "bf3/render/surface_light.h"
 #include "bf3/render/terrain_look.h"
 #include "bf3/render/terrain_page.h"
 #include "dxbc_test_support.h"
@@ -340,6 +341,9 @@ TEST_SUITE("render-terrain") {
 			CHECK(mat.code.find("bf3_specular = max(" + terrain_page_camera() +
 						  " ? 0.0 : abs(o1.y) * abs(o1.y), 0.0);") != std::string::npos);
 			CHECK(mat.code.find("bf3_smoothness = clamp(" + std::to_string(0.5f) + ", 0.0, 1.0);") !=
+					std::string::npos);
+			// SOURCE: notes R15-EN-surfaces S6: the terrain writes its light map at its normal into target 3.
+			CHECK(mat.code.find(terrain_light_fragment("(MODEL_MATRIX * vec4(terrain_normal, 0.0)).xyz")) !=
 					std::string::npos);
 			CHECK(!mat.textures.empty());
 		}

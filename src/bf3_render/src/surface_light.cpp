@@ -3,6 +3,8 @@
 #include "bf3/core/res/res_loader.h"
 #include "bf3/core/superbundle_mount.h"
 #include "bf3/core/util/text.h"
+#include "bf3/render/level_scene.h"
+#include "bf3/render/light_pass.h"
 
 #include <algorithm>
 #include <cmath>
@@ -225,6 +227,133 @@ std::array<float, 3> target3_round_trip(const std::array<float, 3> &p_e) {
 		out[c] = stored * m * kTarget3Scale;
 	}
 	return out;
+}
+
+// SOURCE: notes R15-EN-object-probe P1, checker C2 and C3: a tree's slot at its position, a mesh entity's at its local
+// box centre in the world; a LightProbe mesh takes the nearest authored probe, the others interpolate.
+// SOURCE: notes R15-EN-object-probe P4: a static object is sampled once, on its first visible frame.
+ObjectSurfaceLight instance_surface_light(const LevelScenePlan &p_plan, const SceneInstancePlan &p_instance,
+		const std::optional<std::array<core::Vec3, 2>> &p_local_box) {
+	ObjectSurfaceLight out;
+	if (p_plan.probe_field.on && p_instance.mesh < p_plan.meshes.size()) {
+		core::Vec3 at = p_instance.transform.trans;
+		if (p_instance.tree == kNoSceneTree && p_local_box) {
+			const std::array<core::Vec3, 2> &b = *p_local_box;
+			at = p_instance.transform.transform_point(
+					{ 0.5f * (b[0].x + b[1].x), 0.5f * (b[0].y + b[1].y), 0.5f * (b[0].z + b[1].z) });
+		}
+		out.probe = true;
+		out.rows = p_plan.meshes[p_instance.mesh].enlighten_type == EnlightenType::LightProbe &&
+						p_instance.tree == kNoSceneTree
+				? nearest_authored_probe(p_plan.probe_field, at)
+				: sample_probe_field(p_plan.probe_field, at).rows;
+	}
+	if (p_instance.light_map >= 0 && size_t(p_instance.light_map) < p_plan.light_maps.instances.size()) {
+		const EnlightenMeshInstance &e = p_plan.light_maps.instances[size_t(p_instance.light_map)];
+		out.light_map = true;
+		out.uv_transform = e.uv_transform;
+		out.uv_translation = e.uv_translation;
+	}
+	return out;
+}
+
+std::vector<std::array<float, 4>> terrain_tile_texels(const LightMapSet &p_set) {
+	std::vector<std::array<float, 4>> out;
+	out.reserve(p_set.tiles.size() * kTerrainTileTexels);
+	for (const EnlightenTerrainTile &t : p_set.tiles) {
+		out.push_back({ t.min.x, t.min.z, t.max.x, t.max.z });
+		out.push_back(t.uv_transform);
+		out.push_back({ t.uv_translation[0], t.uv_translation[1], 0.0f, 0.0f });
+	}
+	return out;
+}
+
+std::string surface_light_head() {
+	return light_pass_probe_head() + "global uniform float " + std::string(kSurfaceLightGlobal) +
+			";\nglobal uniform float " + std::string(kLightMapGlobal) + ";\nglobal uniform sampler2D " +
+			std::string(kLightMapLumaGlobal) + " : filter_linear, repeat_disable;\nglobal uniform sampler2D " +
+			std::string(kLightMapChromaGlobal) + " : filter_linear, repeat_disable;\nglobal uniform sampler2D " +
+			std::string(kLightMapDirectionGlobal) + " : filter_linear, repeat_disable;\nglobal uniform sampler2D " +
+			std::string(kTerrainTilesGlobal) + " : filter_nearest, repeat_disable;\nglobal uniform int " +
+			std::string(kTerrainTileCountGlobal) + ";\ninstance uniform vec4 " + std::string(kObjectProbeInstance[0]) +
+			";\ninstance uniform vec4 " + std::string(kObjectProbeInstance[1]) + ";\ninstance uniform vec4 " +
+			std::string(kObjectProbeInstance[2]) + ";\ninstance uniform vec4 " + std::string(kLightMapUvInstance) +
+			";\ninstance uniform vec4 " + std::string(kLightMapOffsetInstance) +
+			";\nvarying vec2 bf3_radiosity_uv;\n"
+			"vec3 bf3_light_map_e(vec2 uv, float facing) {\n"
+			"\tfloat luma = texture(" +
+			std::string(kLightMapLumaGlobal) + ", uv).r;\n\tvec2 c = texture(" + std::string(kLightMapChromaGlobal) +
+			", uv).rg;\n"
+			"\treturn 16.0 * luma * vec3(c.g, 1.0 - c.g - c.r, c.r) * facing;\n"
+			"}\n";
+}
+
+std::string surface_light_vertex() {
+	return "\tbf3_radiosity_uv = CUSTOM1.xy;\n";
+}
+
+// SOURCE: notes R15-EN-surfaces S3, S5 and S7: a draw with a light-map entry takes the light map, else its object's
+// probe max(0, row . (n, 1)); target 3 is the light pass's whole ambient in the skyVis pass (S10).
+// STAND-IN: a draw no object slot was sampled for (soldiers, vehicles, 1p) takes the level's global probe.
+// Settle: per-object slots for the dynamic owners (notes R15-EN-object-probe checker C4 left them unconfirmed).
+// STAND-IN: n is the interpolated normal before NORMAL_MAP. Settle: the program's normal map applied first.
+std::string surface_light_fragment(std::string_view p_normal) {
+	const std::string r(kObjectProbeInstance[0]), g(kObjectProbeInstance[1]), b(kObjectProbeInstance[2]);
+	return "\tvec3 bf3_sl_n = normalize((INV_VIEW_MATRIX * vec4(" + std::string(p_normal) +
+			", 0.0)).xyz);\n"
+			"\tbool bf3_sl_own = any(notEqual(" +
+			r +
+			", vec4(0.0)));\n"
+			"\tvec4 bf3_sl_n1 = vec4(bf3_sl_n, 1.0);\n"
+			"\tvec3 bf3_sl_e = max(vec3(dot(bf3_sl_own ? " +
+			r + " : bf3_sh_probe_r, bf3_sl_n1), dot(bf3_sl_own ? " + g +
+			" : bf3_sh_probe_g, bf3_sl_n1), dot(bf3_sl_own ? " + b +
+			" : bf3_sh_probe_b, bf3_sl_n1)), vec3(0.0));\n"
+			"\tif (" +
+			std::string(kLightMapOffsetInstance) + ".z > 0.5 && " + std::string(kLightMapGlobal) +
+			" > 0.5) {\n"
+			"\t\tvec2 bf3_sl_uv = vec2(dot(" +
+			std::string(kLightMapUvInstance) + ".xy, bf3_radiosity_uv), dot(" + std::string(kLightMapUvInstance) +
+			".zw, bf3_radiosity_uv)) + " + std::string(kLightMapOffsetInstance) +
+			".xy;\n"
+			"\t\tvec4 bf3_sl_d = texture(" +
+			std::string(kLightMapDirectionGlobal) +
+			", bf3_sl_uv);\n"
+			"\t\tfloat bf3_sl_f = (0.5 * dot(bf3_sl_n, bf3_sl_d.bgr * 2.0 - 1.0) + 0.5) / max(bf3_sl_d.a, 0.0001);\n"
+			"\t\tbf3_sl_e = bf3_light_map_e(bf3_sl_uv, bf3_sl_f);\n"
+			"\t}\n"
+			"\tEMISSION += ALBEDO * bf3_target3(bf3_sl_e) * " +
+			std::string(kSurfaceLightGlobal) + ";\n\tIRRADIANCE = vec4(0.0, 0.0, 0.0, " +
+			std::string(kSurfaceLightGlobal) + ");\n";
+}
+
+std::string terrain_light_fragment(std::string_view p_world_normal) {
+	return "\tvec3 bf3_tl_p = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;\n"
+		   "\tvec3 bf3_tl_e = vec3(0.0);\n"
+		   "\tbool bf3_tl_hit = false;\n"
+		   "\tfor (int i = 0; i < " +
+			std::string(kTerrainTileCountGlobal) +
+			" && !bf3_tl_hit; ++i) {\n"
+			"\t\tvec4 box = texelFetch(" +
+			std::string(kTerrainTilesGlobal) +
+			", ivec2(0, i), 0);\n"
+			"\t\tif (bf3_tl_p.x < box.x || bf3_tl_p.x > box.z || bf3_tl_p.z < box.y || bf3_tl_p.z > box.w) {\n"
+			"\t\t\tcontinue;\n"
+			"\t\t}\n"
+			"\t\tvec4 t = texelFetch(" +
+			std::string(kTerrainTilesGlobal) + ", ivec2(1, i), 0);\n\t\tvec2 o = texelFetch(" +
+			std::string(kTerrainTilesGlobal) +
+			", ivec2(2, i), 0).xy;\n"
+			"\t\tvec2 ab = (bf3_tl_p.xz - box.xy) / (box.zw - box.xy);\n"
+			"\t\tbf3_tl_e = bf3_light_map_e(vec2(dot(t.xy, ab), dot(t.zw, ab)) + o, 0.5 + 0.5 * normalize(" +
+			std::string(p_world_normal) +
+			").y);\n"
+			"\t\tbf3_tl_hit = true;\n"
+			"\t}\n"
+			"\tfloat bf3_tl_on = bf3_tl_hit ? " +
+			std::string(kLightMapGlobal) +
+			" : 0.0;\n\tEMISSION += ALBEDO * bf3_target3(bf3_tl_e) * bf3_tl_on;\n"
+			"\tIRRADIANCE = vec4(0.0, 0.0, 0.0, bf3_tl_on);\n";
 }
 
 }

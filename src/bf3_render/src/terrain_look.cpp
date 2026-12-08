@@ -8,6 +8,7 @@
 #include "bf3/core/util/text.h"
 #include "bf3/render/dxbc.h"
 #include "bf3/render/shader_database.h"
+#include "bf3/render/surface_light.h"
 #include "bf3/render/terrain_page.h"
 #include "bf3/render/terrain_program.h"
 
@@ -402,7 +403,7 @@ core::Result<std::string> terrain_shader_code(
 	if (!detail) {
 		return detail.error();
 	}
-	std::string code = std::move(*head) + light_pass_head();
+	std::string code = std::move(*head) + light_pass_head() + surface_light_head();
 	code += detail->functions;
 	code += "void fragment() {\nvec4 v1 = vec4(UV.x, UV.y, 0.0, 0.0);\n";
 	code += terrain_shader_locals(p_translation, p_material);
@@ -411,7 +412,8 @@ core::Result<std::string> terrain_shader_code(
 	// atlas encode packs them. Settle: the terrain surface shader's atlas reads translated.
 	code += "vec3 terrain_colour = vec3(o0.y, o0.z, o2.x);\n"
 			"vec3 terrain_normal = normalize(vec3(o0.x, o1.z, o1.x) * 2.0 - 1.0);\n" +
-			terrain_page_output("terrain_colour", "terrain_normal");
+			terrain_page_output("terrain_colour", "terrain_normal") + "if (!(" + terrain_page_camera() + ")) {\n" +
+			terrain_light_fragment("(MODEL_MATRIX * vec4(terrain_normal, 0.0)).xyz") + "}\n";
 	const std::string specular = terrain_lane_code(p_material.surface.specular, {});
 	code += light_pass_gloss(terrain_lane_code(p_material.surface.smoothness, {}),
 					terrain_page_camera() + " ? 0.0 : " + specular + " * " + specular) +

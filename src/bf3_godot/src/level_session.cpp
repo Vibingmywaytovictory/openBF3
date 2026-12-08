@@ -571,10 +571,21 @@ bf3::core::Status Bf3LevelSession::start_scene(
 		return bf3::core::make_error("scene plan: " + plan.error().message);
 	}
 	timings_.seconds_plan = double(now_us() - t0) / 1e6;
+	std::shared_ptr<const render::LightMapImages> light_maps;
+	if (plan->light_maps.on) {
+		bf3::core::Result<render::LightMapImages> images =
+				render::load_light_map_images(p_db.level->mount(), plan->light_maps);
+		if (images) {
+			light_maps = std::make_shared<const render::LightMapImages>(std::move(*images));
+		} else {
+			plan->failures.emplace_back("light-map textures", images.error().message);
+		}
+	}
 	auto shared_plan = std::make_shared<const render::LevelScenePlan>(std::move(*plan));
 	{
 		std::lock_guard lock(loader_mutex_);
 		plan_ = shared_plan;
+		light_map_images_ = std::move(light_maps);
 	}
 	timings_.plan_us = now_us();
 	plan_ready_.store(true, std::memory_order_release);
@@ -778,6 +789,12 @@ void Bf3LevelSession::on_plan_ready() {
 	if (plan->look == render::SceneLook::L1) {
 		look_.build(this, plan);
 		UtilityFunctions::print(to_godot("[level] " + look_.describe()));
+		std::shared_ptr<const render::LightMapImages> light_maps;
+		{
+			std::lock_guard lock(loader_mutex_);
+			light_maps = std::move(light_map_images_);
+		}
+		surface_light_.build(*plan, light_maps.get());
 	} else {
 		build_environment(plan->environment);
 	}

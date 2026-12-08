@@ -3,6 +3,7 @@
 #include "bf3/core/res/mesh_set.h"
 #include "bf3/render/light_pass.h"
 #include "bf3/render/shader_database.h"
+#include "bf3/render/surface_light.h"
 #include "bf3/render/terrain_page.h"
 
 #include <algorithm>
@@ -2003,6 +2004,10 @@ private:
 		return request_.target == ProgramTarget::Deferred || request_.target == ProgramTarget::DeferredDecal;
 	}
 
+	// SOURCE: notes R15-EN-surfaces S3 and checker C1: every full (four-target) mesh program writes target 3 from its
+	// light map or its object's probe; simple surfaces take the fixup's global probe instead.
+	bool full_surface() const { return request_.target == ProgramTarget::Deferred && !probe_ && !page_normal_; }
+
 	bool face_blind() const {
 		return request_.target == ProgramTarget::Deferred && request_.double_sided && !page_normal_ &&
 				std::none_of(ps_.inputs.begin(), ps_.inputs.end(),
@@ -2019,6 +2024,7 @@ private:
 		}
 		return light_pass_head() + (translucent_ ? light_pass_translucency_head() : std::string()) +
 				(probe_ ? light_pass_probe_head() : std::string()) +
+				(full_surface() ? surface_light_head() : std::string()) +
 				R"(uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool has_normal = false;
 uniform int normal_uv = 0;
@@ -2029,6 +2035,9 @@ uniform float roughness_value = 0.6;
 
 	core::Result<std::string> vertex_stage() {
 		std::string declarations, body;
+		if (full_surface()) {
+			body += surface_light_vertex();
+		}
 		if (clip_) {
 			declarations += "varying vec4 clip_pos;\n";
 			body += "\tclip_pos = PROJECTION_MATRIX * (VIEW_MATRIX * (MODEL_MATRIX * vec4(VERTEX, 1.0)));\n";
@@ -2066,6 +2075,7 @@ uniform float roughness_value = 0.6;
 			return "\tALBEDO = o1.xyz * o1.xyz;\n" + gloss +
 					(translucent_ ? light_pass_translucency("o0.w") : std::string()) +
 					(probe_ ? light_pass_probe() : std::string()) +
+					(full_surface() ? surface_light_fragment("NORMAL") : std::string()) +
 					R"(	if (has_normal) {
 		NORMAL_MAP = vec3(texture(normal_tex, (normal_uv == 1 ? UV2 : UV) * normal_scale).rg, 1.0);
 	}

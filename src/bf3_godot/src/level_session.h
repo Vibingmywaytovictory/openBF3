@@ -8,6 +8,7 @@
 #include "look_bridge.h"
 #include "memory_report.h"
 #include "native_loading.h"
+#include "surface_light_bridge.h"
 #include "tree_bridge.h"
 
 #include "nav_overlay.h"
@@ -211,6 +212,7 @@ private:
 	std::string load_error_;
 	std::string cache_line_;
 	std::shared_ptr<const bf3::render::LevelScenePlan> plan_;
+	std::shared_ptr<const bf3::render::LightMapImages> light_map_images_;
 	std::shared_ptr<const bf3::host::SharedLevel> shared_;
 	std::optional<bf3::render::SceneLaneStats> lane_stats_;
 	std::unique_ptr<bf3::render::SceneLanes> lanes_;
@@ -231,6 +233,7 @@ private:
 	godot::DirectionalLight3D *sun_ = nullptr;
 	godot::WorldEnvironment *environment_ = nullptr;
 	LookBridge look_;
+	SurfaceLightBridge surface_light_;
 	TreeBridge trees_;
 	std::optional<MemoryReport> memory_report_;
 	godot::Ref<godot::CapsuleMesh> capsule_;
