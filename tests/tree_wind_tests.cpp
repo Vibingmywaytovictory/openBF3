@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "bf3/core/gameplay/tree_break.h"
 #include "bf3/core/level/census.h"
 #include "bf3/core/level/level.h"
 #include "bf3/core/level/world.h"
@@ -845,7 +846,7 @@ TEST_SUITE("render-trees-unit") {
 		render::TreeSim broken(chain_rig());
 		const TreeRig &rig = broken.rig();
 		broken.break_stem(2);
-		CHECK(broken.states()[2] == render::kTreeNodePhysics);
+		CHECK(broken.states()[2] == (render::kTreeNodePhysics | render::kTreeNodeFrozen));
 		// SOURCE: notes R13-VG-nodes N4 checker: the broken node's K ends at 1 x 0.85 and its W, a stem node's, at 0,
 		// while its childless children keep theirs.
 		CHECK(broken.stiffness()[2] == doctest::Approx(0.85f));
@@ -971,6 +972,56 @@ TEST_SUITE("render-trees-unit") {
 		short_frames.frame(render::kTreeStep, away, calm);
 		CHECK(short_frames.influences(0).empty());
 		CHECK(short_frames.influenced_steps() == before);
+	}
+	TEST_CASE("render.trees.unit: R13-VG-nodes' impact magnitudes, the explosion's hit and the 16-bit hit points") {
+		namespace gp = core::gameplay;
+		CHECK(gp::tree_bullet_magnitude(25.0f) == doctest::Approx(0.25f));
+		CHECK(gp::tree_bullet_magnitude(100.0f) == doctest::Approx(1.0f));
+		CHECK(gp::tree_bullet_magnitude(5000.0f) == 8.0f);
+		CHECK(gp::tree_damaging_bullet_magnitude(25.0f) == doctest::Approx(0.375f));
+		CHECK(gp::tree_damaging_bullet_magnitude(5000.0f) == doctest::Approx(75.0f));
+		CHECK(!gp::tree_missile_magnitude(50.0f));
+		CHECK(*gp::tree_missile_magnitude(5000.0f) == doctest::Approx(25.0f));
+		CHECK(!gp::tree_explosion_magnitude(50.0f));
+		CHECK(*gp::tree_explosion_magnitude(2500.0f) == doctest::Approx(375.0f));
+		CHECK(!gp::tree_collision_magnitude(1.0f, 1000.0f, 0.1f, false));
+		CHECK(*gp::tree_collision_magnitude(1.0f, 0.05f, 2.0f, false) == doctest::Approx(0.6f));
+		CHECK(*gp::tree_collision_magnitude(2.0f, 20000.0f, 10.0f, false) == doctest::Approx(200.0f));
+		CHECK(*gp::tree_collision_magnitude(2.0f, 20000.0f, 10.0f, true) == doctest::Approx(8.0f));
+
+		const Vec3 tree{ 500.0f, 30.0f, -200.0f };
+		const std::optional<gp::TreeImpact> shell =
+				gp::tree_explosion_impact(Vec3{ 505.0f, 30.0f, -200.0f }, tree, 2500.0f);
+		REQUIRE(shell);
+		CHECK(shell->collision);
+		CHECK(!shell->damage);
+		CHECK(shell->magnitude == doctest::Approx(375.0f));
+		CHECK(vec::length(vec::sub(shell->direction, Vec3{ -1.0f, 0.0f, 0.0f })) < 1e-6f);
+		CHECK(vec::length(vec::sub(shell->point, tree)) < 1e-4f);
+		CHECK(!gp::tree_explosion_impact(Vec3{ 505.0f, 30.0f, -200.0f }, tree, 40.0f));
+
+		const std::shared_ptr<const TreeRig> rig = chain_rig();
+		gp::TreeBreakData data;
+		data.stem_hitpoints = 100.0f;
+		data.branch_hitpoints = 50.9f;
+		data.branch_l2_hitpoints = 20.0f;
+		const std::vector<int16_t> points = gp::tree_hit_points(*rig, data);
+		CHECK(points == std::vector<int16_t>{ 1, 100, 100, 100, 50 });
+		REQUIRE(gp::tree_breakable_nodes(*rig).empty());
+	}
+
+	TEST_CASE(
+			"render.trees.unit: R15-VG-split S1c: a broken stem keeps its own matrix, and it, its parent and the stem "
+			"positions above it turn rigid") {
+		render::TreeSim broken(chain_rig());
+		const TreeRig &rig = broken.rig();
+		broken.break_stem(2);
+		CHECK(broken.states()[2] == (render::kTreeNodePhysics | render::kTreeNodeFrozen));
+		CHECK(broken.rigid()[1] == 1);
+		CHECK(broken.rigid()[2] == 1);
+		CHECK(broken.rigid()[3] == rig.rigid[3]);
+		CHECK(broken.rigid()[4] == rig.rigid[4]);
+		CHECK(rig.rigid[1] == 0);
 	}
 }
 
@@ -1876,6 +1927,169 @@ TEST_SUITE("render-trees") {
 					"frame\n",
 				trees.trees.size(), held);
 		CHECK(held <= 0.01);
+		const core::SnapshotDiff diff = core::diff_snapshots(m.before, m.reader.snapshot());
+		CHECK_MESSAGE(diff.clean(), diff.summary());
+	}
+
+	TEST_CASE("render.trees: MP_007's breakable stem nodes, and R15-VG-break-vectors' bullet burst and tank shell on "
+			  "treebeech_m_02_cluster with its parts") {
+		namespace gp = core::gameplay;
+		test::Mounted m;
+		if (!test::open_or_skip(m)) {
+			return;
+		}
+		const BeechLevel level = load_mp007_trees(m);
+		REQUIRE(level.beech != nullptr);
+		// SOURCE: notes R15-VG-split data fields (breakable stem nodes per type, computed there with the R6 set-up).
+		const std::vector<std::pair<std::string, std::vector<uint32_t>>> expected = {
+			{ "treebeech_m_02_cluster", { 3 } }, { "treebeech_l_01", { 3, 7 } }, { "treeaspen_l_01", { 3, 7, 12, 18 } },
+			{ "treelinden_l_01", { 3, 6, 8, 12 } }, { "treeparkchestnut_m_01", { 3, 8, 24 } },
+			{ "bushazalea_m_01", { 2 } }, { "bushazalea_m_01_cluster", { 3 } }
+		};
+		std::set<std::string> seen;
+		std::optional<gp::TreeBreakData> beech_data, linden_data;
+		std::shared_ptr<const TreeRig> linden;
+		for (size_t r = 0; r < level.trees.rigs.size(); ++r) {
+			const std::string name = core::to_lower_ascii(
+					level.loaded->db().name_of(level.trees.entities[r].partition().guid()).value_or(""));
+			const std::string type = name.substr(name.rfind('/') + 1);
+			const std::vector<uint32_t> nodes = gp::tree_breakable_nodes(*level.trees.rigs[r]);
+			std::string listed;
+			for (const uint32_t n : nodes) {
+				listed += " " + std::to_string(n);
+			}
+			std::printf("render.trees MP_007 %s: breakable stem nodes%s\n", type.c_str(), listed.c_str());
+			for (const auto &[want, want_nodes] : expected) {
+				if (type == want) {
+					CHECK_MESSAGE(nodes == want_nodes, type);
+					seen.insert(want);
+				}
+			}
+			const std::optional<gp::TreeBreakData> &data = level.trees.breaks[r];
+			REQUIRE_MESSAGE(data, type);
+			CHECK(!data->use_physics_shapes);
+			if (type == "treebeech_m_02_cluster") {
+				beech_data = *data;
+			} else if (type == "treelinden_l_01") {
+				linden_data = *data;
+				linden = level.trees.rigs[r];
+			}
+		}
+		CHECK(seen.size() == expected.size());
+		REQUIRE(beech_data);
+		CHECK(beech_data->stem_hitpoints == 100.0f);
+		CHECK(beech_data->stem_physics_width == doctest::Approx(0.1f));
+		CHECK(beech_data->parts_time_to_live == 10000.0f);
+		CHECK(!beech_data->constraint_stem_b1);
+		const TreeRig &beech = *level.beech;
+		// SOURCE: notes R15-VG-billboard BV2: the beech's hit points by role.
+		const std::vector<int16_t> points = gp::tree_hit_points(beech, *beech_data);
+		const std::array<int16_t, 21> by_role = { 1, 100, 100, 100, 100, 100, 100, 100, 100, 50, 20, 50, 20, 50, 20, 20,
+			20, 20, 20, 20, 20 };
+		CHECK(points == std::vector<int16_t>(by_role.begin(), by_role.end()));
+
+		// SOURCE: notes R15-VG-break-vectors BV1: an M416 round does 25 up to 8 m and 18.4 at 50 m; with the material
+		// multiplier m, the 4th hit at 8 m, the 6th at 50 m and with m 0.5 the 9th break node 3; below 1 nothing does.
+		const Vec3 up{ 0.0f, 1.0f, 0.0f };
+		const Vec3 east{ 1.0f, 0.0f, 0.0f };
+		const auto burst = [&](float p_damage) {
+			gp::TreeDamage tree(level.beech, *beech_data, core::level::LevelTransform{});
+			for (int hit = 1; hit <= 40; ++hit) {
+				const Vec3 at = vec::scale(up, 0.4f * float(hit % 10));
+				if (std::optional<gp::TreeBreak> b = tree.impact(
+							gp::TreeImpact{ at, east, gp::tree_damaging_bullet_magnitude(25.0f), p_damage, true })) {
+					CHECK(b->node == 3);
+					CHECK(vec::length(vec::sub(b->impulse, vec::scale(east, 150.0f))) < 1e-3f);
+					return hit;
+				}
+			}
+			return 0;
+		};
+		CHECK(burst(25.0f) == 4);
+		CHECK(burst(18.4f) == 6);
+		CHECK(burst(12.5f) == 9);
+		CHECK(burst(0.99f) == 0);
+		gp::TreeDamage bent(level.beech, *beech_data, core::level::LevelTransform{});
+		for (int hit = 0; hit < 40; ++hit) {
+			CHECK(!bent.impact(gp::TreeImpact{ up, east, gp::tree_bullet_magnitude(25.0f), std::nullopt, false }));
+		}
+		CHECK(bent.hit_points()[3] == 100);
+
+		// SOURCE: notes R15-VG-break-vectors BV2 and BV3: an MBT shell (ShockwaveImpulse 2500) 5 m away breaks node 3
+		// at once with 4000 along the centre-to-tree direction; later shells break nothing.
+		gp::TreeDamage shelled(level.beech, *beech_data, core::level::LevelTransform{});
+		const std::optional<gp::TreeImpact> shell =
+				gp::tree_explosion_impact(Vec3{ -5.0f, 0.0f, 0.0f }, Vec3{}, 2500.0f);
+		REQUIRE(shell);
+		const std::optional<gp::TreeBreak> fell = shelled.impact(*shell);
+		REQUIRE(fell);
+		CHECK(fell->node == 3);
+		CHECK(vec::length(vec::sub(fell->impulse, vec::scale(east, 4000.0f))) < 1e-2f);
+		CHECK((shelled.nodes()[3] & gp::tree_node::kShortBase) == 0);
+		CHECK((shelled.nodes()[3] & gp::tree_node::kKeepOwnMatrix) != 0);
+		CHECK(!shelled.impact(*shell));
+		CHECK(!shelled.impact(gp::TreeImpact{ up, east, 75.0f, 300.0f, true }));
+
+		// SOURCE: notes R15-VG-break-vectors BV3: nodes 2..7 rigid, 3 kept and driven with K 0.85, W 0 on the stem from
+		// 3 up and W, K x 0.85 on 3's descendants with children; 4..12 fall with 3, 13..20 stay on the stump.
+		render::TreeSim sim(level.beech);
+		sim.break_stem(3);
+		for (uint32_t i = 2; i <= 7; ++i) {
+			CHECK_MESSAGE(sim.rigid()[i] == 1, "node " << i);
+		}
+		CHECK(sim.stiffness()[3] == doctest::Approx(0.85f));
+		for (const uint32_t i : { 4u, 5u, 6u, 7u }) {
+			CHECK_MESSAGE(sim.wind()[i] == 0.0f, "node " << i);
+			CHECK_MESSAGE(sim.stiffness()[i] == doctest::Approx(beech.stiffness[i] * 0.85f), "node " << i);
+		}
+		for (const uint32_t i : { 9u, 11u }) {
+			CHECK_MESSAGE(sim.wind()[i] == doctest::Approx(beech.wind[i] * 0.85f), "node " << i);
+		}
+		CHECK(sim.wind()[8] == beech.wind[8]);
+		const std::vector<uint32_t> &falling = beech.descendants[3];
+		CHECK(std::set<uint32_t>(falling.begin(), falling.end()) == std::set<uint32_t>{ 4, 5, 6, 7, 8, 9, 10, 11, 12 });
+
+		// SOURCE: notes R15-VG-split SV1 and SV2 (true rest positions for h, which the note allows).
+		for (const float scale : { 1.0f, 0.6f }) {
+			core::level::LevelTransform placed;
+			placed.trans = Vec3{ 100.0f, 20.0f, -40.0f };
+			placed.scale = scale;
+			std::vector<uint8_t> nodes(beech.bones(), 0);
+			nodes[3] = gp::tree_node::kKeepOwnMatrix | gp::tree_node::kPhysicsDriven;
+			const gp::TreeBreakParts parts = gp::tree_break_parts(beech, *beech_data, placed, 3, nodes);
+			CHECK(!parts.hinge);
+			CHECK(parts.stump.half_extents.x == doctest::Approx(0.1f * scale));
+			CHECK(parts.stump.half_extents.y == doctest::Approx(0.4990f * scale).epsilon(1e-3));
+			CHECK(parts.stump.frame.trans.y == doctest::Approx(20.0f + scale * (-0.6484f + 0.4990f)).epsilon(1e-4));
+			CHECK(!parts.stump.simulated);
+			CHECK(parts.falling.half_extents.y == doctest::Approx(2.3725f * scale).epsilon(1e-3));
+			CHECK(parts.falling.max_angular_velocity == doctest::Approx(4.0f / (2.3725f * scale)).epsilon(1e-3));
+			CHECK(parts.falling.centre_of_mass.y == doctest::Approx(-0.4f * 2.3725f * scale).epsilon(1e-3));
+			CHECK(parts.falling.mass == 400.0f);
+			CHECK(parts.falling.linear_damping == doctest::Approx(0.05f));
+			CHECK(parts.falling.angular_damping == doctest::Approx(0.65f));
+			REQUIRE(parts.falling.spin);
+			CHECK(vec::length(vec::sub(parts.falling.frame.up, Vec3{ 0.0f, 0.9975f, 0.0712f })) < 1e-3f);
+			const core::Transform node = gp::tree_node_frame(parts, parts.falling.frame, placed);
+			CHECK(vec::length(vec::sub(node.trans, beech.rest[3].trans)) < 1e-4f);
+			CHECK(vec::length(vec::sub(node.up, beech.rest_frames[3].up)) < 1e-5f);
+		}
+
+		// SOURCE: notes R15-VG-split S1a and S1f: treelinden_l_01 (ConstraintStemB1) broken at node 3 hangs on a hinge:
+		// no spin, angular damping 0.85, the centre of mass 0.7 h down, and no second break while it holds.
+		REQUIRE(linden_data);
+		REQUIRE(linden != nullptr);
+		CHECK(linden_data->constraint_stem_b1);
+		const gp::TreeBreakParts hinged = gp::tree_break_parts(
+				*linden, *linden_data, core::level::LevelTransform{}, 3, std::vector<uint8_t>(linden->bones(), 0));
+		CHECK(hinged.hinge);
+		CHECK(!hinged.falling.spin);
+		CHECK(hinged.falling.angular_damping == doctest::Approx(0.85f));
+		CHECK(hinged.falling.centre_of_mass.y == doctest::Approx(-0.7f * hinged.falling.half_extents.y));
+		gp::TreeDamage hanging(linden, *linden_data, core::level::LevelTransform{});
+		CHECK(hanging.impact(*shell));
+		CHECK(hanging.hinged());
+		CHECK(!hanging.impact(*shell));
 		const core::SnapshotDiff diff = core::diff_snapshots(m.before, m.reader.snapshot());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 	}

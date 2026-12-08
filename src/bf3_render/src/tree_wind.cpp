@@ -114,6 +114,7 @@ TreeSim::TreeSim(std::shared_ptr<const TreeRig> p_rig, const Transform &p_root) 
 	states_.assign(n, 0);
 	stiffness_ = rig_->stiffness;
 	wind_ = rig_->wind;
+	rigid_ = rig_->rigid;
 }
 
 // SOURCE: notes R13-VG-nodes N3 and its checker: a torn-off node is passed over but its children are pushed, stem ones
@@ -160,16 +161,20 @@ void TreeSim::scale_broken(uint32_t p_node) {
 	}
 }
 
-// SOURCE: notes R13-VG-nodes N4: the broken node is driven by its falling part from then on.
-// STAND-IN: no physics part is made and no TreeFallEffect spawned; drive() sets the frame. Settle: the break's
-// physics parts (notes R13-VG-nodes Not found).
+// SOURCE: notes R15-VG-split S1c and its checker: the broken node keeps its own matrix and is driven by its falling
+// part; it, its parent and every stem position from it below StemBoneCount turn rigid, one trunk on the part.
 void TreeSim::break_stem(uint32_t p_node) {
 	if (p_node == 0 || p_node >= rig_->bones() || has(p_node, kTreeNodePhysics)) {
 		return;
 	}
-	states_[p_node] |= kTreeNodePhysics;
+	states_[p_node] |= kTreeNodePhysics | kTreeNodeFrozen;
 	stiffness_[p_node] = kTreeBreakStiffness;
 	scale_broken(p_node);
+	rigid_[p_node] = 1;
+	rigid_[size_t(rig_->parents[p_node])] = 1;
+	for (uint32_t i = p_node; i < rig_->stem_bones && i < rig_->bones(); ++i) {
+		rigid_[i] = 1;
+	}
 }
 
 void TreeSim::drive(uint32_t p_node, const Transform &p_frame) {
@@ -251,8 +256,8 @@ void TreeSim::rebuild(uint32_t p_parent) {
 			rebuild(c);
 			continue;
 		}
-		// SOURCE: notes R13-VG-nodes N7: a frozen node keeps its own frame with its tip along its up row, unrestored.
-		// INFERRED: a node driven by its falling part is rebuilt the same way. Settle: the driven node's rebuild read.
+		// SOURCE: notes R13-VG-nodes N7 and R15-VG-split S1c and S1h: a node that keeps its own matrix, a broken one
+		// too, keeps its frame with its tip along its up row, unrestored.
 		if (has(c, kTreeNodeFrozen) || has(c, kTreeNodePhysics)) {
 			positions_[c] = frames_[c].trans;
 			if (t != c && !has(t, kTreeNodeDetached)) {
@@ -265,16 +270,16 @@ void TreeSim::rebuild(uint32_t p_parent) {
 		const Vec3 reach = vec::sub(positions_[t], positions_[c]);
 		const float reach_length = vec::length(reach);
 		Vec3 a = reach_length > kTreeDegenerateBone ? vec::scale(reach, 1.0f / reach_length) : parent.up;
-		if (r.rigid[t] != 0) {
+		if (rigid_[t] != 0) {
 			a = parent.transform_vector(r.rest_directions[c]);
 			positions_[t] = vec::add(positions_[c], vec::scale(a, r.length[c]));
 		} else if (r.children[c].size() == 1) {
 			positions_[t] = vec::add(positions_[c], vec::scale(a, r.length[c]));
 		}
-		if (fork || r.rigid[c] != 0) {
+		if (fork || rigid_[c] != 0) {
 			positions_[c] = parent.transform_point(r.offsets[c]);
 		}
-		if (r.rigid[t] == 0) {
+		if (rigid_[t] == 0) {
 			restore(c, a, parent);
 		}
 		const Vec3 side = parent.transform_vector(r.sides[c]);
@@ -290,7 +295,7 @@ void TreeSim::push_influences(std::span<const TreeInfluence> p_influences, float
 	const TreeRig &r = *rig_;
 	const float g = tree_influence_gust(p_clock);
 	for (const uint32_t j : r.driven) {
-		if (r.rigid[j] != 0 || has(j, kTreeNodeDetached | kTreeNodePhysics)) {
+		if (rigid_[j] != 0 || has(j, kTreeNodeDetached | kTreeNodePhysics)) {
 			continue;
 		}
 		const Vec3 x = frames_[j].trans;
@@ -329,7 +334,7 @@ void TreeSim::step(const Vec3 &p_local_force, std::span<const TreeInfluence> p_i
 		push_influences(p_influences, p_clock);
 	}
 	for (const uint32_t j : r.driven) {
-		if (r.rigid[j] != 0 || has(j, kTreeNodeDetached | kTreeNodePhysics)) {
+		if (rigid_[j] != 0 || has(j, kTreeNodeDetached | kTreeNodePhysics)) {
 			continue;
 		}
 		Vec3 v = velocities_[j];

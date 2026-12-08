@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace bf3::core::level {
@@ -39,6 +40,7 @@ struct TreeRig {
 	std::vector<float> length;
 	std::vector<uint8_t> stem;
 	std::vector<uint8_t> rigid;
+	std::vector<uint8_t> short_base;
 	std::vector<uint32_t> driven;
 	std::vector<std::vector<uint32_t>> descendants;
 	uint32_t stem_bones = 0;
@@ -57,9 +59,26 @@ struct TreeRigData {
 	float joint_threshold = 0.0f, ground = 0.0f;
 };
 
+Result<float> tree_field_number(const EbxInstance &p_tree, std::string_view p_field);
+
 Result<TreeRig> build_tree_rig(const TreeRigData &p_data);
 
 Result<TreeRig> read_tree_rig(const EbxInstance &p_tree);
+
+struct TreeBreakData {
+	float stem_hitpoints = 0.0f;
+	float branch_hitpoints = 0.0f;
+	float branch_l2_hitpoints = 0.0f;
+	float collision_impact_multiplier = 1.0f;
+	float stem_physics_width = 0.0f;
+	float parts_time_to_live = 0.0f;
+	float fall_direction_start = 0.0f;
+	float fall_direction_end = 0.0f;
+	bool constraint_stem_b1 = false;
+	bool use_physics_shapes = false;
+};
+
+Result<TreeBreakData> read_tree_break_data(const EbxInstance &p_tree);
 
 struct TreePlacement {
 	uint32_t rig = 0;
@@ -69,6 +88,7 @@ struct TreePlacement {
 struct LevelTrees {
 	std::vector<std::shared_ptr<const TreeRig>> rigs;
 	std::vector<EbxInstance> entities;
+	std::vector<std::optional<TreeBreakData>> breaks;
 	std::vector<TreePlacement> trees;
 	std::vector<size_t> objects;
 	std::vector<std::string> failures;

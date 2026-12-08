@@ -163,6 +163,7 @@ public:
 	const std::vector<uint8_t> &states() const { return states_; }
 	const std::vector<float> &stiffness() const { return stiffness_; }
 	const std::vector<float> &wind() const { return wind_; }
+	const std::vector<uint8_t> &rigid() const { return rigid_; }
 	const std::vector<core::Vec3> &positions() const { return positions_; }
 	const std::vector<core::Vec3> &velocities() const { return velocities_; }
 	const std::vector<core::Transform> &frames() const { return frames_; }
@@ -185,6 +186,7 @@ private:
 	std::vector<uint8_t> states_;
 	std::vector<float> stiffness_;
 	std::vector<float> wind_;
+	std::vector<uint8_t> rigid_;
 };
 
 std::vector<core::Transform> tree_bone_poses(const TreeSim &p_sim, const core::level::LevelTransform &p_tree);

@@ -11,13 +11,13 @@ namespace bf3::core::gameplay {
 
 namespace {
 
-Result<float> field_number(const EbxInstance &p_tree, std::string_view p_field) {
+Result<bool> field_flag(const EbxInstance &p_tree, std::string_view p_field) {
 	const std::optional<EbxValue> v = p_tree.get(p_field);
-	const std::optional<float> f = v ? v->as_f32() : std::nullopt;
-	if (!f || !finite(*f)) {
-		return make_error("VegetationTreeEntityData." + std::string(p_field) + " is not a finite number");
+	const std::optional<bool> b = v ? v->as_bool() : std::nullopt;
+	if (!b) {
+		return make_error("VegetationTreeEntityData." + std::string(p_field) + " is not a boolean");
 	}
-	return *f;
+	return *b;
 }
 
 Result<std::vector<Vec3>> field_translations(const EbxInstance &p_tree) {
@@ -64,6 +64,10 @@ struct RigBuilder {
 			if (rig.children[c].size() == 1 && rig.length[c] < data.joint_threshold) {
 				rig.rigid[t] = 1;
 				short_tip[t] = 1;
+				// SOURCE: notes R6-VG2-bones checker S1: an R2 bone's base takes the short-base mark and its parent
+				// loses it.
+				rig.short_base[c] = 1;
+				rig.short_base[p_parent] = 0;
 			}
 			const Vec3 y = reach_length > kTreeDegenerateBone ? vec::scale(reach, 1.0f / reach_length) : parent.up;
 			const Vec3 x = vec::normalize(vec::cross(y, parent.forward));
@@ -97,6 +101,15 @@ struct RigBuilder {
 };
 }
 
+Result<float> tree_field_number(const EbxInstance &p_tree, std::string_view p_field) {
+	const std::optional<EbxValue> v = p_tree.get(p_field);
+	const std::optional<float> f = v ? v->as_f32() : std::nullopt;
+	if (!f || !finite(*f)) {
+		return make_error("VegetationTreeEntityData." + std::string(p_field) + " is not a finite number");
+	}
+	return *f;
+}
+
 Result<TreeRig> build_tree_rig(const TreeRigData &p_data) {
 	const size_t n = p_data.translations.size();
 	if (n == 0 || p_data.parents.size() != n || p_data.locals.size() != n) {
@@ -122,6 +135,7 @@ Result<TreeRig> build_tree_rig(const TreeRigData &p_data) {
 	rig.length.assign(n, 0.0f);
 	rig.stem.assign(n, 0);
 	rig.rigid.assign(n, 0);
+	rig.short_base.assign(n, 0);
 	rig.descendants.resize(n);
 	rig.stem[0] = 1;
 	for (size_t i = 0; i < n; ++i) {
@@ -201,13 +215,50 @@ Result<TreeRig> read_tree_rig(const EbxInstance &p_tree) {
 		{ "WindBranch", &TreeRigData::wind_branch }, { "WindBranchL2", &TreeRigData::wind_branch_l2 },
 		{ "BreakableJointThreshold", &TreeRigData::joint_threshold }, { "ColiPlaneDepth", &TreeRigData::ground } };
 	for (const Field &f : kFields) {
-		Result<float> v = field_number(p_tree, f.name);
+		Result<float> v = tree_field_number(p_tree, f.name);
 		if (!v) {
 			return v.error();
 		}
 		data.*f.value = *v;
 	}
 	return build_tree_rig(data);
+}
+
+Result<TreeBreakData> read_tree_break_data(const EbxInstance &p_tree) {
+	TreeBreakData d;
+	struct Number {
+		std::string_view name;
+		float TreeBreakData::*value;
+	};
+	constexpr Number kNumbers[8] = { { "StemHitpoints", &TreeBreakData::stem_hitpoints },
+		{ "BranchHitpoints", &TreeBreakData::branch_hitpoints },
+		{ "BranchL2Hitpoints", &TreeBreakData::branch_l2_hitpoints },
+		{ "CollisionImpactMultiplier", &TreeBreakData::collision_impact_multiplier },
+		{ "StemPhysicsWidth", &TreeBreakData::stem_physics_width },
+		{ "PartsTimeToLive", &TreeBreakData::parts_time_to_live },
+		{ "FallDirectionStart", &TreeBreakData::fall_direction_start },
+		{ "FallDirectionEnd", &TreeBreakData::fall_direction_end } };
+	for (const Number &n : kNumbers) {
+		Result<float> v = tree_field_number(p_tree, n.name);
+		if (!v) {
+			return v.error();
+		}
+		d.*n.value = *v;
+	}
+	struct Flag {
+		std::string_view name;
+		bool TreeBreakData::*value;
+	};
+	constexpr Flag kFlags[2] = { { "ConstraintStemB1", &TreeBreakData::constraint_stem_b1 },
+		{ "UsePhysicsShapes", &TreeBreakData::use_physics_shapes } };
+	for (const Flag &f : kFlags) {
+		Result<bool> v = field_flag(p_tree, f.name);
+		if (!v) {
+			return v.error();
+		}
+		d.*f.value = *v;
+	}
+	return d;
 }
 
 std::optional<uint32_t> add_level_tree(LevelTrees &r_trees, const level::PlacedObject &p_object,
@@ -222,6 +273,8 @@ std::optional<uint32_t> add_level_tree(LevelTrees &r_trees, const level::PlacedO
 		Result<TreeRig> parsed = read_tree_rig(p_object.entity);
 		r_trees.entities.push_back(p_object.entity);
 		r_trees.rigs.push_back(parsed ? std::make_shared<const TreeRig>(std::move(*parsed)) : nullptr);
+		Result<TreeBreakData> breaks = read_tree_break_data(p_object.entity);
+		r_trees.breaks.push_back(breaks ? std::optional<TreeBreakData>(*breaks) : std::nullopt);
 		if (!parsed) {
 			r_trees.failures.push_back(parsed.error().message);
 		}
