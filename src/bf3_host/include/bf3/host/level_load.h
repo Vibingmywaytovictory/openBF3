@@ -37,6 +37,7 @@ struct SoldierCameras;
 struct PlayerCameraDef;
 struct EorFading;
 struct EorTimeline;
+struct LevelTrees;
 }
 namespace bf3::sim::logic {
 struct RoundNativeParams;
@@ -134,6 +135,7 @@ struct SharedLevel {
 	std::shared_ptr<const core::gameplay::PlayerCameraDef> killer_camera;
 	std::vector<std::string> tdm_notes;
 	std::shared_ptr<const LevelVehicles> vehicles;
+	std::shared_ptr<const core::gameplay::LevelTrees> trees;
 };
 
 struct SharedLoadOptions {

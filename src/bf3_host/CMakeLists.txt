@@ -46,6 +46,8 @@ target_sources(bf3_host PRIVATE
     include/bf3/host/conquest_wire.h
     src/server_spotting.cpp
     src/server_spotting.h
+    src/server_trees.h
+    src/server_trees.cpp
     include/bf3/host/level_vehicles.h
     src/vehicles/level_vehicles.cpp
     src/vehicles/server_vehicles.h

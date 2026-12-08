@@ -212,6 +212,8 @@ struct ClientStats {
 	OwnHitCounts own_hits;
 	uint64_t deployable_messages = 0;
 	uint64_t bad_deployables = 0;
+	uint64_t tree_messages = 0;
+	uint64_t bad_tree_messages = 0;
 	uint64_t spot_state_messages = 0;
 	uint64_t orders_received = 0;
 	uint64_t conquest_states = 0;
@@ -235,6 +237,8 @@ struct ClientLogicFeed {
 };
 
 inline constexpr size_t kMaxPresentedDeployables = 256;
+inline constexpr size_t kMaxPresentedTreeBreaks = 256;
+inline constexpr size_t kMaxPresentedTreeParts = 128;
 
 inline constexpr size_t kOtherSamples = 3;
 using OtherSample = net::TimedOther;
@@ -326,6 +330,10 @@ struct PresentationFrame {
 	std::array<uint8_t, sim::weapons::kMaxWeaponSlots> own_variants{};
 	uint16_t deployable_count = 0;
 	std::array<net::DeployableWire, kMaxPresentedDeployables> deployables{};
+	uint32_t tree_break_total = 0;
+	std::array<net::TreeBreakWire, kMaxPresentedTreeBreaks> tree_breaks{};
+	uint64_t tree_part_total = 0;
+	std::array<net::TreePartWire, kMaxPresentedTreeParts> tree_parts{};
 	float own_suppression = 0.0f;
 	net::OwnLock own_lock;
 	std::optional<net::OwnSeatWeapon> own_seat_weapon;

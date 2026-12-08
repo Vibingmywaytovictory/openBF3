@@ -2,6 +2,7 @@
 
 #include "bf3/core/gameplay/soldier_camera.h"
 #include "bf3/core/gameplay/soldier_def.h"
+#include "bf3/core/gameplay/tree_rig.h"
 #include "bf3/core/install.h"
 #include "bf3/core/level/eor_camera.h"
 #include "bf3/core/level/level.h"
@@ -283,6 +284,7 @@ core::Result<std::shared_ptr<const SharedLevel>> load_shared_level(const LevelDa
 		return core::error_at("load_shared_level: EOR camera", eor_camera.error());
 	}
 	shared->eor_camera = *eor_camera;
+	shared->trees = std::make_shared<const core::gameplay::LevelTrees>(core::gameplay::level_trees(world));
 	// STAND-IN: one SpawnProtectionRadius for the level, the first enabled spawner's (10 m where none gives one).
 	// Settle: each spawner's own radius, as notes M-CQ3 6 leave the protection rule open.
 	for (const core::level::CharacterSpawnerDef &s : spawns->spawners) {

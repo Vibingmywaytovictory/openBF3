@@ -24,11 +24,13 @@
 #include "server_soldiers.h"
 #include "server_spawner.h"
 #include "server_spotting.h"
+#include "server_trees.h"
 #include "vehicles/server_vehicles.h"
 
 #include "bf3/net/loopback_ping.h"
 #include "bf3/net/protocol.h"
 #include "bf3/sim/collision_world.h"
+#include "bf3/sim/weapons/surface_materials.h"
 #include "bf3/sim/soldier_motor.h"
 #include "bf3/sim/spawn.h"
 
@@ -68,6 +70,7 @@ struct GameServer::Impl {
 	ServerSpotting spotting;
 	ConquestSync conquest_sync;
 	ServerVehicles vehicles;
+	ServerTrees trees;
 	std::vector<uint8_t> alive_mask;
 	DevCommands dev{ slots, soldiers, spawner, combat, match, motor, outbox,
 		[this](size_t p_slot) { reset_slot(p_slot); } };
@@ -97,6 +100,7 @@ struct GameServer::Impl {
 		commands.reset(i);
 		snapshots.reset(i);
 		deployables.reset(i);
+		trees.reset(i);
 		dev.reset(i);
 		loads.reset(i);
 		spotting.reset(i);
@@ -360,6 +364,7 @@ struct GameServer::Impl {
 		}
 		send_rules(n);
 		send_deployables(n);
+		send_trees(n);
 		send_spotting(n);
 		logic.send(n);
 		outbox.drain(r_out);
@@ -523,6 +528,80 @@ struct GameServer::Impl {
 				if (o.team == team) {
 					outbox.send(s.peer, net::kChannelReliable, o.bytes);
 				}
+			}
+		}
+	}
+
+	// WHY: a dev request runs a weapon's real tree rules at a point, so a check can break a chosen tree: a detonation
+	// of the weapon (yaw 0), or `ticks` of its rounds from 8 m flying along +x into the static surface there (yaw 1).
+	void tree_hit(size_t p_slot, const net::DebugRequest &p_request) {
+		const Gunplay *g = combat.gunplay();
+		if (!config.dev_commands || g == nullptr || !trees.on()) {
+			dev.report(uint32_t(p_slot), p_request.id, false, "tree hit: needs dev commands, gunplay and trees");
+			return;
+		}
+		const sim::weapons::WeaponTable *table = &g->table();
+		uint32_t def = p_request.index;
+		if (def >= table->defs.size()) {
+			def -= uint32_t(table->defs.size());
+			table = vehicles.gunnery().table();
+		}
+		if (table == nullptr || def >= table->defs.size()) {
+			dev.report(uint32_t(p_slot), p_request.id, false, "tree hit: no such weapon");
+			return;
+		}
+		sim::weapons::ProjectileStepOutput out;
+		std::string material = "-";
+		if (p_request.yaw == 0) {
+			sim::weapons::DetonationEvent d;
+			d.def = uint16_t(def);
+			d.position = p_request.position;
+			d.player_slot = uint32_t(p_slot);
+			out.detonations.push_back(d);
+		} else {
+			const sim::Vec3 from{ p_request.position[0] - 4.0f, p_request.position[1], p_request.position[2] };
+			sim::StaticHit hit;
+			if (!world->ray(from, sim::Vec3{ 8.0f, 0.0f, 0.0f }, sim::query_mask::kProjectile, &hit)) {
+				dev.report(uint32_t(p_slot), p_request.id, false, "tree hit: no static surface along +x");
+				return;
+			}
+			uint8_t property = 0;
+			if (table->materials != nullptr) {
+				property = table->materials->static_pair(hit.tag.material).property;
+				const core::gameplay::DamageRelation rel =
+						table->materials->relation(table->defs[def].projectile.property, property);
+				material = std::to_string(property) + " multiplier " + std::to_string(rel.protection_multiplier) +
+						" threshold " + std::to_string(rel.protection_threshold) + (rel.present ? "" : " (no relation)");
+			}
+			for (uint32_t k = 0; k < std::max<uint32_t>(p_request.ticks, 1); ++k) {
+				sim::weapons::ImpactEvent i;
+				i.kind = sim::weapons::ImpactKind::Static;
+				i.def = uint16_t(def);
+				i.position = hit.position;
+				i.velocity = sim::Vec3{ 900.0f, 0.0f, 0.0f };
+				i.player_slot = uint32_t(p_slot);
+				i.distance = 8.0f;
+				i.physics_property = property;
+				out.impacts.push_back(i);
+			}
+		}
+		const size_t before = trees.breaks().size();
+		trees.take(out, *table);
+		dev.report(uint32_t(p_slot), p_request.id, true,
+				"tree hit: " + std::to_string(trees.breaks().size() - before) + " breaks; hit material " + material);
+	}
+
+	void send_trees(sim::Tick p_tick) {
+		if (!trees.on()) {
+			return;
+		}
+		for (size_t i = 0; i < slots.size(); ++i) {
+			const Seat &s = slots[i];
+			if (!s.used || !s.remote) {
+				continue;
+			}
+			for (TreeMessage &m : trees.messages(i, p_tick)) {
+				outbox.send(s.peer, m.reliable ? net::kChannelReliable : net::kChannelUnreliable, std::move(m.bytes));
 			}
 		}
 	}
@@ -889,6 +968,10 @@ void GameServer::on_receive(uint32_t p_peer, uint8_t p_channel, std::span<const 
 				++m.bad_datagrams;
 				return;
 			}
+			if (d->kind == net::DebugKind::TreeHit) {
+				m.tree_hit(size_t(at), *d);
+				return;
+			}
 			m.dev.handle_debug(size_t(at), *d);
 			return;
 		}
@@ -1051,6 +1134,7 @@ core::Status GameServer::Impl::init_gameplay() {
 	}
 	BF3_TRY(combat.create(*config.level, g, config.seed, *world));
 	BF3_TRY(vehicles.configure_weapons(combat.gunplay()->level().materials, combat.gunplay()->table().mechanics));
+	BF3_TRY(trees.configure(config.level->trees, config.level->static_world, slots.size()));
 	vehicles.configure_damage(combat.gunplay()->table(), combat.gunplay()->level().defs);
 	core::Result<sim::spotting::SpottingDef> spotting_def =
 			sim::spotting::make_spotting_def(config.level->gunplay->soldier);
@@ -1104,6 +1188,11 @@ void GameServer::Impl::step_rules(sim::Tick p_tick) {
 					}
 					vehicles.take_hits(*combat.gunplay(), r_damage);
 				});
+		trees.take(combat.gunplay()->step_output(), combat.gunplay()->table());
+		if (const sim::weapons::WeaponTable *table = vehicles.gunnery().table()) {
+			trees.take(vehicles.gunnery().step_output(), *table);
+		}
+		trees.step(p_tick);
 		match.step(p_tick, view, *combat.gunplay(), combat.tick_states());
 		soldiers.take_rules(combat.tick_states(), slots);
 	}

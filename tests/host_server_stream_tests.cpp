@@ -26,7 +26,7 @@ namespace tt = bf3::test::tdm;
 
 namespace {
 
-constexpr uint64_t kTdmStreamHash = 0x2eb35ac98db9650dull;
+constexpr uint64_t kTdmStreamHash = 0x73950d15843db52eull;
 constexpr uint64_t kTdmStateHash = 0xda2e1cc59a38490cull;
 constexpr uint64_t kDevStreamHash = 0x4bd5c098b2b3388dull;
 constexpr uint64_t kDevStateHash = 0xde75729d9df44052ull;

@@ -114,6 +114,8 @@ bool decodes(net::MessageType p_type, std::span<const uint8_t> p_bytes) {
 			return net::decode_squad_order(p_bytes).ok();
 		case MessageType::Deployables:
 			return net::decode_deployables(p_bytes).ok();
+		case MessageType::TreeStates:
+			return net::decode_tree_states(p_bytes).ok();
 		case MessageType::SpotStates:
 			return net::decode_spot_states(p_bytes).ok();
 		case MessageType::OrderNotice:

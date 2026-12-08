@@ -53,6 +53,15 @@ bool ClientMatch::datagram(net::MessageType p_type, const net::NetSim::Datagram 
 			deployables(*d);
 			return true;
 		}
+		case net::MessageType::TreeStates: {
+			core::Result<net::TreeStates> t = net::decode_tree_states(p_d.bytes);
+			if (!t) {
+				++bad_tree_messages_;
+				return true;
+			}
+			tree_states(*t);
+			return true;
+		}
 		case net::MessageType::SpotStates: {
 			core::Result<net::SpotStates> s = net::decode_spot_states(p_d.bytes);
 			if (!s) {
@@ -147,6 +156,23 @@ void ClientMatch::combat(const net::CombatEvents &p_events, bool p_have_own, uin
 	}
 }
 
+// WHY: the break list only grows and arrives in order, so a message starting past the list's end is a lost one and a
+// message starting inside it repeats what is known.
+void ClientMatch::tree_states(const net::TreeStates &p_message) {
+	++tree_messages_;
+	if (p_message.first_break > tree_breaks_.size()) {
+		++bad_tree_messages_;
+		return;
+	}
+	for (size_t k = tree_breaks_.size() - p_message.first_break; k < p_message.breaks.size(); ++k) {
+		tree_breaks_.push_back(p_message.breaks[k]);
+	}
+	for (const net::TreePartWire &p : p_message.parts) {
+		tree_parts_[tree_part_total_ % kMaxPresentedTreeParts] = p;
+		++tree_part_total_;
+	}
+}
+
 void ClientMatch::deployables(const net::Deployables &p_message) {
 	++deployable_messages_;
 	for (const uint16_t id : p_message.removed) {
@@ -225,6 +251,13 @@ void ClientMatch::publish(PresentationFrame &r_frame, bool p_have_own, uint32_t 
 	r_frame.squad_orders = orders_;
 	r_frame.deployable_count = uint16_t(std::min(deployables_.size(), r_frame.deployables.size()));
 	std::copy_n(deployables_.begin(), r_frame.deployable_count, r_frame.deployables.begin());
+	r_frame.tree_break_total = uint32_t(tree_breaks_.size());
+	for (size_t i = tree_breaks_.size() > kMaxPresentedTreeBreaks ? tree_breaks_.size() - kMaxPresentedTreeBreaks : 0;
+			i < tree_breaks_.size(); ++i) {
+		r_frame.tree_breaks[i % kMaxPresentedTreeBreaks] = tree_breaks_[i];
+	}
+	r_frame.tree_part_total = tree_part_total_;
+	r_frame.tree_parts = tree_parts_;
 	r_frame.spots = spots_;
 	r_frame.own_order = own_order_;
 	r_frame.conquest_valid = conquest_valid_;
@@ -245,6 +278,8 @@ void ClientMatch::stats(ClientStats &r_stats) const {
 	r_stats.spawn_answers = spawn_answers_;
 	r_stats.deployable_messages = deployable_messages_;
 	r_stats.bad_deployables = bad_deployables_;
+	r_stats.tree_messages = tree_messages_;
+	r_stats.bad_tree_messages = bad_tree_messages_;
 	r_stats.bad_tdm_datagrams = bad_tdm_datagrams_;
 	r_stats.restricted_commands = restricted_commands_;
 	r_stats.unspawned_ticks = unspawned_ticks_;
