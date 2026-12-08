@@ -74,6 +74,12 @@ core::Result<PreparedMesh> prepare_mesh(const core::res::LoadedMeshSet &p_mesh, 
 				s.uv2.insert(s.uv2.end(), v.begin(), v.end());
 			}
 		}
+		if (d.radiosity_uv && d.radiosity_uv->size() == n) {
+			s.uv_radiosity.reserve(n * 2);
+			for (const core::res::Vec2 &v : *d.radiosity_uv) {
+				s.uv_radiosity.insert(s.uv_radiosity.end(), v.begin(), v.end());
+			}
+		}
 		if (d.colors && d.colors->size() == n) {
 			s.colors.reserve(n * 4);
 			for (const std::array<uint8_t, 4> &c : *d.colors) {

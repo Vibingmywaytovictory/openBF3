@@ -1422,6 +1422,33 @@ TEST_SUITE("render-programs") {
 		std::printf("render.programs MP_007 rock wall: %zu placed, %zu light-mapped\n", rock_placed, rock_matched);
 		CHECK(rock_placed > 0);
 		CHECK(rock_matched == rock_placed);
+		// SOURCE: notes R15-EN-vectors V2 and R15-EN-surfaces S4: the rock's vertex at local (-1.5527, 12.5625,
+		// -4.0977) carries RadiosityTexCoord (0.11060, 0.95557).
+		const auto rock_mesh = std::find_if(plan->meshes.begin(), plan->meshes.end(),
+				[&](const SceneMeshPlan &p_m) { return p_m.asset == maps.instances.front().mesh; });
+		REQUIRE(rock_mesh != plan->meshes.end());
+		bf3::core::Result<CachedMesh> rock_cached =
+				load_scene_request(nullptr, (*level)->mount(), *plan, rock_mesh->request);
+		REQUIRE(rock_cached.ok());
+		REQUIRE(!rock_cached->mesh.meshes.empty());
+		size_t radiosity_vertices = 0, rock_vertex = 0;
+		for (const PreparedSurface &s : rock_cached->mesh.meshes.front().surfaces) {
+			radiosity_vertices += s.uv_radiosity.size() / 2;
+			for (size_t v = 0; v < s.vertex_count() && s.uv_radiosity.size() == s.vertex_count() * 2; ++v) {
+				if (std::fabs(s.positions[v * 3] + 1.5527f) < 2e-3f &&
+						std::fabs(s.positions[v * 3 + 1] - 12.5625f) < 2e-3f &&
+						std::fabs(s.positions[v * 3 + 2] + 4.0977f) < 2e-3f) {
+					rock_vertex += std::fabs(s.uv_radiosity[v * 2] - 0.11060f) < 1e-4f &&
+									std::fabs(s.uv_radiosity[v * 2 + 1] - 0.95557f) < 1e-4f
+							? 1
+							: 0;
+				}
+			}
+		}
+		std::printf(
+				"render.programs MP_007 rock wall LOD0: %zu vertices with a RadiosityTexCoord, %zu at V2's vertex\n",
+				radiosity_vertices, rock_vertex);
+		CHECK(rock_vertex > 0);
 		// WHY: openBF3 lights the leaf's hemisphere with Godot's sky ambient, not BF3's hemisphere; the gap to PV3 and
 		// PV4's lit pixels is printed, not gated.
 		for (const ProbeVector &v : { vectors[4], vectors[5] }) {
