@@ -295,7 +295,7 @@ core::Result<std::string> terrain_decal_shader_code(
 	const std::string specular = terrain_lane_code(p_material.surface.specular, "decal_cover");
 	code += light_pass_gloss(terrain_lane_code(p_material.surface.smoothness, "decal_cover"),
 					terrain_page_camera() + " ? 0.0 : " + specular + " * " + specular) +
-			"}\n" + light_pass_code();
+			light_pass_hemisphere() + "}\n" + light_pass_code();
 	return code;
 }
 

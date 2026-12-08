@@ -417,7 +417,7 @@ core::Result<std::string> terrain_shader_code(
 	const std::string specular = terrain_lane_code(p_material.surface.specular, {});
 	code += light_pass_gloss(terrain_lane_code(p_material.surface.smoothness, {}),
 					terrain_page_camera() + " ? 0.0 : " + specular + " * " + specular) +
-			"}\n" + light_pass_code();
+			light_pass_hemisphere() + "}\n" + light_pass_code();
 	return code;
 }
 

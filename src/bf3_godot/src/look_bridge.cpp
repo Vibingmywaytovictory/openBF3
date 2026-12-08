@@ -177,8 +177,8 @@ void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelSceneP
 	environment_.instantiate();
 	environment_->set_background(Environment::BG_SKY);
 	environment_->set_sky(sky_);
-	// STAND-IN: the sky box bands light every surface unoccluded, in place of Enlighten's indirect light, with no
-	// ambient occlusion. Settle: the level's Enlighten data and DynamicAOComponentData.
+	// STAND-IN: the sky box bands, unoccluded, are the ambient of draws with no target 3 term (L1 look, Godot
+	// materials, decals). Settle: their object probes (R15-EN-object-probe C4) and DynamicAOComponentData.
 	environment_->set_ambient_source(Environment::AMBIENT_SOURCE_SKY);
 	environment_->set_ambient_light_energy(1.0f);
 	environment_->set_ambient_light_sky_contribution(1.0f);
@@ -311,6 +311,29 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 					std::string(render::kTranslucencyGlobal).c_str(), double(p_f.translucency[0]),
 					double(p_f.translucency[1]), double(p_f.translucency[2]));
 			UtilityFunctions::print(line);
+		}
+	}
+
+	if (first || moved3(s.hemisphere_top, p_f.hemisphere_top) || moved3(s.hemisphere_bottom, p_f.hemisphere_bottom) ||
+			moved3(s.hemisphere_direction, p_f.hemisphere_direction)) {
+		const std::pair<std::string_view, const render::LookVec3 *> globals[] = {
+			{ render::kHemisphereTopGlobal, &p_f.hemisphere_top },
+			{ render::kHemisphereBottomGlobal, &p_f.hemisphere_bottom },
+			{ render::kHemisphereDirectionGlobal, &p_f.hemisphere_direction },
+		};
+		for (const auto &[name, value] : globals) {
+			RenderingServer::get_singleton()->global_shader_parameter_set(to_godot(std::string(name)), vector3(*value));
+		}
+		s.hemisphere_top = p_f.hemisphere_top;
+		s.hemisphere_bottom = p_f.hemisphere_bottom;
+		s.hemisphere_direction = p_f.hemisphere_direction;
+		if (first) {
+			UtilityFunctions::print(to_godot(core::fmt("[look] hemisphere top %.3f %.3f %.3f bottom %.3f %.3f %.3f "
+													   "direction %.3f %.3f %.3f",
+					double(p_f.hemisphere_top[0]), double(p_f.hemisphere_top[1]), double(p_f.hemisphere_top[2]),
+					double(p_f.hemisphere_bottom[0]), double(p_f.hemisphere_bottom[1]),
+					double(p_f.hemisphere_bottom[2]), double(p_f.hemisphere_direction[0]),
+					double(p_f.hemisphere_direction[1]), double(p_f.hemisphere_direction[2]))));
 		}
 	}
 

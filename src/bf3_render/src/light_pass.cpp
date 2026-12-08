@@ -201,7 +201,9 @@ core::Result<LightPassLobe> measure_light_pass(const dxbc::Program &p_program) {
 
 std::string light_pass_head() {
 	return "varying float bf3_smoothness;\nvarying float bf3_specular;\nglobal uniform float " +
-			std::string(kSunSpecularScaleGlobal) + ";\n";
+			std::string(kSunSpecularScaleGlobal) + ";\nglobal uniform vec3 " + std::string(kHemisphereTopGlobal) +
+			";\nglobal uniform vec3 " + std::string(kHemisphereBottomGlobal) + ";\nglobal uniform vec3 " +
+			std::string(kHemisphereDirectionGlobal) + ";\n";
 }
 
 // STAND-IN: Godot's sky reflection stands for the light pass's envmap term, at ROUGHNESS 1 - smoothness and SPECULAR
@@ -268,11 +270,25 @@ std::string light_pass_probe_head() {
 // channel through target 3's 8-bit round trip.
 // SOURCE: notes R15-VG-gbuf3 F4 and checker: n is the world normal, decoded and renormalised; openBF3's world is BF3's.
 // STAND-IN: n is the interpolated normal before NORMAL_MAP. Settle: the program's normal map applied first.
+// WHY: the probe is this surface's whole target 3 term, so IRRADIANCE zeroes Godot's sky ambient and leaves the sky
+// reflection alone.
 std::string light_pass_probe() {
 	return "\tvec4 bf3_probe_normal = vec4(normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz), 1.0);\n"
 		   "\tEMISSION += ALBEDO * bf3_target3(max(vec3(dot(" +
 			std::string(kShProbeGlobals[0]) + ", bf3_probe_normal), dot(" + std::string(kShProbeGlobals[1]) +
-			", bf3_probe_normal), dot(" + std::string(kShProbeGlobals[2]) + ", bf3_probe_normal)), vec3(0.0)));\n";
+			", bf3_probe_normal), dot(" + std::string(kShProbeGlobals[2]) +
+			", bf3_probe_normal)), vec3(0.0)));\n\tIRRADIANCE = vec4(0.0, 0.0, 0.0, 1.0);\n";
+}
+
+// SOURCE: notes R5-VG1 7 and R14-EN-probe-vectors rule chain 4: albedo x lerp(GroundColor, SkyColor, 0.5 + 0.5 n.H),
+// unshadowed, with H as built (not renormalised).
+// INFERRED: n is the world normal on Godot's axes before NORMAL_MAP, as the probe's. Settle: the normal's space read
+// and the program's normal map applied before the ambient terms.
+std::string light_pass_hemisphere() {
+	return "\tEMISSION += ALBEDO * mix(" + std::string(kHemisphereBottomGlobal) + ", " +
+			std::string(kHemisphereTopGlobal) +
+			", 0.5 + 0.5 * dot(normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz), " +
+			std::string(kHemisphereDirectionGlobal) + "));\n";
 }
 
 bool unshaded(std::string_view p_code) {

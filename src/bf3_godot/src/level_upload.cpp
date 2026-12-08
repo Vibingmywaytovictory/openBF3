@@ -207,7 +207,7 @@ void fragment() {
 	} else if (p_alpha_mode == 2) {
 		code += "\tALPHA = glass_opacity > 0.0 ? glass_opacity : c.a;\n";
 	}
-	code += "}\n" + render::light_pass_code();
+	code += render::light_pass_hemisphere() + "}\n" + render::light_pass_code();
 	return code;
 }
 }
@@ -228,6 +228,11 @@ void register_light_pass_globals() {
 				to_godot(std::string(render::kSunSpecularScaleGlobal)), RenderingServer::GLOBAL_VAR_TYPE_FLOAT, 1.0f);
 		rs->global_shader_parameter_add(
 				to_godot(std::string(render::kTranslucencyGlobal)), RenderingServer::GLOBAL_VAR_TYPE_VEC3, Vector3());
+		for (std::string_view hemisphere :
+				{ render::kHemisphereTopGlobal, render::kHemisphereBottomGlobal, render::kHemisphereDirectionGlobal }) {
+			rs->global_shader_parameter_add(
+					to_godot(std::string(hemisphere)), RenderingServer::GLOBAL_VAR_TYPE_VEC3, Vector3());
+		}
 		for (std::string_view row : render::kShProbeGlobals) {
 			rs->global_shader_parameter_add(
 					to_godot(std::string(row)), RenderingServer::GLOBAL_VAR_TYPE_VEC4, Vector4());

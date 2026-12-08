@@ -1689,15 +1689,34 @@ TEST_SUITE("render-programs") {
 		CHECK(map_branch.find("bf3_sl_w = 1.0;") != std::string::npos);
 		CHECK(surface_light_fragment(kSurfaceLightNormal, true).find("bf3_target3(bf3_sl_e) * bf3_sl_w;") !=
 				std::string::npos);
-		// WHY: openBF3 lights the leaf's hemisphere with Godot's sky ambient, not BF3's hemisphere; the gap to PV3 and
-		// PV4's lit pixels is printed, not gated.
-		for (const ProbeVector &v : { vectors[4], vectors[5] }) {
+		// SOURCE: notes R5-VG1 4 test vectors: MP_007's hemisphere direction H = (0.421, 0.778, -0.421), unnormalised.
+		for (size_t c = 0; c < 3; ++c) {
+			CHECK_MESSAGE(std::fabs(frame.hemisphere_direction[c] - note_h[c]) <= 6e-4f, "H lane ", c);
+			CHECK(frame.hemisphere_top[c] == env->base.outdoor_sky[c]);
+			CHECK(frame.hemisphere_bottom[c] == env->base.outdoor_ground[c]);
+		}
+		CHECK(leaf_program.code.find(light_pass_hemisphere()) != std::string::npos);
+		CHECK(leaf_program.code.find("IRRADIANCE = vec4(0.0, 0.0, 0.0, 1.0);") != std::string::npos);
+		// SOURCE: notes R14-EN-probe-vectors PV3 and PV4 at T 1 and shadow 1: a x [sat(n.L) SunColor + E +
+		// lerp(GroundColor, SkyColor, 0.5 + 0.5 n.H)] + a x SunColor x TranslucencyAmbient.
+		const std::array<float, 3> pv3_lit{ 0.7010f, 0.6704f, 0.2875f }, pv4_lit{ 0.0813f, 0.0908f, 0.0410f };
+		for (const auto &[v, want] : { std::pair{ vectors[4], pv3_lit }, std::pair{ vectors[5], pv4_lit } }) {
 			const std::array<float, 3> e = probe_irradiance(probe, v.n);
-			std::printf("render.programs MP_007 probe %s lit red at T 1: BF3 hemisphere %.4f, openBF3 sky ambient "
-						"between %.4f and %.4f, plus direct %.4f, probe %.4f and translucency %.4f\n",
-					v.name, double(albedo[0] * hemisphere(v.n)), double(albedo[0] * ambient_low),
-					double(albedo[0] * ambient_high), double(albedo[0] * direct(v.n)), double(albedo[0] * e[0]),
-					double(albedo[0] * frame.translucency[0]));
+			const float n_dot_l = std::max(0.0f, vec::dot(v.n, to_sun));
+			const float n_dot_h = vec::dot(v.n, frame.hemisphere_direction);
+			std::array<float, 3> lit{};
+			for (size_t c = 0; c < 3; ++c) {
+				const float hemi = frame.hemisphere_bottom[c] +
+						(frame.hemisphere_top[c] - frame.hemisphere_bottom[c]) * (0.5f + 0.5f * n_dot_h);
+				const float sun = frame.sun_color[c] * frame.sun_energy * n_dot_l;
+				lit[c] = albedo[c] * (sun + hemi + e[c]) + albedo[c] * frame.translucency[c];
+			}
+			std::printf("render.programs MP_007 probe %s lit at T 1: (%.4f, %.4f, %.4f), note (%.4f, %.4f, %.4f)\n",
+					v.name, double(lit[0]), double(lit[1]), double(lit[2]), double(want[0]), double(want[1]),
+					double(want[2]));
+			for (size_t c = 0; c < 3; ++c) {
+				CHECK_MESSAGE(std::fabs(lit[c] - want[c]) <= 1e-3f, v.name, " lit channel ", c);
+			}
 		}
 
 		// SOURCE: notes R13-VG-nodes B2 and R13-VG-leaf-srgb S4: MP_007's billboard tree samples its texture raw,
