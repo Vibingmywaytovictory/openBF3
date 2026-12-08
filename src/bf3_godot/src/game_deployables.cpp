@@ -1,5 +1,6 @@
 #include "game_deployables.h"
 
+#include "look_material.h"
 #include "render_bridge.h"
 
 #include "bf3/host/gunplay.h"
@@ -69,13 +70,16 @@ bool GameDeployables::build(Node3D *p_parent, std::string *r_error) {
 		textures[p_name] = tex;
 		return tex;
 	};
+	LookShaders look_shaders;
 	for (const render::DeployedGadgetPart &part : set_->parts) {
 		std::vector<Ref<Material>> materials;
 		for (const render::PreparedSurface &s : part.prepared.surfaces) {
 			Ref<Material> m;
 			if (s.material_index < part.materials.slots.size()) {
-				m = make_standard_material(
-						part.materials.slots[s.material_index], !s.tangents.empty(), find_texture, MaterialOptions{});
+				m = make_slot_look_material(
+						look_shaders, part.materials.slots[s.material_index], !s.tangents.empty(), find_texture);
+				++stats_.lit_surfaces;
+				stats_.light_pass_surfaces += carries_light_pass(m) ? 1u : 0u;
 			}
 			materials.push_back(m);
 		}

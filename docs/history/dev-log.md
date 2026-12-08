@@ -4037,3 +4037,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Look: render.programs' leaf-light line names Godot's sky ambient as the term of draws with no target 3, not the leaves'.
 * Look: soldiers and 3p weapons draw with the L1 look shader (look_material.cpp, shared with VehicleLooks) in place of StandardMaterial3D, so they get the light pass like the walls around them; the window tp-crowd check counts their surfaces that carry it.
 * Look: the 1p arms and weapons' lit slots draw with the L1 look shader's viewmodel variant (fov_override and z_clip_scale as shader parameters), so they get the light pass; blended slots (lenses, reticles) stay StandardMaterial3D; godot.m2a_viewmodel's vm.hemisphere counts them.
+* Look: deployables (ammo and med boxes, claymores) draw with the L1 look shader, so they get the light pass; godot.gadgets_draw's deployables.hemisphere counts them.

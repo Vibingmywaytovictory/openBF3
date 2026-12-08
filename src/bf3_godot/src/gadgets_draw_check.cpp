@@ -81,6 +81,9 @@ void GadgetsDrawRun::finish_rows(const GadgetsDrawInputs &p_in) {
 			fmt("%u thrown, %llu nodes made, %u shown, %llu freed, %u deployables of a def with no mesh (the bags stay "
 				"after their owner's death)",
 					thrown_, (unsigned long long)s.created, s.shown, (unsigned long long)s.freed, s.unknown_defs));
+	row("deployables.hemisphere", s.lit_surfaces > 0 && s.light_pass_surfaces == s.lit_surfaces,
+			fmt("%u of %u deployable surfaces carry the light pass and BF3's hemisphere", s.light_pass_surfaces,
+					s.lit_surfaces));
 }
 
 bool GadgetsDrawRun::step(Bf3LevelSession &r_session, const GadgetsDrawInputs &p_in, double p_delta) {

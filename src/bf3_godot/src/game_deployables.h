@@ -25,6 +25,8 @@ struct GameDeployablesStats {
 	uint32_t unknown_defs = 0;
 	uint64_t created = 0;
 	uint64_t freed = 0;
+	uint32_t lit_surfaces = 0;
+	uint32_t light_pass_surfaces = 0;
 };
 
 struct GameDeployableView {
