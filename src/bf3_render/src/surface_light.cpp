@@ -294,7 +294,7 @@ std::string surface_light_vertex() {
 
 // SOURCE: notes R15-EN-surfaces S3, S5 and S7: a draw with a light-map entry takes the light map, else its object's
 // probe max(0, row . (n, 1)); target 3 is the light pass's whole ambient in the skyVis pass (S10).
-// STAND-IN: a draw no object slot was sampled for (soldiers, vehicles, 1p) takes the level's global probe.
+// STAND-IN: a draw no object slot was sampled for (vehicle looks) takes the level's global probe.
 // Settle: per-object slots for the dynamic owners (notes R15-EN-object-probe checker C4 left them unconfirmed).
 // STAND-IN: n is the interpolated normal before NORMAL_MAP. Settle: the program's normal map applied first.
 std::string surface_light_fragment(std::string_view p_normal) {
