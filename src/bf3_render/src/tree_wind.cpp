@@ -637,6 +637,54 @@ TreeForest::TreeForest(std::vector<std::shared_ptr<const TreeRig>> p_rigs, std::
 		}
 		bounds_[t] = Bounds{ vec::scale(vec::add(low, high), 0.5f), 0.5f * vec::length(vec::sub(high, low)) };
 	}
+	// INFERRED: until a caller gives a tree's mesh box, its cull sphere is its rest nodes' box. Settle: the local box
+	// the registration reads (notes R15-VG-cull R1) traced to its mesh field.
+	cull_ = bounds_;
+}
+
+// SOURCE: notes R15-VG-cull R1 and K2: the cull sphere's centre is the world box's centre and its radius half the
+// box's diagonal.
+void TreeForest::set_cull_box(size_t p_tree, const Vec3 &p_low, const Vec3 &p_high) {
+	cull_[p_tree] = Bounds{ vec::scale(vec::add(p_low, p_high), 0.5f), 0.5f * vec::length(vec::sub(p_high, p_low)) };
+}
+
+// SOURCE: notes R15-VG-cull R3 a and K2: a sphere is out of a view when its radius is below its signed distance to
+// any one of the view's six planes.
+// STAND-IN: a view with a sweep holds the sphere moved anywhere along the sweep. Settle: how the sun cascades' frusta
+// are fitted (notes R15-VG-cull Not found).
+bool tree_view_sees(const TreeView &p_view, const Vec3 &p_centre, float p_radius) {
+	const Vec3 swept = vec::add(p_centre, p_view.sweep);
+	for (const TreePlane &plane : p_view.planes) {
+		const float from = vec::dot(plane.normal, p_centre) - plane.distance;
+		const float to = vec::dot(plane.normal, swept) - plane.distance;
+		if (std::min(from, to) > p_radius) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// SOURCE: notes R15-VG-cull R3 b, R4 and K11: a tree in any view, shadow views included, reaches the callback.
+// INFERRED: every placed tree casts sun shadows. Settle: the caster flag's data field (notes R15-VG-cull Not found).
+// STAND-IN: no screen-size or depth-buffer test, as no CullScreenArea is read and no occluder gathered. Settle: the
+// tree meshes' MeshLodGroup.CullScreenArea / MeshAsset.CullScale read and the occluder gather built.
+bool TreeForest::seen(size_t p_tree) const {
+	if (!views_) {
+		return true;
+	}
+	const Bounds &sphere = cull_[p_tree];
+	return std::any_of(views_->begin(), views_->end(),
+			[&](const TreeView &p_v) { return tree_view_sees(p_v, sphere.centre, sphere.half_diagonal); });
+}
+
+void TreeForest::free_simulation(State &r_state) {
+	simulation_bytes_ -= kTreeSimulationHeader + kTreeSimulationPerNode * r_state.sim->rig().bones();
+	r_state.sim.reset();
+	r_state.posed = false;
+	r_state.wants_pre_simulation = false;
+	r_state.pre_simulation = 0.0f;
+	r_state.held = 0;
+	r_state.poses.clear();
 }
 
 // SOURCE: notes R13-VG-nodes L2 and its checker: each set-up tree takes, in source order, up to 2 sources whose sphere
@@ -675,7 +723,7 @@ void TreeForest::take_influences(std::span<const TreeInfluence> p_sources) {
 
 size_t TreeForest::active() const {
 	return size_t(std::count_if(states_.begin(), states_.end(),
-			[this](const State &p_s) { return p_s.sim != nullptr && frames_ - p_s.touched_frame <= kTreeIdleFrames; }));
+			[this](const State &p_s) { return p_s.sim != nullptr && count_ <= p_s.stamp + kTreeIdleCounts; }));
 }
 
 // SOURCE: notes R5-VG2 A1 and A2, and R6-VG2-rate rule 1 with its checker's pre-simulation budget.
@@ -701,29 +749,76 @@ void TreeForest::frame(float p_dt, const Vec3 &p_camera, const TreeWind &p_wind,
 	// STAND-IN: one pre-simulation budget for the frame (MaxPreSimsPerJob x 8), not one per job call.
 	// Settle: how the job calls split the trees traced.
 	const uint32_t pre_simulations = settings_.max_pre_sims_per_job * kTreeJobsPerFrame;
-	uint32_t activated = 0, pre_simulated = 0;
-	std::vector<uint32_t> due;
 	take_influences(p_sources);
+	// SOURCE: notes R15-VG-cull R4 and K14: the callback stamps a set-up tree that is seen within MaxActiveDistance
+	// with the count, and queues one not set up while fewer than the activation budget wait.
 	for (size_t t = 0; t < trees_.size(); ++t) {
 		State &s = states_[t];
 		const TreePlacement &tree = trees_[t];
-		if (vec::length(vec::sub(tree.transform.trans, p_camera)) <= settings_.max_active_distance &&
-				tree.rig < rigs_.size() && rigs_[tree.rig] != nullptr) {
-			if (s.sim == nullptr && activated < budget) {
-				s.sim = std::make_unique<TreeSim>(rigs_[tree.rig], tree_root_frame(tree.transform));
-				s.pre_simulation = moved ? kTreePreSimulation : 0.0f;
-				s.wants_pre_simulation = !moved;
-				s.posed = moved;
-				++activated;
-			}
-			// INFERRED: a tree within MaxActiveDistance counts as stamped, in view or not. Settle: whether culling
-			// hands the tree callback trees no view sees (notes R13-VG-rate, unconfirmed by its checker).
-			if (s.sim != nullptr) {
-				s.touched_frame = frames_;
+		if (vec::length(vec::sub(tree.transform.trans, p_camera)) > settings_.max_active_distance ||
+				tree.rig >= rigs_.size() || rigs_[tree.rig] == nullptr || !seen(t)) {
+			continue;
+		}
+		if (s.sim != nullptr) {
+			s.stamp = count_;
+			s.stamped_frame = frames_;
+		} else if (!s.queued && queue_.size() < budget) {
+			s.queued = true;
+			s.queued_on_jump = moved;
+			queue_.push_back(uint32_t(t));
+		}
+	}
+	// SOURCE: notes R15-VG-cull R5 and K15: the update's body runs only in frames that take a step.
+	if (available < kTreeStep) {
+		return;
+	}
+	// SOURCE: notes R15-VG-cull R6 1 and K19: while over the budget, free the tree with the oldest stamp below the
+	// count.
+	const size_t memory = size_t(settings_.simulation_mem_kb_client) * 1024;
+	while (simulation_bytes_ > memory) {
+		size_t oldest = trees_.size();
+		for (size_t t = 0; t < trees_.size(); ++t) {
+			const State &s = states_[t];
+			if (s.sim != nullptr && s.stamp < count_ && (oldest == trees_.size() || s.stamp < states_[oldest].stamp)) {
+				oldest = t;
 			}
 		}
-		// SOURCE: notes R13-VG-rate R3 (R6-VG2-rate): a tree holding influence records steps even when stale.
-		if (s.sim == nullptr || (frames_ - s.touched_frame > kTreeIdleFrames && s.held == 0)) {
+		if (oldest == trees_.size()) {
+			break;
+		}
+		free_simulation(states_[oldest]);
+		++evicted_;
+	}
+	// SOURCE: notes R15-VG-cull R6 2 and K17: a tree set up is stamped 10 counts ahead and asks for its pre-simulation,
+	// which one queued on a camera jump gets at once.
+	for (const uint32_t t : queue_) {
+		State &s = states_[t];
+		s.queued = false;
+		s.sim = std::make_unique<TreeSim>(rigs_[trees_[t].rig], tree_root_frame(trees_[t].transform));
+		simulation_bytes_ += kTreeSimulationHeader + kTreeSimulationPerNode * s.sim->rig().bones();
+		s.stamp = count_ + kTreeSetUpGrace;
+		s.pre_simulation = s.queued_on_jump ? kTreePreSimulation : 0.0f;
+		s.wants_pre_simulation = !s.queued_on_jump;
+		s.posed = s.queued_on_jump;
+	}
+	queue_.clear();
+	// SOURCE: notes R15-VG-cull R6 3 and K18: a tree whose stamp is more than 20 counts old is freed.
+	// INFERRED: influence records never hold a tree back, as the step clears them before this test. Settle: notes
+	// R15-VG-cull C5 (other record writers and the path without jobs traced).
+	for (State &s : states_) {
+		if (s.sim != nullptr && s.stamp + kTreeReleaseCounts < count_) {
+			free_simulation(s);
+			++released_;
+		}
+	}
+	// SOURCE: notes R15-VG-cull R6 4 and K20: the count goes up by one; the step job steps a tree whose stamp is within
+	// 10 of the count before it, or that holds influence records.
+	const uint64_t job = count_++;
+	uint32_t pre_simulated = 0;
+	std::vector<uint32_t> due;
+	for (size_t t = 0; t < trees_.size(); ++t) {
+		State &s = states_[t];
+		if (s.sim == nullptr || (job > s.stamp + kTreeIdleCounts && s.held == 0)) {
 			continue;
 		}
 		if (s.wants_pre_simulation && pre_simulated < pre_simulations) {
@@ -733,9 +828,7 @@ void TreeForest::frame(float p_dt, const Vec3 &p_camera, const TreeWind &p_wind,
 			++pre_simulated;
 		}
 		s.stepped_frame = frames_;
-		if (available + s.pre_simulation >= kTreeStep) {
-			due.push_back(uint32_t(t));
-		}
+		due.push_back(uint32_t(t));
 	}
 	std::vector<uint64_t> stepped(due.size(), 0);
 	auto step = [&](size_t k) {

@@ -54,6 +54,19 @@ std::shared_ptr<const TreeRig> chain_rig() {
 	return std::make_shared<const TreeRig>(std::move(*rig));
 }
 
+render::TreeView view_along_x(float p_sign) {
+	render::TreeView view;
+	const float h = 0.70710678f;
+	const Vec3 forward{ p_sign, 0.0f, 0.0f };
+	const Vec3 normals[6] = { Vec3{ -p_sign, 0.0f, 0.0f }, forward, Vec3{ -h * p_sign, 0.0f, -h },
+		Vec3{ -h * p_sign, h, 0.0f }, Vec3{ -h * p_sign, 0.0f, h }, Vec3{ -h * p_sign, -h, 0.0f } };
+	const float distances[6] = { -0.05f, 1000.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+	for (size_t i = 0; i < 6; ++i) {
+		view.planes[i] = render::TreePlane{ normals[i], distances[i] };
+	}
+	return view;
+}
+
 float motion(render::TreeSim &r_sim, const Vec3 &p_force, int p_steps) {
 	std::vector<Vec3> before = r_sim.positions();
 	float most = 0.0f;
@@ -331,6 +344,179 @@ TEST_SUITE("render-trees-unit") {
 		CHECK(stepping < 40);
 	}
 
+	// SOURCE: notes R15-VG-cull R5 to R7, TV3 and TV6 with its checker (K15 to K21): counts are the updates that take
+	// a 0.015 s step; a tree last stamped at S steps through S + 10, keeps its pose to S + 20 and is freed after.
+	TEST_CASE(
+			"render.trees.unit: a tree past MaxActiveDistance steps for 10 update counts, holds its pose to 20 and is "
+			"then freed, and resumes or starts again from rest as R15-VG-cull TV3 reads") {
+		const render::TreeWind wind = render::tree_wind({}, render::LevelWind{ 91.485f, 2.0f });
+		core::level::LevelTransform witness_at;
+		witness_at.trans = Vec3{ 300.0f, 0.0f, 0.0f };
+		const Vec3 near{ 200.0f, 0.0f, 0.0f }, far{ 260.0f, 0.0f, 0.0f };
+		struct Run {
+			int moving = 0;
+			int frozen = 0;
+			int released_at = -1;
+			std::vector<Vec3> held;
+		};
+		const auto leave = [&](render::TreeForest &r_forest, int p_updates) {
+			Run run;
+			int updates = 0;
+			for (int f = 0; f < 40 * p_updates && updates < p_updates; ++f) {
+				r_forest.frame(0.004f, far, wind);
+				if (!r_forest.moved(1)) {
+					continue;
+				}
+				++updates;
+				if (r_forest.sim(0) == nullptr) {
+					run.released_at = run.released_at < 0 ? updates : run.released_at;
+					continue;
+				}
+				if (r_forest.moved(0)) {
+					++run.moving;
+					run.held = r_forest.sim(0)->positions();
+				} else {
+					++run.frozen;
+					CHECK_MESSAGE(r_forest.sim(0)->positions() == run.held, "update " << updates);
+				}
+			}
+			return run;
+		};
+		const auto start = [&](render::TreeForest &r_forest) {
+			r_forest.frame(0.1f, near, wind);
+			REQUIRE(r_forest.sim(0) != nullptr);
+			REQUIRE(r_forest.sim(1) != nullptr);
+			r_forest.frame(render::kTreeStep, near, wind);
+			REQUIRE(r_forest.moved(0));
+		};
+
+		render::TreeForest freed(
+				{ chain_rig() }, { render::TreePlacement{ 0, {} }, render::TreePlacement{ 0, witness_at } });
+		start(freed);
+		const Run gone = leave(freed, 30);
+		CHECK(gone.moving == 10);
+		CHECK(gone.frozen == 10);
+		CHECK(gone.released_at == 21);
+		CHECK(freed.sim(0) == nullptr);
+		CHECK_FALSE(freed.posed(0));
+		const uint64_t before_return = freed.steps();
+		freed.frame(render::kTreeStep, near, wind);
+		REQUIRE(freed.sim(0) != nullptr);
+		CHECK(freed.posed(0));
+		CHECK(freed.steps() - before_return >= uint64_t(render::kTreePreSimulation / render::kTreeStep));
+		CHECK(freed.sim(0)->positions() != gone.held);
+
+		render::TreeForest kept(
+				{ chain_rig() }, { render::TreePlacement{ 0, {} }, render::TreePlacement{ 0, witness_at } });
+		start(kept);
+		const Run away = leave(kept, 15);
+		CHECK(away.moving == 10);
+		CHECK(away.frozen == 5);
+		REQUIRE(kept.sim(0) != nullptr);
+		const render::TreeSim *same = kept.sim(0);
+		CHECK(same->positions() == away.held);
+		const uint64_t before_back = kept.steps();
+		kept.frame(0.004f, near, wind);
+		for (int f = 0; f < 8 && !kept.moved(1); ++f) {
+			kept.frame(0.004f, near, wind);
+		}
+		REQUIRE(kept.moved(1));
+		CHECK(kept.sim(0) == same);
+		CHECK(kept.moved(0));
+		CHECK(kept.steps() - before_back == 2);
+		CHECK(kept.sim(0)->positions() != away.held);
+	}
+
+	// SOURCE: notes R15-VG-cull R3 a, R4, TV3 and TV4 with its checker (K2, K11, K20, K21).
+	TEST_CASE("render.trees.unit: a tree no view sees is not stamped, steps 10 more counts, holds its pose and resumes "
+			  "unreset when seen again, and a shadow view's sweep keeps a caster seen") {
+		render::TreeView probe;
+		probe.planes.fill(render::TreePlane{ Vec3{ 0.0f, -1.0f, 0.0f }, 1000.0f });
+		probe.planes[0] = render::TreePlane{ Vec3{ 1.0f, 0.0f, 0.0f }, 0.0f };
+		CHECK(render::tree_view_sees(probe, Vec3{ 2.0f, 0.0f, 0.0f }, 2.0f));
+		CHECK_FALSE(render::tree_view_sees(probe, Vec3{ 2.0f, 0.0f, 0.0f }, 1.9f));
+		probe.sweep = Vec3{ -3.0f, 0.0f, 0.0f };
+		CHECK(render::tree_view_sees(probe, Vec3{ 2.0f, 0.0f, 0.0f }, 0.5f));
+
+		const render::TreeWind wind = render::tree_wind({}, render::LevelWind{ 91.485f, 2.0f });
+		core::level::LevelTransform behind, ahead;
+		behind.trans = Vec3{ -40.0f, 0.0f, 0.0f };
+		ahead.trans = Vec3{ 40.0f, 0.0f, 0.0f };
+		render::TreeForest forest(
+				{ chain_rig() }, { render::TreePlacement{ 0, behind }, render::TreePlacement{ 0, ahead } });
+		forest.set_views(std::vector<render::TreeView>{ view_along_x(-1.0f) });
+		forest.frame(0.1f, Vec3{}, wind);
+		REQUIRE(forest.sim(0) != nullptr);
+		CHECK(forest.sim(1) == nullptr);
+		forest.frame(render::kTreeStep, Vec3{}, wind);
+		CHECK(forest.stamped(0));
+		forest.set_views(std::vector<render::TreeView>{ view_along_x(1.0f) });
+		int moving = 0, frozen = 0;
+		std::vector<Vec3> held;
+		for (int u = 0; u < 15; ++u) {
+			forest.frame(render::kTreeStep, Vec3{}, wind);
+			CHECK_FALSE(forest.stamped(0));
+			REQUIRE(forest.sim(0) != nullptr);
+			if (forest.moved(0)) {
+				++moving;
+				held = forest.sim(0)->positions();
+			} else {
+				++frozen;
+				CHECK(forest.sim(0)->positions() == held);
+			}
+		}
+		CHECK(moving == 10);
+		CHECK(frozen == 5);
+		REQUIRE(forest.sim(1) != nullptr);
+		const render::TreeSim *same = forest.sim(0);
+		forest.set_views(std::vector<render::TreeView>{ view_along_x(-1.0f) });
+		forest.frame(render::kTreeStep, Vec3{}, wind);
+		CHECK(forest.stamped(0));
+		CHECK(forest.sim(0) == same);
+		CHECK(forest.moved(0));
+		CHECK(forest.sim(0)->positions() != held);
+
+		render::TreeView sun = view_along_x(1.0f);
+		sun.sweep = Vec3{ 150.0f, 0.0f, 0.0f };
+		render::TreeForest lit({ chain_rig() }, { render::TreePlacement{ 0, behind } });
+		lit.set_views(std::vector<render::TreeView>{ view_along_x(1.0f), sun });
+		lit.frame(0.1f, Vec3{}, wind);
+		CHECK(lit.sim(0) != nullptr);
+		sun.sweep = Vec3{ -150.0f, 0.0f, 0.0f };
+		render::TreeForest unlit({ chain_rig() }, { render::TreePlacement{ 0, behind } });
+		unlit.set_views(std::vector<render::TreeView>{ view_along_x(1.0f), sun });
+		unlit.frame(0.1f, Vec3{}, wind);
+		CHECK(unlit.sim(0) == nullptr);
+	}
+
+	// SOURCE: notes R15-VG-cull R6 1, TV7 and its checker (K19 and the 176 + 304 x nodes bytes).
+	TEST_CASE("render.trees.unit: over SimulationMemKbClient the tree with the oldest stamp is freed first, and a tree "
+			  "stamped this count never is") {
+		const render::TreeWind wind = render::tree_wind({}, render::LevelWind{ 91.485f, 2.0f });
+		render::VegetationSystemSettings small;
+		small.simulation_mem_kb_client = 4;
+		std::vector<render::TreePlacement> three;
+		for (const float x : { -40.0f, 30.0f, 40.0f }) {
+			core::level::LevelTransform at;
+			at.trans = Vec3{ x, 0.0f, 0.0f };
+			three.push_back(render::TreePlacement{ 0, at });
+		}
+		render::TreeForest forest({ chain_rig() }, three, small);
+		forest.set_views(std::nullopt);
+		forest.frame(0.1f, Vec3{}, wind);
+		forest.frame(render::kTreeStep, Vec3{}, wind);
+		const size_t each = render::kTreeSimulationHeader + render::kTreeSimulationPerNode * 5;
+		CHECK(forest.simulation_bytes() == 3 * each);
+		CHECK(forest.evicted() == 0);
+		forest.set_views(std::vector<render::TreeView>{ view_along_x(1.0f) });
+		forest.frame(render::kTreeStep, Vec3{}, wind);
+		CHECK(forest.evicted() == 1);
+		CHECK(forest.sim(0) == nullptr);
+		CHECK(forest.sim(1) != nullptr);
+		CHECK(forest.sim(2) != nullptr);
+		CHECK(forest.simulation_bytes() == 2 * each);
+	}
+
 	TEST_CASE("render.trees.unit: a frame moves a tree only when it steps, and keeps the poses tree_bone_poses gives") {
 		const render::TreeWind wind = render::tree_wind({}, render::LevelWind{ 91.485f, 2.0f });
 		core::level::LevelTransform placed;
@@ -345,7 +531,7 @@ TEST_SUITE("render-trees-unit") {
 		CHECK(same_poses());
 		const uint64_t steps = forest.steps();
 		forest.frame(0.005f, Vec3{}, wind);
-		CHECK(forest.stepped(0));
+		CHECK_FALSE(forest.stepped(0));
 		CHECK_FALSE(forest.moved(0));
 		CHECK(forest.steps() == steps);
 		CHECK(same_poses());
@@ -577,7 +763,7 @@ TEST_SUITE("render-trees-unit") {
 						{ 1, render::TreeInfluenceEvent::SplashDistant } });
 
 		const Vec3 away{ 1000.0f, 0.0f, 0.0f };
-		for (int k = 0; k <= int(render::kTreeIdleFrames); ++k) {
+		for (int k = 0; k <= int(render::kTreeIdleCounts); ++k) {
 			forest.frame(render::kTreeStep, away, calm);
 		}
 		const uint64_t before = forest.steps();

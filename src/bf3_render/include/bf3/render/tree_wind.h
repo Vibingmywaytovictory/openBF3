@@ -28,8 +28,14 @@ inline constexpr float kTreeMaxAdvance = 2.0f * kTreeStep;
 // SOURCE: notes R6-VG2-rate and its checker: a 2.0 s pre-simulation, given at once after a camera jump over 5 m.
 inline constexpr float kTreePreSimulation = 2.0f;
 inline constexpr float kTreePreSimulationMove = 5.0f;
-// SOURCE: notes R6-VG2-rate checker: a tree the draw pass has not refreshed for over 10 frames is not stepped.
-inline constexpr uint32_t kTreeIdleFrames = 10;
+// SOURCE: notes R15-VG-cull R5 to R7 and its checker (K15 to K20): in counts of the updates that take a step, a tree
+// set up is stamped 10 ahead, steps while the count is within 10 of its stamp and is freed past 20.
+inline constexpr uint64_t kTreeIdleCounts = 10;
+inline constexpr uint64_t kTreeSetUpGrace = 10;
+inline constexpr uint64_t kTreeReleaseCounts = 20;
+// SOURCE: notes R15-VG-cull checker (Not found, now answered): a tree's simulation takes 176 + 304 x nodes bytes.
+inline constexpr size_t kTreeSimulationHeader = 176;
+inline constexpr size_t kTreeSimulationPerNode = 304;
 inline constexpr unsigned kTreeLanes = 4;
 // SOURCE: notes R5-VG2 A4: gust height offset 0.1 m, travel 0.005 per metre, force scale 0.005 x 0.8.
 inline constexpr float kTreeWindHeight = 0.1f;
@@ -115,6 +121,8 @@ struct VegetationSystemSettings {
 	float max_active_distance = 250.0f;
 	uint32_t max_pre_sims_per_job = 4;
 	uint32_t job_count = 6;
+	// SOURCE: notes R15-VG-cull data fields and K19: SimulationMemKbClient, in kilobytes of 1024 bytes.
+	uint32_t simulation_mem_kb_client = 1024;
 	bool draw = true;
 	bool local_influences = true;
 };
@@ -240,6 +248,18 @@ std::optional<uint32_t> add_level_tree(LevelTrees &r_trees, const core::level::P
 
 LevelTrees level_trees(const core::level::World &p_world);
 
+struct TreePlane {
+	core::Vec3 normal;
+	float distance = 0.0f;
+};
+
+struct TreeView {
+	std::array<TreePlane, 6> planes{};
+	core::Vec3 sweep{};
+};
+
+bool tree_view_sees(const TreeView &p_view, const core::Vec3 &p_centre, float p_radius);
+
 class TreeForest {
 public:
 	TreeForest(std::vector<std::shared_ptr<const TreeRig>> p_rigs, std::vector<TreePlacement> p_trees,
@@ -250,6 +270,9 @@ public:
 	void frame(float p_dt, const core::Vec3 &p_camera, const TreeWind &p_wind,
 			const std::function<void(size_t)> &p_posed = {}, std::span<const TreeInfluence> p_sources = {});
 	void keep_poses(bool p_keep) { keep_poses_ = p_keep; }
+	// WHY: a forest given no views counts every tree in range as seen, for callers that have no camera.
+	void set_views(std::optional<std::vector<TreeView>> p_views) { views_ = std::move(p_views); }
+	void set_cull_box(size_t p_tree, const core::Vec3 &p_low, const core::Vec3 &p_high);
 
 	size_t trees() const { return trees_.size(); }
 	const TreePlacement &placement(size_t p_tree) const { return trees_[p_tree]; }
@@ -258,8 +281,13 @@ public:
 	bool moved(size_t p_tree) const { return states_[p_tree].moved_frame == frames_; }
 	const std::vector<core::Transform> &poses(size_t p_tree) const { return states_[p_tree].poses; }
 	bool posed(size_t p_tree) const { return states_[p_tree].posed; }
+	bool stamped(size_t p_tree) const { return states_[p_tree].stamped_frame == frames_; }
 	float clock() const { return clock_; }
 	uint64_t steps() const { return steps_; }
+	uint64_t counts() const { return count_; }
+	uint64_t released() const { return released_; }
+	uint64_t evicted() const { return evicted_; }
+	size_t simulation_bytes() const { return simulation_bytes_; }
 	size_t active() const;
 	std::span<const TreeInfluence> influences(size_t p_tree) const {
 		return { states_[p_tree].influences.data(), states_[p_tree].held };
@@ -274,7 +302,10 @@ private:
 		float pre_simulation = 0.0f;
 		bool wants_pre_simulation = false;
 		bool posed = false;
-		uint64_t touched_frame = 0;
+		bool queued = false;
+		bool queued_on_jump = false;
+		uint64_t stamp = 0;
+		uint64_t stamped_frame = 0;
 		uint64_t stepped_frame = 0;
 		uint64_t moved_frame = 0;
 		std::vector<core::Transform> poses;
@@ -288,11 +319,20 @@ private:
 	};
 
 	void take_influences(std::span<const TreeInfluence> p_sources);
+	bool seen(size_t p_tree) const;
+	void free_simulation(State &r_state);
 
 	std::vector<std::shared_ptr<const TreeRig>> rigs_;
 	std::vector<TreePlacement> trees_;
 	std::vector<State> states_;
 	std::vector<Bounds> bounds_;
+	std::vector<Bounds> cull_;
+	std::optional<std::vector<TreeView>> views_;
+	std::vector<uint32_t> queue_;
+	size_t simulation_bytes_ = 0;
+	uint64_t count_ = 0;
+	uint64_t released_ = 0;
+	uint64_t evicted_ = 0;
 	std::vector<std::pair<size_t, TreeInfluenceEvent>> events_;
 	uint64_t influenced_steps_ = 0;
 	std::optional<float> nearest_gap_;
