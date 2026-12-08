@@ -2,6 +2,7 @@
 
 #include "bf3/render/level_scene.h"
 #include "bf3/render/look_environment.h"
+#include "bf3/render/tree_skin.h"
 #include "bf3/render/tree_wind.h"
 #include "tree_sources.h"
 
@@ -37,9 +38,11 @@ public:
 	std::string describe() const;
 
 private:
-	uint32_t place_bones(size_t p_bones);
+	bool place_bones(const LevelUpload &p_upload, size_t p_tree);
+	void drop_bones(const LevelUpload &p_upload, size_t p_tree);
 	void upload_bones();
 	void pose(const LevelUpload &p_upload, size_t p_tree);
+	float *bone_texels(size_t p_tree) const;
 
 	std::shared_ptr<const bf3::render::LevelScenePlan> plan_;
 	std::unique_ptr<bf3::render::TreeForest> forest_;
@@ -47,12 +50,14 @@ private:
 	std::vector<int32_t> first_bone_;
 	std::vector<std::optional<godot::AABB>> bounds_;
 	std::vector<uint8_t> grew_;
-	godot::PackedByteArray texels_;
-	float *texel_data_ = nullptr;
-	uint32_t bones_placed_ = 0;
-	uint32_t rows_ = 0;
-	uint32_t texture_rows_ = 0;
+	bf3::render::TreeBoneSlots slots_;
+	std::vector<godot::PackedByteArray> layers_;
+	std::vector<float *> layer_data_;
+	std::vector<uint8_t> dirty_;
 	godot::RID texture_;
+	uint64_t no_room_ = 0;
+	uint64_t layers_sent_ = 0;
+	std::vector<float> layers_per_step_;
 	std::vector<std::vector<bf3::core::Vec3>> first_pose_;
 	std::vector<float> travel_;
 	bf3::render::LevelWind fed_{};

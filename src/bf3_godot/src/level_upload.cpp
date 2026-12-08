@@ -232,8 +232,8 @@ void register_light_pass_globals() {
 			rs->global_shader_parameter_add(
 					to_godot(std::string(row)), RenderingServer::GLOBAL_VAR_TYPE_VEC4, Vector4());
 		}
-		rs->global_shader_parameter_add(
-				to_godot(std::string(render::kTreeBonesGlobal)), RenderingServer::GLOBAL_VAR_TYPE_SAMPLER2D, RID());
+		rs->global_shader_parameter_add(to_godot(std::string(render::kTreeBonesGlobal)),
+				RenderingServer::GLOBAL_VAR_TYPE_SAMPLER2DARRAY, RID());
 		register_surface_light_globals();
 	}
 }

@@ -590,7 +590,7 @@ TEST_SUITE("render-trees-unit") {
 		core::Result<std::string> skinned = render::tree_skin_shader(with_vertex);
 		REQUIRE(skinned.ok());
 		const std::string head = "render_mode blend_mix, cull_back;\ninstance uniform int " +
-				std::string(render::kTreeBoneParam) + " = -1;\nglobal uniform sampler2D " +
+				std::string(render::kTreeBoneParam) + " = -1;\nglobal uniform sampler2DArray " +
 				std::string(render::kTreeBonesGlobal) + ";\nuniform float a;\n";
 		CHECK(skinned->find(head) != std::string::npos);
 		const size_t vertex =
@@ -598,6 +598,9 @@ TEST_SUITE("render-trees-unit") {
 		CHECK(vertex != std::string::npos);
 		CHECK(skinned->find("\tUV = UV;\n}\nvoid fragment()") > vertex);
 		CHECK(skinned->find("BONE_INDICES") != std::string::npos);
+		CHECK(skinned->find("texelFetch(" + std::string(render::kTreeBonesGlobal) + ", bf3_at, 0)") !=
+				std::string::npos);
+		CHECK(skinned->find("ivec3((bf3_b % 512) * 3, 0, bf3_b / 512)") != std::string::npos);
 		CHECK(!render::tree_skin_shader(*skinned).ok());
 
 		core::Result<std::string> added =
@@ -658,6 +661,34 @@ TEST_SUITE("render-trees-unit") {
 		}
 		CHECK(outside == 0);
 		CHECK(vec::length(vec::sub(poses[3].trans, Vec3{})) > 0.0f);
+	}
+
+	TEST_CASE(
+			"render.trees.unit: the bone texture's slots hold whole trees in one-row layers sized once for every tree, "
+			"and the lowest freed slot is taken next") {
+		render::TreeBoneSlots slots(100, 34);
+		CHECK(slots.layers() == 7);
+		std::set<uint32_t> firsts;
+		std::vector<uint32_t> order;
+		for (int k = 0; k < 100; ++k) {
+			const std::optional<uint32_t> first = slots.take();
+			REQUIRE(first.has_value());
+			CHECK(*first % render::kTreeBonesPerRow + 34 <= render::kTreeBonesPerRow);
+			CHECK(render::TreeBoneSlots::layer_of(*first) < slots.layers());
+			firsts.insert(*first);
+			order.push_back(*first);
+		}
+		CHECK(firsts.size() == 100);
+		CHECK_FALSE(slots.take().has_value());
+		CHECK(order[1] == 34);
+		CHECK(order[15] == render::kTreeBonesPerRow);
+		slots.give_back(order[40]);
+		slots.give_back(order[3]);
+		CHECK(slots.taken() == 98);
+		CHECK(slots.take() == order[3]);
+		CHECK(slots.take() == order[40]);
+		CHECK(render::TreeBoneSlots::layer_of(order[40]) == 2);
+		CHECK(render::kTreeBoneLayerBytes == size_t(render::kTreeBoneTextureWidth) * 16);
 	}
 
 	TEST_CASE("render.trees.unit: a tree settles still without wind and keeps moving downwind with it") {

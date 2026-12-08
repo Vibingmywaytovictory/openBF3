@@ -15,7 +15,7 @@ constexpr std::string_view kVertex = "void vertex() {\n";
 constexpr std::string_view kFragment = "void fragment()";
 
 std::string skin_head() {
-	return "instance uniform int " + std::string(kTreeBoneParam) + " = -1;\nglobal uniform sampler2D " +
+	return "instance uniform int " + std::string(kTreeBoneParam) + " = -1;\nglobal uniform sampler2DArray " +
 			std::string(kTreeBonesGlobal) + ";\n";
 }
 
@@ -23,26 +23,26 @@ std::string skin_head() {
 // with a skeleton while its instances share one mesh.
 std::string skin_body() {
 	const std::string bone(kTreeBoneParam), bones(kTreeBonesGlobal);
-	const std::string width = std::to_string(kTreeBoneTextureWidth);
+	const std::string per_row = std::to_string(kTreeBonesPerRow);
 	return "\tif (" + bone +
 			" >= 0) {\n"
 			"\t\tvec4 bf3_r0 = vec4(0.0), bf3_r1 = vec4(0.0), bf3_r2 = vec4(0.0);\n"
 			"\t\tfor (int bf3_k = 0; bf3_k < 4; ++bf3_k) {\n"
-			"\t\t\tint bf3_t = (" +
-			bone + " + int(BONE_INDICES[bf3_k])) * " + std::to_string(kTreeBoneTexels) +
-			";\n"
-			"\t\t\tivec2 bf3_at = ivec2(bf3_t % " +
-			width + ", bf3_t / " + width +
+			"\t\t\tint bf3_b = " +
+			bone +
+			" + int(BONE_INDICES[bf3_k]);\n"
+			"\t\t\tivec3 bf3_at = ivec3((bf3_b % " +
+			per_row + ") * " + std::to_string(kTreeBoneTexels) + ", 0, bf3_b / " + per_row +
 			");\n"
 			"\t\t\tbf3_r0 += BONE_WEIGHTS[bf3_k] * texelFetch(" +
 			bones +
 			", bf3_at, 0);\n"
 			"\t\t\tbf3_r1 += BONE_WEIGHTS[bf3_k] * texelFetch(" +
 			bones +
-			", bf3_at + ivec2(1, 0), 0);\n"
+			", bf3_at + ivec3(1, 0, 0), 0);\n"
 			"\t\t\tbf3_r2 += BONE_WEIGHTS[bf3_k] * texelFetch(" +
 			bones +
-			", bf3_at + ivec2(2, 0), 0);\n"
+			", bf3_at + ivec3(2, 0, 0), 0);\n"
 			"\t\t}\n"
 			"\t\tvec4 bf3_p = vec4(VERTEX, 1.0);\n"
 			"\t\tVERTEX = vec3(dot(bf3_r0, bf3_p), dot(bf3_r1, bf3_p), dot(bf3_r2, bf3_p));\n"
@@ -153,4 +153,29 @@ std::optional<std::pair<Vec3, Vec3>> tree_posed_bounds(
 	return std::make_pair(out.lo, out.hi);
 }
 
+TreeBoneSlots::TreeBoneSlots(size_t p_trees, uint32_t p_slot_bones) :
+		slot_bones_(std::clamp<uint32_t>(p_slot_bones, 1, kTreeBonesPerRow)),
+		per_layer_(kTreeBonesPerRow / slot_bones_) {
+	layers_ = uint32_t((p_trees + per_layer_ - 1) / per_layer_);
+	for (uint32_t s = 0; s < p_trees; ++s) {
+		free_.insert(s);
+	}
+}
+
+std::optional<uint32_t> TreeBoneSlots::take() {
+	if (free_.empty()) {
+		return std::nullopt;
+	}
+	const uint32_t slot = *free_.begin();
+	free_.erase(free_.begin());
+	++taken_;
+	return (slot / per_layer_) * kTreeBonesPerRow + (slot % per_layer_) * slot_bones_;
+}
+
+void TreeBoneSlots::give_back(uint32_t p_first_bone) {
+	const uint32_t slot = layer_of(p_first_bone) * per_layer_ + (p_first_bone % kTreeBonesPerRow) / slot_bones_;
+	if (free_.insert(slot).second) {
+		--taken_;
+	}
+}
 }
