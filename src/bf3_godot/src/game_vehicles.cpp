@@ -169,6 +169,8 @@ bool GameVehicles::build(Node3D *p_parent, std::string *r_error) {
 						m = vehicle_looks.material(*look, slot, !s.tangents.empty());
 						stats_.glass_surfaces += look->glass ? 1u : 0u;
 					}
+					// STAND-IN: a blended surface outside the light pass draws with Godot's lighting and sky ambient,
+					// not its own BF3 program's. Settle: the blended vehicle programs translated.
 					if (m.is_null()) {
 						Ref<StandardMaterial3D> standard =
 								make_standard_material(slot, !s.tangents.empty(), find_texture, MaterialOptions{});

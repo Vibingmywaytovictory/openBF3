@@ -938,8 +938,8 @@ LookFrame look_frame_of(const LookEnvState &p_s) {
 	f.hemisphere_bottom = p_s.light ? p_s.outdoor_ground : LookVec3{};
 	f.hemisphere_direction =
 			look_hemisphere_direction(p_s.sun_rotation_x, p_s.sun_rotation_y, p_s.sky_light_angle_factor);
-	// STAND-IN: the ambient is an unoccluded hemisphere: the sky box's (else OutdoorLight's) sky and ground colours, their
-	// mean at the horizon, in place of Enlighten's radiosity. Settle: Enlighten's data decoded.
+	// STAND-IN: the ambient is an unoccluded hemisphere, the sky box's (else OutdoorLight's, then counted twice with
+	// the light pass) sky and ground colours, mean at the horizon, for Enlighten. Settle: Enlighten's data decoded.
 	const LookVec3 sky = p_s.enlighten && max3(p_s.sky_color) > 1e-6f ? p_s.sky_color : p_s.outdoor_sky;
 	const LookVec3 ground = p_s.enlighten && max3(p_s.ground_color) > 1e-6f ? p_s.ground_color : p_s.outdoor_ground;
 	f.ambient_up = sky;
