@@ -615,6 +615,43 @@ TEST_SUITE("render-look-unit") {
 		CHECK(std::isfinite(d.exposure));
 	}
 
+	TEST_CASE("render.look.unit: the outdoor light's hemisphere tilts up toward the sun by SkyLightAngleFactor") {
+		// SOURCE: notes R5-VG1 test vectors and its checker: SunRotation (135, 24) gives H = (0.421, 0.778, -0.421)
+		// at factor 0.452 and (0.646, 0.083, -0.646) at factor 1, unnormalised; factor 0 gives up.
+		const struct {
+			float factor;
+			LookVec3 h;
+		} vectors[] = { { 0.452f, { 0.421f, 0.778f, -0.421f } }, { 1.0f, { 0.646f, 0.083f, -0.646f } },
+			{ 0.0f, { 0.0f, 1.0f, 0.0f } } };
+		for (const auto &v : vectors) {
+			const LookVec3 h = look_hemisphere_direction(135.0f, 24.0f, v.factor);
+			for (size_t c = 0; c < 3; ++c) {
+				CHECK_MESSAGE(std::fabs(h[c] - v.h[c]) <= 6e-4f, "factor ", v.factor, " lane ", c);
+			}
+		}
+		LookEnvState state;
+		state.light = true;
+		state.sun_rotation_x = 135.0f;
+		state.sun_rotation_y = 24.0f;
+		state.sky_light_angle_factor = 0.452f;
+		state.outdoor_sky = { 0.258f, 0.384f, 0.511f };
+		state.outdoor_ground = { 0.013f, 0.013f, 0.013f };
+		const LookFrame lit = look_frame_of(state);
+		CHECK(lit.hemisphere_top == state.outdoor_sky);
+		CHECK(lit.hemisphere_bottom == state.outdoor_ground);
+		CHECK(std::fabs(lit.hemisphere_direction[1] - 0.778f) <= 6e-4f);
+		const std::optional<std::array<float, 4>> engine = look_engine_global(state, "outdoorLightHemisphereDir");
+		REQUIRE(engine.has_value());
+		for (size_t c = 0; c < 3; ++c) {
+			CHECK((*engine)[c] == lit.hemisphere_direction[c]);
+		}
+		// SOURCE: notes R5-VG1 1 and 4: without the outdoor light the hemisphere's colours are zero.
+		state.light = false;
+		const LookFrame off = look_frame_of(state);
+		CHECK(off.hemisphere_top == LookVec3{});
+		CHECK(off.hemisphere_bottom == LookVec3{});
+	}
+
 	TEST_CASE("render.look.unit: the camera ViewDistance blends by area weight over the drawn diagonal when the base "
 			  "has none") {
 		LookEnvironment env;

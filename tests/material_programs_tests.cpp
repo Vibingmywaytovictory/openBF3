@@ -514,6 +514,8 @@ TEST_SUITE("render-programs-unit") {
 		}
 		LookEnvState state;
 		state.outdoor_sky = { 0.25f, 0.5f, 0.75f };
+		CHECK(look_engine_global(state, "outdoorLightTopColor") == std::array<float, 4>{});
+		state.light = true;
 		CHECK(look_engine_global(state, "outdoorLightTopColor") == std::array<float, 4>{ 0.25f, 0.5f, 0.75f, 0.0f });
 		for (std::string_view name : kWaterGlobals) {
 			CHECK_MESSAGE(look_engine_global(LookEnvState{}, name).has_value(), name);

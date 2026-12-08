@@ -39,7 +39,7 @@ enum class LookTonemap : uint8_t {
 const char *look_tonemap_name(LookTonemap p_tonemap);
 
 // STAND-IN: the member defaults below stand where a level's environment lacks the component or field (sun rotation,
-// sky, ground and horizon colours, exposure). Settle: the engine's defaults for those components read.
+// sky light angle, sky, ground and horizon colours, exposure). Settle: the engine's defaults for those components read.
 struct LookEnvState {
 	bool light = false, enlighten = false, sky = false, fog = false, tonemap = false, correction = false,
 		 camera = false, view = false, wind = false;
@@ -48,6 +48,7 @@ struct LookEnvState {
 	float sun_rotation_x = 200.0f;
 	float sun_rotation_y = 35.0f;
 	LookVec3 outdoor_sky{}, outdoor_ground{};
+	float sky_light_angle_factor = 0.0f;
 	float sun_specular_scale = 1.0f;
 	float translucency_ambient = 0.0f;
 
@@ -142,6 +143,7 @@ struct LookFrame {
 	float sun_energy = 1.0f;
 	float sun_specular_scale = 1.0f;
 	LookVec3 translucency{};
+	LookVec3 hemisphere_top{}, hemisphere_bottom{}, hemisphere_direction{ 0.0f, 1.0f, 0.0f };
 	LookVec3 ambient_up{}, ambient_horizon{}, ambient_down{};
 	LookSkyLobe sun_lobe, back_lobe;
 	float sky_brightness = 1.0f, sky_rotation = 0.0f, uv_min_y = 0.0f, uv_max_y = 1.0f;
@@ -165,6 +167,7 @@ LookFrame look_frame(
 		const LookEnvironment &p_env, const LookVec3 &p_position, std::span<const LookLogicWeight> p_logic = {});
 std::optional<size_t> look_logic_index(const LookEnvironment &p_env, std::string_view p_name);
 LookFrame look_frame_of(const LookEnvState &p_state);
+LookVec3 look_hemisphere_direction(float p_sun_rotation_x, float p_sun_rotation_y, float p_sky_light_angle_factor);
 float look_view_distance(const LookFrame &p_frame, float p_unset);
 
 float look_lobe_weight(const LookSkyLobe &p_lobe, const LookVec3 &p_direction);

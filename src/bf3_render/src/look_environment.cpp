@@ -135,6 +135,7 @@ bool read_component(const EbxResolver &p_db, const EbxInstance &p_c, const std::
 		r_state.sun_rotation_y = number(p_c, "SunRotationY").value_or(r_state.sun_rotation_y);
 		r_state.outdoor_sky = vec3(p_c, "SkyColor").value_or(r_state.outdoor_sky);
 		r_state.outdoor_ground = vec3(p_c, "GroundColor").value_or(r_state.outdoor_ground);
+		r_state.sky_light_angle_factor = number(p_c, "SkyLightAngleFactor").value_or(r_state.sky_light_angle_factor);
 		r_state.sun_specular_scale = number(p_c, "SunSpecularScale").value_or(r_state.sun_specular_scale);
 		r_state.translucency_ambient = number(p_c, "TranslucencyAmbient").value_or(r_state.translucency_ambient);
 	} else if (p_c.is_a("EnlightenComponentData")) {
@@ -379,6 +380,7 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 		r_state.sun_rotation_y = lerp1(r_state.sun_rotation_y, p_a.sun_rotation_y, p_w);
 		r_state.outdoor_sky = lerp3(r_state.outdoor_sky, p_a.outdoor_sky, p_w);
 		r_state.outdoor_ground = lerp3(r_state.outdoor_ground, p_a.outdoor_ground, p_w);
+		r_state.sky_light_angle_factor = lerp1(r_state.sky_light_angle_factor, p_a.sky_light_angle_factor, p_w);
 		r_state.sun_specular_scale = lerp1(r_state.sun_specular_scale, p_a.sun_specular_scale, p_w);
 		r_state.translucency_ambient = lerp1(r_state.translucency_ambient, p_a.translucency_ambient, p_w);
 	}
@@ -572,18 +574,17 @@ LookVec3 look_grade(const LookEnvState &p_state, const std::vector<uint8_t> &p_c
 }
 
 std::optional<std::array<float, 4>> look_engine_global(const LookEnvState &p_state, std::string_view p_name) {
-	// SOURCE: notes R5-VG1 4 (the hemisphere's top is SkyColor, its bottom GroundColor).
-	// STAND-IN: the direction is world up; R5-VG1 4 tilts it toward the sun by SkyLightAngleFactor x pi/4.
-	// Settle: build R5-VG1 4's direction (MP_007's factor is 0.452).
 	if (p_name == "outdoorLightHemisphereDir") {
-		return std::array<float, 4>{ 0.0f, 1.0f, 0.0f, 0.0f };
+		const LookVec3 h = look_frame_of(p_state).hemisphere_direction;
+		return std::array<float, 4>{ h[0], h[1], h[2], 0.0f };
 	}
 	if (p_name == "outdoorLightTopColor") {
-		return std::array<float, 4>{ p_state.outdoor_sky[0], p_state.outdoor_sky[1], p_state.outdoor_sky[2], 0.0f };
+		const LookVec3 top = look_frame_of(p_state).hemisphere_top;
+		return std::array<float, 4>{ top[0], top[1], top[2], 0.0f };
 	}
 	if (p_name == "outdoorLightBottomColor") {
-		return std::array<float, 4>{ p_state.outdoor_ground[0], p_state.outdoor_ground[1], p_state.outdoor_ground[2],
-			0.0f };
+		const LookVec3 bottom = look_frame_of(p_state).hemisphere_bottom;
+		return std::array<float, 4>{ bottom[0], bottom[1], bottom[2], 0.0f };
 	}
 	if (p_name == "outdoorLightDir") {
 		const LookVec3 to_light = look_frame_of(p_state).sun_direction;
@@ -884,6 +885,24 @@ float look_lobe_mean(const LookSkyLobe &p_lobe) {
 	return p_lobe.size > 0.0f ? (1.0f - std::cos(p_lobe.size)) * 0.25f : 0.0f;
 }
 
+// SOURCE: notes R5-VG1 4 and its checker: up rotated by q v conj(q), q = (sin(h) a, cos(h)), a = (cos X cos Y, 0,
+// -sin X cos Y) unnormalised, h = SkyLightAngleFactor x pi/4; the result is not renormalised.
+LookVec3 look_hemisphere_direction(float p_sun_rotation_x, float p_sun_rotation_y, float p_sky_light_angle_factor) {
+	const float x = p_sun_rotation_x * kPi / 180.0f, y = p_sun_rotation_y * kPi / 180.0f;
+	const float h = p_sky_light_angle_factor * kPi * 0.25f;
+	const LookVec3 u{ std::sin(h) * std::cos(x) * std::cos(y), 0.0f, -std::sin(h) * std::sin(x) * std::cos(y) };
+	const float w = std::cos(h);
+	const LookVec3 up{ 0.0f, 1.0f, 0.0f };
+	const float u_dot_v = u[1];
+	const LookVec3 u_cross_v{ -u[2], 0.0f, u[0] };
+	const float scale = w * w - (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+	LookVec3 out{};
+	for (size_t c = 0; c < 3; ++c) {
+		out[c] = scale * up[c] + 2.0f * u_dot_v * u[c] + 2.0f * w * u_cross_v[c];
+	}
+	return out;
+}
+
 LookFrame look_frame_of(const LookEnvState &p_s) {
 	LookFrame f;
 	const auto toward = [](float p_rotation_x, float p_rotation_y) {
@@ -913,6 +932,12 @@ LookFrame look_frame_of(const LookEnvState &p_s) {
 	const LookVec3 key{ std::max(0.0f, p_s.sun_color[0]), std::max(0.0f, p_s.sun_color[1]),
 		std::max(0.0f, p_s.sun_color[2]) };
 	f.translucency = p_s.light ? scaled(key, p_s.translucency_ambient) : LookVec3{};
+	// SOURCE: notes R5-VG1 1, 4 and its checker: top SkyColor, bottom GroundColor, zero without the outdoor light, as
+	// WorldRenderSettings.OutdoorSkyLightEnable is on by default and no level data overrides it.
+	f.hemisphere_top = p_s.light ? p_s.outdoor_sky : LookVec3{};
+	f.hemisphere_bottom = p_s.light ? p_s.outdoor_ground : LookVec3{};
+	f.hemisphere_direction =
+			look_hemisphere_direction(p_s.sun_rotation_x, p_s.sun_rotation_y, p_s.sky_light_angle_factor);
 	// STAND-IN: the ambient is an unoccluded hemisphere: the sky box's (else OutdoorLight's) sky and ground colours, their
 	// mean at the horizon, in place of Enlighten's radiosity. Settle: Enlighten's data decoded.
 	const LookVec3 sky = p_s.enlighten && max3(p_s.sky_color) > 1e-6f ? p_s.sky_color : p_s.outdoor_sky;
