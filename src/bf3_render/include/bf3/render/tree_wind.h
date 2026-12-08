@@ -1,6 +1,6 @@
 #pragma once
 
-#include "bf3/core/ebx.h"
+#include "bf3/core/gameplay/tree_rig.h"
 #include "bf3/core/level/level_transform.h"
 #include "bf3/core/math.h"
 #include "bf3/core/result.h"
@@ -14,11 +14,6 @@
 #include <span>
 #include <string>
 #include <vector>
-
-namespace bf3::core::level {
-class World;
-struct PlacedObject;
-}
 
 namespace bf3::render {
 
@@ -42,15 +37,13 @@ inline constexpr float kTreeWindHeight = 0.1f;
 inline constexpr float kTreeGustTravel = 0.005f;
 inline constexpr float kTreeForceScale = 0.005f * 0.8f;
 // SOURCE: notes R6-VG2-bones S1 and S2: the 0.2 pull past node 2, damping 1 / (dt + 1.06), restoring 200, the fixed
-// 0.015 position factor, ground factor 0.4, the 1e-6 gates, the 0.01 degenerate bone, at most 10 children a node.
+// 0.015 position factor, ground factor 0.4 and the 1e-6 gates.
 inline constexpr float kTreeGravity = 0.2f;
 inline constexpr float kTreeDampingBase = 1.06f;
 inline constexpr float kTreeRestoring = 200.0f;
 inline constexpr float kTreeRestoringStep = 0.015f;
 inline constexpr float kTreeGroundFriction = 0.4f;
 inline constexpr float kTreeThreshold = 1e-6f;
-inline constexpr float kTreeDegenerateBone = 0.01f;
-inline constexpr size_t kTreeMaxChildren = 10;
 // SOURCE: notes R6-VG2-rate checker: up to 8 job calls a frame, each with its own pre-simulation budget.
 inline constexpr uint32_t kTreeJobsPerFrame = 8;
 // SOURCE: notes R5-VG2 A3: the wind direction without a visual environment.
@@ -127,43 +120,12 @@ struct VegetationSystemSettings {
 	bool local_influences = true;
 };
 
-struct TreeRig {
-	std::vector<int32_t> parents;
-	std::vector<std::vector<uint32_t>> children;
-	std::vector<uint32_t> tips;
-	std::vector<core::Transform> rest;
-	std::vector<core::Transform> rest_frames;
-	std::vector<core::Transform> rest_frames_inverse;
-	std::vector<core::Vec3> offsets;
-	std::vector<core::Vec3> rest_directions;
-	std::vector<core::Vec3> sides;
-	std::vector<float> stiffness;
-	std::vector<float> wind;
-	std::vector<float> height;
-	std::vector<float> length;
-	std::vector<uint8_t> stem;
-	std::vector<uint8_t> rigid;
-	std::vector<uint32_t> driven;
-	std::vector<std::vector<uint32_t>> descendants;
-	uint32_t stem_bones = 0;
-	float ground = 0.0f;
-
-	size_t bones() const { return parents.size(); }
-};
-
-struct TreeRigData {
-	std::vector<int32_t> parents;
-	std::vector<core::Transform> locals;
-	std::vector<core::Vec3> translations;
-	uint32_t stem_bones = 0;
-	float stem_stiffness = 0.0f, stem_stiffness_spread = 0.0f, branch_stiffness = 0.0f, branch_stiffness_l2 = 0.0f;
-	float wind_stem = 0.0f, wind_branch = 0.0f, wind_branch_l2 = 0.0f;
-	float joint_threshold = 0.0f, ground = 0.0f;
-};
-
-core::Result<TreeRig> build_tree_rig(const TreeRigData &p_data);
-
-core::Result<TreeRig> read_tree_rig(const core::EbxInstance &p_tree);
+using core::gameplay::build_tree_rig;
+using core::gameplay::kTreeDegenerateBone;
+using core::gameplay::kTreeMaxChildren;
+using core::gameplay::read_tree_rig;
+using core::gameplay::TreeRig;
+using core::gameplay::TreeRigData;
 
 struct TreeWind {
 	core::Vec3 direction = kTreeDefaultWindDirection;
@@ -230,23 +192,10 @@ std::vector<core::Transform> tree_bone_poses(const TreeSim &p_sim, const core::l
 void tree_bone_poses(
 		const TreeSim &p_sim, const core::level::LevelTransform &p_tree, std::vector<core::Transform> &r_poses);
 
-struct TreePlacement {
-	uint32_t rig = 0;
-	core::level::LevelTransform transform;
-};
-
-struct LevelTrees {
-	std::vector<std::shared_ptr<const TreeRig>> rigs;
-	std::vector<core::EbxInstance> entities;
-	std::vector<TreePlacement> trees;
-	std::vector<size_t> objects;
-	std::vector<std::string> failures;
-};
-
-std::optional<uint32_t> add_level_tree(LevelTrees &r_trees, const core::level::PlacedObject &p_object,
-		const core::level::LevelTransform &p_transform, size_t p_object_index);
-
-LevelTrees level_trees(const core::level::World &p_world);
+using core::gameplay::add_level_tree;
+using core::gameplay::level_trees;
+using core::gameplay::LevelTrees;
+using core::gameplay::TreePlacement;
 
 struct TreePlane {
 	core::Vec3 normal;

@@ -178,6 +178,7 @@ target_sources(bf3_core PRIVATE
     src/gameplay/eor_timeline.cpp
     src/gameplay/death_timeline.cpp
     src/gameplay/death_body.cpp
+    src/gameplay/tree_rig.cpp
     src/gameplay/vehicle_def.cpp
     src/gameplay/vehicle_disabled_input.cpp
     src/gameplay/vehicle_hud.cpp
@@ -190,6 +191,7 @@ target_sources(bf3_core PRIVATE
     include/bf3/core/gameplay/eor_timeline.h
     include/bf3/core/gameplay/death_timeline.h
     include/bf3/core/gameplay/death_body.h
+    include/bf3/core/gameplay/tree_rig.h
     include/bf3/core/gameplay/vehicle_def.h
     include/bf3/core/gameplay/vehicle_damage_visuals.h
     include/bf3/core/gameplay/vehicle_hud.h
