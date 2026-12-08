@@ -883,8 +883,10 @@ core::Result<TranslatedProgram> LookResolver::translate(
 			: (blend == 1 || blend == 3) ? ProgramBlend::Add
 										 : ProgramBlend::Mix;
 	request.double_sided = (p_info.solution->flags & kSolutionCullNone) != 0;
-	// INFERRED: OpaqueAlphaTestSimple pixels get the translucent lighting model from the stencil-1 fixup (notes
-	// R12-VG-leaf L2, R13-VG-leaf-probe P4). Settle: the draws that write stencil 1 and the fixup's targets traced.
+	// SOURCE: notes R15-VG-stencil S1 and S2, checker-confirmed: the Simple geometry pass alone writes stencil 1, and
+	// the fixup lights those pixels' targets 2 and 3 (R15-VG-gbuf3 F2).
+	// INFERRED: the Simple pass draws the OpaqueAlphaTestSimple surfaces (pass mask 8, inferred-strong in S4).
+	// Settle: the pass category mask's consumer read (notes R15-VG-stencil Not found).
 	// SOURCE: notes R5-VG1 5: TranslucencyLightingEnable is on unless a settings file turns it off.
 	request.translucent = p_info.shader->surface_type == SurfaceShaderType::OpaqueAlphaTestSimple;
 	request.texture_usage = [&](uint32_t p_reg) -> uint32_t {

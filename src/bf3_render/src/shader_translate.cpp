@@ -1551,8 +1551,8 @@ private:
 				outputs_used_.insert(kGbufferNormal);
 			}
 			// SOURCE: notes R12-VG-leaf L1 and its checker: a simple surface writes two targets, T in target 0's alpha.
-			// INFERRED: the simple-surface fixup makes that T the light pass's translucency (R12-VG-leaf L2).
-			// Settle: the fixup's outputs traced to G-buffer targets 2 and 3.
+			// SOURCE: notes R15-VG-gbuf3 F2 and its checker: the fixup draws into targets 2 and 3, so that T becomes
+			// the light pass's translucency (R12-VG-leaf L2).
 			const bool two_targets =
 					std::none_of(ps_.outputs.begin(), ps_.outputs.end(), [](const dxbc::SignatureElement &p_e) {
 						return p_e.name == "SV_Target" && p_e.reg != kGbufferNormal && p_e.reg != kGbufferAlbedo;

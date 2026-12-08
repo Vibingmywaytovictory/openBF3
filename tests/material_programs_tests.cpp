@@ -1051,6 +1051,7 @@ TEST_SUITE("render-programs") {
 					look->graph_textures.end();
 		};
 		size_t leaf_meshes = 0;
+		std::array<size_t, 3> beech_l{}, beech_m{};
 		std::set<uint32_t> requests;
 		for (const SceneMeshPlan &mesh : plan->meshes) {
 			if (std::none_of(mesh.surface_materials.begin(), mesh.surface_materials.end(), leaf_material) ||
@@ -1082,6 +1083,13 @@ TEST_SUITE("render-programs") {
 						++c.no_uv;
 						continue;
 					}
+					const std::string &res = plan->requests[mesh.request].res;
+					std::array<size_t, 3> *beech = nullptr;
+					if (!halves && cached->mesh.lods[m] == 0) {
+						beech = res.ends_with("treebeech_l_01_mesh")		   ? &beech_l
+								: res.ends_with("treebeech_m_02_cluster_mesh") ? &beech_m
+																			   : nullptr;
+					}
 					for (size_t v = 0; v < s.vertex_count(); ++v) {
 						if (halves && s.uv0[v * 2] > 1.0f) {
 							++c.bark_half;
@@ -1089,6 +1097,11 @@ TEST_SUITE("render-programs") {
 						}
 						c.t.push_back(s.colors[v * 4 + 1]);
 						c.blue.push_back(s.colors[v * 4 + 2]);
+						if (beech != nullptr) {
+							(*beech)[0] += 1;
+							(*beech)[1] += s.colors[v * 4 + 1] > 0 ? 1 : 0;
+							(*beech)[2] += s.colors[v * 4 + 2] > 0 ? 1 : 0;
+						}
 						if (!halves && uses_atlas(mesh.surface_materials[s.material_index])) {
 							atlas_t.push_back(s.colors[v * 4 + 1]);
 						}
@@ -1122,6 +1135,13 @@ TEST_SUITE("render-programs") {
 		std::printf("render.programs MP_007 leaf T over %zu meshes, %zu vertices: %zu above 0 (%.1f %%)\n", leaf_meshes,
 				leaf_vertices, lit, 100.0 * double(lit) / double(std::max<size_t>(leaf_vertices, 1)));
 		CHECK(lit > 0);
+		std::printf("render.programs MP_007 beech LOD0 leaves: L tree %zu vertices, T above 0 on %zu, b on %zu; M "
+					"cluster %zu, %zu, %zu\n",
+				beech_l[0], beech_l[1], beech_l[2], beech_m[0], beech_m[1], beech_m[2]);
+		// SOURCE: notes R15-VG-leaf-vc and its checker: T is Color0 green and b blue; the L tree's 1960 LOD0 leaf
+		// vertices have T on 745 and b on 189, the M cluster's 634 have both on 392.
+		CHECK(beech_l == std::array<size_t, 3>{ 1960, 745, 189 });
+		CHECK(beech_m == std::array<size_t, 3>{ 634, 392, 392 });
 
 		bf3::core::Result<LookEnvironment> env = read_look_environment((*level)->db(), **world);
 		REQUIRE(env.ok());
@@ -1234,6 +1254,43 @@ TEST_SUITE("render-programs") {
 			CHECK(add_measured[c] > 0.0f);
 		}
 		CHECK(srgb == 0);
+		// SOURCE: notes R15-VG-leaf-cv CV1: the beech atlas is treebeech_l_01's, whose leaf material carries
+		// Colorvariation (0.055, 0.043, 0.028): a = (0.19545, 0.17974, 0.08183) at b 1.
+		const std::array<float, 3> cv1{ 0.19545f, 0.17974f, 0.08183f };
+		CHECK((*variation)[0] == doctest::Approx(0.055f));
+		CHECK((*variation)[2] == doctest::Approx(0.028f));
+		for (size_t c = 0; c < 3; ++c) {
+			CHECK_MESSAGE(std::fabs(data_albedo[c] - cv1[c]) <= 2e-4f, "CV1 albedo channel " << c);
+		}
+		// SOURCE: notes R15-VG-leaf-cv CV2 and its checker: treebeech_m_02_cluster binds the linden atlas through its
+		// variation and has no Colorvariation of its own, so the shader database's (0.009, 0.006, 0) applies.
+		size_t cluster_leaves = 0;
+		for (const SceneMeshPlan &mesh : plan->meshes) {
+			if (!plan->requests[mesh.request].res.ends_with("treebeech_m_02_cluster_mesh")) {
+				continue;
+			}
+			for (uint32_t m : mesh.surface_materials) {
+				if (!leaf_material(m) ||
+						bf3::core::to_lower_ascii(plan->materials[m].slot.shader).ends_with("lodpreset")) {
+					continue;
+				}
+				const LookMaterial &look = *plan->materials[m].look;
+				const std::vector<ProgramConstant> &constants = look.graph->translated.constants;
+				++cluster_leaves;
+				CHECK(std::find(look.graph_textures.begin(), look.graph_textures.end(),
+							  "levels/mp_007/props/mp_007_treelindenatlas_01_d") != look.graph_textures.end());
+				CHECK(plan->materials[m].slot.vector("Colorvariation") == nullptr);
+				for (size_t k = 0; k < constants.size() && k < look.graph_constants.size(); ++k) {
+					for (size_t lane = 0; lane < 4; ++lane) {
+						const ProgramConstantLane &l = constants[k].lanes[lane];
+						if (bf3::core::iequals_ascii(l.value, "Colorvariation") && l.component < 3) {
+							CHECK(look.graph_constants[k][lane] == doctest::Approx(kNoteColorVariation[l.component]));
+						}
+					}
+				}
+			}
+		}
+		CHECK(cluster_leaves > 0);
 
 		const GlobalProbe &probe = plan->probe;
 		const ProbeDatabase *chosen = probe.chosen >= 0 && size_t(probe.chosen) < probe.databases.size()

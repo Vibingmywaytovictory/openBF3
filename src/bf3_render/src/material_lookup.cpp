@@ -73,6 +73,8 @@ core::Result<MeshMaterials> materials_of(const EbxResolver &p_db, const EbxInsta
 		if (const std::optional<EbxInstance> graph = p_db.follow(*shader, "Shader")) {
 			slot.shader = partition_name(p_db, *graph);
 		}
+		// INFERRED: the mesh material's VectorParameters apply under a variation material whose list is empty (notes
+		// R15-VG-leaf-cv C2, a weak census inference). Settle: the run-time merge of the two lists read.
 		if (const std::optional<EbxValue> vectors = shader->get("VectorParameters"); vectors && vectors->as_array()) {
 			size_t seen = 0;
 			for (EbxValue v : *vectors->as_array()) {
