@@ -24,6 +24,8 @@ public:
 	godot::Ref<godot::Material> material(
 			const render::LookMaterial &p_look, const render::MaterialSlot &p_slot, bool p_has_tangents);
 
+	godot::Ref<godot::Material> slot_material(const render::MaterialSlot &p_slot, bool p_has_tangents);
+
 	uint32_t program_materials() const { return program_materials_; }
 	uint32_t look_materials() const { return look_materials_; }
 

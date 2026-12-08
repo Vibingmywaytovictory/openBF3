@@ -37,6 +37,10 @@ Ref<Texture2D> VehicleLooks::zero_texture() {
 	return zero_;
 }
 
+Ref<Material> VehicleLooks::slot_material(const render::MaterialSlot &p_slot, bool p_has_tangents) {
+	return make_slot_look_material(look_shaders_, p_slot, p_has_tangents, find_);
+}
+
 Ref<Material> VehicleLooks::material(
 		const render::LookMaterial &p_look, const render::MaterialSlot &p_slot, bool p_has_tangents) {
 	if (p_look.blend == render::LookBlend::Blend && !p_look.glass) {

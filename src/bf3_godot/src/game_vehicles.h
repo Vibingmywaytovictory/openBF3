@@ -56,6 +56,9 @@ struct GameVehiclesStats {
 	uint64_t fx_failures = 0;
 	uint32_t program_materials = 0;
 	uint32_t look_materials = 0;
+	uint32_t lit_surfaces = 0;
+	uint32_t light_pass_surfaces = 0;
+	uint32_t blended_surfaces = 0;
 };
 
 struct OwnVehicleSeat {

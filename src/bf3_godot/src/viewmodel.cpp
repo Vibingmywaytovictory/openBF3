@@ -383,6 +383,8 @@ MeshInstance3D *make_part_mesh(Skeleton3D *p_skeleton, const bf3::render::Viewmo
 						lit.no_specular = look != nullptr && look->no_specular;
 						m = make_slot_look_material(*r_textures.looks, slot, !p_s.tangents.empty(), find_texture, lit);
 					} else {
+						// STAND-IN: a blended slot (lens, reticle) outside the light pass draws with Godot's lighting,
+						// not its own BF3 program's. Settle: the blended weapon programs translated.
 						const Ref<StandardMaterial3D> blended =
 								make_standard_material(slot, !p_s.tangents.empty(), find_texture, options);
 						if (look->alpha_test) {
