@@ -487,6 +487,7 @@ TEST_SUITE("render-trees-unit") {
 		unlit.set_views(std::vector<render::TreeView>{ view_along_x(1.0f), sun });
 		unlit.frame(0.1f, Vec3{}, wind);
 		CHECK(unlit.sim(0) == nullptr);
+		CHECK(unlit.in_range() == 1);
 	}
 
 	// SOURCE: notes R15-VG-cull R6 1, TV7 and its checker (K19 and the 176 + 304 x nodes bytes).

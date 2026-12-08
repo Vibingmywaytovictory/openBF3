@@ -752,11 +752,16 @@ void TreeForest::frame(float p_dt, const Vec3 &p_camera, const TreeWind &p_wind,
 	take_influences(p_sources);
 	// SOURCE: notes R15-VG-cull R4 and K14: the callback stamps a set-up tree that is seen within MaxActiveDistance
 	// with the count, and queues one not set up while fewer than the activation budget wait.
+	in_range_ = 0;
 	for (size_t t = 0; t < trees_.size(); ++t) {
 		State &s = states_[t];
 		const TreePlacement &tree = trees_[t];
 		if (vec::length(vec::sub(tree.transform.trans, p_camera)) > settings_.max_active_distance ||
-				tree.rig >= rigs_.size() || rigs_[tree.rig] == nullptr || !seen(t)) {
+				tree.rig >= rigs_.size() || rigs_[tree.rig] == nullptr) {
+			continue;
+		}
+		++in_range_;
+		if (!seen(t)) {
 			continue;
 		}
 		if (s.sim != nullptr) {

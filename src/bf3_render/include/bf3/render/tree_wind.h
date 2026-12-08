@@ -288,6 +288,7 @@ public:
 	uint64_t released() const { return released_; }
 	uint64_t evicted() const { return evicted_; }
 	size_t simulation_bytes() const { return simulation_bytes_; }
+	size_t in_range() const { return in_range_; }
 	size_t active() const;
 	std::span<const TreeInfluence> influences(size_t p_tree) const {
 		return { states_[p_tree].influences.data(), states_[p_tree].held };
@@ -330,6 +331,7 @@ private:
 	std::optional<std::vector<TreeView>> views_;
 	std::vector<uint32_t> queue_;
 	size_t simulation_bytes_ = 0;
+	size_t in_range_ = 0;
 	uint64_t count_ = 0;
 	uint64_t released_ = 0;
 	uint64_t evicted_ = 0;

@@ -64,6 +64,7 @@ private:
 	godot::RID texture_;
 	uint64_t no_room_ = 0;
 	uint64_t layers_sent_ = 0;
+	uint64_t slots_given_back_ = 0;
 	std::vector<float> layers_per_step_;
 	std::vector<std::vector<bf3::core::Vec3>> first_pose_;
 	std::vector<float> travel_;

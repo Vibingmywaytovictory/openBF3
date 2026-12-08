@@ -77,6 +77,7 @@ void TreeBridge::free_all() {
 	layers_per_step_.clear();
 	step_frames_ = 0;
 	layers_sent_ = 0;
+	slots_given_back_ = 0;
 	no_room_ = 0;
 	sources_fed_ = 0;
 	records_taken_ = 0;
@@ -116,6 +117,7 @@ bool TreeBridge::place_bones(const LevelUpload &p_upload, size_t p_tree) {
 // its instance matrix in every bone slot.
 void TreeBridge::drop_bones(const LevelUpload &p_upload, size_t p_tree) {
 	slots_.give_back(uint32_t(first_bone_[p_tree]));
+	++slots_given_back_;
 	first_bone_[p_tree] = -1;
 	const RID instance = p_upload.plan_instance(instance_of_tree_[p_tree]);
 	if (instance.is_valid()) {
@@ -394,7 +396,8 @@ std::string TreeBridge::describe() const {
 			"step frames: p50 %.0f us, p99 %.0f us, of which the upload p50 %.0f us, p99 %.0f us, %.0f layers p50 and "
 			"%.0f p99 of %zu layers of %zu bytes, %llu layers sent; "
 			"local influences: %llu sources fed (%llu explosions), %llu records taken, %llu steps pushed, %s; "
-			"%llu update counts, %llu released, %llu evicted, %zu simulation bytes, %llu trees without a bone slot",
+			"%llu update counts, %llu released, %llu evicted, %zu simulation bytes, %llu trees without a bone slot; "
+			"%zu trees in range at the last frame; %zu bone slots in use, %llu given back",
 			forest_ != nullptr ? forest_->trees() : size_t(0), forest_ != nullptr ? forest_->active() : size_t(0),
 			skeletons, (unsigned long long)(forest_ != nullptr ? forest_->steps() : 0), (unsigned long long)posed_,
 			(unsigned long long)bounds_set_, fed_level_ ? "level" : "none", double(fed_.direction_degrees),
@@ -408,7 +411,9 @@ std::string TreeBridge::describe() const {
 			(unsigned long long)(forest_ != nullptr ? forest_->counts() : 0),
 			(unsigned long long)(forest_ != nullptr ? forest_->released() : 0),
 			(unsigned long long)(forest_ != nullptr ? forest_->evicted() : 0),
-			forest_ != nullptr ? forest_->simulation_bytes() : size_t(0), (unsigned long long)no_room_);
+			forest_ != nullptr ? forest_->simulation_bytes() : size_t(0), (unsigned long long)no_room_,
+			forest_ != nullptr ? forest_->in_range() : size_t(0), slots_.taken(),
+			(unsigned long long)slots_given_back_);
 	return line;
 }
 

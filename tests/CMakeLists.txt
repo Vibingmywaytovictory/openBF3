@@ -463,8 +463,8 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
     set_tests_properties(godot.look_programs.palace PROPERTIES RUN_SERIAL TRUE)
     # SOURCE: notes R12-VG-wind TV1: MP_007's WindComponentData, 91.485 degrees at strength 2.0.
     openbf3_godot_row(godot.trees_wind godot_trees_wind.cmake WINDOW TIMEOUT 400
-        ARGS -DSETTLE=2 -DMIN_POSED=1 -DMIN_STEPS=1 "-DWIND=91.485 at 2.00"
-        "-DVIEWS=linden_a@-52.6,148,100,0,-12|linden_b@-52.6,148,100,0,-12|linden_c@-52.6,148,100,0,-12")
+        ARGS -DSETTLE=2 -DMIN_POSED=1 -DMIN_STEPS=1 "-DWIND=91.485 at 2.00" -DTURN_FREES=1
+        "-DVIEWS=linden_a@-52.6,148,100,0,-12|linden_b@-52.6,148,100,0,-12|linden_c@-52.6,148,100,0,-12|away@-52.6,148,100,180,-12|back@-52.6,148,100,0,-12")
     set_tests_properties(godot.trees_wind PROPERTIES RUN_SERIAL TRUE)
     openbf3_godot_row(godot.surface_decals godot_surface_decals.cmake WINDOW TIMEOUT 900
         ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DMAX_HIDDEN=0.05)
@@ -920,7 +920,7 @@ openbf3_cost(godot.look.exposure 1 40)
 openbf3_cost(godot.look_programs 1 27)
 openbf3_cost(godot.look_programs.mp018 1 35)
 openbf3_cost(godot.look_programs.palace 1 30)
-openbf3_cost(godot.trees_wind 1 21)
+openbf3_cost(godot.trees_wind 1 27)
 openbf3_cost(godot.sun_light 1 73)
 openbf3_cost(godot.sun_light.metro 1 21)
 openbf3_cost(godot.vulkan 1 16)
