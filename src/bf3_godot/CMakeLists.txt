@@ -277,6 +277,8 @@ if(OPENBF3_BUILD_CHECKS)
         src/audio_areas_check.cpp
         src/audio_areas_check.h
         src/crosshair_walk_check.cpp
+        src/tree_hits_check.cpp
+        src/tree_hits_check.h
         src/net_overlay_check.cpp
         src/net_overlay_check.h
         src/squad_team_check.cpp

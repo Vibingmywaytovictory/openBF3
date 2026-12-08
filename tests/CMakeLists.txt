@@ -470,6 +470,12 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
         ARGS -DSETTLE=2 -DMIN_POSED=1 -DMIN_STEPS=1 "-DWIND=91.485 at 2.00" -DTURN_FREES=1
         "-DVIEWS=linden_a@-52.6,148,100,0,-12|linden_b@-52.6,148,100,0,-12|linden_c@-52.6,148,100,0,-12|away@-52.6,148,100,180,-12|back@-52.6,148,100,0,-12")
     set_tests_properties(godot.trees_wind PROPERTIES RUN_SERIAL TRUE)
+    # SOURCE: notes R15-VG-break-vectors BV1 and BV2: an M416 burst and an MBT shell on two lone MP_007 beeches.
+    openbf3_godot_row(godot.trees_break godot_trees_break.cmake WINDOW TIMEOUT 400
+        ARGS -DLEVEL=MP_007 -DMODE=ConquestLarge0 -DSETTLE=8 -DBREAKS=2 -DROUNDS=6 -DBREAK_ROUND=3 -DMIN_TILT=45
+        "-DHITS=shots@-100.4,137.4,297.08|shell@-362.28,151.41,142.8"
+        "-DVIEWS=shot@-100.4,138.5,287.08,0,-8|shelled@-357.28,154,157,180,-10|shelled_above@-357.28,175,143,0,-89")
+    set_tests_properties(godot.trees_break PROPERTIES RUN_SERIAL TRUE)
     openbf3_godot_row(godot.surface_decals godot_surface_decals.cmake WINDOW TIMEOUT 900
         ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DMAX_HIDDEN=0.05)
     set_tests_properties(godot.surface_decals PROPERTIES RUN_SERIAL TRUE)

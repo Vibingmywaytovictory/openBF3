@@ -313,6 +313,13 @@ void Bf3LevelSession::game_parse_args() {
 	if (has_check_arg("crosshair-walk")) {
 		g.crosshair_walk = std::make_unique<CrosshairWalkRun>();
 	}
+	if (has_check_arg("tree-hits")) {
+		g.tree_hits = std::make_unique<TreeHitsRun>(user_arg_value("tree-hits"));
+		if (!g.tree_hits->ok()) {
+			UtilityFunctions::push_error(to_godot(g.tree_hits->error()));
+			g.tree_hits.reset();
+		}
+	}
 	if (has_check_arg("gadgets-draw")) {
 		g.gadgets_draw = std::make_unique<GadgetsDrawRun>();
 	}
@@ -1736,6 +1743,16 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 			UtilityFunctions::print(to_godot(g.conquest_hud->report()));
 			finish(g.conquest_hud->exit_code());
 			return true;
+		}
+	}
+	if (g.tree_hits != nullptr) {
+		const std::shared_ptr<const host::SharedLevel> hit_level = shared_level();
+		if (hit_level != nullptr && hit_level->gunplay != nullptr) {
+			g.tree_hits->step(client_.get(), *frame_, hit_level->gunplay->defs,
+					hit_level->vehicles != nullptr
+							? std::span<const bf3::core::gameplay::WeaponDef>(hit_level->vehicles->weapons)
+							: std::span<const bf3::core::gameplay::WeaponDef>(),
+					p_delta);
 		}
 	}
 	if (g.crosshair_walk != nullptr && g.native_hud != nullptr && !g.finished) {
