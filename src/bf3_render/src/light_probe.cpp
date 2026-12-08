@@ -60,6 +60,9 @@ void read_settings(const EbxResolver &p_db, const core::level::World &p_world, G
 	for (const EbxInstance &s : settings->instances_of("EnlightenRuntimeSettings")) {
 		r_out.runtime_enable = flag(s, "Enable", true);
 		r_out.probe_enable = flag(s, "LightProbeEnable", true);
+		// INFERRED: LightMapsEnable, the light maps' gate (notes R15-EN-surfaces S2), defaults to true as Enable does.
+		// Settle: the settings constructor read.
+		r_out.light_maps_enable = flag(s, "LightMapsEnable", true);
 	}
 }
 

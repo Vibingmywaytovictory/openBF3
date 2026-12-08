@@ -1349,6 +1349,79 @@ TEST_SUITE("render-programs") {
 				CHECK_MESSAGE(std::fabs(got[c] - e[c]) <= 3e-5f, "V3 bark E channel ", c);
 			}
 		}
+		// SOURCE: notes R15-VG-gbuf3 GV1 and GV2: target 3's 8-bit round trip of PV3's and PV4's E.
+		const std::pair<std::array<float, 3>, std::array<float, 3>> gv[] = {
+			{ { 0.30905f, 0.31768f, 0.25606f }, { 0.30856f, 0.31803f, 0.25578f } },
+			{ { 0.25032f, 0.31834f, 0.31314f }, { 0.25037f, 0.31803f, 0.31262f } },
+		};
+		for (const auto &[e, decoded] : gv) {
+			const std::array<float, 3> got = target3_round_trip(e);
+			for (size_t c = 0; c < 3; ++c) {
+				CHECK_MESSAGE(std::fabs(got[c] - decoded[c]) <= 1e-5f, "GV target 3 channel ", c);
+			}
+		}
+		const LightMapSet &maps = plan->light_maps;
+		std::printf("render.programs MP_007 light maps %s from %s: %zu tiles, %zu mesh entries, %s, %s, %s; %zu of %zu "
+					"instances light-mapped\n",
+				maps.on ? "on" : "off", maps.database.c_str(), maps.tiles.size(), maps.instances.size(),
+				maps.luma.c_str(), maps.chroma.c_str(), maps.direction.c_str(),
+				size_t(std::count_if(plan->instances.begin(), plan->instances.end(),
+						[](const SceneInstancePlan &p_i) { return p_i.light_map >= 0; })),
+				plan->instances.size());
+		for (const std::string &note : maps.notes) {
+			std::printf("render.programs MP_007 light maps note: %s\n", note.c_str());
+		}
+		REQUIRE(maps.on);
+		CHECK(maps.database == "levels/mp_007/lighting/enlighten");
+		CHECK(maps.luma == "levels/mp_007/lighting/mp_forest_static_irradiancelumatexture");
+		CHECK(maps.sky_visibility == "levels/mp_007/lighting/enlighten_skyvisibilitytexture");
+		bf3::core::Result<LightMapImages> images = load_light_map_images((*level)->mount(), maps);
+		REQUIRE_MESSAGE(images.ok(), (images.ok() ? std::string() : images.error().message));
+		CHECK(images->luma.width == 512);
+		CHECK(images->luma.height == 1024);
+		// SOURCE: notes R15-EN-vectors V1: the terrain at (89.3, 413.5), tile 14, E (0.19607, 0.20426, 0.21246) facing
+		// up and (0.16735, 0.17435, 0.18134) at n_y 0.7071; at (-100, 700), tile 23, (0.19096, 0.19468, 0.19865).
+		const struct {
+			float x, z, n_y;
+			std::array<float, 3> e;
+		} terrain[] = { { 89.3f, 413.5f, 1.0f, { 0.19607f, 0.20426f, 0.21246f } },
+			{ 89.3f, 413.5f, 0.70710678f, { 0.16735f, 0.17435f, 0.18134f } },
+			{ -100.0f, 700.0f, 1.0f, { 0.19096f, 0.19468f, 0.19865f } } };
+		for (const auto &t : terrain) {
+			const std::optional<std::array<float, 3>> e = terrain_light_map_irradiance(maps, *images, t.x, t.z, t.n_y);
+			REQUIRE(e.has_value());
+			std::printf("render.programs MP_007 terrain light map at (%.1f, %.1f) n_y %.4f: E (%.5f, %.5f, %.5f)\n",
+					double(t.x), double(t.z), double(t.n_y), double((*e)[0]), double((*e)[1]), double((*e)[2]));
+			for (size_t c = 0; c < 3; ++c) {
+				CHECK_MESSAGE(std::fabs((*e)[c] - t.e[c]) <= 2e-5f, "V1 terrain E channel ", c);
+			}
+		}
+		// SOURCE: notes R15-EN-vectors V2: the rock wall's first table entry at RadiosityTexCoord (0.11060, 0.95557),
+		// uv (0.005184, 0.709723), world normal (0.7532, -0.4466, -0.4829): E (0.12159, 0.10657, 0.06649).
+		REQUIRE(!maps.instances.empty());
+		const std::array<float, 2> rock_uv = light_map_uv(maps.instances.front(), 0.11060f, 0.95557f);
+		CHECK(rock_uv[0] == doctest::Approx(0.005184f).epsilon(1e-3));
+		CHECK(rock_uv[1] == doctest::Approx(0.709723f).epsilon(1e-5));
+		const std::array<float, 3> rock =
+				mesh_light_map_irradiance(*images, rock_uv[0], rock_uv[1], { 0.7532f, -0.4466f, -0.4829f });
+		const std::array<float, 3> rock_e{ 0.12159f, 0.10657f, 0.06649f };
+		std::printf("render.programs MP_007 rock light map: uv (%.6f, %.6f) E (%.5f, %.5f, %.5f)\n", double(rock_uv[0]),
+				double(rock_uv[1]), double(rock[0]), double(rock[1]), double(rock[2]));
+		for (size_t c = 0; c < 3; ++c) {
+			CHECK_MESSAGE(std::fabs(rock[c] - rock_e[c]) <= 1e-4f, "V2 rock E channel ", c);
+		}
+		size_t rock_placed = 0, rock_matched = 0;
+		for (const SceneInstancePlan &inst : plan->instances) {
+			if (inst.mesh >= plan->meshes.size() || plan->meshes[inst.mesh].asset != maps.instances.front().mesh) {
+				continue;
+			}
+			++rock_placed;
+			rock_matched += inst.light_map >= 0 ? 1 : 0;
+			CHECK(plan->meshes[inst.mesh].enlighten_type == EnlightenType::Static);
+		}
+		std::printf("render.programs MP_007 rock wall: %zu placed, %zu light-mapped\n", rock_placed, rock_matched);
+		CHECK(rock_placed > 0);
+		CHECK(rock_matched == rock_placed);
 		// WHY: openBF3 lights the leaf's hemisphere with Godot's sky ambient, not BF3's hemisphere; the gap to PV3 and
 		// PV4's lit pixels is printed, not gated.
 		for (const ProbeVector &v : { vectors[4], vectors[5] }) {

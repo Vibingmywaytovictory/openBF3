@@ -14,6 +14,7 @@
 #include "bf3/render/object_probe.h"
 #include "bf3/render/roads.h"
 #include "bf3/render/surface_decals.h"
+#include "bf3/render/surface_light.h"
 #include "bf3/render/terrain_look.h"
 #include "bf3/render/terrain_scatter.h"
 #include "bf3/render/texture_prep.h"
@@ -122,6 +123,8 @@ struct SceneMeshPlan {
 	std::vector<uint32_t> surface_materials;
 	bool world_kind = false;
 	uint32_t instances = 0;
+	core::Guid asset;
+	EnlightenType enlighten_type = EnlightenType::Dynamic;
 };
 
 inline constexpr uint32_t kNoSceneDrivers = 0xFFFFFFFFu;
@@ -133,6 +136,7 @@ struct SceneInstancePlan {
 	bool visible_at_start = true;
 	uint32_t drivers = kNoSceneDrivers;
 	uint32_t tree = kNoSceneTree;
+	int32_t light_map = -1;
 };
 
 // STAND-IN: the plain look's sun, sky and fog defaults below, for a level with no visual environment.
@@ -170,6 +174,7 @@ struct LevelScenePlan {
 	LookEnvironment look_environment;
 	GlobalProbe probe;
 	ProbeField probe_field;
+	LightMapSet light_maps;
 	LevelTrees trees;
 	int32_t sky_panorama = -1, sky_panorama_alpha = -1, sky_gradient = -1;
 	SceneLightPlan lights;

@@ -31,6 +31,7 @@ struct GlobalProbe {
 	bool runtime_enable = true;
 	bool probe_enable = true;
 	bool environment_enable = true;
+	bool light_maps_enable = true;
 	std::vector<ProbeDatabase> databases;
 	int32_t chosen = -1;
 	std::string probe_set;
