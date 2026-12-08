@@ -19,6 +19,25 @@ using namespace bf3;
 
 namespace {
 
+bool reads_global(const render::dxbc::Program &p_program, std::string_view p_name) {
+	const render::dxbc::Binding *globals =
+			p_program.binding(render::dxbc::BindingType::ConstantBuffer, std::string_view("$Globals"));
+	const render::dxbc::Variable *v = p_program.variable("$Globals", p_name);
+	if (globals == nullptr || v == nullptr) {
+		return false;
+	}
+	for (const render::dxbc::Instruction &ins : p_program.code) {
+		for (size_t o = 1; o < ins.operands.size(); ++o) {
+			const render::dxbc::Operand &op = ins.operands[o];
+			if (op.is(render::dxbc::OperandType::ConstantBuffer) && op.index[0] == globals->bind_point &&
+					op.index[1] >= v->offset / 16 && op.index[1] <= (v->offset + v->size - 1) / 16) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 void put32(std::vector<uint8_t> &r_out, uint32_t p_v) {
 	for (int i = 0; i < 4; ++i) {
 		r_out.push_back(uint8_t(p_v >> (8 * i)));
@@ -166,6 +185,34 @@ TEST_SUITE("render-light-pass") {
 				double(render::kSpecularNormScale), double(render::kEnvmapMipScale));
 		CHECK(lit >= 96);
 		CHECK(measured == lit);
+
+		// SOURCE: notes R15-EN-surfaces S10 and its checker C11: the skyVis variants read no hemisphere direction, top
+		// or bottom colour; the others read all three.
+		size_t sky_vis = 0, hemisphere = 0;
+		for (const render::DatabaseProgram &p : db->programs) {
+			if (p.name.find("/DeferredOutdoorLight") == std::string::npos) {
+				continue;
+			}
+			const bool on = p.name.find("skyVis=1") != std::string::npos;
+			if (!on && p.name.find("skyVis=0") == std::string::npos) {
+				continue;
+			}
+			core::Result<render::dxbc::Program> program = render::dxbc::parse(p.bytes);
+			REQUIRE_MESSAGE(program.ok(), p.name);
+			if (program->kind != render::dxbc::kPixelProgram) {
+				continue;
+			}
+			const int reads = int(reads_global(*program, "g_hemisphereDir")) +
+					int(reads_global(*program, "g_topColor")) + int(reads_global(*program, "g_bottomColor"));
+			CHECK_MESSAGE(reads == (on ? 0 : 3), p.name);
+			(on ? sky_vis : hemisphere) += 1;
+		}
+		std::printf(
+				"render.light_pass: %zu skyVis outdoor light pixel programs read no hemisphere constant, %zu others "
+				"read all three\n",
+				sky_vis, hemisphere);
+		CHECK(sky_vis > 0);
+		CHECK(hemisphere > 0);
 
 		core::Result<render::dxbc::Program> page_a =
 				db->program("Dx11/TerrainEncodeSurface_A", render::dxbc::kPixelProgram);

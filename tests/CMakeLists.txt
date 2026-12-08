@@ -444,11 +444,12 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
     # SOURCE: notes R5-VG1 test vectors: MP_007's leaf translucency multiplier (0.205, 0.200, 0.189).
     # SOURCE: notes R14-EN-probe-data R6 and R14-EN-probe-vectors PV1: MP_007's global probe rows R, G and B.
-    # SOURCE: notes R14-EN-probe-vectors data fields: MP_007's SkyColor, GroundColor and H = (0.421, 0.778, -0.421).
+    # SOURCE: notes R14-EN-probe-vectors data fields: MP_007's H = (0.421, 0.778, -0.421); notes R15-EN-surfaces S10
+    # and its checker C10, C11: Enlighten on, so the skyVis light pass with no top or bottom colour.
     openbf3_godot_row(godot.look_programs godot_look_programs.cmake WINDOW TIMEOUT 400
         ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DMAGENTA_LIMIT=0.0005 -DMIN_MATERIALS=7 -DMIN_INSTANCES=301
         "-DTRANSLUCENCY=0.205|0.200|0.189"
-        "-DHEMISPHERE=top 0.258 0.384 0.511 bottom 0.013 0.013 0.013 direction 0.421 0.778 -0.421"
+        "-DHEMISPHERE=top 0.000 0.000 0.000 bottom 0.000 0.000 0.000 direction 0.421 0.778 -0.421 (skyVis light pass)"
         "-DPROBE_FROM=levels/mp_007/lighting/mp_forest_static record 0 of levels/mp_007/lighting/enlightenprobeset0"
         "-DPROBE=R|0.022832|-0.034511|-0.018698|0.279684|G|0.014318|-0.055535|0.014781|0.318009|B|0.006419|-0.014979|0.046775|0.284601"
         "-DSURFACE_LIGHT=object probes on over 153 probe volumes, light maps on from levels/mp_007/lighting/enlighten with 28 terrain tiles, 591 mesh entries, 512 x 1024")

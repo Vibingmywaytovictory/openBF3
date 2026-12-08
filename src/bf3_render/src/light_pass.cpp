@@ -246,6 +246,8 @@ std::string light_pass_translucency_head() {
 
 // SOURCE: notes R5-VG1 7 and R12-VG-leaf L3: albedo x keyColor x TranslucencyAmbient x T, unshadowed, with no N.L or
 // view term, the same on both faces.
+// INFERRED: the skyVis light pass keeps this add, as R15-EN-vectors V5 assumes. Settle: the skyVis translucency
+// variant read (R15-EN-vectors checker C4 did not re-read it).
 std::string light_pass_translucency(std::string_view p_amount) {
 	return "\tEMISSION = ALBEDO * " + std::string(kTranslucencyGlobal) + " * clamp(" + std::string(p_amount) +
 			", 0.0, 1.0);\n";

@@ -1697,25 +1697,44 @@ TEST_SUITE("render-programs") {
 		}
 		CHECK(leaf_program.code.find(light_pass_hemisphere()) != std::string::npos);
 		CHECK(leaf_program.code.find("IRRADIANCE = vec4(0.0, 0.0, 0.0, 1.0);") != std::string::npos);
-		// SOURCE: notes R14-EN-probe-vectors PV3 and PV4 at T 1 and shadow 1: a x [sat(n.L) SunColor + E +
-		// lerp(GroundColor, SkyColor, 0.5 + 0.5 n.H)] + a x SunColor x TranslucencyAmbient.
-		const std::array<float, 3> pv3_lit{ 0.7010f, 0.6704f, 0.2875f }, pv4_lit{ 0.0813f, 0.0908f, 0.0410f };
-		for (const auto &[v, want] : { std::pair{ vectors[4], pv3_lit }, std::pair{ vectors[5], pv4_lit } }) {
-			const std::array<float, 3> e = probe_irradiance(probe, v.n);
-			const float n_dot_l = std::max(0.0f, vec::dot(v.n, to_sun));
-			const float n_dot_h = vec::dot(v.n, frame.hemisphere_direction);
-			std::array<float, 3> lit{};
-			for (size_t c = 0; c < 3; ++c) {
-				const float hemi = frame.hemisphere_bottom[c] +
-						(frame.hemisphere_top[c] - frame.hemisphere_bottom[c]) * (0.5f + 0.5f * n_dot_h);
-				const float sun = frame.sun_color[c] * frame.sun_energy * n_dot_l;
-				lit[c] = albedo[c] * (sun + hemi + e[c]) + albedo[c] * frame.translucency[c];
-			}
-			std::printf("render.programs MP_007 probe %s lit at T 1: (%.4f, %.4f, %.4f), note (%.4f, %.4f, %.4f)\n",
-					v.name, double(lit[0]), double(lit[1]), double(lit[2]), double(want[0]), double(want[1]),
-					double(want[2]));
-			for (size_t c = 0; c < 3; ++c) {
-				CHECK_MESSAGE(std::fabs(lit[c] - want[c]) <= 1e-3f, v.name, " lit channel ", c);
+		// SOURCE: notes R15-EN-surfaces S10 and its checker C10: MP_007 has Enlighten on in mode 1, so its light pass
+		// is the skyVis variant, which takes no hemisphere.
+		CHECK(probe.sky_visibility_pass);
+		const LightPassHemisphere applied = light_pass_hemisphere_of(frame, probe.sky_visibility_pass);
+		for (size_t c = 0; c < 3; ++c) {
+			CHECK(applied.top[c] == 0.0f);
+			CHECK(applied.bottom[c] == 0.0f);
+		}
+		// SOURCE: notes R15-EN-vectors V5 (skyVis, its checker C4) and R14-EN-probe-vectors PV3 and PV4 (the hemisphere
+		// variant), at T 1 and shadow 1: a x [sat(n.L) SunColor + E + hemisphere] + a x SunColor x TranslucencyAmbient.
+		struct LitVector {
+			bool sky_visibility_pass;
+			const char *note;
+			std::array<float, 3> toward, away;
+		};
+		const LitVector lit_vectors[] = {
+			{ true, "R15-EN-vectors V5", { 0.6683f, 0.6241f, 0.2601f }, { 0.0714f, 0.0776f, 0.0335f } },
+			{ false, "R14-EN-probe-vectors PV3/PV4", { 0.7010f, 0.6704f, 0.2875f }, { 0.0813f, 0.0908f, 0.0410f } },
+		};
+		for (const LitVector &lv : lit_vectors) {
+			const LightPassHemisphere hemi = light_pass_hemisphere_of(frame, lv.sky_visibility_pass);
+			for (const auto &[v, want] : { std::pair{ vectors[4], lv.toward }, std::pair{ vectors[5], lv.away } }) {
+				const std::array<float, 3> e = probe_irradiance(probe, v.n);
+				const float n_dot_l = std::max(0.0f, vec::dot(v.n, to_sun));
+				const float n_dot_h = vec::dot(v.n, hemi.direction);
+				std::array<float, 3> lit{};
+				for (size_t c = 0; c < 3; ++c) {
+					const float ambient = hemi.bottom[c] + (hemi.top[c] - hemi.bottom[c]) * (0.5f + 0.5f * n_dot_h);
+					const float sun = frame.sun_color[c] * frame.sun_energy * n_dot_l;
+					lit[c] = albedo[c] * (sun + ambient + e[c]) + albedo[c] * frame.translucency[c];
+				}
+				std::printf("render.programs MP_007 probe %s lit at T 1, %s light pass: (%.4f, %.4f, %.4f), %s (%.4f, "
+							"%.4f, %.4f)\n",
+						v.name, lv.sky_visibility_pass ? "skyVis" : "hemisphere", double(lit[0]), double(lit[1]),
+						double(lit[2]), lv.note, double(want[0]), double(want[1]), double(want[2]));
+				for (size_t c = 0; c < 3; ++c) {
+					CHECK_MESSAGE(std::fabs(lit[c] - want[c]) <= 1e-3f, v.name, " ", lv.note, " lit channel ", c);
+				}
 			}
 		}
 

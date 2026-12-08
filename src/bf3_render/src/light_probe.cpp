@@ -166,6 +166,11 @@ core::Result<GlobalProbe> read_global_probe(
 			[](const Database &p_d) { return p_d.partner < 0 && p_d.data.dynamic; });
 	const bool mode1 =
 			std::any_of(databases.begin(), databases.end(), [](const Database &p_d) { return p_d.partner >= 0; });
+	// SOURCE: notes R15-EN-surfaces S10, checker C10: the skyVis light pass runs when Enable is set, the mode is not 2
+	// and WorldRenderSettings.SkyVisibilityEnvmapScalingEnable holds (default true, no data instance).
+	// INFERRED: the packed permutation word maps to the variants in name order, inferred-strong in the note.
+	// Settle: the program enum table read.
+	out.sky_visibility_pass = out.runtime_enable && out.environment_enable && (mode0 || mode1);
 	if (!out.runtime_enable || !out.probe_enable || !out.environment_enable || (!mode0 && !mode1)) {
 		return out;
 	}

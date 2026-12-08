@@ -314,26 +314,28 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 		}
 	}
 
-	if (first || moved3(s.hemisphere_top, p_f.hemisphere_top) || moved3(s.hemisphere_bottom, p_f.hemisphere_bottom) ||
-			moved3(s.hemisphere_direction, p_f.hemisphere_direction)) {
+	const bool sky_visibility_pass = plan_ != nullptr && plan_->probe.sky_visibility_pass;
+	const render::LightPassHemisphere hemisphere = render::light_pass_hemisphere_of(p_f, sky_visibility_pass);
+	if (first || moved3(s.hemisphere_top, hemisphere.top) || moved3(s.hemisphere_bottom, hemisphere.bottom) ||
+			moved3(s.hemisphere_direction, hemisphere.direction)) {
 		const std::pair<std::string_view, const render::LookVec3 *> globals[] = {
-			{ render::kHemisphereTopGlobal, &p_f.hemisphere_top },
-			{ render::kHemisphereBottomGlobal, &p_f.hemisphere_bottom },
-			{ render::kHemisphereDirectionGlobal, &p_f.hemisphere_direction },
+			{ render::kHemisphereTopGlobal, &hemisphere.top },
+			{ render::kHemisphereBottomGlobal, &hemisphere.bottom },
+			{ render::kHemisphereDirectionGlobal, &hemisphere.direction },
 		};
 		for (const auto &[name, value] : globals) {
 			RenderingServer::get_singleton()->global_shader_parameter_set(to_godot(std::string(name)), vector3(*value));
 		}
-		s.hemisphere_top = p_f.hemisphere_top;
-		s.hemisphere_bottom = p_f.hemisphere_bottom;
-		s.hemisphere_direction = p_f.hemisphere_direction;
+		s.hemisphere_top = hemisphere.top;
+		s.hemisphere_bottom = hemisphere.bottom;
+		s.hemisphere_direction = hemisphere.direction;
 		if (first) {
 			UtilityFunctions::print(to_godot(core::fmt("[look] hemisphere top %.3f %.3f %.3f bottom %.3f %.3f %.3f "
-													   "direction %.3f %.3f %.3f",
-					double(p_f.hemisphere_top[0]), double(p_f.hemisphere_top[1]), double(p_f.hemisphere_top[2]),
-					double(p_f.hemisphere_bottom[0]), double(p_f.hemisphere_bottom[1]),
-					double(p_f.hemisphere_bottom[2]), double(p_f.hemisphere_direction[0]),
-					double(p_f.hemisphere_direction[1]), double(p_f.hemisphere_direction[2]))));
+													   "direction %.3f %.3f %.3f (%s light pass)",
+					double(hemisphere.top[0]), double(hemisphere.top[1]), double(hemisphere.top[2]),
+					double(hemisphere.bottom[0]), double(hemisphere.bottom[1]), double(hemisphere.bottom[2]),
+					double(hemisphere.direction[0]), double(hemisphere.direction[1]), double(hemisphere.direction[2]),
+					sky_visibility_pass ? "skyVis" : "hemisphere")));
 		}
 	}
 

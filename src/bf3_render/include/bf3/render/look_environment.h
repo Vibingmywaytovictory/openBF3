@@ -168,6 +168,14 @@ LookFrame look_frame(
 std::optional<size_t> look_logic_index(const LookEnvironment &p_env, std::string_view p_name);
 LookFrame look_frame_of(const LookEnvState &p_state);
 LookVec3 look_hemisphere_direction(float p_sun_rotation_x, float p_sun_rotation_y, float p_sky_light_angle_factor);
+
+struct LightPassHemisphere {
+	LookVec3 top{};
+	LookVec3 bottom{};
+	LookVec3 direction{};
+};
+
+LightPassHemisphere light_pass_hemisphere_of(const LookFrame &p_frame, bool p_sky_visibility_pass);
 float look_view_distance(const LookFrame &p_frame, float p_unset);
 
 float look_lobe_weight(const LookSkyLobe &p_lobe, const LookVec3 &p_direction);

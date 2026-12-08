@@ -903,6 +903,18 @@ LookVec3 look_hemisphere_direction(float p_sun_rotation_x, float p_sun_rotation_
 	return out;
 }
 
+// SOURCE: notes R15-EN-surfaces S10 and its checker C11: the skyVis light pass reads no hemisphere direction, top or
+// bottom colour, so its ambient is target 3 alone; the other variant is R5-VG1 rule 7's hemisphere.
+LightPassHemisphere light_pass_hemisphere_of(const LookFrame &p_frame, bool p_sky_visibility_pass) {
+	LightPassHemisphere out;
+	out.direction = p_frame.hemisphere_direction;
+	if (!p_sky_visibility_pass) {
+		out.top = p_frame.hemisphere_top;
+		out.bottom = p_frame.hemisphere_bottom;
+	}
+	return out;
+}
+
 LookFrame look_frame_of(const LookEnvState &p_s) {
 	LookFrame f;
 	const auto toward = [](float p_rotation_x, float p_rotation_y) {
@@ -938,8 +950,8 @@ LookFrame look_frame_of(const LookEnvState &p_s) {
 	f.hemisphere_bottom = p_s.light ? p_s.outdoor_ground : LookVec3{};
 	f.hemisphere_direction =
 			look_hemisphere_direction(p_s.sun_rotation_x, p_s.sun_rotation_y, p_s.sky_light_angle_factor);
-	// STAND-IN: the ambient is an unoccluded hemisphere, the sky box's (else OutdoorLight's, then counted twice with
-	// the light pass) sky and ground colours, mean at the horizon, for Enlighten. Settle: Enlighten's data decoded.
+	// STAND-IN: the ambient is an unoccluded hemisphere, the sky box's (else OutdoorLight's, then counted twice in the
+	// hemisphere light pass) sky and ground colours, mean at the horizon. Settle: Enlighten's data decoded.
 	const LookVec3 sky = p_s.enlighten && max3(p_s.sky_color) > 1e-6f ? p_s.sky_color : p_s.outdoor_sky;
 	const LookVec3 ground = p_s.enlighten && max3(p_s.ground_color) > 1e-6f ? p_s.ground_color : p_s.outdoor_ground;
 	f.ambient_up = sky;
