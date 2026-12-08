@@ -2,6 +2,7 @@
 
 #include "bf3/render/look_materials.h"
 #include "bf3/render/material_lookup.h"
+#include "look_material.h"
 
 #include <godot_cpp/classes/material.hpp>
 #include <godot_cpp/classes/shader.hpp>
@@ -27,12 +28,11 @@ public:
 	uint32_t look_materials() const { return look_materials_; }
 
 private:
-	godot::Ref<godot::Shader> look_shader(int p_alpha_mode, bool p_double_sided);
 	godot::Ref<godot::Shader> program_shader(const render::GraphProgram &p_program);
 	godot::Ref<godot::Texture2D> zero_texture();
 
 	FindTexture find_;
-	std::map<int, godot::Ref<godot::Shader>> look_shaders_;
+	LookShaders look_shaders_;
 	std::map<const render::GraphProgram *, godot::Ref<godot::Shader>> program_shaders_;
 	godot::Ref<godot::Texture2D> zero_;
 	uint32_t program_materials_ = 0;

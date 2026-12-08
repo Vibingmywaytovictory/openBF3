@@ -1,6 +1,7 @@
 #include "skin_upload.h"
 
 #include "godot_util.h"
+#include "look_material.h"
 #include "render_bridge.h"
 
 #include "bf3/render/soldier_assets.h"
@@ -57,9 +58,10 @@ bool build_team_meshes(const bf3::render::SoldierAssets &p_assets, std::array<Te
 		return it == textures.end() ? Ref<Texture2D>() : it->second;
 	};
 	std::array<std::array<TeamMesh, 2>, 4> kits;
+	LookShaders look_shaders;
 	for (size_t t = 0; t < r_teams.size(); ++t) {
 		const bf3::render::SoldierTeam &team = p_assets.teams[t];
-		std::map<std::pair<size_t, uint32_t>, Ref<StandardMaterial3D>> by_slot;
+		std::map<std::pair<size_t, uint32_t>, Ref<ShaderMaterial>> by_slot;
 		std::array<std::vector<bool>, 4> worn;
 		for (size_t k = 0; k < kits.size(); ++k) {
 			worn[k].resize(team.parts.size());
@@ -92,9 +94,10 @@ bool build_team_meshes(const bf3::render::SoldierAssets &p_assets, std::array<Te
 					merged.surfaces.push_back(s);
 					Ref<Material> m;
 					if (s.material_index < part.materials.slots.size()) {
-						Ref<StandardMaterial3D> &cached = by_slot[{ p, s.material_index }];
+						Ref<ShaderMaterial> &cached = by_slot[{ p, s.material_index }];
 						if (cached.is_null()) {
-							cached = make_standard_material(part.materials.slots[s.material_index], !s.tangents.empty(), find_texture, MaterialOptions{});
+							cached = make_slot_look_material(look_shaders, part.materials.slots[s.material_index],
+									!s.tangents.empty(), find_texture);
 						}
 						m = cached;
 					}
@@ -146,6 +149,24 @@ uint32_t count_kit_meshes(const std::array<std::array<TeamMesh, 2>, 4> &p_kits) 
 		}
 	}
 	return uint32_t(seen.size());
+}
+
+SurfaceLighting count_surface_lighting(const std::array<std::array<TeamMesh, 2>, 4> &p_kits) {
+	SurfaceLighting out;
+	std::vector<const ArrayMesh *> seen;
+	for (const auto &kit : p_kits) {
+		for (const TeamMesh &m : kit) {
+			if (m.mesh.is_null() || std::find(seen.begin(), seen.end(), m.mesh.ptr()) != seen.end()) {
+				continue;
+			}
+			seen.push_back(m.mesh.ptr());
+			for (int32_t i = 0; i < m.mesh->get_surface_count(); ++i) {
+				++out.surfaces;
+				out.light_pass += carries_light_pass(m.mesh->surface_get_material(i)) ? 1u : 0u;
+			}
+		}
+	}
+	return out;
 }
 
 class Skeleton3DUploader final : public SkinUploader {
@@ -231,6 +252,7 @@ public:
 		}
 	}
 	uint32_t kit_meshes() const override { return count_kit_meshes(kits_); }
+	SurfaceLighting surface_lighting() const override { return count_surface_lighting(kits_); }
 
 	void upload(const bf3::anim::CrowdEvaluator &p_eval, std::span<const Transform3D> p_roots, SkinUploadStats &r_stats) override {
 		r_stats = SkinUploadStats{};
@@ -409,6 +431,7 @@ public:
 		rs->instance_set_custom_aabb(s.instance, to.aabb);
 	}
 	uint32_t kit_meshes() const override { return count_kit_meshes(kits_); }
+	SurfaceLighting surface_lighting() const override { return count_surface_lighting(kits_); }
 
 private:
 	struct Soldier {

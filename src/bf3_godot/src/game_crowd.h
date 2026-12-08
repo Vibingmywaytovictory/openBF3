@@ -42,6 +42,8 @@ struct GameCrowdStats {
 	float ragdoll_hips_height = -1.0f;
 	float ragdoll_weight = 0.0f;
 	uint64_t ragdoll_revives = 0;
+	uint32_t lit_surfaces = 0;
+	uint32_t light_pass_surfaces = 0;
 };
 
 struct GameCrowdCorpse {

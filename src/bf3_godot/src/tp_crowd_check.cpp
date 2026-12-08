@@ -329,6 +329,13 @@ void Bf3TpCrowdCheck::check_at(double p_t) {
 		row("t 1.5 s: 12 weapon instances", st.weapon_instances == 12, fmt("%u", st.weapon_instances));
 		row("t 1.5 s: 10 muzzles (no knife, no M67)", st.muzzles == 10, fmt("%u", st.muzzles));
 		row("t 1.5 s: no soldier throwing", st.throwing == 0, fmt("%u", st.throwing));
+		// WHY: a headless display draws no soldier (the RenderingServer refuses their instances), so only a window run
+		// has their surfaces to check.
+		if (DisplayServer::get_singleton()->get_name() != String("headless")) {
+			row("t 1.5 s: soldier and weapon surfaces get the hemisphere",
+					st.lit_surfaces > 0 && st.light_pass_surfaces == st.lit_surfaces,
+					fmt("%u of %u", st.light_pass_surfaces, st.lit_surfaces));
+		}
 		row("t 1.5 s: unknown weapons 0", st.unknown_weapons == 0 && script_->unknown_defs == 0, fmt("%u (script defs missing %u)", st.unknown_weapons, script_->unknown_defs));
 
 		bool found = false;

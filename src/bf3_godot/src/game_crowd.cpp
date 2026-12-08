@@ -2,6 +2,7 @@
 
 #include "game_crowd_items.h"
 #include "godot_util.h"
+#include "look_material.h"
 #include "render_bridge.h"
 #include "skin_upload.h"
 
@@ -164,6 +165,7 @@ struct Bf3GameCrowd::Impl {
 
 	bool draw = true;
 	RID scenario;
+	LookShaders look_shaders;
 	std::array<std::vector<WeaponMesh>, 2> weapon_meshes;
 	struct WeaponDraw {
 		RID instance;
@@ -493,8 +495,8 @@ WeaponMesh Bf3GameCrowd::Impl::make_weapon_mesh(const render::CrowdWeaponPart &p
 	for (const render::PreparedSurface &s : p_part.prepared.surfaces) {
 		Ref<Material> mat;
 		if (draw && s.material_index < p_part.materials.slots.size()) {
-			mat = make_standard_material(
-					p_part.materials.slots[s.material_index], !s.tangents.empty(), texture, MaterialOptions{});
+			mat = make_slot_look_material(
+					look_shaders, p_part.materials.slots[s.material_index], !s.tangents.empty(), texture);
 		}
 		materials.push_back(mat);
 		const Vector3 a(s.aabb_min[0], s.aabb_min[1], s.aabb_min[2]), b(s.aabb_max[0], s.aabb_max[1], s.aabb_max[2]);
@@ -1266,6 +1268,19 @@ GameCrowdStats Bf3GameCrowd::stats() const {
 	s.ragdoll_hips_height = impl_->ragdoll_hips_height;
 	s.ragdoll_weight = impl_->ragdoll_weight;
 	s.ragdoll_revives = impl_->ragdoll_revives;
+	if (impl_->uploader) {
+		const SurfaceLighting soldiers = impl_->uploader->surface_lighting();
+		s.lit_surfaces = soldiers.surfaces;
+		s.light_pass_surfaces = soldiers.light_pass;
+	}
+	for (const std::vector<WeaponMesh> &team : impl_->weapon_meshes) {
+		for (const WeaponMesh &w : team) {
+			for (int32_t i = 0; w.mesh.is_valid() && i < w.mesh->get_surface_count(); ++i) {
+				++s.lit_surfaces;
+				s.light_pass_surfaces += carries_light_pass(w.mesh->surface_get_material(i)) ? 1u : 0u;
+			}
+		}
+	}
 	return s;
 }
 

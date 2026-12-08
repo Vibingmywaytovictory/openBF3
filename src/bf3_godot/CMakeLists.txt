@@ -177,6 +177,11 @@ target_sources(bf3_godot PRIVATE
 )
 
 target_sources(bf3_godot PRIVATE
+    src/look_material.cpp
+    src/look_material.h
+)
+
+target_sources(bf3_godot PRIVATE
     src/game_audio.cpp
 )
 

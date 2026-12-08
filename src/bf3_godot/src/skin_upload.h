@@ -31,6 +31,11 @@ struct SkinUploadStats {
 	double seconds = 0.0;
 };
 
+struct SurfaceLighting {
+	uint32_t surfaces = 0;
+	uint32_t light_pass = 0;
+};
+
 class SkinUploader {
 public:
 	virtual ~SkinUploader() = default;
@@ -49,6 +54,8 @@ public:
 	virtual void set_soldier_kit(uint32_t p_soldier, uint8_t p_kit) { (void)p_soldier, (void)p_kit; }
 
 	virtual uint32_t kit_meshes() const { return 0; }
+
+	virtual SurfaceLighting surface_lighting() const { return {}; }
 
 	void set_palette_upload(bool p_on) { palette_upload_ = p_on; }
 

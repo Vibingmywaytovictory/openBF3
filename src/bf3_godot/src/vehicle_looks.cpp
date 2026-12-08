@@ -16,19 +16,7 @@ using namespace godot;
 
 namespace bf3::godot_side {
 
-VehicleLooks::VehicleLooks(FindTexture p_find) : find_(std::move(p_find)) {
-	register_light_pass_globals();
-}
-
-Ref<Shader> VehicleLooks::look_shader(int p_alpha_mode, bool p_double_sided) {
-	const int key = p_alpha_mode * 2 + (p_double_sided ? 1 : 0);
-	Ref<Shader> &shader = look_shaders_[key];
-	if (shader.is_null()) {
-		shader.instantiate();
-		shader->set_code(to_godot(look_shader_code(p_alpha_mode, p_double_sided)));
-	}
-	return shader;
-}
+VehicleLooks::VehicleLooks(FindTexture p_find) : find_(std::move(p_find)) {}
 
 Ref<Shader> VehicleLooks::program_shader(const render::GraphProgram &p_program) {
 	Ref<Shader> &shader = program_shaders_[&p_program];
@@ -77,7 +65,7 @@ Ref<Material> VehicleLooks::material(
 		++program_materials_;
 	} else {
 		const int mode = p_look.glass ? 2 : (p_look.blend == render::LookBlend::AlphaTest ? 1 : 0);
-		m->set_shader(look_shader(mode, p_look.double_sided));
+		m->set_shader(look_shaders_.shader(mode, p_look.double_sided));
 		m->set_shader_parameter("has_albedo", albedo.is_valid());
 		if (albedo.is_valid()) {
 			m->set_shader_parameter("albedo_tex", albedo);
