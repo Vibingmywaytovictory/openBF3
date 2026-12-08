@@ -75,6 +75,8 @@ struct ImpactEvent {
 	bool penetrated = false;
 	uint32_t target = 0;
 	HitZone zone = HitZone::Body;
+	float distance = 0;
+	float penetration = 1;
 };
 
 struct DetonationEvent {

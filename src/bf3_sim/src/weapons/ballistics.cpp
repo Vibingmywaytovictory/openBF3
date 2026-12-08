@@ -168,7 +168,11 @@ ImpactEvent impact_of(const Projectile &p_p, ImpactKind p_kind, SimTime p_time, 
 	return e;
 }
 
-void describe_static(const Env &p_env, const StaticHit &p_h, ImpactEvent &r_e) {
+void describe_static(const Env &p_env, const Projectile &p_p, const StaticHit &p_h, ImpactEvent &r_e) {
+	const DVec3 at{ double(r_e.position[0]), double(r_e.position[1]), double(r_e.position[2]) };
+	r_e.distance = float(p_env.table.mechanics.falloff_basis == FalloffBasis::PathLength ? p_p.path_length
+																						 : length(sub(at, p_p.origin)));
+	r_e.penetration = p_p.damage_scale;
 	r_e.grid_pair = p_h.tag.material & core::level::kMaterialPairMask;
 	r_e.material_value = p_h.tag.material;
 	r_e.surface = p_h.tag.surface;
@@ -305,7 +309,7 @@ SegResult test_segment(Env &r_env, Projectile &r_p, const ProjectileSimDef &p_d,
 				r_p.damage_scale *= factor;
 				const SimTime t = p_t0 + SimTime(std::llround(f * double(p_t1 - p_t0)));
 				ImpactEvent e = impact_of(r_p, ImpactKind::Static, t, add(p_a, scale(seg, f)), h.normal, r_p.velocity);
-				describe_static(r_env, h, e);
+				describe_static(r_env, r_p, h, e);
 				e.penetrated = true;
 				r_env.out.impacts.push_back(e);
 			}
@@ -493,7 +497,7 @@ bool fly(Env &r_env, Projectile &r_p, SimTime p_t_end) {
 			damage_on_target(r_env, r_p, d, r.target, pos, r_p.time);
 		} else if (r.kind == SegResult::Kind::Static) {
 			ImpactEvent e = impact_of(r_p, ImpactKind::Static, r_p.time, pos, r.stat.normal, r_p.velocity);
-			describe_static(r_env, r.stat, e);
+			describe_static(r_env, r_p, r.stat, e);
 			r_env.out.impacts.push_back(e);
 		}
 		return false;
@@ -568,7 +572,7 @@ bool fly(Env &r_env, Projectile &r_p, SimTime p_t_end) {
 			const DVec3 v2 = scale(reflected, double(d.bounce_speed_multiplier));
 			ImpactEvent ie = impact_of(r_p, ImpactKind::Bounce, t_hit, pos, normal, vel);
 			if (r.kind == SegResult::Kind::Static) {
-				describe_static(r_env, r.stat, ie);
+				describe_static(r_env, r_p, r.stat, ie);
 			} else {
 				ie.target = r.target.target;
 				ie.zone = r.target.zone;
@@ -594,7 +598,7 @@ bool fly(Env &r_env, Projectile &r_p, SimTime p_t_end) {
 			damage_on_target(r_env, r_p, d, r.target, pos, t_hit);
 		} else {
 			ImpactEvent ie = impact_of(r_p, ImpactKind::Static, t_hit, pos, normal, vel);
-			describe_static(r_env, r.stat, ie);
+			describe_static(r_env, r_p, r.stat, ie);
 			r_env.out.impacts.push_back(ie);
 			if (r.stat.layer == StaticLayer::Collision && r_env.charge(1)) {
 				const DVec3 dir = normalize(sub(e.position, r_p.position));

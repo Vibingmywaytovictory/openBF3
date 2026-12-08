@@ -99,6 +99,7 @@ struct ProjectileSimDef {
 	float bounce_speed_multiplier = 0;
 	float min_bounce_speed = 0;
 
+	float impact_impulse = 0;
 	uint8_t property = 0;
 	uint8_t physics_material = 0;
 	bool never_penetrate_any = false;

@@ -245,6 +245,7 @@ ProjectileSimDef make_projectile(Checker &r_c, const WeaponDef &p_def, const Sur
 	out.instant_hit = p.instant_hit;
 	out.start_damage = r_c.range(p.start_damage, 0.0f, kMaxDamage, "BulletEntityData.StartDamage");
 	out.end_damage = r_c.range(p.end_damage, 0.0f, kMaxDamage, "BulletEntityData.EndDamage");
+	out.impact_impulse = r_c.range(p.impact_impulse, 0.0f, kMaxDamage, "BulletEntityData.ImpactImpulse");
 	out.falloff_start = r_c.range(p.damage_falloff_start, 0.0f, kMaxDistance, "BulletEntityData.DamageFalloffStartDistance");
 	out.falloff_end = r_c.range(p.damage_falloff_end, 0.0f, kMaxDistance, "BulletEntityData.DamageFalloffEndDistance");
 	if (p.kind == ProjectileKind::Missile) {
