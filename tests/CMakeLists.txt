@@ -268,6 +268,7 @@ add_test(NAME sim.vault.levels COMMAND test_sim_motor --test-suite=sim-vault-lev
 set_tests_properties(sim.vault.levels PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 add_test(NAME sim.swim.unit COMMAND test_sim_motor --test-suite=sim-swim-unit)
 add_test(NAME sim.ragdoll COMMAND test_sim_motor --test-suite=sim-ragdoll)
+add_test(NAME sim.tree_parts COMMAND test_sim_motor --test-suite=sim-tree-parts)
 set_tests_properties(sim.ragdoll PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
 add_test(NAME sim.swim.levels COMMAND test_sim_motor --test-suite=sim-swim-levels)
 set_tests_properties(sim.swim.levels PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)

@@ -2,6 +2,7 @@
 #include "bf3/core/res/havok_ragdoll.h"
 #include "bf3/core/superbundle_mount.h"
 #include "bf3/sim/ragdoll_world.h"
+#include "bf3/sim/tree_parts.h"
 #include "sim_world_support.h"
 #include "test_support.h"
 
@@ -137,5 +138,74 @@ TEST_SUITE("sim-ragdoll") {
 		CHECK_FALSE((*world)->add(1, pose, {}, {}).ok());
 		CHECK_FALSE((*world)->step(-1.0f).ok());
 		CHECK((*world)->ragdoll_count() == 0);
+	}
+}
+
+TEST_SUITE("sim-tree-parts") {
+	TEST_CASE("sim.tree_parts: R15-VG-split's falling box topples under its break impulse and settles on the ground, "
+			  "the stump never moves, and static contacts inside the tree's box are ignored") {
+		std::vector<StaticTriangle> ground;
+		add_floor(ground, -200.0f, -200.0f, 200.0f, 200.0f, 0.0f);
+		core::Result<std::shared_ptr<const StaticWorldShapes>> shapes = build_static_world(ground);
+		REQUIRE(shapes.ok());
+		core::Result<std::unique_ptr<TreePartWorld>> made = TreePartWorld::create(*shapes);
+		REQUIRE(made.ok());
+		TreePartWorld &world = **made;
+		TreePartSpec stump;
+		stump.frame.trans = Vec3{ 0.0f, 0.5f, 0.0f };
+		stump.half_extents = Vec3{ 0.1f, 0.5f, 0.1f };
+		REQUIRE(world.add(1, stump).ok());
+		TreePartSpec falling;
+		falling.frame.trans = Vec3{ 0.0f, 1.1f + 2.3725f, 0.0f };
+		falling.half_extents = Vec3{ 0.1f, 2.3725f, 0.1f };
+		falling.mass = 400.0f;
+		falling.centre_of_mass = Vec3{ 0.0f, -0.4f * 2.3725f, 0.0f };
+		falling.max_angular_velocity = 4.0f / 2.3725f;
+		falling.linear_damping = 0.05f;
+		falling.angular_damping = 0.65f;
+		falling.spin = Vec3{ 0.2f, 0.4f, 0.3f };
+		falling.simulated = true;
+		falling.ignore_low = Vec3{ -0.5f, -1.0f, -0.5f };
+		falling.ignore_high = Vec3{ 0.5f, 6.0f, 0.5f };
+		REQUIRE(world.add(2, falling).ok());
+		world.push(2, Vec3{ 4000.0f, 0.0f, 0.0f }, Vec3{ -0.1f, 3.0f, 0.0f });
+		CHECK(!world.add(2, falling).ok());
+		bool settled = false;
+		float turned = 0.0f;
+		for (int k = 0; k < 60 * 20 && !settled; ++k) {
+			REQUIRE(world.step(1.0f / 60.0f).ok());
+			const std::optional<TreePartPose> pose = world.pose(2);
+			REQUIRE(pose);
+			const core::Transform t = core::Transform::from_rotation_translation(pose->rotation, pose->position);
+			turned = std::acos(std::clamp(t.up.y, -1.0f, 1.0f)) * 57.29578f;
+			settled = pose->settled;
+		}
+		const std::optional<TreePartPose> rest = world.pose(2);
+		REQUIRE(rest);
+		std::printf(
+				"sim.tree_parts: the falling box turned %.1f degrees and settled at (%.2f %.3f %.2f) (settled %d)\n",
+				double(turned), double(rest->position.x), double(rest->position.y), double(rest->position.z),
+				int(settled));
+		CHECK(settled);
+		CHECK(turned > 60.0f);
+		CHECK(rest->position.y > 0.0f);
+		CHECK(rest->position.y < 1.0f);
+		const std::optional<TreePartPose> stump_pose = world.pose(1);
+		REQUIRE(stump_pose);
+		CHECK(stump_pose->position.y == 0.5f);
+
+		TreePartSpec sunk = falling;
+		sunk.frame.trans = Vec3{ 5.0f, 2.5f, 5.0f };
+		sunk.spin.reset();
+		sunk.ignore_low = Vec3{ -20.0f, -20.0f, -20.0f };
+		sunk.ignore_high = Vec3{ 20.0f, 20.0f, 20.0f };
+		REQUIRE(world.add(3, sunk).ok());
+		for (int k = 0; k < 120; ++k) {
+			REQUIRE(world.step(1.0f / 60.0f).ok());
+		}
+		CHECK(world.pose(3)->position.y < -5.0f);
+		world.remove(3);
+		CHECK(!world.has(3));
+		CHECK(world.count() == 2);
 	}
 }
