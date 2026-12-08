@@ -2,6 +2,7 @@
 
 #include "fp_camera.h"
 #include "godot_util.h"
+#include "look_material.h"
 #include "render_bridge.h"
 
 #include "bf3/host/presentation_events.h"
@@ -277,6 +278,7 @@ namespace {
 
 struct SetTextures {
 	const bf3::render::ViewmodelSet *set = nullptr;
+	LookShaders *looks = nullptr;
 	std::map<std::string, Ref<Texture2D>> made;
 	std::map<std::pair<std::string, bf3::render::TextureRole>, Ref<Texture2D>> made_roles;
 
@@ -353,37 +355,48 @@ SpotLight3D *make_weapon_light(
 }
 
 MeshInstance3D *make_part_mesh(Skeleton3D *p_skeleton, const bf3::render::ViewmodelPart &p_part,
-		const std::vector<bf3::render::ViewmodelSlotLook> &p_looks, std::vector<Ref<StandardMaterial3D>> &r_materials,
+		const std::vector<bf3::render::ViewmodelSlotLook> &p_looks, std::vector<Ref<Material>> &r_materials,
 		SetTextures &r_textures) {
 	MaterialOptions options;
 	options.viewmodel = true;
 	options.fov_override = 55.0f;
 	const auto find_texture = [&](const std::string &p_name) { return r_textures.find(p_name); };
-	std::map<uint32_t, Ref<StandardMaterial3D>> materials;
+	std::map<uint32_t, Ref<Material>> materials;
 	const Ref<ArrayMesh> mesh =
 			make_array_mesh(p_part.prepared, [&](const bf3::render::PreparedSurface &p_s) -> Ref<Material> {
 				if (p_s.material_index >= p_part.materials.slots.size()) {
 					return Ref<Material>();
 				}
-				Ref<StandardMaterial3D> &m = materials[p_s.material_index];
+				Ref<Material> &m = materials[p_s.material_index];
 				if (m.is_null()) {
-					m = make_standard_material(
-							p_part.materials.slots[p_s.material_index], !p_s.tangents.empty(), find_texture, options);
-					if (p_s.material_index < p_looks.size()) {
-						const bf3::render::ViewmodelSlotLook &look = p_looks[p_s.material_index];
-						if (look.alpha_test) {
-							m->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA_SCISSOR);
-							m->set_alpha_scissor_threshold(bf3::render::kViewmodelAlphaScissor);
+					const bf3::render::MaterialSlot &slot = p_part.materials.slots[p_s.material_index];
+					const bf3::render::ViewmodelSlotLook *look =
+							p_s.material_index < p_looks.size() ? &p_looks[p_s.material_index] : nullptr;
+					if (look == nullptr || !look->blend) {
+						SlotLook lit;
+						lit.alpha_mode = look != nullptr && look->alpha_test ? 1 : 0;
+						lit.double_sided = look != nullptr && look->double_sided;
+						lit.viewmodel = true;
+						lit.fov_override = options.fov_override;
+						lit.z_clip_scale = options.z_clip_scale;
+						lit.alpha_cut = bf3::render::kViewmodelAlphaScissor;
+						lit.no_specular = look != nullptr && look->no_specular;
+						m = make_slot_look_material(*r_textures.looks, slot, !p_s.tangents.empty(), find_texture, lit);
+					} else {
+						const Ref<StandardMaterial3D> blended =
+								make_standard_material(slot, !p_s.tangents.empty(), find_texture, options);
+						if (look->alpha_test) {
+							blended->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA_SCISSOR);
+							blended->set_alpha_scissor_threshold(bf3::render::kViewmodelAlphaScissor);
 						}
-						if (look.double_sided) {
-							m->set_cull_mode(BaseMaterial3D::CULL_DISABLED);
+						if (look->double_sided) {
+							blended->set_cull_mode(BaseMaterial3D::CULL_DISABLED);
 						}
-						if (look.blend) {
-							apply_blend_look(m, look, r_textures);
+						apply_blend_look(blended, *look, r_textures);
+						if (look->no_specular) {
+							blended->set_specular(0.0f);
 						}
-						if (look.no_specular) {
-							m->set_specular(0.0f);
-						}
+						m = blended;
 					}
 					r_materials.push_back(m);
 				}
@@ -399,7 +412,6 @@ MeshInstance3D *make_part_mesh(Skeleton3D *p_skeleton, const bf3::render::Viewmo
 	mi->set_skeleton_path(NodePath(".."));
 	return mi;
 }
-
 }
 
 bool Bf3Viewmodel::build(const bf3::render::ViewmodelSet &p_set, const bf3::anim::ViewmodelTuning &p_tuning) {
@@ -412,7 +424,7 @@ bool Bf3Viewmodel::build(const bf3::render::ViewmodelSet &p_set, const bf3::anim
 	skeleton_ = make_skeleton(p_set.rig);
 	skeleton_->set_name("ViewmodelRig");
 	add_child(skeleton_);
-	SetTextures textures{ &p_set, {} };
+	SetTextures textures{ &p_set, &look_shaders_, {} };
 	arms_ = make_part_mesh(skeleton_, p_set.arms, p_set.arms_looks, arms_materials_, textures);
 	add_item_nodes(p_set);
 	arms_->set_visible(false);
@@ -439,7 +451,7 @@ bool Bf3Viewmodel::weapon_drawn() const {
 }
 
 void Bf3Viewmodel::add_item_nodes(const bf3::render::ViewmodelSet &p_set) {
-	SetTextures textures{ &p_set, {} };
+	SetTextures textures{ &p_set, &look_shaders_, {} };
 	for (const bf3::render::ViewmodelItem &it : p_set.items) {
 		ItemNodes &n = items_.emplace_back();
 		n.item = &it;
@@ -530,12 +542,12 @@ void Bf3Viewmodel::set_viewmodel_fov(float p_fov) {
 		return;
 	}
 	viewmodel_fov_ = p_fov;
-	for (const Ref<StandardMaterial3D> &m : arms_materials_) {
-		m->set_fov_override(p_fov);
+	for (const Ref<Material> &m : arms_materials_) {
+		set_fov_override(m, p_fov);
 	}
 	if (item_ >= 0) {
-		for (const Ref<StandardMaterial3D> &m : items_[size_t(item_)].materials) {
-			m->set_fov_override(p_fov);
+		for (const Ref<Material> &m : items_[size_t(item_)].materials) {
+			set_fov_override(m, p_fov);
 		}
 	}
 }
@@ -544,7 +556,7 @@ float Bf3Viewmodel::applied_weapon_fov() const {
 	if (item_ < 0 || items_[size_t(item_)].materials.empty()) {
 		return 0.0f;
 	}
-	return float(items_[size_t(item_)].materials.front()->get_fov_override());
+	return fov_override_of(items_[size_t(item_)].materials.front());
 }
 
 size_t Bf3Viewmodel::alpha_scissor_materials(int p_item) const {
@@ -552,14 +564,33 @@ size_t Bf3Viewmodel::alpha_scissor_materials(int p_item) const {
 		return 0;
 	}
 	size_t n = 0;
-	for (const Ref<StandardMaterial3D> &m : items_[size_t(p_item)].materials) {
-		n += m->get_transparency() == BaseMaterial3D::TRANSPARENCY_ALPHA_SCISSOR ? 1 : 0;
+	for (const Ref<Material> &m : items_[size_t(p_item)].materials) {
+		n += alpha_scissored(m) ? 1 : 0;
 	}
 	return n;
 }
 
+SurfaceLighting Bf3Viewmodel::surface_lighting() const {
+	SurfaceLighting out;
+	const auto count = [&](const std::vector<Ref<Material>> &p_materials) {
+		for (const Ref<Material> &m : p_materials) {
+			const Ref<BaseMaterial3D> base = m;
+			if (base.is_valid() && base->get_transparency() == BaseMaterial3D::TRANSPARENCY_ALPHA) {
+				continue;
+			}
+			++out.surfaces;
+			out.light_pass += carries_light_pass(m) ? 1u : 0u;
+		}
+	};
+	count(arms_materials_);
+	for (const ItemNodes &n : items_) {
+		count(n.materials);
+	}
+	return out;
+}
+
 float Bf3Viewmodel::applied_arms_fov() const {
-	return arms_materials_.empty() ? 0.0f : float(arms_materials_.front()->get_fov_override());
+	return arms_materials_.empty() ? 0.0f : fov_override_of(arms_materials_.front());
 }
 
 void Bf3Viewmodel::present(const ViewmodelFrame &p_frame, std::span<const bf3::anim::VmCue> p_cues, Camera3D *p_camera) {

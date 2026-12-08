@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.29)
+set(GODOT_WINDOWED TRUE)
+include(${CMAKE_CURRENT_LIST_DIR}/godot_common.cmake)
+godot_run(TIMEOUT 110 ARGS --path "${PROJECT_DIR}" res://scenes/viewmodel_projection.tscn)
+godot_require_pass("VIEWMODEL PROJECTION CHECK: PASS")

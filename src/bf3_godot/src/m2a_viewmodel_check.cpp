@@ -762,6 +762,15 @@ int run_m2a_viewmodel_check(Bf3M2aViewmodelDemo &p_demo) {
 		row("vm.alpha_test", data_slots == gpu,
 				fmt("%u alpha-tested drawn slots over %u items, %u drawn with an alpha scissor (the knife's dog-tag chain when --vm-dogtags)", data_slots,
 						items, gpu));
+		SurfaceLighting lit;
+		for (const int team : { 1, 2 }) {
+			const SurfaceLighting t = p_demo.viewmodel(team)->surface_lighting();
+			lit.surfaces += t.surfaces;
+			lit.light_pass += t.light_pass;
+		}
+		row("vm.hemisphere", lit.surfaces > 0 && lit.light_pass == lit.surfaces,
+				fmt("%u of %u lit arms and weapon materials carry the light pass and BF3's hemisphere", lit.light_pass,
+						lit.surfaces));
 		row("vm.knife_dog_tags", knives > 0 && (p_demo.knife_dog_tags() ? dogtag_drawn > 0 : (knives_hidden == knives && dogtag_drawn == 0)),
 				fmt("%u knives: dog tags %s (%u with hidden surfaces, %u dog-tag surfaces drawn; render::kDogTagTexture stand-in)", knives,
 						p_demo.knife_dog_tags() ? "drawn (--vm-dogtags)" : "hidden", knives_hidden, dogtag_drawn));

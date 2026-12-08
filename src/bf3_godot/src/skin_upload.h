@@ -1,5 +1,7 @@
 #pragma once
 
+#include "look_material.h"
+
 #include "bf3/anim/crowd_eval.h"
 #include "bf3/anim/pose_math.h"
 
@@ -29,11 +31,6 @@ struct SkinUploadStats {
 	uint32_t soldiers_uploaded = 0;
 	uint32_t calls = 0;
 	double seconds = 0.0;
-};
-
-struct SurfaceLighting {
-	uint32_t surfaces = 0;
-	uint32_t light_pass = 0;
 };
 
 class SkinUploader {

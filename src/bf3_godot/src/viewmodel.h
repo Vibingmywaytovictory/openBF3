@@ -1,5 +1,7 @@
 #pragma once
 
+#include "look_material.h"
+
 #include "bf3/anim/viewmodel_anim.h"
 #include "bf3/render/viewmodel_set.h"
 
@@ -132,6 +134,8 @@ public:
 
 	size_t alpha_scissor_materials(int p_item) const;
 
+	SurfaceLighting surface_lighting() const;
+
 protected:
 	static void _bind_methods();
 
@@ -140,7 +144,7 @@ private:
 		const bf3::render::ViewmodelItem *item = nullptr;
 		godot::MeshInstance3D *weapon = nullptr;
 		godot::Ref<godot::Skin> skin;
-		std::vector<godot::Ref<godot::StandardMaterial3D>> materials;
+		std::vector<godot::Ref<godot::Material>> materials;
 		std::array<bf3::anim::VmClipRef, bf3::anim::kVmClips> refs{};
 		struct Attachment {
 			godot::MeshInstance3D *mesh = nullptr;
@@ -169,7 +173,8 @@ private:
 	bf3::anim::ViewmodelTuning tuning_;
 	godot::Skeleton3D *skeleton_ = nullptr;
 	godot::MeshInstance3D *arms_ = nullptr;
-	std::vector<godot::Ref<godot::StandardMaterial3D>> arms_materials_;
+	std::vector<godot::Ref<godot::Material>> arms_materials_;
+	LookShaders look_shaders_;
 	std::vector<ItemNodes> items_;
 	int item_ = -1;
 	int32_t camera_joint_ = -1;

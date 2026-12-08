@@ -30,7 +30,7 @@ godot::Transform3D instance_transform(const bf3::core::level::LevelTransform &p_
 
 godot::Dictionary encode_rs_surface(const bf3::render::PreparedSurface &p_surface, const godot::RID &p_material);
 
-std::string look_shader_code(int p_alpha_mode, bool p_double_sided);
+std::string look_shader_code(int p_alpha_mode, bool p_double_sided, bool p_viewmodel = false);
 
 int64_t look_uv(uint8_t p_channel);
 
