@@ -5,6 +5,7 @@
 #include "look_bridge.h"
 
 #include "bf3/core/util/percentile.h"
+#include "bf3/host/client_session.h"
 #include "bf3/render/tree_skin.h"
 
 #include <godot_cpp/classes/camera3d.hpp>
@@ -83,10 +84,25 @@ void TreeBridge::free_all() {
 	records_taken_ = 0;
 	one_frame_.clear();
 	one_frame_fed_ = 0;
+	breaks_.reset(nullptr);
 }
 
 void TreeBridge::add_one_frame_sources(std::span<const render::TreeInfluence> p_sources) {
 	one_frame_.insert(one_frame_.end(), p_sources.begin(), p_sources.end());
+}
+
+void TreeBridge::take_breaks(const bf3::host::PresentationFrame *p_frame) {
+	if (forest_ != nullptr && p_frame != nullptr && p_frame->valid) {
+		breaks_.take(*p_frame, *forest_);
+	}
+}
+
+void TreeBridge::bend(std::span<const bf3::present::PresentEvent> p_events,
+		std::span<const bf3::core::gameplay::WeaponDef> p_defs,
+		std::span<const bf3::core::gameplay::WeaponDef> p_vehicle_defs) {
+	if (forest_ != nullptr) {
+		breaks_.bend(p_events, p_defs, p_vehicle_defs, *forest_);
+	}
 }
 
 float *TreeBridge::bone_texels(size_t p_tree) const {
@@ -226,6 +242,7 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 		}
 		forest_ = std::make_unique<render::TreeForest>(plan_->trees.rigs, plan_->trees.trees);
 		forest_->keep_poses(true);
+		breaks_.reset(&plan_->trees);
 		const size_t trees = plan_->trees.trees.size();
 		instance_of_tree_.assign(trees, UINT32_MAX);
 		first_bone_.assign(trees, -1);
@@ -280,6 +297,7 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 		layer_data_[l] = reinterpret_cast<float *>(layers_[l].ptrw());
 	}
 	const Vector3 camera = p_camera != nullptr ? p_camera->get_global_position() : Vector3();
+	breaks_.blend(float(p_delta), *forest_);
 	forest_->frame(
 			float(p_delta), { float(camera.x), float(camera.y), float(camera.z) }, render::tree_wind({}, level),
 			[&](size_t p_tree) {
@@ -388,7 +406,7 @@ std::string TreeBridge::describe() const {
 	if (gap) {
 		std::snprintf(nearest, sizeof(nearest), "nearest sphere of the run %.1f m from a tree's box", double(*gap));
 	}
-	char line[1400];
+	char line[1600];
 	std::snprintf(line, sizeof(line),
 			"[trees] %zu trees, %zu active, %zu posed skeletons, %llu steps, %llu poses, %llu bounds set; wind fed %s "
 			"%.3f degrees at "
@@ -397,7 +415,8 @@ std::string TreeBridge::describe() const {
 			"%.0f p99 of %zu layers of %zu bytes, %llu layers sent; "
 			"local influences: %llu sources fed (%llu explosions), %llu records taken, %llu steps pushed, %s; "
 			"%llu update counts, %llu released, %llu evicted, %zu simulation bytes, %llu trees without a bone slot; "
-			"%zu trees in range at the last frame; %zu bone slots in use, %llu given back",
+			"%zu trees in range at the last frame; %zu bone slots in use, %llu given back; breaks: %llu taken, %llu "
+			"ripped, %llu part poses, %llu unknown, %llu impact bends, largest part tilt %.1f degrees",
 			forest_ != nullptr ? forest_->trees() : size_t(0), forest_ != nullptr ? forest_->active() : size_t(0),
 			skeletons, (unsigned long long)(forest_ != nullptr ? forest_->steps() : 0), (unsigned long long)posed_,
 			(unsigned long long)bounds_set_, fed_level_ ? "level" : "none", double(fed_.direction_degrees),
@@ -412,8 +431,10 @@ std::string TreeBridge::describe() const {
 			(unsigned long long)(forest_ != nullptr ? forest_->released() : 0),
 			(unsigned long long)(forest_ != nullptr ? forest_->evicted() : 0),
 			forest_ != nullptr ? forest_->simulation_bytes() : size_t(0), (unsigned long long)no_room_,
-			forest_ != nullptr ? forest_->in_range() : size_t(0), slots_.taken(),
-			(unsigned long long)slots_given_back_);
+			forest_ != nullptr ? forest_->in_range() : size_t(0), slots_.taken(), (unsigned long long)slots_given_back_,
+			(unsigned long long)breaks_.stats().breaks, (unsigned long long)breaks_.stats().rips,
+			(unsigned long long)breaks_.stats().poses, (unsigned long long)breaks_.stats().unknown,
+			(unsigned long long)breaks_.stats().bends, double(breaks_.stats().largest_tilt_degrees));
 	return line;
 }
 

@@ -52,7 +52,7 @@ inline constexpr core::Vec3 kTreeDefaultWindDirection{ 0.4f, 0.0f, 0.8434434f };
 inline constexpr float kTreeGustFrequencies[4] = { 4.585867f, 1.485746f, 9.654985f, 31.567549f };
 
 // SOURCE: notes R13-VG-nodes L1: the local-influence kinds, soldiers 0, helicopter rotors and missiles 2, explosions 4.
-enum class TreeInfluenceKind : uint8_t { Soldier = 0, Rotor = 2, Explosion = 4 };
+enum class TreeInfluenceKind : uint8_t { Soldier = 0, Rotor = 2, Missile = 2, Explosion = 4 };
 // SOURCE: notes R13-VG-nodes L2 and L3: at most 2 records a tree a frame; the push's 500 cap and 0.1 factor, strength
 // x 4 for kinds other than 2, the gust's u = 3.9 t with its three sines, and the 0.5 near-splash split.
 inline constexpr size_t kTreeMaxInfluences = 2;
@@ -74,6 +74,9 @@ inline constexpr float kTreeExplosionRadiusScale = 2.0f;
 inline constexpr float kTreeExplosionRadiusAdd = 10.0f;
 inline constexpr float kTreeExplosionImpulseScale = 1.0f / 40.0f;
 inline constexpr float kTreeExplosionStrengthAdd = 0.3f;
+// SOURCE: notes R15-VG-missile M2 and its checker: a flying missile's record is 25 m around it at strength 4.
+inline constexpr float kTreeMissileRadius = 25.0f;
+inline constexpr float kTreeMissileStrength = 4.0f;
 
 // SOURCE: notes R13-VG-nodes N3 and N4 with its checker: the bend's subtree share 0.5, and a stem break's K of 1 at the
 // broken node before W and K scale by 0.85.
@@ -102,6 +105,7 @@ enum class TreeInfluenceEvent : uint8_t { None, LocalWind, SplashNear, SplashDis
 TreeInfluence soldier_influence(const core::Vec3 &p_position);
 TreeInfluence rotor_influence(const core::Vec3 &p_position, float p_speed_ratio);
 TreeInfluence explosion_influence(const core::Vec3 &p_position, float p_shockwave_radius, float p_shockwave_impulse);
+TreeInfluence missile_influence(const core::Vec3 &p_position);
 float tree_influence_gust(float p_clock);
 TreeInfluenceEvent tree_influence_event(const TreeInfluence &p_record, const core::Vec3 &p_tree_position);
 
@@ -224,6 +228,11 @@ public:
 	// WHY: a forest given no views counts every tree in range as seen, for callers that have no camera.
 	void set_views(std::optional<std::vector<TreeView>> p_views) { views_ = std::move(p_views); }
 	void set_cull_box(size_t p_tree, const core::Vec3 &p_low, const core::Vec3 &p_high);
+	void break_tree(size_t p_tree, uint32_t p_node);
+	void rip_tree(size_t p_tree, uint32_t p_node);
+	void drive_tree(size_t p_tree, uint32_t p_node, const core::Transform &p_frame);
+	void bend_tree(size_t p_tree, float p_magnitude, const core::Vec3 &p_direction);
+	std::optional<size_t> tree_at(const core::Vec3 &p_point) const;
 
 	size_t trees() const { return trees_.size(); }
 	const TreePlacement &placement(size_t p_tree) const { return trees_[p_tree]; }
@@ -270,6 +279,14 @@ private:
 		float half_diagonal = 0.0f;
 	};
 
+	struct Drive {
+		uint32_t node = 0;
+		bool ripped = false;
+		std::optional<core::Transform> frame;
+	};
+
+	void replay(size_t p_tree);
+
 	void take_influences(std::span<const TreeInfluence> p_sources);
 	bool seen(size_t p_tree) const;
 	void free_simulation(State &r_state);
@@ -279,6 +296,7 @@ private:
 	std::vector<State> states_;
 	std::vector<Bounds> bounds_;
 	std::vector<Bounds> cull_;
+	std::vector<std::vector<Drive>> drives_;
 	std::optional<std::vector<TreeView>> views_;
 	std::vector<uint32_t> queue_;
 	size_t simulation_bytes_ = 0;

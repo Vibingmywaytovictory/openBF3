@@ -64,6 +64,10 @@ TreeInfluence explosion_influence(const Vec3 &p_position, float p_shockwave_radi
 		kTreeExplosionRadiusScale * p_shockwave_radius + kTreeExplosionRadiusAdd, p_position };
 }
 
+TreeInfluence missile_influence(const Vec3 &p_position) {
+	return TreeInfluence{ TreeInfluenceKind::Missile, kTreeMissileStrength, kTreeMissileRadius, p_position };
+}
+
 // SOURCE: notes R13-VG-nodes L3: g = max(0, 0.7 x sum of w (sin(rate x 3.9 t) + offset)).
 float tree_influence_gust(float p_clock) {
 	const float u = kTreeInfluenceClock * p_clock;
@@ -411,12 +415,96 @@ TreeForest::TreeForest(std::vector<std::shared_ptr<const TreeRig>> p_rigs, std::
 	// INFERRED: until a caller gives a tree's mesh box, its cull sphere is its rest nodes' box. Settle: the local box
 	// the registration reads (notes R15-VG-cull R1) traced to its mesh field.
 	cull_ = bounds_;
+	drives_.resize(trees_.size());
+}
+
+// STAND-IN: a broken tree's cull sphere grows by twice its rest nodes' half diagonal to keep a fallen piece drawn and
+// stepped. Settle: the bounds the cull registration uses for a tree with break parts (notes R15-VG-cull R1).
+void TreeForest::break_tree(size_t p_tree, uint32_t p_node) {
+	if (p_tree >= trees_.size()) {
+		return;
+	}
+	for (const Drive &d : drives_[p_tree]) {
+		if (d.node == p_node) {
+			return;
+		}
+	}
+	if (drives_[p_tree].empty()) {
+		cull_[p_tree].half_diagonal += 2.0f * bounds_[p_tree].half_diagonal;
+	}
+	drives_[p_tree].push_back(Drive{ p_node });
+	if (states_[p_tree].sim != nullptr) {
+		states_[p_tree].sim->break_stem(p_node);
+	}
+}
+
+void TreeForest::rip_tree(size_t p_tree, uint32_t p_node) {
+	if (p_tree >= trees_.size()) {
+		return;
+	}
+	for (Drive &d : drives_[p_tree]) {
+		if (d.node == p_node && !d.ripped) {
+			d.ripped = true;
+			if (states_[p_tree].sim != nullptr) {
+				states_[p_tree].sim->rip(p_node);
+			}
+		}
+	}
+}
+
+void TreeForest::drive_tree(size_t p_tree, uint32_t p_node, const Transform &p_frame) {
+	if (p_tree >= trees_.size()) {
+		return;
+	}
+	for (Drive &d : drives_[p_tree]) {
+		if (d.node == p_node && !d.ripped) {
+			d.frame = p_frame;
+		}
+	}
+}
+
+// SOURCE: notes R13-VG-nodes N1 to N3: a client tree takes an impact at node 1 and bends its subtree.
+// STAND-IN: a tree not set up when hit is not set up for it. Settle: a set-up on hit in the forest's budget.
+void TreeForest::bend_tree(size_t p_tree, float p_magnitude, const Vec3 &p_direction) {
+	if (p_tree < trees_.size() && states_[p_tree].sim != nullptr) {
+		states_[p_tree].sim->bend(1, p_magnitude, p_direction, false);
+	}
+}
+
+// STAND-IN: a presented impact belongs to the tree whose rest nodes' sphere holds it, as presented impacts name no
+// body. Settle: the impact event naming the static body it hit (notes R13-VG-nodes N1).
+std::optional<size_t> TreeForest::tree_at(const Vec3 &p_point) const {
+	std::optional<size_t> best;
+	float best_gap = 0.0f;
+	for (size_t t = 0; t < trees_.size(); ++t) {
+		const float gap = vec::length(vec::sub(p_point, bounds_[t].centre)) - bounds_[t].half_diagonal;
+		if (gap <= 0.0f && (!best || gap < best_gap)) {
+			best = t;
+			best_gap = gap;
+		}
+	}
+	return best;
+}
+
+// SOURCE: notes R15-VG-split checker (a routine replays the stored break list without impulse or effect): a tree set
+// up again takes its breaks and rips before its first step.
+void TreeForest::replay(size_t p_tree) {
+	TreeSim &sim = *states_[p_tree].sim;
+	for (const Drive &d : drives_[p_tree]) {
+		sim.break_stem(d.node);
+		if (d.ripped) {
+			sim.rip(d.node);
+		}
+	}
 }
 
 // SOURCE: notes R15-VG-cull R1 and K2: the cull sphere's centre is the world box's centre and its radius half the
 // box's diagonal.
 void TreeForest::set_cull_box(size_t p_tree, const Vec3 &p_low, const Vec3 &p_high) {
 	cull_[p_tree] = Bounds{ vec::scale(vec::add(p_low, p_high), 0.5f), 0.5f * vec::length(vec::sub(p_high, p_low)) };
+	if (!drives_[p_tree].empty()) {
+		cull_[p_tree].half_diagonal += 2.0f * bounds_[p_tree].half_diagonal;
+	}
 }
 
 // SOURCE: notes R15-VG-cull R3 a and K2: a sphere is out of a view when its radius is below its signed distance to
@@ -571,6 +659,7 @@ void TreeForest::frame(float p_dt, const Vec3 &p_camera, const TreeWind &p_wind,
 		State &s = states_[t];
 		s.queued = false;
 		s.sim = std::make_unique<TreeSim>(rigs_[trees_[t].rig], tree_root_frame(trees_[t].transform));
+		replay(t);
 		simulation_bytes_ += kTreeSimulationHeader + kTreeSimulationPerNode * s.sim->rig().bones();
 		s.stamp = count_ + kTreeSetUpGrace;
 		s.pre_simulation = s.queued_on_jump ? kTreePreSimulation : 0.0f;
@@ -614,6 +703,12 @@ void TreeForest::frame(float p_dt, const Vec3 &p_camera, const TreeWind &p_wind,
 		float copy = available + s.pre_simulation;
 		s.pre_simulation = 0.0f;
 		const std::span<const TreeInfluence> held(s.influences.data(), s.held);
+		// SOURCE: notes R15-VG-split S1h: each frame before stepping, a broken node takes its frame from its part.
+		for (const Drive &d : drives_[due[k]]) {
+			if (d.frame && !d.ripped) {
+				s.sim->drive(d.node, *d.frame);
+			}
+		}
 		// INFERRED: the influence gust reads the frame's wind clock, as the level gust does. Settle: the clock the
 		// push's t reads (notes R13-VG-nodes L3).
 		while (copy >= kTreeStep) {

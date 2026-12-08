@@ -816,7 +816,14 @@ void Bf3LevelSession::game_presented(double p_delta, uint64_t p_now_ns) {
 				level->vehicles != nullptr ? std::span<const bf3::core::gameplay::WeaponDef>(level->vehicles->weapons)
 										   : std::span<const bf3::core::gameplay::WeaponDef>(),
 				blasts);
+		tree_missile_sources(&f, level->gunplay->defs,
+				level->vehicles != nullptr ? std::span<const bf3::core::gameplay::WeaponDef>(level->vehicles->weapons)
+										   : std::span<const bf3::core::gameplay::WeaponDef>(),
+				blasts);
 		trees_.add_one_frame_sources(blasts);
+		trees_.bend(g.events, level->gunplay->defs,
+				level->vehicles != nullptr ? std::span<const bf3::core::gameplay::WeaponDef>(level->vehicles->weapons)
+										   : std::span<const bf3::core::gameplay::WeaponDef>());
 	}
 
 	for (const host::PresentEvent &e : g.events) {

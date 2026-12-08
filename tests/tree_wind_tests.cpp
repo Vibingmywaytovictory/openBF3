@@ -14,7 +14,12 @@
 #include "bf3/render/shader_database.h"
 #include "bf3/render/tree_skin.h"
 #include "bf3/render/tree_wind.h"
+#include "client_events.h"
+#include "client_match.h"
+#include "server_trees.h"
+#include "sim_world_support.h"
 #include "test_support.h"
+#include "tree_breaks.h"
 #include "tree_sources.h"
 
 #include <algorithm>
@@ -1008,6 +1013,35 @@ TEST_SUITE("render-trees-unit") {
 		const std::vector<int16_t> points = gp::tree_hit_points(*rig, data);
 		CHECK(points == std::vector<int16_t>{ 1, 100, 100, 100, 50 });
 		REQUIRE(gp::tree_breakable_nodes(*rig).empty());
+	}
+
+	TEST_CASE("render.trees.unit: R15-VG-missile's record: 25 m at strength 4, a gusted kind-2 push that never caps, "
+			  "and a presented missile in flight feeds it") {
+		const render::TreeInfluence missile = render::missile_influence(Vec3{ 10.0f, 2.0f, 0.0f });
+		CHECK(missile.kind == render::TreeInfluenceKind::Missile);
+		CHECK(uint8_t(missile.kind) == 2);
+		CHECK(missile.radius == 25.0f);
+		CHECK(missile.strength == 4.0f);
+		CHECK(render::tree_influence_event(missile, Vec3{}) == render::TreeInfluenceEvent::LocalWind);
+		// SOURCE: notes R15-VG-missile MV1 and MV4: s' = (25 - d) x 4 x g, 67.577 at 10 m and t 0.015 s, 3.517 at 0.5
+		// s.
+		CHECK(15.0f * missile.strength * render::tree_influence_gust(0.015f) == doctest::Approx(67.577f).epsilon(1e-4));
+		CHECK(15.0f * missile.strength * render::tree_influence_gust(0.5f) == doctest::Approx(3.517f).epsilon(1e-3));
+
+		const std::unique_ptr<host::PresentationFrame> frame = std::make_unique<host::PresentationFrame>();
+		frame->valid = true;
+		frame->bullet_count = 2;
+		frame->bullets[0].def = 0;
+		frame->bullets[0].position = { 3.0f, 4.0f, 5.0f };
+		frame->bullets[1].def = 1;
+		std::vector<core::gameplay::WeaponDef> defs(2);
+		defs[0].projectile.kind = core::gameplay::ProjectileKind::Missile;
+		defs[1].projectile.kind = core::gameplay::ProjectileKind::Bullet;
+		std::vector<render::TreeInfluence> sources;
+		godot_side::tree_missile_sources(frame.get(), defs, {}, sources);
+		REQUIRE(sources.size() == 1);
+		CHECK(vec::length(vec::sub(sources[0].centre, Vec3{ 3.0f, 4.0f, 5.0f })) == 0.0f);
+		CHECK(sources[0].radius == 25.0f);
 	}
 
 	TEST_CASE(
@@ -2090,6 +2124,175 @@ TEST_SUITE("render-trees") {
 		CHECK(hanging.impact(*shell));
 		CHECK(hanging.hinged());
 		CHECK(!hanging.impact(*shell));
+		const core::SnapshotDiff diff = core::diff_snapshots(m.before, m.reader.snapshot());
+		CHECK_MESSAGE(diff.clean(), diff.summary());
+	}
+}
+
+TEST_SUITE("host-trees") {
+	TEST_CASE("host.trees.replicate: a server's M416 burst and tank shell break MP_007 beeches as R15-VG-break-vectors "
+			  "reads, the breaks and part poses reach a client, which tears the trunk on node 3 and follows the part") {
+		namespace gp = core::gameplay;
+		namespace sw = sim::weapons;
+		test::Mounted m;
+		if (!test::open_or_skip(m)) {
+			return;
+		}
+		const BeechLevel level = load_mp007_trees(m);
+		REQUIRE(level.beech != nullptr);
+		auto trees = std::make_shared<const render::LevelTrees>(level.trees);
+		std::vector<size_t> beeches;
+		for (size_t t = 0; t < trees->trees.size() && beeches.size() < 2; ++t) {
+			if (trees->rigs[trees->trees[t].rig] == level.beech) {
+				beeches.push_back(t);
+			}
+		}
+		REQUIRE(beeches.size() == 2);
+		for (const size_t t : beeches) {
+			const Vec3 &at = trees->trees[t].transform.trans;
+			std::printf("host.trees.replicate: beech %zu (object %zu) at (%.2f %.2f %.2f) scale %.2f\n", t,
+					trees->objects[t], double(at.x), double(at.y), double(at.z),
+					double(trees->trees[t].transform.axis_scales().x));
+		}
+		std::vector<sim::StaticTriangle> floor;
+		for (const size_t t : beeches) {
+			const Vec3 &at = trees->trees[t].transform.trans;
+			sim_world_test::add_floor(floor, at.x - 30.0f, at.z - 30.0f, at.x + 30.0f, at.z + 30.0f, at.y - 0.6f);
+		}
+		core::Result<std::shared_ptr<const sim::StaticWorldShapes>> shapes = sim::build_static_world(floor);
+		REQUIRE(shapes.ok());
+		host::ServerTrees server;
+		REQUIRE(server.configure(trees, *shapes, 2).ok());
+		REQUIRE(server.on());
+
+		// SOURCE: notes R15-VG-break-vectors: the M416's 5.56 mm round (ImpactImpulse 25, 25 damage up to 8 m) and the
+		// MBT shell's explosion (ShockwaveImpulse 2500, ShockwaveRadius 15 m).
+		sw::WeaponTable table;
+		table.defs.resize(2);
+		sw::ProjectileSimDef &round = table.defs[0].projectile;
+		round.kind = gp::ProjectileKind::Bullet;
+		round.impact_impulse = 25.0f;
+		round.start_damage = 25.0f;
+		round.end_damage = 18.4f;
+		round.falloff_start = 8.0f;
+		round.falloff_end = 50.0f;
+		sw::ProjectileSimDef &shell = table.defs[1].projectile;
+		shell.kind = gp::ProjectileKind::Bullet;
+		shell.impact_impulse = 5000.0f;
+		shell.explosion.present = true;
+		shell.explosion.shockwave_impulse = 2500.0f;
+		shell.explosion.shockwave_radius = 15.0f;
+
+		const size_t shot = beeches[0];
+		const Vec3 trunk = vec::add(trees->trees[shot].transform.trans, Vec3{ 0.0f, 1.0f, 0.0f });
+		sw::ProjectileStepOutput out;
+		const sim::SurfaceTag terrain = sim::static_terrain_tag();
+		for (int hit = 0; hit < 20; ++hit) {
+			out.clear();
+			sw::ImpactEvent ground;
+			ground.kind = sw::ImpactKind::Static;
+			ground.def = 0;
+			ground.position = trees->trees[shot].transform.trans;
+			ground.velocity = Vec3{ 0.0f, -900.0f, 0.0f };
+			ground.material_value = terrain.material;
+			ground.surface = terrain.surface;
+			out.impacts.push_back(ground);
+			server.take(out, table);
+		}
+		CHECK(server.breaks().empty());
+		int broke_on = 0;
+		for (int hit = 1; hit <= 6 && broke_on == 0; ++hit) {
+			out.clear();
+			sw::ImpactEvent i;
+			i.kind = sw::ImpactKind::Static;
+			i.def = 0;
+			i.position = trunk;
+			i.velocity = Vec3{ 900.0f, 0.0f, 0.0f };
+			i.distance = 8.0f;
+			i.material_value = 1;
+			out.impacts.push_back(i);
+			server.take(out, table);
+			if (!server.breaks().empty()) {
+				broke_on = hit;
+			}
+		}
+		CHECK(broke_on == 4);
+		REQUIRE(server.breaks().size() == 1);
+		CHECK(server.breaks()[0].node == 3);
+		CHECK(server.breaks()[0].object == trees->objects[shot]);
+		CHECK(vec::length(vec::sub(server.breaks()[0].impulse, Vec3{ 150.0f, 0.0f, 0.0f })) < 1e-3f);
+
+		const size_t shelled = beeches[1];
+		out.clear();
+		sw::DetonationEvent blast;
+		blast.def = 1;
+		blast.position = vec::add(trees->trees[shelled].transform.trans, Vec3{ -5.0f, 0.0f, 0.0f });
+		out.detonations.push_back(blast);
+		server.take(out, table);
+		const bool both = server.breaks().size() == 2 ||
+				(server.breaks().size() >= 2 && server.breaks()[1].object == trees->objects[shelled]);
+		CHECK(both);
+		REQUIRE(server.breaks().size() >= 2);
+		const net::TreeBreakWire &fell = server.breaks()[1];
+		CHECK(fell.node == 3);
+		CHECK(vec::length(fell.impulse) == doctest::Approx(4000.0f).epsilon(1e-4));
+
+		uint8_t own = 0;
+		host::ClientEvents events(own);
+		host::ClientMatch client(events, own);
+		render::TreeForest forest(trees->rigs, trees->trees);
+		godot_side::TreeBreaks breaks;
+		breaks.reset(trees.get());
+		const std::unique_ptr<host::PresentationFrame> frame = std::make_unique<host::PresentationFrame>();
+		frame->valid = true;
+		size_t reliable = 0;
+		Vec3 stump_up{};
+		const Vec3 camera = trees->trees[shot].transform.trans;
+		for (sim::Tick tick = 1; tick <= 600; ++tick) {
+			server.step(tick);
+			for (host::TreeMessage &msg : server.messages(1, tick)) {
+				reliable += msg.reliable ? 1 : 0;
+				const std::optional<net::MessageType> type = net::peek_type(msg.bytes);
+				REQUIRE(type == net::MessageType::TreeStates);
+				net::NetSim::Datagram d;
+				d.bytes = std::move(msg.bytes);
+				CHECK(client.datagram(*type, d));
+			}
+			client.publish(*frame, false, 0);
+			breaks.take(*frame, forest);
+			breaks.blend(1.0f / 60.0f, forest);
+			forest.frame(1.0f / 60.0f, camera, render::tree_wind({}, std::nullopt));
+			if (tick == 500 && forest.sim(shot) != nullptr) {
+				stump_up = forest.sim(shot)->frames()[2].up;
+			}
+		}
+		CHECK(reliable >= 1);
+		CHECK(breaks.stats().breaks == server.breaks().size());
+		CHECK(breaks.stats().poses > 0);
+		CHECK(breaks.stats().unknown == 0);
+		const std::optional<sim::TreePartPose> settled = server.part_pose(0);
+		REQUIRE(settled);
+		const core::Transform server_pose =
+				core::Transform::from_rotation_translation(settled->rotation, settled->position);
+		const std::optional<core::Transform> client_pose = breaks.pose(uint32_t(trees->objects[shot]), 3);
+		REQUIRE(client_pose);
+		std::printf(
+				"host.trees.replicate: broke on hit %d; part settled %d at (%.2f %.2f %.2f), up y %.3f; client part "
+				"at (%.2f %.2f %.2f); %zu reliable messages, %llu poses taken\n",
+				broke_on, int(settled->settled), double(settled->position.x), double(settled->position.y),
+				double(settled->position.z), double(server_pose.up.y), double(client_pose->trans.x),
+				double(client_pose->trans.y), double(client_pose->trans.z), reliable,
+				(unsigned long long)breaks.stats().poses);
+		CHECK(settled->settled);
+		CHECK(server_pose.up.y < 0.5f);
+		CHECK(vec::length(vec::sub(client_pose->trans, server_pose.trans)) < 1e-3f);
+		const render::TreeSim *sim = forest.sim(shot);
+		REQUIRE(sim != nullptr);
+		CHECK((sim->states()[3] & render::kTreeNodePhysics) != 0);
+		CHECK((sim->states()[3] & render::kTreeNodeFrozen) != 0);
+		CHECK(sim->frames()[3].up.y < 0.5f);
+		// SOURCE: notes R15-VG-split S7: the stump below the break is rigid and no longer sways in the wind.
+		CHECK(vec::length(vec::sub(sim->frames()[2].up, stump_up)) < 1e-5f);
 		const core::SnapshotDiff diff = core::diff_snapshots(m.before, m.reader.snapshot());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 	}

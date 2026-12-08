@@ -4,6 +4,7 @@
 #include "bf3/render/look_environment.h"
 #include "bf3/render/tree_skin.h"
 #include "bf3/render/tree_wind.h"
+#include "tree_breaks.h"
 #include "tree_sources.h"
 
 #include <godot_cpp/variant/aabb.hpp>
@@ -37,6 +38,11 @@ public:
 			const bf3::render::LookFrame *p_look, const godot::Camera3D *p_camera, double p_delta,
 			std::span<const bf3::render::TreeInfluence> p_sources = {});
 	void add_one_frame_sources(std::span<const bf3::render::TreeInfluence> p_sources);
+	void take_breaks(const bf3::host::PresentationFrame *p_frame);
+	void bend(std::span<const bf3::present::PresentEvent> p_events,
+			std::span<const bf3::core::gameplay::WeaponDef> p_defs,
+			std::span<const bf3::core::gameplay::WeaponDef> p_vehicle_defs);
+	const TreeBreaks &breaks() const { return breaks_; }
 	void free_all();
 
 	std::string describe() const;
@@ -80,6 +86,7 @@ private:
 	std::vector<bf3::render::TreeInfluence> one_frame_;
 	std::vector<bf3::render::TreeInfluence> fed_now_;
 	uint64_t one_frame_fed_ = 0;
+	TreeBreaks breaks_;
 };
 
 }
