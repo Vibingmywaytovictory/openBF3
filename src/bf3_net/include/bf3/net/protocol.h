@@ -27,7 +27,7 @@
 
 namespace bf3::net {
 
-inline constexpr uint16_t kProtocolVersion = 24;
+inline constexpr uint16_t kProtocolVersion = 25;
 inline constexpr uint8_t kChannelUnreliable = 0;
 inline constexpr uint8_t kChannelReliable = 1;
 inline constexpr uint8_t kChannelBulk = 2;
@@ -96,6 +96,7 @@ enum class MessageType : uint8_t {
 	SpawnAnswer = 48,
 	VehicleStates = 49,
 	FocusPointRequest = 50,
+	TreeStates = 51,
 };
 
 std::optional<MessageType> peek_type(std::span<const uint8_t> p_datagram);
@@ -234,6 +235,8 @@ enum class DebugKind : uint8_t {
 	TargetInfo = 7,
 
 	Revive = 8,
+
+	TreeHit = 9,
 };
 inline constexpr uint32_t kMaxTraceTicks = 1200;
 
@@ -997,4 +1000,40 @@ struct VehicleStates {
 std::vector<uint8_t> encode_vehicle_states(const VehicleStates &p_message);
 core::Result<VehicleStates> decode_vehicle_states(std::span<const uint8_t> p_datagram);
 size_t vehicle_states_bits(const VehicleStates &p_message);
+
+inline constexpr size_t kMaxTreeBreaksPerMessage = 20;
+inline constexpr size_t kMaxTreePartsPerMessage = 16;
+
+enum class TreeBreakKind : uint8_t { Break = 0, Rip = 1, Split = 2, Uproot = 3 };
+
+struct TreeBreakWire {
+	uint32_t object = 0;
+	uint8_t node = 0;
+	TreeBreakKind kind = TreeBreakKind::Break;
+	sim::Vec3 point{};
+	sim::Vec3 impulse{};
+	uint8_t joint = 0;
+
+	bool operator==(const TreeBreakWire &) const = default;
+};
+
+struct TreePartWire {
+	uint32_t object = 0;
+	uint8_t node = 0;
+	bool settled = false;
+	sim::Vec3 position{};
+	std::array<float, 4> rotation{ 0.0f, 0.0f, 0.0f, 1.0f };
+
+	bool operator==(const TreePartWire &) const = default;
+};
+
+struct TreeStates {
+	sim::Tick server_tick = 0;
+	uint32_t first_break = 0;
+	std::vector<TreeBreakWire> breaks;
+	std::vector<TreePartWire> parts;
+};
+
+std::vector<uint8_t> encode_tree_states(const TreeStates &p_message);
+core::Result<TreeStates> decode_tree_states(std::span<const uint8_t> p_datagram);
 }

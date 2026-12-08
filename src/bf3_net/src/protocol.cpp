@@ -964,7 +964,7 @@ void serialize(A &r_a, M &r_m) {
 	r_a.bits(r_m.slot, 8);
 	r_a.bits(r_m.pose, 8);
 	r_a.check("unknown kind", [&] {
-		return uint8_t(r_m.kind) >= uint8_t(DebugKind::Teleport) && uint8_t(r_m.kind) <= uint8_t(DebugKind::Revive);
+		return uint8_t(r_m.kind) >= uint8_t(DebugKind::Teleport) && uint8_t(r_m.kind) <= uint8_t(DebugKind::TreeHit);
 	});
 	r_a.check("slot or pose out of range", [&] { return r_m.slot < kMaxSlots && valid_pose(uint8_t(r_m.pose)); });
 	r_a.check("position out of range", [&] { return in_world(r_m.position); });
@@ -2199,6 +2199,67 @@ template <class A, MaybeConst<VehicleStates> M> void serialize(A &r_a, M &r_m) {
 	}
 }
 
+template <class A, MaybeConst<TreeBreakWire> W> void serialize(A &r_a, W &r_w) {
+	r_a.bits(r_w.object, 32);
+	r_a.bits(r_w.node, 8);
+	r_a.bits(r_w.kind, 2);
+	r_a.bits(r_w.joint, 8);
+	vec3(r_a, r_w.point);
+	vec3(r_a, r_w.impulse);
+	r_a.check("tree break out of range", [&] {
+		return r_w.node != 0 && in_world(r_w.point) && in_world(r_w.impulse) &&
+				(r_w.kind == TreeBreakKind::Split) == (r_w.joint != 0);
+	});
+}
+
+template <class A, MaybeConst<TreePartWire> W> void serialize(A &r_a, W &r_w) {
+	r_a.bits(r_w.object, 32);
+	r_a.bits(r_w.node, 8);
+	r_a.bits(r_w.settled, 1);
+	vec3(r_a, r_w.position);
+	for (auto &f : r_w.rotation) {
+		r_a.f32(f);
+	}
+	r_a.check("tree part out of range", [&] {
+		bool finite = r_w.node != 0 && in_world(r_w.position);
+		for (const float f : r_w.rotation) {
+			finite = finite && std::isfinite(f) && std::fabs(f) <= 1.01f;
+		}
+		return finite;
+	});
+}
+
+const size_t kTreeBreakBits = count_bits([](auto &r_a) {
+	TreeBreakWire w{};
+	serialize(r_a, w);
+});
+
+const size_t kTreePartBits = count_bits([](auto &r_a) {
+	TreePartWire w{};
+	serialize(r_a, w);
+});
+
+template <class A, MaybeConst<TreeStates> M> void serialize(A &r_a, M &r_m) {
+	r_a.bits(r_m.server_tick, 32);
+	r_a.bits(r_m.first_break, 32);
+	uint64_t breaks = r_m.breaks.size();
+	uint64_t parts = r_m.parts.size();
+	r_a.varint(breaks);
+	r_a.varint(parts);
+	r_a.check("tree state counts out of range", [&] {
+		return breaks <= kMaxTreeBreaksPerMessage && parts <= kMaxTreePartsPerMessage &&
+				r_a.fits(breaks * kTreeBreakBits + parts * kTreePartBits);
+	});
+	const size_t b = r_a.resize(r_m.breaks, size_t(breaks));
+	for (size_t i = 0; i < b && r_a.ok(); ++i) {
+		serialize(r_a, r_m.breaks[i]);
+	}
+	const size_t p = r_a.resize(r_m.parts, size_t(parts));
+	for (size_t i = 0; i < p && r_a.ok(); ++i) {
+		serialize(r_a, r_m.parts[i]);
+	}
+}
+
 struct Framing {
 	MessageType type;
 	const char *what;
@@ -2280,6 +2341,7 @@ std::optional<MessageType> peek_type(std::span<const uint8_t> p_datagram) {
 		case MessageType::SpawnAnswer:
 		case MessageType::VehicleStates:
 		case MessageType::FocusPointRequest:
+		case MessageType::TreeStates:
 			return MessageType(p_datagram[0]);
 	}
 	return std::nullopt;
@@ -2994,5 +3056,13 @@ core::Result<VehicleStates> decode_vehicle_states(std::span<const uint8_t> p_dat
 
 size_t vehicle_states_bits(const VehicleStates &p_message) {
 	return kTypeBits + count_bits([&](auto &r_a) { serialize(r_a, p_message); });
+}
+
+std::vector<uint8_t> encode_tree_states(const TreeStates &p_message) {
+	return encode_as(MessageType::TreeStates, kMaxDatagramBytes, p_message);
+}
+
+core::Result<TreeStates> decode_tree_states(std::span<const uint8_t> p_datagram) {
+	return decode_as<TreeStates>(p_datagram, { MessageType::TreeStates, "TreeStates", kMaxDatagramBytes });
 }
 }

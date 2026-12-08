@@ -31,7 +31,7 @@ struct Rng {
 
 const net::ShotQuantization kFrame{ { -2048.0f, -512.0f, -2048.0f } };
 
-constexpr std::array<net::MessageType, 39> kTypes = {
+constexpr std::array<net::MessageType, 40> kTypes = {
 	net::MessageType::Snapshot,
 	net::MessageType::CommandPacket,
 	net::MessageType::SnapshotOthers,
@@ -71,6 +71,7 @@ constexpr std::array<net::MessageType, 39> kTypes = {
 	net::MessageType::SpawnAnswer,
 	net::MessageType::VehicleStates,
 	net::MessageType::FocusPointRequest,
+	net::MessageType::TreeStates,
 };
 
 const char *type_name(net::MessageType p_type) {
@@ -153,6 +154,8 @@ const char *type_name(net::MessageType p_type) {
 			return "VehicleStates";
 		case net::MessageType::FocusPointRequest:
 			return "FocusPointRequest";
+		case net::MessageType::TreeStates:
+			return "TreeStates";
 	}
 	return "?";
 }
@@ -363,6 +366,10 @@ Verdict decode_as(net::MessageType p_type, std::span<const uint8_t> p_bytes) {
 			return check(
 					p_bytes, [](std::span<const uint8_t> p) { return net::decode_focus_point_request(p); },
 					[](const net::FocusPointRequest &p_m, bool &) { return net::encode_focus_point_request(p_m); });
+		case net::MessageType::TreeStates:
+			return check(
+					p_bytes, [](std::span<const uint8_t> p) { return net::decode_tree_states(p); },
+					[](const net::TreeStates &p_m, bool &) { return net::encode_tree_states(p_m); });
 	}
 	return Verdict::Refused;
 }
@@ -787,6 +794,12 @@ std::vector<Sample> samples() {
 		out.push_back({ net::MessageType::VehicleStates, "VehicleStates", net::encode_vehicle_states(vs) });
 		out.push_back({ net::MessageType::FocusPointRequest, "FocusPointRequest",
 				net::encode_focus_point_request({ uint16_t(tick % 7) }) });
+		net::TreeStates ts;
+		ts.server_tick = tick;
+		ts.first_break = tick % 5;
+		ts.breaks.push_back({ tick, 3, net::TreeBreakKind::Break, { 1.0f, 2.0f, 3.0f }, { 150.0f, 0.0f, 0.0f } });
+		ts.parts.push_back({ tick, 3, (tick & 1) != 0, { 1.0f, 2.5f, 3.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } });
+		out.push_back({ net::MessageType::TreeStates, "TreeStates", net::encode_tree_states(ts) });
 	}
 	return out;
 }
