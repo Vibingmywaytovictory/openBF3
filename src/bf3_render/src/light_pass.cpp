@@ -249,23 +249,30 @@ std::string light_pass_translucency(std::string_view p_amount) {
 			", 0.0, 1.0);\n";
 }
 
+// SOURCE: notes R15-VG-gbuf3 F1 and F3, checker-confirmed: target 3 is 8-bit UNORM on every setting and stores E / 8
+// over a multiplier rounded up to 1/255 (floor 1e-6), which the light pass's rgb x a x 8 decodes.
+// INFERRED: the UNORM write rounds to nearest, a D3D rule the note does not read. Settle: a captured target 3.
 std::string light_pass_probe_head() {
 	std::string head;
 	for (std::string_view row : kShProbeGlobals) {
 		head += "global uniform vec4 " + std::string(row) + ";\n";
 	}
-	return head;
+	return head +
+			"vec3 bf3_target3(vec3 e) {\n"
+			"\tfloat m = ceil(255.0 * min(1.0, max(max(e.r, e.g), max(e.b, 0.000008)) / 8.0)) / 255.0;\n"
+			"\treturn round(clamp(e / 8.0 / m, 0.0, 1.0) * 255.0) / 255.0 * m * 8.0;\n"
+			"}\n";
 }
 
 // SOURCE: notes R12-VG-leaf L2 and L3, R14-EN-probe-vectors rule chain 3 and 4: albedo x max(0, row . (n, 1)) per
-// channel; the fixup's / 8 and its multiplier rounded up to 1/255 cancel in the light pass's x 8 decode.
-// INFERRED: n is the world normal on Godot's axes, the sun's mapping (R14-EN-probe-solve: world, consistent only),
-// and target 3 is not 8-bit rounded (R14-EN-probe-vectors PV6). Settle: the normal's space and target 3's format read.
+// channel through target 3's 8-bit round trip.
+// SOURCE: notes R15-VG-gbuf3 F4 and checker: n is the world normal, decoded and renormalised; openBF3's world is BF3's.
+// STAND-IN: n is the interpolated normal before NORMAL_MAP. Settle: the program's normal map applied first.
 std::string light_pass_probe() {
 	return "\tvec4 bf3_probe_normal = vec4(normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz), 1.0);\n"
-		   "\tEMISSION += ALBEDO * max(vec3(dot(" +
+		   "\tEMISSION += ALBEDO * bf3_target3(max(vec3(dot(" +
 			std::string(kShProbeGlobals[0]) + ", bf3_probe_normal), dot(" + std::string(kShProbeGlobals[1]) +
-			", bf3_probe_normal), dot(" + std::string(kShProbeGlobals[2]) + ", bf3_probe_normal)), vec3(0.0));\n";
+			", bf3_probe_normal), dot(" + std::string(kShProbeGlobals[2]) + ", bf3_probe_normal)), vec3(0.0)));\n";
 }
 
 bool unshaded(std::string_view p_code) {

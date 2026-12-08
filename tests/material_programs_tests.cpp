@@ -1274,6 +1274,8 @@ TEST_SUITE("render-programs") {
 		CHECK(leaf_program.probe);
 		CHECK(leaf_program.code.find(light_pass_probe_head()) != std::string::npos);
 		CHECK(leaf_program.code.find(light_pass_probe()) != std::string::npos);
+		// SOURCE: notes R15-VG-gbuf3 F1 and F3: the leaf's probe term goes through target 3's 8-bit store.
+		CHECK(leaf_program.code.find("EMISSION += ALBEDO * bf3_target3(max(") != std::string::npos);
 		// SOURCE: notes R14-EN-probe-vectors PV2 to PV5: E at up, down, +x and +z, the sun-facing card (PV3), the
 		// away-facing card (PV4), and a x E for the two cards with R13-VG-vectors' leaf albedo.
 		struct ProbeVector {
