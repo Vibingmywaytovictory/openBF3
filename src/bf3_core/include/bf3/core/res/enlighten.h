@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bf3/core/ids.h"
 #include "bf3/core/res/res_types.h"
 #include "bf3/core/result.h"
 #include "bf3/core/superbundle_mount.h"
@@ -30,18 +31,51 @@ struct StaticEnlightenDatabase {
 	static ResError parse(Bytes p_payload, StaticEnlightenDatabase &r_out);
 };
 
+// SOURCE: notes R15-EN-surfaces "Data fields" and checker C7: a terrain light-map tile is its world box, UvTransform
+// and UvTranslation.
+struct EnlightenTerrainTile {
+	Vec3 min{};
+	Vec3 max{};
+	Vec4 uv_transform{};
+	Vec2 uv_translation{};
+};
+
+// SOURCE: notes R15-EN-surfaces "Data fields" and checker C7: a static-mesh entry is the MeshAsset's instance GUID,
+// the instance's right, up, forward and translation rows, UvTransform and UvTranslation.
+struct EnlightenMeshInstance {
+	Guid mesh;
+	std::array<Vec3, 4> rows{};
+	Vec4 uv_transform{};
+	Vec2 uv_translation{};
+};
+
 struct EnlightenDatabase {
 	bool valid = false;
 	bool dynamic = false;
+	std::vector<EnlightenTerrainTile> terrain_tiles;
+	std::vector<EnlightenMeshInstance> mesh_instances;
 	std::vector<std::string> probe_sets;
 	uint32_t probe_count = 0;
 
 	static ResError parse(Bytes p_payload, EnlightenDatabase &r_out);
 };
 
+// SOURCE: notes R15-EN-object-probe "Data fields" and checker C11: A takes local to world and B world to local, as
+// rows with the point as a row vector; grid cell (i, j, k) is table entry (k ny + j) nx + i, relative to start.
 struct EnlightenProbeSet {
+	std::array<Vec4, 4> local_to_world{};
+	std::array<Vec4, 4> world_to_local{};
+	Vec3 box_min{};
+	Vec3 box_max{};
+	float blend_distance = 0.0f;
+	std::array<uint32_t, 3> grid{};
+	int32_t priority = 0;
 	uint32_t count = 0;
 	uint32_t start = 0;
+	bool list = false;
+	bool always_valid = false;
+	std::vector<uint32_t> cells;
+	std::vector<Vec3> positions;
 
 	static ResError parse(Bytes p_payload, EnlightenProbeSet &r_out);
 };

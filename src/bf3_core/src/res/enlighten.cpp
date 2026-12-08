@@ -4,6 +4,8 @@
 #include "bf3/core/res_types.h"
 #include "res_reader.h"
 
+#include <algorithm>
+
 namespace bf3::core::res {
 
 namespace {
@@ -20,6 +22,19 @@ constexpr uint64_t kKeyedRecordBytes = 88;
 // whose ranges tile each database's probes in name order (notes R14-EN-probe-data D3).
 constexpr uint64_t kProbeSetCountAt = 180;
 constexpr uint64_t kProbeSetStartAt = 184;
+// SOURCE: notes R15-EN-object-probe "Data fields": matrices at 0 and 64, box at 128 and 144, blend distance 160, grid
+// 164, priority 176, the list and always-valid flags 188 and 189, cell table and position offsets 192 and 200.
+constexpr uint64_t kProbeSetWorldToLocalAt = 64;
+constexpr uint64_t kProbeSetBoxMinAt = 128;
+constexpr uint64_t kProbeSetBoxMaxAt = 144;
+constexpr uint64_t kProbeSetBlendAt = 160;
+constexpr uint64_t kProbeSetGridAt = 164;
+constexpr uint64_t kProbeSetPriorityAt = 176;
+constexpr uint64_t kProbeSetListAt = 188;
+constexpr uint64_t kProbeSetAlwaysValidAt = 189;
+constexpr uint64_t kProbeSetCellsAt = 192;
+constexpr uint64_t kProbeSetPositionsAt = 200;
+constexpr uint64_t kMaxProbeSetCells = 1u << 20;
 constexpr uint32_t kMaxDatabaseNames = 1u << 16;
 
 bool skip_names(Reader &r, uint64_t &r_at, std::vector<std::string> *r_names) {
@@ -41,15 +56,24 @@ bool skip_names(Reader &r, uint64_t &r_at, std::vector<std::string> *r_names) {
 	return true;
 }
 
-bool skip_records(Reader &r, uint64_t &r_at, uint64_t p_bytes) {
+template <class T, class F>
+bool read_records(Reader &r, uint64_t &r_at, uint64_t p_bytes, std::vector<T> &r_out, F p_read) {
 	const uint32_t count = r.u32(r_at);
 	r_at = off(r_at, 4);
 	const uint64_t span = detail::mul(count, p_bytes);
 	if (!r.has(r_at, span)) {
 		return false;
 	}
+	r_out.resize(count);
+	for (uint32_t i = 0; i < count; ++i) {
+		p_read(off(r_at, uint64_t(i) * p_bytes), r_out[i]);
+	}
 	r_at = off(r_at, span);
-	return true;
+	return r.ok();
+}
+
+std::array<Vec4, 4> matrix(Reader &r, uint64_t p_at) {
+	return { r.vec4(p_at), r.vec4(off(p_at, 16)), r.vec4(off(p_at, 32)), r.vec4(off(p_at, 48)) };
 }
 
 template <class T> Result<T> load_typed(const LevelMount &p_mount, std::string_view p_name, uint32_t p_type) {
@@ -109,8 +133,26 @@ ResError EnlightenDatabase::parse(Bytes p_payload, EnlightenDatabase &r_out) {
 	}
 	r_out.dynamic = r.u8(1) != 0;
 	uint64_t at = 10;
-	if (!skip_names(r, at, nullptr) || !skip_records(r, at, kDatabaseRecordBytes) ||
-			!skip_records(r, at, kKeyedRecordBytes) || !skip_names(r, at, &r_out.probe_sets)) {
+	const auto tile = [&r](uint64_t p_at, EnlightenTerrainTile &r_tile) {
+		r_tile.min = r.vec3(p_at);
+		r_tile.max = r.vec3(off(p_at, 12));
+		r_tile.uv_transform = r.vec4(off(p_at, 24));
+		r_tile.uv_translation = { r.f32(off(p_at, 40)), r.f32(off(p_at, 44)) };
+	};
+	const auto instance = [&r](uint64_t p_at, EnlightenMeshInstance &r_instance) {
+		const Bytes guid = r.slice(p_at, 16);
+		if (!guid.empty()) {
+			r_instance.mesh = Guid::from_bytes(guid.data());
+		}
+		for (size_t row = 0; row < 4; ++row) {
+			r_instance.rows[row] = r.vec3(off(p_at, 16 + row * 12));
+		}
+		r_instance.uv_transform = r.vec4(off(p_at, 64));
+		r_instance.uv_translation = { r.f32(off(p_at, 80)), r.f32(off(p_at, 84)) };
+	};
+	if (!skip_names(r, at, nullptr) || !read_records(r, at, kDatabaseRecordBytes, r_out.terrain_tiles, tile) ||
+			!read_records(r, at, kKeyedRecordBytes, r_out.mesh_instances, instance) ||
+			!skip_names(r, at, &r_out.probe_sets)) {
 		return r.error();
 	}
 	r_out.probe_count = r.u32(at);
@@ -127,8 +169,51 @@ ResError EnlightenDatabase::parse(Bytes p_payload, EnlightenDatabase &r_out) {
 ResError EnlightenProbeSet::parse(Bytes p_payload, EnlightenProbeSet &r_out) {
 	r_out = EnlightenProbeSet();
 	Reader r(p_payload);
+	r_out.local_to_world = matrix(r, 0);
+	r_out.world_to_local = matrix(r, kProbeSetWorldToLocalAt);
+	r_out.box_min = r.vec3(kProbeSetBoxMinAt);
+	r_out.box_max = r.vec3(kProbeSetBoxMaxAt);
+	r_out.blend_distance = r.f32(kProbeSetBlendAt);
+	for (size_t a = 0; a < 3; ++a) {
+		r_out.grid[a] = r.u32(kProbeSetGridAt + a * 4);
+	}
+	r_out.priority = r.i32(kProbeSetPriorityAt);
 	r_out.count = r.u32(kProbeSetCountAt);
 	r_out.start = r.u32(kProbeSetStartAt);
+	r_out.list = r.u8(kProbeSetListAt) != 0;
+	r_out.always_valid = r.u8(kProbeSetAlwaysValidAt) != 0;
+	const uint64_t cells_at = r.u64(kProbeSetCellsAt);
+	const uint64_t positions_at = r.u64(kProbeSetPositionsAt);
+	if (!r.ok()) {
+		return r.error();
+	}
+	if (r_out.list) {
+		if (r_out.count > kMaxEnlightenProbes) {
+			return ResError::unsupported("probe positions", r_out.count);
+		}
+		if (!r.has(positions_at, detail::mul(r_out.count, 16))) {
+			return r.error();
+		}
+		r_out.positions.resize(r_out.count);
+		for (uint32_t i = 0; i < r_out.count; ++i) {
+			r_out.positions[i] = r.vec3(off(positions_at, uint64_t(i) * 16));
+		}
+		return r.error();
+	}
+	const uint64_t cells = detail::mul(detail::mul(r_out.grid[0], r_out.grid[1]), r_out.grid[2]);
+	if (cells > kMaxProbeSetCells) {
+		return ResError::unsupported("probe grid cells", uint32_t(std::min<uint64_t>(cells, UINT32_MAX)));
+	}
+	if (!r.has(cells_at, cells * 4)) {
+		return r.error();
+	}
+	r_out.cells.resize(size_t(cells));
+	for (size_t i = 0; i < r_out.cells.size(); ++i) {
+		r_out.cells[i] = r.u32(off(cells_at, uint64_t(i) * 4));
+		if (r_out.cells[i] >= r_out.count) {
+			return ResError::malformed("probe grid cell outside the set's records", off(cells_at, uint64_t(i) * 4));
+		}
+	}
 	return r.error();
 }
 
