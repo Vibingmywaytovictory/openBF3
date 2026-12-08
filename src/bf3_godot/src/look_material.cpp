@@ -79,6 +79,14 @@ void set_fov_override(const Ref<Material> &p_material, float p_fov) {
 	}
 }
 
+void set_z_clip_scale(const Ref<Material> &p_material, float p_scale) {
+	if (const Ref<BaseMaterial3D> base = p_material; base.is_valid()) {
+		base->set_z_clip_scale(p_scale);
+	} else if (const Ref<ShaderMaterial> m = p_material; m.is_valid()) {
+		m->set_shader_parameter("z_clip_scale", p_scale);
+	}
+}
+
 bool alpha_scissored(const Ref<Material> &p_material) {
 	if (const Ref<BaseMaterial3D> base = p_material; base.is_valid()) {
 		return base->get_transparency() == BaseMaterial3D::TRANSPARENCY_ALPHA_SCISSOR;

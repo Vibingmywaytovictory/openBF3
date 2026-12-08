@@ -1,5 +1,7 @@
 #pragma once
 
+#include "look_material.h"
+
 #include "bf3/fx/render_prep.h"
 #include "bf3/render/effect_meshes.h"
 
@@ -24,6 +26,8 @@ struct FxMeshStats {
 	uint32_t unknown = 0;
 	uint64_t drawn_total = 0;
 	uint64_t unknown_total = 0;
+	uint32_t lit_surfaces = 0;
+	uint32_t light_pass_surfaces = 0;
 };
 
 class FxMeshes {
@@ -55,7 +59,7 @@ private:
 	struct Drawn {
 		godot::Ref<godot::ArrayMesh> mesh;
 		godot::Ref<godot::ArrayMesh> first_person_mesh;
-		std::vector<godot::Ref<godot::StandardMaterial3D>> first_person;
+		std::vector<godot::Ref<godot::Material>> first_person;
 		Pass passes[2];
 	};
 
@@ -70,6 +74,7 @@ private:
 	float fp_fov_ = 55.0f;
 	float fp_z_clip_ = 0.25f;
 	FxMeshStats stats_;
+	LookShaders look_shaders_;
 };
 
 }

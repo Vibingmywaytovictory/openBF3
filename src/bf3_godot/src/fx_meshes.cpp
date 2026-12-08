@@ -1,5 +1,6 @@
 #include "fx_meshes.h"
 
+#include "look_material.h"
 #include "render_bridge.h"
 
 #include <godot_cpp/classes/rendering_server.hpp>
@@ -42,6 +43,8 @@ void FxMeshes::load(std::unique_ptr<render::EffectMeshSet> p_set) {
 
 bool FxMeshes::build(RID p_scenario, std::string *r_error) {
 	clear();
+	stats_.lit_surfaces = 0;
+	stats_.light_pass_surfaces = 0;
 	if (set_ == nullptr) {
 		return true;
 	}
@@ -69,14 +72,33 @@ bool FxMeshes::build(RID p_scenario, std::string *r_error) {
 		fp.fov_override = fp_fov_;
 		fp.z_clip_scale = fp_z_clip_;
 		for (const render::PreparedSurface &s : m.prepared.surfaces) {
-			Ref<StandardMaterial3D> w, f;
+			Ref<Material> w, f;
 			if (s.material_index < m.materials.slots.size()) {
-				w = make_standard_material(
-						m.materials.slots[s.material_index], !s.tangents.empty(), find_texture, MaterialOptions{});
-				f = make_standard_material(m.materials.slots[s.material_index], !s.tangents.empty(), find_texture, fp);
-				if (s.material_index < m.looks.size()) {
-					apply_look_blend(w, m.looks[s.material_index]);
-					apply_look_blend(f, m.looks[s.material_index]);
+				const render::MaterialSlot &slot = m.materials.slots[s.material_index];
+				const render::LookMaterial *look =
+						s.material_index < m.looks.size() ? &m.looks[s.material_index] : nullptr;
+				if (look == nullptr || look->blend != render::LookBlend::Blend) {
+					SlotLook lit;
+					lit.alpha_mode = look != nullptr && look->blend == render::LookBlend::AlphaTest ? 1 : 0;
+					lit.double_sided = look != nullptr && look->double_sided;
+					w = make_slot_look_material(look_shaders_, slot, !s.tangents.empty(), find_texture, lit);
+					lit.viewmodel = true;
+					lit.fov_override = fp.fov_override;
+					lit.z_clip_scale = fp.z_clip_scale;
+					f = make_slot_look_material(look_shaders_, slot, !s.tangents.empty(), find_texture, lit);
+					stats_.lit_surfaces += 2;
+					stats_.light_pass_surfaces += (carries_light_pass(w) ? 1u : 0u) + (carries_light_pass(f) ? 1u : 0u);
+				} else {
+					// STAND-IN: a blended effect mesh outside the light pass draws with Godot's lighting, not its own
+					// BF3 program's. Settle: the blended effect programs translated.
+					const Ref<StandardMaterial3D> ws =
+							make_standard_material(slot, !s.tangents.empty(), find_texture, MaterialOptions{});
+					const Ref<StandardMaterial3D> fs =
+							make_standard_material(slot, !s.tangents.empty(), find_texture, fp);
+					apply_look_blend(ws, *look);
+					apply_look_blend(fs, *look);
+					w = ws;
+					f = fs;
 				}
 			}
 			world.push_back(w);
@@ -120,11 +142,9 @@ void FxMeshes::set_first_person_projection(float p_fov_override, float p_z_clip_
 	fp_fov_ = p_fov_override;
 	fp_z_clip_ = p_z_clip_scale;
 	for (auto &[name, d] : drawn_) {
-		for (const Ref<StandardMaterial3D> &m : d.first_person) {
-			if (m.is_valid()) {
-				m->set_fov_override(fp_fov_);
-				m->set_z_clip_scale(fp_z_clip_);
-			}
+		for (const Ref<Material> &m : d.first_person) {
+			set_fov_override(m, fp_fov_);
+			set_z_clip_scale(m, fp_z_clip_);
 		}
 	}
 }

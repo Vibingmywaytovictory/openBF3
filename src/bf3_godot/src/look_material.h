@@ -47,5 +47,7 @@ float fov_override_of(const godot::Ref<godot::Material> &p_material);
 
 void set_fov_override(const godot::Ref<godot::Material> &p_material, float p_fov);
 
+void set_z_clip_scale(const godot::Ref<godot::Material> &p_material, float p_scale);
+
 bool alpha_scissored(const godot::Ref<godot::Material> &p_material);
 }

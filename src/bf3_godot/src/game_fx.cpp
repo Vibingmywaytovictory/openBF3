@@ -550,6 +550,8 @@ bool Bf3GameFx::build(Node3D *p_parent, std::string *r_error) {
 		return fail("Bf3GameFx::build: " + (err.empty() ? std::string("effect meshes: no world") : err));
 	}
 	m.renderer->set_meshes(&m.meshes);
+	m.stats.effect_mesh_lit_surfaces = m.meshes.stats().lit_surfaces;
+	m.stats.effect_mesh_light_pass_surfaces = m.meshes.stats().light_pass_surfaces;
 	m.renderer->set_exclusion_volumes(m.exclusion);
 	m.stats.decal_textures = m.decals.stats().textures;
 	m.built = true;

@@ -43,6 +43,7 @@ struct GameFxStats {
 	uint64_t start_effect_calls = 0, start_effect_failures = 0;
 	uint32_t texture_fallbacks = 0;
 	uint32_t effect_meshes = 0, effect_meshes_failed = 0;
+	uint32_t effect_mesh_lit_surfaces = 0, effect_mesh_light_pass_surfaces = 0;
 	uint32_t mesh_particles = 0, mesh_particles_undrawn = 0;
 	uint32_t light_candidates_max = 0, lights_max = 0, light_particles_max = 0;
 	uint64_t light_frames_over = 0, lights_dropped = 0;
