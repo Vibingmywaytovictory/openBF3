@@ -85,6 +85,7 @@ TerrainSurfaceDecalStats add_terrain_surface_decals(const core::res::TerrainDeca
 			binding.height_pixel = r_look.height_pixel;
 			binding.target = ProgramTarget::DeferredDecal;
 			binding.view_pull = kTerrainDecalViewPull;
+			binding.decal_on_terrain = true;
 			core::Result<TerrainMaterial> m = terrain_solution_material(shader, shader.solutions[i], p_look, binding);
 			if (m) {
 				material = std::move(*m);

@@ -7,6 +7,7 @@
 #include "bf3/render/level_scene.h"
 #include "bf3/render/light_pass.h"
 #include "bf3/render/roads.h"
+#include "bf3/render/surface_light.h"
 #include "bf3/render/terrain_page.h"
 #include "bf3/render/terrain_program.h"
 #include "dxbc_test_support.h"
@@ -464,7 +465,7 @@ void check_terrain_decals(const char *p_level, const char *p_mode, const DecalCo
 	for (const auto &[shader, why] : ss.undrawn) {
 		std::printf("  surface decal not drawn: %s: %s\n", shader.c_str(), why.c_str());
 	}
-	size_t surface_codes = 0, surface_lit = 0;
+	size_t surface_codes = 0, surface_lit = 0, surface_target3 = 0;
 	for (const render::TerrainMaterial &m : terrain->look->materials) {
 		if (m.code.find("vec3 decal_colour = o1.xyz / decal_cover;") == std::string::npos) {
 			continue;
@@ -472,8 +473,14 @@ void check_terrain_decals(const char *p_level, const char *p_mode, const DecalCo
 		++surface_codes;
 		surface_lit +=
 				render::uses_light_pass(m.code) && m.code.find("bf3_specular = max(0.0, 0.0);") != std::string::npos;
+		surface_target3 += render::replaces_sky_ambient(m.code) &&
+				m.code.find(render::terrain_light_fragment("bf3_decal_terrain_n")) != std::string::npos;
 	}
+	std::printf("%s %s: %zu surface decal programs, %zu take the terrain's target 3 in place of Godot's sky ambient\n",
+			p_level, p_mode, surface_codes, surface_target3);
 	CHECK(surface_lit == surface_codes);
+	// SOURCE: notes R15-EN-surfaces S6 and S10: the terrain's target 3 under a decal is the pixel's whole ambient.
+	CHECK(surface_target3 == surface_codes);
 	CHECK(surface_shapes == p_data.surface_shapes);
 	CHECK(surface_shapes_drawn == surface_shapes);
 	CHECK(ss.records == p_data.surface_records);

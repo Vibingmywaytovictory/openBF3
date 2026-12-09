@@ -99,6 +99,7 @@ struct ProgramRequest {
 	bool translucent = false;
 	bool light_map_variant = false;
 	float view_pull = 0.0f;
+	bool decal_on_terrain = false;
 	std::function<bool(uint32_t)> srgb;
 	std::function<uint32_t(uint32_t)> texture_usage;
 	ProgramAnalysis *analysis = nullptr;

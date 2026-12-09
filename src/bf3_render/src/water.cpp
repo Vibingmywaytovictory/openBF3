@@ -76,6 +76,7 @@ core::Result<TerrainMaterial> terrain_solution_material(const SceneWaterShader &
 	request.target = p_binding.target;
 	request.blend = p_binding.blend;
 	request.view_pull = p_binding.view_pull;
+	request.decal_on_terrain = p_binding.decal_on_terrain;
 	request.double_sided = (p_solution.flags & 1u) != 0;
 	request.srgb = [&](uint32_t p_reg) {
 		const auto b = std::find_if(

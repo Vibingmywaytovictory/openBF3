@@ -2013,6 +2013,15 @@ private:
 	// Settle: the meshes the terrain module's pass draws, named (notes R15-EN-object-probe C13).
 	bool page_surface() const { return request_.target == ProgramTarget::Deferred && !probe_ && page_normal_; }
 
+	// SOURCE: the terrain's surface decal programs write SV_Target0 and SV_Target1 only, so the terrain's target 3
+	// (notes R15-EN-surfaces S6) stays under them and is their pixels' whole ambient in the skyVis pass (S10).
+	bool terrain_decal_target3() const {
+		return request_.target == ProgramTarget::DeferredDecal && request_.decal_on_terrain &&
+				std::none_of(ps_.outputs.begin(), ps_.outputs.end(), [](const dxbc::SignatureElement &p_e) {
+					return p_e.name == "SV_Target" && p_e.reg != kGbufferNormal && p_e.reg != kGbufferAlbedo;
+				});
+	}
+
 	bool face_blind() const {
 		return request_.target == ProgramTarget::Deferred && request_.double_sided && !page_normal_ &&
 				std::none_of(ps_.inputs.begin(), ps_.inputs.end(),
@@ -2022,7 +2031,7 @@ private:
 	// STAND-IN: roughness 0.6 where a program's lanes do not slice. Settle: every G-buffer program's lanes translated.
 	std::string common_uniforms() const {
 		if (request_.target == ProgramTarget::DeferredDecal) {
-			return light_pass_head();
+			return light_pass_head() + (terrain_decal_target3() ? surface_light_head() : std::string());
 		}
 		if (request_.target != ProgramTarget::Deferred) {
 			return std::string();
@@ -2109,9 +2118,17 @@ uniform float roughness_value = 0.6;
 			std::string code = "\tfloat decal_cover = max(o1.w, 0.0001);\n\tvec3 decal_colour = o1.xyz / decal_cover;\n"
 							   "\tALBEDO = decal_colour * decal_colour;\n\tALPHA = clamp(o1.w, 0.0, 1.0);\n" +
 					light_pass_gloss("0.0", "0.0");
+			// INFERRED: the decal mesh's own normal, draped on the terrain, stands for the terrain normal under it.
+			// Settle: the terrain's per-pixel normal at a surface decal read.
+			if (terrain_decal_target3()) {
+				code += "\tvec3 bf3_decal_terrain_n = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz;\n";
+			}
 			if (outputs_used_.count(kGbufferNormal) != 0) {
 				code += "\tNORMAL = normalize((VIEW_MATRIX * vec4(o0.xyz / max(o0.w, 0.0001) * 2.0 - 1.0, "
 						"0.0)).xyz);\n";
+			}
+			if (terrain_decal_target3()) {
+				code += terrain_light_fragment("bf3_decal_terrain_n");
 			}
 			return code;
 		}

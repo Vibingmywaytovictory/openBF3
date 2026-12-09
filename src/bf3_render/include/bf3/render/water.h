@@ -52,6 +52,7 @@ struct SolutionBinding {
 	ProgramTarget target = ProgramTarget::Forward;
 	int32_t render_priority = 0;
 	float view_pull = 0.0f;
+	bool decal_on_terrain = false;
 };
 
 core::Result<TerrainMaterial> terrain_solution_material(const SceneWaterShader &p_shader,
