@@ -10,6 +10,8 @@ namespace bf3::render {
 
 namespace {
 
+// STAND-IN: Godot's BaseMaterial3D defaults until the 1p projection sets the material's own.
+// Settle: the projection passed when the material is made.
 std::string viewmodel_projection_uniforms() {
 	return "uniform float fov_override = 75.0;\nuniform float z_clip_scale = 1.0;\n";
 }

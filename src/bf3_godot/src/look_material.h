@@ -26,6 +26,8 @@ struct SlotLook {
 	int alpha_mode = 0;
 	bool double_sided = false;
 	bool viewmodel = false;
+	// STAND-IN: Godot's BaseMaterial3D defaults until the 1p projection sets the material's own.
+	// Settle: the projection passed when the material is made.
 	float fov_override = 75.0f;
 	float z_clip_scale = 1.0f;
 	float alpha_cut = 0.5f;

@@ -169,6 +169,8 @@ bool GameVehicles::build(Node3D *p_parent, std::string *r_error) {
 						m = vehicle_looks.material(*look, slot, !s.tangents.empty());
 						stats_.glass_surfaces += look->glass ? 1u : 0u;
 					} else {
+						// WHY: a slot with a look draws its program, whose target 3 is the global probe; a slot
+						// without one has no program, so it draws the L1 look with Godot's sky ambient.
 						m = vehicle_looks.slot_material(slot, !s.tangents.empty());
 					}
 					// STAND-IN: a blended surface outside the light pass draws with Godot's lighting and sky ambient,
