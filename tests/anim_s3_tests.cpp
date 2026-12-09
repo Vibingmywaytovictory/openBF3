@@ -1271,6 +1271,35 @@ TEST_SUITE("anim-s3-unit") {
 		}
 	}
 
+	TEST_CASE("crowd death: uneven frame times advance the death clip by the time since the dying update began") {
+		SynthWeapons w;
+		SynthStance st(w.c);
+		CrowdConfig config;
+		config.temporal_lod = false;
+		st.deaths[0].blend_in_ticks = 0.0f;
+		auto e = CrowdEvaluator::make(w.c.set, st.set, w.teams_two, 1, config);
+		REQUIRE(e.ok());
+		CrowdEvaluator &ev = **e;
+		std::vector<CrowdSoldierInput> in(1);
+		ev.set_inputs(in, 1.0 / 60.0);
+		ev.evaluate_all_here();
+		in[0].dead = true;
+		in[0].death_clip = 0;
+		const double steps[] = { 4.0 / 60.0, 1.0 / 60.0, 6.0 / 60.0, 1.0 / 60.0, 2.0 / 60.0, 1.0 / 60.0 };
+		double since = 0.0;
+		float last = 2.0f;
+		for (const double dt : steps) {
+			CAPTURE(dt);
+			since += dt;
+			ev.set_inputs(in, dt);
+			ev.evaluate_all_here();
+			const float clip_y = 1.0f - 0.9f * std::min(float(since * 30.0), 15.0f) / 15.0f;
+			CHECK(hips_y(ev, 0) == doctest::Approx(clip_y).epsilon(1e-4));
+			CHECK(hips_y(ev, 0) <= last);
+			last = hips_y(ev, 0);
+		}
+	}
+
 	TEST_CASE("M2a tp stance set: stand bit for bit, stances, transitions, moves, fire, death, hostile values") {
 		SynthWeapons w;
 		SynthStance st(w.c);

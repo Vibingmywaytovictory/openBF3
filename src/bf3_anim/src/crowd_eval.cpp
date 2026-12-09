@@ -504,6 +504,7 @@ struct CrowdEvaluator::Impl::Combat {
 		bool held_into_release = false;
 		bool dead = false;
 		double dead_since = 0.0;
+		double death_step = 0.0;
 		uint8_t death_stance = 0;
 		bool hidden = false;
 		bool hide_counted = false;
@@ -881,6 +882,7 @@ void CrowdEvaluator::Impl::evaluate_combat(uint32_t p_i) {
 	if (s.input.dead && !xs.dead) {
 		xs.dead = true;
 		xs.dead_since = s.clock;
+		xs.death_step = dt;
 		xs.death_stance = uint8_t(std::min<uint32_t>(s.input.target_pose, 2));
 		xs.death_clip = s.input.death_clip < x.death_clips.size() ? s.input.death_clip : kNoCrowdDeathClip;
 		xs.hide_counted = false;
@@ -1086,7 +1088,7 @@ void CrowdEvaluator::Impl::evaluate_combat(uint32_t p_i) {
 		bool sampled = false;
 		// SOURCE: notes R16-AN-eval E4 and E8 and their checkers: the update in which the soldier dies already advances
 		// the death clip and its blend-in by that update's time.
-		const float clip_age = float(dead_age + dt);
+		const float clip_age = float(dead_age + xs.death_step);
 		if (dc != nullptr) {
 			const float age = std::min(clip_age, dc->play.seconds());
 			sampled = sample_pose(rig, dc->clip.clip, dc->clip.tracks, dc->play.frame_at(age), s.pose, s.scratch);
