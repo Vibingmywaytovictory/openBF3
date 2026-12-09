@@ -62,8 +62,7 @@ struct Kill {
 // rows).
 constexpr uint8_t kBuckshotImpact = 4;
 
-// INFERRED: a still soldier at RandomValue 2^-24 takes the threshold-0 clip (notes R12-DT-clips D3 to D5, TV3).
-// Settle: LinearSignalChooserPolicyAsset's pick traced (D5 leaves the threshold rule open).
+// SOURCE: notes R16-AN-death D5 and its checker: RandomValue 2^-24 is nearest the threshold-0 entry.
 constexpr Kill kKills[] = {
 	{ 9, 3, core::gameplay::DeathHitDirection::Front, false, "standing, shot from the front", "Death_StandRightLeg" },
 	{ 1, 6, core::gameplay::DeathHitDirection::Front, false, "crouching", "Death_Crouch_Bwd" },

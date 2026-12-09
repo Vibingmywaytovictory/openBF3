@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -193,6 +194,11 @@ struct AntDeathFlow {
 };
 
 core::Result<AntDeathFlow> read_death_flow(const core::ant::AntLibrary &p_library, const ChooserIndices &p_indices);
+
+// SOURCE: notes R16-AN-eval E6 and its checker: the policy's best distance starts at 1e35.
+inline constexpr float kLinearSignalNoDistance = 1e35f;
+
+size_t linear_signal_entry(size_t p_count, float p_signal, const std::function<float(size_t)> &p_threshold);
 
 const AntLinearPick *linear_pick(std::span<const AntLinearPick> p_picks, float p_signal);
 

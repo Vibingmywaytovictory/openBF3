@@ -1203,16 +1203,27 @@ float AntFloatStateTag::at(float p_tick) const {
 	return value * ((1.0f - u) * float(spline[i]) + u * float(spline[j])) / 255.0f;
 }
 
-// INFERRED: the last entry whose Threshold is at or below the signal wins, and a signal below every threshold takes
-// the first. Settle: a note on LinearSignalChooserPolicyAsset.
-const AntLinearPick *linear_pick(std::span<const AntLinearPick> p_picks, float p_signal) {
-	const AntLinearPick *chosen = nullptr;
-	for (const AntLinearPick &p : p_picks) {
-		if (p.threshold <= p_signal) {
-			chosen = &p;
+// SOURCE: notes R16-AN-eval E6 and its checker: the walk keeps the entry whose Threshold is nearest the signal and
+// stops at the first entry not strictly nearer, so a tie keeps the earlier entry.
+size_t linear_signal_entry(size_t p_count, float p_signal, const std::function<float(size_t)> &p_threshold) {
+	size_t best = 0;
+	float best_distance = kLinearSignalNoDistance;
+	for (size_t i = 0; i < p_count; ++i) {
+		const float d = std::fabs(p_threshold(i) - p_signal);
+		if (!(d < best_distance)) {
+			break;
 		}
+		best = i;
+		best_distance = d;
 	}
-	return chosen != nullptr || p_picks.empty() ? chosen : &p_picks.front();
+	return best;
+}
+
+const AntLinearPick *linear_pick(std::span<const AntLinearPick> p_picks, float p_signal) {
+	if (p_picks.empty()) {
+		return nullptr;
+	}
+	return &p_picks[linear_signal_entry(p_picks.size(), p_signal, [&](size_t p_i) { return p_picks[p_i].threshold; })];
 }
 
 float AntContextTable::value_of(const AntContextField &p_field, std::span<const AntSignalValue> p_values) const {

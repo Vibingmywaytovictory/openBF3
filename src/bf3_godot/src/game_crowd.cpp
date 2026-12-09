@@ -1432,8 +1432,7 @@ uint8_t Bf3GameCrowd::Impl::death_clip_of(
 	choice.crouch = p_pose == uint8_t(sim::Pose::Crouch);
 	choice.prone = p_pose == uint8_t(sim::Pose::Prone);
 	choice.random_value = p_record.random_value();
-	// INFERRED: OutMovementSpeed_SIG is the horizontal speed in metres per Ant tick, as move group velocities are.
-	// Settle: the signal's unit (notes R12-DT-clips Not found).
+	// SOURCE: notes R16-AN-signals G2 and its checker: OutMovementSpeed_SIG is the horizontal speed divided by 60.
 	choice.speed = std::sqrt(p_velocity.x * p_velocity.x + p_velocity.z * p_velocity.z) / anim::kAntTicksPerSecond;
 	choice.direction = float(p_record.forward_speed);
 	choice.hit_front = p_record.hit(DeathHitDirection::Front);

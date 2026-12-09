@@ -4118,3 +4118,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Wave 59 integration: the pins that trees-break, rule-settles, soldier-moves and hit-feedback each moved are re-recorded once on the merged tree (net.proto.unit's CombatEvents and DebugReport goldens, host.server.stream, host.client.stream, host.tdm.replay, host.tdm.server's motor hash).
 * Crowd check: the tp crowd stage stands 6 m further along its heading, on the floor: the floor ends 1.6 m in front of the old front row, where a body shot from behind slid off it.
 * Crowd check: godot.m2a_tp_crowd also gates that each body freezes within two body lengths of its death position, and godot.m2a_tp_crowd.shift runs it with every ragdoll started one update earlier and one later into its death clip.
+* Animation: the death choosers take the entry whose threshold is nearest RandomValue, ties to the earlier entry (notes R16-AN-eval E6); anim.death holds R16-AN-death's picks.

@@ -35,16 +35,12 @@ CrowdDeathNode CrowdDeathClips::node(const CrowdDeathChoice &p_choice) const {
 
 namespace {
 
-// INFERRED: a death chooser takes the last Threshold at or below RandomValue, else its first entry (notes R12-DT-clips
-// D5 leaves the rule open). Settle: LinearSignalChooserPolicyAsset's pick traced.
 uint8_t threshold_pick(const CrowdDeathPicks &p_picks, float p_random_value) {
-	uint8_t chosen = p_picks.empty() ? kNoCrowdDeathClip : p_picks.front().second;
-	for (const auto &[threshold, clip] : p_picks) {
-		if (threshold <= p_random_value) {
-			chosen = clip;
-		}
+	if (p_picks.empty()) {
+		return kNoCrowdDeathClip;
 	}
-	return chosen;
+	return p_picks[linear_signal_entry(p_picks.size(), p_random_value, [&](size_t p_i) { return p_picks[p_i].first; })]
+			.second;
 }
 
 }

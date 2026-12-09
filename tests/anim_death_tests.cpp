@@ -112,6 +112,9 @@ TEST_SUITE("anim-death") {
 		CHECK(linear_pick(flow->crouch, 0.5f)->route.controller == "Death_Crouch_Front_Body");
 		CHECK(linear_pick(flow->crouch, 1.0f)->route.controller == "Death_Crouch1");
 		CHECK(linear_pick(flow->crouch, 1.0f / 16777216.0f)->route.controller == "Death_Crouch_Bwd");
+		CHECK(linear_pick(flow->crouch, 0.9f)->route.controller == "Death_Crouch_Right_Body");
+		CHECK(linear_pick(flow->crouch, 0.95f)->route.controller == "Death_Crouch1");
+		CHECK(linear_pick(flow->crouch, 0.1f)->route.controller == "Death_Crouch_Front_Body2");
 		const AntLinearPick &last = flow->crouch.back();
 		REQUIRE(last.route.float_tags.size() >= 1);
 		bool found = false;
@@ -169,8 +172,8 @@ TEST_SUITE("anim-death") {
 		}
 	}
 
-	TEST_CASE("death clips: the standing and explosion tables pick R12-DT-clips' rows and clips, and each clip hands "
-			  "over to the ragdoll at its RagdollBlend tag") {
+	TEST_CASE("death clips: the standing and explosion tables pick R12-DT-clips' rows and R16-AN-death's clips, and "
+			  "each clip hands over to the ragdoll at its RagdollBlend tag") {
 		DeathData *d = death_or_skip();
 		if (d == nullptr) {
 			return;
@@ -231,25 +234,28 @@ TEST_SUITE("anim-death") {
 			return p_choice;
 		};
 		const Case cases[] = {
-			{ "TV1 still, shot from behind", make(false, false, 0.0f, 0.0f, 3, 0.6f), 1, "Death_StandBack3", 110, 80 },
+			{ "TV1 still, shot from behind", make(false, false, 0.0f, 0.0f, 3, 0.6f), 1, "Death_Stand_Front_Body2", 60,
+					35 },
 			{ "R16-RQ-impacttype TV1: still, from behind, last survived hit buckshot",
-					shotgun(make(false, false, 0.0f, 0.0f, 3, 0.6f), 4), 3, "Death_Stand_Back_Body_Shotgun", 36, 16 },
-			{ "R12-DT-clips TV2: still, from the right, last survived hit buckshot",
-					shotgun(make(false, false, 0.0f, 0.0f, 1, 0.3f), 4), 10, "Death_Stand_Front_Body_Shotgun2", 41,
-					18 },
+					shotgun(make(false, false, 0.0f, 0.0f, 3, 0.6f), 4), 3, "Death_Stand_Front_Legs_Shotgun", 26, 9 },
+			{ "R16-AN-death TV2: still, from the right, last survived hit buckshot",
+					shotgun(make(false, false, 0.0f, 0.0f, 1, 0.3f), 4), 10, "Death_Stand_Front_Body_Shotgun", 36, 15 },
 			{ "R16-RQ-impacttype TV2: still, from behind, last survived hit a slug",
-					shotgun(make(false, false, 0.0f, 0.0f, 3, 0.6f), 5), 1, "Death_StandBack3", 110, 80 },
+					shotgun(make(false, false, 0.0f, 0.0f, 3, 0.6f), 5), 1, "Death_Stand_Front_Body2", 60, 35 },
 			{ "R16-RQ-impacttype TV4: still, from behind, last survived hit an M16",
-					shotgun(make(false, false, 0.0f, 0.0f, 3, 0.6f), 2), 1, "Death_StandBack3", 110, 80 },
-			{ "TV3 still, shot from the front", make(false, false, 0.0f, 0.0f, 0, 0.2f), 0, "Death_Standing2", 75, 44 },
-			{ "still, shot from the left", make(false, false, 0.0f, 0.0f, 2, 0.2f), 0, "Death_Standing2", 75, 44 },
-			{ "still, shot from the right", make(false, false, 0.0f, 0.0f, 1, 0.2f), 9, "Death_Standing2", 75, 44 },
-			{ "TV4 running forward", make(false, false, 0.1f, 1.0f, 0, 0.05f), 5, "Death_RunFwd2", 56, 35 },
-			{ "TV5 backpedalling", make(false, false, 0.1f, -1.0f, 0, 0.5f), 6, "Death_Stand_Front_RightLeg1", 56, 22 },
-			{ "strafing", make(false, false, 0.1f, 0.0f, 1, 0.5f), 0, "Death_Stand_Front_RightLeg1", 56, 22 },
-			{ "TV10 speed 0.04, forward, from behind", make(false, false, 0.04f, 1.0f, 3, 0.6f), 1, "Death_StandBack3",
-					110, 80 },
-			{ "TV6 grenade, still", make(true, false, 0.0f, 0.0f, 2, 0.5f), 0, "Explosion_Death_Stand6", 71, 27 },
+					shotgun(make(false, false, 0.0f, 0.0f, 3, 0.6f), 2), 1, "Death_Stand_Front_Body2", 60, 35 },
+			{ "TV3 still, shot from the front", make(false, false, 0.0f, 0.0f, 0, 0.2f), 0, "Death_Standing1", 60, 38 },
+			{ "still, shot from the left", make(false, false, 0.0f, 0.0f, 2, 0.2f), 0, "Death_Standing1", 60, 38 },
+			{ "still, shot from the right", make(false, false, 0.0f, 0.0f, 1, 0.2f), 9, "Death_Standing1", 60, 38 },
+			{ "TV4 running forward", make(false, false, 0.1f, 1.0f, 0, 0.05f), 5, "Death_RunFwd", 40, 19 },
+			{ "TV5 backpedalling", make(false, false, 0.05f, -1.0f, 0, 0.5f), 6, "Death_Stand_Front_RightArm2", 50,
+					21 },
+			{ "strafing", make(false, false, 0.1f, 0.0f, 1, 0.5f), 0, "Death_Stand_Front_RightArm2", 50, 21 },
+			{ "TV10 speed 0.04, forward, from behind", make(false, false, 0.04f, 1.0f, 3, 0.6f), 1,
+					"Death_Stand_Front_Body2", 60, 35 },
+			{ "TV12 jogging at 2 m/s, from behind", make(false, false, 2.0f / 60.0f, 1.0f, 3, 0.6f), 1,
+					"Death_Stand_Front_Body2", 60, 35 },
+			{ "TV6 grenade, still", make(true, false, 0.0f, 0.0f, 2, 0.5f), 0, "Explosion_Death_Stand7", 51, 26 },
 			{ "TV7 explosion, running, from behind", make(true, false, 0.1f, 1.0f, 3, 0.7f), 2,
 					"Explosion_Death_Moving5_DirectionBwd", 40, 17 },
 			{ "TV8 explosion, prone, from behind", make(true, true, 0.0f, 0.0f, 3, 0.7f), 3, "Death_ExplosionProne", 28,
