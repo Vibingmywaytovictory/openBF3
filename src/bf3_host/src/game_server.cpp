@@ -1240,6 +1240,8 @@ void GameServer::Impl::step_rules(sim::Tick p_tick) {
 						}
 					}
 					vehicles.take_hits(*combat.gunplay(), r_damage);
+					const sim::weapons::ProjectileStepOutput &out = vehicles.gunnery().step_output();
+					combat.gunplay()->set_vehicle_hits(out.impacts, out.detonations);
 				});
 		trees.take(combat.gunplay()->step_output(), combat.gunplay()->table());
 		if (const sim::weapons::WeaponTable *table = vehicles.gunnery().table()) {

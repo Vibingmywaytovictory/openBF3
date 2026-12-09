@@ -492,6 +492,8 @@ struct Gunplay::Impl {
 	std::unique_ptr<ServerGadgets> gadgets;
 	std::vector<GadgetSoldier> gadget_soldiers;
 	std::span<const sw::PackVehicle> pack_vehicles;
+	std::span<const sw::ImpactEvent> vehicle_impacts;
+	std::span<const sw::DetonationEvent> vehicle_detonations;
 	std::unique_ptr<LagHistory> history;
 	std::unique_ptr<RewindProvider> rewind;
 	const sim::CollisionWorld *world = nullptr;
@@ -797,6 +799,31 @@ void set_hit_reaction(net::HitEvent &r_hit, const sw::DamageEvent &p_damage, con
 	r_hit.direction = std::isfinite(along) && along > 1e-6f ? core::vec::scale(p_direction, 1.0f / along) : sim::Vec3{};
 }
 
+namespace {
+
+const sw::ImpactEvent *target_impact(std::span<const sw::ImpactEvent> p_impacts, const sw::DamageEvent &p_damage) {
+	for (const sw::ImpactEvent &i : p_impacts) {
+		if (i.kind == sw::ImpactKind::Target && i.target == p_damage.target &&
+				i.player_slot == p_damage.attacker_slot && i.shot_index == p_damage.shot_index &&
+				i.pellet == p_damage.pellet) {
+			return &i;
+		}
+	}
+	return nullptr;
+}
+
+const sw::DetonationEvent *source_detonation(
+		std::span<const sw::DetonationEvent> p_detonations, const sw::DamageEvent &p_damage) {
+	for (const sw::DetonationEvent &d : p_detonations) {
+		if (d.player_slot == p_damage.attacker_slot && d.shot_index == p_damage.shot_index) {
+			return &d;
+		}
+	}
+	return nullptr;
+}
+
+}
+
 float Gunplay::received_damage(uint8_t p_victim, const sw::DamageEvent &p_event) const {
 	if (p_event.kind != sw::DamageKind::Blast && p_event.kind != sw::DamageKind::DudBlast) {
 		return p_event.amount;
@@ -981,6 +1008,12 @@ void Gunplay::set_pack_vehicles(std::span<const sw::PackVehicle> p_vehicles) {
 	impl_->pack_vehicles = p_vehicles;
 }
 
+void Gunplay::set_vehicle_hits(
+		std::span<const sw::ImpactEvent> p_impacts, std::span<const sw::DetonationEvent> p_detonations) {
+	impl_->vehicle_impacts = p_impacts;
+	impl_->vehicle_detonations = p_detonations;
+}
+
 void Gunplay::set_lock_candidates(std::span<const sw::LockCandidate> p_candidates) {
 	impl_->gadgets->set_lock_candidates(p_candidates);
 }
@@ -1087,25 +1120,20 @@ void Gunplay::apply_rules(uint32_t p_tick, std::span<sim::SoldierState> p_states
 				h.position = st.position;
 				h.normal = { 0.0f, 1.0f, 0.0f };
 				sim::Vec3 damage_direction{};
-				for (const sw::ImpactEvent &i : m.step_out.impacts) {
-					if (i.kind == sw::ImpactKind::Target && i.target == victim && i.player_slot == e.attacker_slot && i.shot_index == e.shot_index &&
-							i.pellet == e.pellet) {
-						h.position = i.position;
-						h.normal = i.normal;
-						damage_direction = i.velocity;
-						break;
-					}
+				const sw::ImpactEvent *impact = target_impact(m.step_out.impacts, e);
+				impact = impact != nullptr ? impact : target_impact(m.vehicle_impacts, e);
+				if (impact != nullptr) {
+					h.position = impact->position;
+					h.normal = impact->normal;
+					damage_direction = impact->velocity;
 				}
 				const bool blast = e.kind == sw::DamageKind::Blast || e.kind == sw::DamageKind::DudBlast;
-				if (blast) {
-					for (const sw::DetonationEvent &d : m.step_out.detonations) {
-						if (d.player_slot == e.attacker_slot && d.shot_index == e.shot_index) {
-							h.position = d.position;
-							h.normal = d.normal;
-							damage_direction = core::vec::sub(st.position, d.position);
-							break;
-						}
-					}
+				const sw::DetonationEvent *source = blast ? source_detonation(m.step_out.detonations, e) : nullptr;
+				source = source != nullptr || !blast ? source : source_detonation(m.vehicle_detonations, e);
+				if (source != nullptr) {
+					h.position = source->position;
+					h.normal = source->normal;
+					damage_direction = core::vec::sub(st.position, source->position);
 				}
 				set_hit_reaction(h, e, damage_direction, *m.level);
 				r_sink.hit(h);
@@ -1174,6 +1202,8 @@ void Gunplay::apply_rules(uint32_t p_tick, std::span<sim::SoldierState> p_states
 		r_sink.death(d);
 	}
 	m.pending_fall_deaths.clear();
+	m.vehicle_impacts = {};
+	m.vehicle_detonations = {};
 	for (const sw::DetonationEvent &d : m.tick_detonations) {
 		net::DetonationWire w;
 		w.shooter = uint8_t(std::min<uint32_t>(d.player_slot, 255u));

@@ -206,6 +206,8 @@ public:
 	void apply_rules(uint32_t p_tick, std::span<sim::SoldierState> p_states, CombatEventSink &r_sink);
 	void add_damage(std::span<const sim::weapons::DamageEvent> p_events);
 	void set_pack_vehicles(std::span<const sim::weapons::PackVehicle> p_vehicles);
+	void set_vehicle_hits(std::span<const sim::weapons::ImpactEvent> p_impacts,
+			std::span<const sim::weapons::DetonationEvent> p_detonations);
 	void set_lock_candidates(std::span<const sim::weapons::LockCandidate> p_candidates);
 	void set_seat_painters(std::span<const sim::weapons::PainterSource> p_seats);
 	void set_seat_sweeps(std::span<const sim::weapons::SweepSource> p_seats);

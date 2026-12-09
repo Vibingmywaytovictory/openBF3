@@ -562,6 +562,94 @@ TEST_SUITE("host-gunplay-loadout") {
 		tdm::check_install_unchanged(*level);
 	}
 
+	TEST_CASE("hit records on Metro: a vehicle weapon's soldier hit takes its position and direction from the "
+			  "vehicle impact or detonation; a hit with neither carries no direction") {
+		tdm::TdmLevel *level = tdm::load_tdm_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		host::GunplayConfig config;
+		config.mechanics_cfg = OPENBF3_MECHANICS_CFG;
+		core::Result<std::unique_ptr<host::Gunplay>> made = host::Gunplay::create(*level->shared, config);
+		REQUIRE_MESSAGE(made.ok(), (made.ok() ? std::string() : made.error().message));
+		host::Gunplay &g = **made;
+		core::Result<std::unique_ptr<sim::CollisionWorld>> world =
+				sim::CollisionWorld::create(level->shared->static_world);
+		REQUIRE(world.ok());
+		g.set_world(**world);
+		const std::optional<host::DuelSite> site =
+				host::find_duel_site(**world, *level->shared, 30.0f, host::kDuelLaneHalf);
+		REQUIRE(site.has_value());
+		sim::SoldierMotor motor;
+		REQUIRE(motor.init(**world, level->shared->motor).ok());
+		const uint8_t assault = uint8_t(host::KitRole::Assault);
+		const sim::Tick spawn = 100;
+		std::vector<sim::SoldierState> states(4);
+		for (uint8_t slot = 0; slot < 2; ++slot) {
+			g.on_spawn(slot, assault, uint8_t(slot + 1), spawn);
+			states[slot] =
+					motor.spawn_state(slot == 0 ? site->shooter : site->target, site->shooter_yaw, 1, spawn, false);
+			states[slot].health = 100.0f;
+		}
+		struct Sink final : host::CombatEventSink {
+			std::vector<net::HitEvent> hits;
+			void hit(const net::HitEvent &p_hit) override { hits.push_back(p_hit); }
+			void death(const net::DeathEvent &) override {}
+			void detonation(const net::DetonationWire &) override {}
+		} sink;
+		const sim::Tick tick = spawn + 1;
+		sw::DamageEvent bullet;
+		bullet.time = sw::tick_start(tick);
+		bullet.attacker_slot = 0;
+		bullet.target = 1;
+		bullet.shot_index = 0x40000001u;
+		bullet.kind = sw::DamageKind::Bullet;
+		bullet.amount = 5.0f;
+		sw::DamageEvent blast = bullet;
+		blast.shot_index = 0x40000002u;
+		blast.kind = sw::DamageKind::Blast;
+		sw::DamageEvent lone = bullet;
+		lone.shot_index = 0x40000003u;
+		sw::ImpactEvent impact;
+		impact.kind = sw::ImpactKind::Target;
+		impact.target = 1;
+		impact.player_slot = 0;
+		impact.shot_index = bullet.shot_index;
+		impact.position = { site->target[0], site->target[1] + 1.2f, site->target[2] };
+		impact.normal = { 0.0f, 0.0f, 1.0f };
+		impact.velocity = { 0.0f, 0.0f, -600.0f };
+		sw::DetonationEvent detonation;
+		detonation.player_slot = 0;
+		detonation.shot_index = blast.shot_index;
+		detonation.position = { site->target[0] + 4.0f, site->target[1], site->target[2] };
+		detonation.normal = { 0.0f, 1.0f, 0.0f };
+		const std::array<sw::ImpactEvent, 1> impacts{ impact };
+		const std::array<sw::DetonationEvent, 1> detonations{ detonation };
+		const std::array<sw::DamageEvent, 3> damage{ bullet, blast, lone };
+		g.step_projectiles(tick, states);
+		g.add_damage(damage);
+		g.set_vehicle_hits(impacts, detonations);
+		g.apply_rules(tick, states, sink);
+		REQUIRE(sink.hits.size() == 3);
+		const auto of = [&](uint32_t p_shot) -> const net::HitEvent & {
+			const auto it = std::find_if(
+					sink.hits.begin(), sink.hits.end(), [&](const net::HitEvent &h) { return h.shot_index == p_shot; });
+			REQUIRE(it != sink.hits.end());
+			return *it;
+		};
+		const net::HitEvent &b = of(bullet.shot_index);
+		CHECK(b.direction[2] == doctest::Approx(-1.0f));
+		CHECK(b.position[1] == doctest::Approx(impact.position[1]));
+		const net::HitEvent &x = of(blast.shot_index);
+		CHECK(x.direction[0] == doctest::Approx(-1.0f));
+		CHECK(x.position[0] == doctest::Approx(detonation.position[0]));
+		const net::HitEvent &n = of(lone.shot_index);
+		CHECK(n.direction[0] == 0.0f);
+		CHECK(n.direction[1] == 0.0f);
+		CHECK(n.direction[2] == 0.0f);
+		tdm::check_install_unchanged(*level);
+	}
+
 	TEST_CASE("suppression: near misses fill an enemy's counter by the projectile's multiplier (Q9), Cover halves it, "
 			  "the shooter's Suppression at the bullet's spawn raises it (R2-A7), 0.4 enters the suppressed state") {
 		tdm::TdmLevel *level = tdm::load_tdm_level_once();
