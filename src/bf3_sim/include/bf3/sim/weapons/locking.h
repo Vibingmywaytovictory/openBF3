@@ -108,6 +108,7 @@ struct LockState {
 	float amount = 0;
 	float time_multiplier = 1;
 	bool locked = false;
+	bool created = false;
 	uint32_t samples = 0;
 };
 

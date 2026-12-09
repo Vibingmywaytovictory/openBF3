@@ -8702,8 +8702,8 @@ TEST_SUITE("host-gadgets-soflam") {
 		std::printf("soflam: placed %.1f m from the %s of spawner %u, painting after %u ticks (%.3f s)\n",
 				double(horizontal(placed->position, aim)), lv.kinds[lv.spawners[found->spawner].kind].blueprint.c_str(),
 				unsigned(found->spawner), unsigned(paint_ticks), double(paint_ticks) / double(sim::kSimHz));
-		CHECK(paint_ticks >= 152u);
-		CHECK(paint_ticks <= 154u);
+		CHECK(paint_ticks >= 149u);
+		CHECK(paint_ticks <= 151u);
 		m->server.on_receive(p.peer(), net::kChannelReliable, net::encode_suicide_request());
 		REQUIRE(m->until([&] { return !is_alive(m->state(slot)); }, 60));
 		m->scripts[0] = nullptr;

@@ -128,6 +128,12 @@ void step_lock(const LockingControllerSimDef &p_def, LockState &r_state, const L
 		r_state = LockState();
 		return;
 	}
+	// SOURCE: notes R16-GD-lock D2 and its checker (a new controller's elapsed counter starts at SampleRate, so its
+	// first update samples).
+	if (!r_state.created) {
+		r_state.created = true;
+		r_state.elapsed = p_def.sample_rate;
+	}
 	r_state.elapsed += p_dt;
 	r_state.hold -= p_dt;
 	if (r_state.elapsed < p_def.sample_rate || r_state.hold > 0) {

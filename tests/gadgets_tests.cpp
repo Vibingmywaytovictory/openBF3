@@ -756,7 +756,7 @@ TEST_SUITE("gadgets-unit") {
 		aim.team = 1;
 		const std::vector<LockCandidate> one{ candidate_at(7, off_axis(4.0f, 100.0f)) };
 		LockState s;
-		CHECK(updates_until(def, s, aim, one, [](const LockState &p_s) { return p_s.samples == 1; }, 10) == 3u);
+		CHECK(updates_until(def, s, aim, one, [](const LockState &p_s) { return p_s.samples == 1; }, 10) == 1u);
 		CHECK(s.target == 7u);
 		CHECK(s.timer == 0);
 		CHECK_FALSE(s.locked);
@@ -783,6 +783,36 @@ TEST_SUITE("gadgets-unit") {
 		CHECK(updates_until(def, t, aim, two, [](const LockState &p_s) { return p_s.target == 9u; }, 100) == 18u);
 		CHECK(t.timer == 0);
 		CHECK_FALSE(t.locked);
+	}
+
+	TEST_CASE("lock: a new controller's elapsed counter starts at SampleRate, so it samples on its first update "
+			  "(notes R16-GD-lock D2): the FGM-148 primary (LockTime 1.5 s, SampleRate 0.06 s) on a painted tank "
+			  "takes it on update 1 and locks on update 47, 23 samples of 2/30 s later") {
+		LockingControllerSimDef javelin = lock_controller(1.5, 1.0, 0.5, 0.06);
+		javelin.acceptance_angle_deg = 5.0f;
+		javelin.zoom_locks = { LockType::Never, LockType::LaserPainted };
+		javelin.zoom_lock_count = 2;
+		LockAim aim;
+		aim.team = 1;
+		aim.zoom = 1;
+		LockCandidate tank = candidate_at(5, off_axis(2.0f, 450.0f));
+		tank.painted = true;
+		const std::vector<LockCandidate> painted{ tank };
+		LockState s;
+		step_lock(javelin, s, aim, kUpdate, painted, nullptr);
+		CHECK(s.samples == 1u);
+		CHECK(s.target == 5u);
+		CHECK(updates_until(javelin, s, aim, painted, [](const LockState &p_s) { return p_s.locked; }, 200) == 46u);
+		CHECK(s.samples == 24u);
+		CHECK(s.timer == javelin.lock_time);
+
+		aim.zoom = 0;
+		step_lock(javelin, s, aim, kUpdate, painted, nullptr);
+		CHECK(s.target == kNoLockTarget);
+		aim.zoom = 1;
+		step_lock(javelin, s, aim, kUpdate, painted, nullptr);
+		CHECK(s.samples == 1u);
+		CHECK(s.target == 5u);
 	}
 
 	TEST_CASE(
@@ -1066,7 +1096,7 @@ TEST_SUITE("gadgets-unit") {
 			locked_at = s->locked ? t : 0;
 		}
 		MESSAGE("the SOFLAM locked at tick ", locked_at);
-		CHECK(locked_at == 152u);
+		CHECK(locked_at == 149u);
 		CHECK(painters.lock_of(11)->target == 7u);
 		CHECK(painters.lock_of(12) == nullptr);
 		const SimTime now = tick_end(locked_at);
