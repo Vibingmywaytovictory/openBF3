@@ -22,6 +22,10 @@ void DevCommands::configure(const GameServerConfig &p_config, const sim::Collisi
 	per_slot_.resize(p_slots);
 }
 
+bool DevCommands::held(size_t p_slot, sim::Tick p_tick) const {
+	return p_slot < held_until_.size() && p_tick < held_until_[p_slot];
+}
+
 void DevCommands::client_left(size_t p_slot) {
 	if (sweep_.active && sweep_.requester == uint32_t(p_slot)) {
 		sweep_.requester = UINT32_MAX;
@@ -80,6 +84,7 @@ void DevCommands::handle_debug(size_t p_slot, const net::DebugRequest &p_request
 		case net::DebugKind::Teleport:
 		case net::DebugKind::SpawnAt:
 		case net::DebugKind::SpawnSweep:
+		case net::DebugKind::Hold:
 			if (queue_.size() >= kMaxQueuedDebug) {
 				report(uint32_t(p_slot), p_request.id, false, "too many queued requests");
 				return;
@@ -137,6 +142,17 @@ void DevCommands::apply_debug(sim::Tick p_tick) {
 			case net::DebugKind::SpawnTarget:
 			case net::DebugKind::TargetInfo:
 				apply_target(d, p_tick);
+				break;
+			case net::DebugKind::Hold:
+				if (q.slot >= slots_.size() || !slots_[q.slot].used || slots_[q.slot].remote) {
+					report(d.slot, q.id, false,
+							"hold: slot " + std::to_string(q.slot) + " is no server-driven soldier");
+					break;
+				}
+				held_until_.resize(slots_.size(), 0);
+				held_until_[q.slot] = p_tick + q.ticks;
+				report(d.slot, q.id, true,
+						"slot " + std::to_string(q.slot) + " held until tick " + std::to_string(held_until_[q.slot]));
 				break;
 			default:
 				break;

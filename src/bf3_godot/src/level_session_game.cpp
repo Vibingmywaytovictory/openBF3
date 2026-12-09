@@ -1984,7 +1984,15 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 		};
 		in.shot = [this](const std::string &p_path) { return save_screenshot(p_path); };
 		in.fx_detonations = [&g] { return g.fx != nullptr ? g.fx->stats().triggers.detonations : uint64_t(0); };
-		in.fx_particles = [&g] { return g.fx != nullptr ? g.fx->stats().particles : 0u; };
+		in.fx_world = [&g]() -> const fx::FxWorld * { return g.fx != nullptr ? g.fx->world() : nullptr; };
+		in.detonation_effect = [&g](uint16_t p_def) {
+			const fx::FireEffectTable *t = g.fx != nullptr ? g.fx->fire_effects() : nullptr;
+			return t != nullptr && p_def < t->defs.size() ? t->defs[p_def].detonation : std::string();
+		};
+		in.camera_eye = [this] {
+			const Vector3 e = cameras().last_eye();
+			return sim::Vec3{ float(e.x), float(e.y), float(e.z) };
+		};
 		in.world = g.world.get();
 		if (g.smoke_sight->step(*this, in, p_delta)) {
 			g.finished = true;

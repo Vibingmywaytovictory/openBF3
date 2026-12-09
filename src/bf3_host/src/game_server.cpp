@@ -279,8 +279,9 @@ struct GameServer::Impl {
 			if (!s.used || s.remote || !body.spawned) {
 				continue;
 			}
-			sim::Command c = s.dummy ? sim::idle_command(body.state.tick + 1u, body.state.yaw, body.state.pitch, body.state.target_pose)
-									 : slots.source_command(i, n, body.state);
+			sim::Command c = s.dummy || dev.held(i, n)
+					? sim::idle_command(body.state.tick + 1u, body.state.yaw, body.state.pitch, body.state.target_pose)
+					: slots.source_command(i, n, body.state);
 			c.tick = n;
 			c.flags = uint8_t(c.flags | sim::command_flags::kLocalSource);
 			soldiers.command(i, c);

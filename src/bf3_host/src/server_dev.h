@@ -31,7 +31,13 @@ public:
 			motor_(p_motor), outbox_(r_outbox), reset_slot_(std::move(p_reset_slot)) {}
 
 	void configure(const GameServerConfig &p_config, const sim::CollisionWorld &p_world, size_t p_slots);
-	void reset(size_t p_slot) { per_slot_[p_slot] = PerSlot(); }
+	void reset(size_t p_slot) {
+		per_slot_[p_slot] = PerSlot();
+		if (p_slot < held_until_.size()) {
+			held_until_[p_slot] = 0;
+		}
+	}
+	bool held(size_t p_slot, sim::Tick p_tick) const;
 	void client_left(size_t p_slot);
 
 	void report(uint32_t p_slot, uint32_t p_id, bool p_ok, std::string p_text);
@@ -83,6 +89,7 @@ private:
 	std::vector<PerSlot> per_slot_;
 	std::deque<PendingDebug> queue_;
 	Sweep sweep_;
+	std::vector<sim::Tick> held_until_;
 };
 
 }

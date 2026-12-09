@@ -237,6 +237,8 @@ enum class DebugKind : uint8_t {
 	Revive = 8,
 
 	TreeHit = 9,
+
+	Hold = 10,
 };
 inline constexpr uint32_t kMaxTraceTicks = 1200;
 
