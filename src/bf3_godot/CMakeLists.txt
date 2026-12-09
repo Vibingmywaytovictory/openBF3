@@ -272,6 +272,8 @@ if(OPENBF3_BUILD_CHECKS)
         src/audio_demo.h
         src/audio_ingame_check.cpp
         src/audio_ingame_check.h
+        src/shake_check.cpp
+        src/shake_check.h
         src/collision_check.cpp
         src/collision_check.h
         src/audio_areas_check.cpp

@@ -9,6 +9,7 @@
 #include "bf3/core/math.h"
 #include "bf3/core/util/format.h"
 #include "bf3/core/util/text.h"
+#include "bf3/net/protocol.h"
 
 #include <godot_cpp/classes/audio_server.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
@@ -134,6 +135,31 @@ std::optional<AudioIngameSpot> audio_ingame_fight_spot(std::span<const present::
 	return spot;
 }
 
+// WHY: the bots' rounds need not reach the own soldier within the window; the check posts the Hit event the client
+// makes from a server bullet hit on him (host.gunplay.loadout and net.proto.unit prove that part).
+present::PresentEvent audio_ingame_own_hit(const sim::Vec3 &p_feet, float p_yaw, uint8_t p_own_slot, uint32_t p_index) {
+	const sim::Vec3 forward{ std::sin(p_yaw), 0.0f, std::cos(p_yaw) };
+	present::PresentEvent e;
+	e.kind = present::PresentKind::Hit;
+	e.timeline = present::PresentTimeline::Immediate;
+	e.flags = present::flags::kOwnVictim;
+	e.slot = uint8_t((p_own_slot + 1u) % bf3::net::kMaxSlots);
+	e.aux = p_own_slot;
+	e.id = kAudioIngameShakeShotBase + p_index;
+	e.pos[0] = p_feet[0] + 0.2f * forward[0];
+	e.pos[1] = p_feet[1] + kAudioIngameShakeHitHeight;
+	e.pos[2] = p_feet[2] + 0.2f * forward[2];
+	e.dir[0] = forward[0];
+	e.dir[2] = forward[2];
+	e.value = 1.0f;
+	e.extra = 9900;
+	e.material = uint32_t(sim::weapons::HitZone::Body);
+	present::set_hit_record(e,
+			present::HitRecord{
+					sim::weapons::DamageKind::Bullet, 0, 2, core::Vec3{ -forward[0], 0.0f, -forward[2] }, true });
+	return e;
+}
+
 bool parse_audio_ingame_phase(std::string_view p_text, AudioIngamePhase &r_phase) {
 	if (p_text.empty() || p_text == "mix") {
 		r_phase = AudioIngamePhase::Mix;
@@ -157,6 +183,10 @@ bool parse_audio_ingame_phase(std::string_view p_text, AudioIngamePhase &r_phase
 	}
 	if (p_text == "casing") {
 		r_phase = AudioIngamePhase::Casing;
+		return true;
+	}
+	if (p_text == "shake") {
+		r_phase = AudioIngamePhase::Shake;
 		return true;
 	}
 	return false;
@@ -533,8 +563,8 @@ void AudioIngameCheck::script(double p_now_s, const AudioIngameIo &p_io) {
 		last_step_ = UINT32_MAX;
 	}
 	const double in = p_now_s - alive_s_;
-	if (kind_ == AudioIngamePhase::Flyby && !fight_ && in < kAudioIngameSettleSeconds && p_io.fight_spot &&
-			p_io.teleport) {
+	const bool fights = kind_ == AudioIngamePhase::Flyby || kind_ == AudioIngamePhase::Shake;
+	if (fights && !fight_ && in < kAudioIngameSettleSeconds && p_io.fight_spot && p_io.teleport) {
 		fight_ = p_io.fight_spot();
 		if (fight_) {
 			p_io.teleport(*fight_);
@@ -552,10 +582,19 @@ void AudioIngameCheck::script(double p_now_s, const AudioIngameIo &p_io) {
 		script_steps(p_now_s, p_io);
 		return;
 	}
-	if (kind_ == AudioIngamePhase::Flyby) {
+	if (fights) {
 		if (!have_view_) {
 			have_view_ = true;
 			yaw_ = p_io.yaw();
+			if (kind_ == AudioIngamePhase::Shake && p_io.grenade) {
+				p_io.grenade();
+				++shake_throws_;
+			}
+		}
+		if (kind_ == AudioIngamePhase::Shake && p_io.inject && in >= kAudioIngameShakeHitAfterSeconds &&
+				p_now_s - shake_hit_s_ >= kAudioIngameShakeHitPeriodSeconds) {
+			shake_hit_s_ = p_now_s;
+			p_io.inject(audio_ingame_own_hit(p_io.feet, yaw_, p_io.own_slot, ++shake_hits_));
 		}
 		const float max_step =
 				float(std::clamp(p_now_s - last_s_, 0.0, 0.1)) * kAudioIngameTurnDegPerSecond * core::kDegToRadF;
@@ -679,6 +718,9 @@ bool AudioIngameCheck::frame(double p_now_s, Bf3GameAudio &r_audio, const AudioI
 			}
 			pull();
 			take(r_audio);
+			if (kind_ == AudioIngamePhase::Shake) {
+				tally_shake(r_audio, p_io);
+			}
 			if (p_now_s - record_s_ < seconds_) {
 				return false;
 			}
@@ -1043,6 +1085,8 @@ void AudioIngameCheck::analyse(Bf3GameAudio &r_audio) {
 					breath_edges_ > legs_[size_t(AudioIngameLeg::Sprint)].legs + 1
 			: kind_ == AudioIngamePhase::Flyby
 			? bursts_ == 0 && bots.requested >= kAudioIngameMinBotShots && surface.requested >= 20
+			: kind_ == AudioIngamePhase::Shake
+			? bursts_ == 0 && shake_throws_ > 0 && shake_hits_ > 0 && bots.requested >= kAudioIngameMinBotShots
 			: fired && own.requested >= 1 && bots.requested >= 10 && surface.requested >= 20;
 	row("the scenario ran", ran,
 			core::fmt("%.1f s recorded, %u own bursts, %u own deaths, %llu own gun, %llu bot gun and %llu surface "
@@ -1058,6 +1102,9 @@ void AudioIngameCheck::analyse(Bf3GameAudio &r_audio) {
 	}
 	if (kind_ == AudioIngamePhase::Flyby) {
 		analyse_flyby(r_audio);
+	}
+	if (kind_ == AudioIngamePhase::Shake) {
+		analyse_shake(r_audio);
 	}
 	if (kind_ == AudioIngamePhase::Breath) {
 		analyse_breath(r_audio);
@@ -1509,6 +1556,74 @@ void AudioIngameCheck::analyse_flyby(Bf3GameAudio &r_audio) {
 					programs.size(), double(radius), (unsigned long long)requested, (unsigned long long)started,
 					(unsigned long long)refused, (unsigned long long)far, double(farthest),
 					double(b.farthest_start_m)));
+}
+
+void AudioIngameCheck::tally_shake(Bf3GameAudio &r_audio, const AudioIngameIo &p_io) {
+	if (own_hit_program_.empty()) {
+		own_hit_program_ = r_audio.own_hit_program();
+		for (const ba::FlyBySound &f : r_audio.flyby_sounds()) {
+			if (f.program) {
+				flyby_programs_.push_back(f.program->name);
+			}
+		}
+	}
+	shake_entries_ = r_audio.shake_entries();
+	ShakeFrame f = p_io.shake;
+	f.entries = shake_entries_;
+	const auto classify = [&](ba::InstanceHandle p_handle) {
+		const auto it = fates_.find(p_handle);
+		const auto other = [&](const std::string &p_name) {
+			if (shake_others_.size() < kShakeOtherNames) {
+				shake_others_.insert(p_name);
+			}
+			return ShakeSourceKind::Other;
+		};
+		if (it == fates_.end()) {
+			return other("a sound requested before the window");
+		}
+		// WHY: the ledger's table knows only the weapon defs' explosion patches; a detonation effect plays its own
+		// patch from the install's sound/explosions/ folder.
+		if (it->second.category == ba::SoundCategory::Explosion ||
+				it->second.program.starts_with("sound/explosions/")) {
+			return ShakeSourceKind::Explosion;
+		}
+		if (!own_hit_program_.empty() && it->second.program == own_hit_program_) {
+			return ShakeSourceKind::OwnHit;
+		}
+		const bool flyby =
+				std::find(flyby_programs_.begin(), flyby_programs_.end(), it->second.program) != flyby_programs_.end();
+		if (flyby) {
+			return ShakeSourceKind::FlyBy;
+		}
+		return other(
+				it->second.program + " (" + std::string(ba::kSoundCategoryNames[size_t(it->second.category)]) + ")");
+	};
+	shake_.frame(f, classify, p_io.shot, out_dir_);
+}
+
+// SOURCE: notes R16-WH-shake B and D (an own bullet hit and an explosion shake the view through their patches' nodes).
+void AudioIngameCheck::analyse_shake(Bf3GameAudio &r_audio) {
+	const ShakeKindTally &blast = shake_.kind(ShakeSourceKind::Explosion);
+	const ShakeKindTally &hit = shake_.kind(ShakeSourceKind::OwnHit);
+	std::string others;
+	for (const std::string &n : shake_others_) {
+		others += (others.empty() ? "" : ", ") + n;
+	}
+	row("the camera turns by the shake table", shake_.presented() > 0 && shake_.mismatches() == 0,
+			shake_.summary() + "; other sources: " + (others.empty() ? "none" : others));
+	const audio::OwnHitStats own = r_audio.stats().own_hits;
+	row("explosions shake the camera", blast.camera_frames > 0,
+			core::fmt("%u lives, %u moves to %.0f m in front of the nearest enemy, %u own grenade throws; %u frames "
+					  "with an explosion entry, %u with the camera turned, peak %.4f rad",
+					lives_, fights_, double(kAudioIngameFightMeters), shake_throws_, blast.frames, blast.camera_frames,
+					double(blast.peak_camera)));
+	row("own hits shake the camera", !own_hit_program_.empty() && hit.camera_frames > 0,
+			core::fmt("%s; %u scripted own-victim bullet hits; %llu own hits, %llu not bullets, %llu sounds started, "
+					  "%llu refused; %u frames with an "
+					  "own-hit entry, %u with the camera turned, peak %.4f rad, %u own deaths",
+					own_hit_program_.empty() ? "no own-hit program" : own_hit_program_.c_str(), shake_hits_,
+					(unsigned long long)own.hits, (unsigned long long)own.not_bullets, (unsigned long long)own.starts,
+					(unsigned long long)own.refused, hit.frames, hit.camera_frames, double(hit.peak_camera), deaths_));
 }
 
 std::string AudioIngameCheck::report() const {

@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <type_traits>
 
 namespace bf3::audio {
@@ -23,6 +24,12 @@ static_assert(std::is_trivially_copyable_v<CameraShake>);
 
 bool has_haptics(const PatchHaptics &p_haptics);
 
+struct ShakeEntry {
+	InstanceHandle source = kNoInstance;
+	float pitch = 0.0f, yaw = 0.0f, roll = 0.0f;
+	float life = 0.0f;
+};
+
 class HapticsFeed {
 public:
 	void note(const MixerFeedback &p_feedback);
@@ -30,14 +37,10 @@ public:
 	size_t sources() const { return count_; }
 	uint64_t blocks() const { return blocks_; }
 	float peak() const { return peak_; }
+	std::span<const ShakeEntry> entries() const { return { entries_.data(), count_ }; }
 
 private:
-	struct Entry {
-		InstanceHandle source = kNoInstance;
-		float pitch = 0.0f, yaw = 0.0f, roll = 0.0f;
-		float life = 0.0f;
-	};
-	std::array<Entry, kMaxShakeSources> entries_{};
+	std::array<ShakeEntry, kMaxShakeSources> entries_{};
 	size_t count_ = 0;
 	uint64_t blocks_ = 0;
 	uint64_t last_frame_ = 0;

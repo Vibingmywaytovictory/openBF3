@@ -145,6 +145,18 @@ void apply_view_effects(godot::Camera3D *p_camera, const godot::Vector3 &p_eye, 
 	p_camera->set_global_transform(godot::Transform3D(basis, p_eye));
 }
 
+std::array<float, 3> camera_shake_seen(const godot::Camera3D *p_camera, double p_view_yaw, double p_view_pitch) {
+	double yaw = 0.0, pitch = 0.0;
+	camera_view_angles_of(p_camera, yaw, pitch);
+	if (p_camera == nullptr) {
+		return {};
+	}
+	const godot::Vector3 right = p_camera->get_global_transform().basis.get_column(0);
+	const double roll = std::asin(std::clamp(double(right.y) / std::max(std::cos(pitch), 1e-6), -1.0, 1.0));
+	return { float(std::remainder(yaw - p_view_yaw, 2.0 * 3.14159265358979323846)), float(pitch - p_view_pitch),
+		float(roll) };
+}
+
 void camera_view_angles_of(const godot::Camera3D *p_camera, double &r_yaw, double &r_pitch) {
 	r_yaw = 0;
 	r_pitch = 0;

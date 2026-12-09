@@ -776,6 +776,8 @@ void Bf3LevelSession::game_presented(double p_delta, uint64_t p_now_ns) {
 			}
 		}
 	}
+	g.events.insert(g.events.end(), g.scripted_events.begin(), g.scripted_events.end());
+	g.scripted_events.clear();
 	g.events_drained += g.events.size();
 	if (g.record_predicted) {
 		client_->take_predicted(g.predicted_shots, g.predicted_timed);
@@ -1527,6 +1529,7 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 		// WHY: the shake table ages every frame, also while no soldier camera shows it, so no entry waits at full life.
 		shake = g.audio->camera_shake(dt, g.shake_factor);
 	}
+	g.shake_presented = false;
 	const float yaw_rate = g.prev_view_valid ? float((double(view.yaw) - g.prev_yaw) / double(dt)) : 0.0f;
 	const float pitch_rate = g.prev_view_valid ? float((double(view.pitch) - g.prev_pitch) / double(dt)) : 0.0f;
 	auto part_t0 = std::chrono::steady_clock::now();
@@ -1572,6 +1575,12 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 			vf.shake_yaw_rad = shake.yaw;
 			vf.shake_roll_rad = shake.roll;
 			own_vm->present(vf, g.cues, camera);
+			g.shake_presented = true;
+			g.shake_applied = shake;
+			const bf3::anim::ViewmodelOutput &vo = own_vm->output();
+			const bf3::anim::ViewAngles unshaken = bf3::anim::camera_view_angles(view.yaw, view.pitch,
+					vf.recoil_pitch_deg, vf.recoil_yaw_deg, vo.camera_recoil_pitch_deg, vo.camera_recoil_yaw_deg);
+			g.shake_seen = camera_shake_seen(camera, unshaken.yaw, unshaken.pitch);
 			const bf3::render::ViewmodelItem *vm_item = own_vm->current_item();
 			const bool by_flow = vm_item != nullptr && vm_item->throw_flow.valid() && vm_item->throw_flow.skip_undeploy;
 			const double release_end = own_vm->output().release_end_s;

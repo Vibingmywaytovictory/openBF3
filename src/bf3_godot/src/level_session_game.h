@@ -30,6 +30,7 @@
 #include "water_run_check.h"
 
 #include "bf3/anim/viewmodel_anim.h"
+#include "bf3/audio/haptics_feed.h"
 #include "bf3/core/ui/hud_model.h"
 #include "bf3/host/client_wiring.h"
 #include "bf3/host/downed_mates.h"
@@ -167,6 +168,9 @@ struct GameState {
 	std::vector<bf3::core::gameplay::WeaponAiming> def_aiming;
 	double vm_release_end_seen = -1;
 	float shake_factor = 0.0f;
+	bool shake_presented = false;
+	bf3::audio::CameraShake shake_applied;
+	std::array<float, 3> shake_seen{};
 	bf3::present::HitReactions hit_reactions;
 	bool slot_selectable(const bf3::net::WeaponSlotWire &p_slot) const;
 	void want_catalog_weapons(std::span<const uint16_t> p_defs);
@@ -189,6 +193,7 @@ struct GameState {
 	float base_sensitivity = 0;
 
 	std::vector<bf3::host::PresentEvent> events;
+	std::vector<bf3::host::PresentEvent> scripted_events;
 	bf3::host::PresentedWeapon weapon;
 	bool alive = false;
 	bool spawned = false;

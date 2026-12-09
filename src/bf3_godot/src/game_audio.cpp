@@ -756,6 +756,20 @@ std::vector<ba::FlyBySound> Bf3GameAudio::flyby_sounds() const {
 	return impl_->flyby_sounds;
 }
 
+std::string Bf3GameAudio::own_hit_program() const {
+	const Impl &m = *impl_;
+	return m.soldier && m.soldier->own_hit ? m.soldier->own_hit->name : std::string();
+}
+
+std::vector<audio::ShakeEntry> Bf3GameAudio::shake_entries() const {
+	const Impl &m = *impl_;
+	if (!m.router) {
+		return {};
+	}
+	const std::span<const audio::ShakeEntry> e = m.router->haptics().entries();
+	return { e.begin(), e.end() };
+}
+
 ba::MovementFoley *Bf3GameAudio::movement_foley() {
 	return impl_->movement.get();
 }

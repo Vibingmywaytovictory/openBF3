@@ -60,7 +60,7 @@ void HapticsFeed::note(const MixerFeedback &p_feedback) {
 		}
 		++count_;
 	}
-	entries_[at] = Entry{ p_feedback.handle, h.shake_pitch, h.shake_yaw, h.shake_roll, kShakeLifeSeconds };
+	entries_[at] = ShakeEntry{ p_feedback.handle, h.shake_pitch, h.shake_yaw, h.shake_roll, kShakeLifeSeconds };
 	peak_ = std::max({ peak_, std::fabs(h.shake_pitch), std::fabs(h.shake_yaw), std::fabs(h.shake_roll) });
 }
 
@@ -74,7 +74,7 @@ CameraShake HapticsFeed::step(float p_dt, float p_shake_factor) {
 	const float factor = std::isfinite(p_shake_factor) ? p_shake_factor : 0.0f;
 	size_t kept = 0;
 	for (size_t i = 0; i < count_; ++i) {
-		Entry e = entries_[i];
+		ShakeEntry e = entries_[i];
 		const float w = kShakeWeightPerLife * e.life * factor;
 		m = multiply(multiply(multiply(m, about_y(e.yaw * w)), about_x(e.pitch * w)), about_z(e.roll * w));
 		++out.sources;

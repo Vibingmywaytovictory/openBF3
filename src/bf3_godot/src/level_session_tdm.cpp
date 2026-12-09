@@ -1278,7 +1278,7 @@ bool Bf3LevelSession::tdm_frame(uint64_t p_now_ns, [[maybe_unused]] double p_del
 			AudioIngamePhase phase = AudioIngamePhase::Mix;
 			if (!parse_audio_ingame_phase(user_arg_value("audio-ingame-phase"), phase)) {
 				UtilityFunctions::print(to_godot("[audio-ingame] bad --audio-ingame-phase=" +
-						user_arg_value("audio-ingame-phase") + ": mix, pool, steps, flyby or breath"));
+						user_arg_value("audio-ingame-phase") + ": mix, pool, steps, flyby, breath, casing or shake"));
 				m.finished = true;
 				finish(2);
 				return true;
@@ -1396,6 +1396,11 @@ bool Bf3LevelSession::tdm_frame(uint64_t p_now_ns, [[maybe_unused]] double p_del
 				c->send_suicide_request();
 			}
 		};
+		io.shot = [this](const std::string &p_path) { return save_screenshot(p_path); };
+		io.inject = [&r_game](const host::PresentEvent &p_event) { r_game.scripted_events.push_back(p_event); };
+		io.shake.presented = r_game.shake_presented;
+		io.shake.applied = r_game.shake_applied;
+		io.shake.camera = r_game.shake_seen;
 		io.feet = frame_->own_curr.position;
 		io.own_mode = frame_->own_curr.mode;
 		io.own_slot = m.own_slot;

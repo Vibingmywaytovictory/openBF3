@@ -6,11 +6,13 @@
 #include "bf3/audio/movement_foley.h"
 #include "bf3/audio/wav_io.h"
 #include "bf3/client_audio/sound_fate_ledger.h"
+#include "bf3/present/presentation_events.h"
 #include "bf3/present/presented.h"
 #include "bf3/sim/collision_world.h"
 #include "bf3/sim/soldier_motor.h"
 #include "bf3/sim/spawn.h"
 #include "game_audio.h"
+#include "shake_check.h"
 
 #include <godot_cpp/classes/audio_effect_capture.hpp>
 
@@ -20,6 +22,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -50,7 +53,7 @@ struct AudioIngameAim {
 inline constexpr std::array<AudioIngameAim, 10> kAudioIngameAims{ { { 0, -70 }, { 0, -35 }, { 0, -5 }, { 90, -5 },
 		{ 180, -5 }, { 270, -5 }, { 45, -20 }, { 135, -50 }, { 225, 15 }, { 315, -10 } } };
 
-enum class AudioIngamePhase : uint8_t { Mix, Pool, Steps, Flyby, Breath, Casing };
+enum class AudioIngamePhase : uint8_t { Mix, Pool, Steps, Flyby, Breath, Casing, Shake };
 
 inline constexpr std::string_view kAudioIngameCasingPatch = "sound/weapons/handheld/g3/weapon_assaultrifle_g3_02";
 
@@ -85,9 +88,15 @@ struct AudioIngameSpot {
 };
 inline constexpr uint64_t kAudioIngameMinBotShots = 10;
 inline constexpr float kAudioIngameFightMeters = 15.0f;
+inline constexpr size_t kShakeOtherNames = 8;
+inline constexpr double kAudioIngameShakeHitAfterSeconds = 3.0;
+inline constexpr double kAudioIngameShakeHitPeriodSeconds = 4.0;
+inline constexpr float kAudioIngameShakeHitHeight = 1.3f;
+inline constexpr uint32_t kAudioIngameShakeShotBase = 0x7F000000u;
 inline constexpr double kAudioIngameReviveRetrySeconds = 0.5;
 
 bool parse_audio_ingame_phase(std::string_view p_text, AudioIngamePhase &r_phase);
+present::PresentEvent audio_ingame_own_hit(const sim::Vec3 &p_feet, float p_yaw, uint8_t p_own_slot, uint32_t p_index);
 std::optional<double> audio_ingame_clip_steps_per_second(
 		const anim::VmLocomotion &p_loco, const audio::FootstepParams &p_params, bool p_sprint, float p_speed);
 float audio_ingame_clearance(
@@ -127,6 +136,9 @@ struct AudioIngameIo {
 	std::function<std::optional<AudioIngameSpot>()> fight_spot;
 	std::function<void()> jump;
 	std::function<void()> suicide;
+	std::function<bool(const std::string &)> shot;
+	std::function<void(const present::PresentEvent &)> inject;
+	ShakeFrame shake;
 	sim::Vec3 feet{};
 	sim::MoveMode own_mode = sim::MoveMode::OnGround;
 	uint8_t own_slot = 0xFF;
@@ -202,6 +214,8 @@ private:
 	void analyse_pool(Bf3GameAudio &r_audio);
 	void analyse_steps(Bf3GameAudio &r_audio);
 	void analyse_flyby(Bf3GameAudio &r_audio);
+	void tally_shake(Bf3GameAudio &r_audio, const AudioIngameIo &p_io);
+	void analyse_shake(Bf3GameAudio &r_audio);
 	void pick_run_yaw(const AudioIngameIo &p_io);
 	void script_steps(double p_now_s, const AudioIngameIo &p_io);
 	void tally_steps(double p_now_s, Bf3GameAudio &r_audio, const AudioIngameIo &p_io);
@@ -282,6 +296,14 @@ private:
 	uint32_t fights_ = 0, revives_ = 0;
 	float spot_clear_m_ = 0.0f;
 	GameAudioStats stats_at_start_;
+
+	ShakeTally shake_;
+	std::string own_hit_program_;
+	std::vector<std::string> flyby_programs_;
+	std::vector<audio::ShakeEntry> shake_entries_;
+	uint32_t shake_throws_ = 0, shake_hits_ = 0;
+	double shake_hit_s_ = -1.0e9;
+	std::set<std::string> shake_others_;
 
 	std::optional<audio::SpeedLoop> breath_loop_;
 	audio::SamplerTrace breath_trace_;

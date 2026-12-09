@@ -121,6 +121,8 @@ public:
 	std::string footstep_program() const;
 	std::optional<audio::FootstepParams> footstep_params() const;
 	std::vector<audio::FlyBySound> flyby_sounds() const;
+	std::string own_hit_program() const;
+	std::vector<audio::ShakeEntry> shake_entries() const;
 	audio::MovementFoley *movement_foley();
 	std::shared_ptr<const core::audio::SoundProgram> movement_program() const;
 #endif

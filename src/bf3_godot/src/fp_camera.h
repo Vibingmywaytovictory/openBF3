@@ -4,6 +4,8 @@
 
 #include <godot_cpp/variant/vector3.hpp>
 
+#include <array>
+
 namespace godot {
 class Camera3D;
 class Node;
@@ -64,5 +66,5 @@ struct ViewEffects {
 void apply_view_effects(godot::Camera3D *p_camera, const godot::Vector3 &p_eye, double p_yaw, double p_pitch, const ViewEffects &p_effects);
 
 void camera_view_angles_of(const godot::Camera3D *p_camera, double &r_yaw, double &r_pitch);
-
+std::array<float, 3> camera_shake_seen(const godot::Camera3D *p_camera, double p_view_yaw, double p_view_pitch);
 }
