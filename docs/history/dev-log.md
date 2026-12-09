@@ -4134,3 +4134,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Weapons: a soldier in a takedown neither slashes nor starts another takedown with a second knife round.
 * Melee: the takedown range and slash tests take the victim's pose box centre (half the pose Height, shared with the suppression) from his lag-compensated transform at the knife round's time when the rewind history has it.
 * Weapons: a bipod still deploying blocks firing when InputConfigurationAsset.DisableFiringWhileDeployingBipod is set (retail false).
+* Audio: a breath hold's start posts the BreathControl patch's breathe-in and its end the breathe-out for the own soldier.

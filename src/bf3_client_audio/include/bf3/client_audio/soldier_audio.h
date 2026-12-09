@@ -35,6 +35,7 @@ struct SoldierAudioAssets {
 	std::shared_ptr<const core::audio::SoundProgram> own_hit;
 	std::shared_ptr<const core::audio::SoundProgram> movement;
 	std::shared_ptr<const core::audio::SoundProgram> death;
+	std::shared_ptr<const core::audio::SoundProgram> breath;
 };
 
 core::Result<SoldierAudioAssets> load_soldier_audio(const core::EbxResolver &p_db,

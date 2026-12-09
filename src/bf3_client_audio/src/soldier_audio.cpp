@@ -65,12 +65,18 @@ core::Result<SoldierAudioAssets> load_soldier_audio(const core::EbxResolver &p_d
 		return death.error();
 	}
 	a.death = *death;
+	core::Result<std::shared_ptr<const ca::SoundProgram>> breath = compile_patch(p_db, a.def.breath_control);
+	if (!breath) {
+		return breath.error();
+	}
+	a.breath = *breath;
 	r_report.push_back("footsteps [" + a.def.footsteps + "]: " + std::to_string(a.materials.rows_with_sound) + " of " +
 			std::to_string(a.materials.rows) + " grid rows with a MaterialSoundId, audible to " +
 			std::to_string(a.params.radius_m) + " m, " + std::to_string(a.params.ant_step_count) +
 			" animation step events" +
 			(a.params.local_player_closes_period ? ", the period closed for the local player" : "") + "; own hit [" +
-			a.def.bullet_impact + "]; movement [" + a.def.movement + "]; death [" + a.def.death + "]");
+			a.def.bullet_impact + "]; movement [" + a.def.movement + "]; death [" + a.def.death +
+			"]; breath control [" + a.def.breath_control + "]");
 	return a;
 }
 

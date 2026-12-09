@@ -351,6 +351,7 @@ core::Result<GameAudioAssets> load_game_audio_assets(const std::shared_ptr<const
 		all.push_back(a.soldier->footsteps);
 		all.push_back(a.soldier->own_hit);
 		all.push_back(a.soldier->movement);
+		all.push_back(a.soldier->breath);
 	}
 	if (a.vehicles) {
 		all.insert(all.end(), a.vehicles->programs.begin(), a.vehicles->programs.end());

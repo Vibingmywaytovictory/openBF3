@@ -168,6 +168,9 @@ struct GameState {
 	std::vector<bf3::core::gameplay::WeaponAiming> def_aiming;
 	bf3::sim::weapons::BreathParams breath_params;
 	bf3::sim::weapons::BreathState breath;
+	bool breath_started = false;
+	bool breath_stopped = false;
+	uint32_t breath_holds = 0;
 	bf3::sim::weapons::ScopeSwayState scope_sway;
 	double vm_release_end_seen = -1;
 	float shake_factor = 0.0f;

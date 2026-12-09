@@ -3,6 +3,7 @@
 #include "test_support.h"
 
 #include "bf3/audio/audio_load.h"
+#include "bf3/audio/breath_foley.h"
 #include "bf3/audio/footstep_driver.h"
 #include "bf3/audio/ir_reverb.h"
 #include "bf3/audio/mixer_core.h"
@@ -2156,6 +2157,56 @@ TEST_SUITE("audio-footsteps") {
 		CHECK(jog_energy == 0.0);
 		CHECK(sprint_energy > 0.0);
 		CHECK(mixer.stats().active_instances.load() == 0);
+		check_unchanged(*f);
+	}
+
+	TEST_CASE("BreathFoley: a breath hold's start plays the BreathControl patch's breathe-in and its stop the "
+			  "breathe-out (notes R-C4 A2, A4 and R5-AU2 D6); nothing sounds before the hold") {
+		Fixture *f = need_install();
+		Result<gp::SoldierSoundDef> d = gp::read_soldier_sounds(f->metro->db());
+		REQUIRE(d.ok());
+		REQUIRE_FALSE(d->breath_control.empty());
+		const StepPatch breath = step_patch(*f->install, *f->metro, d->breath_control);
+		ba::MixerConfig mc;
+		mc.max_instances = 16;
+		ba::MixerCore mixer(mc);
+		mixer.record_cuts(true);
+		ba::BreathFoley foley(breath.program, breath.bank, ba::AudioTuning{});
+		std::vector<float> out(2 * 800);
+		std::vector<ba::MixerCutEvent> cuts(256);
+		const ba::ListenerState listener{};
+		ba::FootstepSoldier own;
+		own.slot = 3;
+		own.local_player = true;
+		own.first_person = true;
+		std::array<double, 3> energy{};
+		for (int frame = 0; frame < 360; ++frame) {
+			ba::BreathEdges edges;
+			edges.hold_started = frame == 60;
+			edges.hold_stopped = frame == 200;
+			foley.step(mixer, &own, listener, edges);
+			REQUIRE(mixer.mix(out.data(), 800) == 800);
+			for (size_t n = mixer.poll_cuts(cuts); n > 0; n = mixer.poll_cuts(cuts)) {
+				for (size_t i = 0; i < n; ++i) {
+					foley.on_cut(cuts[i]);
+				}
+			}
+			double e = 0.0;
+			for (const float v : out) {
+				e += double(v) * double(v);
+			}
+			energy[frame < 60 ? 0 : frame < 200 ? 1 : 2] += e;
+		}
+		const ba::BreathFoleyStats &st = foley.stats();
+		MESSAGE("breath foley: ", st.starts, " starts, ", st.ins, " in, ", st.outs, " out, ", st.ended,
+				" ended; energy before ", energy[0], ", holding ", energy[1], ", after ", energy[2]);
+		CHECK(st.ins == 1);
+		CHECK(st.outs == 1);
+		CHECK(st.push_failures == 0);
+		CHECK(st.create_failures == 0);
+		CHECK(energy[0] == 0.0);
+		CHECK(energy[1] > 0.0);
+		CHECK(energy[2] > 0.0);
 		check_unchanged(*f);
 	}
 

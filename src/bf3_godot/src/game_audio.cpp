@@ -4,6 +4,7 @@
 #include "godot_util.h"
 
 #include "bf3/audio/audio_load.h"
+#include "bf3/audio/breath_foley.h"
 #include "bf3/audio/movement_foley.h"
 #include "bf3/audio/vehicle_audio.h"
 #include "bf3/audio/voice_cull.h"
@@ -158,6 +159,7 @@ struct Bf3GameAudio::Impl {
 	std::unique_ptr<ba::FootstepDriver> footsteps;
 	std::unique_ptr<ba::OwnHitAudio> own_hit;
 	std::unique_ptr<ba::MovementFoley> movement;
+	std::unique_ptr<ba::BreathFoley> breath;
 	std::unique_ptr<ba::DeathScreamAudio> deaths;
 	std::optional<ba::VehicleAudioAssets> vehicle_assets;
 	std::shared_ptr<const host::LevelVehicles> level_vehicles;
@@ -365,6 +367,7 @@ bool Bf3GameAudio::build(godot::Node *p_parent, std::string *r_error) {
 	if (m.soldier) {
 		m.own_hit = std::make_unique<ba::OwnHitAudio>(*m.mixer, m.soldier->own_hit, m.bank, m.tuning, *m.pool);
 		m.movement = std::make_unique<ba::MovementFoley>(m.soldier->movement, m.bank, m.tuning);
+		m.breath = std::make_unique<ba::BreathFoley>(m.soldier->breath, m.bank, m.tuning);
 		m.deaths = std::make_unique<ba::DeathScreamAudio>(*m.mixer, m.soldier->death, m.bank, m.tuning, *m.pool);
 	}
 	if (m.vehicle_assets && m.level_vehicles && !m.vehicle_assets->programs.empty()) {
@@ -485,6 +488,10 @@ void Bf3GameAudio::step(const GameFrame &p_frame, std::span<const fx::ImpactSoun
 		const auto own = std::find_if(m.step_soldiers.begin(), m.step_soldiers.end(),
 				[](const ba::FootstepSoldier &s) { return s.local_player; });
 		m.movement->step(*m.mixer, own != m.step_soldiers.end() ? &*own : nullptr, in.listener);
+		if (m.breath) {
+			m.breath->step(*m.mixer, own != m.step_soldiers.end() ? &*own : nullptr, in.listener,
+					ba::BreathEdges{ p_frame.own_breath_started, p_frame.own_breath_stopped });
+		}
 	}
 	if (m.vehicles && p_frame.frame != nullptr) {
 		ba::VehicleListenerView view;
@@ -886,6 +893,7 @@ void Bf3GameAudio::shutdown() {
 	m.footsteps.reset();
 	m.own_hit.reset();
 	m.movement.reset();
+	m.breath.reset();
 	m.deaths.reset();
 	m.vehicles.reset();
 	m.vehicle_triggers.reset();
@@ -934,6 +942,7 @@ ba::MixerA3Assets load_a3(const core::EbxResolver &p_db, Impl &r_m) {
 		programs.push_back(r_m.soldier->own_hit);
 		programs.push_back(r_m.soldier->movement);
 		programs.push_back(r_m.soldier->death);
+		programs.push_back(r_m.soldier->breath);
 	}
 	if (r_m.vehicle_assets) {
 		programs.insert(programs.end(), r_m.vehicle_assets->programs.begin(), r_m.vehicle_assets->programs.end());
@@ -1026,6 +1035,9 @@ template <class Impl> void drain_mixer_events(Impl &r_m, const Bf3GameAudio &p_a
 			}
 			if (r_m.movement) {
 				r_m.movement->on_cut(e);
+			}
+			if (r_m.breath) {
+				r_m.breath->on_cut(e);
 			}
 			if (r_m.vehicles) {
 				r_m.vehicles->on_cut(e);

@@ -1201,6 +1201,10 @@ void step_game_parts(Node3D &r_parent, GameState &r_game, const host::Presentati
 		r_game.hit_reactions.on_events(
 				mf.events, std::span<const host::PresentedSoldier>(everyone.data(), soldiers_with_own(mf, everyone)));
 	}
+	mf.own_breath_started = r_game.breath_started;
+	mf.own_breath_stopped = r_game.breath_stopped;
+	r_game.breath_started = false;
+	r_game.breath_stopped = false;
 
 	Camera3D *active = p_camera;
 	if (Viewport *vp = r_parent.get_viewport()) {
@@ -1341,7 +1345,10 @@ void step_own_scope_sway(GameState &r_game, const host::PresentationFrame &p_fra
 	breath.allowed = d != nullptr && d->breath_control;
 	breath.speed = bf3::core::vec::length(p_frame.own_curr.velocity);
 	breath.dt = dt;
-	sw::step_breath(r_game.breath, r_game.breath_params, breath);
+	const sw::BreathEvents edges = sw::step_breath(r_game.breath, r_game.breath_params, breath);
+	r_game.breath_started = r_game.breath_started || edges.started;
+	r_game.breath_stopped = r_game.breath_stopped || edges.stopped;
+	r_game.breath_holds += edges.started ? 1u : 0u;
 	sw::ScopeSwayInput sway;
 	sway.dt = dt;
 	sway.steadiness = d != nullptr ? d->aim_steadiness[std::min<size_t>(size_t(p_frame.own_curr.pose), 2)] : 1.0f;

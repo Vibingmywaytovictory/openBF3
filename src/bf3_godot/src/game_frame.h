@@ -58,6 +58,8 @@ struct GameFrame {
 	bool own_vehicle_alternate_view = false;
 	std::span<const int32_t> own_step_tags;
 	bool own_steps_animated = false;
+	bool own_breath_started = false;
+	bool own_breath_stopped = false;
 	std::span<const uint8_t> other_plants;
 	const sim::CollisionWorld *world = nullptr;
 };
