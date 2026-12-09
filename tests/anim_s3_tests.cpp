@@ -1241,6 +1241,36 @@ TEST_SUITE("anim-s3-unit") {
 		}
 	}
 
+	TEST_CASE("crowd death: the death clip blends in over its node's AccelBlend ticks from the update the soldier dies "
+			  "in (notes R16-AN-death TV11)") {
+		SynthWeapons w;
+		SynthStance st(w.c);
+		CrowdConfig config;
+		config.temporal_lod = false;
+		const double dt = 2.0 / kAntTicksPerSecond;
+		for (const float ticks : { 15.0f, 0.0f }) {
+			CAPTURE(ticks);
+			st.deaths[0].blend_in_ticks = ticks;
+			auto e = CrowdEvaluator::make(w.c.set, st.set, w.teams_two, 1, config);
+			REQUIRE(e.ok());
+			CrowdEvaluator &ev = **e;
+			std::vector<CrowdSoldierInput> in(1);
+			ev.set_inputs(in, dt);
+			ev.evaluate_all_here();
+			CHECK(hips_y(ev, 0) == doctest::Approx(1.0f).epsilon(1e-4));
+			in[0].dead = true;
+			in[0].death_clip = 0;
+			for (int n = 1; n <= 9; ++n) {
+				CAPTURE(n);
+				ev.set_inputs(in, dt);
+				ev.evaluate_all_here();
+				const float clip_y = 1.0f - 0.9f * std::min(float(n), 15.0f) / 15.0f;
+				const float wgt = ticks > 0.0f ? std::min(2.0f * float(n) / ticks, 1.0f) : 1.0f;
+				CHECK(hips_y(ev, 0) == doctest::Approx((1.0f - wgt) + wgt * clip_y).epsilon(1e-4));
+			}
+		}
+	}
+
 	TEST_CASE("M2a tp stance set: stand bit for bit, stances, transitions, moves, fire, death, hostile values") {
 		SynthWeapons w;
 		SynthStance st(w.c);

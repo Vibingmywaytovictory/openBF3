@@ -38,8 +38,10 @@ struct CrowdDeathClip {
 	VaultPlay play;
 	std::vector<AntFloatStateTag> ragdoll;
 	std::string controller;
+	float blend_in_ticks = 0.0f;
 
 	float ragdoll_target(float p_seconds) const;
+	float blend_in_weight(float p_seconds) const;
 };
 
 enum class CrowdDeathNode : uint8_t { Explosion, Prone, Crouch, Stand };

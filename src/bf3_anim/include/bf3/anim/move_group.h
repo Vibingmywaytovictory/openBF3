@@ -137,6 +137,7 @@ struct AntDeathNode {
 	std::vector<std::string> requires_true;
 	std::vector<std::string> requires_false;
 	std::string subject;
+	float blend_in_ticks = 0.0f;
 };
 
 struct AntLinearPick {

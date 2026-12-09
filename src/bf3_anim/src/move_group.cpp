@@ -1,5 +1,6 @@
 #include "bf3/anim/move_group.h"
 
+#include "bf3/anim/ant_graph.h"
 #include "bf3/core/gameplay/work_budget.h"
 #include "bf3/core/util/finite.h"
 
@@ -1512,6 +1513,14 @@ core::Result<AntDeathFlow> read_death_flow(const AntLibrary &p_library, const Ch
 		}
 		AntDeathNode n;
 		n.name = std::string(node.name());
+		GdGuid bg;
+		core::Result<AntBlendDef> blend = t.read_guid("OverrideBlend", bg) ? read_ant_blend(p_library, *stat, bg)
+																		   : core::make_error("no OverrideBlend");
+		if (!blend || blend->kind != AntBlendKind::Accel) {
+			return core::make_error("death flow: " + label(t) + " does not blend in by an AccelBlend" +
+					(blend ? std::string() : ": " + blend.error().message));
+		}
+		n.blend_in_ticks = blend->ticks;
 		for (const auto &[field, out] : { std::pair<const char *, std::vector<std::string> *>{
 												  "EntryConditionsRequiredTrue", &n.requires_true },
 					 std::pair<const char *, std::vector<std::string> *>{

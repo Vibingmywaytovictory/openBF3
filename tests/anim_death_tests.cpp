@@ -94,6 +94,10 @@ TEST_SUITE("anim-death") {
 		CHECK(flow->nodes[2].name == "General_CrouchDeathNode");
 		CHECK(flow->nodes[3].name == "General_StandDeathNode");
 		CHECK(flow->nodes[3].requires_true.empty());
+		CHECK(flow->nodes[0].blend_in_ticks == 0.0f);
+		CHECK(flow->nodes[1].blend_in_ticks == 15.0f);
+		CHECK(flow->nodes[2].blend_in_ticks == 15.0f);
+		CHECK(flow->nodes[3].blend_in_ticks == 15.0f);
 		CHECK(flow->nodes[3].subject == "ContextDatabaseChooserWrapperAsset 'MP_StandStance_ContextDatabaseWrapper'");
 		CHECK(flow->nodes[0].subject ==
 				"ContextDatabaseChooserWrapperAsset 'MP_ExplosionDeath_ContextDatabaseWrapper'");
@@ -272,6 +276,8 @@ TEST_SUITE("anim-death") {
 			REQUIRE(chosen < clips->clips.size());
 			const CrowdDeathClip &clip = clips->clips[chosen];
 			CHECK(clip.controller == k.clip);
+			CHECK(clip.blend_in_ticks == (blast ? 0.0f : 15.0f));
+			CHECK(clip.blend_in_weight(4.0f / kAntTicksPerSecond) == (blast ? 1.0f : doctest::Approx(4.0f / 15.0f)));
 			REQUIRE(clip.ragdoll.size() == 1);
 			CHECK(clip.ragdoll.front().tick == k.tag_tick);
 			CHECK(clip.ragdoll.front().ticks == 15.0f);

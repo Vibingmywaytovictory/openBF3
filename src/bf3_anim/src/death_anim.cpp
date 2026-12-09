@@ -1,5 +1,6 @@
 #include "bf3/anim/death_anim.h"
 
+#include "bf3/anim/ant_blend.h"
 #include "bf3/core/util/format.h"
 
 #include <algorithm>
@@ -19,6 +20,15 @@ float CrowdDeathClip::ragdoll_target(float p_seconds) const {
 		target = std::max(target, t.at(tick));
 	}
 	return std::clamp(target, 0.0f, 1.0f);
+}
+
+// SOURCE: notes R16-AN-death D1 and its checker: the death node blends in by its AccelBlend, linear over BlendTime
+// ticks.
+float CrowdDeathClip::blend_in_weight(float p_seconds) const {
+	AntBlendDef blend;
+	blend.kind = AntBlendKind::Accel;
+	blend.ticks = blend_in_ticks;
+	return ant_blend_weight(blend, p_seconds * kAntTicksPerSecond);
 }
 
 // INFERRED: DeathNode takes its first transition, in data order, whose one required signal is set.
@@ -130,17 +140,26 @@ core::Result<CrowdDeathClips> load_crowd_death_clips(
 	if (flow->crouch_signal != kDeathRandomValueSignal) {
 		return core::make_error("death flow: the crouch chooser reads " + flow->crouch_signal);
 	}
+	std::map<std::string, float> blend_of;
+	for (const AntDeathNode &n : flow->nodes) {
+		blend_of[n.name] = n.blend_in_ticks;
+	}
 	core::Result<CrowdDeathClip> prone = death_clip(p_set, p_library, flow->prone);
 	if (!prone) {
 		return prone.error();
 	}
+	prone->blend_in_ticks = blend_of[std::string(kDeathProneNode)];
 	out.prone = uint8_t(out.clips.size());
 	out.clips.push_back(std::move(*prone));
 	std::map<uint32_t, uint8_t> loaded;
-	const auto add_picks = [&](std::span<const AntLinearPick> p_picks, CrowdDeathPicks &r_out) -> core::Status {
+	const auto add_picks = [&](std::span<const AntLinearPick> p_picks, float p_blend_in,
+								   CrowdDeathPicks &r_out) -> core::Status {
 		for (const AntLinearPick &p : p_picks) {
 			const auto seen = loaded.find(p.source);
 			if (seen != loaded.end()) {
+				if (out.clips[seen->second].blend_in_ticks != p_blend_in) {
+					return core::make_error("death flow: " + p.route.controller + " blends in two ways");
+				}
 				r_out.emplace_back(p.threshold, seen->second);
 				continue;
 			}
@@ -151,21 +170,23 @@ core::Result<CrowdDeathClips> load_crowd_death_clips(
 			if (!c) {
 				return c.error();
 			}
+			c->blend_in_ticks = p_blend_in;
 			loaded.emplace(p.source, uint8_t(out.clips.size()));
 			r_out.emplace_back(p.threshold, uint8_t(out.clips.size()));
 			out.clips.push_back(std::move(*c));
 		}
 		return {};
 	};
-	BF3_TRY(add_picks(flow->crouch, out.crouch));
+	BF3_TRY(add_picks(flow->crouch, blend_of[std::string(kDeathCrouchNode)], out.crouch));
 	for (auto [from, to] : { std::pair{ &flow->stand, &out.stand }, std::pair{ &flow->explosion, &out.explosion } }) {
+		const float blend_in = blend_of[std::string(to == &out.stand ? kDeathStandNode : kDeathExplosionNode)];
 		to->table = std::move(*from);
 		for (const AntContextRow &row : to->table.rows) {
 			if (row.choice.picks.size() > 1 && row.choice.signal != kDeathRandomValueSignal) {
 				return core::make_error("death flow: " + row.choice.name + " reads " + row.choice.signal);
 			}
 			to->rows.emplace_back();
-			BF3_TRY(add_picks(row.choice.picks, to->rows.back()));
+			BF3_TRY(add_picks(row.choice.picks, blend_in, to->rows.back()));
 		}
 	}
 	return out;

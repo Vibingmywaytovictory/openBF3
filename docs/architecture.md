@@ -175,7 +175,7 @@ These are structural, known, and listed so nobody mistakes them for design inten
   `minimap.cpp`, `hud_widgets.h`, `hud_icons.h`, `squad_list.cpp` and `native_hud.cpp`.
 * The ANT state-flow evaluator (`ant_flow.cpp` over `ant_graph.cpp` and `ant_blend.cpp`) runs only in the rows; the
   game plays chosen clips: 3P locomotion, layers and masks, per-DOF TimeScaleBlend curves, VBR clips and root motion
-  are not evaluated.
+  are not evaluated. Only the death blend-in (`CrowdDeathClip::blend_in_weight`) uses the read blend law in game.
 * The grenade throw's state flows are read from the data (1P `read_hold_release_flow`, 3P `read_throw_flow_3p`), but
   their transitions use fixed crossfades, not the data's blend assets (the `STAND-IN:` comments in `viewmodel_anim.h`
   and `crowd_eval.h`), and only the 3P stand items are loaded: crouch, prone and MP_Quickthrow are not.

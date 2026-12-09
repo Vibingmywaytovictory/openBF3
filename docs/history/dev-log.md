@@ -4120,3 +4120,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Crowd check: godot.m2a_tp_crowd also gates that each body freezes within two body lengths of its death position, and godot.m2a_tp_crowd.shift runs it with every ragdoll started one update earlier and one later into its death clip.
 * Animation: the death choosers take the entry whose threshold is nearest RandomValue, ties to the earlier entry (notes R16-AN-eval E6); anim.death holds R16-AN-death's picks.
 * Animation: an ANT graph reader (state flows, transitions, blends, signals, a reachable-object census) and a state-flow evaluator with the read blend laws; anim.graph checks the MP soldier and M16A4 census and R16-AN-vectors' tables A and B.
+* Animation: a dying soldier's death clip blends in over its death node's AccelBlend (15 ticks; an explosion at once) from the alive pose, and the dying update already advances clip and blend (notes R16-AN-death D1).

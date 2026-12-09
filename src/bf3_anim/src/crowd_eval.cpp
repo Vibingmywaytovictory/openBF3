@@ -1084,13 +1084,22 @@ void CrowdEvaluator::Impl::evaluate_combat(uint32_t p_i) {
 		xs.dying = true;
 		const CrowdDeathClip *dc = xs.death_clip < x.death_clips.size() ? &x.death_clips[xs.death_clip] : nullptr;
 		bool sampled = false;
+		// SOURCE: notes R16-AN-eval E4 and E8 and their checkers: the update in which the soldier dies already advances
+		// the death clip and its blend-in by that update's time.
+		const float clip_age = float(dead_age + dt);
 		if (dc != nullptr) {
-			const float age = std::min(float(dead_age), dc->play.seconds());
+			const float age = std::min(clip_age, dc->play.seconds());
 			sampled = sample_pose(rig, dc->clip.clip, dc->clip.tracks, dc->play.frame_at(age), s.pose, s.scratch);
 		}
+		// INFERRED: the crowd advances the blend-in by the frame time, the variable-tick mode.
+		// Settle: the client's InterpolatePoses and AllowVariableTickLength defaults (notes R16-AN-eval E2).
+		const float blend_in = sampled ? dc->blend_in_weight(clip_age) : 0.0f;
 		if (!sampled) {
 			stance_pose(xs.alive);
 			s.pose = xs.alive;
+		} else if (blend_in < 1.0f) {
+			stance_pose(xs.alive);
+			blend_poses(xs.alive, s.pose, blend_in, s.pose);
 		}
 		if (clips->root_joint >= 0 && size_t(clips->root_joint) < s.pose.joints.size()) {
 			s.pose.joints[size_t(clips->root_joint)].t = rig.bone(size_t(clips->root_joint)).rest.t;
