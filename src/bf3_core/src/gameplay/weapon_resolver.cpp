@@ -329,6 +329,9 @@ Result<WeaponDef> resolve_weapon(const EbxResolver &p_db, std::string_view p_par
 	std::optional<EbxInstance> projectile;
 	if (const std::optional<EbxStruct> shot = f.sub(ffd->data(), "Shot")) {
 		projectile = f.follow(*shot, "ProjectileData", "ProjectileEntityData", false);
+		if (const std::optional<EbxInstance> x = f.follow(*shot, "MuzzleExplosion", "ExplosionEntityData", false)) {
+			detail::read_explosion(f, *x, w.muzzle_explosion);
+		}
 	}
 	w.sound = ref_partition(f, ffd->data(), "Sound");
 	if (!f.ok()) {
@@ -389,6 +392,9 @@ Result<WeaponDef> resolve_vehicle_weapon(const EbxResolver &p_db, std::string_vi
 	std::optional<EbxInstance> projectile;
 	if (const std::optional<EbxStruct> shot = f.sub(ffd->data(), "Shot")) {
 		projectile = f.follow(*shot, "ProjectileData", "ProjectileEntityData", false);
+		if (const std::optional<EbxInstance> x = f.follow(*shot, "MuzzleExplosion", "ExplosionEntityData", false)) {
+			detail::read_explosion(f, *x, w.muzzle_explosion);
+		}
 	}
 	w.sound = ref_partition(f, ffd->data(), "Sound");
 	if (projectile) {

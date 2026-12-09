@@ -1,5 +1,6 @@
 #include "vehicle_gunnery.h"
 
+#include "bf3/sim/vehicles/vehicle_input.h"
 #include "bf3/sim/vehicles/vehicle_targets.h"
 
 #include <algorithm>
@@ -112,11 +113,11 @@ void VehicleGunnery::fire(sim::Tick p_tick, size_t p_vehicle, const LevelVehicle
 		if (def < heat_rules_.size()) {
 			sim::vehicles::overheat_tick(mount.heat, heat_rules_[def], sim::kTickSeconds);
 		}
-		// STAND-IN: only a seat's stance-0 weapons fire, the EIAFire ones on its fire button. Settle: the seat's weapon
-		// switching data and each FireInputAction's key.
+		// STAND-IN: only a seat's stance-0 weapons fire, EIAFire ones on the fire button, EIAFireCountermeasure ones on
+		// the countermeasure button. Settle: the seat's weapon switching data and each FireInputAction's key.
 		// SOURCE: notes R12-U-seat B3, R3-G2 D2 (a weapon whose FireInputAction is not EIAFire does not fire on it).
-		if (def == kNoVehicleWeapon || occupant == 0xFF || seat >= p_commands.size() || !weapon.on_fire ||
-				!sim::vehicles::weapon_in_stance(weapon, 0)) {
+		if (def == kNoVehicleWeapon || occupant == 0xFF || seat >= p_commands.size() ||
+				!(weapon.on_fire || weapon.on_countermeasure) || !sim::vehicles::weapon_in_stance(weapon, 0)) {
 			mount.occupant = 0xFF;
 			continue;
 		}
@@ -135,6 +136,9 @@ void VehicleGunnery::fire(sim::Tick p_tick, size_t p_vehicle, const LevelVehicle
 		const core::Vec3 muzzle = frame.transform_point(weapon.spawn_offset);
 		sim::Command c = p_commands[seat];
 		c.tick = p_tick;
+		if (weapon.on_countermeasure) {
+			c.buttons = (c.buttons & sim::vehicles::seat_buttons::kCountermeasure) != 0 ? sim::buttons::kFire : 0u;
+		}
 		c.buttons &= mount.heat.overheated ? sim::buttons::kReload : sim::buttons::kFire | sim::buttons::kReload;
 		c.yaw = sim::quantize_yaw(std::atan2(direction[0], direction[2]));
 		c.pitch = sim::quantize_pitch(std::asin(std::clamp(direction[1], -1.0f, 1.0f)));
@@ -154,6 +158,20 @@ void VehicleGunnery::fire(sim::Tick p_tick, size_t p_vehicle, const LevelVehicle
 			if (!projectiles_->spawn(tick_out_.shots[i]).ok()) {
 				++stats_.refused;
 			}
+			const sw::ShotEvent &shot = tick_out_.shots[i];
+			// INFERRED: a ShotConfigData.MuzzleExplosion goes off at the muzzle with each shot, owned by the shooter
+			// (the M1A2 smoke launcher's unspot round, notes R16-GD-smoke DATA). Settle: a note on MuzzleExplosion.
+			if (table_->def(shot.def, shot.variant).muzzle.present) {
+				sw::DetonationEvent d;
+				d.time = shot.time;
+				d.position = muzzle;
+				d.normal = { 0.0f, 1.0f, 0.0f };
+				d.player_slot = occupant;
+				d.shot_index = shot.shot_index;
+				d.def = shot.def;
+				d.variant = shot.variant;
+				muzzle_blasts_.emplace_back(d, p_vehicle);
+			}
 		}
 	}
 }
@@ -166,6 +184,19 @@ void VehicleGunnery::step(sim::Tick p_tick, const sim::CollisionWorld &p_world, 
 	out_.clear();
 	vehicle_damage_.clear();
 	projectiles_->step(p_tick, p_world, p_targets, out_);
+	core::gameplay::WorkBudget budget(sw::BallisticsLimits{}.budget_per_step);
+	for (const auto &[d, vehicle] : muzzle_blasts_) {
+		const sw::ExplosionSimDef &x = table_->def(d.def, d.variant).muzzle;
+		sw::explode(*table_, x, p_world, p_targets, d, budget, out_);
+		++stats_.muzzle_blasts;
+		// INFERRED: the firing vehicle is in its own muzzle blast's affected list (notes R16-GD-smoke test vector 4),
+		// which the gather leaves out with its crew. Settle: notes R16-GD-smoke B5 (the affected list).
+		if (x.unspots || x.spots) {
+			out_.spot_reach.push_back(sw::BlastReachEvent{ d.player_slot, d.shot_index, d.def, d.variant, false,
+					sim::vehicles::kVehicleTargetIdBase + uint32_t(vehicle), x.unspots, x.spots, x.unspottable_time });
+		}
+	}
+	muzzle_blasts_.clear();
 	for (sw::DamageEvent e : out_.damage) {
 		if (e.target >= sim::vehicles::kVehicleTargetIdBase) {
 			vehicle_damage_.push_back(e);

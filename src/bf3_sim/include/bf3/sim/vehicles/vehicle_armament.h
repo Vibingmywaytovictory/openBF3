@@ -26,6 +26,8 @@ inline constexpr float kTurretStepSeconds = 1.0f / 30.0f;
 inline constexpr uint32_t kTurretTickDivisor = 2;
 // SOURCE: notes R3-G2 D4 (the M1A2's weapons fire on EIAFire, its FireLogic.FireInputAction).
 inline constexpr std::string_view kFireInputAction = "EIAFire";
+// SOURCE: notes R3-G2 D2 (a weapon whose FireInputAction is EIAFireCountermeasure fires on its own input).
+inline constexpr std::string_view kCountermeasureInputAction = "EIAFireCountermeasure";
 
 enum class TurretAimAxis : uint8_t { None = 0, Yaw = 1, Pitch = 2 };
 
@@ -52,6 +54,7 @@ struct ArmamentWeapon {
 	float overheat_drop_multiplier = 1;
 	uint8_t stance_mask = 0xFF;
 	bool on_fire = true;
+	bool on_countermeasure = false;
 	uint16_t source = 0;
 };
 

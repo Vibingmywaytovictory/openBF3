@@ -9111,6 +9111,138 @@ TEST_SUITE("host-gadgets-sweep-vehicle") {
 	}
 }
 
+TEST_SUITE("host-vehicles-smoke") {
+	TEST_CASE("vehicles: MP_007 ConquestSmall0 with every unlock enabled: an MBT's smoke launcher (FireInputAction "
+			  "EIAFireCountermeasure) fires on "
+			  "the countermeasure button, and its UnspotsOnExplode round makes the tank and a teammate beside it "
+			  "Unspottable (notes R16-GD-smoke B3, test vector 4), then None again") {
+		tdm::TdmLevel *level = tdm::load_conquest_enabled_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		const host::LevelVehicles &lv = *level->shared->vehicles;
+		std::unique_ptr<Match> m = start_match(*level, true, 151u, 0, 1);
+		tdm::ScriptedPeer &driver = m->join("driver");
+		tdm::ScriptedPeer &enemy = m->join("enemy");
+		tdm::ScriptedPeer &mate = m->join("mate");
+		for (const auto &peer : m->peers) {
+			peer->ready();
+		}
+		REQUIRE(wait_in_round(*m));
+		const uint8_t ds = uint8_t(driver.slot()), ms = uint8_t(mate.slot());
+		const uint8_t team = m->rules().team_of(ds);
+		REQUIRE(m->rules().team_of(ms) == team);
+		REQUIRE(m->rules().team_of(uint8_t(enemy.slot())) != team);
+		driver.spawn_request(0);
+		mate.spawn_request(0);
+		enemy.spawn_request(0);
+		REQUIRE(m->until([&] { return is_alive(m->state(ds)) && is_alive(m->state(ms)); }, 900));
+		const sim::weapons::WeaponTable *gunnery = m->server.vehicle_weapon_table();
+		REQUIRE(gunnery != nullptr);
+		const auto smoke_of = [&](const host::LevelVehicleKind &p_kind) -> int {
+			if (p_kind.armament == nullptr || !p_kind.spot_target.has_value()) {
+				return -1;
+			}
+			for (size_t w = 0; w < p_kind.armament->weapons.size() && w < p_kind.weapon_defs.size(); ++w) {
+				const uint16_t def = p_kind.weapon_defs[w];
+				if (!p_kind.armament->weapons[w].on_countermeasure || def >= gunnery->defs.size()) {
+					continue;
+				}
+				if (gunnery->def(def, 0).muzzle.unspots) {
+					return int(w);
+				}
+			}
+			return -1;
+		};
+		VehicleWatch watch;
+		float latest_delay = 0.0f;
+		for (const host::LevelVehicleSpawner &s : lv.spawners) {
+			latest_delay = std::max(latest_delay, s.initial_spawn_delay);
+		}
+		for (uint32_t t = 0; t < sim::seconds_to_ticks(latest_delay) + 120u; ++t) {
+			m->tick();
+			watch.take(m->out, driver.peer());
+		}
+		const net::VehicleWire *tank = nullptr;
+		int weapon = -1;
+		for (const net::VehicleWire &v : watch.latest) {
+			const host::LevelVehicleKind &kind = lv.kinds[lv.spawners[v.spawner].kind];
+			const int w = smoke_of(kind);
+			if (w >= 0 && kind.armament->weapons[size_t(w)].seat == 0 && (v.team == 0 || v.team == team) &&
+					parked_upright(v.state.body.rotation, v.state.body.linear_velocity)) {
+				tank = &v;
+				weapon = w;
+				break;
+			}
+		}
+		REQUIRE_MESSAGE(tank != nullptr, "a parked MBT of the driver's side with a driver's smoke launcher");
+		const uint16_t spawner = tank->spawner;
+		const host::LevelVehicleKind &kind = lv.kinds[lv.spawners[spawner].kind];
+		std::printf("smoke: %s, driver's weapon %d fires %s on EIAFireCountermeasure\n", kind.blueprint.c_str(), weapon,
+				gunnery->defs[kind.weapon_defs[size_t(weapon)]].variant.c_str());
+		const sim::Vec3 com = tank->state.body.com_position;
+		const std::array<float, 2> f = heading_of(tank->state.body.rotation);
+		const sim::Vec3 beside = ground_at(*m->world, com[0] + 0.6f * kind.entry_radius * f[1],
+				com[2] - 0.6f * kind.entry_radius * f[0], com[1] + 5.0f);
+		const sim::Vec3 behind = ground_at(*m->world, com[0] - 6.0f * f[0], com[2] - 6.0f * f[1], com[1] + 5.0f);
+		m->teleport(driver, beside, facing(beside, com));
+		m->teleport(mate, behind, facing(behind, com));
+		m->ticks(20);
+		uint32_t driver_buttons = 0;
+		m->scripts[0] = [&](sim::Tick p_tick, const sim::SoldierState &p_state) {
+			sim::Command c = sim::idle_command(p_tick, p_state.yaw, p_state.pitch, p_state.target_pose);
+			c.buttons |= driver_buttons;
+			return c;
+		};
+		driver_buttons = sim::buttons::kUse;
+		for (uint32_t t = 0; t < kUseLead; ++t) {
+			m->tick();
+			watch.take(m->out, driver.peer());
+		}
+		driver_buttons = 0;
+		REQUIRE(m->until(
+				[&] {
+					watch.take(m->out, driver.peer());
+					const net::VehicleWire *v = watch.of(spawner);
+					return v != nullptr && v->occupants[0] == ds;
+				},
+				60));
+		m->ticks(30);
+		CHECK(m->server.vehicle_spot_row(spawner).state == sim::spotting::SpotState::None);
+		CHECK(m->server.spot_row(ms).state == sim::spotting::SpotState::None);
+		const uint64_t unspots = m->server.stats().spotting.vehicle_blast_unspots;
+		const uint64_t shots = m->server.stats().vehicle_shots;
+		driver_buttons = sim::vehicles::seat_buttons::kCountermeasure;
+		const bool unspotted_tank = m->until(
+				[&] { return m->server.vehicle_spot_row(spawner).state == sim::spotting::SpotState::Unspottable; },
+				300);
+		std::printf("smoke: %llu vehicle shots after the countermeasure button\n",
+				(unsigned long long)(m->server.stats().vehicle_shots - shots));
+		CHECK(m->server.stats().vehicle_shots > shots);
+		REQUIRE(unspotted_tank);
+		CHECK(m->server.spot_row(ms).state == sim::spotting::SpotState::Unspottable);
+		driver_buttons = 0;
+		const sim::Tick unspotted = m->now();
+		CHECK(m->server.stats().spotting.vehicle_blast_unspots > unspots);
+		m->ticks(2);
+		CHECK(m->server.vehicle_spot_row(spawner).state == sim::spotting::SpotState::Unspottable);
+		bool client_saw = false;
+		for (const net::SpotStates &s : enemy.spot_states) {
+			for (const net::VehicleSpotRow &r : s.vehicles) {
+				client_saw = client_saw || (r.vehicle == spawner && r.state == sim::spotting::SpotState::Unspottable);
+			}
+		}
+		CHECK_MESSAGE(client_saw, "the enemy's client received the tank's Unspottable row");
+		REQUIRE(m->until(
+				[&] { return m->server.vehicle_spot_row(spawner).state == sim::spotting::SpotState::None; }, 300));
+		const sim::Tick lasted = m->now() - unspotted;
+		std::printf("smoke: the tank stayed Unspottable %u ticks (%.2f s)\n", unsigned(lasted),
+				double(lasted) / double(sim::kSimHz));
+		CHECK(double(lasted) / double(sim::kSimHz) == doctest::Approx(4.0).epsilon(0.05));
+		CHECK(m->rules().stats().runtime_faults == 0u);
+	}
+}
+
 TEST_SUITE("host-gunplay-m26") {
 	TEST_CASE("gadgets: an assault's slot 2 M26 MASS picked in CUSTOMIZE fires each of its rounds in a Metro match: "
 			  "buckshot and flechette 12 pellets of falloff damage, the frag round one pellet that detonates its "

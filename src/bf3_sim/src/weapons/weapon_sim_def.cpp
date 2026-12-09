@@ -858,6 +858,7 @@ core::Result<WeaponSimDef> make_weapon_sim_def(const core::gameplay::WeaponDef &
 	}
 
 	d.projectile = make_projectile(c, p_def, p_materials);
+	d.muzzle = make_explosion(c, p_def.muzzle_explosion, p_materials, "ShotConfigData.MuzzleExplosion");
 	d.projectile.guidance = make_guidance(c, p_def.projectile);
 	d.locking = make_locking(c, p_def.locking);
 	d.projectile.guidance.present =

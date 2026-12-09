@@ -100,6 +100,9 @@ struct BlastReachEvent {
 	uint8_t variant = 0;
 	bool dud = false;
 	uint32_t target = 0;
+	bool unspots = false;
+	bool spots = false;
+	float unspottable_time = 0;
 };
 
 struct BallisticsLimits {

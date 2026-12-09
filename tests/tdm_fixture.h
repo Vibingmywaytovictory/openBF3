@@ -522,6 +522,22 @@ inline TdmLevel *load_conquest_unlocked_level_once() {
 	s_level = load_tdm_level("MP_007", "ConquestSmall0", false, all);
 	return s_level.get();
 }
+
+inline TdmLevel *load_conquest_enabled_level_once() {
+	static std::unique_ptr<TdmLevel> s_level;
+	static bool s_tried = false;
+	if (s_tried) {
+		if (s_level == nullptr) {
+			bf3::test::skip_install_case("no BF3 install or no Conquest load (see the first enable-all case)");
+		}
+		return s_level.get();
+	}
+	s_tried = true;
+	core::gameplay::ServerUnlockSettings all;
+	all.enable_all = true;
+	s_level = load_tdm_level("MP_007", "ConquestSmall0", false, all);
+	return s_level.get();
+}
 #endif
 
 inline void check_install_unchanged(TdmLevel &r_level) {

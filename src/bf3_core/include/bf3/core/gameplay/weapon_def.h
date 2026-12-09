@@ -372,6 +372,7 @@ struct WeaponDef {
 	bool reload_whole_mags = false;
 	FireFunction fire;
 	ProjectileDef projectile;
+	Explosion muzzle_explosion;
 	GunSway sway;
 	WeaponAiming aiming;
 	LockingWeapon locking;

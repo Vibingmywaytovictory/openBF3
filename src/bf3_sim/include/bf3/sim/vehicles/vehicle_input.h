@@ -13,7 +13,8 @@ namespace seat_buttons {
 inline constexpr uint32_t kSeatShift = 12;
 inline constexpr uint32_t kSeatMask = 7u << kSeatShift;
 inline constexpr uint32_t kHandbrake = 1u << 15;
-inline constexpr uint32_t kAll = kSeatMask | kHandbrake;
+inline constexpr uint32_t kCountermeasure = 1u << 19;
+inline constexpr uint32_t kAll = kSeatMask | kHandbrake | kCountermeasure;
 }
 
 inline constexpr uint8_t kSeatKeys = 6;

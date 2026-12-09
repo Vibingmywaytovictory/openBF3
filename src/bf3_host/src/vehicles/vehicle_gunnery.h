@@ -33,6 +33,7 @@ struct VehicleGunneryStats {
 	uint64_t mount_failures = 0;
 	uint64_t blasts = 0;
 	uint64_t overheats = 0;
+	uint64_t muzzle_blasts = 0;
 };
 
 struct VehicleBlastHits {
@@ -93,6 +94,7 @@ private:
 	std::vector<sim::weapons::DamageEvent> vehicle_damage_;
 	sim::weapons::WeaponTickOutput tick_out_;
 	std::vector<sim::weapons::ShotEvent> interval_shots_;
+	std::vector<std::pair<sim::weapons::DetonationEvent, size_t>> muzzle_blasts_;
 	VehicleGunneryStats stats_;
 };
 

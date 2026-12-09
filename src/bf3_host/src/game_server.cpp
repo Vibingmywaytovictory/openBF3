@@ -736,16 +736,32 @@ struct GameServer::Impl {
 
 	void blast_spotting(const Gunplay &p_gunplay) {
 		const sim::weapons::WeaponTable &table = p_gunplay.table();
-		for (const sim::weapons::BlastReachEvent &r : p_gunplay.tick_spot_reach()) {
-			if (r.def >= table.defs.size() || r.player_slot >= slots.size() || r.target >= slots.size()) {
+		blast_reach(table, p_gunplay.tick_spot_reach());
+		if (const sim::weapons::WeaponTable *gunnery = vehicles.gunnery().table()) {
+			blast_reach(*gunnery, vehicles.gunnery().step_output().spot_reach);
+		}
+	}
+
+	void blast_reach(const sim::weapons::WeaponTable &p_table, std::span<const sim::weapons::BlastReachEvent> p_reach) {
+		const std::span<const ServerVehicle> v = vehicles.vehicles();
+		for (const sim::weapons::BlastReachEvent &r : p_reach) {
+			if (r.def >= p_table.defs.size() || r.player_slot >= slots.size()) {
 				continue;
 			}
-			const sim::weapons::ProjectileSimDef &p = table.def(r.def, r.variant).projectile;
-			const sim::weapons::ExplosionSimDef &x = r.dud ? p.dud : p.explosion;
 			SpotBlast b;
 			b.shooter = uint8_t(r.player_slot);
 			b.team = spot_team(r.player_slot);
-			b.spotting = sim::spotting::ExplosionSpotting{ x.unspots, x.spots, x.unspottable_time };
+			b.spotting = sim::spotting::ExplosionSpotting{ r.unspots, r.spots, r.unspottable_time };
+			if (r.target >= sim::vehicles::kVehicleTargetIdBase) {
+				const uint32_t vehicle = r.target - sim::vehicles::kVehicleTargetIdBase;
+				if (vehicle < v.size()) {
+					spotting.blast_vehicle(b, uint16_t(vehicle), v[vehicle].team, vehicle_live);
+				}
+				continue;
+			}
+			if (r.target >= slots.size()) {
+				continue;
+			}
 			const SpotReached reached{ uint8_t(r.target), spot_team(r.target) };
 			spotting.blast(b, std::span<const SpotReached>(&reached, 1), alive_mask);
 		}
@@ -1340,6 +1356,10 @@ net::SpotRow GameServer::spot_row(uint8_t p_slot) const {
 		return net::SpotRow{ p_slot };
 	}
 	return m.spotting.row(p_slot);
+}
+
+const sim::weapons::WeaponTable *GameServer::vehicle_weapon_table() const {
+	return impl_->vehicles.gunnery().table();
 }
 
 net::VehicleSpotRow GameServer::vehicle_spot_row(uint16_t p_vehicle) const {

@@ -141,6 +141,7 @@ core::Result<VehicleArmament> build_vehicle_armament(const core::gameplay::Vehic
 		a.reload_time_multiplier = w.reload_time_multiplier;
 		a.overheat_drop_multiplier = w.overheat_drop_multiplier;
 		a.on_fire = w.fire_input_action == kFireInputAction;
+		a.on_countermeasure = w.fire_input_action == kCountermeasureInputAction;
 		a.source = uint16_t(i);
 		if (!w.stances.empty()) {
 			a.stance_mask = 0;

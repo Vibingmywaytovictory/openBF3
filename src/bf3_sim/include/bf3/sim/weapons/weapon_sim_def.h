@@ -208,6 +208,7 @@ struct WeaponSimDef {
 	std::array<Dispersion, 3> pellet_cone{};
 
 	ProjectileSimDef projectile;
+	ExplosionSimDef muzzle;
 	LockingSimDef locking;
 };
 

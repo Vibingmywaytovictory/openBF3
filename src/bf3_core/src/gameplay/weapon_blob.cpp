@@ -392,6 +392,7 @@ void io_def(IO &io, WeaponDef &d) {
 	io.v(d.reload_whole_mags);
 	io_fire(io, d.fire);
 	io_projectile(io, d.projectile);
+	io_explosion(io, d.muzzle_explosion);
 	io_sway(io, d.sway);
 	io.v(d.aiming.present);
 	for (AimingPose &p : d.aiming.poses) {
