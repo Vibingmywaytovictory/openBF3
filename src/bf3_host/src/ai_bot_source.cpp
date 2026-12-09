@@ -113,6 +113,8 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 	uint16_t last_yaw = 0;
 	uint64_t unplanned = 0;
 	std::optional<uint8_t> pressed_slot;
+	bool ladder_throttle = false;
+	bool ladder_look_up = false;
 	std::array<uint64_t, std::size(kInfantryEntryCounts)> entries_counted{};
 	PatternCounts pattern_counts;
 
@@ -201,7 +203,16 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 
 	const ai::InfantrySenses &senses() const override { return sensed; }
 	float repair_urgency() const override { return body.vehicles.repair_urgency(); }
-	void press(ai::PlayerInputMap p_input) override { pressed_slot = armament_slot_of_input(p_input); }
+	void press(ai::PlayerInputMap p_input) override {
+		if (p_input == ai::PlayerInputMap::Throttle) {
+			ladder_throttle = true;
+		} else if (p_input == ai::PlayerInputMap::MouseLookY) {
+			ladder_look_up = true;
+		} else {
+			pressed_slot = armament_slot_of_input(p_input);
+		}
+	}
+	bool climbing_ladder() const override { return state != nullptr && state->mode == sim::MoveMode::Climbing; }
 
 	// WHY: the target is the handle the bot's senses hold for him in HostAiWorld's pool, which the squads read too,
 	// and a soldier the senses have not sensed has none.
@@ -599,8 +610,28 @@ struct AiBotSource::Impl final : ai::InfantryBody, BotSeat {
 		pressed_slot.reset();
 		const bool aligned = body.turn(*frame, i);
 		body.compose(*frame, planned, i, aligned, cmd);
+		climb(p_state, cmd);
 		debug_record();
 		return cmd;
+	}
+
+	// SOURCE: OpenBF2 Code/BF2/AI/AIDLL/AI/Main/BotManager.cpp @c47317b (actionExecutePlan presses full throttle
+	// and look-up for a bot climbing a ladder).
+	// INFERRED: the look-up press holds the pitch at least level, so the climb never turns down (notes R16-SM-ladder
+	// D5a). Settle: a reading of BF2's ladder look input.
+	void climb(const sim::SoldierState &p_state, sim::Command &r_cmd) {
+		if (p_state.mode != sim::MoveMode::Climbing) {
+			ladder_throttle = false;
+			ladder_look_up = false;
+			return;
+		}
+		if (ladder_throttle) {
+			r_cmd.move_forward = sim::kAxisMax;
+			r_cmd.move_right = 0;
+		}
+		if (ladder_look_up) {
+			r_cmd.pitch = std::max<int16_t>(r_cmd.pitch, 0);
+		}
 	}
 
 	AiDebugBot debug_bot(const sim::SoldierState &p_state, const AiDriveRecord &p_drive) const {

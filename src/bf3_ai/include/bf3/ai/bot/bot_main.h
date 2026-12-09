@@ -136,6 +136,8 @@ public:
 	void set_is_repaired(bool p_repaired) override { is_repaired_ = p_repaired; }
 	BotCallBack *death_call_back() const override { return death_call_back_.get(); }
 	BotCallBack *spawn_call_back() const override { return spawn_call_back_.get(); }
+	bool is_climbing_ladder() const override { return body_.climbing_ladder(); }
+	void set_player_input(PlayerInputMap p_input, float p_value) override { set_input(int(p_input), p_value); }
 	void set_death_call_back(std::unique_ptr<BotCallBack> p_call_back) { death_call_back_ = std::move(p_call_back); }
 	void set_spawn_call_back(std::unique_ptr<BotCallBack> p_call_back) { spawn_call_back_ = std::move(p_call_back); }
 

@@ -473,6 +473,12 @@ struct FakeBot final : NullBot {
 		++executions;
 		calls->log.push_back("execute " + std::to_string(id));
 	}
+	bool climbing = false;
+	bool is_climbing_ladder() const override { return climbing; }
+	void set_player_input(PlayerInputMap p_input, float p_value) override {
+		calls->log.push_back("input " + std::to_string(id) + " " + std::to_string(int(p_input)) + " " +
+				std::to_string(int(p_value)));
+	}
 	void update_player_action(bool p_stalled) override { stalls += p_stalled ? 1 : 0; }
 	void see(double) override {
 		++seen;
@@ -851,6 +857,38 @@ TEST_SUITE("ai-port") {
 		bots.action_execute_plan(0.5);
 		CHECK(w.calls.log.empty());
 		CHECK(w.factory.bots[0]->stalls + w.factory.bots[1]->stalls + w.factory.bots[2]->stalls == stalls + 1);
+	}
+
+	TEST_CASE("BotManager: a bot climbing a ladder gets full throttle and look-up after its plan execution (OpenBF2 "
+			  "actionExecutePlan @c47317b)") {
+		AiSettings settings;
+		settings.max_bots = 2;
+		World w(settings);
+		AIMain &main = w.ai.main();
+		FakeObject body;
+		const uint32_t equipment = w.ai.factory().request_information_real(kNoHandle, &body, 1u, 0.5f, 600, 0);
+		for (FakeBot *const bot : w.factory.bots) {
+			bot->equipment = equipment;
+		}
+		CHECK(main.add_unspawned_bot(20, 1, nullptr));
+		CHECK(main.add_unspawned_bot(21, 2, nullptr));
+		BotManager &bots = main.bot_manager();
+		REQUIRE(bots.bot_count() == 2);
+		w.factory.bots[1]->climbing = true;
+		w.calls.log.clear();
+		for (int i = 0; i < 2; ++i) {
+			bots.action_execute_plan(0.01);
+		}
+		const std::string throttle = "input 1 " + std::to_string(int(PlayerInputMap::Throttle)) + " 1";
+		const std::string look = "input 1 " + std::to_string(int(PlayerInputMap::MouseLookY)) + " 1";
+		const auto at = [&](const std::string &p_line) {
+			return std::find(w.calls.log.begin(), w.calls.log.end(), p_line) - w.calls.log.begin();
+		};
+		CHECK(at("execute 1") < at(throttle));
+		CHECK(at(throttle) + 1 == at(look));
+		CHECK(size_t(at(look)) < w.calls.log.size());
+		CHECK(std::none_of(w.calls.log.begin(), w.calls.log.end(),
+				[](const std::string &p_line) { return p_line.rfind("input 0 ", 0) == 0; }));
 	}
 
 	TEST_CASE("BotManager: death, spawn, man-down and revive drive the bot as OpenBF2's IBotManager does") {

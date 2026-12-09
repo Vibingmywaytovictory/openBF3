@@ -204,12 +204,14 @@ void BotManager::action_execute_plan(double p_slice) {
 		const double start = now();
 		const bool in_budget = deadline > start;
 		if (in_budget) {
-			// STAND-IN: the pin then presses throttle and look-up for a bot on a ladder; openBF3's soldier has no ladder.
-			// Settle: follow actionExecutePlan @c47317b if ladders are built.
 			bot->plan_execution(0.0);
 			info->plan_execution_run_time += now() - start;
 			++info->plan_execution_updates;
 			executed = true;
+			if (bot->is_climbing_ladder()) {
+				bot->set_player_input(PlayerInputMap::Throttle, 1.0f);
+				bot->set_player_input(PlayerInputMap::MouseLookY, 1.0f);
+			}
 		}
 		info->priority += int(lod_full_priority_);
 		info->sensing_priority += int(lod_full_priority_);

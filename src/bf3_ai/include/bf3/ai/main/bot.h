@@ -87,6 +87,8 @@ public:
 	virtual sim::Tick firing_target_time() const = 0;
 	virtual BotCallBack *death_call_back() const = 0;
 	virtual BotCallBack *spawn_call_back() const = 0;
+	virtual bool is_climbing_ladder() const { return false; }
+	virtual void set_player_input(PlayerInputMap, float) {}
 };
 
 class BotFactory {

@@ -85,6 +85,7 @@ public:
 	virtual SeatFireSense seat_fire() { return {}; }
 	virtual float repair_urgency() const { return 1.0f; }
 	virtual void press(PlayerInputMap) {}
+	virtual bool climbing_ladder() const { return false; }
 	// WHY: a fire plan's BAPIWFire names its target's Information, which the host's sensed target answers.
 	virtual uint32_t target_information() { return kNoHandle; }
 
