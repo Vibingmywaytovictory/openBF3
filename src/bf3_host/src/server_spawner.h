@@ -17,6 +17,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -37,6 +38,7 @@ public:
 	void begin_tick() { tick_spawns_ = 0; }
 	uint32_t tick_spawns() const { return tick_spawns_; }
 	uint64_t failures() const { return failures_; }
+	uint64_t squad_search_failures() const { return squad_search_failures_; }
 
 	void ready(size_t p_slot);
 	void died(size_t p_slot, sim::Tick p_tick);
@@ -63,6 +65,8 @@ private:
 	};
 
 	void enter_at(size_t p_slot, const sim::SpawnPoint &p_point, sim::Tick p_tick);
+	std::optional<sim::Vec3> squad_search(
+			size_t p_slot, const sim::Vec3 &p_mate, uint16_t p_yaw, sim::Pose p_pose) const;
 	core::Status revive(size_t p_slot, const sim::Vec3 &p_position, uint16_t p_yaw, float p_health, sim::Tick p_tick);
 	void unspawn(size_t p_slot);
 	void on_spawn(size_t p_slot, sim::Tick p_tick, bool p_revived);
@@ -87,6 +91,7 @@ private:
 	std::vector<Placement> placements_;
 	std::vector<sim::SoldierState> live_;
 	uint64_t failures_ = 0;
+	uint64_t squad_search_failures_ = 0;
 	uint32_t tick_spawns_ = 0;
 };
 

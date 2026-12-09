@@ -52,6 +52,7 @@ public:
 	SpawnRefusal request_spawn(size_t p_slot, uint8_t p_kit, uint8_t p_spawn_choice, sim::Tick p_tick);
 	uint8_t spawn_choice_pending(size_t p_slot) const;
 	bool squad_spawn(size_t p_slot, std::span<const sim::SoldierState> p_live, sim::Vec3 &r_position, uint16_t &r_yaw);
+	bool in_combat_area(const sim::Vec3 &p_position, size_t p_slot) const;
 	void request_suicide(size_t p_slot);
 	void request_squad(size_t p_slot, const net::SquadRequest &p_request);
 	bool take_suicide(size_t p_slot);

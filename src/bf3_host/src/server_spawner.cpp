@@ -140,6 +140,25 @@ bool Spawner::spawn(size_t p_slot, size_t p_point, sim::Tick p_tick) {
 	return true;
 }
 
+// SOURCE: notes R16-RQ-squadspawn C3 and D (the search around the mate's feet in his pose; no fall-back on a miss).
+// STAND-IN: the soldier enters standing, not in the mate's pose (D's pose argument). Settle: spawning in a pose.
+// STAND-IN: the mate's own soldier frame, never a seat's vehicle (the checker's D frame). Settle: seat spawns.
+// STAND-IN: on a miss the rules have already scored the mate and the player gets no answer.
+// Settle: a refusal on a miss.
+std::optional<sim::Vec3> Spawner::squad_search(
+		size_t p_slot, const sim::Vec3 &p_mate, uint16_t p_yaw, sim::Pose p_pose) const {
+	if (world_ == nullptr || size_t(p_pose) >= sim::kPoseCount) {
+		return std::nullopt;
+	}
+	sim::SquadSpawnSearch search;
+	search.origin = p_mate;
+	search.yaw = p_yaw;
+	search.pose_height = motor_.params().poses[size_t(p_pose)].height;
+	search.radius = motor_.params().radius;
+	return sim::squad_spawn_position(
+			motor_, *world_, search, [&](const sim::Vec3 &p_at) { return match_.in_combat_area(p_at, p_slot); });
+}
+
 void Spawner::enter_at(size_t p_slot, const sim::SpawnPoint &p_point, sim::Tick p_tick) {
 	const Seat &s = slots_[p_slot];
 	const sim::SettleResult r = sim::settle_spawn(motor_, *world_, p_point, soldiers_[p_slot].state.life + 1u, p_tick);
@@ -233,6 +252,14 @@ void Spawner::apply_orders(sim::Tick p_tick, std::span<const RulesOrder> p_order
 						std::isfinite(o.position[2])) {
 					sim::SpawnPoint point;
 					point.position = o.position;
+					if (o.squad_search) {
+						const std::optional<sim::Vec3> at = squad_search(o.slot, o.position, o.yaw, o.pose);
+						if (!at) {
+							++squad_search_failures_;
+							break;
+						}
+						point.position = *at;
+					}
 					point.yaw = o.yaw;
 					point.team = slots_[o.slot].team;
 					enter_at(o.slot, point, p_tick);

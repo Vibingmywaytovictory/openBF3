@@ -4,7 +4,9 @@
 #include "bf3/sim/sim_types.h"
 #include "bf3/sim/soldier_state.h"
 
+#include <array>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -75,6 +77,24 @@ std::optional<uint16_t> find_clear_heading(const SoldierMotor &p_motor, const Co
 std::optional<Vec3> find_drop_spot(const SoldierMotor &p_motor, const CollisionWorld &p_world, float p_clearance = 50.0f, float p_grid = 5.0f);
 
 float fall_out_y(const SoldierMotor &p_motor, const CollisionWorld &p_world);
+
+// SOURCE: notes R16-RQ-squadspawn D and its checker (13 offsets along the mate's right and forward axes in this order,
+// a ray down from the pose height to world y -10, a 10 m height window after the lift).
+inline constexpr std::array<std::array<float, 2>, 13> kSquadSpawnOffsets{ { { 0.0f, -2.0f }, { 0.0f, -1.0f },
+		{ 2.0f, 0.0f }, { -2.0f, 0.0f }, { 2.0f, -1.0f }, { -2.0f, -1.0f }, { 2.0f, -2.0f }, { -2.0f, -2.0f },
+		{ 0.0f, -4.0f }, { 1.0f, 1.0f }, { -1.0f, 1.0f }, { 0.5f, 1.0f }, { -0.5f, 1.0f } } };
+inline constexpr float kSquadSpawnRayBottomY = -10.0f;
+inline constexpr float kSquadSpawnHeightWindow = 10.0f;
+
+struct SquadSpawnSearch {
+	Vec3 origin{};
+	uint16_t yaw = 0;
+	float pose_height = 0;
+	float radius = 0;
+};
+
+std::optional<Vec3> squad_spawn_position(const SoldierMotor &p_motor, const CollisionWorld &p_world,
+		const SquadSpawnSearch &p_search, const std::function<bool(const Vec3 &)> &p_in_combat_area);
 
 struct FriendlyDeath {
 	Vec3 position{};

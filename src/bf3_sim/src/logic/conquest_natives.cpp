@@ -550,6 +550,18 @@ std::span<const Deserter> ConquestNatives::deserters(uint8_t p_team) const {
 	return {};
 }
 
+// SOURCE: notes R16-RQ-squadspawn D g and its checker (an enabled area counts unless IsTeamSpecific for another team).
+bool ConquestNatives::in_combat_area(const Vec3 &p_position, uint8_t p_team) const {
+	for (const State::Area &a : state_->areas) {
+		if (a.enabled && a.data->polygon.size() >= 3 &&
+				(!a.data->params.team_specific || a.data->params.team == p_team) &&
+				polygon_contains(a.data->polygon, p_position[0], p_position[2])) {
+			return true;
+		}
+	}
+	return false;
+}
+
 std::vector<uint8_t> ConquestNatives::take_kills() {
 	std::vector<uint8_t> out;
 	out.swap(state_->kills);

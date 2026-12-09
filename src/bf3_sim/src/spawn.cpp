@@ -375,6 +375,43 @@ std::optional<Vec3> find_drop_spot(const SoldierMotor &p_motor, const CollisionW
 	return std::nullopt;
 }
 
+// INFERRED: the mate's right axis is (cos yaw, 0, -sin yaw) beside his facing (sin yaw, 0, cos yaw), and the lift
+// is along the hit's surface normal (notes R16-RQ-squadspawn D d). Settle: a note on the rows and the lift vector.
+// STAND-IN: the character fit and free-space tests (D c, D f) are the motor's standing fit, whose internals the note
+// does not decode. Settle: a note decoding both tests.
+std::optional<Vec3> squad_spawn_position(const SoldierMotor &p_motor, const CollisionWorld &p_world,
+		const SquadSpawnSearch &p_search, const std::function<bool(const Vec3 &)> &p_in_combat_area) {
+	const Vec3 &o = p_search.origin;
+	if (!finite(o) || !(p_search.pose_height >= 0.0f)) {
+		return std::nullopt;
+	}
+	const float yaw = yaw_radians(p_search.yaw);
+	const float s = JPH::Sin(yaw);
+	const float c = JPH::Cos(yaw);
+	const Vec3 right{ c, 0.0f, -s };
+	const Vec3 forward{ s, 0.0f, c };
+	for (const std::array<float, 2> &offset : kSquadSpawnOffsets) {
+		const Vec3 p{ o[0] + offset[0] * right[0] + offset[1] * forward[0], o[1],
+			o[2] + offset[0] * right[2] + offset[1] * forward[2] };
+		const float top = p[1] + p_search.pose_height;
+		if (!(top > kSquadSpawnRayBottomY)) {
+			continue;
+		}
+		StaticHit hit;
+		if (!p_world.ray(Vec3{ p[0], top, p[2] }, Vec3{ 0.0f, kSquadSpawnRayBottomY - top, 0.0f },
+					query_mask::kMovement, &hit)) {
+			continue;
+		}
+		const Vec3 at{ hit.position[0] + hit.normal[0] * p_search.radius,
+			hit.position[1] + hit.normal[1] * p_search.radius, hit.position[2] + hit.normal[2] * p_search.radius };
+		if (std::fabs(o[1] - at[1]) > kSquadSpawnHeightWindow || !p_motor.fits_standing(at) || !p_in_combat_area(p)) {
+			continue;
+		}
+		return at;
+	}
+	return std::nullopt;
+}
+
 float fall_out_y(const SoldierMotor &p_motor, const CollisionWorld &p_world) {
 	const std::shared_ptr<const StaticWorldShapes> &shapes = p_world.shapes();
 	if (shapes == nullptr || (shapes->tile_count() == 0 && shapes->terrain_count() == 0) ||

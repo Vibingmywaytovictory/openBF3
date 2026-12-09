@@ -2071,6 +2071,34 @@ TEST_SUITE("sim-motor-unit") {
 		CHECK(vault_gravity(hurdle, 36)[1] == doctest::Approx(-9.81f * 0.5f).epsilon(1e-3));
 	}
 
+	TEST_CASE("sim.motor: squad spawn search per notes R16-RQ-squadspawn D: 2 m behind the mate first (TV1), the "
+			  "next offset when the street below is more than 10 m down (TV3), refused outside every combat area") {
+		const MotorParams params = params_with(shipped_tuning());
+		Rig open = rig_of(flat_world(30.0f), params);
+		SquadSpawnSearch search;
+		search.origin = { 0.0f, 0.0f, 0.0f };
+		search.yaw = 0;
+		search.pose_height = params.poses[size_t(Pose::Stand)].height;
+		search.radius = params.radius;
+		const auto anywhere = [](const Vec3 &) { return true; };
+		const std::optional<Vec3> behind = squad_spawn_position(*open.motor, *open.world, search, anywhere);
+		REQUIRE(behind.has_value());
+		CHECK((*behind)[0] == doctest::Approx(0.0f).epsilon(1e-4));
+		CHECK((*behind)[1] == doctest::Approx(params.radius).epsilon(1e-3));
+		CHECK((*behind)[2] == doctest::Approx(-2.0f).epsilon(1e-4));
+		CHECK_FALSE(squad_spawn_position(*open.motor, *open.world, search, [](const Vec3 &) { return false; }));
+
+		std::vector<StaticTriangle> roofed = flat_world(30.0f);
+		add_box(roofed, { -1.5f, 0.0f, -1.5f }, { 1.5f, 12.0f, 1.5f });
+		Rig roof = rig_of(roofed, params);
+		search.origin = { 0.0f, 12.0f, 0.0f };
+		const std::optional<Vec3> on_roof = squad_spawn_position(*roof.motor, *roof.world, search, anywhere);
+		REQUIRE(on_roof.has_value());
+		CHECK((*on_roof)[0] == doctest::Approx(0.0f).epsilon(1e-4));
+		CHECK((*on_roof)[1] == doctest::Approx(12.0f + params.radius).epsilon(1e-3));
+		CHECK((*on_roof)[2] == doctest::Approx(-1.0f).epsilon(1e-4));
+	}
+
 	TEST_CASE("sim.motor: vault probes per notes R16-RQ-vault: reach 0.5 m x the 3D speed clamped to 1.2..5 along the "
 			  "facing, GravityPoints held after the last key and extrapolated before the first") {
 		using namespace vault_rules;

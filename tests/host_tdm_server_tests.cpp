@@ -2092,7 +2092,8 @@ TEST_SUITE("host-tdm-server") {
 		CHECK(m->rules().stats().runtime_faults == 0u);
 	}
 
-	TEST_CASE("squads: a SpawnRequest on a living squad mate deploys at the mate's nav position and scores SPAWN_SQUAD "
+	TEST_CASE("squads: a SpawnRequest on a living squad mate deploys at the R16-RQ-squadspawn search point and scores "
+			  "SPAWN_SQUAD "
 			  "for the mate; the "
 			  "requester itself, a missing index and a dead mate are refused") {
 		tdm::TdmLevel *level = tdm::load_tdm_level_once();
@@ -2135,12 +2136,16 @@ TEST_SUITE("host-tdm-server") {
 		CHECK_FALSE(is_alive(m->state(alpha.slot())));
 		CHECK(alpha.spawned.empty());
 
-		core::Result<std::unique_ptr<sim::NavQuery>> nav = sim::NavQuery::create(level->bots->nav);
-		REQUIRE_MESSAGE(nav.ok(), (nav.ok() ? std::string() : nav.error().message));
-		const sim::Vec3 mate_at = m->state(charlie.slot())->position;
-		sim::NavPolyRef poly = 0;
-		sim::Vec3 nav_at{};
-		REQUIRE((*nav)->nearest(mate_at, sim::Vec3{ 1.0f, 2.0f, 1.0f }, &poly, &nav_at));
+		const sim::SoldierState mate_state = *m->state(charlie.slot());
+		const sim::Vec3 mate_at = mate_state.position;
+		sim::SquadSpawnSearch search;
+		search.origin = mate_at;
+		search.yaw = mate_state.yaw;
+		search.pose_height = m->motor.params().poses[size_t(mate_state.pose)].height;
+		search.radius = m->motor.params().radius;
+		const std::optional<sim::Vec3> searched =
+				sim::squad_spawn_position(m->motor, *m->world, search, [](const sim::Vec3 &) { return true; });
+		REQUIRE(searched.has_value());
 		alpha.spawn_request(0, mate_choice);
 		REQUIRE(m->until([&] { return is_alive(m->state(alpha.slot())); }, 10));
 		REQUIRE(alpha.spawned.size() == 1u);
@@ -2148,12 +2153,15 @@ TEST_SUITE("host-tdm-server") {
 			return;
 		}
 		const sim::Vec3 deployed = alpha.spawned.back().state.position;
-		std::printf("squad spawn: the mate at (%.2f %.2f %.2f), its nav point (%.2f %.2f %.2f), alpha deployed at "
-					"(%.2f %.2f %.2f): %.3f m from the nav "
-					"point\n",
-				mate_at[0], mate_at[1], mate_at[2], nav_at[0], nav_at[1], nav_at[2], deployed[0], deployed[1],
-				deployed[2], distance(deployed, nav_at));
-		CHECK(distance(deployed, nav_at) <= 1.0f);
+		const float flat = std::hypot(deployed[0] - (*searched)[0], deployed[2] - (*searched)[2]);
+		const float from_mate = std::hypot(deployed[0] - mate_at[0], deployed[2] - mate_at[2]);
+		std::printf("squad spawn: the mate at (%.2f %.2f %.2f), the R16-RQ-squadspawn search point (%.2f %.2f %.2f), "
+					"alpha deployed at (%.2f %.2f %.2f): %.3f m from it flat, %.2f m from the mate\n",
+				mate_at[0], mate_at[1], mate_at[2], (*searched)[0], (*searched)[1], (*searched)[2], deployed[0],
+				deployed[1], deployed[2], flat, from_mate);
+		CHECK(flat <= 0.05f);
+		CHECK(from_mate >= 0.99f);
+		CHECK(from_mate <= 4.01f);
 		m->ticks(net::kPlayerListIntervalTicks + 2u);
 		REQUIRE(m->row(charlie.slot()) != nullptr);
 		CHECK(m->row(charlie.slot())->score == mate_score + 10);
@@ -2177,11 +2185,10 @@ TEST_SUITE("host-tdm-server") {
 		CHECK(m->until([&] { return is_alive(m->state(alpha.slot())); }, 10));
 		CHECK(alpha.spawned.size() == 2u);
 		const host::RulesStats &st = m->rules().stats();
-		std::printf("squad spawn: %llu squad spawns (%llu on the nav mesh), %llu refused for the mate\n",
-				(unsigned long long)st.squad_spawns, (unsigned long long)st.squad_spawns_on_nav,
+		std::printf("squad spawn: %llu squad spawns, %llu refused for the mate\n", (unsigned long long)st.squad_spawns,
 				(unsigned long long)st.refused[size_t(host::SpawnRefusal::SquadMate)]);
 		CHECK(st.squad_spawns == 1u);
-		CHECK(st.squad_spawns_on_nav == 1u);
+		CHECK(st.squad_spawns_on_nav == 0u);
 		CHECK(st.refused[size_t(host::SpawnRefusal::SquadMate)] == 3u);
 		CHECK(st.runtime_faults == 0u);
 	}

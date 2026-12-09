@@ -543,11 +543,27 @@ struct TdmRules::Impl {
 		return mate_ready(p_slot, mate, last_states) ? mate : kNoSquadMate;
 	}
 
-	// SOURCE: notes M-CQ3 4 (with OnlySquadLeaderSpawn the spawning player or the mate leads the squad).
+	// SOURCE: notes M-CQ3 4 (the client UI's rule: with OnlySquadLeaderSpawn the spawning player or the mate leads).
+	// STAND-IN: the server refuses for the deploy row, which does not test it, where notes R16-RQ-squadspawn A read no
+	// such test on the server. Settle: the deploy row's OnlySquadLeaderSpawn test.
 	// STAND-IN: no free-seat test for a mate in a vehicle (M-CQ3 4), as no spawn enters a seat. Settle: seat spawns.
 	bool squad_spawn_allowed(uint8_t p_slot, int p_mate) const {
 		return !config.only_squad_leader_spawn || squads.leader(p_slot) ||
 				(p_mate >= 0 && squads.leader(uint8_t(p_mate)));
+	}
+
+	// SOURCE: notes R16-RQ-squadspawn C1 and its checker (no squad spawn on a mate in a combat area's countdown).
+	bool mate_deserting(int p_mate) const {
+		const lg::ConquestNatives *conquest = natives ? natives->conquest() : nullptr;
+		if (conquest == nullptr || p_mate < 0) {
+			return false;
+		}
+		for (const lg::Deserter &d : conquest->deserters(team_of(size_t(p_mate)))) {
+			if (d.slot == uint8_t(p_mate)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	const lg::ConquestParams *conquest_params() const {
@@ -595,8 +611,9 @@ struct TdmRules::Impl {
 		if (p_spawn_choice == 0) {
 			return SpawnRefusal::None;
 		}
+		// SOURCE: notes R16-RQ-squadspawn A and its checker (a mate of the same team and the same non-zero squad).
 		const int mate = squad_mate(p_slot, p_spawn_choice);
-		if (mate == kNoSquadMate) {
+		if (mate == kNoSquadMate || mate_deserting(mate)) {
 			return SpawnRefusal::SquadMate;
 		}
 		return squad_spawn_allowed(p_slot, mate) ? SpawnRefusal::None : SpawnRefusal::NotSquadLeader;
@@ -1405,13 +1422,16 @@ core::Status TdmRules::step(uint32_t p_tick, const ServerView &p_view, const Gun
 			} else if (open && s.spawn_mate == kNoSquadMate) {
 				r_orders.push_back(RulesOrder{ RulesOrder::Kind::Spawn, uint8_t(i) });
 			} else if (open &&
-					m.mate_ready(uint8_t(i), s.spawn_mate, std::span<const sim::SoldierState>(r_states.data(), n))) {
+					m.mate_ready(uint8_t(i), s.spawn_mate, std::span<const sim::SoldierState>(r_states.data(), n)) &&
+					!m.mate_deserting(s.spawn_mate)) {
 				const sim::SoldierState &mate = r_states[size_t(s.spawn_mate)];
 				RulesOrder o;
 				o.kind = RulesOrder::Kind::SpawnAt;
 				o.slot = uint8_t(i);
-				o.position = m.squad_spawn_point(mate.position);
+				o.position = mate.position;
 				o.yaw = mate.yaw;
+				o.pose = mate.pose;
+				o.squad_search = true;
 				r_orders.push_back(o);
 				m.slots[size_t(s.spawn_mate)].score += m.tuning->score_spawn_squad;
 				++m.stats.squad_spawns;
@@ -1499,6 +1519,12 @@ uint8_t TdmRules::spawn_choice_pending(uint8_t p_slot) const {
 	return uint8_t(net::kSpawnChoiceFlag + uint8_t(impl_->slots[p_slot].spawn_flag));
 }
 
+bool TdmRules::in_combat_area(const sim::Vec3 &p_position, uint8_t p_team) const {
+	const lg::ConquestNatives *conquest = impl_->natives ? impl_->natives->conquest() : nullptr;
+	// STAND-IN: a mode with no conquest natives tests no combat area. Settle: combat areas for every mode.
+	return conquest == nullptr || conquest->in_combat_area(p_position, p_team);
+}
+
 bool TdmRules::flag_open(size_t p_point, uint8_t p_team) const {
 	return impl_->flag_open(p_point, p_team);
 }
@@ -1521,7 +1547,7 @@ bool TdmRules::take_squad_spawn(
 		return false;
 	}
 	const int mate = m.squads.mate(p_slot, uint8_t(choice - 1u));
-	if (!m.mate_ready(p_slot, mate, p_live) || !m.squad_spawn_allowed(p_slot, mate) ||
+	if (!m.mate_ready(p_slot, mate, p_live) || !m.squad_spawn_allowed(p_slot, mate) || m.mate_deserting(mate) ||
 			!m.bot_nav_main(p_live[size_t(mate)].position)) {
 		return false;
 	}

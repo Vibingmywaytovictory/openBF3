@@ -86,6 +86,7 @@ public:
 	std::optional<uint8_t> vehicle_spawner_team(uint32_t p_spawner_object) const;
 	std::span<const ConquestPointView> points() const;
 	std::span<const Deserter> deserters(uint8_t p_team) const;
+	bool in_combat_area(const Vec3 &p_position, uint8_t p_team) const;
 	std::vector<uint8_t> take_kills();
 	const ConquestStats &stats() const;
 

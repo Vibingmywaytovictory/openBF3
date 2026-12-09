@@ -82,6 +82,10 @@ bool MatchControl::squad_spawn(
 	return on() && p_slot < slots_ && rules_->take_squad_spawn(uint8_t(p_slot), p_live, r_position, r_yaw);
 }
 
+bool MatchControl::in_combat_area(const sim::Vec3 &p_position, size_t p_slot) const {
+	return !on() || p_slot >= slots_ || rules_->in_combat_area(p_position, rules_->team_of(uint8_t(p_slot)));
+}
+
 SpawnRefusal MatchControl::request_spawn(size_t p_slot, uint8_t p_kit, uint8_t p_spawn_choice, sim::Tick p_tick) {
 	return rules_->request_spawn(uint8_t(p_slot), p_kit, p_spawn_choice, p_tick);
 }

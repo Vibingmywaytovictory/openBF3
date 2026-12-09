@@ -114,6 +114,8 @@ struct RulesOrder {
 	uint16_t yaw = 0;
 	float health = 0;
 	uint8_t reviver = 0;
+	bool squad_search = false;
+	sim::Pose pose = sim::Pose::Stand;
 };
 
 enum class SpawnRefusal : uint8_t {
@@ -131,7 +133,8 @@ enum class SpawnRefusal : uint8_t {
 inline constexpr size_t kSpawnRefusalCount = 10;
 
 std::optional<net::SpawnAnswerKind> spawn_answer_of(SpawnRefusal p_refusal);
-// STAND-IN: the nav search box around a squad mate for a squad spawn's position. Settle: a note on the squad spawn point.
+// STAND-IN: the nav search box around a radio beacon for its spawn and around a bot's squad mate for a bot's squad
+// spawn, as bots walk the nav mesh only. Settle: a note on the beacon spawn point and the bot port's spawn placement.
 inline constexpr sim::Vec3 kSquadSpawnNavExtents{ 1.0f, 2.0f, 1.0f };
 
 inline constexpr uint8_t kKeepKit = 0xFF;
@@ -208,6 +211,7 @@ public:
 	void set_ping(uint8_t p_slot, uint16_t p_ms);
 	bool take_squad_spawn(
 			uint8_t p_slot, std::span<const sim::SoldierState> p_live, sim::Vec3 &r_position, uint16_t &r_yaw);
+	bool in_combat_area(const sim::Vec3 &p_position, uint8_t p_team) const;
 	const SquadTable &squads() const;
 
 	core::Status step(uint32_t p_tick, const ServerView &p_view, const Gunplay &p_gunplay, std::span<sim::SoldierState> r_states,
