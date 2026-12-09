@@ -255,7 +255,7 @@ bool ServerTrees::passes(const sim::VehicleObjectContact &p_contact) const {
 	}
 	if (p_contact.box != sim::kNoVehicleBox) {
 		const size_t t = p_contact.box;
-		if (t >= damage_.size() || !damage_[t] || !stumps_[t]) {
+		if (t >= damage_.size() || !damage_[t] || !stumps_[t] || !collision_impact(p_contact, t)) {
 			return false;
 		}
 		gp::TreeDamage probe = *damage_[t];
@@ -283,7 +283,7 @@ void ServerTrees::collide(std::span<const sim::VehicleObjectContact> p_contacts)
 	for (const sim::VehicleObjectContact &c : p_contacts) {
 		++stats_.collisions;
 		if (c.box != sim::kNoVehicleBox) {
-			if (c.box < damage_.size() && damage_[c.box]) {
+			if (c.box < damage_.size() && damage_[c.box] && collision_impact(c, c.box)) {
 				uproot(c.box, c.point);
 			}
 			continue;

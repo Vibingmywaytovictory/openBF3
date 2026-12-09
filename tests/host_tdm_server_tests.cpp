@@ -10873,6 +10873,12 @@ TEST_SUITE("host-trees-server") {
 		hit.point = add(base, 0.0f, 0.2f, 0.0f);
 		hit.velocity = { 3.0f * back[0], 0.0f, 3.0f * back[2] };
 		hit.mass = vehicles.mass(0);
+		// SOURCE: notes R13-VG-nodes N1: a physics collision reaches the tree only above 0.1 m/s relative speed.
+		sim::VehicleObjectContact resting = hit;
+		resting.velocity = { 0.05f * back[0], 0.0f, 0.05f * back[2] };
+		CHECK_FALSE(server.passes(resting));
+		server.collide(std::span<const sim::VehicleObjectContact>(&resting, 1));
+		CHECK(kinds(net::TreeBreakKind::Uproot) == 0);
 		CHECK(server.passes(hit));
 		server.collide(std::span<const sim::VehicleObjectContact>(&hit, 1));
 		CHECK(!server.passes(hit));

@@ -4069,3 +4069,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Trees: the stump box's edges and material, first-touch vehicle contacts and the contact velocity N1 reads are tagged as stand-ins and readings.
 * Trees: host.vehicles.phys.unit walks a soldier out through a dropped object's walls, and host.trees.replicate carries an uproot to a client's forest.
 * Trees: the forest neither releases nor evicts a broken tree's simulation (notes R15-VG-cull K18, K19); an uprooted tree is freed again.
+* Trees: a vehicle's contact with a stump uproots the tree only above R13-VG-nodes N1's 0.1 m/s relative speed.
