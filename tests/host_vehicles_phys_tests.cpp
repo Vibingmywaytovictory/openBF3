@@ -569,7 +569,11 @@ struct WreckBench {
 	size_t target = 0;
 	const host::LevelVehicleKind *kind = nullptr;
 
-	explicit WreckBench(const tdm::TdmLevel &p_level) {
+	std::unique_ptr<sim::CollisionWorld> world;
+	sim::SoldierMotor motor;
+	std::vector<sim::SoldierState> states = std::vector<sim::SoldierState>(net::kMaxSlots);
+
+	explicit WreckBench(const tdm::TdmLevel &p_level, bool p_friendly_fire = false) {
 		const host::LevelVehicles &lv = *p_level.shared->vehicles;
 		std::optional<size_t> found;
 		for (size_t i = 0; i < lv.spawners.size() && !found; ++i) {
@@ -587,9 +591,45 @@ struct WreckBench {
 		REQUIRE(sv.configure(vehicles, p_level.shared->static_world, 1.0f).ok());
 		host::GunplayConfig config;
 		config.mechanics_cfg = OPENBF3_MECHANICS_CFG;
+		config.friendly_fire = p_friendly_fire;
 		core::Result<std::unique_ptr<host::Gunplay>> made = host::Gunplay::create(*p_level.shared, config);
 		REQUIRE_MESSAGE(made.ok(), (made.ok() ? std::string() : made.error().message));
 		gunplay = std::move(*made);
+		core::Result<std::unique_ptr<sim::CollisionWorld>> made_world =
+				sim::CollisionWorld::create(p_level.shared->static_world);
+		REQUIRE(made_world.ok());
+		world = std::move(*made_world);
+		REQUIRE(motor.init(*world, p_level.shared->motor).ok());
+	}
+	sim::Tick seat_crew(std::span<const uint8_t> p_crew) {
+		sim::Tick t = 1;
+		for (; t <= 120; ++t) {
+			sv.spawn_due(t, nullptr);
+			REQUIRE(sv.step(t, 0, [](uint8_t) { return true; }).ok());
+		}
+		REQUIRE(sv.vehicles()[target].live);
+		const sim::Vec3 centre = sv.world()->state(sim::VehicleSlot(target)).body.com_position;
+		for (const uint8_t slot : p_crew) {
+			states[slot] = motor.spawn_state(centre, 0, 1, 1000, false);
+			sim::Command c = sim::idle_command(t, 0, 0, sim::Pose::Stand);
+			c.buttons = sim::buttons::kUse;
+			CHECK_FALSE(sv.use(slot, c, states[slot], motor, host::VehicleRider{ 1, false }).has_value());
+			REQUIRE(sv.seated(slot));
+			gunplay->on_spawn(slot, 0, 1, t);
+		}
+		return t;
+	}
+	std::vector<net::DeathEvent> deaths(sim::Tick p_tick, std::span<const sim::weapons::DamageEvent> p_damage) {
+		gunplay->step_projectiles(p_tick, states);
+		gunplay->add_damage(p_damage);
+		struct Sink final : host::CombatEventSink {
+			std::vector<net::DeathEvent> deaths;
+			void hit(const net::HitEvent &) override {}
+			void death(const net::DeathEvent &p_event) override { deaths.push_back(p_event); }
+			void detonation(const net::DetonationWire &) override {}
+		} sink;
+		gunplay->apply_rules(p_tick, states, sink);
+		return sink.deaths;
 	}
 	std::vector<sim::weapons::DamageEvent> strike(sim::Tick p_tick, uint8_t p_attacker, float p_amount) {
 		std::vector<sim::weapons::DamageEvent> damage;
@@ -608,13 +648,6 @@ struct WreckBench {
 	}
 	float disabling_step() const { return 0.5f * kind->damage.disabled_threshold * kind->damage.armor_multiplier; }
 	sim::vehicles::VehicleCondition condition() const { return sv.vehicles()[target].health.condition; }
-};
-
-struct DeathSink final : host::CombatEventSink {
-	std::vector<net::DeathEvent> deaths;
-	void hit(const net::HitEvent &) override {}
-	void death(const net::DeathEvent &p_event) override { deaths.push_back(p_event); }
-	void detonation(const net::DetonationWire &) override {}
 };
 
 }
@@ -676,28 +709,8 @@ TEST_SUITE("host-vehicles-wreck-credit") {
 		}
 		WreckBench w(*level);
 		host::ServerVehicles &sv = w.sv;
-		sim::Tick t = 1;
-		for (; t <= 120; ++t) {
-			sv.spawn_due(t, nullptr);
-			REQUIRE(sv.step(t, 0, [](uint8_t) { return true; }).ok());
-		}
-		REQUIRE(sv.vehicles()[w.target].live);
-		core::Result<std::unique_ptr<sim::CollisionWorld>> world =
-				sim::CollisionWorld::create(level->shared->static_world);
-		REQUIRE(world.ok());
-		sim::SoldierMotor motor;
-		REQUIRE(motor.init(**world, level->shared->motor).ok());
-		const sim::Vec3 centre = sv.world()->state(sim::VehicleSlot(w.target)).body.com_position;
 		const std::array<uint8_t, 2> crew{ 1, 2 };
-		std::vector<sim::SoldierState> states(net::kMaxSlots);
-		for (const uint8_t slot : crew) {
-			states[slot] = motor.spawn_state(centre, 0, 1, 1000, false);
-			sim::Command c = sim::idle_command(t, 0, 0, sim::Pose::Stand);
-			c.buttons = sim::buttons::kUse;
-			CHECK_FALSE(sv.use(slot, c, states[slot], motor, host::VehicleRider{ 1, false }).has_value());
-			REQUIRE(sv.seated(slot));
-			w.gunplay->on_spawn(slot, 0, 1, t);
-		}
+		sim::Tick t = w.seat_crew(crew);
 		std::vector<sim::weapons::DamageEvent> crew_deaths;
 		std::optional<sim::Tick> destroyed;
 		for (; t < 30000 && !destroyed; ++t) {
@@ -723,17 +736,14 @@ TEST_SUITE("host-vehicles-wreck-credit") {
 		if (!destroyed || crew_deaths.size() != crew.size()) {
 			return;
 		}
-		w.gunplay->step_projectiles(t, states);
-		w.gunplay->add_damage(crew_deaths);
-		DeathSink sink;
-		w.gunplay->apply_rules(t, states, sink);
-		REQUIRE(sink.deaths.size() == crew.size());
-		if (sink.deaths.size() != crew.size()) {
+		const std::vector<net::DeathEvent> deaths = w.deaths(t, crew_deaths);
+		REQUIRE(deaths.size() == crew.size());
+		if (deaths.size() != crew.size()) {
 			return;
 		}
 		net::CombatEvents events;
 		events.server_tick = t;
-		events.deaths = sink.deaths;
+		events.deaths = deaths;
 		size_t clamped = 99;
 		const net::ShotQuantization frame;
 		core::Result<net::CombatEvents> wire =
@@ -745,14 +755,14 @@ TEST_SUITE("host-vehicles-wreck-credit") {
 		std::printf("wreck credit: the crewed %s, disabled by no player, burnt out at tick %u: crew damage attackers "
 					"%u, %u; deaths' killers %u, %u; on the wire %zu deaths, %zu clamped\n",
 				w.kind->blueprint.c_str(), unsigned(*destroyed), unsigned(crew_deaths[0].attacker_slot),
-				unsigned(crew_deaths[1].attacker_slot), unsigned(sink.deaths[0].killer),
-				unsigned(sink.deaths[1].killer), wire->deaths.size(), clamped);
+				unsigned(crew_deaths[1].attacker_slot), unsigned(deaths[0].killer), unsigned(deaths[1].killer),
+				wire->deaths.size(), clamped);
 		CHECK(sv.vehicles()[w.target].destroyed_by == host::VehicleCredit());
 		for (const sim::weapons::DamageEvent &e : crew_deaths) {
 			CHECK(e.attacker_slot == net::kNoKiller);
 			CHECK(e.def == sim::weapons::kNoWeapon);
 		}
-		for (const net::DeathEvent &d : sink.deaths) {
+		for (const net::DeathEvent &d : deaths) {
 			CHECK(d.killer == net::kNoKiller);
 		}
 		CHECK(clamped == 0u);
@@ -760,6 +770,61 @@ TEST_SUITE("host-vehicles-wreck-credit") {
 		for (const net::DeathEvent &d : wire->deaths) {
 			CHECK(d.killer == net::kNoKiller);
 		}
+	}
+
+	TEST_CASE(
+			"vehicles: MP_007 ConquestSmall0, friendly fire on: a driver who destroys his own vehicle with no "
+			"disabler recorded dies as his own kill and his passenger with no killer (notes R16-RQ-wreck 3, 4, TV4)") {
+		tdm::TdmLevel *level = tdm::load_conquest_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		WreckBench w(*level, true);
+		host::ServerVehicles &sv = w.sv;
+		const uint8_t driver = 1, passenger = 2;
+		const std::array<uint8_t, 2> crew{ driver, passenger };
+		sim::Tick t = w.seat_crew(crew);
+		REQUIRE(sv.vehicles()[w.target].occupants[0] == driver);
+		std::vector<sim::weapons::DamageEvent> crew_deaths;
+		for (; t < 600 && w.condition() != sim::vehicles::VehicleCondition::Disabled; ++t) {
+			REQUIRE(sv.step(t, 0, [](uint8_t) { return true; }).ok());
+			w.strike(t, net::kNoKiller, w.disabling_step());
+		}
+		REQUIRE(w.condition() == sim::vehicles::VehicleCondition::Disabled);
+		const host::VehicleCredit disabler = sv.vehicles()[w.target].disabler;
+		REQUIRE(sv.step(t, 0, [](uint8_t) { return true; }).ok());
+		const float kill = 10.0f * sim::vehicles::full_vehicle_health(w.kind->damage) * w.kind->damage.armor_multiplier;
+		for (const sim::weapons::DamageEvent &e : w.strike(t, driver, kill)) {
+			if (e.target == driver || e.target == passenger) {
+				crew_deaths.push_back(e);
+			}
+		}
+		REQUIRE(crew_deaths.size() == crew.size());
+		if (crew_deaths.size() != crew.size()) {
+			return;
+		}
+		const std::vector<net::DeathEvent> deaths = w.deaths(t, crew_deaths);
+		REQUIRE(deaths.size() == crew.size());
+		if (deaths.size() != crew.size()) {
+			return;
+		}
+		const auto killer_of = [&](uint8_t p_victim) {
+			for (const net::DeathEvent &d : deaths) {
+				if (d.victim == p_victim) {
+					return d.killer;
+				}
+			}
+			return uint8_t(0);
+		};
+		std::printf("wreck credit: the %s disabled by no player (disabler slot %u), then destroyed by its driver: "
+					"credited slot %u; the driver's killer %u, the passenger's %u\n",
+				w.kind->blueprint.c_str(), unsigned(disabler.player),
+				unsigned(sv.vehicles()[w.target].destroyed_by.player), unsigned(killer_of(driver)),
+				unsigned(killer_of(passenger)));
+		CHECK(disabler == host::VehicleCredit());
+		CHECK(sv.vehicles()[w.target].destroyed_by == host::VehicleCredit{ driver, sim::weapons::kNoWeapon });
+		CHECK(killer_of(driver) == driver);
+		CHECK(killer_of(passenger) == net::kNoKiller);
 	}
 }
 
