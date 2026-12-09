@@ -154,6 +154,9 @@ TEST_SUITE("host-vehicles-phys-unit") {
 		CHECK(damage({ 5.0f, true }, glancing, false) == 0.0f);
 		CHECK(damage({ 10.0f, false }, head_on(8.0f, 8.0f), false) == 0.0f);
 		CHECK(damage({ 0.0f, false }, head_on(30.0f, 8.0f), false) == 0.0f);
+		const sim::ObstacleContact fast_glance = head_on(20.0f, 1.0f);
+		CHECK(damage({ 5.0f, true }, fast_glance, false) == doctest::Approx(35.0f));
+		CHECK(damage({ 5.0f, false }, fast_glance, false) == 0.0f);
 		CHECK(damage(tank, head_on(0.0f, 16.0f), false) == doctest::Approx(25.0f));
 		CHECK(sim::vehicles::run_over_damage(1000.0f, 0.5f, 0.0f) == doctest::Approx(500.0f));
 		CHECK(sim::vehicles::run_over_damage(1000.0f, 0.5f, 500.0f) == 0.0f);
