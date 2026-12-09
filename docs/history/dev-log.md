@@ -4024,3 +4024,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Surfaces: full-surface target 3 takes the normal-mapped normal (R15-EN-surfaces S5 and S7), formed in the fragment from the same normal_tex sample Godot maps after it; render.programs checks the bark program.
 * Surfaces: a mesh instance samples its object probe at its MeshSet's stored box centre (baked linear part applied) instead of the uploaded surfaces' merged box (R15-EN-object-probe P1, C3; the box identity INFERRED); render.programs checks the rock wall's slot and rows.
 * Surfaces: a light-mapped draw writes its light map at full weight whatever the probe switch (R15-EN-surfaces S2), so a level with LightProbeEnable off and LightMapsEnable on keeps its mesh light maps; render.programs checks the branch.
+* Surfaces: the global-probe fallback names the terrain-scatter meshes (R15-EN-object-probe P9, owner inferred in C13) beside the vehicle looks.

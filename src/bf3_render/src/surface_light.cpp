@@ -342,7 +342,9 @@ std::string surface_light_map_branch() {
 // probe max(0, row . (n, 1)); target 3 is the light pass's whole ambient in the skyVis pass (S10).
 // INFERRED: a light-mapped instance's draw whose shader has no LightMap variant takes its probe instead.
 // Settle: such a draw read (notes R15-EN-surfaces checker C1 left it unexamined).
-// STAND-IN: a draw no object slot was sampled for (vehicle looks) takes the level's global probe.
+// INFERRED: terrain-scatter meshes take the global probe (notes R15-EN-object-probe P9; its owner inferred in C13).
+// Settle: the meshes that terrain-module pass draws, named.
+// STAND-IN: other draws no object slot was sampled for (vehicle looks) take the level's global probe too.
 // Settle: per-object slots for the dynamic owners (notes R15-EN-object-probe checker C4 left them unconfirmed).
 std::string surface_light_fragment(std::string_view p_normal, bool p_light_map) {
 	const std::string r(kObjectProbeInstance[0]), g(kObjectProbeInstance[1]), b(kObjectProbeInstance[2]);
