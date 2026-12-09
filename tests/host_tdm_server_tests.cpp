@@ -11173,4 +11173,294 @@ TEST_SUITE("host-trees-game") {
 		CHECK(split.stats().damaging_hits == 2u);
 		tdm::check_install_unchanged(*level);
 	}
+
+	// SOURCE: notes R15-VG-break-vectors BV2 and R13-VG-nodes N1 and N4: an MBT shell's direct hit (M 75) breaks node 3
+	// with impulse 4000, as does a hull meeting a tree above multiplier x m x s x 0.0005 = 2.
+	TEST_CASE("host.trees.game: on MP_007, after an in-place round restart rebuilds the vehicle world, a peer drives a "
+			  "tank into a tree, whose collision through the server's vehicle contacts breaks it while the tank drives "
+			  "on; after a second restart the tank drives through the broken trunk's place; another tank's shell "
+			  "breaks a beech by its direct hit") {
+		tdm::TdmLevel *level = tdm::load_conquest_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		const gp::LevelTrees &trees = *level->shared->trees;
+		const host::LevelVehicles &lv = *level->shared->vehicles;
+		const std::optional<uint16_t> cannon = tank_cannon(lv);
+		REQUIRE(cannon);
+		std::unique_ptr<Match> m = start_match(*level, false, 81u, 0, 1);
+		tdm::ScriptedPeer &p = m->join("driver");
+		p.ready();
+		REQUIRE(wait_in_round(*m));
+		REQUIRE(m->until([&] { return is_alive(m->state(p.slot())); }, 600));
+		const uint8_t slot = uint8_t(p.slot());
+
+		VehicleWatch watch;
+		TreeWatch seen;
+		const auto step = [&] {
+			m->tick();
+			watch.take(m->out, p.peer());
+			seen.take(m->out, p.peer());
+		};
+		for (int t = 0; t < 900; ++t) {
+			step();
+		}
+		std::vector<sim::Vec3> parked;
+		for (const net::VehicleWire &w : watch.latest) {
+			parked.push_back(w.state.body.com_position);
+		}
+		const auto trees_near = [&](const sim::Vec3 &p_at, bool p_beech, float p_reach) {
+			std::vector<std::pair<float, size_t>> near;
+			for (size_t t = 0; t < trees.trees.size(); ++t) {
+				const gp::TreePlacement &placed = trees.trees[t];
+				const float r = horizontal(placed.transform.trans, p_at);
+				const bool breakable = trees.rigs[placed.rig] != nullptr && trees.breaks[placed.rig] &&
+						!trees.breaks[placed.rig]->constraint_stem_b1 &&
+						!gp::tree_breakable_nodes(*trees.rigs[placed.rig]).empty();
+				if ((p_beech ? beech_like(trees, t) : breakable) && r > 12.0f && r < p_reach) {
+					near.emplace_back(r, t);
+				}
+			}
+			std::sort(near.begin(), near.end());
+			return near;
+		};
+		const auto beeches_near = [&](const sim::Vec3 &p_at) { return trees_near(p_at, true, 150.0f); };
+		const auto ahead_lanes = [&](uint16_t p_spawner, const sim::Vec3 &p_at, const std::array<float, 2> &p_bow) {
+			std::vector<sim::Vec3> others;
+			for (const net::VehicleWire &o : watch.latest) {
+				if (o.spawner != p_spawner) {
+					others.push_back(o.state.body.com_position);
+				}
+			}
+			std::vector<size_t> out;
+			for (const auto &[r, t] : trees_near(p_at, false, 70.0f)) {
+				const sim::Vec3 &base = trees.trees[t].transform.trans;
+				const float bearing =
+						wrap_angle(std::atan2(base[0] - p_at[0], base[2] - p_at[2]) - std::atan2(p_bow[0], p_bow[1]));
+				if (!seen.of(uint32_t(trees.objects[t]), net::TreeBreakKind::Break) &&
+						std::fabs(bearing) < 60.0f * core::kDegToRadF &&
+						drive_lane_clear(*m->world, p_at, base, uint32_t(trees.objects[t]), others)) {
+					out.push_back(t);
+				}
+			}
+			return out;
+		};
+		struct Lane {
+			uint16_t spawner = 0;
+			sim::Vec3 at{};
+			size_t tree = 0;
+		};
+		std::optional<Lane> first_lane;
+		for (const net::VehicleWire &w : watch.latest) {
+			const host::LevelVehicleKind &k = lv.kinds[lv.spawners[w.spawner].kind];
+			if (k.model == nullptr || !(host::land_tracked(*k.model) || host::land_jeep(*k.model)) ||
+					!parked_upright(w.state.body.rotation, w.state.body.linear_velocity)) {
+				continue;
+			}
+			const std::vector<size_t> found =
+					ahead_lanes(w.spawner, w.state.body.com_position, heading_of(w.state.body.rotation));
+			std::printf("host.trees.game: %s of spawner %u: %zu clear lanes ahead to breakable trees\n",
+					k.blueprint.c_str(), unsigned(w.spawner), found.size());
+			if (!first_lane && !found.empty()) {
+				first_lane = Lane{ w.spawner, w.state.body.com_position, found.front() };
+			}
+		}
+		REQUIRE(first_lane);
+		std::optional<uint16_t> tank;
+		std::optional<size_t> shell;
+		for (const net::VehicleWire &w : watch.latest) {
+			if (tank || w.spawner == first_lane->spawner || !carries(lv.kinds[lv.spawners[w.spawner].kind], *cannon) ||
+					!parked_upright(w.state.body.rotation, w.state.body.linear_velocity)) {
+				continue;
+			}
+			const sim::Vec3 gun = add(w.state.body.com_position, 0.0f, 1.1f, 0.0f);
+			for (const auto &[r, t] : beeches_near(w.state.body.com_position)) {
+				const sim::Vec3 trunk = add(trees.trees[t].transform.trans, 0.0f, 1.5f, 0.0f);
+				sim::StaticHit h;
+				if (!shell && r > 20.0f && t != first_lane->tree &&
+						m->world->ray(gun, { trunk[0] - gun[0], trunk[1] - gun[1], trunk[2] - gun[2] },
+								sim::query_mask::kProjectile, &h) &&
+						h.object == uint32_t(trees.objects[t])) {
+					shell = t;
+					tank = w.spawner;
+				}
+			}
+		}
+		REQUIRE(tank);
+		uint16_t spawner = first_lane->spawner;
+
+		int8_t forward = 0, right = 0;
+		uint16_t aim_yaw = 0;
+		int16_t aim_pitch = 0;
+		bool fire = false;
+		sim::Tick use_at = 0;
+		uint16_t toward_hull = 0;
+		m->scripts[0] = [&](sim::Tick p_tick, const sim::SoldierState &p_state) {
+			sim::Command c =
+					sim::idle_command(p_tick, p_tick <= use_at ? toward_hull : aim_yaw, aim_pitch, p_state.target_pose);
+			if (p_tick == use_at) {
+				c.buttons |= sim::buttons::kUse;
+			}
+			if (fire) {
+				c.buttons |= sim::buttons::kFire;
+			}
+			c.move_forward = forward;
+			c.move_right = right;
+			return c;
+		};
+		const auto board = [&] {
+			const host::LevelVehicleKind &kind = lv.kinds[lv.spawners[spawner].kind];
+			const sim::Vec3 at = watch.of(spawner)->state.body.com_position;
+			const sim::Vec3 beside = ground_at(*m->world, at[0] + 0.6f * kind.entry_radius, at[2], at[1] + 5.0f);
+			toward_hull = facing(beside, at);
+			m->teleport(p, beside, toward_hull);
+			REQUIRE(m->until([&] { return horizontal(m->state(p.slot())->position, beside) < 0.5f; }, 30));
+			use_at = m->now() + kUseLead;
+			for (int k = 0; k < 60; ++k) {
+				step();
+				const net::VehicleWire *w = watch.of(spawner);
+				if (w != nullptr && w->occupants[0] == slot) {
+					return true;
+				}
+			}
+			return false;
+		};
+		// WHY: the steering sign is learned from the hull's own turn, so the pursuit needs no handedness assumption.
+		float sign = 1.0f;
+		const auto ram = [&](size_t p_tree) {
+			const uint32_t object = uint32_t(trees.objects[p_tree]);
+			const sim::Vec3 base = trees.trees[p_tree].transform.trans;
+			const sim::Vec3 start = m->server.vehicle_state(spawner)->body.origin;
+			const sim::Vec3 lane{ base[0] - start[0], 0.0f, base[2] - start[2] };
+			const float reach = horizontal(base, start);
+			float last_error = 0.0f;
+			int checked = 0;
+			for (int k = 0; k < 2400; ++k) {
+				const sim::VehicleBodyState b = m->server.vehicle_state(spawner)->body;
+				const std::array<float, 2> bow = heading_of(b.rotation);
+				const float along = ((b.origin[0] - start[0]) * lane[0] + (b.origin[2] - start[2]) * lane[2]) / reach;
+				if (seen.of(object, net::TreeBreakKind::Break) && along > reach + 5.0f) {
+					break;
+				}
+				const sim::Vec3 goal = along < reach ? base : add(start, lane[0] * 2.0f, 0.0f, lane[2] * 2.0f);
+				const float error = wrap_angle(
+						std::atan2(goal[0] - b.origin[0], goal[2] - b.origin[2]) - std::atan2(bow[0], bow[1]));
+				if (++checked == 45 && std::fabs(error) > std::fabs(last_error) + 2.0f * core::kDegToRadF) {
+					sign = -sign;
+				}
+				if (checked == 1) {
+					last_error = error;
+				}
+				right = int8_t(std::clamp(sign * error * 200.0f, -127.0f, 127.0f));
+				forward = 127;
+				step();
+			}
+			forward = 0;
+			right = 0;
+			const sim::Vec3 end = m->server.vehicle_state(spawner)->body.origin;
+			return ((end[0] - start[0]) * lane[0] + (end[2] - start[2]) * lane[2]) / reach - reach;
+		};
+
+		const auto leave = [&] {
+			use_at = m->now() + kUseLead;
+			for (int k = 0; k < 60; ++k) {
+				step();
+				const net::VehicleWire *w = watch.of(spawner);
+				if (w != nullptr && w->occupants[0] != slot) {
+					return true;
+				}
+			}
+			return false;
+		};
+
+		const auto restart = [&] {
+			m->server.restart_round();
+			REQUIRE(m->until([&] { return is_alive(m->state(p.slot())); }, 900));
+			for (int k = 0; k < 1800; ++k) {
+				const net::VehicleWire *w = watch.of(spawner);
+				if (w != nullptr && horizontal(w->state.body.com_position, first_lane->at) < 1.0f &&
+						parked_upright(w->state.body.rotation, w->state.body.linear_velocity)) {
+					return true;
+				}
+				step();
+			}
+			return false;
+		};
+		const size_t first = first_lane->tree;
+		const uint32_t first_object = uint32_t(trees.objects[first]);
+		const gp::TreePlacement &first_placed = trees.trees[first];
+		const std::vector<uint32_t> breakable = gp::tree_breakable_nodes(*trees.rigs[first_placed.rig]);
+
+		REQUIRE(restart());
+		REQUIRE(board());
+		const host::ServerTreeStats s0 = m->server.stats().trees;
+		const float past_first = ram(first);
+		const host::ServerTreeStats s1 = m->server.stats().trees;
+		const std::optional<net::TreeBreakWire> rammed = seen.of(first_object, net::TreeBreakKind::Break);
+		std::printf("host.trees.game: after a restart, tree %zu (object %u) at (%.2f %.2f %.2f) rammed from (%.2f %.2f "
+					"%.2f): %llu vehicle contacts, %llu breaks, the vehicle %.1f m past it\n",
+				first, first_object, double(first_placed.transform.trans[0]), double(first_placed.transform.trans[1]),
+				double(first_placed.transform.trans[2]), double(first_lane->at[0]), double(first_lane->at[1]),
+				double(first_lane->at[2]), (unsigned long long)(s1.collisions - s0.collisions),
+				(unsigned long long)(s1.breaks - s0.breaks), double(past_first));
+		CHECK(s1.collisions > s0.collisions);
+		REQUIRE(rammed);
+		CHECK(std::find(breakable.begin(), breakable.end(), uint32_t(rammed->node)) != breakable.end());
+		CHECK(past_first > 4.0f);
+
+		REQUIRE(restart());
+		REQUIRE(board());
+		const float through = ram(first);
+		const host::ServerTreeStats s2 = m->server.stats().trees;
+		std::printf("host.trees.game: after a second restart the vehicle drove %.1f m past the broken tree %zu's "
+					"trunk, %llu breaks\n",
+				double(through), first, (unsigned long long)(s2.breaks - s1.breaks));
+		CHECK(through > 4.0f);
+		CHECK(s2.breaks == s1.breaks);
+		CHECK(seen.count(first_object, net::TreeBreakKind::Break) == 1u);
+
+		REQUIRE(leave());
+		for (sim::Tick k = 0; k < kUseGap; ++k) {
+			step();
+		}
+		spawner = *tank;
+		REQUIRE(board());
+		const size_t shelled = *shell;
+		const uint32_t shelled_object = uint32_t(trees.objects[shelled]);
+		const sim::Vec3 hull = m->server.vehicle_state(spawner)->body.origin;
+		const sim::Vec3 gun = add(hull, 0.0f, 1.1f, 0.0f);
+		const sim::Vec3 trunk = add(trees.trees[shelled].transform.trans, 0.0f, 1.5f, 0.0f);
+		std::printf("host.trees.game: beech %zu (object %u) %.1f m from the tank, the shell aimed at its trunk\n",
+				shelled, shelled_object, double(horizontal(gun, trunk)));
+		const float dx = trunk[0] - gun[0], dy = trunk[1] - gun[1], dz = trunk[2] - gun[2];
+		aim_yaw = sim::quantize_yaw(std::atan2(dx, dz));
+		aim_pitch = sim::quantize_pitch(std::atan2(dy, std::sqrt(dx * dx + dz * dz)));
+		for (int k = 0; k < 150; ++k) {
+			step();
+		}
+		const host::GameServerStats before = m->server.stats();
+		fire = true;
+		for (int k = 0; k < 4; ++k) {
+			step();
+		}
+		fire = false;
+		for (int k = 0; k < 120; ++k) {
+			step();
+		}
+		const host::GameServerStats after = m->server.stats();
+		const std::optional<net::TreeBreakWire> shelled_break = seen.of(shelled_object, net::TreeBreakKind::Break);
+		std::printf("host.trees.game: shell: %llu vehicle shots, %llu explosion hits, %llu damaging hits, %llu "
+					"breaks, the target %s\n",
+				(unsigned long long)(after.vehicle_shots - before.vehicle_shots),
+				(unsigned long long)(after.trees.explosion_hits - before.trees.explosion_hits),
+				(unsigned long long)(after.trees.damaging_hits - before.trees.damaging_hits),
+				(unsigned long long)(after.trees.breaks - before.trees.breaks), shelled_break ? "broken" : "standing");
+		CHECK(after.vehicle_shots == before.vehicle_shots + 1u);
+		CHECK(after.trees.damaging_hits == before.trees.damaging_hits + 1u);
+		REQUIRE(shelled_break);
+		CHECK(shelled_break->node == 3);
+		CHECK(length3(shelled_break->impulse) == doctest::Approx(4000.0f).epsilon(1e-4));
+		CHECK(after.trees.part_failures == 0u);
+		tdm::check_install_unchanged(*level);
+	}
 }
