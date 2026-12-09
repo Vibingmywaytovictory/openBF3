@@ -129,9 +129,9 @@ struct WeaponLockState {
 	LockState secondary;
 
 	bool locked() const { return primary.locked || secondary.locked; }
-	uint32_t target() const {
-		return primary.locked ? primary.target : (secondary.locked ? secondary.target : kNoLockTarget);
-	}
+	// SOURCE: notes R16-GD-lock B and its checker (the weapon's target is the primary's if it has one, else the
+	// secondary's).
+	uint32_t target() const { return primary.target != kNoLockTarget ? primary.target : secondary.target; }
 };
 
 void step_weapon_lock(const LockingSimDef &p_def, WeaponLockState &r_state, const LockAim &p_aim, SimTime p_dt,

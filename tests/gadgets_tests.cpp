@@ -815,6 +815,39 @@ TEST_SUITE("gadgets-unit") {
 		CHECK(s.target == 5u);
 	}
 
+	TEST_CASE("lock: the weapon's current target is the primary controller's target while it has one, else the "
+			  "secondary's (notes R16-GD-lock B): a Javelin locking a far painted tank aims there even when the "
+			  "secondary has locked a near unpainted one") {
+		LockingSimDef def;
+		def.present = true;
+		def.homing = true;
+		def.primary = lock_controller(1.5, 1.0, 0.5, 0.06);
+		def.primary.zoom_locks = { LockType::Never, LockType::LaserPainted };
+		def.primary.zoom_lock_count = 2;
+		def.secondary = lock_controller(2.25, 1.0, 0.5, 0.06);
+		def.secondary.zoom_locks = { LockType::Never, LockType::Radar };
+		def.secondary.zoom_lock_count = 2;
+		LockAim aim;
+		aim.team = 1;
+		aim.zoom = 1;
+		LockCandidate near = candidate_at(3, off_axis(1.0f, 100.0f));
+		WeaponLockState w;
+		for (int i = 0; i < 90 && !w.secondary.locked; ++i) {
+			step_weapon_lock(def, w, aim, kUpdate, std::vector<LockCandidate>{ near }, nullptr);
+		}
+		REQUIRE(w.secondary.locked);
+		CHECK(w.target() == 3u);
+		LockCandidate far = candidate_at(5, off_axis(-1.0f, 450.0f));
+		far.painted = true;
+		step_weapon_lock(def, w, aim, kUpdate, std::vector<LockCandidate>{ near, far }, nullptr);
+		step_weapon_lock(def, w, aim, kUpdate, std::vector<LockCandidate>{ near, far }, nullptr);
+		REQUIRE(w.primary.target == 5u);
+		CHECK_FALSE(w.primary.locked);
+		CHECK(w.secondary.locked);
+		CHECK(w.locked());
+		CHECK(w.target() == 5u);
+	}
+
 	TEST_CASE(
 			"lock: R-G5 and R3-G5 E candidates: inside AcceptanceAngle and RayLength, beyond 10 m, in front, of "
 			"another team, occupied or LockOnEmptyVehicles, a signature above 1e-6 for the zoom level's LockType; the "
