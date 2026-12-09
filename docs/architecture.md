@@ -26,7 +26,8 @@ Lower libraries never include higher ones. Arrows read "links".
 bf3_core                       install, containers, EBX, cache, res/ant/audio asset decoders, gameplay tables,
   ^    ^                       level traversal, logic graph, UI (SWF, fonts, text, HUD model, minimap)
   |    |
-  |  bf3_anim                  skeletons, poses, clips, skinning, crowd evaluator, viewmodel animation
+  |  bf3_anim                  skeletons, poses, clips, skinning, crowd evaluator, viewmodel animation,
+  |                            ANT state flows and their blend laws (ant_graph, ant_flow, ant_blend)
   |    ^
   |  bf3_render                mesh/texture/material preparation, level scene, viewmodel set (uses anim)
   |
@@ -172,6 +173,9 @@ These are structural, known, and listed so nobody mistakes them for design inten
   the HUD and the nametags (drawn by `Bf3NativeHud` through `NativeTags`, `native_tags.cpp`) guess or stand in for is
   in the `INFERRED:` and `STAND-IN:` comments of `hud_messages.cpp`, `hud_message.cpp`, `icon3d_placement.cpp`,
   `minimap.cpp`, `hud_widgets.h`, `hud_icons.h`, `squad_list.cpp` and `native_hud.cpp`.
+* The ANT state-flow evaluator (`ant_flow.cpp` over `ant_graph.cpp` and `ant_blend.cpp`) runs only in the rows; the
+  game plays chosen clips: 3P locomotion, layers and masks, per-DOF TimeScaleBlend curves, VBR clips and root motion
+  are not evaluated.
 * The grenade throw's state flows are read from the data (1P `read_hold_release_flow`, 3P `read_throw_flow_3p`), but
   their transitions use fixed crossfades, not the data's blend assets (the `STAND-IN:` comments in `viewmodel_anim.h`
   and `crowd_eval.h`), and only the 3P stand items are loaded: crouch, prone and MP_Quickthrow are not.

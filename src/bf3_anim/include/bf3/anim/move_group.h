@@ -4,6 +4,7 @@
 #include "bf3/core/ant/ant_library.h"
 #include "bf3/core/ant/ant_package.h"
 #include "bf3/core/ant/gd_archive.h"
+#include "bf3/core/gameplay/work_budget.h"
 #include "bf3/core/result.h"
 
 #include <array>
@@ -79,6 +80,11 @@ struct AntClipRoute {
 	std::vector<AntEventTag> event_tags;
 	std::vector<AntFloatStateTag> float_tags;
 };
+
+core::Result<core::ant::GdStruct> find_static(const core::ant::AntLibrary &p_library, std::string_view p_type,
+		std::string_view p_name, core::gameplay::WorkBudget &r_budget);
+
+core::Result<core::ant::GdStruct> find_ant_ref(const core::ant::AntLibrary &p_library, uint32_t p_ant_ref_asset_id);
 
 core::Result<AntClipRoute> route_ant_controller(const core::ant::AntLibrary &p_library, const core::ant::AntPackage &p_from, const core::ant::GdGuid &p_controller,
 		const ChooserIndices &p_indices);

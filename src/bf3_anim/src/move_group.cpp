@@ -37,6 +37,8 @@ std::string label(const GdStruct &p_s) {
 
 using bf3::core::finite;
 
+}
+
 core::Result<GdStruct> find_static(const AntLibrary &p_library, std::string_view p_type, std::string_view p_name, core::gameplay::WorkBudget &r_budget) {
 	const AntPackage *stat = p_library.static_package();
 	if (stat == nullptr) {
@@ -59,6 +61,32 @@ core::Result<GdStruct> find_static(const AntLibrary &p_library, std::string_view
 	}
 	return found;
 }
+
+core::Result<GdStruct> find_ant_ref(const AntLibrary &p_library, uint32_t p_ant_ref_asset_id) {
+	const AntPackage *stat = p_library.static_package();
+	const std::string where = "AntRef " + std::to_string(p_ant_ref_asset_id);
+	if (stat == nullptr) {
+		return core::make_error(where + ": the library has no static package");
+	}
+	if ((p_ant_ref_asset_id & 0xFFFF0000u) != kAntRefHigh) {
+		return core::make_error(where + ": not an s_basicassets AntRef");
+	}
+	GdStruct found;
+	uint32_t hits = 0;
+	for (size_t i = 0; i < stat->object_count(); ++i) {
+		const GdStruct o = stat->object(i);
+		if ((o.guid().index() & 0xFFFFu) == (p_ant_ref_asset_id & 0xFFFFu)) {
+			++hits;
+			found = o;
+		}
+	}
+	if (hits != 1) {
+		return core::make_error(where + ": " + std::to_string(hits) + " objects (must be exactly one)");
+	}
+	return found;
+}
+
+namespace {
 
 bool signal_default(const AntLibrary &p_library, const AntPackage &p_from, const GdGuid &p_signal, bool &r_value) {
 	const GdStruct s = p_library.resolve(p_from, p_signal);

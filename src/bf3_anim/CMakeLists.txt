@@ -56,3 +56,12 @@ target_sources(bf3_anim PRIVATE
     src/vault_anim.cpp
     include/bf3/anim/vault_anim.h
 )
+
+target_sources(bf3_anim PRIVATE
+    src/ant_blend.cpp
+    src/ant_graph.cpp
+    src/ant_flow.cpp
+    include/bf3/anim/ant_blend.h
+    include/bf3/anim/ant_graph.h
+    include/bf3/anim/ant_flow.h
+)
