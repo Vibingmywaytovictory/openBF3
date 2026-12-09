@@ -2008,6 +2008,11 @@ private:
 	// and the light-map-capable ones the light map too; simple surfaces take the fixup's global probe instead.
 	bool full_surface() const { return request_.target == ProgramTarget::Deferred && !probe_ && !page_normal_; }
 
+	// SOURCE: notes R15-EN-object-probe P9 and checker C13: the terrain module's mesh pass binds the global probe.
+	// INFERRED: the terrain-atlas-normal programs that are not simple surfaces are that pass's scatter meshes.
+	// Settle: the meshes the terrain module's pass draws, named (notes R15-EN-object-probe C13).
+	bool page_surface() const { return request_.target == ProgramTarget::Deferred && !probe_ && page_normal_; }
+
 	bool face_blind() const {
 		return request_.target == ProgramTarget::Deferred && request_.double_sided && !page_normal_ &&
 				std::none_of(ps_.inputs.begin(), ps_.inputs.end(),
@@ -2024,7 +2029,7 @@ private:
 		}
 		return light_pass_head() + (translucent_ ? light_pass_translucency_head() : std::string()) +
 				(probe_ ? light_pass_probe_head() : std::string()) +
-				(full_surface() ? surface_light_head() : std::string()) +
+				(full_surface() || page_surface() ? surface_light_head() : std::string()) +
 				R"(uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool has_normal = false;
 uniform int normal_uv = 0;
@@ -2035,7 +2040,7 @@ uniform float roughness_value = 0.6;
 
 	core::Result<std::string> vertex_stage() {
 		std::string declarations, body;
-		if (full_surface()) {
+		if (full_surface() || page_surface()) {
 			body += surface_light_vertex();
 		}
 		if (clip_) {
@@ -2069,7 +2074,8 @@ uniform float roughness_value = 0.6;
 		if (request_.target == ProgramTarget::Deferred && page_normal_) {
 			return "\tALBEDO = o1.xyz * o1.xyz;\n" + gloss +
 					"\tNORMAL = normalize((VIEW_MATRIX * vec4(o0.xyz * 2.0 - 1.0, 0.0)).xyz);\n" +
-					(probe_ ? light_pass_probe() : std::string());
+					(probe_ ? light_pass_probe() : std::string()) +
+					(page_surface() ? surface_light_fragment("NORMAL", false) : std::string());
 		}
 		// SOURCE: notes R15-EN-surfaces S5 and S7, checker C2: target 3 takes the per-pixel normal after normal
 		// mapping.

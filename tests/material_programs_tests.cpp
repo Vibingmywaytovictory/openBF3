@@ -721,6 +721,8 @@ struct LevelCensus {
 	std::vector<std::string> hidden;
 	std::set<std::string> through_programs;
 	GlobalProbe probe;
+	size_t lit = 0, target3 = 0, blended_lit = 0;
+	std::vector<std::string> sky_kept;
 };
 
 LevelCensus level_census(const std::shared_ptr<bf3::core::Install> &p_install, const char *p_level) {
@@ -761,6 +763,18 @@ LevelCensus level_census(const std::shared_ptr<bf3::core::Install> &p_install, c
 			continue;
 		}
 		++out.drawn;
+		const std::string code = mat.program >= 0 ? plan->programs[size_t(mat.program)]->translated.code
+												  : look_generic_code(look_generic_index(mat, false));
+		if (uses_light_pass(code)) {
+			++out.lit;
+			if (replaces_sky_ambient(code)) {
+				++out.target3;
+			} else if (mat.blend) {
+				++out.blended_lit;
+			} else {
+				out.sky_kept.push_back(to_lower_ascii(mat.slot.shader));
+			}
+		}
 		if (mat.program >= 0) {
 			++out.programs;
 			out.through_programs.insert(
@@ -930,6 +944,15 @@ TEST_SUITE("render-programs") {
 			if (std::string_view(kCensusLevels[i]) == "MP_Subway") {
 				CHECK(probe.databases.size() == 2);
 				CHECK((chosen != nullptr && chosen->partner == "levels/mp_subway/lighting/mp_subway_static_2"));
+			}
+			std::printf(
+					"render.programs %s: %zu lit drawn materials, %zu take target 3 in place of Godot's sky ambient, "
+					"%zu blended keep it, %zu others keep it\n",
+					kCensusLevels[i], c.lit, c.target3, c.blended_lit, c.sky_kept.size());
+			// SOURCE: notes R15-EN-surfaces S3, S10 and checker C5, C11: every G-buffer draw writes target 3, the whole
+			// ambient of the light pass on these Enlighten-on levels.
+			for (const std::string &kept : c.sky_kept) {
+				FAIL_CHECK(kCensusLevels[i], " draws ", kept, " with Godot's sky ambient");
 			}
 			std::printf("render.programs %s: %zu drawn materials, %zu through their programs (%zu forward), %zu plain, "
 						"%zu draw a mask as "
