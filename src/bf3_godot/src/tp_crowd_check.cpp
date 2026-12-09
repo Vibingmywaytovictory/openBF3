@@ -54,7 +54,12 @@ struct Kill {
 	bool explosion;
 	const char *name;
 	const char *clip;
+	uint8_t impact_type = core::gameplay::kNoDeathImpactType;
 };
+
+// SOURCE: notes R16-RQ-impacttype TV1 (a last survived buckshot hit is ImpactType 4, the standing table's shotgun
+// rows).
+constexpr uint8_t kBuckshotImpact = 4;
 
 // INFERRED: a still soldier at RandomValue 2^-24 takes the threshold-0 clip (notes R12-DT-clips D3 to D5, TV3).
 // Settle: LinearSignalChooserPolicyAsset's pick traced (D5 leaves the threshold rule open).
@@ -65,6 +70,8 @@ constexpr Kill kKills[] = {
 	{ 10, 0, core::gameplay::DeathHitDirection::Back, false, "standing, shot from behind", "Death_StandBack1" },
 	{ 4, kThrower, core::gameplay::DeathHitDirection::Left, true, "standing, killed by an explosion",
 			"Explosion_Death_Stand1" },
+	{ 3, 6, core::gameplay::DeathHitDirection::Back, false, "standing, buckshot from behind",
+			"Death_Stand_Back_Body_Shotgun", kBuckshotImpact },
 };
 
 bool killed(size_t p_k) {
@@ -304,6 +311,7 @@ void Bf3TpCrowdCheck::scripted_frame(double p_t, std::vector<host::PresentedSold
 			record.valid = true;
 			record.direction = kill.direction;
 			record.explosion = kill.explosion;
+			record.impact_type = kill.impact_type;
 			present::set_death_record(r_events.back(), record);
 		}
 	}
@@ -387,8 +395,8 @@ void Bf3TpCrowdCheck::check_at(double p_t) {
 		}
 		row("t 3.2 s: a death clip played alone, then handed its motion to the ragdoll", handed_off,
 				handed_off ? "yes" : "no clip phase before the ragdoll");
-		row("t 3.2 s: five ragdolls, none failed",
-				st.ragdolls == 5 && st.ragdolls_started == 5 && st.ragdoll_failures == 0,
+		row("t 3.2 s: six ragdolls, none failed",
+				st.ragdolls == 6 && st.ragdolls_started == 6 && st.ragdoll_failures == 0,
 				fmt("%u in the world, %llu started, %llu failed", st.ragdolls, (unsigned long long)st.ragdolls_started,
 						(unsigned long long)st.ragdoll_failures));
 	} else if (std::fabs(p_t - (kDeathAt + double(kCorpseSeconds) - 0.05)) < kStep * 0.5) {
@@ -405,11 +413,11 @@ void Bf3TpCrowdCheck::check_at(double p_t) {
 	} else if (std::fabs(p_t - 4.6) < kStep * 0.5) {
 		row("t 4.6 s: the thrown M67 plays the 3P release", st.throwing == 1, fmt("%u throwing", st.throwing));
 	} else if (std::fabs(p_t - kHiddenAt) < kStep * 0.5) {
-		row(fmt("t %.1f s: four dead soldiers hidden after %.0f s, the revived one drawn", p_t, double(kCorpseSeconds)),
-				st.soldiers == 8, fmt("%u", st.soldiers));
+		row(fmt("t %.1f s: five dead soldiers hidden after %.0f s, the revived one drawn", p_t, double(kCorpseSeconds)),
+				st.soldiers == 7, fmt("%u", st.soldiers));
 		row(fmt("t %.1f s: the hidden corpses' ragdolls removed, the revived one's kept", p_t), st.ragdolls == 1,
 				fmt("%u", st.ragdolls));
-		row(fmt("t %.1f s: 7 muzzles", p_t), st.muzzles == 7, fmt("%u", st.muzzles));
+		row(fmt("t %.1f s: 6 muzzles", p_t), st.muzzles == 6, fmt("%u", st.muzzles));
 	} else if (std::fabs(p_t - (kReviveAt + 0.5)) < kStep * 0.5) {
 		const GameCrowdCorpse c = crowd_.corpse_of(soldiers[kRevived].slot);
 		row(fmt("t %.2f s: revive: the ragdoll blends out, holding at its hips and head", p_t),
