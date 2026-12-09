@@ -1505,7 +1505,8 @@ void Bf3GameCrowd::Impl::step_ragdolls(double p_dt) {
 		const float target = c.clip < death_clips.clips.size()
 				? death_clips.clips[c.clip].ragdoll_target(float(c.age + ragdoll_clock_lead))
 				: 1.0f;
-		// SOURCE: notes R5-DT2 B1 (while w < 1 the bodies follow the animated pose and take its velocities).
+		// SOURCE: notes R5-DT2 B1 and its checker (the bodies follow the animated pose while w is 0; its velocities go
+		// in once, on the first update with w > 0).
 		if (c.blend.copies_pose()) {
 			const std::span<const anim::Xform> model = eval->model(i);
 			if (!model.empty()) {
