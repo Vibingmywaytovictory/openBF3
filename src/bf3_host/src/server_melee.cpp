@@ -120,6 +120,10 @@ void ServerMelee::step(sim::Tick p_tick, std::span<const sim::SoldierState> p_st
 			continue;
 		}
 		const sw::WeaponSimDef &d = p_table.def(shot.def, shot.variant);
+		// SOURCE: notes R3-A8 B5-B6 (a soldier in a melee action neither starts another nor slashes).
+		if (in_melee(shot.player_slot)) {
+			continue;
+		}
 		if (d.melee_canned_animation && start_takedown(shot, p_states, p_teams, p_motor, p_world)) {
 			continue;
 		}

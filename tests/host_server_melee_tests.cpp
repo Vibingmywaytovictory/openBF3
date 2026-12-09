@@ -137,6 +137,25 @@ TEST_SUITE("host-melee-unit") {
 		CHECK(melee.stats().slash_misses == 1);
 	}
 
+	TEST_CASE("server melee: a knife round during a takedown neither slashes nor starts another takedown") {
+		Arena a;
+		a.place(0, { 0, 0, 0 }, 0.0f);
+		a.place(1, { 0, 0, 2.0f }, 0.0f);
+		bf3::host::ServerMelee melee(a.params);
+		std::vector<sw::DamageEvent> damage;
+		std::vector<sw::ShotEvent> fire;
+		melee.queue(a.slash());
+		melee.step(1, a.states, a.teams, a.motor, *a.world, a.table, damage, fire);
+		REQUIRE(melee.in_melee(0));
+		a.place(1, { 0, 0, 1.0f }, 180.0f);
+		melee.queue(a.slash());
+		melee.step(2, a.states, a.teams, a.motor, *a.world, a.table, damage, fire);
+		CHECK(damage.empty());
+		CHECK(fire.empty());
+		CHECK(melee.stats().takedowns == 1);
+		CHECK(melee.stats().slashes == 0);
+	}
+
 	TEST_CASE("server melee: TV5 the attacker's death during KillDelay aborts the takedown without a kill") {
 		Arena a;
 		a.place(0, { 0, 0, 0 }, 0.0f);

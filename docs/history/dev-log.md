@@ -4131,3 +4131,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Weapons: breath control and the scope sway run on the client from BreathControlData, AimSteadiness and the aimed zoom level's sway multipliers; the bf3_breath key (Left Shift in the install) and HoldForBreathControl.
 * Weapons: the server decides knife takedowns (a knife round with UseCannedAnimation on a target from behind kills after KillDelay with health + KillDamage) and UseSphereDamage slashes (1.8 m, 60 degree cone); a miss fires the knife round.
 * Viewmodel: the 1p weapon lag is the Ant LagData follower picked by zoom, support and weapon type (notes R16-WH-lag), in place of the hand-tuned sway spring and its three tuning keys.
+* Weapons: a soldier in a takedown neither slashes nor starts another takedown with a second knife round.
