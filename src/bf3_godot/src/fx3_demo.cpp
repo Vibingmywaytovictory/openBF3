@@ -60,6 +60,7 @@ constexpr uint8_t kBarrageSlots[] = { 0, 5, 6, 7 };
 constexpr float kImpactSpread = 0.18f;
 constexpr float kSurfaceRay = 20.0f, kSurfaceMin = 1.5f, kSurfaceMax = 12.0f, kSurfaceBest = 4.0f;
 constexpr float kViewDistance = 1.5f;
+constexpr float kBloodWallDistance = 1.5f;
 constexpr uint64_t kMinShotBytes = 50 * 1024;
 
 void log(const std::string &p_line) {
@@ -544,6 +545,7 @@ bool Bf3Fx3Demo::build(std::string *r_error) {
 		{ "fx3_hit_soldier", 10.5, 4, 0.08 },
 		{ "fx3_tracers", 12.0, 5, 0.03 },
 		{ "fx3_barrage_metal", 13.0, 7, 1.0 },
+		{ "fx3_blood_wall", 14.5, 8, 0.1 },
 	};
 	built_ = true;
 	return true;
@@ -605,6 +607,31 @@ void Bf3Fx3Demo::soldier_hit() {
 	events_.push_back(e);
 }
 
+void Bf3Fx3Demo::blood_on_wall() {
+	const Vector3 hit = concrete_.point + concrete_.normal * kBloodWallDistance;
+	hk::PresentEvent e;
+	e.kind = hk::PresentKind::Hit;
+	e.timeline = hk::PresentTimeline::Render;
+	e.slot = kRemoteSlot;
+	e.aux = kVictimSlot;
+	e.id = remote_id_++;
+	e.material = kChestZone;
+	e.value = 100.0f;
+	e.pos[0] = float(hit.x), e.pos[1] = float(hit.y), e.pos[2] = float(hit.z);
+	e.dir[0] = float(concrete_.normal.x), e.dir[1] = float(concrete_.normal.y), e.dir[2] = float(concrete_.normal.z);
+	bf3::present::set_hit_record(
+			e, bf3::present::HitRecord{ bf3::sim::weapons::DamageKind::Bullet, 0, 2, fv(-concrete_.normal), true });
+	events_.push_back(e);
+	hk::PresentEvent d;
+	d.kind = hk::PresentKind::Death;
+	d.timeline = hk::PresentTimeline::Render;
+	d.slot = kRemoteSlot;
+	d.aux = kVictimSlot;
+	d.def = rifle_;
+	d.id = e.id;
+	events_.push_back(d);
+}
+
 void Bf3Fx3Demo::remote_burst() {
 
 	const Vector3 fwd = ((main_target_ - main_position_) * Vector3(1, 0, 1)).normalized();
@@ -649,6 +676,7 @@ void Bf3Fx3Demo::step_fx(double p_dt) {
 	f.clock.predicted = f.clock.render = now;
 	f.dt = p_dt;
 	f.events = events_;
+	f.world = collision_.get();
 
 	ViewmodelMuzzle vm;
 	vm.valid = true;
@@ -765,6 +793,13 @@ void Bf3Fx3Demo::_process(double p_delta) {
 					set_pose(concrete_.point + concrete_.normal * kViewDistance + Vector3(0, 0.25f, 0), concrete_.point);
 				}
 				break;
+			case 8:
+				if (concrete_.found) {
+					set_pose(concrete_.point + concrete_.normal * (2.0f * kBloodWallDistance) + Vector3(0, 0.25f, 0),
+							concrete_.point);
+					blood_on_wall();
+				}
+				break;
 			case 4:
 				if (soldier_found_) {
 					set_pose(soldier_point_ + soldier_normal_ * 2.2f + Vector3(0, 0.1f, 0), soldier_point_);
@@ -845,6 +880,10 @@ void Bf3Fx3Demo::report_and_finish() {
 					(unsigned long long)s.decals_placed, max_decals_, (unsigned long long)s.decals_replaced, (unsigned long long)s.decals_no_template,
 					(unsigned long long)s.decals_untextured, s.decal_templates, s.decal_templates_untextured, s.decal_textures));
 	all &= row("hit", soldier_found_ && t.soldier_hits > 0, fmt("%llu soldier cells (Hit, chest)", (unsigned long long)t.soldier_hits));
+	all &= row("blood", concrete_.found && s.blood_splashes == 1,
+			fmt("%llu splash decals from a put-down %.1f m before the concrete wall, %llu pools",
+					(unsigned long long)s.blood_splashes, double(kBloodWallDistance),
+					(unsigned long long)s.blood_pools));
 	row("FX time", true,
 			fmt("Bf3GameFx main thread (step + prepare + upload, wall) p50 %.3f ms, p99 %.3f ms over %zu frames "
 				"(branch, unlocked, shared machine: indicative only)",

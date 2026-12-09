@@ -4108,3 +4108,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Audio: the own-hit BulletImpact sound starts only for bullet hits, at the hit point, facing the bullet's travel (notes R16-WH-shake B); blasts start none.
 * Soldiers: the hit-reaction inputs (notes R16-SM-hitreact A as its checker corrects it) are filled every frame for the own soldier and the presented others from the Hit events; no animation graph reads them yet.
 * Effects: a put-down soldier splashes SoldierDecalComponentData's Decal_Blood_01 on the wall up to 3 m behind him along the killing hit, and a killed one leaves Decal_DeathBlood_01 under him 3 s later unless revived (notes R16-SM-blood B, C).
+* Effects check: godot.fx3_demo puts a soldier down 1.5 m before Metro's concrete wall and captures the blood splash (gate: one splash).

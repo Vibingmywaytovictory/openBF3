@@ -59,6 +59,7 @@ private:
 	void own_shot(bool p_tracer);
 	void impact(const Surface &p_surface, int p_index, uint8_t p_slot);
 	void soldier_hit();
+	void blood_on_wall();
 	void remote_burst();
 	bool flash_present() const;
 	void step_fx(double p_dt);
