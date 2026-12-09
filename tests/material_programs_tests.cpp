@@ -1600,6 +1600,13 @@ TEST_SUITE("render-programs") {
 		CHECK(light_map_shaders == 52);
 		CHECK(mapped_draws > 0);
 		CHECK(unmapped_draws == 0);
+		// SOURCE: notes R15-EN-surfaces S2: the light maps' own gates (Enable, mode, LightMapsEnable, the textures)
+		// decide a light-mapped draw, not LightProbeEnable.
+		const std::string map_branch = surface_light_map_branch();
+		CHECK(map_branch.find(std::string(kLightMapGlobal) + " > 0.5") != std::string::npos);
+		CHECK(map_branch.find("bf3_sl_w = 1.0;") != std::string::npos);
+		CHECK(surface_light_fragment(kSurfaceLightNormal, true).find("bf3_target3(bf3_sl_e) * bf3_sl_w;") !=
+				std::string::npos);
 		// WHY: openBF3 lights the leaf's hemisphere with Godot's sky ambient, not BF3's hemisphere; the gap to PV3 and
 		// PV4's lit pixels is printed, not gated.
 		for (const ProbeVector &v : { vectors[4], vectors[5] }) {

@@ -320,6 +320,8 @@ std::string surface_light_vertex() {
 	return "\tbf3_radiosity_uv = CUSTOM1.xy;\n";
 }
 
+// SOURCE: notes R15-EN-surfaces S2 and checker C4: the light maps' own gates decide a light-mapped draw, not
+// LightProbeEnable.
 std::string surface_light_map_branch() {
 	return "\tif (" + std::string(kLightMapOffsetInstance) + ".z > 0.5 && " + std::string(kLightMapGlobal) +
 			" > 0.5) {\n"
@@ -332,6 +334,7 @@ std::string surface_light_map_branch() {
 			", bf3_sl_uv);\n"
 			"\t\tfloat bf3_sl_f = (0.5 * dot(bf3_sl_n, bf3_sl_d.bgr * 2.0 - 1.0) + 0.5) / max(bf3_sl_d.a, 0.0001);\n"
 			"\t\tbf3_sl_e = bf3_light_map_e(bf3_sl_uv, bf3_sl_f);\n"
+			"\t\tbf3_sl_w = 1.0;\n"
 			"\t}\n";
 }
 
@@ -348,13 +351,14 @@ std::string surface_light_fragment(std::string_view p_normal, bool p_light_map) 
 			"\tbool bf3_sl_own = any(notEqual(" +
 			r +
 			", vec4(0.0)));\n"
-			"\tvec4 bf3_sl_n1 = vec4(bf3_sl_n, 1.0);\n"
+			"\tvec4 bf3_sl_n1 = vec4(bf3_sl_n, 1.0);\n\tfloat bf3_sl_w = " +
+			std::string(kSurfaceLightGlobal) +
+			";\n"
 			"\tvec3 bf3_sl_e = max(vec3(dot(bf3_sl_own ? " +
 			r + " : bf3_sh_probe_r, bf3_sl_n1), dot(bf3_sl_own ? " + g +
 			" : bf3_sh_probe_g, bf3_sl_n1), dot(bf3_sl_own ? " + b + " : bf3_sh_probe_b, bf3_sl_n1)), vec3(0.0));\n" +
 			(p_light_map ? surface_light_map_branch() : std::string()) +
-			"\tEMISSION += ALBEDO * bf3_target3(bf3_sl_e) * " + std::string(kSurfaceLightGlobal) +
-			";\n\tIRRADIANCE = vec4(0.0, 0.0, 0.0, " + std::string(kSurfaceLightGlobal) + ");\n";
+			"\tEMISSION += ALBEDO * bf3_target3(bf3_sl_e) * bf3_sl_w;\n\tIRRADIANCE = vec4(0.0, 0.0, 0.0, bf3_sl_w);\n";
 }
 
 std::string terrain_light_fragment(std::string_view p_world_normal) {
