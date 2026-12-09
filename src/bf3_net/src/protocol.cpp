@@ -1493,6 +1493,10 @@ void serialize(A &r_a, H &r_h, CombatFrame &r_f) {
 	frame_position(r_a, r_h.position, r_f);
 	octa(r_a, r_h.normal, kNormalBits);
 	event_time(r_a, r_h.time, r_f, "hit time out of range");
+	r_a.bits(r_h.kind, 2);
+	r_a.bits(r_h.bone, kHitBoneBits);
+	r_a.bits(r_h.impact, kHitImpactBits);
+	octa(r_a, r_h.direction, kNormalBits);
 }
 
 template <class A, MaybeConst<DeathEvent> D>

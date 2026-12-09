@@ -541,6 +541,11 @@ std::optional<RemoteShot> quantize_remote_shot(const RemoteShot &p_shot, const S
 
 RemoteShot remote_shot_of(const sim::weapons::ShotEvent &p_shot);
 
+inline constexpr unsigned kHitBoneBits = 3;
+inline constexpr uint8_t kNoHitBone = (1u << kHitBoneBits) - 1u;
+inline constexpr unsigned kHitImpactBits = 4;
+inline constexpr uint8_t kNoHitImpact = (1u << kHitImpactBits) - 1u;
+
 struct HitEvent {
 	uint8_t victim = 0;
 	uint8_t shooter = 0;
@@ -552,6 +557,10 @@ struct HitEvent {
 	sim::Vec3 position{};
 	sim::Vec3 normal{};
 	sim::weapons::SimTime time = 0;
+	sim::weapons::DamageKind kind = sim::weapons::DamageKind::Bullet;
+	uint8_t bone = kNoHitBone;
+	uint8_t impact = kNoHitImpact;
+	sim::Vec3 direction{};
 };
 inline constexpr uint8_t kNoKiller = 0xFF;
 

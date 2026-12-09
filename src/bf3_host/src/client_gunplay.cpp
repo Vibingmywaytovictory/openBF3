@@ -450,6 +450,7 @@ bool ClientGunplay::combat(const net::NetSim::Datagram &p_d, net::CombatEvents &
 		ev.extra = std::isfinite(h.health_after) ? uint32_t(std::clamp(h.health_after * 100.0f, 0.0f, 1.0e7f)) : 0u;
 		ev.material = uint32_t(h.zone);
 		ev.time = h.time;
+		present::set_hit_record(ev, present::HitRecord{ h.kind, h.bone, h.impact, h.direction, true });
 		events_.push(ev);
 		++combat_hits_;
 	}

@@ -177,6 +177,9 @@ core::Result<std::shared_ptr<const sim::weapons::WeaponTable>> make_match_table(
 uint64_t match_weapon_hash(const sim::weapons::WeaponTable &p_table, const core::gameplay::CapsulePoseTable &p_capsules);
 uint8_t match_weapon_flags(bool p_exact_aim, bool p_infinite_magazine);
 
+void set_hit_reaction(net::HitEvent &r_hit, const sim::weapons::DamageEvent &p_damage, const sim::Vec3 &p_direction,
+		const GunplayLevel &p_level);
+
 inline constexpr float kShotFrameMargin = 64.0f;
 net::ShotQuantization shot_frame(const sim::StaticWorldShapes &p_world);
 

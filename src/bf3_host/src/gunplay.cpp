@@ -777,6 +777,26 @@ void Gunplay::suppress(uint32_t p_tick, std::span<const sim::SoldierState> p_sta
 	}
 }
 
+// SOURCE: notes R16-SM-hitreact (BoneType is the hit capsule's AnimationHitReactionType) and R16-RQ-impacttype 1 (the
+// ImpactType is the projectile's HitReactionWeaponType); a blast hits no capsule.
+void set_hit_reaction(net::HitEvent &r_hit, const sw::DamageEvent &p_damage, const sim::Vec3 &p_direction,
+		const GunplayLevel &p_level) {
+	r_hit.kind = p_damage.kind;
+	const bool blast = p_damage.kind == sw::DamageKind::Blast || p_damage.kind == sw::DamageKind::DudBlast;
+	r_hit.bone = net::kNoHitBone;
+	if (!blast && p_damage.capsule < p_level.capsules.size()) {
+		const int32_t bone = p_level.capsules[p_damage.capsule].hit_reaction_type;
+		r_hit.bone = uint8_t(std::clamp<int32_t>(bone, 0, net::kNoHitBone));
+	}
+	r_hit.impact = net::kNoHitImpact;
+	if (p_damage.def < p_level.defs.size()) {
+		const int32_t impact = p_level.defs[p_damage.def].projectile.hit_reaction_weapon_type;
+		r_hit.impact = impact >= 0 && impact < net::kNoHitImpact ? uint8_t(impact) : net::kNoHitImpact;
+	}
+	const float along = core::vec::length(p_direction);
+	r_hit.direction = std::isfinite(along) && along > 1e-6f ? core::vec::scale(p_direction, 1.0f / along) : sim::Vec3{};
+}
+
 float Gunplay::received_damage(uint8_t p_victim, const sw::DamageEvent &p_event) const {
 	if (p_event.kind != sw::DamageKind::Blast && p_event.kind != sw::DamageKind::DudBlast) {
 		return p_event.amount;
@@ -1087,6 +1107,7 @@ void Gunplay::apply_rules(uint32_t p_tick, std::span<sim::SoldierState> p_states
 						}
 					}
 				}
+				set_hit_reaction(h, e, damage_direction, *m.level);
 				r_sink.hit(h);
 				// SOURCE: notes R16-RQ-impacttype 1 and 2 and its checker (a bullet hit the victim survives sets
 				// ImpactType from the bullet's HitReactionWeaponType, per pellet, after the damage).

@@ -73,6 +73,43 @@ core::gameplay::DeathRecord death_record_of(const PresentEvent &p_event) {
 	return r;
 }
 
+namespace {
+
+constexpr float kHitDirectionScale = 32767.0f;
+
+uint64_t direction_code(float p_v) {
+	const float v = std::isfinite(p_v) ? std::clamp(p_v, -1.0f, 1.0f) : 0.0f;
+	return uint64_t(uint16_t(int16_t(std::lround(v * kHitDirectionScale))));
+}
+
+float direction_of(uint64_t p_code) {
+	return float(int16_t(uint16_t(p_code & 0xFFFFu))) / kHitDirectionScale;
+}
+
+}
+
+void set_hit_record(PresentEvent &r_event, const HitRecord &p_record) {
+	r_event.seed = uint64_t(p_record.valid ? 1u : 0u) | (uint64_t(p_record.kind) & 3u) << 1 |
+			(uint64_t(std::min(p_record.bone, kNoHitRecordBone)) << 3) |
+			(uint64_t(std::min(p_record.impact, kNoHitRecordImpact)) << 6) |
+			(direction_code(p_record.direction.x) << 16) | (direction_code(p_record.direction.y) << 32) |
+			(direction_code(p_record.direction.z) << 48);
+}
+
+HitRecord hit_record_of(const PresentEvent &p_event) {
+	HitRecord r;
+	const uint64_t s = p_event.seed;
+	r.valid = p_event.kind == PresentKind::Hit && (s & 1u) != 0;
+	if (!r.valid) {
+		return r;
+	}
+	r.kind = sim::weapons::DamageKind((s >> 1) & 3u);
+	r.bone = uint8_t((s >> 3) & 7u);
+	r.impact = uint8_t((s >> 6) & 15u);
+	r.direction = core::Vec3{ direction_of(s >> 16), direction_of(s >> 32), direction_of(s >> 48) };
+	return r;
+}
+
 bool PresentationEvents::push(const PresentEvent &p_event) {
 	const uint64_t head = head_.load(std::memory_order_relaxed);
 	const uint64_t tail = tail_.load(std::memory_order_acquire);

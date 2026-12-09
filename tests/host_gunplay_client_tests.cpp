@@ -2844,3 +2844,45 @@ TEST_SUITE("host-gunplay-client") {
 		run_e2_client_flight(*metro);
 	}
 }
+
+TEST_SUITE("host-hit-record-unit") {
+	TEST_CASE("set_hit_reaction: a bullet hit carries its capsule's AnimationHitReactionType, its projectile's "
+			  "HitReactionWeaponType and the unit damage direction; a blast no bone; unknown data none") {
+		bf3::host::GunplayLevel level;
+		level.capsules.resize(3);
+		level.capsules[2].hit_reaction_type = 5;
+		level.capsules[1].hit_reaction_type = 12;
+		level.defs.resize(2);
+		level.defs[0].projectile.hit_reaction_weapon_type = 2;
+		level.defs[1].projectile.hit_reaction_weapon_type = 6;
+		bf3::sim::weapons::DamageEvent e;
+		e.kind = bf3::sim::weapons::DamageKind::Bullet;
+		e.capsule = 2;
+		e.def = 0;
+		bf3::net::HitEvent h;
+		bf3::host::set_hit_reaction(h, e, bf3::sim::Vec3{ 0.0f, 0.0f, -3.0f }, level);
+		CHECK(h.kind == bf3::sim::weapons::DamageKind::Bullet);
+		CHECK(h.bone == 5);
+		CHECK(h.impact == 2);
+		CHECK(h.direction[2] == doctest::Approx(-1.0f));
+		CHECK(h.direction[0] == 0.0f);
+		e.capsule = 1;
+		bf3::host::set_hit_reaction(h, e, bf3::sim::Vec3{}, level);
+		CHECK(h.bone == bf3::net::kNoHitBone);
+		CHECK(h.direction[2] == 0.0f);
+		e.kind = bf3::sim::weapons::DamageKind::Blast;
+		e.capsule = 2;
+		e.def = 1;
+		bf3::host::set_hit_reaction(h, e, bf3::sim::Vec3{ 4.0f, 0.0f, 3.0f }, level);
+		CHECK(h.kind == bf3::sim::weapons::DamageKind::Blast);
+		CHECK(h.bone == bf3::net::kNoHitBone);
+		CHECK(h.impact == 6);
+		CHECK(h.direction[0] == doctest::Approx(0.8f));
+		e.kind = bf3::sim::weapons::DamageKind::Bullet;
+		e.capsule = 7;
+		e.def = bf3::sim::weapons::kNoWeapon;
+		bf3::host::set_hit_reaction(h, e, bf3::sim::Vec3{ 0.0f, 1.0f, 0.0f }, level);
+		CHECK(h.bone == bf3::net::kNoHitBone);
+		CHECK(h.impact == bf3::net::kNoHitImpact);
+	}
+}

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bf3/core/gameplay/death_body.h"
+#include "bf3/sim/weapons/damage.h"
 
 #include <array>
 #include <atomic>
@@ -61,6 +62,20 @@ static_assert(sizeof(PresentEvent) == 64);
 static_assert(std::is_trivially_copyable_v<PresentEvent>);
 
 void set_death_record(PresentEvent &r_event, const core::gameplay::DeathRecord &p_record);
+
+inline constexpr uint8_t kNoHitRecordBone = 7;
+inline constexpr uint8_t kNoHitRecordImpact = 15;
+
+struct HitRecord {
+	sim::weapons::DamageKind kind = sim::weapons::DamageKind::Bullet;
+	uint8_t bone = kNoHitRecordBone;
+	uint8_t impact = kNoHitRecordImpact;
+	core::Vec3 direction{};
+	bool valid = false;
+};
+
+void set_hit_record(PresentEvent &r_event, const HitRecord &p_record);
+HitRecord hit_record_of(const PresentEvent &p_event);
 core::gameplay::DeathRecord death_record_of(const PresentEvent &p_event);
 
 inline constexpr size_t kPresentationEventCapacity = 2048;

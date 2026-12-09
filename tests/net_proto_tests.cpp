@@ -1941,6 +1941,10 @@ net::CombatEvents sample_combat(Rng &r_rng, sim::Tick p_tick, size_t p_hits, siz
 		h.position = { r_rng.uniform(-300, 300), r_rng.uniform(-50, 120), r_rng.uniform(-300, 300) };
 		h.normal = unit_vector(r_rng);
 		h.time = time();
+		h.kind = sw::DamageKind(h.shot_index % 4u);
+		h.bone = uint8_t(h.pellet % (net::kNoHitBone + 1u));
+		h.impact = uint8_t(h.victim % (net::kNoHitImpact + 1u));
+		h.direction = { h.normal[2], h.normal[0], h.normal[1] };
 		m.hits.push_back(h);
 	}
 	for (size_t i = 0; i < p_deaths; ++i) {
@@ -2879,9 +2883,13 @@ TEST_SUITE("net-proto") {
 			CHECK(x.shot_index == y.shot_index);
 			CHECK(x.pellet == y.pellet);
 			CHECK(x.zone == y.zone);
+			CHECK(x.kind == y.kind);
+			CHECK(x.bone == y.bone);
+			CHECK(x.impact == y.impact);
 			hp_err = std::max({ hp_err, std::fabs(double(x.damage) - y.damage), std::fabs(double(x.health_after) - y.health_after) });
 			pos_err = std::max(pos_err, max_axis_error(x.position, y.position));
-			normal_err = std::max(normal_err, angle_between(x.normal, y.normal));
+			normal_err = std::max(
+					{ normal_err, angle_between(x.normal, y.normal), angle_between(x.direction, y.direction) });
 			t_err = std::max(t_err, std::fabs(double(x.time - y.time)));
 		}
 		for (size_t i = 0; i < 6; ++i) {
@@ -3034,6 +3042,11 @@ TEST_SUITE("net-proto") {
 			w.write_bits(255, 8);
 			w.write_varint(0);
 			w.write_bits(0, 16);
+			w.write_bits(0, 2);
+			w.write_bits(net::kNoHitBone, net::kHitBoneBits);
+			w.write_bits(net::kNoHitImpact, net::kHitImpactBits);
+			w.write_bits(128, 8);
+			w.write_bits(255, 8);
 		};
 		CHECK(net::decode_combat_events(message(tick, [&](net::BitWriter &w) {
 			w.write_varint(1);
@@ -5531,6 +5544,38 @@ TEST_SUITE("net-proto") {
 		auto f = net::decode_snapshot(net::encode_snapshot(s));
 		REQUIRE(f);
 		CHECK_FALSE(f->own_suppression);
+	}
+
+	TEST_CASE("proto v25: a hit carries its damage kind, the capsule's hit reaction bone, the projectile's impact type "
+			  "and the unit damage direction; each costs a fixed 25 bits") {
+		Rng rng(2025);
+		const sim::Tick tick = 70000;
+		net::CombatEvents m = sample_combat(rng, tick, 1, 0, 0);
+		net::HitEvent &h = m.hits[0];
+		h.kind = sw::DamageKind::Bullet;
+		h.bone = 5;
+		h.impact = 2;
+		h.direction = { 0.6f, 0.0f, -0.8f };
+		const std::vector<uint8_t> bytes = net::encode_combat_events(m, kFrame);
+		auto d = net::decode_combat_events(bytes, kFrame);
+		REQUIRE(d);
+		REQUIRE(d->hits.size() == 1);
+		CHECK(d->hits[0].kind == sw::DamageKind::Bullet);
+		CHECK(d->hits[0].bone == 5);
+		CHECK(d->hits[0].impact == 2);
+		CHECK(angle_between(d->hits[0].direction, h.direction) < 1.5);
+		h.kind = sw::DamageKind::Blast;
+		h.bone = net::kNoHitBone;
+		h.impact = net::kNoHitImpact;
+		h.direction = {};
+		const std::vector<uint8_t> blast = net::encode_combat_events(m, kFrame);
+		auto b = net::decode_combat_events(blast, kFrame);
+		REQUIRE(b);
+		CHECK(b->hits[0].kind == sw::DamageKind::Blast);
+		CHECK(b->hits[0].bone == net::kNoHitBone);
+		CHECK(b->hits[0].impact == net::kNoHitImpact);
+		CHECK(blast.size() == bytes.size());
+		CHECK(2 + net::kHitBoneBits + net::kHitImpactBits + 2 * 8 == 25);
 	}
 
 	TEST_CASE("proto v24: the own enter target travels with the own state as a 16-bit spawner index") {
