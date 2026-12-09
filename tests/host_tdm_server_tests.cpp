@@ -3057,7 +3057,7 @@ TEST_SUITE("host-gunplay-gadgets") {
 		std::printf("claymore: tripped at tick %u, its explosion %u ticks later (SpawnDelay %.2f s)\n",
 				unsigned(trip_tick), unsigned(blast_tick - trip_tick), sw::units_to_seconds(delay));
 		CHECK(delay == sw::seconds_to_units(0.15));
-		CHECK(blast_tick - trip_tick == sim::seconds_to_ticks(0.15f));
+		CHECK(blast_tick - trip_tick == 5u * uint32_t(sw::kSwayUnits / sw::kTimeUnitsPerTick));
 	}
 
 	TEST_CASE("gadgets: a recon's radio beacon is a spawn point for its squad: a mate's beacon SpawnRequest deploys at "

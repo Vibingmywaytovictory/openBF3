@@ -72,6 +72,8 @@ private:
 	struct PendingBlast {
 		sim::weapons::DetonationEvent event;
 		bool owner_left = false;
+		float delay = 0;
+		float elapsed = 0;
 	};
 
 	void paint(const sim::CollisionWorld *p_world);

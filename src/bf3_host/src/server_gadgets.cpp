@@ -232,31 +232,48 @@ void ServerGadgets::detonate_packs(sim::Tick p_tick, std::span<const sim::Soldie
 		field_.arm_packs(pack_soldiers_, pack_vehicles_, sw::kSwaySeconds);
 	}
 	const sw::SimTime now = sw::tick_end(p_tick);
+	core::gameplay::WorkBudget budget(kPackBlastWork);
+	const auto blast = [&](PendingBlast &r_b) {
+		r_b.event.time = now;
+		sw::explode(*table_, p_world, p_targets, r_b.event, budget, r_out);
+		++stats_.pack_detonations;
+		if (r_b.owner_left) {
+			ownerless_.push_back(r_b.event.shot_index);
+		}
+	};
+	// SOURCE: notes R16-RQ-charge 2 and its checker (each 30 Hz update adds dt in double to a float t; the blast
+	// runs at the first update with t >= SpawnDelay).
+	// INFERRED: a delayed blast's first update is the 30 Hz update after its detonation tick.
+	// Settle: a note on whether the explosion entity is updated in its detonation tick.
+	if (sw::starts_sway_tick(p_tick)) {
+		for (size_t i = 0; i < pending_.size();) {
+			PendingBlast &b = pending_[i];
+			b.elapsed = float(double(b.elapsed) + double(sw::kSwaySeconds));
+			if (!(double(b.elapsed) >= double(b.delay))) {
+				++i;
+				continue;
+			}
+			PendingBlast due = b;
+			pending_.erase(pending_.begin() + std::ptrdiff_t(i));
+			blast(due);
+		}
+	}
 	for (const sw::Deployable &d : field_.take_detonating()) {
 		PendingBlast b;
-		// INFERRED: a pack's detonation runs its explosion's SpawnDelay later (the notes name SpawnDelay only for
-		// the client's shockwave). Settle: a note on SpawnDelay on the server.
-		b.event.time = now + (d.def < table_->defs.size() ? table_->defs[d.def].projectile.explosion.spawn_delay : 0);
 		b.event.position = core::vec::add(d.position, core::vec::scale(d.normal, sw::kBlastEyeLift));
 		b.event.normal = d.normal;
 		b.event.player_slot = d.owner;
 		b.event.shot_index = kPackShotIndex | d.id;
 		b.event.def = d.def;
 		b.owner_left = d.owner_left;
-		pending_.push_back(b);
-	}
-	core::gameplay::WorkBudget budget(kPackBlastWork);
-	for (size_t i = 0; i < pending_.size();) {
-		const PendingBlast b = pending_[i];
-		if (b.event.time > now) {
-			++i;
-			continue;
-		}
-		pending_.erase(pending_.begin() + std::ptrdiff_t(i));
-		sw::explode(*table_, p_world, p_targets, b.event, budget, r_out);
-		++stats_.pack_detonations;
-		if (b.owner_left) {
-			ownerless_.push_back(b.event.shot_index);
+		b.delay = level_ != nullptr && d.def < level_->defs.size()
+				? level_->defs[d.def].projectile.explosion.spawn_delay
+				: 0.0f;
+		// SOURCE: notes R16-RQ-charge 1 (a SpawnDelay of 0 or less blasts inside the detonate call, the same tick).
+		if (!(b.delay > 0.0f)) {
+			blast(b);
+		} else {
+			pending_.push_back(b);
 		}
 	}
 }
