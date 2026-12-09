@@ -58,6 +58,7 @@ inline constexpr ActionConcept kActionConcepts[] = {
 	{ "bf3_vehicle_brake", "vehicle", "ConceptBrake", false },
 	{ "bf3_vehicle_steer_left", "vehicle", "ConceptYaw", true },
 	{ "bf3_vehicle_steer_right", "vehicle", "ConceptYaw", false },
+	{ "bf3_vehicle_countermeasure", "vehicle", "ConceptFireCountermeasure", false },
 };
 
 const ActionConcept *action_concept(std::string_view p_action);

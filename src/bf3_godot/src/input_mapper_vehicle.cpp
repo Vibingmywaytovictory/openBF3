@@ -39,6 +39,7 @@ constexpr VehicleActionKey kVehicleActions[] = {
 	{ InputMapper::VehicleAction::Brake, "bf3_vehicle_brake", KEY_S },
 	{ InputMapper::VehicleAction::SteerLeft, "bf3_vehicle_steer_left", KEY_A },
 	{ InputMapper::VehicleAction::SteerRight, "bf3_vehicle_steer_right", KEY_D },
+	{ InputMapper::VehicleAction::Countermeasure, "bf3_vehicle_countermeasure", KEY_X },
 };
 static_assert(sizeof(kVehicleActions) / sizeof(kVehicleActions[0]) == InputMapper::kVehicleActionCount);
 static_assert([] {
@@ -150,6 +151,8 @@ void InputMapper::vehicle_sample(bf3::host::InputSample &r_sample) const {
 	if (vehicle_.seated && seat_weapons_live()) {
 		r_sample.held_buttons |= held(WeaponAction::Fire) ? sim::buttons::kFire : 0u;
 		r_sample.held_buttons |= held(WeaponAction::Reload) ? sim::buttons::kReload : 0u;
+		r_sample.held_buttons |=
+				held(VehicleAction::Countermeasure) ? sim::vehicles::seat_buttons::kCountermeasure : 0u;
 	}
 	std::optional<uint8_t> seat;
 	for (uint8_t k = 0; k < sim::vehicles::kSeatKeys && !seat; ++k) {

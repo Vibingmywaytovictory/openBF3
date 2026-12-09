@@ -257,6 +257,7 @@ public:
 		Brake,
 		SteerLeft,
 		SteerRight,
+		Countermeasure,
 		Count
 	};
 	static constexpr size_t kVehicleActionCount = size_t(VehicleAction::Count);
