@@ -1,7 +1,11 @@
 #include <doctest/doctest.h>
 
+#include "client_events.h"
+#include "client_match.h"
+#include "client_trees.h"
 #include "gunplay_fixture.h"
 #include "pipe_transport.h"
+#include "server_trees.h"
 #include "tdm_bot_shared.h"
 #include "tdm_fixture.h"
 #include "vehicles/bot_crew.h"
@@ -10534,6 +10538,382 @@ TEST_SUITE("host-vehicles-commander") {
 		CHECK_MESSAGE(painted_at != 0, "R12-U-seat B1: the painter holding its lock paints the vehicle");
 		CHECK_MESSAGE(m->server.view().server_vehicles()->gunnery().stats().shots == shots_before,
 				"R12-U-seat B3: the fire button fires no painter shot (EIAUndefined)");
+		tdm::check_install_unchanged(*level);
+	}
+}
+
+namespace {
+
+namespace gp = bf3::core::gameplay;
+
+// WHY: the M416 test vectors and the tank's collision rules are R15-VG-break-vectors' beech, StemHitpoints 100 broken
+// at node 3 only.
+bool beech_like(const gp::LevelTrees &p_trees, size_t p_tree) {
+	const gp::TreePlacement &t = p_trees.trees[p_tree];
+	const std::optional<gp::TreeBreakData> &d = p_trees.breaks[t.rig];
+	return p_trees.rigs[t.rig] != nullptr && d && d->stem_hitpoints == 100.0f && !d->constraint_stem_b1 &&
+			gp::tree_breakable_nodes(*p_trees.rigs[t.rig]) == std::vector<uint32_t>{ 3 };
+}
+
+sim::Vec3 stem_at(const gp::LevelTrees &p_trees, size_t p_tree, uint32_t p_node) {
+	const gp::TreePlacement &t = p_trees.trees[p_tree];
+	return t.transform.transform_point(p_trees.rigs[t.rig]->rest[p_node].trans);
+}
+
+bool own_body_beside(const sim::CollisionWorld &p_world, const sim::Vec3 &p_at, uint32_t p_object) {
+	for (int k = 0; k < 8; ++k) {
+		const float a = float(k) * 45.0f * core::kDegToRadF;
+		const sim::Vec3 d{ std::cos(a), 0.0f, std::sin(a) };
+		sim::StaticHit h;
+		if (p_world.ray(add(p_at, -1.5f * d[0], 0.0f, -1.5f * d[2]), { 3.0f * d[0], 0.0f, 3.0f * d[2] },
+					sim::query_mask::kProjectile, &h) &&
+				h.object == p_object) {
+			return true;
+		}
+	}
+	return false;
+}
+
+struct TankLane {
+	size_t tree = 0;
+	sim::Vec3 along{};
+	sim::Vec3 start{};
+};
+
+// WHY: the tank needs flat open ground from 20 m before the tree to 12 m after it, clear of every static body but the
+// tree's own; of those trees the largest leaves the tallest stump.
+std::optional<TankLane> tank_lane(const sim::CollisionWorld &p_world, const gp::LevelTrees &p_trees,
+		const std::vector<uint32_t> &p_breakable = { 3 }) {
+	std::optional<TankLane> best;
+	for (size_t t = 0; t < p_trees.trees.size(); ++t) {
+		const gp::TreePlacement &placed = p_trees.trees[t];
+		const bool type = p_trees.rigs[placed.rig] != nullptr && p_trees.breaks[placed.rig] &&
+				!p_trees.breaks[placed.rig]->constraint_stem_b1 &&
+				gp::tree_breakable_nodes(*p_trees.rigs[placed.rig]) == p_breakable;
+		if (!type ||
+				(best &&
+						p_trees.trees[t].transform.axis_scales().x <=
+								p_trees.trees[best->tree].transform.axis_scales().x)) {
+			continue;
+		}
+		const sim::Vec3 base = p_trees.trees[t].transform.trans;
+		const uint32_t own = uint32_t(p_trees.objects[t]);
+		for (int k = 0; k < 8; ++k) {
+			const float a = float(k) * 45.0f * core::kDegToRadF;
+			const sim::Vec3 d{ std::sin(a), 0.0f, std::cos(a) };
+			bool ok = true;
+			for (float s = -20.0f; s <= 12.0f && ok; s += 2.0f) {
+				if (std::fabs(s) < 3.0f) {
+					continue;
+				}
+				sim::StaticHit ground;
+				const sim::Vec3 at = add(base, s * d[0], 0.0f, s * d[2]);
+				ok = p_world.ground_below(add(at, 0.0f, 4.0f, 0.0f), 8.0f, sim::query_mask::kCollision, &ground) &&
+						ground.object != own && std::fabs(ground.position[1] - base[1]) < 0.8f &&
+						ground.normal[1] > 0.95f;
+				if (ok) {
+					ok = !p_world.overlap_box(add(ground.position, 0.0f, 1.6f, 0.0f), { 2.0f, 1.0f, 2.0f }, a,
+							sim::query_mask::kCollision);
+				}
+			}
+			if (ok) {
+				best = TankLane{ t, d, add(base, -16.0f * d[0], 0.0f, -16.0f * d[2]) };
+				break;
+			}
+		}
+	}
+	return best;
+}
+}
+
+TEST_SUITE("host-trees-server") {
+	TEST_CASE("host.trees.server: on MP_007 a scripted peer's dev M416 burst breaks a beech on its own body with the "
+			  "4th round, the break reaches the peer, the server's rays then pass where the trunk stood and the "
+			  "peer's world holds the stump") {
+		tdm::TdmLevel *level = tdm::load_conquest_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		const gp::LevelTrees &trees = *level->shared->trees;
+		std::unique_ptr<Match> m = start_match(*level, false);
+		tdm::ScriptedPeer &peer = m->join("trees");
+		REQUIRE(peer.slot() >= 0);
+		std::optional<size_t> target;
+		for (size_t t = 0; t < trees.trees.size() && !target; ++t) {
+			if (beech_like(trees, t) && own_body_beside(*m->world, stem_at(trees, t, 5), uint32_t(trees.objects[t]))) {
+				target = t;
+			}
+		}
+		REQUIRE(target);
+		const uint32_t object = uint32_t(trees.objects[*target]);
+		const host::GunplayLevel &gl = *level->shared->gunplay;
+		uint32_t rifle = UINT32_MAX;
+		for (size_t i = 0; i < gl.defs.size() && rifle == UINT32_MAX; ++i) {
+			if (gl.defs[i].blueprint_name.find("M416") != std::string::npos) {
+				rifle = uint32_t(i);
+			}
+		}
+		REQUIRE(rifle != UINT32_MAX);
+
+		uint8_t own = uint8_t(peer.slot());
+		host::ClientEvents events(own);
+		host::ClientMatch client(events, own);
+		std::vector<std::string> reports;
+		const auto drain = [&] {
+			for (const host::OutDatagram &d : m->out) {
+				const std::optional<net::MessageType> type = net::peek_type(d.bytes);
+				if (d.peer != peer.peer() || !type) {
+					continue;
+				}
+				if (*type == net::MessageType::TreeStates) {
+					net::NetSim::Datagram g;
+					g.bytes = d.bytes;
+					CHECK(client.datagram(*type, g));
+				} else if (*type == net::MessageType::DebugReport) {
+					const core::Result<net::DebugReport> r = net::decode_debug_report(d.bytes);
+					if (r.ok() && r->text.find("tree hit") != std::string::npos) {
+						reports.push_back(r->text);
+					}
+				}
+			}
+		};
+		for (int round = 0; round < 6; ++round) {
+			net::DebugRequest q;
+			q.kind = net::DebugKind::TreeHit;
+			q.id = m->next_debug++;
+			q.position = trees.trees[*target].transform.trans;
+			q.index = rifle;
+			q.yaw = 1;
+			q.ticks = 1;
+			peer.debug(q);
+			m->tick();
+			drain();
+		}
+		m->ticks(30);
+		drain();
+		for (const std::string &r : reports) {
+			std::printf("host.trees.server: tree %zu (object %u): %s\n", *target, object, r.c_str());
+		}
+		REQUIRE(reports.size() >= 5);
+		for (int k = 0; k < 4; ++k) {
+			CHECK_MESSAGE(reports[size_t(k)].find("body the tree's") != std::string::npos, reports[size_t(k)]);
+			CHECK_MESSAGE(
+					reports[size_t(k)].find(k < 3 ? "tree hit: 0 breaks" : "tree hit: 1 breaks") != std::string::npos,
+					reports[size_t(k)]);
+		}
+		CHECK_MESSAGE(reports[4].find("body the tree's") == std::string::npos, reports[4]);
+		REQUIRE(!client.tree_breaks().empty());
+		CHECK(client.tree_breaks()[0].object == object);
+		CHECK(client.tree_breaks()[0].node == 3);
+		CHECK(client.tree_breaks()[0].kind == net::TreeBreakKind::Break);
+
+		core::Result<std::unique_ptr<sim::CollisionWorld>> mirror =
+				sim::CollisionWorld::create(level->shared->static_world);
+		REQUIRE(mirror.ok());
+		host::ClientTreeCollision collision;
+		collision.configure(level->shared->trees, level->shared->static_world.get());
+		CHECK(own_body_beside(**mirror, stem_at(trees, *target, 5), object));
+		collision.attach(mirror->get(), nullptr);
+		collision.apply(client.tree_breaks());
+		CHECK(collision.stumps() == 1);
+		CHECK_FALSE(own_body_beside(**mirror, stem_at(trees, *target, 5), object));
+		CHECK(own_body_beside(**mirror, stem_at(trees, *target, 2), object));
+		tdm::check_install_unchanged(*level);
+	}
+
+	TEST_CASE(
+			"host.trees.server: on MP_007's own static world an M1A2 driven into a beech breaks it and drives on "
+			"through, rips the fallen piece it runs into, a jeep passes over the 0.35 m stump that a fed stump-box hit "
+			"uproots, and an M1A2 uproots a treebeech_l_01 broken at node 7 by its stump") {
+		tdm::TdmLevel *level = tdm::load_conquest_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		const std::shared_ptr<const gp::LevelTrees> &trees = level->shared->trees;
+		const host::LevelVehicles &lv = *level->shared->vehicles;
+		std::shared_ptr<const sim::VehicleModel> tank, jeep;
+		for (const host::LevelVehicleKind &k : lv.kinds) {
+			if (tank == nullptr && core::to_lower_ascii(k.blueprint).find("m1a2") != std::string::npos) {
+				tank = k.model;
+			}
+			if (jeep == nullptr && k.model != nullptr && host::land_jeep(*k.model)) {
+				jeep = k.model;
+			}
+		}
+		REQUIRE(tank != nullptr);
+		REQUIRE(jeep != nullptr);
+		core::Result<std::unique_ptr<sim::CollisionWorld>> made =
+				sim::CollisionWorld::create(level->shared->static_world);
+		REQUIRE(made.ok());
+		sim::CollisionWorld &world = **made;
+		const std::optional<TankLane> lane = tank_lane(world, *trees);
+		REQUIRE(lane);
+		const uint32_t object = uint32_t(trees->objects[lane->tree]);
+		sim::VehicleWorldOptions o;
+		o.max_vehicles = 1;
+		o.max_boxes = gp::kMaxTreeStumps;
+		o.tuning = lv.tuning;
+		core::Result<std::unique_ptr<sim::VehicleWorld>> vw = sim::VehicleWorld::create(level->shared->static_world, o);
+		REQUIRE(vw.ok());
+		sim::VehicleWorld &vehicles = **vw;
+		host::ServerTrees server;
+		REQUIRE(server.configure(trees, level->shared->static_world, 1).ok());
+		server.attach(&world, &vehicles);
+		const sim::Vec3 base = trees->trees[lane->tree].transform.trans;
+		const auto place = [&](const sim::Vec3 &p_at, const sim::Vec3 &p_toward) {
+			if (vehicles.has_vehicle(0)) {
+				REQUIRE(vehicles.remove_vehicle(0).ok());
+			}
+			const float yaw = std::atan2(p_toward[0], p_toward[2]);
+			sim::StaticHit ground;
+			REQUIRE(world.ground_below(add(p_at, 0.0f, 4.0f, 0.0f), 8.0f, sim::query_mask::kCollision, &ground));
+			sim::VehiclePlacement at;
+			at.position = add(ground.position, 0.0f, 0.3f, 0.0f);
+			at.rotation = { 0.0f, std::sin(0.5f * yaw), 0.0f, std::cos(0.5f * yaw) };
+			REQUIRE(vehicles.add_vehicle(0, tank, at).ok());
+		};
+		const auto along = [&](const sim::Vec3 &p_from, const sim::Vec3 &p_d) {
+			const sim::Vec3 p = vehicles.state(0).body.origin;
+			return (p[0] - p_from[0]) * p_d[0] + (p[2] - p_from[2]) * p_d[2];
+		};
+		sim::Tick tick = 0;
+		const auto drive = [&](int p_throttle, const std::function<bool()> &p_done, uint32_t p_ticks) {
+			sim::VehicleCommand c;
+			c.flags = sim::vehicle_flags::kDriven;
+			c.throttle = int8_t(p_throttle);
+			for (uint32_t k = 0; k < p_ticks; ++k) {
+				std::vector<sim::VehicleSlot> slots;
+				std::vector<sim::VehicleCommand> commands;
+				std::vector<host::TreeMover> movers;
+				if (vehicles.has_vehicle(0)) {
+					slots.push_back(0);
+					commands.push_back(c);
+				}
+				REQUIRE(vehicles.step(slots, commands).ok());
+				server.collide(vehicles.object_contacts());
+				if (vehicles.has_vehicle(0)) {
+					const sim::VehicleBodyState b = vehicles.state(0).body;
+					movers.push_back(host::TreeMover{ 0, tank,
+							sim::TreePartMover{
+									b.origin, b.rotation, b.linear_velocity, b.angular_velocity, vehicles.mass(0) } });
+				}
+				server.move(movers);
+				server.step(++tick);
+				if (p_done()) {
+					return true;
+				}
+			}
+			return false;
+		};
+		const auto kinds = [&](net::TreeBreakKind p_kind) {
+			return size_t(std::count_if(server.breaks().begin(), server.breaks().end(),
+					[&](const net::TreeBreakWire &p_w) { return p_w.object == object && p_w.kind == p_kind; }));
+		};
+		const sim::Vec3 &d = lane->along;
+		place(lane->start, d);
+		CHECK(drive(0, [] { return false; }, 120) == false);
+		const bool through = drive(127, [&] { return along(base, d) > 6.0f; }, 900);
+		std::printf("host.trees.server: tree %zu (object %u) at (%.2f %.2f %.2f) along (%.2f %.2f); the tank %.1f m "
+					"past it, "
+					"%llu contacts, %zu breaks\n",
+				lane->tree, object, double(base[0]), double(base[1]), double(base[2]), double(d[0]), double(d[2]),
+				double(along(base, d)), (unsigned long long)server.stats().collisions,
+				kinds(net::TreeBreakKind::Break));
+		CHECK(through);
+		REQUIRE(kinds(net::TreeBreakKind::Break) == 1);
+		CHECK(server.breaks()[0].node == 3);
+		CHECK(sim::StaticDrops::holds(*server.drops()->snapshot(), object));
+		CHECK(server.stump(lane->tree));
+		CHECK_FALSE(own_body_beside(world, stem_at(*trees, lane->tree, 5), object));
+		CHECK(own_body_beside(world, stem_at(*trees, lane->tree, 2), object));
+
+		REQUIRE(vehicles.remove_vehicle(0).ok());
+		const bool settled = drive(
+				0,
+				[&] {
+					return kinds(net::TreeBreakKind::Rip) > 0 ||
+							server.node_pose(lane->tree, 3).value_or(sim::TreePartPose{}).settled;
+				},
+				900);
+		const std::optional<sim::TreePartPose> lying = server.node_pose(lane->tree, 3);
+		if (kinds(net::TreeBreakKind::Rip) == 0) {
+			REQUIRE(lying);
+			std::printf("host.trees.server: the fallen piece lies at (%.2f %.2f %.2f), settled %d\n",
+					double(lying->position[0]), double(lying->position[1]), double(lying->position[2]), int(settled));
+			place(add(lying->position, -14.0f * d[0], 0.0f, -14.0f * d[2]), d);
+			drive(127, [&] { return kinds(net::TreeBreakKind::Rip) > 0 || along(lying->position, d) > 6.0f; }, 900);
+		}
+		std::printf("host.trees.server: the fallen piece %s after %llu part contacts\n",
+				kinds(net::TreeBreakKind::Rip) > 0 ? "was ripped" : "was not ripped",
+				(unsigned long long)server.stats().part_collisions);
+		CHECK(kinds(net::TreeBreakKind::Rip) == 1);
+		CHECK(server.stats().collision_rips == 1);
+
+		const sim::Vec3 back{ -d[0], 0.0f, -d[2] };
+		const gp::TreePlacement &placed = trees->trees[lane->tree];
+		const gp::TreeBreakParts parts = gp::tree_break_parts(*trees->rigs[placed.rig], *trees->breaks[placed.rig],
+				placed.transform, 3, server.damage(lane->tree)->nodes());
+		const float stump_top = parts.stump.frame.trans[1] + parts.stump.half_extents.y - base[1];
+		tank = jeep;
+		place(add(base, 12.0f * d[0], 0.0f, 12.0f * d[2]), back);
+		const bool over =
+				drive(127, [&] { return kinds(net::TreeBreakKind::Uproot) > 0 || along(base, back) > 6.0f; }, 900);
+		std::printf("host.trees.server: a jeep driven back over the stump (top %.2f m above the base, tree scale "
+					"%.2f): %s, "
+					"the jeep %.1f m past it\n",
+				double(stump_top), double(placed.transform.axis_scales().x),
+				kinds(net::TreeBreakKind::Uproot) > 0 ? "uprooted" : "stood", double(along(base, back)));
+		CHECK(over);
+		CHECK(server.stump(lane->tree));
+		CHECK(vehicles.has_box(uint32_t(lane->tree)));
+		// WHY: the 0.35 m stump passes under the M1A2's and the jeep's hulls, so the root-part hit is the vehicle
+		// world's box contact given to the server as the box test in sim.vehicle.unit reports it.
+		sim::VehicleObjectContact hit;
+		hit.box = uint32_t(lane->tree);
+		hit.point = add(base, 0.0f, 0.2f, 0.0f);
+		hit.velocity = { 3.0f * back[0], 0.0f, 3.0f * back[2] };
+		hit.mass = vehicles.mass(0);
+		CHECK(server.passes(hit));
+		server.collide(std::span<const sim::VehicleObjectContact>(&hit, 1));
+		CHECK(!server.passes(hit));
+		CHECK(kinds(net::TreeBreakKind::Uproot) == 1);
+		CHECK_FALSE(vehicles.has_box(uint32_t(lane->tree)));
+		CHECK_FALSE(server.stump(lane->tree));
+		CHECK_FALSE(own_body_beside(world, stem_at(*trees, lane->tree, 2), object));
+		// SOURCE: notes R15-VG-split S1d and R13-VG-nodes N5: treebeech_l_01 broken at node 7 leaves a stump up to node
+		// 7, which a hull meets: the vehicle's contact with that root part uproots the tree.
+		const std::optional<TankLane> tall = tank_lane(world, *trees, { 3, 7 });
+		REQUIRE(tall);
+		const uint32_t tall_object = uint32_t(trees->objects[tall->tree]);
+		const gp::TreePlacement &tall_placed = trees->trees[tall->tree];
+		const sim::Vec3 joint = tall_placed.transform.transform_point(trees->rigs[tall_placed.rig]->rest[7].trans);
+		const std::optional<gp::TreeBreak> top =
+				server.hit(tall->tree, gp::TreeImpact{ joint, tall->along, 30.0f, 10000.0f, true });
+		REQUIRE(top);
+		CHECK(top->node == 7);
+		const gp::TreeBreakParts tall_parts = gp::tree_break_parts(*trees->rigs[tall_placed.rig],
+				*trees->breaks[tall_placed.rig], tall_placed.transform, 7, server.damage(tall->tree)->nodes());
+		const sim::Vec3 tall_base = tall_placed.transform.trans;
+		for (const host::LevelVehicleKind &k : lv.kinds) {
+			if (core::to_lower_ascii(k.blueprint).find("m1a2") != std::string::npos) {
+				tank = k.model;
+			}
+		}
+		place(tall->start, tall->along);
+		const auto uproots = [&] {
+			return size_t(
+					std::count_if(server.breaks().begin(), server.breaks().end(), [&](const net::TreeBreakWire &p_w) {
+						return p_w.object == tall_object && p_w.kind == net::TreeBreakKind::Uproot;
+					}));
+		};
+		const bool driven = drive(127, [&] { return uproots() > 0 || along(tall_base, tall->along) > 6.0f; }, 900);
+		std::printf("host.trees.server: treebeech_l_01 %zu broken at node 7, its stump %.2f m tall; an M1A2 driven at "
+					"it: %s\n",
+				tall->tree, double(2.0f * tall_parts.stump.half_extents.y),
+				uproots() > 0 ? "uprooted" : "not uprooted");
+		CHECK(driven);
+		CHECK(uproots() == 1);
+		CHECK_FALSE(server.stump(tall->tree));
 		tdm::check_install_unchanged(*level);
 	}
 }

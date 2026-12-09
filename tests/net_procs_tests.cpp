@@ -335,6 +335,49 @@ TEST_SUITE("net-procs-godot-connect") {
 	}
 }
 
+TEST_SUITE("net-procs-trees") {
+	TEST_CASE("a Godot --connect client's dev M416 burst and MBT shell break two MP_007 beeches on a dedicated server "
+			  "over the socket: the 4th round on the tree's own body breaks it, and the client takes both breaks and "
+			  "their part poses") {
+		ProcDriver driver(driver_config_from_env());
+		const std::optional<Server> server =
+				start_server(driver, 0, 900, { "--level=MP_007", "--mode=ConquestLarge0", "--dev" });
+		if (!server) {
+			return;
+		}
+		// SOURCE: notes R15-VG-break-vectors BV1 and BV2: the two lone MP_007 beeches godot.trees_break breaks.
+		bf3::core::Result<size_t> client = driver.start(godot_client(driver, server->port,
+				{ "--quit-after=1", "--tree-hits=shots@-35.31,142.25,847.82|shell@-362.28,151.41,142.8" }));
+		REQUIRE_MESSAGE(client.ok(), (client.ok() ? std::string() : client.error().message));
+		std::string line;
+		CHECK_MESSAGE(
+				driver.wait_line(
+						*client,
+						[](std::string_view l) { return contains(l, "[level] done: ") || contains(l, " ended: "); },
+						600s, &line),
+				driver.output(*client));
+		const ChildEnd client_end = driver.finish(*client, 60s);
+		const std::string out = driver.output(*client);
+		CHECK_MESSAGE(client_end.code == 0, out);
+		CHECK(client_end.stragglers == 0);
+		const std::vector<std::string> rounds = lines_with(out, "tree hit: ");
+		REQUIRE(rounds.size() >= 7u);
+		for (size_t k = 0; k < 6; ++k) {
+			CHECK_MESSAGE((k > 3 || contains(rounds[k], "body the tree's")), rounds[k]);
+			CHECK_MESSAGE(contains(rounds[k],
+								  k == 3 ? "tree hit: 1 breaks"
+										  : k < 3 ? "tree hit: 0 breaks"
+												  : "tree hit: "),
+					rounds[k]);
+		}
+		CHECK(contains(out, "breaks: 2 taken"));
+		CHECK(contains(out, " 0 unknown"));
+		CHECK(contains(out, "[level] install unchanged: yes"));
+		driver.finish(server->id, 1s);
+		MESSAGE(line);
+	}
+}
+
 TEST_SUITE("net-procs-follow") {
 	TEST_CASE("a Godot --connect client follows a dedicated server through MP_Subway, MP_011, MP_003 and back to "
 			  "MP_Subway: no kick, one connection, and private bytes and objects on the return within the margin of "

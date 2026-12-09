@@ -472,9 +472,9 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
     set_tests_properties(godot.trees_wind PROPERTIES RUN_SERIAL TRUE)
     # SOURCE: notes R15-VG-break-vectors BV1 and BV2: an M416 burst and an MBT shell on two lone MP_007 beeches.
     openbf3_godot_row(godot.trees_break godot_trees_break.cmake WINDOW TIMEOUT 400
-        ARGS -DLEVEL=MP_007 -DMODE=ConquestLarge0 -DSETTLE=8 -DBREAKS=2 -DROUNDS=6 -DBREAK_ROUND=3 -DMIN_TILT=45
-        "-DHITS=shots@-100.4,137.4,297.08|shell@-362.28,151.41,142.8"
-        "-DVIEWS=shot@-100.4,138.5,287.08,0,-8|shelled@-357.28,154,157,180,-10|shelled_above@-357.28,175,143,0,-89")
+        ARGS -DLEVEL=MP_007 -DMODE=ConquestLarge0 -DSETTLE=8 -DBREAKS=2 -DROUNDS=4 -DAFTER=2 -DBREAK_ROUND=3 -DMIN_TILT=45
+        "-DHITS=shots@-35.31,142.25,847.82|shell@-362.28,151.41,142.8"
+        "-DVIEWS=shot@-35.31,143.6,835.82,0,-6|shelled@-357.28,154,157,180,-10|shelled_above@-357.28,175,143,0,-89")
     set_tests_properties(godot.trees_break PROPERTIES RUN_SERIAL TRUE)
     openbf3_godot_row(godot.surface_decals godot_surface_decals.cmake WINDOW TIMEOUT 900
         ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DMAX_HIDDEN=0.05)
@@ -1169,6 +1169,8 @@ target_compile_definitions(test_host_tdm PRIVATE "OPENBF3_MOTOR_TUNING_CFG=\"${C
     "OPENBF3_MECHANICS_CFG=\"${CMAKE_SOURCE_DIR}/bf3-opensource/config/weapon_mechanics.cfg\""
     "OPENBF3_TDM_TUNING_CFG=\"${CMAKE_SOURCE_DIR}/bf3-opensource/config/tdm_tuning.cfg\"")
 add_test(NAME host.tdm.server COMMAND test_host_tdm --test-suite=host-tdm-server)
+add_test(NAME host.trees.server COMMAND test_host_tdm --test-suite=host-trees-server)
+set_tests_properties(host.trees.server PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 set_tests_properties(host.tdm.server PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 openbf3_cost(host.tdm.server 3 8)
 add_test(NAME host.spotting COMMAND test_host_tdm --test-suite=host-spotting)
@@ -1739,6 +1741,7 @@ openbf3_proc_row(net.procs.listen_maplist test_net_procs LABEL timing TIMEOUT 15
 openbf3_proc_row(net.procs.kick test_net_procs LABEL timing TIMEOUT 600 ARGS --test-suite=net-procs-kick)
 openbf3_proc_row(godot.rotation test_net_procs LABEL window TIMEOUT 1800 ARGS --test-suite=godot-rotation)
 openbf3_proc_row(net.procs.hitreg test_net_procs LABEL timing TIMEOUT 2400 ARGS --test-suite=net-procs-hitreg)
+openbf3_proc_row(net.procs.trees test_net_procs LABEL timing TIMEOUT 900 ARGS --test-suite=net-procs-trees)
 set_tests_properties(net.procs.hitreg PROPERTIES RUN_SERIAL TRUE)
 openbf3_cost(net.procs.hitreg 1 228)
 openbf3_proc_row(net.procs.scale32 test_net_procs LABEL timing TIMEOUT 900 ARGS --test-suite=net-procs-scale32)

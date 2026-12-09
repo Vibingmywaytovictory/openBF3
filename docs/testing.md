@@ -138,7 +138,9 @@ Dev preset, a row measured alone on a quiet machine; asan is about 10x.
   (a headless Godot client over four and two levels, timing), `net.procs.hitreg` (a dedicated server, a strafing
   bf3dump client and a headless Godot shooter, 500 shots at 100 ms RTT, then again with lag compensation off,
   timing), `net.procs.bots_squads` (a dedicated server with 29 bots and two clients at 100 ms RTT playing one round to
-  100 kills, then its `--bot-squads=off` control, timing); `godot.audio_ingame` and `godot.deploy`
+  100 kills, then its `--bot-squads=off` control, timing), `net.procs.trees` (a dedicated server and a headless Godot
+  client on MP_007 ConquestLarge0 loaded cold, a dev M416 burst and MBT shell on two beeches, timing; its socket-free
+  twin is `host.trees.server`); `godot.audio_ingame` and `godot.deploy`
   run as phase rows (`--audio-ingame-phase`, the deploy phases), each phase within 120 s.
 * Asan: a row over 600 s gets `asan_sweep`. Its full tier runs at acceptance for branches touching what it links,
   and on the latest main after merges.

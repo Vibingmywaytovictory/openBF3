@@ -4065,3 +4065,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Trees: core gains R15-VG-split's split at a joint, the N6 rip rule and the N5 uproot, and the forest keeps and replays splits and uproots; render.trees checks treebeech_l_01's split at node 7.
 * Trees: the server names tree hits by object, drops a broken tree from its worlds and stands its stump, breaks trees by vehicle collisions, splits and rips falling pieces a vehicle meets and uproots a hit stump; host.tdm.replay re-pinned for the trees.
 * Trees: clients drop broken trees from their prediction worlds, keep the stumps, and show replicated splits and uproots.
+* Trees: host.trees.server breaks MP_007 trees through a GameServer and by an M1A2's collision; godot.trees_break wants the tree's own body; net.procs.trees is registered as a timing row.
