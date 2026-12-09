@@ -26,55 +26,98 @@ core::Status ServerTrees::configure(std::shared_ptr<const gp::LevelTrees> p_tree
 		std::shared_ptr<const sim::StaticWorldShapes> p_shapes, size_t p_slots) {
 	trees_ = std::move(p_trees);
 	damage_.clear();
-	boxes_.clear();
+	trunk_tags_.clear();
+	tree_of_object_.clear();
+	stumps_.clear();
 	entries_.clear();
 	wires_.clear();
+	movers_.clear();
+	next_part_ = 0;
 	viewers_.assign(p_slots, Viewer{});
 	parts_.reset();
+	drops_ = std::make_shared<sim::StaticDrops>();
 	if (trees_ == nullptr || trees_->trees.empty() || p_shapes == nullptr) {
 		return core::Status::success();
 	}
-	for (const gp::TreePlacement &tree : trees_->trees) {
+	for (size_t t = 0; t < trees_->trees.size(); ++t) {
+		const gp::TreePlacement &tree = trees_->trees[t];
 		const std::shared_ptr<const gp::TreeRig> &rig = trees_->rigs[tree.rig];
 		const std::optional<gp::TreeBreakData> &d = trees_->breaks[tree.rig];
+		tree_of_object_.emplace(uint32_t(trees_->objects[t]), t);
 		if (rig == nullptr || !d) {
 			damage_.emplace_back(std::nullopt);
-			boxes_.push_back(Box{ tree.transform.trans, tree.transform.trans });
 			continue;
 		}
 		damage_.emplace_back(gp::TreeDamage(rig, *d, tree.transform));
-		const float s = tree.transform.axis_scales().x;
-		const core::Transform placed{ vec::scale(vec::normalize(tree.transform.right), s),
-			vec::scale(vec::normalize(tree.transform.up), s), vec::scale(vec::normalize(tree.transform.forward), s),
-			tree.transform.trans };
-		Box box{ { 1e30f, 1e30f, 1e30f }, { -1e30f, -1e30f, -1e30f } };
-		for (const core::Transform &rest : rig->rest) {
-			const sim::Vec3 p = placed.transform_point(rest.trans);
-			box.low = { std::min(box.low.x, p.x), std::min(box.low.y, p.y), std::min(box.low.z, p.z) };
-			box.high = { std::max(box.high.x, p.x), std::max(box.high.y, p.y), std::max(box.high.z, p.z) };
-		}
-		const float r = d->stem_physics_width * s;
-		box.low = vec::sub(box.low, sim::Vec3{ r, r, r });
-		box.high = vec::add(box.high, sim::Vec3{ r, r, r });
-		boxes_.push_back(box);
 	}
+	trunk_tags_.assign(damage_.size(), sim::SurfaceTag{});
+	std::vector<uint8_t> tagged(damage_.size(), 0);
+	for (size_t i = 0; i < p_shapes->tile_count(); ++i) {
+		for (uint32_t t = 0; t < p_shapes->tile(i).tags; ++t) {
+			const std::optional<size_t> tree = tree_of(p_shapes->object(i, t));
+			const sim::SurfaceTag &tag = p_shapes->tag(i, t);
+			if (tree && tagged[*tree] == 0 && tag.body == uint8_t(sim::StaticLayer::Collision)) {
+				trunk_tags_[*tree] = tag;
+				tagged[*tree] = 1;
+			}
+		}
+	}
+	stumps_.assign(damage_.size(), std::nullopt);
 	core::Result<std::unique_ptr<sim::TreePartWorld>> world = sim::TreePartWorld::create(std::move(p_shapes));
 	if (!world) {
 		return core::error_at("ServerTrees", world.error());
 	}
 	parts_ = std::move(*world);
+	parts_->set_drops(drops_);
 	return core::Status::success();
 }
 
-// STAND-IN: a static hit belongs to the tree whose rest nodes' box, grown by StemPhysicsWidth, holds it (the nearest
-// trunk first), as static hits carry no placement. Settle: static hits naming their soup placement (notes R13 N1).
-std::optional<size_t> ServerTrees::tree_at(const sim::Vec3 &p_point) const {
+// SOURCE: notes R15-VG-split S1b: a broken tree's own body leaves the physics world, so the server's worlds skip its
+// triangles and hold its stump instead; a world rebuilt later takes the drops and the stumps again.
+void ServerTrees::attach(sim::CollisionWorld *p_world, sim::VehicleWorld *p_vehicles) {
+	world_ = p_world;
+	vehicles_ = p_vehicles;
+	if (world_ != nullptr) {
+		world_->set_drops(drops_);
+	}
+	if (vehicles_ != nullptr) {
+		vehicles_->set_drops(drops_);
+		vehicles_->set_contact_gate(on()
+						? sim::VehicleContactGate([this](const sim::VehicleObjectContact &p_c) { return passes(p_c); })
+						: sim::VehicleContactGate());
+	}
+	for (size_t t = 0; t < stumps_.size(); ++t) {
+		if (!stumps_[t]) {
+			continue;
+		}
+		const gp::TreePartBox &box = stumps_[t]->box;
+		if (world_ != nullptr && !world_->has_box(uint32_t(t))) {
+			(void)world_->add_box(
+					uint32_t(t), box.frame, box.half_extents, trunk_tags_[t], uint32_t(trees_->objects[t]));
+		}
+		if (vehicles_ != nullptr && !vehicles_->has_box(uint32_t(t))) {
+			(void)vehicles_->add_box(uint32_t(t), box.frame, box.half_extents);
+		}
+	}
+}
+
+std::optional<size_t> ServerTrees::tree_of(uint32_t p_object) const {
+	if (p_object == sim::kNoStaticObject) {
+		return std::nullopt;
+	}
+	const auto it = tree_of_object_.find(p_object);
+	if (it == tree_of_object_.end() || !damage_[it->second]) {
+		return std::nullopt;
+	}
+	return it->second;
+}
+
+// WHY: a dev request names a tree by a point beside it, so the breakable tree whose stem stands nearest is taken.
+std::optional<size_t> ServerTrees::tree_near(const sim::Vec3 &p_point) const {
 	std::optional<size_t> best;
 	float best_distance = 0.0f;
-	for (size_t t = 0; t < boxes_.size(); ++t) {
-		const Box &b = boxes_[t];
-		if (!damage_[t] || p_point.x < b.low.x || p_point.y < b.low.y || p_point.z < b.low.z || p_point.x > b.high.x ||
-				p_point.y > b.high.y || p_point.z > b.high.z) {
+	for (size_t t = 0; t < damage_.size(); ++t) {
+		if (!damage_[t]) {
 			continue;
 		}
 		const sim::Vec3 &at = trees_->trees[t].transform.trans;
@@ -92,7 +135,7 @@ std::optional<size_t> ServerTrees::tree_at(const sim::Vec3 &p_point) const {
 // WHY: the dev aim point is the middle of the stem, clear of the ground's bumps around the base.
 sim::Vec3 ServerTrees::stem_point(size_t p_tree) const {
 	if (p_tree >= damage_.size() || !damage_[p_tree]) {
-		return p_tree < boxes_.size() ? boxes_[p_tree].low : sim::Vec3{};
+		return p_tree < damage_.size() ? trees_->trees[p_tree].transform.trans : sim::Vec3{};
 	}
 	const gp::TreeDamage &tree = *damage_[p_tree];
 	const gp::TreeRig &rig = tree.rig();
@@ -122,12 +165,7 @@ void ServerTrees::impact(const sw::ImpactEvent &p_impact, const sw::WeaponTable 
 	if (p_impact.def >= p_table.defs.size()) {
 		return;
 	}
-	// WHY: the terrain is not a tree's body, so a hit on it under a canopy names no tree.
-	const sim::SurfaceTag terrain = sim::static_terrain_tag();
-	if (p_impact.material_value == terrain.material && p_impact.surface == terrain.surface) {
-		return;
-	}
-	const std::optional<size_t> tree = tree_at(p_impact.position);
+	const std::optional<size_t> tree = tree_of(p_impact.object);
 	const float speed = vec::length(p_impact.velocity);
 	if (!tree || !(speed > 0.0f)) {
 		return;
@@ -192,8 +230,143 @@ void ServerTrees::detonation(const sw::DetonationEvent &p_detonation, const sw::
 	}
 }
 
-// SOURCE: notes R15-VG-split S1b, S1d to S1f: a break builds the never-simulated stump and the falling box, which
-// takes the break impulse at the hit point.
+// SOURCE: notes R13-VG-nodes N1 and its checker: a physics collision hits by CollisionImpactMultiplier x m s 0.0005
+// along the other body's velocity, uncapped on the server, with the collision flag.
+std::optional<gp::TreeImpact> ServerTrees::collision_impact(
+		const sim::VehicleObjectContact &p_contact, size_t p_tree) const {
+	const float speed = vec::length(p_contact.velocity);
+	const std::optional<float> m = gp::tree_collision_magnitude(
+			damage_[p_tree]->data().collision_impact_multiplier, p_contact.mass, speed, false);
+	if (!m || !(speed > 0.0f)) {
+		return std::nullopt;
+	}
+	return gp::TreeImpact{ p_contact.point, vec::scale(p_contact.velocity, 1.0f / speed), *m, std::nullopt, true };
+}
+
+// STAND-IN: a vehicle contact that breaks its tree or uproots its stump pushes nothing back, so the vehicle drives on
+// through. Settle: whether Havok still solves the contact whose callback removed the body (notes R15-VG-split S1b).
+bool ServerTrees::passes(const sim::VehicleObjectContact &p_contact) const {
+	if (!on()) {
+		return false;
+	}
+	if (p_contact.box != sim::kNoVehicleBox) {
+		const size_t t = p_contact.box;
+		if (t >= damage_.size() || !damage_[t] || !stumps_[t]) {
+			return false;
+		}
+		gp::TreeDamage probe = *damage_[t];
+		return probe.uproot();
+	}
+	const std::optional<size_t> t = tree_of(p_contact.object);
+	if (!t || sim::StaticDrops::holds(*drops_->snapshot(), p_contact.object)) {
+		return false;
+	}
+	const std::optional<gp::TreeImpact> i = collision_impact(p_contact, *t);
+	if (!i) {
+		return false;
+	}
+	gp::TreeDamage probe = *damage_[*t];
+	return probe.impact(*i).has_value();
+}
+
+// SOURCE: notes R13-VG-nodes N1, N4 and N5: a vehicle meeting a tree's own body hits it as a collision, and one
+// meeting a broken tree's stump, the root part, uproots it.
+// INFERRED: the intact tree's own body counts as the root body N4 accepts. Settle: the body N4's test compares.
+void ServerTrees::collide(std::span<const sim::VehicleObjectContact> p_contacts) {
+	if (!on()) {
+		return;
+	}
+	for (const sim::VehicleObjectContact &c : p_contacts) {
+		++stats_.collisions;
+		if (c.box != sim::kNoVehicleBox) {
+			if (c.box < damage_.size() && damage_[c.box]) {
+				uproot(c.box, c.point);
+			}
+			continue;
+		}
+		const std::optional<size_t> t = tree_of(c.object);
+		if (!t) {
+			continue;
+		}
+		if (const std::optional<gp::TreeImpact> i = collision_impact(c, *t)) {
+			(void)hit(*t, *i);
+		}
+	}
+}
+
+void ServerTrees::move(std::span<const TreeMover> p_movers) {
+	if (!on()) {
+		return;
+	}
+	std::vector<uint32_t> seen;
+	for (const TreeMover &m : p_movers) {
+		if (parts_->set_mover(m.slot, m.model, m.pose).ok()) {
+			seen.push_back(m.slot);
+		}
+	}
+	for (const uint32_t slot : movers_) {
+		if (std::find(seen.begin(), seen.end(), slot) == seen.end()) {
+			parts_->remove_mover(slot);
+		}
+	}
+	movers_ = std::move(seen);
+}
+
+sim::TreePartSpec ServerTrees::spec(const gp::TreePartBox &p_box) const {
+	sim::TreePartSpec s;
+	s.frame = p_box.frame;
+	s.half_extents = p_box.half_extents;
+	s.mass = p_box.mass;
+	s.centre_of_mass = p_box.centre_of_mass;
+	s.max_angular_velocity = p_box.max_angular_velocity;
+	s.linear_damping = p_box.linear_damping;
+	s.angular_damping = p_box.angular_damping;
+	s.spin = p_box.spin;
+	s.simulated = p_box.simulated;
+	return s;
+}
+
+void ServerTrees::place_stump(size_t p_tree, const gp::TreePartBox &p_box) {
+	const uint32_t id = next_part_++;
+	if (!parts_->add(id, spec(p_box)).ok()) {
+		++stats_.part_failures;
+	}
+	stumps_[p_tree] = Stump{ id, p_box };
+	if (world_ != nullptr &&
+			!world_->add_box(uint32_t(p_tree), p_box.frame, p_box.half_extents, trunk_tags_[p_tree],
+						   uint32_t(trees_->objects[p_tree]))
+					.ok()) {
+		++stats_.part_failures;
+	}
+	if (vehicles_ != nullptr && !vehicles_->add_box(uint32_t(p_tree), p_box.frame, p_box.half_extents).ok()) {
+		++stats_.part_failures;
+	}
+}
+
+void ServerTrees::clear_stump(size_t p_tree) {
+	if (!stumps_[p_tree]) {
+		return;
+	}
+	parts_->remove(stumps_[p_tree]->part);
+	if (world_ != nullptr) {
+		world_->remove_box(uint32_t(p_tree));
+	}
+	if (vehicles_ != nullptr) {
+		vehicles_->remove_box(uint32_t(p_tree));
+	}
+	stumps_[p_tree].reset();
+}
+
+bool ServerTrees::moving() const {
+	return std::any_of(entries_.begin(), entries_.end(), [](const Entry &p_e) { return !p_e.ripped; });
+}
+
+bool ServerTrees::stump(size_t p_tree) const {
+	return p_tree < stumps_.size() && stumps_[p_tree].has_value();
+}
+
+// SOURCE: notes R15-VG-split S1b, S1d to S1f: a break drops the tree's own body, rebuilds the never-simulated stump and
+// adds the falling box, which takes the break impulse at the hit point.
 std::optional<gp::TreeBreak> ServerTrees::hit(size_t p_tree, const gp::TreeImpact &p_impact) {
 	if (!on() || p_tree >= damage_.size() || !damage_[p_tree]) {
 		return std::nullopt;
@@ -206,31 +379,112 @@ std::optional<gp::TreeBreak> ServerTrees::hit(size_t p_tree, const gp::TreeImpac
 	++stats_.breaks;
 	const gp::TreeBreakParts parts =
 			gp::tree_break_parts(tree.rig(), tree.data(), tree.placement(), b->node, tree.nodes());
-	const uint32_t id = uint32_t(entries_.size()) * 2u;
-	const Box &box = boxes_[p_tree];
-	const auto spec = [&](const gp::TreePartBox &p_box) {
-		sim::TreePartSpec s;
-		s.frame = p_box.frame;
-		s.half_extents = p_box.half_extents;
-		s.mass = p_box.mass;
-		s.centre_of_mass = p_box.centre_of_mass;
-		s.max_angular_velocity = p_box.max_angular_velocity;
-		s.linear_damping = p_box.linear_damping;
-		s.angular_damping = p_box.angular_damping;
-		s.spin = p_box.spin;
-		s.simulated = p_box.simulated;
-		s.ignore_low = box.low;
-		s.ignore_high = box.high;
-		return s;
-	};
-	if (!parts_->add(id, spec(parts.falling)).ok() || !parts_->add(id + 1, spec(parts.stump)).ok()) {
+	const uint32_t object = uint32_t(trees_->objects[p_tree]);
+	drops_->drop(object);
+	clear_stump(p_tree);
+	place_stump(p_tree, parts.stump);
+	const uint32_t id = next_part_++;
+	if (!parts_->add(id, spec(parts.falling)).ok()) {
 		++stats_.part_failures;
 	}
 	parts_->push(id, b->impulse, b->point);
-	entries_.push_back(Entry{ p_tree, b->node, id });
-	wires_.push_back(net::TreeBreakWire{
-			uint32_t(trees_->objects[p_tree]), uint8_t(b->node), net::TreeBreakKind::Break, b->point, b->impulse });
+	entries_.push_back(Entry{ p_tree, b->node, id, parts });
+	wires_.push_back(net::TreeBreakWire{ object, uint8_t(b->node), net::TreeBreakKind::Break, b->point, b->impulse });
 	return b;
+}
+
+// SOURCE: notes R15-VG-split S4a and the R13-VG-nodes N6 checker: a body meeting a falling piece whose base is a stem
+// position from 2 below StemBoneCount splits it at a joint above M 3, or else rips it when the rip rule allows.
+// INFERRED: the hit is measured on the piece's rest pose, the piece's pose taken back off it, as the server does not
+// simulate its trees. Settle: the frame the server's nearest-joint search reads.
+void ServerTrees::touch(const sim::TreePartContact &p_contact) {
+	size_t at = entries_.size();
+	for (size_t e = 0; e < entries_.size(); ++e) {
+		if (entries_[e].part == p_contact.part && !entries_[e].ripped) {
+			at = e;
+			break;
+		}
+	}
+	if (at == entries_.size()) {
+		return;
+	}
+	++stats_.part_collisions;
+	const Entry &e = entries_[at];
+	const gp::TreeDamage &tree = *damage_[e.tree];
+	if (e.node < 2 || e.node >= tree.rig().stem_bones) {
+		return;
+	}
+	const std::optional<float> m = gp::tree_collision_magnitude(
+			tree.data().collision_impact_multiplier, p_contact.mass, vec::length(p_contact.velocity), false);
+	const std::optional<sim::TreePartPose> pose = parts_->pose(e.part);
+	if (!m || !(*m > gp::kTreeSplitMagnitude) || !pose) {
+		return;
+	}
+	const core::Transform moved = part_transform(*pose).then_inner(e.shape.falling.frame.inverse());
+	const sim::Vec3 rest = moved.inverse().transform_point(p_contact.point);
+	if (const std::optional<uint32_t> joint = tree.split_joint(e.node, tree.model_point(rest))) {
+		split(at, *joint, p_contact.point);
+	} else if (tree.rip_allowed(e.node) && p_contact.mass >= gp::kTreeRipMassFloor) {
+		rip(at, true);
+	}
+}
+
+// SOURCE: notes R15-VG-split S4c and S4d: the old piece is replaced by a lower piece up to the joint's bone tip and an
+// upper piece from the joint, each with its own entry.
+// INFERRED: the two pieces start where the old piece lies, both rest boxes carried by its pose. Settle: the frames the
+// split routine builds its parts in.
+void ServerTrees::split(size_t p_entry, uint32_t p_joint, const sim::Vec3 &p_point) {
+	const std::optional<sim::TreePartPose> pose = parts_->pose(entries_[p_entry].part);
+	if (!pose) {
+		return;
+	}
+	gp::TreeDamage &tree = *damage_[entries_[p_entry].tree];
+	const uint32_t base = entries_[p_entry].node;
+	const core::Transform moved = part_transform(*pose).then_inner(entries_[p_entry].shape.falling.frame.inverse());
+	const gp::TreeSplitParts pieces =
+			gp::tree_split_parts(tree.rig(), tree.data(), tree.placement(), base, p_joint, tree.nodes());
+	tree.apply_split(base, p_joint);
+	parts_->remove(entries_[p_entry].part);
+	const uint32_t lower = next_part_++;
+	const uint32_t upper = next_part_++;
+	gp::TreePartBox low = pieces.lower.falling;
+	gp::TreePartBox high = pieces.upper.falling;
+	low.frame = moved.then_inner(low.frame);
+	high.frame = moved.then_inner(high.frame);
+	if (!parts_->add(lower, spec(low)).ok() || !parts_->add(upper, spec(high)).ok()) {
+		++stats_.part_failures;
+	}
+	entries_[p_entry].part = lower;
+	entries_[p_entry].shape = pieces.lower;
+	const size_t tree_index = entries_[p_entry].tree;
+	entries_.push_back(Entry{ tree_index, p_joint, upper, pieces.upper });
+	++stats_.splits;
+	net::TreeBreakWire w{ uint32_t(trees_->objects[tree_index]), uint8_t(base), net::TreeBreakKind::Split, p_point,
+		sim::Vec3{} };
+	w.joint = uint8_t(p_joint);
+	wires_.push_back(w);
+}
+
+void ServerTrees::rip(size_t p_entry, bool p_collision) {
+	Entry &e = entries_[p_entry];
+	e.ripped = true;
+	parts_->remove(e.part);
+	++stats_.rips;
+	stats_.collision_rips += p_collision ? 1 : 0;
+	const gp::TreeDamage &tree = *damage_[e.tree];
+	wires_.push_back(net::TreeBreakWire{ uint32_t(trees_->objects[e.tree]), uint8_t(e.node), net::TreeBreakKind::Rip,
+			tree.placement().trans, sim::Vec3{} });
+}
+
+// SOURCE: notes R13-VG-nodes N5 and R15-VG-split S6: an uprooted tree loses its stump part and its collision.
+void ServerTrees::uproot(size_t p_tree, const sim::Vec3 &p_point) {
+	if (!damage_[p_tree]->uproot()) {
+		return;
+	}
+	clear_stump(p_tree);
+	++stats_.uproots;
+	wires_.push_back(net::TreeBreakWire{
+			uint32_t(trees_->objects[p_tree]), uint8_t(1), net::TreeBreakKind::Uproot, p_point, sim::Vec3{} });
 }
 
 // SOURCE: notes R15-VG-split S2 and S3: each break entry ages by the update's time and its piece is ripped without an
@@ -243,7 +497,12 @@ void ServerTrees::step(sim::Tick p_tick) {
 	if (!parts_->step(sim::kTickSeconds).ok()) {
 		++stats_.part_failures;
 	}
-	for (Entry &e : entries_) {
+	const std::vector<sim::TreePartContact> touched(parts_->contacts().begin(), parts_->contacts().end());
+	for (const sim::TreePartContact &c : touched) {
+		touch(c);
+	}
+	for (size_t i = 0; i < entries_.size(); ++i) {
+		Entry &e = entries_[i];
 		e.moved = false;
 		if (e.ripped) {
 			continue;
@@ -251,11 +510,7 @@ void ServerTrees::step(sim::Tick p_tick) {
 		e.age += sim::kTickSeconds;
 		const gp::TreeDamage &tree = *damage_[e.tree];
 		if (e.age >= tree.data().parts_time_to_live) {
-			e.ripped = true;
-			parts_->remove(e.part);
-			++stats_.rips;
-			wires_.push_back(net::TreeBreakWire{ uint32_t(trees_->objects[e.tree]), uint8_t(e.node),
-					net::TreeBreakKind::Rip, tree.placement().trans, sim::Vec3{} });
+			rip(i, false);
 			continue;
 		}
 		const std::optional<sim::TreePartPose> pose = parts_->pose(e.part);
@@ -278,6 +533,15 @@ std::optional<sim::TreePartPose> ServerTrees::part_pose(size_t p_entry) const {
 		return std::nullopt;
 	}
 	return parts_->pose(entries_[p_entry].part);
+}
+
+std::optional<sim::TreePartPose> ServerTrees::node_pose(size_t p_tree, uint32_t p_node) const {
+	for (size_t e = 0; e < entries_.size(); ++e) {
+		if (entries_[e].tree == p_tree && entries_[e].node == p_node) {
+			return part_pose(e);
+		}
+	}
+	return std::nullopt;
 }
 
 net::TreePartWire ServerTrees::part_wire(const Entry &p_entry) const {

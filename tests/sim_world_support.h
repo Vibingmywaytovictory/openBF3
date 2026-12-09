@@ -3,6 +3,7 @@
 #include "bf3/core/level/collision_soup.h"
 #include "bf3/sim/collision_world.h"
 #include "bf3/sim/static_world.h"
+#include "bf3/sim/vehicle_model.h"
 
 #include <doctest/doctest.h>
 
@@ -54,6 +55,23 @@ inline void add_wall_x(std::vector<StaticTriangle> &r_out, float p_x, float p_z0
 	b.layer = p_layer;
 	r_out.push_back(a);
 	r_out.push_back(b);
+}
+
+inline std::shared_ptr<const VehicleModel> box_model(float p_half_x, float p_height, float p_half_z) {
+	auto m = std::make_shared<VehicleModel>();
+	ChassisPiece piece;
+	for (const float x : { -p_half_x, p_half_x }) {
+		for (const float y : { 0.0f, p_height }) {
+			for (const float z : { -p_half_z, p_half_z }) {
+				piece.points.push_back({ x, y, z });
+			}
+		}
+	}
+	piece.convex_radius = 0.05f;
+	m->chassis.push_back(piece);
+	m->center_of_mass = { 0.0f, 0.5f * p_height, 0.0f };
+	m->mass = 2000.0f;
+	return m;
 }
 
 inline std::vector<StaticTriangle> bumpy_field(float p_half) {

@@ -2,6 +2,7 @@
 
 #include "gunplay_fixture.h"
 #include "server_ghosts.h"
+#include "sim_world_support.h"
 #include "tdm_fixture.h"
 #include "vehicles/server_vehicles.h"
 
@@ -28,23 +29,6 @@ using namespace bf3;
 namespace tdm = bf3::test::tdm;
 
 namespace {
-
-std::shared_ptr<const sim::VehicleModel> box_model(float p_half_x, float p_height, float p_half_z) {
-	auto m = std::make_shared<sim::VehicleModel>();
-	sim::ChassisPiece piece;
-	for (const float x : { -p_half_x, p_half_x }) {
-		for (const float y : { 0.0f, p_height }) {
-			for (const float z : { -p_half_z, p_half_z }) {
-				piece.points.push_back({ x, y, z });
-			}
-		}
-	}
-	piece.convex_radius = 0.05f;
-	m->chassis.push_back(piece);
-	m->center_of_mass = { 0.0f, 0.5f * p_height, 0.0f };
-	m->mass = 2000.0f;
-	return m;
-}
 
 sim::VehicleBodyState body_at(const sim::Vec3 &p_com) {
 	sim::VehicleBodyState b;
@@ -150,17 +134,17 @@ TEST_SUITE("host-vehicles-phys-unit") {
 		sim::VehicleObstacles o;
 		CHECK(o.count() == 0u);
 		CHECK_FALSE(o.place(0, nullptr, body_at({})).ok());
-		CHECK_FALSE(o.place(sim::kMaxVehicleSlots, box_model(1.0f, 1.5f, 2.5f), body_at({})).ok());
+		CHECK_FALSE(o.place(sim::kMaxVehicleSlots, sim_world_test::box_model(1.0f, 1.5f, 2.5f), body_at({})).ok());
 		sim::VehicleBodyState nan = body_at({});
 		nan.linear_velocity[1] = NAN;
-		CHECK_FALSE(o.place(0, box_model(1.0f, 1.5f, 2.5f), nan).ok());
+		CHECK_FALSE(o.place(0, sim_world_test::box_model(1.0f, 1.5f, 2.5f), nan).ok());
 
 		std::unique_ptr<Walker> w = walker_on_floor();
 		const float radius = w->motor.params().radius;
 		const sim::SoldierState far = standing(w->motor, 13.5f, 20.0f, sim::Pose::Stand);
 		const sim::SoldierState near = standing(w->motor, 11.0f + radius + 0.05f, 20.0f, sim::Pose::Stand);
 		const sim::SoldierState beyond = standing(w->motor, 12.5f + radius + 0.15f, 20.0f, sim::Pose::Stand);
-		const std::shared_ptr<const sim::VehicleModel> box = box_model(1.0f, 1.5f, 2.5f);
+		const std::shared_ptr<const sim::VehicleModel> box = sim_world_test::box_model(1.0f, 1.5f, 2.5f);
 		sim::VehicleBodyState b = body_at({ 10.0f, 0.85f, 20.0f });
 		b.linear_velocity = { 3.0f, 0.0f, 0.0f };
 		b.angular_velocity = { 0.0f, 1.0f, 0.0f };
@@ -225,7 +209,7 @@ TEST_SUITE("host-vehicles-phys-unit") {
 	TEST_CASE("vehicles: a soldier left inside a parked hull comes out at its nearest face and is not launched") {
 		std::unique_ptr<Walker> w = walker_on_floor();
 		const float radius = w->motor.params().radius;
-		const std::shared_ptr<const sim::VehicleModel> box = box_model(1.0f, 1.5f, 2.5f);
+		const std::shared_ptr<const sim::VehicleModel> box = sim_world_test::box_model(1.0f, 1.5f, 2.5f);
 		for (const bool airborne : { false, true }) {
 			for (const float inside : { 0.1f, 0.5f, 0.9f, 1.3f }) {
 				w->obstacles.clear();
@@ -298,7 +282,7 @@ TEST_SUITE("host-vehicles-phys-unit") {
 			  "own speed") {
 		std::unique_ptr<Walker> w = walker_on_floor();
 		const float radius = w->motor.params().radius;
-		const std::shared_ptr<const sim::VehicleModel> box = box_model(1.0f, 1.5f, 2.5f);
+		const std::shared_ptr<const sim::VehicleModel> box = sim_world_test::box_model(1.0f, 1.5f, 2.5f);
 		const float speed = 4.5f;
 		sim::SoldierState s = standing(w->motor, 0.0f, 0.0f, sim::Pose::Stand);
 		sim::VehicleBodyState b = body_at({ -(1.0f + radius + 0.5f), 0.85f, 0.0f });
@@ -324,7 +308,7 @@ TEST_SUITE("host-vehicles-phys-unit") {
 			  "tick's travel above KillSoldierCollisionSpeedThreshold and never below it, standing, crouched, "
 			  "walking or sprinting into it") {
 		std::unique_ptr<Walker> w = walker_on_floor();
-		const std::shared_ptr<const sim::VehicleModel> box = box_model(1.0f, 1.5f, 2.5f);
+		const std::shared_ptr<const sim::VehicleModel> box = sim_world_test::box_model(1.0f, 1.5f, 2.5f);
 		const sim::vehicles::RunOverRule rule{ 5.0f, false };
 		const float radius = w->motor.params().radius;
 		const uint16_t west = 0xC000;

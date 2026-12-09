@@ -2279,6 +2279,7 @@ TEST_SUITE("host-trees") {
 			i.velocity = Vec3{ 900.0f, 0.0f, 0.0f };
 			i.distance = 8.0f;
 			i.material_value = 1;
+			i.object = uint32_t(trees->objects[shot]);
 			out.impacts.push_back(i);
 			server.take(out, table);
 			if (!server.breaks().empty()) {

@@ -3,6 +3,7 @@
 #include "jolt_convert.h"
 #include "jolt_runtime.h"
 #include "static_world_internal.h"
+#include "vehicle_world_internal.h"
 
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/TempAllocator.h>
@@ -16,6 +17,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 
@@ -35,7 +38,7 @@ class PartBroadPhaseLayers final : public JPH::BroadPhaseLayerInterface {
 public:
 	JPH::uint GetNumBroadPhaseLayers() const override { return 2; }
 	JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer p_layer) const override {
-		return p_layer == kTreePartObjectLayer ? kPartBroadPhase : kStaticBroadPhase;
+		return p_layer == kTreePartObjectLayer || p_layer == kTreePartMoverLayer ? kPartBroadPhase : kStaticBroadPhase;
 	}
 #if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
 	const char *GetBroadPhaseLayerName(JPH::BroadPhaseLayer p_layer) const override {
@@ -46,8 +49,8 @@ public:
 
 class PartObjectVsBroadPhase final : public JPH::ObjectVsBroadPhaseLayerFilter {
 public:
-	bool ShouldCollide(JPH::ObjectLayer p_layer, JPH::BroadPhaseLayer) const override {
-		return p_layer == kTreePartObjectLayer;
+	bool ShouldCollide(JPH::ObjectLayer p_layer, JPH::BroadPhaseLayer p_broad) const override {
+		return p_layer == kTreePartObjectLayer || (p_layer == kTreePartMoverLayer && p_broad == kPartBroadPhase);
 	}
 };
 
@@ -58,38 +61,55 @@ public:
 			return false;
 		}
 		const JPH::ObjectLayer other = p_a == kTreePartObjectLayer ? p_b : p_a;
-		return other == kTreePartObjectLayer || other == JPH::ObjectLayer(StaticLayer::Collision) ||
-				other == JPH::ObjectLayer(kStaticTerrainBodyLayer);
+		return other == kTreePartObjectLayer || other == kTreePartMoverLayer ||
+				other == JPH::ObjectLayer(StaticLayer::Collision) || other == JPH::ObjectLayer(kStaticTerrainBodyLayer);
 	}
 };
 
-struct IgnoreBox {
-	JPH::Vec3 low;
-	JPH::Vec3 high;
-};
-
-// STAND-IN: the broken tree's own collision stays in the static world, so its parts ignore static contacts inside the
-// tree's box. Settle: per-tree static bodies removed on a break (notes R15-VG-split S1b).
+// WHY: a broken tree's own triangles stay in the cooked tiles, so contacts with a dropped object are refused; a part
+// touching a mover records the touch with the mover's mass for the server's collision rules.
 class PartContacts final : public JPH::ContactListener {
 public:
-	std::unordered_map<uint64_t, IgnoreBox> boxes;
+	const StaticWorldShapes::Impl *shapes = nullptr;
+	std::shared_ptr<const StaticDrops::Set> dropped;
+	std::map<uint64_t, float> mover_mass;
+	std::mutex lock;
+	std::vector<TreePartContact> touches;
 
-	JPH::ValidateResult OnContactValidate(const JPH::Body &p_one, const JPH::Body &p_two, JPH::RVec3Arg p_base,
+	JPH::ValidateResult OnContactValidate(const JPH::Body &p_one, const JPH::Body &p_two, JPH::RVec3Arg,
 			const JPH::CollideShapeResult &p_result) override {
-		const JPH::Body *part = p_one.GetObjectLayer() == kTreePartObjectLayer ? &p_one : &p_two;
-		const JPH::Body *other = part == &p_one ? &p_two : &p_one;
-		if (!other->IsStatic()) {
+		if (dropped == nullptr || !(p_one.IsStatic() || p_two.IsStatic())) {
 			return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
 		}
-		const auto it = boxes.find(part->GetUserData());
-		if (it == boxes.end()) {
-			return JPH::ValidateResult::AcceptContact;
+		const bool second = p_two.IsStatic();
+		const JPH::Body &fixed = second ? p_two : p_one;
+		const uint32_t object =
+				static_object_of(*shapes, fixed.GetUserData(), second ? p_result.mSubShapeID2 : p_result.mSubShapeID1);
+		return object != kNoStaticObject && StaticDrops::holds(*dropped, object) ? JPH::ValidateResult::RejectContact
+																				 : JPH::ValidateResult::AcceptContact;
+	}
+
+	void OnContactAdded(const JPH::Body &p_one, const JPH::Body &p_two, const JPH::ContactManifold &p_manifold,
+			JPH::ContactSettings &) override {
+		const bool one_moves = p_one.GetObjectLayer() == kTreePartMoverLayer;
+		if (!one_moves && p_two.GetObjectLayer() != kTreePartMoverLayer) {
+			return;
 		}
-		const JPH::Vec3 at = JPH::Vec3(p_base + p_result.mContactPointOn2);
-		const bool inside = at.GetX() >= it->second.low.GetX() && at.GetY() >= it->second.low.GetY() &&
-				at.GetZ() >= it->second.low.GetZ() && at.GetX() <= it->second.high.GetX() &&
-				at.GetY() <= it->second.high.GetY() && at.GetZ() <= it->second.high.GetZ();
-		return inside ? JPH::ValidateResult::RejectContact : JPH::ValidateResult::AcceptContact;
+		const JPH::Body &mover = one_moves ? p_one : p_two;
+		const JPH::Body &part = one_moves ? p_two : p_one;
+		if (part.GetObjectLayer() != kTreePartObjectLayer || p_manifold.mRelativeContactPointsOn2.empty()) {
+			return;
+		}
+		const JPH::RVec3 at = p_manifold.GetWorldSpaceContactPointOn2(0);
+		TreePartContact c;
+		c.part = uint32_t(part.GetUserData());
+		c.mover = uint32_t(mover.GetUserData());
+		c.point = from_jolt(JPH::Vec3(at));
+		c.velocity = from_jolt(mover.GetPointVelocity(at) - part.GetPointVelocity(at));
+		const auto mass = mover_mass.find(mover.GetUserData());
+		c.mass = mass != mover_mass.end() ? mass->second : 0.0f;
+		const std::lock_guard<std::mutex> hold(lock);
+		touches.push_back(c);
 	}
 };
 
@@ -114,6 +134,11 @@ struct TreePartWorld::Impl {
 	std::unique_ptr<JPH::JobSystemSingleThreaded> jobs;
 	std::unique_ptr<JPH::PhysicsSystem> system;
 	std::unordered_map<uint32_t, JPH::BodyID> parts;
+	std::map<uint32_t, JPH::BodyID> movers;
+	std::map<const VehicleModel *, JPH::RefConst<JPH::Shape>> mover_shapes;
+	std::shared_ptr<const StaticDrops> drops;
+	uint64_t drops_seen = 0;
+	std::vector<TreePartContact> touched;
 };
 
 TreePartWorld::TreePartWorld(std::unique_ptr<Impl> p_impl) : impl_(std::move(p_impl)) {}
@@ -127,7 +152,12 @@ TreePartWorld::~TreePartWorld() {
 		bi.RemoveBody(body);
 		bi.DestroyBody(body);
 	}
+	for (const auto &[id, body] : impl_->movers) {
+		bi.RemoveBody(body);
+		bi.DestroyBody(body);
+	}
 	impl_->parts.clear();
+	impl_->movers.clear();
 }
 
 core::Result<std::unique_ptr<TreePartWorld>> TreePartWorld::create(
@@ -141,7 +171,7 @@ core::Result<std::unique_ptr<TreePartWorld>> TreePartWorld::create(
 	auto impl = std::make_unique<Impl>();
 	Impl &w = *impl;
 	const std::vector<StaticBodySpec> specs = static_body_specs(p_shapes->impl());
-	const uint64_t max_bodies = uint64_t(specs.size()) + uint64_t(p_options.max_parts);
+	const uint64_t max_bodies = uint64_t(specs.size()) + uint64_t(p_options.max_parts) + uint64_t(p_options.max_movers);
 	if (max_bodies > (1u << 22)) {
 		return core::make_error("tree part world: " + std::to_string(max_bodies) + " bodies exceed Jolt's limit");
 	}
@@ -152,6 +182,7 @@ core::Result<std::unique_ptr<TreePartWorld>> TreePartWorld::create(
 	w.object_vs_broadphase = std::make_unique<PartObjectVsBroadPhase>();
 	w.object_pairs = std::make_unique<PartObjectPairs>();
 	w.contacts = std::make_unique<PartContacts>();
+	w.contacts->shapes = &w.shapes->impl();
 	w.temp = std::make_unique<JPH::TempAllocatorImpl>(p_options.temp_allocator_bytes);
 	w.jobs = std::make_unique<JPH::JobSystemSingleThreaded>(JPH::cMaxPhysicsJobs);
 	w.system = std::make_unique<JPH::PhysicsSystem>();
@@ -225,7 +256,6 @@ core::Status TreePartWorld::add(uint32_t p_id, const TreePartSpec &p_spec) {
 	if (created == nullptr) {
 		return core::make_error("tree part world: Jolt is out of bodies");
 	}
-	w.contacts->boxes[uint64_t(p_id)] = IgnoreBox{ to_jolt(p_spec.ignore_low), to_jolt(p_spec.ignore_high) };
 	bi.AddBody(created->GetID(), p_spec.simulated ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
 	// INFERRED: the spin is about world axes (notes R15-VG-split S1f). Settle: the frame of the creator's
 	// angular-velocity call.
@@ -259,7 +289,6 @@ void TreePartWorld::remove(uint32_t p_id) {
 	JPH::BodyInterface &bi = impl_->system->GetBodyInterfaceNoLock();
 	bi.RemoveBody(it->second);
 	bi.DestroyBody(it->second);
-	impl_->contacts->boxes.erase(uint64_t(p_id));
 	impl_->parts.erase(it);
 }
 
@@ -271,11 +300,28 @@ core::Status TreePartWorld::step(float p_dt) {
 	if (!std::isfinite(p_dt) || p_dt < 0.0f) {
 		return core::make_error("tree part world: step of " + std::to_string(p_dt) + " s");
 	}
+	impl_->touched.clear();
 	if (p_dt == 0.0f || impl_->parts.empty()) {
 		return core::Status::success();
 	}
 	const int steps = int(std::clamp<float>(std::ceil(p_dt / kPartStepSeconds), 1.0f, float(kMaxPartSubSteps)));
+	impl_->contacts->dropped = impl_->drops != nullptr ? impl_->drops->snapshot() : nullptr;
+	if (impl_->contacts->dropped != nullptr && impl_->contacts->dropped->empty()) {
+		impl_->contacts->dropped.reset();
+	}
+	impl_->contacts->touches.clear();
+	// WHY: a sleeping part keeps its cached contacts, so a part resting on a newly dropped object is woken to fall.
+	if (impl_->drops != nullptr && impl_->drops->version() != impl_->drops_seen) {
+		impl_->drops_seen = impl_->drops->version();
+		JPH::BodyInterface &bi = impl_->system->GetBodyInterfaceNoLock();
+		for (const auto &[id, body] : impl_->parts) {
+			if (bi.GetMotionType(body) == JPH::EMotionType::Dynamic) {
+				bi.ActivateBody(body);
+			}
+		}
+	}
 	const JPH::EPhysicsUpdateError error = impl_->system->Update(p_dt, steps, impl_->temp.get(), impl_->jobs.get());
+	impl_->touched = impl_->contacts->touches;
 	if (error != JPH::EPhysicsUpdateError::None) {
 		return core::make_error("tree part world: Jolt update error " + std::to_string(uint32_t(error)));
 	}
@@ -300,4 +346,68 @@ std::optional<TreePartPose> TreePartWorld::pose(uint32_t p_id) const {
 	return out;
 }
 
+void TreePartWorld::set_drops(std::shared_ptr<const StaticDrops> p_drops) {
+	impl_->drops = std::move(p_drops);
+}
+
+// STAND-IN: a vehicle is a kinematic copy of its chassis in the part world, set to the vehicle's pose and velocities
+// each step, so it pushes parts and parts never push it. Settle: one physics world holding parts and vehicles.
+core::Status TreePartWorld::set_mover(
+		uint32_t p_mover, const std::shared_ptr<const VehicleModel> &p_model, const TreePartMover &p_pose) {
+	Impl &w = *impl_;
+	if (p_model == nullptr) {
+		return core::make_error("tree part world: mover " + std::to_string(p_mover) + " has no model");
+	}
+	JPH::BodyInterface &bi = w.system->GetBodyInterfaceNoLock();
+	const JPH::Quat q =
+			JPH::Quat(p_pose.rotation[0], p_pose.rotation[1], p_pose.rotation[2], p_pose.rotation[3]).Normalized();
+	const auto found = w.movers.find(p_mover);
+	if (found == w.movers.end()) {
+		if (w.movers.size() >= w.options.max_movers) {
+			return core::make_error("tree part world: " + std::to_string(w.options.max_movers) + " movers in use");
+		}
+		auto shape = w.mover_shapes.find(p_model.get());
+		if (shape == w.mover_shapes.end()) {
+			core::Result<JPH::RefConst<JPH::Shape>> made = vehicle_chassis_shape(*p_model);
+			if (!made) {
+				return made.error();
+			}
+			shape = w.mover_shapes.emplace(p_model.get(), *made).first;
+		}
+		JPH::BodyCreationSettings body(shape->second.GetPtr(), JPH::RVec3(to_jolt(p_pose.origin)), q,
+				JPH::EMotionType::Kinematic, JPH::ObjectLayer(kTreePartMoverLayer));
+		body.mUserData = uint64_t(p_mover);
+		JPH::Body *created = bi.CreateBody(body);
+		if (created == nullptr) {
+			return core::make_error("tree part world: Jolt is out of bodies");
+		}
+		bi.AddBody(created->GetID(), JPH::EActivation::Activate);
+		w.movers.emplace(p_mover, created->GetID());
+		w.contacts->mover_mass[uint64_t(p_mover)] = p_pose.mass;
+		bi.SetLinearAndAngularVelocity(
+				created->GetID(), to_jolt(p_pose.linear_velocity), to_jolt(p_pose.angular_velocity));
+		return core::Status::success();
+	}
+	bi.SetPositionAndRotation(found->second, JPH::RVec3(to_jolt(p_pose.origin)), q, JPH::EActivation::Activate);
+	bi.SetLinearAndAngularVelocity(found->second, to_jolt(p_pose.linear_velocity), to_jolt(p_pose.angular_velocity));
+	w.contacts->mover_mass[uint64_t(p_mover)] = p_pose.mass;
+	return core::Status::success();
+}
+
+void TreePartWorld::remove_mover(uint32_t p_mover) {
+	Impl &w = *impl_;
+	const auto it = w.movers.find(p_mover);
+	if (it == w.movers.end()) {
+		return;
+	}
+	JPH::BodyInterface &bi = w.system->GetBodyInterfaceNoLock();
+	bi.RemoveBody(it->second);
+	bi.DestroyBody(it->second);
+	w.movers.erase(it);
+	w.contacts->mover_mass.erase(uint64_t(p_mover));
+}
+
+std::span<const TreePartContact> TreePartWorld::contacts() const {
+	return impl_->touched;
+}
 }

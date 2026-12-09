@@ -71,6 +71,7 @@ struct GameServer::Impl {
 	ConquestSync conquest_sync;
 	ServerVehicles vehicles;
 	ServerTrees trees;
+	sim::Tick trees_vehicle_tick = 0;
 	std::vector<uint8_t> alive_mask;
 	DevCommands dev{ slots, soldiers, spawner, combat, match, motor, outbox,
 		[this](size_t p_slot) { reset_slot(p_slot); } };
@@ -532,8 +533,8 @@ struct GameServer::Impl {
 		}
 	}
 
-	// WHY: a dev request runs a weapon's tree rules so a check can break a chosen tree: a detonation at the point (yaw
-	// 0), or `ticks` rounds from 8 m along +x into the trunk of the tree there, 1.5 m before it (yaw 1).
+	// WHY: a dev request runs a weapon's tree rules on a chosen tree: a detonation at the point (yaw 0), or rounds from
+	// 8 m into the trunk from the first of eight sides whose ray meets the tree's own body (yaw 1).
 	void tree_hit(size_t p_slot, const net::DebugRequest &p_request) {
 		const Gunplay *g = combat.gunplay();
 		if (!config.dev_commands || g == nullptr || !trees.on()) {
@@ -559,12 +560,26 @@ struct GameServer::Impl {
 			d.player_slot = uint32_t(p_slot);
 			out.detonations.push_back(d);
 		} else {
-			const std::optional<size_t> tree = trees.tree_at(p_request.position);
+			const std::optional<size_t> tree = trees.tree_near(p_request.position);
 			const sim::Vec3 aim = tree ? trees.stem_point(*tree) : p_request.position;
-			const sim::Vec3 from{ aim[0] - 1.5f, aim[1], aim[2] };
+			const uint32_t own = tree ? uint32_t(trees.object(*tree)) : sim::kNoStaticObject;
 			sim::StaticHit hit;
-			if (!world->ray(from, sim::Vec3{ 3.0f, 0.0f, 0.0f }, sim::query_mask::kProjectile, &hit)) {
-				dev.report(uint32_t(p_slot), p_request.id, false, "tree hit: no static surface along +x");
+			sim::Vec3 along{};
+			bool found = false;
+			for (int k = 0; k < 8 && !(found && hit.object == own); ++k) {
+				const float a = float(k) * 45.0f * core::kDegToRadF;
+				const sim::Vec3 d{ std::cos(a), 0.0f, std::sin(a) };
+				sim::StaticHit h;
+				if (world->ray(sim::Vec3{ aim[0] - 1.5f * d[0], aim[1], aim[2] - 1.5f * d[2] },
+							sim::Vec3{ 3.0f * d[0], 0.0f, 3.0f * d[2] }, sim::query_mask::kProjectile, &h) &&
+						(!found || h.object == own)) {
+					hit = h;
+					along = d;
+					found = true;
+				}
+			}
+			if (!found) {
+				dev.report(uint32_t(p_slot), p_request.id, false, "tree hit: no static surface around the stem");
 				return;
 			}
 			uint8_t property = 0;
@@ -575,17 +590,19 @@ struct GameServer::Impl {
 				const float off = std::hypot(hit.position[0] - aim[0], hit.position[2] - aim[2]);
 				material = std::to_string(property) + " multiplier " + std::to_string(rel.protection_multiplier) +
 						" threshold " + std::to_string(rel.protection_threshold) +
-						(rel.present ? "" : " (no relation)") + " at " + std::to_string(off) + " m from the stem";
+						(rel.present ? "" : " (no relation)") + " at " + std::to_string(off) +
+						" m from the stem, body " + (hit.object == own ? "the tree's" : "not the tree's");
 			}
 			for (uint32_t k = 0; k < std::max<uint32_t>(p_request.ticks, 1); ++k) {
 				sim::weapons::ImpactEvent i;
 				i.kind = sim::weapons::ImpactKind::Static;
 				i.def = uint16_t(def);
 				i.position = hit.position;
-				i.velocity = sim::Vec3{ 900.0f, 0.0f, 0.0f };
+				i.velocity = sim::Vec3{ 900.0f * along[0], 0.0f, 900.0f * along[2] };
 				i.player_slot = uint32_t(p_slot);
 				i.distance = 8.0f;
 				i.physics_property = property;
+				i.object = hit.object;
 				out.impacts.push_back(i);
 			}
 		}
@@ -593,6 +610,31 @@ struct GameServer::Impl {
 		trees.take(out, *table);
 		dev.report(uint32_t(p_slot), p_request.id, true,
 				"tree hit: " + std::to_string(trees.breaks().size() - before) + " breaks, hit material " + material);
+	}
+
+	void step_trees(sim::Tick p_tick) {
+		if (vehicles.on() && trees.on()) {
+			// WHY: the vehicle world keeps its last step's contacts while no vehicle steps, so each is taken once.
+			if (vehicles.world()->tick() != trees_vehicle_tick) {
+				trees_vehicle_tick = vehicles.world()->tick();
+				trees.collide(vehicles.world()->object_contacts());
+			}
+			std::vector<TreeMover> movers;
+			const LevelVehicles *level = vehicles.level();
+			const sim::VehicleWorld &w = *vehicles.world();
+			for (size_t i = 0; trees.moving() && level != nullptr && i < vehicles.vehicles().size(); ++i) {
+				if (!vehicles.vehicles()[i].live || !w.has_vehicle(sim::VehicleSlot(i)) ||
+						i >= level->spawners.size()) {
+					continue;
+				}
+				const sim::VehicleBodyState b = w.state(sim::VehicleSlot(i)).body;
+				movers.push_back(TreeMover{ uint32_t(i), level->kinds[level->spawners[i].kind].model,
+						sim::TreePartMover{ b.origin, b.rotation, b.linear_velocity, b.angular_velocity,
+								w.mass(sim::VehicleSlot(i)) } });
+			}
+			trees.move(movers);
+		}
+		trees.step(p_tick);
 	}
 
 	void send_trees(sim::Tick p_tick) {
@@ -1139,6 +1181,7 @@ core::Status GameServer::Impl::init_gameplay() {
 	BF3_TRY(combat.create(*config.level, g, config.seed, *world));
 	BF3_TRY(vehicles.configure_weapons(combat.gunplay()->level().materials, combat.gunplay()->table().mechanics));
 	BF3_TRY(trees.configure(config.level->trees, config.level->static_world, slots.size()));
+	trees.attach(world.get(), vehicles.world());
 	vehicles.configure_damage(combat.gunplay()->table(), combat.gunplay()->level().defs);
 	core::Result<sim::spotting::SpottingDef> spotting_def =
 			sim::spotting::make_spotting_def(config.level->gunplay->soldier);
@@ -1196,7 +1239,7 @@ void GameServer::Impl::step_rules(sim::Tick p_tick) {
 		if (const sim::weapons::WeaponTable *table = vehicles.gunnery().table()) {
 			trees.take(vehicles.gunnery().step_output(), *table);
 		}
-		trees.step(p_tick);
+		step_trees(p_tick);
 		match.step(p_tick, view, *combat.gunplay(), combat.tick_states());
 		soldiers.take_rules(combat.tick_states(), slots);
 	}
@@ -1314,6 +1357,8 @@ void GameServer::restart_round() {
 	std::vector<RulesOrder> orders;
 	rules->restart_in_place(m.tick, orders);
 	m.vehicles.restart();
+	m.trees.attach(m.world.get(), m.vehicles.world());
+	m.trees_vehicle_tick = 0;
 	if (Gunplay *g = m.combat.gunplay()) {
 		g->clear_deployables();
 	}

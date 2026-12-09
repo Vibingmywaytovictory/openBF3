@@ -175,6 +175,7 @@ public:
 	std::span<const ServerVehicle> vehicles() const { return vehicles_; }
 	const LevelVehicles *level() const { return level_.get(); }
 	const sim::VehicleWorld *world() const { return world_.get(); }
+	sim::VehicleWorld *world() { return world_.get(); }
 	const ServerVehicleStats &stats() const { return stats_; }
 
 private:

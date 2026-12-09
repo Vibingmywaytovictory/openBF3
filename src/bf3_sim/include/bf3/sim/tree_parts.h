@@ -3,16 +3,22 @@
 #include "bf3/core/math.h"
 #include "bf3/core/result.h"
 #include "bf3/sim/sim_types.h"
+#include "bf3/sim/static_drops.h"
 #include "bf3/sim/static_world.h"
 
 #include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
+#include <vector>
 
 namespace bf3::sim {
 
 inline constexpr uint8_t kTreePartObjectLayer = 5;
+inline constexpr uint8_t kTreePartMoverLayer = 6;
+
+struct VehicleModel;
 
 struct TreePartSpec {
 	core::Transform frame;
@@ -24,8 +30,6 @@ struct TreePartSpec {
 	float angular_damping = 0.0f;
 	std::optional<Vec3> spin;
 	bool simulated = false;
-	Vec3 ignore_low{};
-	Vec3 ignore_high{};
 };
 
 struct TreePartPose {
@@ -34,8 +38,25 @@ struct TreePartPose {
 	bool settled = false;
 };
 
+struct TreePartMover {
+	Vec3 origin{};
+	std::array<float, 4> rotation{ 0.0f, 0.0f, 0.0f, 1.0f };
+	Vec3 linear_velocity{};
+	Vec3 angular_velocity{};
+	float mass = 0.0f;
+};
+
+struct TreePartContact {
+	uint32_t part = 0;
+	uint32_t mover = 0;
+	Vec3 point{};
+	Vec3 velocity{};
+	float mass = 0.0f;
+};
+
 struct TreePartWorldOptions {
 	uint32_t max_parts = 512;
+	uint32_t max_movers = 64;
 	uint32_t max_body_pairs = 8192;
 	uint32_t max_contact_constraints = 2048;
 	uint32_t temp_allocator_bytes = 8u << 20;
@@ -58,6 +79,12 @@ public:
 	size_t count() const;
 	core::Status step(float p_dt);
 	std::optional<TreePartPose> pose(uint32_t p_id) const;
+
+	void set_drops(std::shared_ptr<const StaticDrops> p_drops);
+	core::Status set_mover(
+			uint32_t p_mover, const std::shared_ptr<const VehicleModel> &p_model, const TreePartMover &p_pose);
+	void remove_mover(uint32_t p_mover);
+	std::span<const TreePartContact> contacts() const;
 
 	struct Impl;
 

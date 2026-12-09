@@ -1,5 +1,6 @@
 #include "server_vehicles.h"
 
+#include "bf3/core/gameplay/tree_break.h"
 #include "bf3/host/gunplay.h"
 #include "bf3/sim/collision_world.h"
 #include "bf3/sim/logic/round_natives.h"
@@ -78,6 +79,7 @@ core::Status ServerVehicles::rebuild() {
 	}
 	sim::VehicleWorldOptions o;
 	o.max_vehicles = uint32_t(std::min<size_t>(level_->spawners.size(), sim::kMaxVehicleSlots));
+	o.max_boxes = core::gameplay::kMaxTreeStumps;
 	o.tuning = level_->tuning;
 	core::Result<std::unique_ptr<sim::VehicleWorld>> w = sim::VehicleWorld::create(shapes_, o);
 	if (!w) {

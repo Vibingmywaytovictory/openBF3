@@ -143,14 +143,28 @@ TEST_SUITE("sim-ragdoll") {
 
 TEST_SUITE("sim-tree-parts") {
 	TEST_CASE("sim.tree_parts: R15-VG-split's falling box topples under its break impulse and settles on the ground, "
-			  "the stump never moves, and static contacts inside the tree's box are ignored") {
+			  "the stump never moves, and a dropped object's triangles are passed through") {
 		std::vector<StaticTriangle> ground;
 		add_floor(ground, -200.0f, -200.0f, 200.0f, 200.0f, 0.0f);
+		const size_t trunk = ground.size();
+		add_wall_x(ground, 0.0f, -0.05f, 0.05f, 0.0f, 8.0f);
+		add_wall_x(ground, -0.05f, -0.05f, 0.05f, 0.0f, 8.0f);
+		for (size_t i = trunk; i < ground.size(); ++i) {
+			ground[i].object = 9;
+		}
+		const size_t pit = ground.size();
+		add_floor(ground, 4.0f, 4.0f, 6.0f, 6.0f, 0.5f);
+		for (size_t i = pit; i < ground.size(); ++i) {
+			ground[i].object = 77;
+		}
 		core::Result<std::shared_ptr<const StaticWorldShapes>> shapes = build_static_world(ground);
 		REQUIRE(shapes.ok());
 		core::Result<std::unique_ptr<TreePartWorld>> made = TreePartWorld::create(*shapes);
 		REQUIRE(made.ok());
 		TreePartWorld &world = **made;
+		auto drops = std::make_shared<StaticDrops>();
+		drops->drop(9);
+		world.set_drops(drops);
 		TreePartSpec stump;
 		stump.frame.trans = Vec3{ 0.0f, 0.5f, 0.0f };
 		stump.half_extents = Vec3{ 0.1f, 0.5f, 0.1f };
@@ -165,8 +179,6 @@ TEST_SUITE("sim-tree-parts") {
 		falling.angular_damping = 0.65f;
 		falling.spin = Vec3{ 0.2f, 0.4f, 0.3f };
 		falling.simulated = true;
-		falling.ignore_low = Vec3{ -0.5f, -1.0f, -0.5f };
-		falling.ignore_high = Vec3{ 0.5f, 6.0f, 0.5f };
 		REQUIRE(world.add(2, falling).ok());
 		world.push(2, Vec3{ 4000.0f, 0.0f, 0.0f }, Vec3{ -0.1f, 3.0f, 0.0f });
 		CHECK(!world.add(2, falling).ok());
@@ -195,17 +207,50 @@ TEST_SUITE("sim-tree-parts") {
 		CHECK(stump_pose->position.y == 0.5f);
 
 		TreePartSpec sunk = falling;
-		sunk.frame.trans = Vec3{ 5.0f, 2.5f, 5.0f };
+		sunk.frame.trans = Vec3{ 5.0f, 3.0f, 5.0f };
 		sunk.spin.reset();
-		sunk.ignore_low = Vec3{ -20.0f, -20.0f, -20.0f };
-		sunk.ignore_high = Vec3{ 20.0f, 20.0f, 20.0f };
 		REQUIRE(world.add(3, sunk).ok());
+		for (int k = 0; k < 180; ++k) {
+			REQUIRE(world.step(1.0f / 60.0f).ok());
+		}
+		CHECK(world.pose(3)->position.y > 2.7f);
+		CHECK(world.pose(3)->settled);
+		drops->drop(77);
 		for (int k = 0; k < 120; ++k) {
 			REQUIRE(world.step(1.0f / 60.0f).ok());
 		}
-		CHECK(world.pose(3)->position.y < -5.0f);
+		CHECK(world.pose(3)->position.y < 2.5f);
 		world.remove(3);
 		CHECK(!world.has(3));
 		CHECK(world.count() == 2);
+
+		TreePartSpec log = falling;
+		log.frame = core::Transform::from_rotation_translation(
+				{ 0.0f, 0.0f, 0.70710678f, 0.70710678f }, Vec3{ -20.0f, 0.2f, 0.0f });
+		log.spin.reset();
+		REQUIRE(world.add(4, log).ok());
+		const std::shared_ptr<const VehicleModel> jeep = box_model(1.0f, 1.5f, 2.5f);
+		TreePartMover mover;
+		mover.origin = Vec3{ -20.0f, 0.05f, -8.0f };
+		mover.linear_velocity = Vec3{ 0.0f, 0.0f, 6.0f };
+		mover.mass = 2000.0f;
+		size_t touched = 0;
+		TreePartContact first;
+		for (int k = 0; k < 120 && touched == 0; ++k) {
+			REQUIRE(world.set_mover(7, jeep, mover).ok());
+			REQUIRE(world.step(1.0f / 60.0f).ok());
+			mover.origin.z += 6.0f / 60.0f;
+			for (const TreePartContact &c : world.contacts()) {
+				if (c.part == 4 && touched++ == 0) {
+					first = c;
+				}
+			}
+		}
+		REQUIRE(touched > 0);
+		CHECK(first.mover == 7);
+		CHECK(first.mass == 2000.0f);
+		CHECK(first.velocity.z == doctest::Approx(6.0f).epsilon(0.05));
+		world.remove_mover(7);
+		CHECK(!world.set_mover(8, nullptr, mover).ok());
 	}
 }
