@@ -860,7 +860,7 @@ void Bf3LevelSession::game_presented(double p_delta, uint64_t p_now_ns) {
 					g.dead = true;
 					g.killed_by = e.slot;
 					g.killed_by_self = suicide;
-					g.deaths_by_enemy += suicide ? 0u : 1u;
+					g.deaths_by_enemy += suicide || e.slot == bf3::net::kNoKiller ? 0u : 1u;
 				}
 				if (own_shooter && !own_victim) {
 					++g.kills;

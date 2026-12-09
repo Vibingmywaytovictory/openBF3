@@ -6,7 +6,10 @@
 namespace bf3::host {
 
 void CombatLog::hit(const net::HitEvent &p_event) {
-	events_.hits.push_back(p_event);
+	// WHY: a hit by no player has no shooter on the wire; its death, if any, goes out with no killer.
+	if (p_event.shooter < net::kMaxSlots) {
+		events_.hits.push_back(p_event);
+	}
 }
 
 void CombatLog::death(const net::DeathEvent &p_event) {

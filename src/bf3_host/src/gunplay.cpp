@@ -1097,7 +1097,8 @@ void Gunplay::apply_rules(uint32_t p_tick, std::span<sim::SoldierState> p_states
 					net::DeathEvent d;
 					d.victim = uint8_t(victim);
 					d.killer = m.gadgets->ownerless(e.shot_index) ? uint8_t(victim)
-																  : uint8_t(std::min<uint32_t>(e.attacker_slot, 255u));
+							: e.attacker_slot < net::kMaxSlots	  ? uint8_t(e.attacker_slot)
+																  : net::kNoKiller;
 					d.def = e.def;
 					d.zone = e.zone;
 					d.shot_index = e.shot_index;

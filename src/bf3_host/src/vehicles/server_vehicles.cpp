@@ -752,8 +752,6 @@ VehicleCredit health_tick_hit(uint8_t p_events, float p_decay_damage, uint8_t p_
 // death is credited, to himself).
 // STAND-IN: no throw of 0.3 x the Explosion's BlastImpulse and no exit for a remote-control seat (both in I 1).
 // Settle: building the note's throw and remote-seat rule.
-// STAND-IN: a death with no killer is sent as the victim's own, as the wire carries no killer-less death.
-// Settle: a killer-less death on the wire.
 void ServerVehicles::kill_crew(size_t p_vehicle, const WreckCredit &p_credit, sim::weapons::SimTime p_time,
 		std::vector<sim::weapons::DamageEvent> &r_damage) {
 	const uint8_t driver = vehicles_[p_vehicle].occupants[0];
@@ -765,7 +763,7 @@ void ServerVehicles::kill_crew(size_t p_vehicle, const WreckCredit &p_credit, si
 				p_credit.credit.player != net::kNoVehicleOccupant && (!p_credit.driver_self_kill || o == driver);
 		sim::weapons::DamageEvent e;
 		e.time = p_time;
-		e.attacker_slot = credited ? p_credit.credit.player : o;
+		e.attacker_slot = credited ? p_credit.credit.player : net::kNoKiller;
 		e.target = o;
 		e.def = credited ? p_credit.credit.def : sim::weapons::kNoWeapon;
 		e.kind = sim::weapons::DamageKind::Direct;
@@ -902,7 +900,8 @@ void ServerVehicles::strike(const VehicleStrike &p_strike, Gunplay &r_gunplay) {
 	parties.vehicle_team = v.team;
 	parties.attacker_is_player = e.attacker_slot < net::kMaxSlots;
 	parties.attacker_team = parties.attacker_is_player ? r_gunplay.team(attacker) : uint8_t(0);
-	parties.attacker_is_occupant = std::find(v.occupants.begin(), v.occupants.end(), attacker) != v.occupants.end();
+	parties.attacker_is_occupant = parties.attacker_is_player &&
+			std::find(v.occupants.begin(), v.occupants.end(), attacker) != v.occupants.end();
 	// INFERRED: a bot occupant counts as the human occupant notes R-G3 4 name. Settle: a note on how BF3 tells a human
 	// occupant.
 	parties.human_occupant =

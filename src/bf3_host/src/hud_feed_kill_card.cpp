@@ -65,9 +65,11 @@ void feed_kill_card(Frame &r_frame, std::span<const PresentEvent> p_drained) {
 		const uint8_t victim = e.aux;
 		uint8_t killer = e.slot;
 		if (killer >= ui::kHudMaxPlayers) {
-			++state.bad_inputs;
+			state.bad_inputs += killer != net::kNoKiller ? 1u : 0u;
 			killer = ui::kHudNoPlayer;
 		}
+		// STAND-IN: a death with no killer shows as the suicide line and card. Settle: a note on the kill message of a
+		// death with no killer.
 		const bool suicide = killer == victim || killer == ui::kHudNoPlayer;
 		const HudStaticRow *row = e.def != sw::kNoWeapon ? r_frame.statics.row(e.def) : nullptr;
 		if (e.def != sw::kNoWeapon && row == nullptr) {

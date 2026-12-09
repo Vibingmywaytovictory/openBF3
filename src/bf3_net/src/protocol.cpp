@@ -1486,7 +1486,13 @@ void serialize(A &r_a, H &r_h, CombatFrame &r_f) {
 template <class A, MaybeConst<DeathEvent> D>
 void serialize(A &r_a, D &r_d, CombatFrame &r_f) {
 	r_a.bits(r_d.victim, kWireSlotBits);
-	r_a.bits(r_d.killer, kWireSlotBits);
+	bool killer = r_d.killer != kNoKiller;
+	r_a.bits(killer, 1);
+	if (killer) {
+		r_a.bits(r_d.killer, kWireSlotBits);
+	} else {
+		r_a.store(r_d.killer, [] { return kNoKiller; });
+	}
 	r_a.coded(
 			r_d.def, kWireDefBits,
 			[&](uint16_t p_def) {
@@ -1577,6 +1583,9 @@ template <class T>
 size_t combat_min_bits() {
 	return count_bits([](auto &r_a) {
 		T event{};
+		if constexpr (std::is_same_v<T, DeathEvent>) {
+			event.killer = kNoKiller;
+		}
 		CombatFrame f{ kNoFrame };
 		serialize(r_a, event, f);
 	});
@@ -2775,7 +2784,7 @@ std::vector<uint8_t> encode_combat_events(const CombatEvents &p_message, const S
 		--budget;
 	}
 	for (const DeathEvent &d : p_message.deaths) {
-		if (d.victim >= kMaxSlots || d.killer >= kMaxSlots || budget == 0) {
+		if (d.victim >= kMaxSlots || (d.killer >= kMaxSlots && d.killer != kNoKiller) || budget == 0) {
 			++clamped;
 			continue;
 		}

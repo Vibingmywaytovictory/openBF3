@@ -454,15 +454,18 @@ bool ClientGunplay::combat(const net::NetSim::Datagram &p_d, net::CombatEvents &
 		++combat_hits_;
 	}
 	for (const net::DeathEvent &d : e->deaths) {
-		if (!valid_slot(d.victim) || !valid_slot(d.killer) || (d.def != sim::weapons::kNoWeapon && !def_ok(d.def))) {
+		const bool killer = d.killer != net::kNoKiller;
+		if (!valid_slot(d.victim) || (killer && !valid_slot(d.killer)) ||
+				(d.def != sim::weapons::kNoWeapon && !def_ok(d.def))) {
 			++bad_events_;
 			continue;
 		}
 		PresentEvent ev;
 		ev.kind = PresentKind::Death;
 		ev.timeline = PresentTimeline::Render;
-		ev.flags = uint8_t((d.headshot ? present_flags::kHeadshot : 0u) | (d.victim == slot ? present_flags::kOwnVictim : 0u) |
-				(d.killer == slot ? present_flags::kOwnShooter : 0u));
+		ev.flags = uint8_t((d.headshot ? present_flags::kHeadshot : 0u) |
+				(d.victim == slot ? present_flags::kOwnVictim : 0u) |
+				(killer && d.killer == slot ? present_flags::kOwnShooter : 0u));
 		ev.slot = d.killer;
 		ev.aux = d.victim;
 		ev.def = d.def;

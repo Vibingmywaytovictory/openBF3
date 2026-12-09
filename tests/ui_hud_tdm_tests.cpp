@@ -489,6 +489,31 @@ TEST_CASE("the kill-feed ring keeps the newest 8; unknown defs are counted") {
 	CHECK(!m.kill_card.visible);
 }
 
+TEST_CASE(
+		"a death with no killer feeds the kill line with no killer and is no bad input; a killer that is no slot is") {
+	const host::HudStatic st = make_static();
+	host::HudFeedInput in;
+	in.tdm = true;
+	in.match_valid = true;
+	in.match.phase = net::MatchPhase::InRound;
+	in.own_slot = 0;
+	in.own_team = 1;
+	in.alive = true;
+	host::HudTdmFeedState state;
+	ui::HudModel m;
+	const std::vector<host::PresentEvent> none{ death(net::kNoKiller, 12, sw::kNoWeapon) };
+	host::fill_hud_tdm(in, none, st, state, m);
+	REQUIRE(m.messages.kill_message.newest_serial == 1);
+	const ui::HudKill &l = m.messages.kill_message.lines[1];
+	CHECK(l.killer == ui::kHudNoPlayer);
+	CHECK(l.victim == 12);
+	CHECK(l.suicide);
+	CHECK(state.bad_inputs == 0);
+	const std::vector<host::PresentEvent> bad{ death(100, 12, sw::kNoWeapon) };
+	host::fill_hud_tdm(in, bad, st, state, m);
+	CHECK(state.bad_inputs == 1);
+}
+
 TEST_CASE("the UI flow's killscreen drives the kill card while it runs; a revive ends the card") {
 	const host::HudStatic st = make_static();
 	std::vector<net::PlayerRow> rows{ player(3, 1, "Me", 0, 0, false), player(6, 2, "Bot RU 3", 300, 3) };
@@ -603,7 +628,7 @@ TEST_CASE("round stats: a replayed kill log gives the kill matrix, streaks, neme
 	for (int i = 0; i < 400; ++i) {
 		const uint8_t victim = uint8_t(next(8));
 		const uint32_t k = next(10);
-		const uint8_t killer = k == 9 ? uint8_t(255) : k == 8 ? victim : uint8_t(next(8));
+		const uint8_t killer = k == 9 ? uint8_t(200) : k == 8 ? victim : uint8_t(next(8));
 		log.push_back({ killer, victim, uint16_t(next(6)), next(3) == 0 });
 	}
 	for (int i = 0; i < 6; ++i) {

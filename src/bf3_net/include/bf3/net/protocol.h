@@ -553,6 +553,8 @@ struct HitEvent {
 	sim::Vec3 normal{};
 	sim::weapons::SimTime time = 0;
 };
+inline constexpr uint8_t kNoKiller = 0xFF;
+
 struct DeathEvent {
 	uint8_t victim = 0;
 	uint8_t killer = 0;

@@ -1,5 +1,7 @@
 #include "bf3/host/round_stats.h"
 
+#include "bf3/net/protocol.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -81,7 +83,7 @@ void round_stats_add(RoundStats &r_stats, const RoundStatsInput &p_input, std::s
 		}
 		if (victim == own) {
 			++r_stats.own_deaths;
-			r_stats.own_suicides += suicide ? 1u : 0u;
+			r_stats.own_suicides += suicide && e.slot != net::kNoKiller ? 1u : 0u;
 			r_stats.streak = 0;
 		} else if (killer == own && !suicide && !team_kill) {
 			own_kill(r_stats, p_input, e, victim);
