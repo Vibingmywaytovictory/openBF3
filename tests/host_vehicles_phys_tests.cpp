@@ -73,6 +73,50 @@ sim::Command toward(sim::Tick p_tick, uint16_t p_yaw, int8_t p_forward, uint32_t
 }
 
 TEST_SUITE("host-vehicles-phys-unit") {
+	TEST_CASE("trees: a soldier walled in by an object's triangles stays inside, and walks out once the object is "
+			  "dropped") {
+		const std::shared_ptr<const host::SharedLevel> level = test::gunplay::synthetic_floor();
+		REQUIRE(level != nullptr);
+		std::vector<sim::StaticTriangle> tris;
+		sim_world_test::add_floor(tris, -20.0f, -20.0f, 20.0f, 20.0f, 0.0f);
+		const size_t walls = tris.size();
+		sim_world_test::add_wall_x(tris, -2.0f, -2.0f, 2.0f, 0.0f, 3.0f);
+		sim_world_test::add_wall_x(tris, 2.0f, -2.0f, 2.0f, 0.0f, 3.0f);
+		for (const float z : { -2.0f, 2.0f }) {
+			sim::StaticTriangle a;
+			a.v = { sim::Vec3{ -2.0f, 0.0f, z }, sim::Vec3{ -2.0f, 3.0f, z }, sim::Vec3{ 2.0f, 0.0f, z } };
+			sim::StaticTriangle b;
+			b.v = { sim::Vec3{ 2.0f, 0.0f, z }, sim::Vec3{ -2.0f, 3.0f, z }, sim::Vec3{ 2.0f, 3.0f, z } };
+			tris.push_back(a);
+			tris.push_back(b);
+		}
+		for (size_t i = walls; i < tris.size(); ++i) {
+			tris[i].object = 9;
+		}
+		core::Result<std::shared_ptr<const sim::StaticWorldShapes>> shapes = sim::build_static_world(tris);
+		REQUIRE(shapes.ok());
+		core::Result<std::unique_ptr<sim::CollisionWorld>> world = sim::CollisionWorld::create(*shapes);
+		REQUIRE(world.ok());
+		auto drops = std::make_shared<sim::StaticDrops>();
+		(*world)->set_drops(drops);
+		sim::SoldierMotor motor;
+		REQUIRE(motor.init(**world, level->motor).ok());
+		const auto walk = [&] {
+			sim::SoldierState s = standing(motor, 0.0f, 0.0f, sim::Pose::Stand);
+			for (int i = 0; i < 180; ++i) {
+				motor.step(s, toward(s.tick + 1, 0, 127, 0, sim::Pose::Stand));
+			}
+			return std::hypot(s.position[0], s.position[2]);
+		};
+		const float held = walk();
+		drops->drop(9);
+		const float free = walk();
+		std::printf("trees: a soldier walking for 3 s ends %.2f m out while walled in and %.2f m out once dropped\n",
+				double(held), double(free));
+		CHECK(held < 2.0f);
+		CHECK(free > 3.0f);
+	}
+
 	TEST_CASE("vehicles: a run-over kills above the vehicle's KillSoldierCollisionSpeedThreshold along the contact "
 			  "normal, through the material relation's CollisionDamageMultiplier above its threshold") {
 		const sim::vehicles::RunOverRule rule{ 5.0f, false };

@@ -2367,7 +2367,7 @@ TEST_SUITE("host-trees") {
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 	}
 	TEST_CASE("host.trees.replicate: a vehicle pushed into treebeech_l_01's fallen piece splits it at node 7 into two "
-			  "pieces, and a client takes the split and drives both nodes from their poses") {
+			  "pieces, a hit on its stump uproots it, and a client takes the split and the uproot") {
 		namespace gp = core::gameplay;
 		namespace sw = sim::weapons;
 		test::Mounted m;
@@ -2458,6 +2458,18 @@ TEST_SUITE("host-trees") {
 		CHECK(split.joint == 7);
 		CHECK(server.node_pose(*large, 3));
 		CHECK(server.node_pose(*large, 7));
+		// SOURCE: notes R13-VG-nodes N5 and R15-VG-split S6: a body meeting the stump, the root part, uproots the tree.
+		sim::VehicleObjectContact root;
+		root.box = uint32_t(*large);
+		root.point = vec::add(at, Vec3{ 0.0f, 0.3f, 0.0f });
+		root.velocity = Vec3{ 0.0f, 0.0f, 3.0f };
+		root.mass = 60000.0f;
+		REQUIRE(server.stump(*large));
+		CHECK(server.passes(root));
+		server.collide(std::span<const sim::VehicleObjectContact>(&root, 1));
+		CHECK(!server.stump(*large));
+		REQUIRE(of_large().size() == 3);
+		CHECK(of_large()[2].kind == net::TreeBreakKind::Uproot);
 
 		uint8_t own = 0;
 		host::ClientEvents events(own);
@@ -2480,6 +2492,7 @@ TEST_SUITE("host-trees") {
 			forest.frame(1.0f / 60.0f, at, render::tree_wind({}, std::nullopt));
 		}
 		CHECK(breaks.stats().splits == 1);
+		CHECK(breaks.stats().uproots == 1);
 		CHECK(breaks.stats().unknown == 0);
 		std::printf(
 				"host.trees.replicate: the client took %llu breaks, %llu splits, %llu rips, %llu poses, %llu unknown\n",
@@ -2491,6 +2504,7 @@ TEST_SUITE("host-trees") {
 		const render::TreeSim *sim = forest.sim(*large);
 		REQUIRE(sim != nullptr);
 		CHECK((sim->states()[7] & render::kTreeNodePhysics) != 0);
+		CHECK((sim->states()[1] & render::kTreeNodeDetached) != 0);
 		const core::SnapshotDiff diff = core::diff_snapshots(m.before, m.reader.snapshot());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 	}
