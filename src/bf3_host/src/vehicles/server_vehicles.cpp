@@ -190,8 +190,8 @@ void ServerVehicles::spawn_due(sim::Tick p_tick, const sim::logic::RoundNatives 
 		v.seat_commands = {};
 		v.armament = sim::vehicles::ArmamentState();
 		v.health = sim::vehicles::spawned_vehicle_health(level_->kinds[s.kind].damage);
-		v.last_attacker = net::kNoVehicleOccupant;
-		v.last_def = sim::weapons::kNoWeapon;
+		v.disabler = VehicleCredit();
+		v.destroyed_by = VehicleCredit();
 		v.wreck_on_wire = false;
 		gunnery_.spawned(i);
 		++stats_.spawned;
@@ -696,20 +696,43 @@ void ServerVehicles::refresh_obstacles() {
 	}
 }
 
-// SOURCE: notes R3-G3 I 1 (a destroyed vehicle kills every occupant at once).
+WreckCredit wreck_credit(const VehicleCredit &p_killing_hit, const VehicleCredit &p_disabler, uint8_t p_driver) {
+	const bool killer = p_killing_hit.player != net::kNoVehicleOccupant;
+	const bool disabled = p_disabler.player != net::kNoVehicleOccupant;
+	WreckCredit out;
+	if (killer && p_killing_hit.player != p_driver) {
+		out.credit = p_killing_hit;
+	} else if (disabled) {
+		// INFERRED: the disabler record's further copied field is its weapon (notes R16-RQ-wreck 3 checker).
+		// Settle: a note on that field's use in the kill message.
+		out.credit = p_disabler;
+	} else {
+		out.credit = p_killing_hit;
+		out.driver_self_kill = killer;
+	}
+	return out;
+}
+
+// SOURCE: notes R3-G3 I 1 and R16-RQ-wreck 4 (every occupant dies at once, credited to C; with F only the driver's
+// death is credited, to himself).
 // STAND-IN: no throw of 0.3 x the Explosion's BlastImpulse and no exit for a remote-control seat (both in I 1).
 // Settle: building the note's throw and remote-seat rule.
-void ServerVehicles::kill_crew(size_t p_vehicle, uint8_t p_attacker, uint16_t p_def, sim::weapons::SimTime p_time,
+// STAND-IN: a death with no killer is sent as the victim's own, as the wire carries no killer-less death.
+// Settle: a killer-less death on the wire.
+void ServerVehicles::kill_crew(size_t p_vehicle, const WreckCredit &p_credit, sim::weapons::SimTime p_time,
 		std::vector<sim::weapons::DamageEvent> &r_damage) {
+	const uint8_t driver = vehicles_[p_vehicle].occupants[0];
 	for (const uint8_t o : vehicles_[p_vehicle].occupants) {
 		if (o == net::kNoVehicleOccupant) {
 			continue;
 		}
+		const bool credited =
+				p_credit.credit.player != net::kNoVehicleOccupant && (!p_credit.driver_self_kill || o == driver);
 		sim::weapons::DamageEvent e;
 		e.time = p_time;
-		e.attacker_slot = p_attacker != net::kNoVehicleOccupant ? p_attacker : o;
+		e.attacker_slot = credited ? p_credit.credit.player : o;
 		e.target = o;
-		e.def = p_def;
+		e.def = credited ? p_credit.credit.def : sim::weapons::kNoWeapon;
 		e.kind = sim::weapons::DamageKind::Direct;
 		e.base = sim::weapons::kMaxDamage;
 		e.amount = sim::weapons::kMaxDamage;
@@ -722,9 +745,9 @@ void ServerVehicles::explode(size_t p_vehicle, sim::Tick p_tick) {
 	ServerVehicle &v = vehicles_[p_vehicle];
 	const uint16_t kind = level_->spawners[p_vehicle].kind;
 	if (kind < kind_explosion_.size() && kind_explosion_[kind]) {
-		// INFERRED: the wreck's explosion is credited to the vehicle's last attacker (the notes name no instigator).
-		// Settle: a note on who a vehicle's explosion is credited to.
-		wrecks_.push_back(WreckBlast{ p_vehicle, v.last_attacker, p_tick, hull_centre(p_vehicle) });
+		// SOURCE: notes R16-RQ-wreck 5 and its checker (the record chosen on the killing hit, at the box centre).
+		// STAND-IN: no offset along up from the generic detonate. Settle: a note on that untraced scalar.
+		wrecks_.push_back(WreckBlast{ p_vehicle, v.destroyed_by, p_tick, hull_centre(p_vehicle) });
 	}
 	if (level_->spawners[p_vehicle].logic_node != core::gameplay::kNoLogicIndex) {
 		destroyed_spawners_.push_back(level_->spawners[p_vehicle].logic_node);
@@ -787,9 +810,13 @@ void ServerVehicles::step_health(sim::Tick p_tick, std::span<const sim::Vec3> p_
 			in.below_water = surface && centre[1] + in.up_y * kind.damage.water_damage_offset < *surface;
 		}
 		const sim::vehicles::VehicleTickOutcome o = sim::vehicles::step_vehicle_health(kind.damage, v.health, in);
-		if ((o.events & sim::vehicles::vehicle_events::kDisabled) != 0) {
-			++stats_.disabled;
-		}
+		// SOURCE: notes R3-G3 G (upside-down damage is the driver's) and R16-RQ-wreck 3 and its checker (water,
+		// abandonment and the disabled decay are hits with no player).
+		// INFERRED: a tick's events carry its last hit's record, the decay after the upside-down hit.
+		// Settle: a note on which hit's record a tick's health events carry.
+		const bool rolled = (o.events & sim::vehicles::vehicle_events::kUpsideDownHit) != 0 && !(o.decay_damage > 0.0f);
+		const std::optional<WreckCredit> wrecked = note_health_events(
+				v, o.events, rolled ? VehicleCredit{ v.occupants[0], sim::weapons::kNoWeapon } : VehicleCredit());
 		stats_.water_hits += o.water_damage > 0.0f ? 1u : 0u;
 		if (o.throw_out) {
 			++stats_.water_throw_outs;
@@ -799,14 +826,8 @@ void ServerVehicles::step_health(sim::Tick p_tick, std::span<const sim::Vec3> p_
 				}
 			}
 		}
-		if ((o.events & sim::vehicles::vehicle_events::kDestroyed) != 0) {
-			++stats_.destroyed;
-			// SOURCE: notes R3-G3 G (upside-down damage is credited to the driver).
-			// INFERRED: a water death is the driver's too (F names no credit). Settle: a note on water damage credit.
-			const bool rolled =
-					(o.events & sim::vehicles::vehicle_events::kUpsideDownHit) != 0 || o.water_damage > 0.0f;
-			kill_crew(i, rolled ? v.occupants[0] : v.last_attacker, rolled ? sim::weapons::kNoWeapon : v.last_def,
-					sim::weapons::tick_start(p_tick), crew_kills_);
+		if (wrecked) {
+			kill_crew(i, *wrecked, sim::weapons::tick_start(p_tick), crew_kills_);
 		}
 		if ((o.events & sim::vehicles::vehicle_events::kExploded) != 0) {
 			explode(i, p_tick);
@@ -866,17 +887,35 @@ void ServerVehicles::strike(const VehicleStrike &p_strike, Gunplay &r_gunplay) {
 	}
 	++stats_.hits;
 	stats_.absorbed += o.absorbed ? 1u : 0u;
-	if (o.damage > 0.0f && parties.attacker_is_player) {
-		v.last_attacker = attacker;
-		v.last_def = p_strike.soldier_weapon ? e.def : sim::weapons::kNoWeapon;
+	const VehicleCredit credit = parties.attacker_is_player
+			? VehicleCredit{ attacker, p_strike.soldier_weapon ? e.def : sim::weapons::kNoWeapon }
+			: VehicleCredit();
+	if (const std::optional<WreckCredit> wrecked = note_health_events(v, o.events, credit)) {
+		kill_crew(index, *wrecked, e.time, crew_kills_);
 	}
-	if ((o.events & sim::vehicles::vehicle_events::kDisabled) != 0) {
+}
+
+// SOURCE: notes R16-RQ-wreck 1 and 2 and its checker (the disabler is written only on the healthy-to-disabled hit and
+// emptied on every return to healthy).
+// INFERRED: a hit that disables and destroys at once records its disabler before the death check. Settle: a note on
+// the order of the disabled and destroyed tests in one hit.
+std::optional<WreckCredit> ServerVehicles::note_health_events(
+		ServerVehicle &r_vehicle, uint8_t p_events, const VehicleCredit &p_hit) {
+	namespace ev = sim::vehicles::vehicle_events;
+	if ((p_events & (ev::kHealthy | ev::kFullHealth)) != 0) {
+		r_vehicle.disabler = VehicleCredit();
+	}
+	if ((p_events & ev::kDisabled) != 0) {
 		++stats_.disabled;
+		r_vehicle.disabler = p_hit;
 	}
-	if ((o.events & sim::vehicles::vehicle_events::kDestroyed) != 0) {
-		++stats_.destroyed;
-		kill_crew(index, v.last_attacker, v.last_def, e.time, crew_kills_);
+	if ((p_events & ev::kDestroyed) == 0) {
+		return std::nullopt;
 	}
+	++stats_.destroyed;
+	const WreckCredit out = wreck_credit(p_hit, r_vehicle.disabler, r_vehicle.occupants[0]);
+	r_vehicle.destroyed_by = out.credit;
+	return out;
 }
 
 void ServerVehicles::gather(std::span<const sim::weapons::DamageEvent> p_events, const VehicleDamageSource &p_source,
@@ -1035,7 +1074,7 @@ void ServerVehicles::resolve_weapons(sim::Tick p_tick, const sim::CollisionWorld
 		source.position = w.at;
 		source.normal = sim::Vec3{ 0.0f, 1.0f, 0.0f };
 		const VehicleBlastHits hits =
-				gunnery_.explode(*kind_explosion_[kind], source, w.attacker, p_world, joined, r_damage);
+				gunnery_.explode(*kind_explosion_[kind], source, w.credit.player, p_world, joined, r_damage);
 		stats_.wreck_blasts += hits.ran ? 1u : 0u;
 		stats_.wreck_blast_soldier_hits += hits.soldiers;
 		stats_.wreck_blast_vehicle_hits += hits.vehicles;

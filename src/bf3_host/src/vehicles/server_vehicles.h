@@ -73,6 +73,21 @@ inline constexpr sim::Tick kWreckWireTicks = 6;
 inline constexpr sim::Tick kUseCooldownTicks = sim::seconds_to_ticks(0.5f);
 inline constexpr uint16_t kNoEnterTarget = 0xFFFF;
 
+struct VehicleCredit {
+	uint8_t player = net::kNoVehicleOccupant;
+	uint16_t def = sim::weapons::kNoWeapon;
+	bool operator==(const VehicleCredit &) const = default;
+};
+
+struct WreckCredit {
+	VehicleCredit credit;
+	bool driver_self_kill = false;
+};
+
+// SOURCE: notes R16-RQ-wreck 3 and its checker (the killing hit's player unless he is missing or sits in the first
+// entry; then the disabler if one is recorded; F when the driver killed it with no disabler recorded).
+WreckCredit wreck_credit(const VehicleCredit &p_killing_hit, const VehicleCredit &p_disabler, uint8_t p_driver);
+
 struct ServerVehicle {
 	bool live = false;
 	// SOURCE: notes R10-E-entry B (DefaultTeam at spawn, the first entrant's team, DefaultTeam again on the last exit).
@@ -89,8 +104,8 @@ struct ServerVehicle {
 	std::array<sim::Command, net::kMaxVehicleSeats> seat_commands{};
 	sim::vehicles::ArmamentState armament;
 	sim::vehicles::VehicleHealth health;
-	uint8_t last_attacker = net::kNoVehicleOccupant;
-	uint16_t last_def = sim::weapons::kNoWeapon;
+	VehicleCredit disabler;
+	VehicleCredit destroyed_by;
 	bool wreck_on_wire = false;
 	sim::Tick exploded = 0;
 	std::array<uint8_t, net::kMaxVehicleSeats> seen{};
@@ -191,8 +206,10 @@ private:
 	bool clear_line(size_t p_vehicle, const sim::Vec3 &p_from, const sim::Vec3 &p_to) const;
 	core::Status rebuild();
 	void strike(const VehicleStrike &p_strike, Gunplay &r_gunplay);
-	void kill_crew(size_t p_vehicle, uint8_t p_attacker, uint16_t p_def, sim::weapons::SimTime p_time,
+	void kill_crew(size_t p_vehicle, const WreckCredit &p_credit, sim::weapons::SimTime p_time,
 			std::vector<sim::weapons::DamageEvent> &r_damage);
+	std::optional<WreckCredit> note_health_events(
+			ServerVehicle &r_vehicle, uint8_t p_events, const VehicleCredit &p_hit);
 	void explode(size_t p_vehicle, sim::Tick p_tick);
 	float wreck_amount(const sim::weapons::DamageEvent &p_event, uint8_t p_hull_property) const;
 	void push(const sim::weapons::ProjectileStepOutput &p_out, const sim::weapons::WeaponTable *p_table);
@@ -247,7 +264,7 @@ private:
 	std::optional<sim::Tick> sent_tick_;
 	struct WreckBlast {
 		size_t vehicle = 0;
-		uint8_t attacker = net::kNoVehicleOccupant;
+		VehicleCredit credit;
 		sim::Tick tick = 0;
 		sim::Vec3 at{};
 	};

@@ -4079,3 +4079,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Sim: a penetrated surface's own impact carries the bullet's damage scale from before that surface's DamagePenetrationMultiplier (notes R-A4 rule 3, TV4); sim.weapons.range fires an M16A3 through two penetrable panels.
 * Trees: broken trees, stumps and pieces kept across an in-place round restart are tagged STAND-IN at GameServer::restart_round and at host.trees.game's check.
 * Trees: --tree-hits sends once the client's link is up and reports the breaks and part poses the client holds, so net.procs.trees passes with a headless --connect client: 4th M416 round breaks the beech, the shell breaks the stand, the client holds all 7 breaks.
+* Vehicles: a wreck and its crew deaths are credited to the killing hit's player unless he is missing or the driver, then to the vehicle's disabler, else to the driver alone (R16-RQ-wreck).

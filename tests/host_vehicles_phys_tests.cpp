@@ -133,6 +133,25 @@ TEST_SUITE("host-vehicles-phys-unit") {
 		CHECK(sim::vehicles::run_over_damage(rule, 9.0f, 0.0f, 0.0f) == 0.0f);
 	}
 
+	TEST_CASE(
+			"vehicles: notes R16-RQ-wreck's credit: the killer unless he is missing or the driver, then the disabler, "
+			"else the driver's own kill with his passengers dying with no killer") {
+		using host::VehicleCredit;
+		const uint8_t driver = 3, a = 7, b = 9, passenger = 4;
+		const VehicleCredit none;
+		const VehicleCredit by_a{ a, 11 }, by_b{ b, 12 }, by_driver{ driver, 13 }, by_passenger{ passenger, 14 };
+		const auto check = [](const host::WreckCredit &p_got, const VehicleCredit &p_credit, bool p_self) {
+			CHECK(p_got.credit == p_credit);
+			CHECK(p_got.driver_self_kill == p_self);
+		};
+		check(host::wreck_credit(by_b, by_a, driver), by_b, false);
+		check(host::wreck_credit(none, by_a, driver), by_a, false);
+		check(host::wreck_credit(none, none, net::kNoVehicleOccupant), none, false);
+		check(host::wreck_credit(by_driver, none, driver), by_driver, true);
+		check(host::wreck_credit(by_driver, by_a, driver), by_a, false);
+		check(host::wreck_credit(by_passenger, none, driver), by_passenger, false);
+	}
+
 	TEST_CASE("vehicles: a step's run-over adds the hulls' damages, each hull once at its strongest contact and each "
 			  "gated by its own threshold, credited to the hull that does the most") {
 		const auto contact = [](uint32_t p_slot, float p_speed) {
