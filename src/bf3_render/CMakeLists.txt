@@ -108,6 +108,8 @@ target_sources(bf3_render PRIVATE
     src/object_probe.cpp
     include/bf3/render/surface_light.h
     src/surface_light.cpp
+    include/bf3/render/look_shader.h
+    src/look_shader.cpp
     include/bf3/render/shader_translate.h
     include/bf3/render/terrain_look.h
     include/bf3/render/terrain_scatter.h
