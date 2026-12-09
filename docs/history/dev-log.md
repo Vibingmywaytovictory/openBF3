@@ -4140,3 +4140,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Audio: MovementFoley and BreathFoley share one own-soldier patch lifecycle (OwnSoldierPatch: start, emitter, events, stop, cut) and one soldier_key, which the footstep scheduler uses too.
 * Melee: a takedown is never started on a spawn-protected (immortal) victim, notes R3-A8 B5; the knife round slashes or flies instead.
 * Melee: on ground for a takedown is the OnGround move mode, so no takedown starts from or on a soldier who is climbing a ladder, sliding, under a parachute or vaulting.
+* Weapons: a bipod neither deploys nor stays deployed off the ground (on a ladder, sliding, under a parachute, in the air or a vault), read as R16-WH-bipod A3's soldier queries.

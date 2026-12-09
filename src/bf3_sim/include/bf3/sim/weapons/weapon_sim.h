@@ -107,6 +107,7 @@ struct WeaponContext {
 	SwayContext sway;
 	SupportProbe support_probe;
 	bool alive = true;
+	bool on_ground = true;
 	bool sprinting = false;
 	bool locked = false;
 };

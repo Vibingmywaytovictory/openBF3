@@ -551,6 +551,7 @@ void step_support(const WeaponTable &p_table, SoldierWeaponsState &r_state, cons
 	const WeaponSimDef *d = current_def(p_table, r_state);
 	SupportInput in;
 	in.allowed = support_allowed(p_table, r_state, p_context.alive);
+	in.on_ground = p_context.on_ground;
 	in.deploy_down = p_in.supported_shooting;
 	// SOURCE: notes R16-WH-bipod C3 (a move input above 1e-6 on either axis, or a jump press, ends the support).
 	in.moving = p_command.move_forward != 0 || p_command.move_right != 0;
@@ -576,7 +577,7 @@ bool support_probe_needed(const WeaponTable &p_table, const SoldierWeaponsState 
 
 SupportProbe weapon_support_probe(const CollisionWorld &p_world, const WeaponTable &p_table, const MotorParams &p_motor,
 		const SoldierWeaponsState &p_state, const SoldierState &p_after, const Command &p_command) {
-	if (!support_probe_needed(p_table, p_state, p_command)) {
+	if (p_after.mode != MoveMode::OnGround || !support_probe_needed(p_table, p_state, p_command)) {
 		return {};
 	}
 	SupportFrame frame;
@@ -788,6 +789,7 @@ WeaponContext make_weapon_context(const MotorParams &p_motor, const SoldierState
 	c.pitch = p_command.pitch;
 	c.sway = weapon_sway_context(p_motor, p_after, p_command);
 	c.alive = (p_after.flags & soldier_flags::kAlive) != 0 && p_after.mode != MoveMode::Dead;
+	c.on_ground = p_after.mode == MoveMode::OnGround;
 	c.sprinting = (p_after.flags & soldier_flags::kSprinting) != 0;
 	c.sway.suppression = std::isfinite(p_suppression_scale) ? std::clamp(p_suppression_scale, 0.0f, 1.0f) : 0.0f;
 	return c;

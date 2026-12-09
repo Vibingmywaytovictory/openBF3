@@ -103,6 +103,7 @@ struct SupportState {
 
 struct SupportInput {
 	bool allowed = false;
+	bool on_ground = true;
 	bool deploy_down = false;
 	bool moving = false;
 	bool jump_pressed = false;

@@ -164,6 +164,14 @@ SupportProbe probe_support(const CollisionWorld &p_world, uint32_t p_mask, const
 
 void step_supported_shooting(SupportState &r_state, const SupportInput &p_input) {
 	const bool pressed = p_input.deploy_down && (r_state.flags & support_flags::kDeployDown) == 0;
+	// INFERRED: R16-WH-bipod A3's soldier queries and its checker's at-once clear (a) are "not on the ground" (the
+	// OnGround move mode): no deploy and no support off it. Settle: the two unidentified soldier queries.
+	if (!p_input.on_ground) {
+		r_state.progress = 0.0f;
+		r_state.flags = p_input.deploy_down ? support_flags::kDeployDown : uint8_t(0);
+		r_state.pose = p_input.pose;
+		return;
+	}
 	bool wanted = r_state.wanted();
 	bool supported = r_state.supported();
 	float progress = r_state.progress;

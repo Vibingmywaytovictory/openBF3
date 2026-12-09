@@ -1,6 +1,7 @@
 #include "sim_world_support.h"
 #include "weapons_support.h"
 
+#include "bf3/sim/soldier_motor.h"
 #include "bf3/sim/weapons/supported_shooting.h"
 
 #include <doctest/doctest.h>
@@ -320,6 +321,64 @@ TEST_SUITE("weapons-unit") {
 			} else {
 				CHECK(deploying_shots > 0u);
 			}
+		}
+	}
+
+	TEST_CASE("supported shooting: R16-WH-bipod A3 and its checker a soldier off the ground (ladder, slide, parachute, "
+			  "air, vault) cannot deploy, and a deployed bipod ends at once when he leaves the ground") {
+		Synthetic s;
+		s.def = weapon("synthetic_bipod", gp::FireLogic::Automatic, 600.0f);
+		s.def.can_be_in_supported_shooting = true;
+		s.def.support_delay_stand = 0.3f;
+		s.def.support_delay_prone = 0.3f;
+		auto materials = std::make_shared<const sw::SurfaceMaterialTable>();
+		auto table = std::make_shared<sw::WeaponTable>();
+		table->defs.push_back(sim_def(s, *materials));
+		table->materials = materials;
+		table->supported_shooting = retail_params();
+		const bf3::sim::MotorParams motor;
+		const std::vector<uint16_t> loadout{ 0 };
+		for (const bf3::sim::MoveMode mode :
+				{ bf3::sim::MoveMode::Climbing, bf3::sim::MoveMode::Sliding, bf3::sim::MoveMode::Parachute,
+						bf3::sim::MoveMode::InAir, bf3::sim::MoveMode::AnimationControlled }) {
+			CAPTURE(int(mode));
+			sw::SoldierWeaponsState st;
+			REQUIRE(sw::spawn_soldier_weapons(st, *table, loadout, 0, 0).ok());
+			bf3::sim::SoldierState soldier;
+			soldier.flags = bf3::sim::soldier_flags::kAlive | bf3::sim::soldier_flags::kGrounded;
+			sw::WeaponTickOutput out;
+			const auto step = [&](bool p_down) {
+				Command c;
+				c.tick = st.tick + 1;
+				c.buttons = sw::with_weapon_input(0, sw::WeaponInput{ .zoom = true, .supported_shooting = p_down });
+				sw::WeaponContext ctx = sw::make_weapon_context(motor, soldier, soldier, c, 0.0f);
+				ctx.support_probe.found = sw::support_probe_needed(*table, st, c);
+				ctx.support_probe.yaw_left_deg = -45.0f;
+				ctx.support_probe.yaw_right_deg = 45.0f;
+				sw::step_soldier_weapons(*table, st, c, ctx, 7, out);
+			};
+			soldier.mode = mode;
+			step(false);
+			step(true);
+			CHECK_FALSE(st.support.wanted());
+			for (int i = 0; i < 30; ++i) {
+				step(true);
+			}
+			CHECK_FALSE(st.support.supported());
+
+			soldier.mode = bf3::sim::MoveMode::OnGround;
+			step(false);
+			int ticks = 0;
+			while (!st.support.supported() && ticks < 60) {
+				step(true);
+				++ticks;
+			}
+			REQUIRE(st.support.supported());
+			soldier.mode = mode;
+			step(true);
+			CHECK_FALSE(st.support.wanted());
+			CHECK_FALSE(st.support.supported());
+			CHECK(st.support.progress == 0.0f);
 		}
 	}
 }
