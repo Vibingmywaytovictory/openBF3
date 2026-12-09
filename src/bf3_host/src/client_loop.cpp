@@ -322,6 +322,7 @@ core::Status ClientLoop::attach_level(std::shared_ptr<const SharedLevel> p_level
 	prediction.set_water(p_level->water.get());
 	trees.configure(p_level->trees, p_level->static_world.get());
 	trees.attach(world.get(), vehicle_prediction.world());
+	prediction.set_ladders(p_level->ladders.get());
 	level = std::move(p_level);
 	following = false;
 	std::vector<HeldDatagram> replay;

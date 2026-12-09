@@ -936,7 +936,7 @@ TEST_SUITE("net-proto") {
 		net::Snapshot s = sample_snapshot(rng, 0);
 		const size_t header = net::encode_snapshot(s).size();
 		MESSAGE("snapshot header + own state: ", header, " bytes");
-		CHECK(header == 97);
+		CHECK(header == 117);
 
 		s = sample_snapshot(rng, 48);
 		size_t dropped = 99;
@@ -1333,10 +1333,15 @@ TEST_SUITE("net-proto") {
 		for (uint32_t i = 0; i < 4; ++i) {
 			cp.commands[i] = sample_command(rng, 300 - i, 30 - i);
 		}
-		const net::Snapshot snap = sample_snapshot(rng, 48);
+		const net::Snapshot full = sample_snapshot(rng, 48);
 		const std::vector<uint8_t> cmd_bytes = net::encode_command_packet(cp);
-		const std::vector<uint8_t> snap_bytes = net::encode_snapshot(snap);
+		size_t dropped = 0;
+		const std::vector<uint8_t> snap_bytes = net::encode_snapshot(full, &dropped);
 		REQUIRE(snap_bytes.size() > 1100);
+		const bf3::core::Result<net::Snapshot> sent = net::decode_snapshot(snap_bytes);
+		REQUIRE(sent);
+		CHECK(sent->others.size() + dropped == full.others.size());
+		const net::Snapshot &snap = *sent;
 		constexpr int kCount = 20;
 		for (int i = 0; i < kCount; ++i) {
 			CHECK(client->send(uint32_t(peer), net::kChannelUnreliable, cmd_bytes.data(), cmd_bytes.size(),
@@ -4874,7 +4879,7 @@ TEST_SUITE("net-proto") {
 			{ "Kick", 20, 0x24730a3e43ab6c1aull, 0 },
 			{ "Bye", 1, 0xaf63cb4c8601cfa9ull, 0 },
 			{ "Debug", 30, 0x3f09a8f270a73a7dull, 0 },
-			{ "DebugReport", 492, 0x74b3a36917721e73ull, 0 },
+			{ "DebugReport", 532, 0x1fc222836d161a43ull, 0 },
 			{ "Snapshot (v2 own weapons)", 632, 0xbc4fc5393cccf5ddull, 0 },
 			{ "SnapshotOthers", 121, 0x49f12d8715464b47ull, 0 },
 			{ "ShotEvents", 193, 0xfd648defe9b16c03ull, 0 },
@@ -5694,6 +5699,63 @@ TEST_SUITE("net-proto") {
 }
 
 TEST_SUITE("net-proto") {
+	TEST_CASE("proto v25: a climbing own state carries its LadderState, absolute and as a delta; any other mode "
+			  "carries none") {
+		Rng rng(0x1ADDE7ull);
+		const sim::Tick tick = 900000;
+		net::Snapshot s = sample_snapshot(rng, 0);
+		REQUIRE(s.own);
+		s.seq = 300;
+		s.server_tick = tick;
+		s.own->tick = tick;
+		s.own->mode = sim::MoveMode::OnGround;
+		s.own->vault = {};
+		const size_t still = net::encode_snapshot(s).size();
+		s.own->mode = sim::MoveMode::Climbing;
+		s.own->ladder = { sim::LadderPhase::OffOver, sim::ladder_flags::kFromAir, 1, { 10.5f, 132.25f, -40.0f },
+			0.75f };
+		const std::vector<uint8_t> climbing = net::encode_snapshot(s);
+		CHECK(climbing.size() == still + 20);
+		const bf3::core::Result<net::Snapshot> d = net::decode_snapshot(climbing);
+		REQUIRE(d);
+		CHECK(d->own == s.own);
+
+		net::Snapshot walking = s;
+		walking.own->mode = sim::MoveMode::OnGround;
+		const bf3::core::Result<net::Snapshot> dw = net::decode_snapshot(net::encode_snapshot(walking));
+		REQUIRE(dw);
+		CHECK(dw->own->ladder == sim::LadderState{});
+		CHECK(net::encode_snapshot(walking).size() == still);
+
+		net::SnapshotBaselines store;
+		sim::SoldierState base = *s.own;
+		base.tick = tick - 2;
+		base.ladder.phase = sim::LadderPhase::OffUp;
+		base.ladder.off_progress = 0.5f;
+		store.keep(299, tick - 2, base, s.own_weapons, {});
+		net::SnapshotBases bases;
+		bases.own = { 1, tick - 2, base, s.own_weapons };
+		net::SnapshotSize size;
+		const std::vector<uint8_t> delta = net::encode_snapshot(s, nullptr, &bases, net::kMaxDatagramBytes, &size);
+		CHECK(size.own_delta);
+		CHECK(delta.size() < climbing.size());
+		const bf3::core::Result<net::Snapshot> dv = net::decode_snapshot(delta, &store);
+		REQUIRE(dv);
+		CHECK(dv->own == s.own);
+
+		net::Snapshot off = s;
+		off.own->mode = sim::MoveMode::OnGround;
+		off.own->ladder = {};
+		const bf3::core::Result<net::Snapshot> doff =
+				net::decode_snapshot(net::encode_snapshot(off, nullptr, &bases, net::kMaxDatagramBytes, &size), &store);
+		REQUIRE(doff);
+		CHECK(doff->own == off.own);
+
+		net::Snapshot hostile = s;
+		hostile.own->ladder.phase = sim::LadderPhase(9);
+		CHECK(!net::decode_snapshot(net::encode_snapshot(hostile)));
+	}
+
 	TEST_CASE("proto v14: VehicleStates carries each vehicle's state, its track steer, turret angles at full "
 			  "precision, health, condition and burning; hostile fields and oversize lists are refused") {
 		net::VehicleStates m;

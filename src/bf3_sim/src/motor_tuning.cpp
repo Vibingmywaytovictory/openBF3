@@ -326,6 +326,37 @@ std::optional<float> scalar_of(const core::gameplay::SoldierDef &p_def, std::str
 	return float(*v);
 }
 
+core::Result<LadderParams> to_ladder(
+		const core::gameplay::SoldierDef &p_def, const core::gameplay::MovementStateDef &p_climbing) {
+	LadderParams l;
+	const auto field = [&](std::string_view p_name, float p_min, float p_max, float &r_out) -> core::Status {
+		const std::optional<double> v = p_climbing.scalar(p_name);
+		if (!v || !std::isfinite(*v) || *v < p_min || *v > p_max) {
+			return core::make_error(
+					"motor params: ClimbingStateData." + std::string(p_name) + " is missing or unusable");
+		}
+		r_out = float(*v);
+		return core::Status::success();
+	};
+	BF3_TRY(field("LateralInputScale", 0.0f, 10.0f, l.lateral_input_scale));
+	BF3_TRY(field("DownAngleLimit", 0.0f, 90.0f, l.down_angle_degrees));
+	BF3_TRY(field("AttractionVelocity", 0.0f, 100.0f, l.attraction_velocity));
+	BF3_TRY(field("PushAwayVelocity", 0.0f, 100.0f, l.push_away_velocity));
+	BF3_TRY(field("ClimbHeightOffset", -10.0f, 10.0f, l.climb_height_offset));
+	BF3_TRY(field("ClimbOffVerticalDistance", 0.0f, 10.0f, l.off_vertical_distance));
+	BF3_TRY(field("ClimbOffVerticalTime", 1e-3f, 10.0f, l.off_vertical_time));
+	BF3_TRY(field("ClimbOffHorizontalDistance", 0.0f, 10.0f, l.off_horizontal_distance));
+	BF3_TRY(field("ClimbOffHorizontalTime", 1e-3f, 10.0f, l.off_horizontal_time));
+	if (!(std::isfinite(p_def.ladder_accept_angle) && p_def.ladder_accept_angle >= 0.0f &&
+				p_def.ladder_accept_angle <= 180.0f && std::isfinite(p_def.ladder_accept_angle_pitch) &&
+				std::fabs(p_def.ladder_accept_angle_pitch) <= 90.0f)) {
+		return core::make_error("motor params: LadderAcceptAngle or LadderAcceptAnglePitch is unusable");
+	}
+	l.accept_angle_degrees = p_def.ladder_accept_angle;
+	l.accept_pitch_degrees = p_def.ladder_accept_angle_pitch;
+	l.present = true;
+	return l;
+}
 }
 
 core::Result<MotorTuning> parse_motor_tuning(std::string_view p_text) {
@@ -422,6 +453,7 @@ core::Result<MotorParams> make_motor_params(const core::gameplay::SoldierDef &p_
 	const core::gameplay::MovementStateDef *falling = p_def.state("FallingStateData");
 	const core::gameplay::MovementStateDef *jumping = p_def.state("JumpStateData");
 	const core::gameplay::MovementStateDef *swimming = p_def.state("SwimmingStateData");
+	const core::gameplay::MovementStateDef *climbing = p_def.state("ClimbingStateData");
 	for (size_t i = 0; i < kPoseCount; ++i) {
 		const SoldierPose pose = SoldierPose(i);
 		const core::gameplay::PoseDef *def = p_def.pose(pose);
@@ -485,7 +517,9 @@ core::Result<MotorParams> make_motor_params(const core::gameplay::SoldierDef &p_
 		pp.falling = state_speed(falling);
 		pp.jumping = state_speed(jumping);
 		pp.swimming = state_speed(swimming);
-		for (const StateSpeed *s : { &pp.on_ground, &pp.in_air, &pp.falling, &pp.jumping, &pp.swimming }) {
+		pp.climbing = state_speed(climbing);
+		for (const StateSpeed *s :
+				{ &pp.on_ground, &pp.in_air, &pp.falling, &pp.jumping, &pp.swimming, &pp.climbing }) {
 			if (!speed_finite(*s)) {
 				return core::make_error(std::string("motor params: a speed of pose ") + core::gameplay::soldier_pose_name(pose) + " is not finite");
 			}
@@ -495,6 +529,7 @@ core::Result<MotorParams> make_motor_params(const core::gameplay::SoldierDef &p_
 		set_factors(pp.falling, p.tuning, p.tuning.air_control_scale);
 		set_factors(pp.jumping, p.tuning, p.tuning.air_control_scale);
 		set_factors(pp.swimming, p.tuning, 1.0f);
+		set_factors(pp.climbing, p.tuning, 1.0f);
 	}
 	const std::optional<float> under = scalar_of(p_def, "SwimmingStateData", "BodyUnderWater");
 	if (swimming != nullptr && under && *under >= 0.0f && *under <= 10.0f && std::isfinite(p_def.water_depth_limit) &&
@@ -503,6 +538,11 @@ core::Result<MotorParams> make_motor_params(const core::gameplay::SoldierDef &p_
 		p.swim.depth_limit = p_def.water_depth_limit;
 		p.swim.body_under_water = *under;
 		p.swim.pose_change_during_transition = p_def.allow_pose_change_during_transition;
+	}
+	if (climbing != nullptr) {
+		core::Result<LadderParams> ladder = to_ladder(p_def, *climbing);
+		BF3_TRY(ladder);
+		p.ladder = *ladder;
 	}
 	if (p.poses[size_t(Pose::Stand)].height < 2.0f * p.radius || p.poses[size_t(Pose::Crouch)].height < 2.0f * p.radius) {
 		return core::make_error("motor params: the stand or crouch height is below the capsule diameter");
@@ -567,6 +607,17 @@ uint64_t motor_params_hash(const MotorParams &p_params) {
 		hash_value(h, uint8_t(p_params.swim.pose_change_during_transition ? 1 : 0));
 		for (const PoseParams &pp : p_params.poses) {
 			hash_speed(h, pp.swimming);
+		}
+	}
+	if (p_params.ladder.present) {
+		const LadderParams &l = p_params.ladder;
+		for (const float f : { l.accept_angle_degrees, l.accept_pitch_degrees, l.lateral_input_scale,
+					 l.down_angle_degrees, l.attraction_velocity, l.push_away_velocity, l.climb_height_offset,
+					 l.off_vertical_distance, l.off_vertical_time, l.off_horizontal_distance, l.off_horizontal_time }) {
+			hash_value(h, f);
+		}
+		for (const PoseParams &pp : p_params.poses) {
+			hash_speed(h, pp.climbing);
 		}
 	}
 	return h;

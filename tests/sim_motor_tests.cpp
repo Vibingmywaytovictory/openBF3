@@ -6,6 +6,7 @@
 #include "bf3/core/install_reader.h"
 #include "bf3/core/install_snapshot.h"
 #include "bf3/core/level/collision_soup.h"
+#include "bf3/core/level/ladders.h"
 #include "bf3/core/level/spawn_points.h"
 #include "bf3/core/level/water_mesh.h"
 #include "bf3/core/util/elapsed.h"
@@ -289,7 +290,16 @@ gameplay::SoldierDef synthetic_soldier() {
 	swimming.poses = { speed(SoldierPose::Stand, 3, 1, 0.34f, 0.34f, 0.05f, 0.8f, 0, 0) };
 	swimming.scalars = { { "BodyUnderWater", 1.4 } };
 	d.water_depth_limit = 1.4f;
-	d.states = { ground, jump, air, falling, swimming };
+	gameplay::MovementStateDef climbing;
+	climbing.type = "ClimbingStateData";
+	climbing.poses = { speed(SoldierPose::Stand, 1.32f, 1, 1, 1, 1, 1, 1, 0) };
+	climbing.scalars = { { "LateralInputScale", 0 }, { "DownAngleLimit", 35 }, { "DropOffAngle", 30 },
+		{ "AttractionVelocity", 1 }, { "PushAwayVelocity", 5 }, { "ClimbHeightOffset", 0 },
+		{ "ClimbOffVerticalDistance", 1.76019 }, { "ClimbOffVerticalTime", 0.75 },
+		{ "ClimbOffHorizontalDistance", 0.99288 }, { "ClimbOffHorizontalTime", 0.75 } };
+	d.ladder_accept_angle = 90;
+	d.ladder_accept_angle_pitch = -10;
+	d.states = { ground, jump, air, falling, swimming, climbing };
 	d.fall_damage_vertical = { { 0, 0 }, { 13.9f, 0 }, { 14, 20 }, { 22, 40 }, { 30, 100 } };
 	d.fall_damage_horizontal = d.fall_damage_vertical;
 	d.special_moves = synthetic_special_moves();
@@ -3157,6 +3167,369 @@ TEST_SUITE("sim-swim-levels") {
 		CHECK(run_in.in.position[1] - run_in.bed >= 0.5f);
 		CHECK(run_in.left);
 		CHECK(run_in.out.health == doctest::Approx(m->params.max_health));
+		const core::SnapshotDiff diff = core::diff_snapshots(m->before, m->reader->snapshot());
+		CHECK_MESSAGE(diff.clean(), diff.summary());
+		std::printf("install.unchanged: %s\n", diff.clean() ? "clean" : diff.summary().c_str());
+	}
+}
+
+namespace {
+
+// SOURCE: notes R16-SM-vectors V1 (a vertical 5.0 m ladder with its base on the ground), built here as a 0.1 m deep
+// ladder body in front of a 5 m block whose top is the platform.
+constexpr float kLadderHeight = 5.0f;
+constexpr float kLadderDepth = 0.1f;
+
+struct LadderRig {
+	Rig rig;
+	std::shared_ptr<const LadderSet> ladders;
+};
+
+LadderRig ladder_rig() {
+	std::vector<StaticTriangle> t;
+	add_floor(t, -40.0f, -40.0f, 40.0f, 40.0f, 0.0f);
+	add_box(t, { -5.0f, 0.0f, -6.0f }, { 5.0f, kLadderHeight, 0.0f });
+	add_box(t, { -0.3f, 0.0f, 0.0f }, { 0.3f, kLadderHeight, kLadderDepth });
+	LadderRig r{ rig_of(t, params_with(shipped_tuning())), nullptr };
+	LadderVolume v;
+	v.origin = { 0.0f, 0.0f, 0.5f * kLadderDepth };
+	v.min = { -0.3f, 0.0f, -0.5f * kLadderDepth };
+	v.max = { 0.3f, kLadderHeight, 0.5f * kLadderDepth };
+	core::Result<std::shared_ptr<const LadderSet>> set = LadderSet::build(std::span<const LadderVolume>(&v, 1));
+	REQUIRE(set.ok());
+	r.ladders = *set;
+	r.rig.motor->set_ladders(r.ladders.get());
+	return r;
+}
+
+constexpr uint16_t kFaceLadder = 32768;
+
+Command ladder_command(
+		Tick p_tick, int8_t p_forward, uint16_t p_yaw, float p_pitch_degrees = 0.0f, uint32_t p_buttons = 0) {
+	Command c = move_command(p_tick, p_forward, 0, p_yaw, Pose::Stand, p_buttons);
+	c.pitch = quantize_pitch(p_pitch_degrees * kPi / 180.0f);
+	return c;
+}
+
+SoldierState walk_onto_ladder(const LadderRig &p_r, uint32_t *r_ticks = nullptr) {
+	SoldierState s = at_rest(*p_r.rig.motor, { 0.0f, 0.0f, 2.0f }, kFaceLadder);
+	for (uint32_t i = 0; i < 120; ++i) {
+		p_r.rig.motor->step(s, ladder_command(s.tick + 1, 127, kFaceLadder));
+		if (s.mode == MoveMode::Climbing) {
+			if (r_ticks != nullptr) {
+				*r_ticks = i + 1;
+			}
+			return s;
+		}
+	}
+	FAIL("the walker never reached the ladder");
+	return s;
+}
+
+}
+
+TEST_SUITE("sim-ladder-unit") {
+	TEST_CASE("sim.ladder: R16-SM-vectors V1 at 60 Hz: walk into a 5 m ladder, snap, climb at 1.32 m/s, climb off over "
+			  "the top in 0.75 + 0.75 s and stand on the platform") {
+		LadderRig r = ladder_rig();
+		const SoldierMotor &motor = *r.rig.motor;
+		const LadderParams &lp = motor.params().ladder;
+		REQUIRE(lp.present);
+		uint32_t walked = 0;
+		SoldierState s = walk_onto_ladder(r, &walked);
+		const float radius = motor.params().radius;
+		const float pad = motor.params().tuning.character_padding;
+		std::printf("V1: snapped after %u ticks of walking at (%.4f, %.4f, %.4f)\n", walked, double(s.position[0]),
+				double(s.position[1]), double(s.position[2]));
+		CHECK(s.position[0] == doctest::Approx(0.0f).epsilon(1e-6));
+		CHECK(s.position[2] == doctest::Approx(0.5f * kLadderDepth + radius + pad + 0.5f * kLadderDepth).epsilon(1e-5));
+		CHECK(s.ladder.phase == LadderPhase::Entering);
+
+		const float y0 = s.position[1];
+		motor.step(s, ladder_command(s.tick + 1, 127, kFaceLadder));
+		CHECK(s.mode == MoveMode::Climbing);
+		CHECK(s.ladder.phase == LadderPhase::Climbing);
+		CHECK(s.velocity[1] == doctest::Approx(1.32f).epsilon(1e-4));
+		CHECK(s.position[1] - y0 == doctest::Approx(1.32f * kTickSeconds).epsilon(1e-3));
+
+		uint32_t climb = 1, off_up = 0, off_over = 0, total = 1;
+		float last_y = s.position[1];
+		float off_up_step = 0.0f, off_over_step = 0.0f;
+		Vec3 last = s.position;
+		while (s.mode == MoveMode::Climbing && total < 600) {
+			motor.step(s, ladder_command(s.tick + 1, 127, kFaceLadder));
+			++total;
+			if (s.mode != MoveMode::Climbing) {
+				break;
+			}
+			if (s.ladder.phase == LadderPhase::Climbing && off_over == 0) {
+				++climb;
+				CHECK(s.position[1] - last_y == doctest::Approx(1.32f * kTickSeconds).epsilon(2e-3));
+			} else if (s.ladder.phase == LadderPhase::OffUp) {
+				off_up_step = s.position[1] - last_y;
+				++off_up;
+			} else if (s.ladder.phase == LadderPhase::OffOver) {
+				off_over_step = last[2] - s.position[2];
+				++off_over;
+			}
+			last_y = s.position[1];
+			last = s.position;
+		}
+		std::printf(
+				"V1: %u climbing ticks, %u off-up (%.6f m per tick), %u off-over (%.6f m per tick), %u ticks in all; "
+				"then mode %u at (%.4f, %.4f, %.4f)\n",
+				climb, off_up, double(off_up_step), off_over, double(off_over_step), total, unsigned(s.mode),
+				double(s.position[0]), double(s.position[1]), double(s.position[2]));
+		const float vd = lp.off_vertical_distance;
+		CHECK(off_up_step == doctest::Approx(vd * kTickSeconds / lp.off_vertical_time).epsilon(1e-3));
+		CHECK(off_over_step ==
+				doctest::Approx(lp.off_horizontal_distance * kTickSeconds / lp.off_horizontal_time).epsilon(1e-3));
+		CHECK(float(climb) * kTickSeconds == doctest::Approx((kLadderHeight - vd) / 1.32f).epsilon(0.02));
+		CHECK(float(off_up) * kTickSeconds == doctest::Approx(lp.off_vertical_time).epsilon(0.05));
+		CHECK(float(off_over) * kTickSeconds == doctest::Approx(lp.off_horizontal_time).epsilon(0.05));
+		CHECK(s.mode == MoveMode::OnGround);
+		CHECK(s.position[2] < 0.0f);
+		CHECK(s.position[1] >= kLadderHeight - 0.05f);
+		for (int i = 0; i < 30; ++i) {
+			motor.step(s, ladder_command(s.tick + 1, 0, kFaceLadder));
+		}
+		CHECK(grounded(s));
+		CHECK(s.position[1] == doctest::Approx(kLadderHeight).epsilon(0.002));
+		CHECK(s.health == doctest::Approx(motor.params().max_health));
+	}
+
+	TEST_CASE("sim.ladder: R16-SM-ladder variants: looking 40 degrees down climbs down, backing off at the bottom "
+			  "pushes 5 m/s away onto the ground, a jump pushes off into the air, turning away drops off") {
+		LadderRig r = ladder_rig();
+		const SoldierMotor &motor = *r.rig.motor;
+		SoldierState s = walk_onto_ladder(r);
+		for (int i = 0; i < 90; ++i) {
+			motor.step(s, ladder_command(s.tick + 1, 127, kFaceLadder));
+		}
+		REQUIRE(s.mode == MoveMode::Climbing);
+		const float high = s.position[1];
+		motor.step(s, ladder_command(s.tick + 1, 127, kFaceLadder, -40.0f));
+		CHECK(s.velocity[1] == doctest::Approx(-1.32f).epsilon(1e-4));
+		CHECK(s.position[1] < high);
+		SoldierState jumper = s;
+		SoldierState turner = s;
+
+		uint32_t down = 0;
+		while (s.mode == MoveMode::Climbing && down < 600) {
+			motor.step(s, ladder_command(s.tick + 1, -127, kFaceLadder, 0.0f));
+			++down;
+		}
+		std::printf("back-off: left the ladder after %u ticks at y %.4f, velocity (%.3f, %.3f, %.3f), mode %u\n", down,
+				double(s.position[1]), double(s.velocity[0]), double(s.velocity[1]), double(s.velocity[2]),
+				unsigned(s.mode));
+		CHECK(s.mode == MoveMode::OnGround);
+		CHECK(s.position[1] < 0.1f);
+		CHECK(s.velocity[2] > 1.0f);
+
+		for (const int8_t forward : { int8_t(0), int8_t(127) }) {
+			SoldierState j = jumper;
+			motor.step(j, ladder_command(j.tick + 1, forward, kFaceLadder, 0.0f, buttons::kJump));
+			CHECK(j.mode != MoveMode::Climbing);
+			CHECK(j.velocity[2] == doctest::Approx(5.0f).epsilon(0.1));
+			bool regrabbed = false;
+			float farthest = j.position[2];
+			for (int i = 0; i < 120 && !grounded(j) && !regrabbed; ++i) {
+				motor.step(j, ladder_command(j.tick + 1, forward, kFaceLadder));
+				regrabbed |= j.mode == MoveMode::Climbing;
+				farthest = std::max(farthest, j.position[2]);
+			}
+			std::printf("jump-off with forward %d: %.3f m out at most, landed at z %.3f, regrabbed %d\n", int(forward),
+					double(farthest), double(j.position[2]), int(regrabbed));
+			CHECK(farthest > 0.6f);
+			if (forward == 0) {
+				CHECK_FALSE(regrabbed);
+				CHECK(grounded(j));
+				CHECK(j.position[2] > 1.0f);
+			}
+		}
+
+		const uint16_t away = uint16_t(kFaceLadder + uint16_t(100.0f / 360.0f * 65536.0f));
+		motor.step(turner, ladder_command(turner.tick + 1, 127, away));
+		motor.step(turner, ladder_command(turner.tick + 1, 127, away));
+		CHECK(turner.mode != MoveMode::Climbing);
+		CHECK(turner.ladder == LadderState{});
+	}
+
+	TEST_CASE("sim.ladder: R16-SM-vectors V2 as its checker reads it: the top approach looking down snaps 0.5 m below "
+			  "the top, lowers 1.05 x ClimbOffVerticalDistance in 0.75 s steps and, still facing out, drops off") {
+		LadderRig r = ladder_rig();
+		const SoldierMotor &motor = *r.rig.motor;
+		const LadderParams &lp = motor.params().ladder;
+		const uint16_t out = 0;
+		SoldierState s = at_rest(motor, { 0.0f, kLadderHeight, -1.5f }, out);
+		uint32_t ticks = 0;
+		while (s.mode != MoveMode::Climbing && ticks < 120) {
+			motor.step(s, ladder_command(s.tick + 1, 127, out, -15.0f));
+			++ticks;
+		}
+		REQUIRE(s.mode == MoveMode::Climbing);
+		CHECK(s.position[1] == doctest::Approx(kLadderHeight - 0.5f).epsilon(1e-4));
+		CHECK(s.velocity == Vec3{ 0.0f, 0.0f, 0.0f });
+		uint32_t lowered = 0;
+		float step = 0.0f;
+		float last = s.position[1];
+		for (;;) {
+			motor.step(s, ladder_command(s.tick + 1, 127, out, -15.0f));
+			if (s.mode != MoveMode::Climbing || s.ladder.phase != LadderPhase::Mounting) {
+				break;
+			}
+			step = last - s.position[1];
+			last = s.position[1];
+			++lowered;
+		}
+		std::printf("V2: %u lowering ticks of %.6f m, then mode %u phase %u at y %.4f\n", lowered, double(step),
+				unsigned(s.mode), unsigned(s.ladder.phase), double(s.position[1]));
+		CHECK(step == doctest::Approx(lp.off_vertical_distance * kTickSeconds / lp.off_vertical_time).epsilon(1e-3));
+		CHECK(kLadderHeight - s.position[1] >= ladder_rules::kTopMountEnd * lp.off_vertical_distance);
+		motor.step(s, ladder_command(s.tick + 1, 127, out, -15.0f));
+		CHECK(s.mode == MoveMode::InAir);
+	}
+
+	TEST_CASE("sim.ladder: R16-SM-ladder B: a soldier falling faster than FreeFallVelocity past the face, facing it "
+			  "with forward held, cannot grab the ladder and lands with the fall's damage") {
+		LadderRig r = ladder_rig();
+		const SoldierMotor &motor = *r.rig.motor;
+		SoldierState s = motor.spawn_state({ 0.0f, 25.0f, 0.47f }, kFaceLadder, 1, 1000, false);
+		bool climbed = false;
+		bool fell = false;
+		for (int i = 0; i < 240 && !grounded(s); ++i) {
+			motor.step(s, ladder_command(s.tick + 1, 127, kFaceLadder));
+			climbed |= s.mode == MoveMode::Climbing;
+			fell |= s.mode == MoveMode::Falling;
+		}
+		std::printf("fast fall: landed at y %.3f with %.1f damage, health %.1f, climbed %d\n", double(s.position[1]),
+				double(s.damage), double(s.health), int(climbed));
+		CHECK(fell);
+		CHECK_FALSE(climbed);
+		CHECK(grounded(s));
+		CHECK(s.health < motor.params().max_health);
+	}
+
+	TEST_CASE("sim.ladder: without ladders, or walking backwards away from one, nobody climbs") {
+		LadderRig r = ladder_rig();
+		const SoldierMotor &motor = *r.rig.motor;
+		SoldierState s = at_rest(motor, { 0.0f, 0.0f, 2.0f }, 0);
+		for (int i = 0; i < 120; ++i) {
+			motor.step(s, ladder_command(s.tick + 1, -127, 0));
+		}
+		CHECK(s.mode != MoveMode::Climbing);
+		r.rig.motor->set_ladders(nullptr);
+		SoldierState plain = at_rest(motor, { 0.0f, 0.0f, 2.0f }, kFaceLadder);
+		for (int i = 0; i < 120; ++i) {
+			motor.step(plain, ladder_command(plain.tick + 1, 127, kFaceLadder));
+			CHECK(plain.mode != MoveMode::Climbing);
+		}
+		CHECK(plain.position[2] > 0.0f);
+	}
+}
+
+namespace {
+
+struct LadderRun {
+	bool reached = false;
+	bool left = false;
+	uint32_t walk_ticks = 0;
+	uint32_t climb_ticks = 0;
+	float start_y = 0;
+	float top_y = 0;
+	float max_y = 0;
+	SoldierState end;
+};
+
+LadderRun climb_level_ladder(const SoldierMotor &p_motor, const CollisionWorld &p_world, const LadderVolume &p_v) {
+	LadderRun out;
+	const float radius = p_motor.params().radius;
+	const float reach = radius + p_motor.params().tuning.character_padding + 0.5f * (p_v.max[2] - p_v.min[2]) + 1.5f;
+	Vec3 start = p_v.origin;
+	for (size_t k = 0; k < 3; ++k) {
+		start[k] += p_v.out[k] * reach + p_v.up[k] * (p_v.min[1] + 1.0f);
+	}
+	StaticHit hit;
+	REQUIRE(p_world.ground_below(start, 3.0f, query_mask::kMovement, &hit));
+	const uint16_t yaw = quantize_yaw(std::atan2(-p_v.out[0], -p_v.out[2]));
+	SoldierState s = at_rest(p_motor, hit.position, yaw);
+	out.start_y = s.position[1];
+	out.max_y = s.position[1];
+	out.top_y = ladder_top(p_v);
+	for (uint32_t i = 0; i < 180 && s.mode != MoveMode::Climbing; ++i) {
+		p_motor.step(s, ladder_command(s.tick + 1, 127, yaw));
+		++out.walk_ticks;
+		out.max_y = std::max(out.max_y, s.position[1]);
+	}
+	out.reached = s.mode == MoveMode::Climbing;
+	for (uint32_t i = 0; i < 1800 && s.mode == MoveMode::Climbing; ++i) {
+		p_motor.step(s, ladder_command(s.tick + 1, 127, yaw));
+		++out.climb_ticks;
+		out.max_y = std::max(out.max_y, s.position[1]);
+	}
+	out.left = s.mode != MoveMode::Climbing;
+	for (int i = 0; i < 60; ++i) {
+		p_motor.step(s, ladder_command(s.tick + 1, 0, yaw));
+	}
+	out.end = s;
+	return out;
+}
+
+}
+
+TEST_SUITE("sim-ladder-levels") {
+	TEST_CASE("sim.ladder: Caspian Border: the two ladder_04_5m ladders from their Havok bodies; a soldier walks into "
+			  "each, climbs it at the data's speed and climbs off onto what is at its top (no ladders: never climbs)") {
+		Metro *m = loaded_level("MP_007", "ConquestLarge0");
+		if (m == nullptr) {
+			return;
+		}
+		core::Result<std::vector<core::level::LadderPlacement>> placed =
+				core::level::read_ladders(*m->collision.level, *m->collision.world);
+		REQUIRE_MESSAGE(placed.ok(), (placed.ok() ? std::string() : placed.error().message));
+		std::vector<LadderVolume> volumes;
+		for (const core::level::LadderPlacement &l : *placed) {
+			const LadderVolume v = ladder_volume(l.frame, l.local_min, l.local_max);
+			std::printf("MP_007 ladder %s: %zu triangles, local box (%.4f, %.4f, %.4f)..(%.4f, %.4f, %.4f), origin "
+						"(%.3f, %.3f, %.3f), up (%.3f, %.3f, %.3f), out (%.3f, %.3f, %.3f), top %.3f\n",
+					l.res.c_str(), l.triangles, double(v.min[0]), double(v.min[1]), double(v.min[2]), double(v.max[0]),
+					double(v.max[1]), double(v.max[2]), double(v.origin[0]), double(v.origin[1]), double(v.origin[2]),
+					double(v.up[0]), double(v.up[1]), double(v.up[2]), double(v.out[0]), double(v.out[1]),
+					double(v.out[2]), double(ladder_top(v)));
+			volumes.push_back(v);
+		}
+		REQUIRE(placed->size() == 2);
+		for (const core::level::LadderPlacement &l : *placed) {
+			CHECK(l.res == "Objects/Ladder_04/Ladder_04_5m_Physics_0_Win32");
+		}
+		core::Result<std::shared_ptr<const LadderSet>> set = LadderSet::build(volumes);
+		REQUIRE(set.ok());
+		const LadderParams &lp = m->motor->params().ladder;
+		REQUIRE(lp.present);
+		for (const LadderVolume &v : volumes) {
+			m->motor->set_ladders(nullptr);
+			const LadderRun plain = climb_level_ladder(*m->motor, *m->world, v);
+			m->motor->set_ladders(set->get());
+			const LadderRun run = climb_level_ladder(*m->motor, *m->world, v);
+			m->motor->set_ladders(nullptr);
+			const float rise = v.max[1] - (run.start_y - v.origin[1]);
+			const float expected =
+					(rise - lp.off_vertical_distance) / 1.32f + lp.off_vertical_time + lp.off_horizontal_time;
+			std::printf("MP_007 ladder at (%.2f, %.2f, %.2f): no ladders: max rise %.3f m; ladders: walked %u ticks, "
+						"climbed %u ticks (%.2f s, rules give %.2f s), mode %u at (%.3f, %.3f, %.3f), top %.3f, "
+						"health %.1f\n",
+					double(v.origin[0]), double(v.origin[1]), double(v.origin[2]), double(plain.max_y - plain.start_y),
+					run.walk_ticks, run.climb_ticks, double(float(run.climb_ticks) * kTickSeconds), double(expected),
+					unsigned(run.end.mode), double(run.end.position[0]), double(run.end.position[1]),
+					double(run.end.position[2]), double(run.top_y), double(run.end.health));
+			CHECK(plain.max_y - plain.start_y < 0.5f);
+			CHECK(run.reached);
+			CHECK(run.left);
+			CHECK(float(run.climb_ticks) * kTickSeconds == doctest::Approx(expected).epsilon(0.05));
+			CHECK(run.end.position[1] >= run.top_y - 0.1f);
+			CHECK(grounded(run.end));
+			CHECK(run.end.health == doctest::Approx(m->params.max_health));
+		}
 		const core::SnapshotDiff diff = core::diff_snapshots(m->before, m->reader->snapshot());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 		std::printf("install.unchanged: %s\n", diff.clean() ? "clean" : diff.summary().c_str());

@@ -5,6 +5,7 @@
 #include "bf3/core/gameplay/tree_rig.h"
 #include "bf3/core/install.h"
 #include "bf3/core/level/eor_camera.h"
+#include "bf3/core/level/ladders.h"
 #include "bf3/core/level/level.h"
 #include "bf3/core/level/source_digest.h"
 #include "bf3/core/level/spawn_points.h"
@@ -340,6 +341,22 @@ core::Result<std::shared_ptr<const SharedLevel>> load_shared_level(const LevelDa
 		}
 		shared->water = std::move(*surface);
 		core::fnv1a_value(shared->collision_digest, shared->water->digest());
+	}
+	core::Result<std::vector<core::level::LadderPlacement>> ladders = core::level::read_ladders(level, world);
+	if (!ladders) {
+		return core::error_at("load_shared_level: ladders", ladders.error());
+	}
+	if (!ladders->empty()) {
+		std::vector<sim::LadderVolume> volumes;
+		for (const core::level::LadderPlacement &l : *ladders) {
+			volumes.push_back(sim::ladder_volume(l.frame, l.local_min, l.local_max));
+		}
+		core::Result<std::shared_ptr<const sim::LadderSet>> set = sim::LadderSet::build(volumes);
+		if (!set) {
+			return core::error_at("load_shared_level: ladders", set.error());
+		}
+		shared->ladders = std::move(*set);
+		core::fnv1a_value(shared->collision_digest, shared->ladders->digest());
 	}
 	shared->seconds_shapes = seconds_since(clock);
 	if (p_progress != nullptr) {

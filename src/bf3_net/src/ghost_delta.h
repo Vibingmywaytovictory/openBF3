@@ -306,6 +306,43 @@ constexpr void delta_vault(A &r_a, S &r_s, const sim::SoldierState &p_b) {
 	float_lane(r_a, r_s.vault.moved, p_b.vault.moved);
 }
 
+template <class A, MaybeConst<sim::LadderState> L> constexpr void serialize_ladder(A &r_a, L &r_l) {
+	r_a.bits(r_l.phase, 8);
+	r_a.bits(r_l.flags, 8);
+	r_a.bits(r_l.index, 16);
+	r_a.f32(r_l.anchor[0]);
+	r_a.f32(r_l.anchor[1]);
+	r_a.f32(r_l.anchor[2]);
+	r_a.f32(r_l.off_progress);
+}
+
+constexpr bool ladder_differs(const sim::LadderState &p_a, const sim::LadderState &p_b) {
+	return p_a.phase != p_b.phase || p_a.flags != p_b.flags || p_a.index != p_b.index ||
+			float_differs(p_a.anchor[0], p_b.anchor[0]) || float_differs(p_a.anchor[1], p_b.anchor[1]) ||
+			float_differs(p_a.anchor[2], p_b.anchor[2]) || float_differs(p_a.off_progress, p_b.off_progress);
+}
+
+template <class A, MaybeConst<sim::SoldierState> S>
+constexpr void delta_ladder(A &r_a, S &r_s, const sim::SoldierState &p_b) {
+	if (r_s.mode != sim::MoveMode::Climbing && p_b.mode != sim::MoveMode::Climbing) {
+		r_a.store(r_s.ladder, [] { return sim::LadderState{}; });
+		return;
+	}
+	bool ladder = ladder_differs(r_s.ladder, p_b.ladder);
+	r_a.bits(ladder, 1);
+	if (!ladder) {
+		r_a.store(r_s.ladder, [&] { return p_b.ladder; });
+		return;
+	}
+	lane(r_a, r_s.ladder.phase, p_b.ladder.phase, 8);
+	lane(r_a, r_s.ladder.flags, p_b.ladder.flags, 8);
+	lane(r_a, r_s.ladder.index, p_b.ladder.index, 16);
+	float_lane(r_a, r_s.ladder.anchor[0], p_b.ladder.anchor[0]);
+	float_lane(r_a, r_s.ladder.anchor[1], p_b.ladder.anchor[1]);
+	float_lane(r_a, r_s.ladder.anchor[2], p_b.ladder.anchor[2]);
+	float_lane(r_a, r_s.ladder.off_progress, p_b.ladder.off_progress);
+}
+
 template <class A, MaybeConst<sim::SoldierState> S>
 constexpr void delta(A &r_a, S &r_s, const sim::SoldierState &p_b, sim::Tick p_tick) {
 	const auto vec_differs = [](const sim::Vec3 &p_x, const sim::Vec3 &p_y) {
@@ -389,6 +426,7 @@ constexpr void delta(A &r_a, S &r_s, const sim::SoldierState &p_b, sim::Tick p_t
 		r_a.store(r_s.damage, [&] { return p_b.damage; });
 	}
 	delta_vault(r_a, r_s, p_b);
+	delta_ladder(r_a, r_s, p_b);
 	r_a.store(r_s.tick, [&] { return p_tick; });
 }
 

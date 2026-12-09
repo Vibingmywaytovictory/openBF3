@@ -259,6 +259,8 @@ target_sources(bf3_core PRIVATE
     src/level/mode_areas.cpp
     include/bf3/core/level/water_mesh.h
     src/level/water_mesh.cpp
+    include/bf3/core/level/ladders.h
+    src/level/ladders.cpp
 )
 
 target_sources(bf3_core PRIVATE

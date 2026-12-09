@@ -3,6 +3,7 @@
 #include "bf3/core/math.h"
 #include "bf3/core/result.h"
 #include "bf3/sim/command.h"
+#include "bf3/sim/ladder.h"
 #include "bf3/sim/sim_types.h"
 #include "bf3/sim/soldier_state.h"
 #include "bf3/sim/vault.h"
@@ -116,6 +117,7 @@ struct PoseParams {
 	StateSpeed falling;
 	StateSpeed jumping;
 	StateSpeed swimming;
+	StateSpeed climbing;
 };
 
 struct SwimParams {
@@ -148,6 +150,7 @@ struct MotorParams {
 	MotorTuning tuning;
 	VaultParams vault;
 	SwimParams swim;
+	LadderParams ladder;
 
 	uint32_t protect_abort_buttons = 0;
 	bool protect_abort_move = false;
@@ -205,6 +208,7 @@ public:
 	void set_obstacles(const VehicleObstacles *p_obstacles);
 	std::span<const ObstacleContact> obstacle_contacts() const;
 	void set_water(const WaterSurface *p_water);
+	void set_ladders(const LadderSet *p_ladders);
 
 private:
 	struct Impl;

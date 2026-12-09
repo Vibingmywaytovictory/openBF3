@@ -183,6 +183,7 @@ struct SoldierMotor::Impl {
 	const VehicleObstacles *obstacles = nullptr;
 	std::unique_ptr<ObstacleContacts> touches = std::make_unique<ObstacleContacts>();
 	const WaterSurface *water = nullptr;
+	const LadderSet *ladders = nullptr;
 
 	const CollisionWorld::Impl &w() const { return world->impl(); }
 
@@ -194,6 +195,11 @@ struct SoldierMotor::Impl {
 	void step_vault(SoldierState &r_s, bool p_blocked, MotorStepInfo *r_info) const;
 	void step_swim(SoldierState &r_s, const Command &p_command, const WaterDepth &p_water, bool p_blocked,
 			MotorStepInfo *r_info) const;
+	void enter_climb(SoldierState &r_s, uint8_t p_flags, size_t p_ladder, bool p_blocked) const;
+	bool step_climb(SoldierState &r_s, const Command &p_command, const LadderProbe &p_probe, bool p_in_water,
+			bool p_supported, bool p_blocked, MotorStepInfo *r_info) const;
+	void move_free(SoldierState &r_s, const Vec3 &p_velocity, bool p_gravity) const;
+	void set_still_flags(SoldierState &r_s, bool p_blocked) const;
 };
 
 void SoldierMotor::Impl::begin_pose(SoldierState &r_s, Pose p_to) const {
@@ -395,6 +401,208 @@ void SoldierMotor::Impl::step_swim(SoldierState &r_s, const Command &p_command, 
 	}
 }
 
+void SoldierMotor::Impl::set_still_flags(SoldierState &r_s, bool p_blocked) const {
+	uint16_t flags = soldier_flags::kAlive;
+	flags |= p_blocked ? soldier_flags::kStandBlocked : 0;
+	flags |= r_s.protect_ticks > 0 ? soldier_flags::kSpawnProtected : 0;
+	r_s.flags = flags;
+	r_s.air_ticks = 0;
+	r_s.ground_normal = { 0.0f, 1.0f, 0.0f };
+}
+
+void SoldierMotor::Impl::move_free(SoldierState &r_s, const Vec3 &p_velocity, bool p_gravity) const {
+	const float dt = kTickSeconds;
+	const CollisionWorld::Impl &cw = w();
+	const uint32_t mask = query_mask::kMovement;
+	JPH::CharacterVirtual &ch = *character;
+	const float g = p_gravity ? params.tuning.gravity : 0.0f;
+	const JPH::Vec3 v_mid(p_velocity[0], p_velocity[1] - 0.5f * g * dt, p_velocity[2]);
+	ch.SetPosition(JPH::RVec3(to_jolt(r_s.position)));
+	ch.SetLinearVelocity(v_mid);
+	JPH::CharacterVirtual::ExtendedUpdateSettings update;
+	update.mStickToFloorStepDown = JPH::Vec3::sZero();
+	update.mWalkStairsStepUp = JPH::Vec3::sZero();
+	ch.ExtendedUpdate(dt, JPH::Vec3(0.0f, -g, 0.0f), update, cw.broadphase_filter(mask), cw.object_filter(mask),
+			cw.body_filter, cw.shape_filter, *cw.temp);
+	const JPH::Vec3 v_after = ch.GetLinearVelocity();
+	r_s.position = from_jolt(JPH::Vec3(ch.GetPosition()));
+	r_s.velocity = { v_after.GetX(), v_after.GetY() - 0.5f * g * dt, v_after.GetZ() };
+}
+
+void SoldierMotor::Impl::enter_climb(SoldierState &r_s, uint8_t p_flags, size_t p_ladder, bool p_blocked) const {
+	r_s.mode = MoveMode::Climbing;
+	r_s.ladder = LadderState{};
+	r_s.ladder.flags = p_flags;
+	r_s.ladder.index = uint16_t(p_ladder);
+	set_still_flags(r_s, p_blocked);
+}
+
+// SOURCE: notes R16-SM-ladder D and E and their checker (the sub-states P0..P4, their exits in order, the climbing
+// step in the ladder frame without gravity, the climb-off teleports and progress values).
+bool SoldierMotor::Impl::step_climb(SoldierState &r_s, const Command &p_command, const LadderProbe &p_probe,
+		bool p_in_water, bool p_supported, bool p_blocked, MotorStepInfo *r_info) const {
+	const float dt = kTickSeconds;
+	const LadderParams &lp = params.ladder;
+	SoldierState &s = r_s;
+	LadderState &l = s.ladder;
+	if (p_probe.at) {
+		l.index = uint16_t(p_probe.index);
+	}
+	const std::span<const LadderVolume> volumes = ladders->volumes();
+	const LadderVolume &vol = volumes[std::min<size_t>(l.index, volumes.size() - 1)];
+	const Vec3 out = vol.out;
+	const float forward_in = axis_value(p_command.move_forward);
+	const float base_y = vol.origin[1];
+	const float height = vol.max[1];
+	const float dist_to_top = height - (s.position[1] - base_y + lp.climb_height_offset);
+	const float vd = lp.off_vertical_distance;
+	const float hd = lp.off_horizontal_distance;
+	const auto horizontal_from_anchor = [&] {
+		const float dx = s.position[0] - l.anchor[0];
+		const float dz = s.position[2] - l.anchor[2];
+		return std::sqrt(dx * dx + dz * dz);
+	};
+	const auto teleport = [&](const Vec3 &p_feet) {
+		s.position = p_feet;
+		character->SetPosition(JPH::RVec3(to_jolt(p_feet)));
+	};
+	const auto leave = [&](MoveMode p_mode) {
+		s.mode = p_mode;
+		s.ladder = LadderState{};
+		return false;
+	};
+
+	if (l.phase == LadderPhase::Entering) {
+		const bool from_air = (l.flags & ladder_flags::kFromAir) != 0;
+		if ((from_air && forward_in > 0.0f) || std::fabs(s.position[1] - (base_y + height)) >= vd) {
+			l.phase = LadderPhase::Climbing;
+		} else {
+			l.phase = LadderPhase::Mounting;
+			l.anchor = s.position;
+			l.flags = uint8_t(l.flags | ladder_flags::kFromTop);
+		}
+	}
+	if (!p_probe.at && l.phase == LadderPhase::Climbing) {
+		return leave(l.off_progress >= 1.0f ? MoveMode::OnGround : MoveMode::InAir);
+	}
+	if (p_in_water) {
+		for (size_t k = 0; k < 3; ++k) {
+			s.velocity[k] += lp.push_away_velocity * out[k];
+		}
+		return leave(MoveMode::Swimming);
+	}
+	if (l.phase == LadderPhase::Climbing && dist_to_top < vd && s.velocity[1] > 0.0f) {
+		l.phase = LadderPhase::OffUp;
+		l.anchor = s.position;
+	}
+	const float off_share = vd / (hd + vd);
+	switch (l.phase) {
+		case LadderPhase::Entering:
+		case LadderPhase::Climbing: {
+			float sign = 1.0f;
+			if (pitch_radians(s.pitch) < -lp.down_angle_degrees * core::kDegToRadF) {
+				sign = -1.0f;
+				l.flags = uint8_t(l.flags & ~ladder_flags::kFromTop);
+			} else if ((l.flags & ladder_flags::kFromTop) != 0 && forward_in > 0.0f) {
+				sign = -1.0f;
+			}
+			if (forward_in <= 0.0f) {
+				l.flags = uint8_t(l.flags & ~ladder_flags::kFromTop);
+			}
+			if (p_supported && forward_in < 0.0f) {
+				for (size_t k = 0; k < 3; ++k) {
+					s.velocity[k] += lp.push_away_velocity * out[k];
+				}
+				return leave(MoveMode::OnGround);
+			}
+			if ((p_command.buttons & buttons::kJump) != 0) {
+				for (size_t k = 0; k < 3; ++k) {
+					s.velocity[k] += lp.push_away_velocity * out[k];
+				}
+				return leave(MoveMode::InAir);
+			}
+			const StateSpeed &speed = params.poses[size_t(smaller_pose(s.pose, s.target_pose))].climbing;
+			float f = forward_in;
+			float rgt = axis_value(p_command.move_right) * lp.lateral_input_scale;
+			const float mag2 = f * f + rgt * rgt;
+			float along = 0.0f;
+			float side = 0.0f;
+			if (mag2 > 0.0f) {
+				float mag = std::sqrt(mag2);
+				if (mag > 1.0f) {
+					f /= mag;
+					rgt /= mag;
+					mag = 1.0f;
+				}
+				const float value = directional_speed(speed, f, rgt) * eval(params.poses[size_t(s.pose)].throttle, mag);
+				along = sign * value * f / mag;
+				side = sign * value * rgt / mag;
+			}
+			const JPH::Vec3 d = to_jolt(out);
+			JPH::Vec3 a1 = JPH::Vec3::sAxisY() - JPH::Vec3::sAxisY().Dot(d) * d;
+			a1 = a1.LengthSq() > 1e-12f ? a1.Normalized() : JPH::Vec3::sAxisY();
+			const JPH::Vec3 a2 = a1.Cross(d);
+			const JPH::Vec3 v = to_jolt(s.velocity);
+			const float r[3] = { v.Dot(a1), v.Dot(a2), v.Dot(d) };
+			const float desired[3] = { along, side, -lp.attraction_velocity };
+			const bool still = along == 0.0f && side == 0.0f;
+			const float gain = still ? speed.deceleration_factor : speed.acceleration_factor;
+			float next[3];
+			for (size_t k = 0; k < 3; ++k) {
+				next[k] = r[k] + gain * (desired[k] - r[k]);
+			}
+			const JPH::Vec3 nv = a1 * next[0] + a2 * next[1] + d * next[2];
+			move_free(s, from_jolt(nv), false);
+			if (r_info != nullptr) {
+				r_info->target_speed = std::fabs(along);
+			}
+			break;
+		}
+		case LadderPhase::OffUp:
+			l.off_progress = std::clamp((vd - dist_to_top) / (hd + vd), 0.0f, 1.0f);
+			if (dist_to_top <= 0.0f) {
+				l.phase = LadderPhase::OffOver;
+			} else {
+				teleport({ s.position[0], s.position[1] + vd * dt / lp.off_vertical_time, s.position[2] });
+			}
+			s.velocity = { 0.0f, 0.0f, 0.0f };
+			break;
+		case LadderPhase::OffOver: {
+			const float h = horizontal_from_anchor();
+			l.off_progress = std::clamp(h / hd * (1.0f - off_share) + off_share, 0.0f, 1.0f);
+			if (h <= hd) {
+				const float step = hd * dt / lp.off_horizontal_time;
+				teleport({ s.position[0] - out[0] * step, s.position[1] - out[1] * step,
+						s.position[2] - out[2] * step });
+				s.velocity = { 0.0f, 0.0f, 0.0f };
+			} else {
+				l.phase = LadderPhase::Climbing;
+				const float t = lp.off_horizontal_time;
+				move_free(s, { (s.position[0] - l.anchor[0]) / t, 0.0f, (s.position[2] - l.anchor[2]) / t }, false);
+			}
+			break;
+		}
+		case LadderPhase::Mounting: {
+			const float end = ((l.flags & ladder_flags::kFromTop) != 0 ? ladder_rules::kTopMountEnd : 1.0f) * vd;
+			l.off_progress = std::clamp((vd - dist_to_top) / (hd + vd), 0.0f, 1.0f);
+			if (dist_to_top >= end) {
+				l.phase = LadderPhase::Climbing;
+			} else {
+				teleport({ s.position[0], s.position[1] - vd * dt / lp.off_vertical_time, s.position[2] });
+			}
+			s.velocity = { 0.0f, 0.0f, 0.0f };
+			break;
+		}
+	}
+	set_still_flags(s, p_blocked);
+	if (r_info != nullptr) {
+		r_info->horizontal_speed = std::sqrt(s.velocity[0] * s.velocity[0] + s.velocity[2] * s.velocity[2]);
+		r_info->pose_blocked = p_blocked;
+		r_info->contacts = uint32_t(character->GetActiveContacts().size());
+	}
+	return true;
+}
+
 bool SoldierMotor::Impl::footprint_free(const Vec3 &p_feet, uint16_t p_yaw) const {
 	const PoseParams &prone = params.poses[size_t(Pose::Prone)];
 	const float half_x = 0.5f * (prone.box_min_expand[0] + prone.box_max_expand[0]);
@@ -519,6 +727,10 @@ void SoldierMotor::set_water(const WaterSurface *p_water) {
 	impl_->water = p_water;
 }
 
+void SoldierMotor::set_ladders(const LadderSet *p_ladders) {
+	impl_->ladders = p_ladders != nullptr && !p_ladders->volumes().empty() ? p_ladders : nullptr;
+}
+
 MotorModifiers motor_modifiers(const MotorParams &p_params) {
 	MotorModifiers out;
 	out.body_sprint_multiplier = p_params.body_sprint_multiplier;
@@ -551,6 +763,9 @@ void SoldierMotor::step(SoldierState &r_state, const Command &p_command, const M
 	}
 	if (s.mode != MoveMode::AnimationControlled) {
 		s.vault = VaultState{};
+	}
+	if (s.mode != MoveMode::Climbing) {
+		s.ladder = LadderState{};
 	}
 
 	if (s.protect_ticks > 0) {
@@ -634,7 +849,7 @@ void SoldierMotor::step(SoldierState &r_state, const Command &p_command, const M
 	const uint32_t mask = query_mask::kMovement;
 	JPH::CharacterVirtual &ch = *m.character;
 	const float yaw = yaw_radians(s.yaw);
-	const JPH::Vec3 p0 = to_jolt(s.position);
+	JPH::Vec3 p0 = to_jolt(s.position);
 	// WHY: the velocity is set before RefreshContacts, which takes it as the active-edge direction; else one soldier's
 	// velocity would reach the next soldier's contacts on the shared character.
 	ch.SetShape(m.shapes[size_t(move_pose)], FLT_MAX, w.broadphase_filter(mask), w.object_filter(mask), w.body_filter, w.shape_filter, *w.temp);
@@ -650,20 +865,67 @@ void SoldierMotor::step(SoldierState &r_state, const Command &p_command, const M
 			ground_plane = n.Normalized();
 		}
 	}
-	if (s.mode != MoveMode::AnimationControlled && p.swim.present) {
+	const auto in_water_now = [&](bool p_swimming) {
+		if (!p.swim.present) {
+			return false;
+		}
 		SwimTest test;
 		test.supported = ch.IsSupported();
-		test.swimming = s.mode == MoveMode::Swimming;
+		test.swimming = p_swimming;
 		test.forward = forward_in;
 		test.right = right_in;
 		test.ground_normal = from_jolt(ground_plane);
 		test.yaw = yaw;
-		const bool in_water = soldier_in_water(p.swim, water, test, *m.world, s.position);
+		return soldier_in_water(p.swim, water, test, *m.world, s.position);
+	};
+	LadderProbe ladder;
+	if (m.ladders != nullptr && p.ladder.present && s.mode != MoveMode::AnimationControlled) {
+		LadderProbeInput in;
+		in.feet = s.position;
+		in.radius = p.radius;
+		// STAND-IN: the phantom reaches 0.01 m past the Jolt character's padding, so a soldier held at that padding
+		// against the ladder body is inside it. Settle: notes R16-SM-ladder Not found (the phantom's extent).
+		in.phantom = p.radius + tun.character_padding + 0.01f;
+		in.height = m.shape_height[size_t(move_pose)];
+		in.facing = { JPH::Sin(yaw), 0.0f, JPH::Cos(yaw) };
+		in.pitch = pitch_radians(s.pitch);
+		in.forward = forward_in;
+		in.climbing = s.mode == MoveMode::Climbing;
+		ladder = probe_ladder(*m.ladders, p.ladder, in);
+		if (ladder.snap) {
+			s.position = ladder_snap_feet(
+					m.ladders->volumes()[ladder.index], s.position, p.radius, tun.character_padding, ladder.from_top);
+			if (ladder.from_top) {
+				s.velocity = { 0.0f, 0.0f, 0.0f };
+			}
+			p0 = to_jolt(s.position);
+			ch.SetPosition(JPH::RVec3(p0));
+			ch.SetLinearVelocity(to_jolt(s.velocity));
+		}
+	}
+	const bool swam_before = s.mode == MoveMode::Swimming;
+	if (s.mode == MoveMode::Climbing) {
+		if (m.ladders == nullptr || !p.ladder.present) {
+			s.mode = MoveMode::InAir;
+			s.ladder = LadderState{};
+		} else if (m.step_climb(s, p_command, ladder, in_water_now(false), ch.IsSupported(), blocked, r_info)) {
+			return;
+		}
+		grounded0 = s.mode == MoveMode::OnGround;
+	}
+	if (s.mode != MoveMode::AnimationControlled && p.swim.present) {
+		const bool supported = ch.IsSupported();
+		const bool in_water = in_water_now(s.mode == MoveMode::Swimming);
 		if (in_water && (s.mode == MoveMode::OnGround || s.mode == MoveMode::InAir || s.mode == MoveMode::Falling)) {
 			s.mode = MoveMode::Swimming;
-		} else if (!in_water && s.mode == MoveMode::Swimming && test.supported) {
+		} else if (!in_water && s.mode == MoveMode::Swimming && supported) {
 			s.mode = MoveMode::OnGround;
 			grounded0 = true;
+		}
+		if (s.mode == MoveMode::Swimming && swam_before && ladder.at) {
+			s.velocity[1] += ladder_rules::kWaterGrabLift;
+			m.enter_climb(s, 0, ladder.index, blocked);
+			return;
 		}
 		if (s.mode == MoveMode::Swimming) {
 			m.step_swim(s, p_command, water, blocked, r_info);
@@ -682,6 +944,28 @@ void SoldierMotor::step(SoldierState &r_state, const Command &p_command, const M
 	if (s.mode == MoveMode::AnimationControlled) {
 		m.step_vault(s, blocked, r_info);
 		return;
+	}
+	// SOURCE: notes R16-SM-ladder B and its checker (OnGround with u >= 0 after the jump test; InAir with
+	// v_hat . D below 0.5; Falling has no ladder transition).
+	// INFERRED: Jumping takes the InAir test. Settle: notes R16-SM-ladder B on the Jumping state's transitions.
+	if (ladder.at) {
+		const bool jump_fires = (p_command.buttons & buttons::kJump) != 0 && grounded0 && s.pose != Pose::Prone &&
+				s.target_pose != Pose::Prone && s.transition_ticks == 0 && s.target_pose == s.pose;
+		const Vec3 &out = m.ladders->volumes()[ladder.index].out;
+		const float speed2 =
+				s.velocity[0] * s.velocity[0] + s.velocity[1] * s.velocity[1] + s.velocity[2] * s.velocity[2];
+		const float away = speed2 > 0.0f
+				? (s.velocity[0] * out[0] + s.velocity[1] * out[1] + s.velocity[2] * out[2]) / std::sqrt(speed2)
+				: 0.0f;
+		if (grounded0 && !jump_fires && forward_in >= 0.0f) {
+			m.enter_climb(s, 0, ladder.index, blocked);
+			return;
+		}
+		if (!grounded0 && (s.mode == MoveMode::InAir || s.mode == MoveMode::Jumping) &&
+				away < ladder_rules::kAirGrabCos) {
+			m.enter_climb(s, ladder_flags::kFromAir, ladder.index, blocked);
+			return;
+		}
 	}
 
 	float target[2] = { 0.0f, 0.0f };

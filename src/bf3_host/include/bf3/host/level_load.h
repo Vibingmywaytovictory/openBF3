@@ -6,6 +6,7 @@
 #include "bf3/core/level/spawn_points.h"
 #include "bf3/core/result.h"
 #include "bf3/net/protocol.h"
+#include "bf3/sim/ladder.h"
 #include "bf3/sim/soldier_motor.h"
 #include "bf3/sim/spawn.h"
 #include "bf3/sim/static_world.h"
@@ -108,6 +109,7 @@ struct SharedLevel {
 	std::shared_ptr<const sim::StaticWorldShapes> static_world;
 	uint64_t collision_digest = 0;
 	std::shared_ptr<const sim::WaterSurface> water;
+	std::shared_ptr<const sim::LadderSet> ladders;
 	std::vector<sim::SpawnPoint> spawns;
 	std::vector<uint32_t> spawn_spawners;
 	std::vector<core::level::CharacterSpawnerDef> spawners;

@@ -163,7 +163,8 @@ bool state_in_range(const sim::SoldierState &p_s) {
 			valid_pose(uint8_t(p_s.target_pose)) && uint8_t(p_s.mode) < sim::kMoveModeCount &&
 			p_s.pitch >= -sim::kPitchLimit && p_s.pitch <= sim::kPitchLimit && finite(p_s.health) &&
 			finite(p_s.impact_speed) && finite(p_s.damage) && finite(p_s.vault.distance) && finite(p_s.vault.height) &&
-			finite(p_s.vault.length) && finite(p_s.vault.moved);
+			finite(p_s.vault.length) && finite(p_s.vault.moved) && uint8_t(p_s.ladder.phase) < sim::kLadderPhaseCount &&
+			finite(p_s.ladder.anchor) && finite(p_s.ladder.off_progress);
 }
 
 template <class A, MaybeConst<sim::SoldierState> S>
@@ -192,6 +193,11 @@ constexpr bool serialize(A &r_a, S &r_s) {
 		serialize_vault(r_a, r_s.vault);
 	} else {
 		r_a.store(r_s.vault, [] { return sim::VaultState{}; });
+	}
+	if (r_s.mode == sim::MoveMode::Climbing) {
+		serialize_ladder(r_a, r_s.ladder);
+	} else {
+		r_a.store(r_s.ladder, [] { return sim::LadderState{}; });
 	}
 	return r_a.valid([&] { return state_in_range(r_s); });
 }

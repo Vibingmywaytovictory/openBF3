@@ -65,6 +65,13 @@ uint64_t soldier_state_hash(const SoldierState &p_state) {
 		h.add(p_state.vault.length);
 		h.add(p_state.vault.moved);
 	}
+	if (p_state.ladder != LadderState{}) {
+		h.add(p_state.ladder.phase);
+		h.add(p_state.ladder.flags);
+		h.add(p_state.ladder.index);
+		h.add3(p_state.ladder.anchor);
+		h.add(p_state.ladder.off_progress);
+	}
 	return h.value();
 }
 

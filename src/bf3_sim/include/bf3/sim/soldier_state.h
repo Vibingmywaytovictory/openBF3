@@ -58,6 +58,25 @@ struct VaultState {
 };
 static_assert(std::is_trivially_copyable_v<VaultState>);
 
+namespace ladder_flags {
+inline constexpr uint8_t kFromAir = 1u << 0;
+inline constexpr uint8_t kFromTop = 1u << 1;
+}
+
+enum class LadderPhase : uint8_t { Entering = 0, Climbing = 1, OffUp = 2, OffOver = 3, Mounting = 4 };
+inline constexpr size_t kLadderPhaseCount = 5;
+
+struct LadderState {
+	LadderPhase phase = LadderPhase::Entering;
+	uint8_t flags = 0;
+	uint16_t index = 0;
+	Vec3 anchor{};
+	float off_progress = 0;
+
+	bool operator==(const LadderState &) const = default;
+};
+static_assert(std::is_trivially_copyable_v<LadderState>);
+
 struct SoldierState {
 	Tick tick = 0;
 	uint32_t life = 0;
@@ -83,6 +102,7 @@ struct SoldierState {
 	float impact_speed = 0.0f;
 	float damage = 0.0f;
 	VaultState vault;
+	LadderState ladder;
 
 	bool operator==(const SoldierState &) const = default;
 };

@@ -39,6 +39,7 @@ public:
 	void set_seats(const sim::SeatSource *p_seats) { seats_ = p_seats; }
 	void set_obstacles(const sim::VehicleObstacles *p_obstacles) { motor_.set_obstacles(p_obstacles); }
 	void set_water(const sim::WaterSurface *p_water) { motor_.set_water(p_water); }
+	void set_ladders(const sim::LadderSet *p_ladders) { motor_.set_ladders(p_ladders); }
 	void discard_after(sim::Tick p_tick) { ring_->discard_after(p_tick); }
 
 	bool have_own() const { return have_own_; }
