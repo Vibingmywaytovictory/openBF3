@@ -257,4 +257,43 @@ TEST_SUITE("spotting-unit") {
 		}
 		CHECK(updates == 31u);
 	}
+
+	TEST_CASE("spotting R16-GD-smoke B: an UnspotsOnExplode blast makes the shooter's team Unspottable for "
+			  "min(UnspottableTime, 4 s), ending an Active spot; SpotsOnExplode spots another team; no shooter, "
+			  "nothing") {
+		const sp::TargetDef def = target_def(7.0f, 1.5f);
+		const sp::ExplosionSpotting smoke{ true, false, 10.0f };
+		sp::SpotTarget mate{ sp::SpotState::Active, 5.0f, 6 };
+		CHECK(sp::apply_explosion(mate, def, smoke, 2, true));
+		CHECK(mate.state == sp::SpotState::Unspottable);
+		CHECK(mate.remaining == sp::kExplosionUnspottableCap);
+		CHECK(mate.spotter == sp::kNoSpotter);
+		CHECK_FALSE(sp::apply_active(mate, def, 6));
+		CHECK_FALSE(sp::apply_passive(mate, def, 6, false));
+		CHECK(mate.state == sp::SpotState::Unspottable);
+		sp::SpotTarget enemy;
+		CHECK_FALSE(sp::apply_explosion(enemy, def, smoke, 2, false));
+		CHECK(enemy.state == sp::SpotState::None);
+		sp::SpotTarget unowned;
+		CHECK_FALSE(sp::apply_explosion(unowned, def, smoke, sp::kNoSpotter, true));
+		CHECK(unowned.state == sp::SpotState::None);
+		sp::SpotTarget short_smoke;
+		CHECK(sp::apply_explosion(short_smoke, def, sp::ExplosionSpotting{ true, false, 1.0f }, 2, true));
+		CHECK(short_smoke.remaining == 1.0f);
+		sp::SpotTarget none_time;
+		CHECK_FALSE(sp::apply_explosion(none_time, def, sp::ExplosionSpotting{ true, false, 0.0f }, 2, true));
+		CHECK(none_time.state == sp::SpotState::None);
+
+		const sp::ExplosionSpotting scan{ false, true, 1.0f };
+		sp::SpotTarget foe;
+		CHECK(sp::apply_explosion(foe, def, scan, 2, false));
+		CHECK(foe.state == sp::SpotState::Active);
+		CHECK(foe.spotter == 2);
+		CHECK(foe.remaining == 7.0f);
+		sp::SpotTarget friend_of_scan;
+		CHECK_FALSE(sp::apply_explosion(friend_of_scan, def, scan, 2, true));
+		CHECK(friend_of_scan.state == sp::SpotState::None);
+		CHECK_FALSE(sp::apply_explosion(mate, def, scan, 2, false));
+		CHECK(mate.state == sp::SpotState::Unspottable);
+	}
 }

@@ -152,6 +152,31 @@ bool step_target(SpotTarget &r_target, float p_dt) {
 	return true;
 }
 
+// SOURCE: notes R16-GD-smoke B3 and its checker (the time is stored; Unspottable while it is above 0, else None).
+bool apply_unspottable(SpotTarget &r_target, float p_time) {
+	const SpotTarget before = r_target;
+	r_target.state = p_time > 0.0f ? SpotState::Unspottable : SpotState::None;
+	r_target.remaining = std::max(p_time, 0.0f);
+	r_target.spotter = kNoSpotter;
+	return before.state != r_target.state;
+}
+
+// SOURCE: notes R16-GD-smoke B1-B3 and its checker (no shooter, nothing; the shooter's team made Unspottable for
+// min(UnspottableTime, 4 s); SpotsOnExplode gives another team an ordinary Active spot by the shooter).
+bool apply_explosion(SpotTarget &r_target, const TargetDef &p_def, const ExplosionSpotting &p_explosion,
+		uint8_t p_shooter, bool p_same_team) {
+	if (p_shooter == kNoSpotter) {
+		return false;
+	}
+	if (p_explosion.unspots && p_same_team) {
+		return apply_unspottable(r_target, std::min(p_explosion.unspottable_time, kExplosionUnspottableCap));
+	}
+	if (p_explosion.spots && !p_same_team) {
+		return apply_active(r_target, p_def, p_shooter);
+	}
+	return false;
+}
+
 float crosshair_cosine(const Vec3 &p_eye, const Vec3 &p_view, const Vec3 &p_centre) {
 	const Vec3 d = core::vec::sub(p_centre, p_eye);
 	const float len = core::vec::length(d);

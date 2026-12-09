@@ -146,6 +146,8 @@ struct SpottingStats {
 	uint64_t state_messages = 0;
 	uint64_t radar_spots = 0;
 	uint64_t presses = 0;
+	uint64_t blast_unspots = 0;
+	uint64_t blast_spots = 0;
 };
 
 struct GameServerStats {

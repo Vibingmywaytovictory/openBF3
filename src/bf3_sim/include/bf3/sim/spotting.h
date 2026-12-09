@@ -29,6 +29,8 @@ inline constexpr float kSeatedConeWidening = 1.5f;
 inline constexpr float kLowAmmoCheckSeconds = 2.0f;
 inline constexpr float kRadarSweepSpottedTime = 1.0f;
 inline constexpr uint8_t kNoSpotter = 0xFF;
+// SOURCE: notes R16-GD-smoke B1 and its checker (an explosion's UnspottableTime is cut to 4 s).
+inline constexpr float kExplosionUnspottableCap = 4.0f;
 
 struct SpotterDef {
 	float fov_deg = 0;
@@ -79,6 +81,16 @@ bool apply_active(SpotTarget &r_target, const TargetDef &p_def, uint8_t p_spotte
 bool apply_passive(SpotTarget &r_target, const TargetDef &p_def, uint8_t p_spotter, bool p_firing);
 bool apply_radar(SpotTarget &r_target, const TargetDef &p_def, uint8_t p_spotter, float p_radar_time);
 bool step_target(SpotTarget &r_target, float p_dt);
+
+struct ExplosionSpotting {
+	bool unspots = false;
+	bool spots = false;
+	float unspottable_time = 0;
+};
+
+bool apply_unspottable(SpotTarget &r_target, float p_time);
+bool apply_explosion(SpotTarget &r_target, const TargetDef &p_def, const ExplosionSpotting &p_explosion,
+		uint8_t p_shooter, bool p_same_team);
 
 bool in_spot_cone(
 		const Vec3 &p_eye, const Vec3 &p_view, const Vec3 &p_centre, float p_half_angle_deg, float p_distance);

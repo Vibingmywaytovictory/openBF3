@@ -1,5 +1,6 @@
 #include "server_spotting.h"
 
+#include "bf3/core/math.h"
 #include "bf3/host/spotter.h"
 
 #include <algorithm>
@@ -108,6 +109,37 @@ void ServerSpotting::radar(uint8_t p_target, uint8_t p_spotter, std::span<const 
 	}
 	stats_.radar_spots +=
 			sp::apply_radar(targets_[p_target], def_.target, p_spotter, sp::kRadarSweepSpottedTime) ? 1u : 0u;
+}
+
+// INFERRED: an explosion's affected list is the soldiers within its largest radius of the blast, measured to the body
+// capsule's surface (notes R16-GD-smoke B5, unconfirmed). Settle: a note on the list the unspot rule is fed.
+void ServerSpotting::blast(
+		const SpotBlast &p_blast, std::span<const SpotSubject> p_subjects, std::span<const uint8_t> p_alive) {
+	if (!def_.target_present || (!p_blast.spotting.unspots && !p_blast.spotting.spots)) {
+		return;
+	}
+	for (const SpotSubject &e : p_subjects) {
+		if (e.slot >= targets_.size() || !alive_at(p_alive, e.slot)) {
+			continue;
+		}
+		const sim::Vec3 ab = core::vec::sub(e.body.b, e.body.a);
+		const float l2 = core::vec::dot(ab, ab);
+		const float s = l2 > 0.0f
+				? std::clamp(core::vec::dot(core::vec::sub(p_blast.position, e.body.a), ab) / l2, 0.0f, 1.0f)
+				: 0.0f;
+		const sim::Vec3 nearest = core::vec::add(e.body.a, core::vec::scale(ab, s));
+		if (core::vec::length(core::vec::sub(p_blast.position, nearest)) - e.body.radius > p_blast.radius) {
+			continue;
+		}
+		const sp::SpotState before = targets_[e.slot].state;
+		if (!sp::apply_explosion(
+					targets_[e.slot], def_.target, p_blast.spotting, p_blast.shooter, e.team == p_blast.team)) {
+			continue;
+		}
+		stats_.blast_unspots += targets_[e.slot].state == sp::SpotState::Unspottable ? 1u : 0u;
+		stats_.blast_spots +=
+				targets_[e.slot].state == sp::SpotState::Active && before != sp::SpotState::Active ? 1u : 0u;
+	}
 }
 
 std::optional<OrderDelivery> ServerSpotting::order(

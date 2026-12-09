@@ -130,6 +130,9 @@ ExplosionSimDef make_explosion(Checker &r_c, const core::gameplay::Explosion &p_
 	x.max_occlusion_ray_radius = r_c.range(p_e.max_occlusion_raycast_radius, 0.0f, kMaxRadius, p_field + ".MaxOcclusionRaycastRadius");
 	x.disable_occlusion = p_e.disable_occlusion;
 	x.disable_static_entity_occlusion = p_e.disable_static_entity_occlusion;
+	x.unspots = p_e.unspots_on_explode;
+	x.spots = p_e.spots_on_explode;
+	x.unspottable_time = r_c.range(p_e.unspottable_time, 0.0f, 3600.0f, p_field + ".UnspottableTime");
 	if (p_e.material.present) {
 		const SurfacePair pair = p_materials.pair_of(p_e.material);
 		if (pair.resolved) {

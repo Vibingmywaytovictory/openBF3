@@ -62,6 +62,9 @@ struct ExplosionSimDef {
 	float max_occlusion_ray_radius = 0;
 	bool disable_occlusion = false;
 	bool disable_static_entity_occlusion = false;
+	bool unspots = false;
+	bool spots = false;
+	float unspottable_time = 0;
 
 	std::array<float, kHitZoneCount> zone_multiplier{ 1, 1, 1, 1 };
 	std::array<float, kHitZoneCount> zone_threshold{};

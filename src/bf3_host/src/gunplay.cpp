@@ -1337,6 +1337,10 @@ std::vector<sw::SweepHit> Gunplay::take_sweep_hits() {
 	return impl_->gadgets->take_sweep_hits();
 }
 
+std::span<const sw::DetonationEvent> Gunplay::tick_detonations() const {
+	return impl_->tick_detonations;
+}
+
 std::optional<sim::Vec3> Gunplay::squad_beacon(uint8_t p_slot, uint8_t p_team) const {
 	return impl_->gadgets->squad_beacon(p_slot, p_team, impl_->squads);
 }

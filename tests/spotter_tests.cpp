@@ -303,6 +303,95 @@ TEST_SUITE("spotting-unit") {
 		CHECK(server.stats().spots_applied == 1u);
 	}
 
+	TEST_CASE("spotter: friendly M320 smoke makes the shooter's teammates inside its radius Unspottable for 4 s (notes "
+			  "R16-GD-smoke B and test vectors 1-3): spots on them are refused, an Active spot ends at once, the "
+			  "enemy inside and teammates outside keep their state, and 121 updates later they are spottable") {
+		host::ServerSpotting server;
+		server.configure(8, server_def());
+		const std::vector<host::SpotSubject> subjects{ subject(1, 1, 3.0f, 0.0f), subject(2, 1, 6.0f, 0.0f),
+			subject(3, 2, -2.0f, 0.0f), subject(4, 1, 20.0f, 0.0f), subject(5, 2, 0.0f, 30.0f) };
+		const std::vector<uint8_t> alive{ 1, 1, 1, 1, 1, 1, 0, 0 };
+		server.spot(5, net::SpotRequest{ uint8_t(sp::SpotType::Active), { 2 } }, alive);
+		REQUIRE(server.target(2).state == sp::SpotState::Active);
+
+		host::SpotBlast smoke;
+		smoke.position = { 0.0f, 0.2f, 0.0f };
+		smoke.radius = 8.0f;
+		smoke.shooter = 0;
+		smoke.team = 1;
+		smoke.spotting = sp::ExplosionSpotting{ true, false, 10.0f };
+		server.blast(smoke, subjects, alive);
+		CHECK(server.target(1).state == sp::SpotState::Unspottable);
+		CHECK(server.target(1).remaining == 4.0f);
+		CHECK(server.target(2).state == sp::SpotState::Unspottable);
+		CHECK(server.target(2).spotter == sp::kNoSpotter);
+		CHECK(server.row(2).state == sp::SpotState::Unspottable);
+		CHECK(server.target(3).state == sp::SpotState::None);
+		CHECK(server.target(4).state == sp::SpotState::None);
+		CHECK(server.stats().blast_unspots == 2u);
+
+		server.spot(5, net::SpotRequest{ uint8_t(sp::SpotType::Active), { 1, 3 } }, alive);
+		CHECK(server.target(1).state == sp::SpotState::Unspottable);
+		CHECK(server.target(3).state == sp::SpotState::Active);
+		server.radar(1, 5, alive);
+		CHECK(server.target(1).state == sp::SpotState::Unspottable);
+
+		uint32_t updates = 0;
+		while (server.target(1).state == sp::SpotState::Unspottable && updates < 1000) {
+			server.step(1.0f / 30.0f, alive);
+			++updates;
+		}
+		CHECK(updates >= 120u);
+		CHECK(updates <= 122u);
+		CHECK(server.target(1).state == sp::SpotState::None);
+		server.spot(5, net::SpotRequest{ uint8_t(sp::SpotType::Active), { 1 } }, alive);
+		CHECK(server.target(1).state == sp::SpotState::Active);
+
+		host::SpotBlast ownerless = smoke;
+		ownerless.shooter = sp::kNoSpotter;
+		server.blast(ownerless, subjects, alive);
+		CHECK(server.target(1).state == sp::SpotState::Active);
+		host::SpotBlast enemy_smoke = smoke;
+		enemy_smoke.shooter = 3;
+		enemy_smoke.team = 2;
+		server.blast(enemy_smoke, subjects, alive);
+		CHECK(server.target(1).state == sp::SpotState::Active);
+		CHECK(server.target(3).state == sp::SpotState::Unspottable);
+	}
+
+	TEST_CASE("spotter: a SpotsOnExplode blast (the crossbow's scan bolt) Active-spots the shooter's enemies in its "
+			  "radius, not an Active or Unspottable one and not his team (notes R16-GD-smoke B3 and its checker)") {
+		host::ServerSpotting server;
+		server.configure(8, server_def());
+		const std::vector<host::SpotSubject> subjects{ subject(1, 1, 3.0f, 0.0f), subject(2, 2, 4.0f, 0.0f),
+			subject(3, 2, -4.0f, 0.0f), subject(4, 2, 0.0f, 9.0f), subject(5, 2, 0.0f, 20.0f) };
+		const std::vector<uint8_t> alive{ 1, 1, 1, 1, 1, 1, 0, 0 };
+		host::SpotBlast unspot;
+		unspot.position = { -4.0f, 0.2f, 0.0f };
+		unspot.radius = 1.0f;
+		unspot.shooter = 3;
+		unspot.team = 2;
+		unspot.spotting = sp::ExplosionSpotting{ true, false, 7.0f };
+		server.blast(unspot, subjects, alive);
+		REQUIRE(server.target(3).state == sp::SpotState::Unspottable);
+
+		host::SpotBlast scan;
+		scan.position = { 0.0f, 0.2f, 0.0f };
+		scan.radius = 10.0f;
+		scan.shooter = 1;
+		scan.team = 1;
+		scan.spotting = sp::ExplosionSpotting{ false, true, 1.0f };
+		server.blast(scan, subjects, alive);
+		CHECK(server.target(1).state == sp::SpotState::None);
+		CHECK(server.target(2).state == sp::SpotState::Active);
+		CHECK(server.target(2).spotter == 1);
+		CHECK(server.target(2).remaining == 7.0f);
+		CHECK(server.target(3).state == sp::SpotState::Unspottable);
+		CHECK(server.target(4).state == sp::SpotState::Active);
+		CHECK(server.target(5).state == sp::SpotState::None);
+		CHECK(server.stats().blast_spots == 2u);
+	}
+
 	TEST_CASE("spotter: a press the bots' AI asks for is taken once on the bot's next update and runs through its cone "
 			  "and rays, so an enemy behind a wall stays unspotted and one in sight is spotted") {
 		host::ServerSpotting server;
