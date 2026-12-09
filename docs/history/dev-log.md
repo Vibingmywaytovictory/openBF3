@@ -4066,3 +4066,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Trees: the server names tree hits by object, drops a broken tree from its worlds and stands its stump, breaks trees by vehicle collisions, splits and rips falling pieces a vehicle meets and uproots a hit stump; host.tdm.replay re-pinned for the trees.
 * Trees: clients drop broken trees from their prediction worlds, keep the stumps, and show replicated splits and uproots.
 * Trees: host.trees.server breaks MP_007 trees through a GameServer and by an M1A2's collision; godot.trees_break wants the tree's own body; net.procs.trees is registered as a timing row.
+* Trees: the stump box's edges and material, first-touch vehicle contacts and the contact velocity N1 reads are tagged as stand-ins and readings.

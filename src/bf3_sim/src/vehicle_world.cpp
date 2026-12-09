@@ -281,6 +281,8 @@ JPH::ValidateResult VehicleContactCounter::OnContactValidate(const JPH::Body &p_
 	return JPH::ValidateResult::RejectContact;
 }
 
+// INFERRED: a contact reaches the trees on its first touch only, as Havok's contact-point-added callback would.
+// Settle: the callback the tree's collision listener uses (notes R13-VG-nodes N1).
 void VehicleContactCounter::touch(
 		const JPH::Body &p_body1, const JPH::Body &p_body2, const JPH::ContactManifold &p_manifold) {
 	const bool second = p_body2.IsStatic();
@@ -951,6 +953,8 @@ core::Status VehicleWorld::add_box(uint32_t p_box, const core::Transform &p_fram
 		return core::make_error("vehicle world: box " + std::to_string(p_box) + " has no extent");
 	}
 	const JPH::Vec3 half = to_jolt(p_half_extents);
+	// STAND-IN: Jolt's default convex radius (5 cm) rounds the stump box's edges. Settle: the part creator's box shape
+	// (notes R15-VG-split Not found).
 	const JPH::RefConst<JPH::Shape> shape =
 			new JPH::BoxShape(half, std::min(JPH::cDefaultConvexRadius, half.ReduceMin()));
 	const JPH::Mat44 m(JPH::Vec4(p_frame.right.x, p_frame.right.y, p_frame.right.z, 0.0f),

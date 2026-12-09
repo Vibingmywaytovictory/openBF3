@@ -50,6 +50,8 @@ core::Status ServerTrees::configure(std::shared_ptr<const gp::LevelTrees> p_tree
 		}
 		damage_.emplace_back(gp::TreeDamage(rig, *d, tree.transform));
 	}
+	// STAND-IN: a stump box takes the first Collision-body tag of its tree's own triangles. Settle: the stump part's
+	// material from the part creator (notes R15-VG-split S1d).
 	trunk_tags_.assign(damage_.size(), sim::SurfaceTag{});
 	std::vector<uint8_t> tagged(damage_.size(), 0);
 	for (size_t i = 0; i < p_shapes->tile_count(); ++i) {
@@ -232,6 +234,8 @@ void ServerTrees::detonation(const sw::DetonationEvent &p_detonation, const sw::
 
 // SOURCE: notes R13-VG-nodes N1 and its checker: a physics collision hits by CollisionImpactMultiplier x m s 0.0005
 // along the other body's velocity, uncapped on the server, with the collision flag.
+// INFERRED: s and D are the vehicle's velocity at the contact point, the tree being static. Settle: the velocities
+// N1's relative speed reads.
 std::optional<gp::TreeImpact> ServerTrees::collision_impact(
 		const sim::VehicleObjectContact &p_contact, size_t p_tree) const {
 	const float speed = vec::length(p_contact.velocity);

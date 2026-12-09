@@ -348,6 +348,8 @@ TreeBreakParts tree_break_parts(const TreeRig &p_rig, const TreeBreakData &p_dat
 		vec::add(at, rotation.transform_vector(stump_centre)) };
 	out.stump.half_extents = Vec3{ r, h0, r };
 
+	// SOURCE: notes R15-VG-split Short answer and checker: UsePhysicsShapes is false on all 25 MP types, so a piece is
+	// always the computed box and the asset's shapes are not read.
 	const uint32_t top = top_stem(p_rig, c, p_nodes);
 	piece_box(p_rig, p_data, p_placement, c, p_rig.tips[top], out.hinge, out.falling, out.node_from_part);
 	const float h = out.falling.half_extents.y;

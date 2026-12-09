@@ -124,7 +124,6 @@ public:
 	bool uprooted() const { return uprooted_; }
 
 private:
-
 	std::shared_ptr<const TreeRig> rig_;
 	TreeBreakData data_;
 	level::LevelTransform placement_;

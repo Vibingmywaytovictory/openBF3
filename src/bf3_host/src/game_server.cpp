@@ -30,9 +30,9 @@
 #include "bf3/net/loopback_ping.h"
 #include "bf3/net/protocol.h"
 #include "bf3/sim/collision_world.h"
-#include "bf3/sim/weapons/surface_materials.h"
 #include "bf3/sim/soldier_motor.h"
 #include "bf3/sim/spawn.h"
+#include "bf3/sim/weapons/surface_materials.h"
 
 #include <algorithm>
 #include <chrono>

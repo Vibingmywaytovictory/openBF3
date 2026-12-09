@@ -342,6 +342,8 @@ core::Status CollisionWorld::add_box(uint32_t p_box, const core::Transform &p_fr
 	if (!finite(p_frame.trans) || !(half.ReduceMin() > 0.0f)) {
 		return core::make_error("collision world: box " + std::to_string(p_box) + " has no extent");
 	}
+	// STAND-IN: Jolt's default convex radius (5 cm) rounds the stump box's edges. Settle: the part creator's box shape
+	// (notes R15-VG-split Not found).
 	const JPH::RefConst<JPH::Shape> shape =
 			new JPH::BoxShape(half, std::min(JPH::cDefaultConvexRadius, half.ReduceMin()));
 	const JPH::Mat44 m(JPH::Vec4(p_frame.right.x, p_frame.right.y, p_frame.right.z, 0.0f),

@@ -31,6 +31,8 @@ void ClientTreeCollision::configure(
 	if (p_shapes == nullptr) {
 		return;
 	}
+	// STAND-IN: a stump box takes the first Collision-body tag of its tree's own triangles. Settle: the stump part's
+	// material from the part creator (notes R15-VG-split S1d).
 	std::vector<uint8_t> tagged(damage_.size(), 0);
 	for (size_t i = 0; i < p_shapes->tile_count(); ++i) {
 		for (uint32_t t = 0; t < p_shapes->tile(i).tags; ++t) {
