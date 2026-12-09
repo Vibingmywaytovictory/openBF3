@@ -6,6 +6,7 @@
 #include "tdm_fixture.h"
 #include "vehicles/server_vehicles.h"
 
+#include "bf3/host/gunplay.h"
 #include "bf3/host/level_vehicles.h"
 #include "bf3/sim/collision_world.h"
 #include "bf3/sim/soldier_motor.h"
@@ -16,6 +17,7 @@
 #include "bf3/sim/vehicles/vehicle_armament.h"
 #include "bf3/sim/vehicles/vehicle_obstacles.h"
 #include "bf3/sim/water.h"
+#include "bf3/sim/weapons/sim_time.h"
 
 #include <algorithm>
 #include <cmath>
@@ -152,11 +154,11 @@ TEST_SUITE("host-vehicles-phys-unit") {
 		CHECK(damage(tank, head_on(8.0f, 8.0f), true) == 0.0f);
 		sim::ObstacleContact glancing = head_on(6.0f, 1.0f);
 		CHECK(damage({ 5.0f, true }, glancing, false) == 0.0f);
-		CHECK(damage({ 10.0f, false }, head_on(8.0f, 8.0f), false) == 0.0f);
-		CHECK(damage({ 0.0f, false }, head_on(30.0f, 8.0f), false) == 0.0f);
 		const sim::ObstacleContact fast_glance = head_on(20.0f, 1.0f);
 		CHECK(damage({ 5.0f, true }, fast_glance, false) == doctest::Approx(35.0f));
 		CHECK(damage({ 5.0f, false }, fast_glance, false) == 0.0f);
+		CHECK(damage({ 10.0f, false }, head_on(8.0f, 8.0f), false) == 0.0f);
+		CHECK(damage({ 0.0f, false }, head_on(30.0f, 8.0f), false) == 0.0f);
 		CHECK(damage(tank, head_on(0.0f, 16.0f), false) == doctest::Approx(25.0f));
 		CHECK(sim::vehicles::run_over_damage(1000.0f, 0.5f, 0.0f) == doctest::Approx(500.0f));
 		CHECK(sim::vehicles::run_over_damage(1000.0f, 0.5f, 500.0f) == 0.0f);
@@ -180,6 +182,45 @@ TEST_SUITE("host-vehicles-phys-unit") {
 		check(host::wreck_credit(by_driver, none, driver), by_driver, true);
 		check(host::wreck_credit(by_driver, by_a, driver), by_a, false);
 		check(host::wreck_credit(by_passenger, none, driver), by_passenger, false);
+	}
+
+	TEST_CASE(
+			"vehicles: notes R16-RQ-wreck's disabler: written by the healthy-to-disabled hit only, emptied on a return "
+			"to healthy; a tick's upside-down hit is the driver's, its water and decay hits are no player's") {
+		using host::VehicleCredit;
+		namespace ev = sim::vehicles::vehicle_events;
+		const uint8_t driver = 3, a = 7, b = 9;
+		const VehicleCredit none;
+		const VehicleCredit by_a{ a, 11 }, by_b{ b, 12 };
+		VehicleCredit disabler, destroyed_by;
+		const auto note = [&](uint8_t p_events, const VehicleCredit &p_hit) {
+			return host::note_wreck_events(disabler, destroyed_by, p_events, p_hit, driver);
+		};
+		CHECK_FALSE(note(ev::kDisabled, by_a).has_value());
+		CHECK(disabler == by_a);
+		CHECK_FALSE(note(0, by_b).has_value());
+		CHECK(disabler == by_a);
+		std::optional<host::WreckCredit> wrecked = note(ev::kDestroyed, host::health_tick_hit(0, 0.0f, driver));
+		REQUIRE(wrecked.has_value());
+		CHECK(wrecked->credit == by_a);
+		CHECK(destroyed_by == by_a);
+
+		disabler = destroyed_by = none;
+		CHECK_FALSE(note(ev::kDisabled, by_a).has_value());
+		CHECK_FALSE(note(ev::kHealthy | ev::kFullHealth, VehicleCredit{ driver, 13 }).has_value());
+		CHECK(disabler == none);
+		wrecked = note(ev::kDestroyed, host::health_tick_hit(ev::kUpsideDownHit, 0.0f, net::kNoVehicleOccupant));
+		REQUIRE(wrecked.has_value());
+		CHECK(wrecked->credit == none);
+		CHECK(destroyed_by == none);
+
+		disabler = destroyed_by = none;
+		wrecked = note(ev::kDestroyed, host::health_tick_hit(ev::kUpsideDownHit, 0.0f, driver));
+		REQUIRE(wrecked.has_value());
+		CHECK(wrecked->credit == VehicleCredit{ driver, sim::weapons::kNoWeapon });
+		CHECK(wrecked->driver_self_kill);
+		CHECK(host::health_tick_hit(ev::kUpsideDownHit, 2.0f, driver) == none);
+		CHECK(host::health_tick_hit(ev::kDisabled, 0.0f, driver) == none);
 	}
 
 	TEST_CASE("vehicles: a step's run-over adds the hulls' damages, each hull once at its strongest contact and each "
@@ -516,6 +557,84 @@ TEST_SUITE("host-vehicles-wreck-scope") {
 		CHECK(marked == host::kWreckWireTicks);
 		CHECK(after == 0u);
 		CHECK(sv.scope_stats().out_of_scope > 0u);
+	}
+}
+
+TEST_SUITE("host-vehicles-wreck-credit") {
+	TEST_CASE("vehicles: MP_007 ConquestSmall0: a vehicle disabled by one player, then hit by another and burnt out by "
+			  "its decay, is credited to the one who disabled it, not the last to hit it (notes R16-RQ-wreck 1, 3)") {
+		tdm::TdmLevel *level = tdm::load_conquest_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		const host::LevelVehicles &lv = *level->shared->vehicles;
+		std::optional<size_t> target;
+		for (size_t i = 0; i < lv.spawners.size() && !target; ++i) {
+			const sim::vehicles::VehicleDamageRule &d = lv.kinds[lv.spawners[i].kind].damage;
+			if (d.disabled_threshold > 0.0f && d.decay_rate > 0.0f && d.armor_multiplier > 0.0f) {
+				target = i;
+			}
+		}
+		REQUIRE(target.has_value());
+		const host::LevelVehicleKind &kind = lv.kinds[lv.spawners[*target].kind];
+		auto vehicles = std::make_shared<host::LevelVehicles>(lv);
+		vehicles->spawners[*target].initial_spawn_delay = 0.0f;
+		host::ServerVehicles sv;
+		REQUIRE(sv.configure(vehicles, level->shared->static_world, 1.0f).ok());
+		host::GunplayConfig config;
+		config.mechanics_cfg = OPENBF3_MECHANICS_CFG;
+		core::Result<std::unique_ptr<host::Gunplay>> made = host::Gunplay::create(*level->shared, config);
+		REQUIRE_MESSAGE(made.ok(), (made.ok() ? std::string() : made.error().message));
+		host::Gunplay &gunplay = **made;
+		const uint8_t a = 7, b = 9;
+		const auto strike = [&](sim::Tick p_tick, uint8_t p_attacker, float p_amount) {
+			sim::weapons::DamageEvent e;
+			e.time = sim::weapons::tick_start(p_tick);
+			e.attacker_slot = p_attacker;
+			e.target = uint32_t(sim::vehicles::kVehicleTargetIdBase + *target);
+			e.kind = sim::weapons::DamageKind::Direct;
+			e.base = p_amount;
+			e.amount = p_amount;
+			gunplay.add_damage(std::span<const sim::weapons::DamageEvent>(&e, 1));
+			std::vector<sim::weapons::DamageEvent> damage;
+			sv.take_hits(gunplay, damage);
+		};
+		const auto condition = [&] { return sv.vehicles()[*target].health.condition; };
+		const float step = 0.5f * kind.damage.disabled_threshold * kind.damage.armor_multiplier;
+		std::optional<sim::Tick> disabled, hit_after, destroyed;
+		host::VehicleCredit disabler_at_death, destroyed_by;
+		for (sim::Tick t = 1; t < 30000 && !destroyed; ++t) {
+			REQUIRE(sv.step(t, 0, [](uint8_t) { return true; }).ok());
+			const uint64_t destroyed_before = sv.stats().destroyed;
+			if (sv.vehicles()[*target].live && !disabled) {
+				strike(t, a, step);
+				disabled = condition() == sim::vehicles::VehicleCondition::Disabled ? std::optional<sim::Tick>(t)
+																					: std::nullopt;
+			} else if (disabled && !hit_after && t >= *disabled + 30u) {
+				strike(t, b, 0.1f * step);
+				hit_after = t;
+			}
+			sv.step_health(t, {});
+			if (sv.stats().destroyed != destroyed_before) {
+				destroyed = t;
+				disabler_at_death = sv.vehicles()[*target].disabler;
+				destroyed_by = sv.vehicles()[*target].destroyed_by;
+			}
+			sv.spawn_due(t, nullptr);
+		}
+		REQUIRE(disabled.has_value());
+		REQUIRE(hit_after.has_value());
+		REQUIRE(destroyed.has_value());
+		std::printf("wreck credit: the %s of spawner %zu (DisabledDamageThreshold %.0f, DecayDelay %.1f s, DecayRate "
+					"%.1f) disabled by slot %u at tick %u, hit by slot %u at tick %u, burnt out at tick %u; disabler "
+					"slot %u, credited slot %u\n",
+				kind.blueprint.c_str(), *target, double(kind.damage.disabled_threshold),
+				double(kind.damage.decay_delay), double(kind.damage.decay_rate), unsigned(a), unsigned(*disabled),
+				unsigned(b), unsigned(*hit_after), unsigned(*destroyed), unsigned(disabler_at_death.player),
+				unsigned(destroyed_by.player));
+		CHECK(sv.stats().hits >= 2u);
+		CHECK(disabler_at_death == host::VehicleCredit{ a, sim::weapons::kNoWeapon });
+		CHECK(destroyed_by == host::VehicleCredit{ a, sim::weapons::kNoWeapon });
 	}
 }
 

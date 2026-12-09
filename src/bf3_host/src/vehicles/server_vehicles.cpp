@@ -718,6 +718,36 @@ WreckCredit wreck_credit(const VehicleCredit &p_killing_hit, const VehicleCredit
 	return out;
 }
 
+// SOURCE: notes R16-RQ-wreck 1 and 2 and its checker (the disabler is written only on the healthy-to-disabled hit and
+// emptied on every return to healthy).
+// INFERRED: a hit that disables and destroys at once records its disabler before the death check. Settle: a note on
+// the order of the disabled and destroyed tests in one hit.
+std::optional<WreckCredit> note_wreck_events(VehicleCredit &r_disabler, VehicleCredit &r_destroyed_by, uint8_t p_events,
+		const VehicleCredit &p_hit, uint8_t p_driver) {
+	namespace ev = sim::vehicles::vehicle_events;
+	if ((p_events & (ev::kHealthy | ev::kFullHealth)) != 0) {
+		r_disabler = VehicleCredit();
+	}
+	if ((p_events & ev::kDisabled) != 0) {
+		r_disabler = p_hit;
+	}
+	if ((p_events & ev::kDestroyed) == 0) {
+		return std::nullopt;
+	}
+	const WreckCredit out = wreck_credit(p_hit, r_disabler, p_driver);
+	r_destroyed_by = out.credit;
+	return out;
+}
+
+// SOURCE: notes R3-G3 G (upside-down damage is the driver's) and R16-RQ-wreck 3 and its checker (water,
+// abandonment and the disabled decay are hits with no player).
+// INFERRED: a tick's events carry its last hit's record, the decay after the upside-down hit.
+// Settle: a note on which hit's record a tick's health events carry.
+VehicleCredit health_tick_hit(uint8_t p_events, float p_decay_damage, uint8_t p_driver) {
+	const bool rolled = (p_events & sim::vehicles::vehicle_events::kUpsideDownHit) != 0 && !(p_decay_damage > 0.0f);
+	return rolled ? VehicleCredit{ p_driver, sim::weapons::kNoWeapon } : VehicleCredit();
+}
+
 // SOURCE: notes R3-G3 I 1 and R16-RQ-wreck 4 (every occupant dies at once, credited to C; with F only the driver's
 // death is credited, to himself).
 // STAND-IN: no throw of 0.3 x the Explosion's BlastImpulse and no exit for a remote-control seat (both in I 1).
@@ -820,13 +850,8 @@ void ServerVehicles::step_health(sim::Tick p_tick, std::span<const sim::Vec3> p_
 			in.below_water = surface && centre[1] + in.up_y * kind.damage.water_damage_offset < *surface;
 		}
 		const sim::vehicles::VehicleTickOutcome o = sim::vehicles::step_vehicle_health(kind.damage, v.health, in);
-		// SOURCE: notes R3-G3 G (upside-down damage is the driver's) and R16-RQ-wreck 3 and its checker (water,
-		// abandonment and the disabled decay are hits with no player).
-		// INFERRED: a tick's events carry its last hit's record, the decay after the upside-down hit.
-		// Settle: a note on which hit's record a tick's health events carry.
-		const bool rolled = (o.events & sim::vehicles::vehicle_events::kUpsideDownHit) != 0 && !(o.decay_damage > 0.0f);
-		const std::optional<WreckCredit> wrecked = note_health_events(
-				v, o.events, rolled ? VehicleCredit{ v.occupants[0], sim::weapons::kNoWeapon } : VehicleCredit());
+		const std::optional<WreckCredit> wrecked =
+				note_health_events(v, o.events, health_tick_hit(o.events, o.decay_damage, v.occupants[0]));
 		stats_.water_hits += o.water_damage > 0.0f ? 1u : 0u;
 		if (o.throw_out) {
 			++stats_.water_throw_outs;
@@ -905,27 +930,11 @@ void ServerVehicles::strike(const VehicleStrike &p_strike, Gunplay &r_gunplay) {
 	}
 }
 
-// SOURCE: notes R16-RQ-wreck 1 and 2 and its checker (the disabler is written only on the healthy-to-disabled hit and
-// emptied on every return to healthy).
-// INFERRED: a hit that disables and destroys at once records its disabler before the death check. Settle: a note on
-// the order of the disabled and destroyed tests in one hit.
 std::optional<WreckCredit> ServerVehicles::note_health_events(
 		ServerVehicle &r_vehicle, uint8_t p_events, const VehicleCredit &p_hit) {
-	namespace ev = sim::vehicles::vehicle_events;
-	if ((p_events & (ev::kHealthy | ev::kFullHealth)) != 0) {
-		r_vehicle.disabler = VehicleCredit();
-	}
-	if ((p_events & ev::kDisabled) != 0) {
-		++stats_.disabled;
-		r_vehicle.disabler = p_hit;
-	}
-	if ((p_events & ev::kDestroyed) == 0) {
-		return std::nullopt;
-	}
-	++stats_.destroyed;
-	const WreckCredit out = wreck_credit(p_hit, r_vehicle.disabler, r_vehicle.occupants[0]);
-	r_vehicle.destroyed_by = out.credit;
-	return out;
+	stats_.disabled += (p_events & sim::vehicles::vehicle_events::kDisabled) != 0 ? 1u : 0u;
+	stats_.destroyed += (p_events & sim::vehicles::vehicle_events::kDestroyed) != 0 ? 1u : 0u;
+	return note_wreck_events(r_vehicle.disabler, r_vehicle.destroyed_by, p_events, p_hit, r_vehicle.occupants[0]);
 }
 
 void ServerVehicles::gather(std::span<const sim::weapons::DamageEvent> p_events, const VehicleDamageSource &p_source,

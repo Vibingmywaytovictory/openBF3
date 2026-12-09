@@ -87,6 +87,9 @@ struct WreckCredit {
 // SOURCE: notes R16-RQ-wreck 3 and its checker (the killing hit's player unless he is missing or sits in the first
 // entry; then the disabler if one is recorded; F when the driver killed it with no disabler recorded).
 WreckCredit wreck_credit(const VehicleCredit &p_killing_hit, const VehicleCredit &p_disabler, uint8_t p_driver);
+std::optional<WreckCredit> note_wreck_events(VehicleCredit &r_disabler, VehicleCredit &r_destroyed_by, uint8_t p_events,
+		const VehicleCredit &p_hit, uint8_t p_driver);
+VehicleCredit health_tick_hit(uint8_t p_events, float p_decay_damage, uint8_t p_driver);
 
 struct ServerVehicle {
 	bool live = false;
