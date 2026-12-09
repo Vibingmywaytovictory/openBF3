@@ -49,6 +49,8 @@ TreeBreaks::Part *TreeBreaks::find(uint32_t p_object, uint32_t p_node) {
 
 // SOURCE: notes R13-VG-nodes N4 to N6, R15-VG-split S1, S3, S4d and S6: a client applies a replicated break, split,
 // rip or uproot with the same flags and moves its parts only by the server's poses.
+// STAND-IN: no TreeFallEffect, StemRipEffect or GroundImpactEffect is spawned. Settle: the tree's effect blueprints
+// spawned through the effect system (notes R13-VG-nodes N4 and N5, R15-VG-split S1i and S5).
 void TreeBreaks::apply(const bf3::net::TreeBreakWire &p_wire, render::TreeForest &r_forest) {
 	const auto it = tree_of_object_.find(uint64_t(p_wire.object));
 	if (it == tree_of_object_.end() || trees_ == nullptr) {
@@ -188,6 +190,8 @@ std::optional<Transform> TreeBreaks::pose(uint32_t p_object, uint32_t p_node) co
 
 // SOURCE: notes R13-VG-nodes N1 and N3: a client tree bends from node 1 by min(8, 0.01 ImpactImpulse) for a bullet,
 // 0.005 ImpactImpulse above 50 for a missile and 0.15 ShockwaveImpulse above 50 for an explosion.
+// STAND-IN: no CollisionEffect, BulletImpactEffect or splash is spawned on an intact tree. Settle: the tree's effect
+// blueprints spawned through the effect system (notes R13-VG-nodes N1 effects checker).
 // STAND-IN: a bullet's direction is taken against its impact's surface normal, as presented impacts carry no travel
 // direction. Settle: the impact event carrying the bullet's velocity.
 // INFERRED: an explosion bends every tree within its largest radius, as on the server. Settle: the explosion's tree

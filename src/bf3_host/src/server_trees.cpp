@@ -236,6 +236,8 @@ void ServerTrees::detonation(const sw::DetonationEvent &p_detonation, const sw::
 // along the other body's velocity, uncapped on the server, with the collision flag.
 // INFERRED: s and D are the vehicle's velocity at the contact point, the tree being static. Settle: the velocities
 // N1's relative speed reads.
+// STAND-IN: N1's 1 m lowering of the hit point and its quarter rule for bodies with the flagged property are not
+// applied. Settle: the flagged property and the tree part's reference height traced (notes R13-VG-nodes N1 checker).
 std::optional<gp::TreeImpact> ServerTrees::collision_impact(
 		const sim::VehicleObjectContact &p_contact, size_t p_tree) const {
 	const float speed = vec::length(p_contact.velocity);
@@ -388,6 +390,8 @@ std::optional<gp::TreeBreak> ServerTrees::hit(size_t p_tree, const gp::TreeImpac
 	clear_stump(p_tree);
 	place_stump(p_tree, parts.stump);
 	const uint32_t id = next_part_++;
+	// STAND-IN: a hinged break's falling box has no hinge constraint and falls freely. Settle: the constraint's type,
+	// axis and its 3.14, 0.2 and fall-direction angles (notes R15-VG-split S1g).
 	if (!parts_->add(id, spec(parts.falling)).ok()) {
 		++stats_.part_failures;
 	}
@@ -481,6 +485,8 @@ void ServerTrees::rip(size_t p_entry, bool p_collision) {
 }
 
 // SOURCE: notes R13-VG-nodes N5 and R15-VG-split S6: an uprooted tree loses its stump part and its collision.
+// INFERRED: a tree whose falling piece was ripped keeps its stump part, so it can still be uprooted. Settle: whether a
+// rip clears the live-break-parts bit (notes R13-VG-nodes N1 effects checker).
 void ServerTrees::uproot(size_t p_tree, const sim::Vec3 &p_point) {
 	if (!damage_[p_tree]->uproot()) {
 		return;
