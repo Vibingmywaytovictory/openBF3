@@ -572,7 +572,7 @@ bf3::core::Status Bf3LevelSession::start_scene(
 	}
 	timings_.seconds_plan = double(now_us() - t0) / 1e6;
 	std::shared_ptr<const render::LightMapImages> light_maps;
-	if (plan->light_maps.on) {
+	if (plan->light_maps.on && plan->look == render::SceneLook::L1) {
 		bf3::core::Result<render::LightMapImages> images =
 				render::load_light_map_images(p_db.level->mount(), plan->light_maps);
 		if (images) {
