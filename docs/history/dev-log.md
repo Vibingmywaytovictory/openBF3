@@ -4178,3 +4178,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Locking: a locking weapon's current target is the primary controller's while it holds one, else the secondary's (R16-GD-lock B), so a Javelin locking a painted tank fires at it.
 * Gadgets: a radar sweep (T-UGS, MAV, M1A2 commander) measures the horizontal distance to the swept soldier, inclusive, in double precision (R16-GD-tugs B2).
 * Spotting: host.spotting checks that Metro's loaded weapon table carries the M320 smoke round's unspot data (10 s, 8 m).
+* Locking: a controller reset by LockNever primes again like a new one, marked INFERRED.

@@ -130,6 +130,7 @@ void step_lock(const LockingControllerSimDef &p_def, LockState &r_state, const L
 	}
 	// SOURCE: notes R16-GD-lock D2 and its checker (a new controller's elapsed counter starts at SampleRate, so its
 	// first update samples).
+	// INFERRED: a controller reset by LockNever starts again as a new one. Settle: a note on the LockNever release.
 	if (!r_state.created) {
 		r_state.created = true;
 		r_state.elapsed = p_def.sample_rate;
