@@ -43,6 +43,7 @@ void set_death_record(PresentEvent &r_event, const core::gameplay::DeathRecord &
 	r_event.dir[0] = float(p_record.forward_speed);
 	r_event.dir[1] = float(p_record.right_speed);
 	r_event.dir[2] = p_record.random_value();
+	r_event.pos[1] = p_record.impact_type == core::gameplay::kNoDeathImpactType ? -1.0f : float(p_record.impact_type);
 }
 
 core::gameplay::DeathRecord death_record_of(const PresentEvent &p_event) {
@@ -60,6 +61,10 @@ core::gameplay::DeathRecord death_record_of(const PresentEvent &p_event) {
 	r.animation_index = uint8_t(packed % core::gameplay::kDeathAnimationVariants);
 	r.forward_speed = int8_t(std::clamp(std::lround(p_event.dir[0]), -1L, 1L));
 	r.right_speed = int8_t(std::clamp(std::lround(p_event.dir[1]), -1L, 1L));
+	r.impact_type = std::isfinite(p_event.pos[1]) && p_event.pos[1] >= 0.0f &&
+					p_event.pos[1] < float(core::gameplay::kNoDeathImpactType)
+			? uint8_t(p_event.pos[1])
+			: core::gameplay::kNoDeathImpactType;
 	const double k = std::isfinite(p_event.dir[2])
 			? std::round(double(p_event.dir[2]) * double(uint32_t(1) << core::gameplay::kDeathRandomBits))
 			: 1.0;

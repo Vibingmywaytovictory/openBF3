@@ -285,6 +285,7 @@ struct ProjectileDef {
 	float time_to_arm_explosion = 0;
 	float distribute_damage_over_time = 0;
 	bool instant_hit = false;
+	int32_t hit_reaction_weapon_type = -1;
 
 	float missile_damage = 0;
 	float engine_strength = 0;

@@ -447,6 +447,7 @@ void damage_on_target(Env &r_env, const Projectile &p_p, const ProjectileSimDef 
 	e.def = p_p.def;
 	e.pellet = p_p.pellet;
 	e.kind = explosive ? DamageKind::Direct : DamageKind::Bullet;
+	e.impact_type = p_d.impact_type;
 	e.zone = p_h.zone;
 	e.capsule = p_h.capsule;
 	const double dist = mech.falloff_basis == FalloffBasis::PathLength ? p_p.path_length : length(sub(p_pos, p_p.origin));

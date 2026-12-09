@@ -55,8 +55,9 @@ size_t CrowdDeathTable::row(const CrowdDeathChoice &p_choice) const {
 		{ kDeathCrouchSignal, flag(p_choice.crouch) }, { kDeathSpeedSignal, p_choice.speed },
 		{ kDeathDirectionSignal, p_choice.direction }, { kDeathHitFrontSignal, flag(p_choice.hit_front) },
 		{ kDeathHitBackSignal, flag(p_choice.hit_back) }, { kDeathHitLeftSignal, flag(p_choice.hit_left) },
-		{ kDeathHitRightSignal, flag(p_choice.hit_right) } };
-	return table.pick(values);
+		{ kDeathHitRightSignal, flag(p_choice.hit_right) },
+		{ kDeathImpactTypeSignal, p_choice.impact_type ? float(*p_choice.impact_type) : 0.0f } };
+	return table.pick(std::span<const AntSignalValue>(values, std::size(values) - (p_choice.impact_type ? 0 : 1)));
 }
 
 uint8_t CrowdDeathClips::choose(const CrowdDeathChoice &p_choice) const {

@@ -314,6 +314,7 @@ void io_projectile(IO &io, ProjectileDef &p) {
 	io.v(p.time_to_arm_explosion);
 	io.v(p.distribute_damage_over_time);
 	io.v(p.instant_hit);
+	io.v(p.hit_reaction_weapon_type);
 	io.v(p.missile_damage);
 	io.v(p.engine_strength);
 	io.v(p.max_speed);

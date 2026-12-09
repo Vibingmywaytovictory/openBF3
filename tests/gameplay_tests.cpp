@@ -169,6 +169,7 @@ TEST_SUITE("gameplay") {
 		CHECK(muzzle_speed(a3) == 650.0);
 		CHECK(a3.projectile.kind == ProjectileKind::Bullet);
 		CHECK(a3.projectile.partition == "weapons/common/bullets/556x45mmnato");
+		CHECK(a3.projectile.hit_reaction_weapon_type == 2);
 		CHECK(a3.projectile.start_damage == 25.0f);
 		CHECK(a3.projectile.end_damage == 18.4f);
 		CHECK(a3.projectile.damage_falloff_start == 8.0f);
@@ -370,6 +371,7 @@ TEST_SUITE("gameplay") {
 		CHECK(m98.fire.rate_of_fire == 360.0f);
 		CHECK(near(effective_rpm(m98.fire), 46.2, 0.05));
 		CHECK(m98.projectile.start_damage == 95.0f);
+		CHECK(m98.projectile.hit_reaction_weapon_type == 5);
 		CHECK(m98.projectile.end_damage == 59.0f);
 		CHECK(m98.projectile.damage_falloff_start == 15.0f);
 		CHECK(m98.projectile.damage_falloff_end == 150.0f);
@@ -406,6 +408,7 @@ TEST_SUITE("gameplay") {
 		const WeaponDef s870 = resolve(*lib, "weapons/remington870/u_870");
 		CHECK(s870.fire.bullets_per_shell == 12);
 		CHECK(s870.projectile.start_damage == 18.0f);
+		CHECK(s870.projectile.hit_reaction_weapon_type == 4);
 		CHECK(s870.projectile.end_damage == 6.0f);
 		CHECK(s870.projectile.damage_falloff_start == 8.0f);
 		CHECK(s870.projectile.damage_falloff_end == 25.0f);

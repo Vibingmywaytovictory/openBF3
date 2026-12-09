@@ -226,8 +226,21 @@ TEST_SUITE("anim-death") {
 			c.random_value = p_r;
 			return c;
 		};
+		const auto shotgun = [](CrowdDeathChoice p_choice, uint8_t p_impact) {
+			p_choice.impact_type = p_impact;
+			return p_choice;
+		};
 		const Case cases[] = {
 			{ "TV1 still, shot from behind", make(false, false, 0.0f, 0.0f, 3, 0.6f), 1, "Death_StandBack3", 110, 80 },
+			{ "R16-RQ-impacttype TV1: still, from behind, last survived hit buckshot",
+					shotgun(make(false, false, 0.0f, 0.0f, 3, 0.6f), 4), 3, "Death_Stand_Back_Body_Shotgun", 36, 16 },
+			{ "R12-DT-clips TV2: still, from the right, last survived hit buckshot",
+					shotgun(make(false, false, 0.0f, 0.0f, 1, 0.3f), 4), 10, "Death_Stand_Front_Body_Shotgun2", 41,
+					18 },
+			{ "R16-RQ-impacttype TV2: still, from behind, last survived hit a slug",
+					shotgun(make(false, false, 0.0f, 0.0f, 3, 0.6f), 5), 1, "Death_StandBack3", 110, 80 },
+			{ "R16-RQ-impacttype TV4: still, from behind, last survived hit an M16",
+					shotgun(make(false, false, 0.0f, 0.0f, 3, 0.6f), 2), 1, "Death_StandBack3", 110, 80 },
 			{ "TV3 still, shot from the front", make(false, false, 0.0f, 0.0f, 0, 0.2f), 0, "Death_Standing2", 75, 44 },
 			{ "still, shot from the left", make(false, false, 0.0f, 0.0f, 2, 0.2f), 0, "Death_Standing2", 75, 44 },
 			{ "still, shot from the right", make(false, false, 0.0f, 0.0f, 1, 0.2f), 9, "Death_Standing2", 75, 44 },

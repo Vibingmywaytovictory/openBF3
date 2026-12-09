@@ -23,7 +23,7 @@ struct DamageEvent {
 	DamageKind kind = DamageKind::Bullet;
 	HitZone zone = HitZone::Body;
 	uint8_t capsule = 0;
-	uint8_t reserved = 0;
+	uint8_t impact_type = kNoImpactType;
 	float distance = 0;
 	float base = 0;
 	float multiplier = 1;

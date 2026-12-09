@@ -70,6 +70,8 @@ struct ExplosionSimDef {
 	float gather_radius() const { return std::max({ inner_radius, radius, shockwave_radius }); }
 };
 
+inline constexpr uint8_t kNoImpactType = 0xFF;
+
 struct ProjectileSimDef {
 	ProjectileKind kind = ProjectileKind::None;
 
@@ -79,6 +81,7 @@ struct ProjectileSimDef {
 	float gravity = 0;
 	SimTime time_to_live = 0;
 	bool instant_hit = false;
+	uint8_t impact_type = kNoImpactType;
 
 	float start_damage = 0;
 	float end_damage = 0;

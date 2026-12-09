@@ -463,6 +463,7 @@ struct Gunplay::Impl {
 		uint8_t kit = 0;
 		sim::Tick spawn_tick = 0;
 		bool fired = false;
+		uint8_t impact_type = sw::kNoImpactType;
 		sw::SoldierWeaponsState weapons;
 		sw::WeaponTickOutput out;
 		sim::Tick out_tick = 0;
@@ -537,6 +538,9 @@ struct Gunplay::Impl {
 		s.weapons.next_shot_index = old.next_shot_index;
 		s.weapons.tick = old.tick;
 		s.shot_last_tick = false;
+		// INFERRED: ImpactType starts each life at the binding default (notes R16-RQ-impacttype leave the respawn
+		// reset open). Settle: a note on ImpactType at respawn.
+		s.impact_type = sw::kNoImpactType;
 		if (gadgets != nullptr) {
 			gadgets->reset_lock(p_slot);
 		}
@@ -1084,6 +1088,11 @@ void Gunplay::apply_rules(uint32_t p_tick, std::span<sim::SoldierState> p_states
 					}
 				}
 				r_sink.hit(h);
+				// SOURCE: notes R16-RQ-impacttype 1 and 2 and its checker (a bullet hit the victim survives sets
+				// ImpactType from the bullet's HitReactionWeaponType, per pellet, after the damage).
+				if (alive(st) && e.impact_type != sw::kNoImpactType) {
+					m.slots[victim].impact_type = e.impact_type;
+				}
 				if (!alive(st)) {
 					net::DeathEvent d;
 					d.victim = uint8_t(victim);
@@ -1105,6 +1114,7 @@ void Gunplay::apply_rules(uint32_t p_tick, std::span<sim::SoldierState> p_states
 																			: core::gameplay::DeathBone::Body);
 					record.explosion = blast;
 					record.sprinting = (st.flags & sim::soldier_flags::kSprinting) != 0;
+					record.impact_type = m.slots[victim].impact_type;
 					record.random = m.death_random();
 					d.record = core::gameplay::make_death_record(record, m.death_counter);
 					++m.stats.deaths;
@@ -1131,6 +1141,7 @@ void Gunplay::apply_rules(uint32_t p_tick, std::span<sim::SoldierState> p_states
 			record.frame = core::gameplay::death_frame_of_yaw(sim::yaw_radians(st.yaw));
 			record.velocity = st.velocity;
 			record.sprinting = (st.flags & sim::soldier_flags::kSprinting) != 0;
+			record.impact_type = slot < m.slots.size() ? m.slots[slot].impact_type : sw::kNoImpactType;
 			record.random = m.death_random();
 			d.record = core::gameplay::make_death_record(record, m.death_counter);
 		}

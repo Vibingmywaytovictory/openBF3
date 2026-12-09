@@ -1434,6 +1434,9 @@ uint8_t Bf3GameCrowd::Impl::death_clip_of(
 	choice.hit_back = p_record.hit(DeathHitDirection::Back);
 	choice.hit_left = p_record.hit(DeathHitDirection::Left);
 	choice.hit_right = p_record.hit(DeathHitDirection::Right);
+	if (p_record.impact_type != core::gameplay::kNoDeathImpactType) {
+		choice.impact_type = p_record.impact_type;
+	}
 	return death_clips.choose(choice);
 }
 

@@ -33,6 +33,7 @@
 #include "bf3/host/server_level.h"
 #include "bf3/host/spotter.h"
 #include "bf3/net/loopback_ping.h"
+#include "bf3/present/presentation_events.h"
 #include "bf3/sim/collision_world.h"
 #include "bf3/sim/logic/conquest_data.h"
 #include "bf3/sim/logic/conquest_natives.h"
@@ -72,7 +73,7 @@ namespace tp = bf3::test::pipe;
 namespace {
 
 constexpr uint64_t kM2aKitHash = 0x31b45dc7cc3f4271ull;
-constexpr uint64_t kM2aWeaponHash = 0x0a9b0425100867c2ull;
+constexpr uint64_t kM2aWeaponHash = 0xa0aaa862b33e126full;
 constexpr uint64_t kM2aMotorHash = 0xd7debf255fcc1ceeull;
 
 using tdm::distance;
@@ -11463,6 +11464,83 @@ TEST_SUITE("host-trees-game") {
 		CHECK(shelled_break->node == 3);
 		CHECK(length3(shelled_break->impulse) == doctest::Approx(4000.0f).epsilon(1e-4));
 		CHECK(after.trees.part_failures == 0u);
+		tdm::check_install_unchanged(*level);
+	}
+}
+
+TEST_SUITE("host-gunplay-impact") {
+	TEST_CASE("impact type: notes R16-RQ-impacttype TV1: an 870 buckshot kill at 2.5 m carries ImpactType Shotgun (4) "
+			  "from the pellets the enemy survived, in both clients' death records") {
+		tdm::TdmLevel *level = tdm::load_tdm_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		const host::GunplayLevel &gl = *level->shared->gunplay;
+		std::unique_ptr<Match> m = start_match(*level, true, 93u, 0, 1);
+		tdm::ScriptedPeer &shooter = m->join("shooter");
+		tdm::ScriptedPeer &enemy = m->join("enemy");
+		shooter.ready();
+		enemy.ready();
+		REQUIRE(wait_in_round(*m));
+		const size_t primary = size_t(core::gameplay::WeaponSlot::Primary);
+		const uint8_t team = m->rules().team_of(uint8_t(shooter.slot()));
+		std::optional<std::pair<uint8_t, host::LoadoutItem>> pick;
+		for (uint8_t role = 0; role < uint8_t(host::kKitCount) && !pick; ++role) {
+			if (const host::LoadoutKit *kit = gl.loadouts.kit(team, role)) {
+				for (const host::LoadoutItem &i : kit->slots[primary]) {
+					if (i.unlock == "weapons/remington870/u_870") {
+						pick = std::pair{ role, i };
+						break;
+					}
+				}
+			}
+		}
+		REQUIRE(pick.has_value());
+		net::LoadoutRequest request;
+		request.kit = pick->first;
+		request.items[primary] = pick->second.identifier;
+		m->server.on_receive(shooter.peer(), net::kChannelReliable, net::encode_loadout_request(request));
+		m->ticks(1);
+		shooter.spawn_request(pick->first);
+		enemy.spawn_request(0);
+		REQUIRE(m->until([&] { return is_alive(m->state(shooter.slot())) && is_alive(m->state(enemy.slot())); }, 600));
+		REQUIRE(m->server.gunplay()->weapons(uint8_t(shooter.slot())).slots[primary].def == pick->second.def);
+		const std::optional<Patch> patch = find_patch(*m, 3.0f);
+		REQUIRE(patch.has_value());
+		m->teleport(shooter, add(patch->shooter, 0.0f, 0.05f, 0.0f));
+		m->teleport(enemy, add(patch->victim, 0.0f, 0.05f, 0.0f));
+		m->ticks(20);
+		bool fire = false;
+		const sim::Vec3 chest = add(patch->victim, 0.0f, 1.2f, 0.0f);
+		m->scripts[0] = [&](sim::Tick p_tick, const sim::SoldierState &p_state) {
+			return aim_command(*m, p_tick, p_state, chest, sim::Pose::Stand,
+					select_and_fire(uint8_t(primary), fire && (p_tick % 40u) < 4u));
+		};
+		m->ticks(90);
+		REQUIRE(is_alive(m->state(enemy.slot())));
+		fire = true;
+		REQUIRE(m->until([&] { return !is_alive(m->state(enemy.slot())); }, 300));
+		fire = false;
+		m->ticks(4);
+		const net::DeathEvent *death = last_death(shooter, enemy.slot());
+		REQUIRE(death != nullptr);
+		CHECK(int(death->killer) == shooter.slot());
+		CHECK(death->def == pick->second.def);
+		REQUIRE(death->record.valid);
+		std::printf("impact type: 870 kill at %.1f m, death record ImpactType %d\n",
+				double(std::hypot(patch->shooter[0] - patch->victim[0], patch->shooter[2] - patch->victim[2])),
+				int(death->record.impact_type));
+		CHECK(death->record.impact_type == 4);
+		const net::DeathEvent *own = last_death(enemy, enemy.slot());
+		REQUIRE(own != nullptr);
+		CHECK(own->record.impact_type == 4);
+		present::PresentEvent shown;
+		present::set_death_record(shown, own->record);
+		CHECK(present::death_record_of(shown) == own->record);
+		core::gameplay::DeathRecord unset = own->record;
+		unset.impact_type = core::gameplay::kNoDeathImpactType;
+		present::set_death_record(shown, unset);
+		CHECK(present::death_record_of(shown) == unset);
 		tdm::check_install_unchanged(*level);
 	}
 }

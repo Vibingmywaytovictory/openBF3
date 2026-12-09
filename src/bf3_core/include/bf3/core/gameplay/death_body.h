@@ -19,6 +19,7 @@ inline constexpr uint32_t kDeathAnimationVariants = 5;
 inline constexpr uint32_t kDeathRandomBits = 24;
 inline constexpr uint32_t kDeathRandomMask = (uint32_t(1) << kDeathRandomBits) - 1;
 inline constexpr float kRevivedPulseSeconds = 1.0f;
+inline constexpr uint8_t kNoDeathImpactType = 0xFF;
 
 struct DeathRecord {
 	int8_t forward_speed = 0;
@@ -28,6 +29,7 @@ struct DeathRecord {
 	bool explosion = false;
 	bool sprinting = false;
 	uint8_t animation_index = 0;
+	uint8_t impact_type = kNoDeathImpactType;
 	uint32_t random = 0;
 	bool valid = false;
 
@@ -60,6 +62,7 @@ struct DeathInput {
 	uint32_t bone_type = 0;
 	bool explosion = false;
 	bool sprinting = false;
+	uint8_t impact_type = kNoDeathImpactType;
 	uint32_t random = 0;
 };
 

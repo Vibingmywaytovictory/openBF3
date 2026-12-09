@@ -61,6 +61,7 @@ DeathRecord make_death_record(const DeathInput &p_input, DeathCounter &r_counter
 	r.bone = death_bone_of_type(p_input.bone_type);
 	r.explosion = p_input.explosion;
 	r.sprinting = p_input.sprinting;
+	r.impact_type = p_input.impact_type;
 	r.animation_index = r_counter.next();
 	r.random = p_input.random & kDeathRandomMask;
 	r.valid = true;

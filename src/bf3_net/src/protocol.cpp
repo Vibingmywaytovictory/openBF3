@@ -36,6 +36,7 @@ constexpr uint8_t kKnownWeaponFlags = weapon_flags::kExactAim | weapon_flags::kI
 constexpr uint8_t kKnownRulesFlags =
 		rules_flags::kTdm | rules_flags::kDeployScreen | rules_flags::kRevive | rules_flags::kOnlySquadLeaderSpawn;
 constexpr unsigned kWireSlotBits = 7;
+constexpr unsigned kDeathImpactTypeBits = 4;
 constexpr unsigned kWireDefBits = 8;
 constexpr uint32_t kNoWireDef = 0xFF;
 static_assert(kNoWireDef == kMaxWireDefs);
@@ -1531,6 +1532,14 @@ void serialize(A &r_a, D &r_d, CombatFrame &r_f) {
 		r_a.check("death animation index out of range",
 				[&] { return rec.animation_index < core::gameplay::kDeathAnimationVariants; });
 		r_a.bits(rec.random, core::gameplay::kDeathRandomBits);
+		bool impact = rec.impact_type != core::gameplay::kNoDeathImpactType;
+		r_a.bits(impact, 1);
+		uint32_t impact_code = r_a.encode([&] { return impact ? uint32_t(rec.impact_type) : 0u; });
+		if (impact) {
+			r_a.bits(impact_code, kDeathImpactTypeBits);
+			r_a.check("death impact type out of range", [&] { return impact_code < (1u << kDeathImpactTypeBits); });
+		}
+		r_a.store(rec.impact_type, [&] { return impact ? uint8_t(impact_code) : core::gameplay::kNoDeathImpactType; });
 	}
 }
 

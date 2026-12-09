@@ -9,6 +9,7 @@
 #include "bf3/core/result.h"
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -28,6 +29,8 @@ inline constexpr std::string_view kDeathHitFrontSignal = "Game.Character.Death.H
 inline constexpr std::string_view kDeathHitBackSignal = "Game.Character.Death.HitDirectionBack";
 inline constexpr std::string_view kDeathHitLeftSignal = "Game.Character.Death.HitDirectionLeft";
 inline constexpr std::string_view kDeathHitRightSignal = "Game.Character.Death.HitDirectionRight";
+// SOURCE: notes R16-RQ-impacttype (HitReactionBinding.ImpactType drives WeaponDamageTypeEnum_Gamestate).
+inline constexpr std::string_view kDeathImpactTypeSignal = "WeaponDamageTypeEnum_Gamestate";
 inline constexpr uint8_t kNoCrowdDeathClip = 0xFF;
 
 struct CrowdDeathClip {
@@ -52,6 +55,7 @@ struct CrowdDeathChoice {
 	bool hit_back = false;
 	bool hit_left = false;
 	bool hit_right = false;
+	std::optional<uint8_t> impact_type;
 };
 
 using CrowdDeathPicks = std::vector<std::pair<float, uint8_t>>;

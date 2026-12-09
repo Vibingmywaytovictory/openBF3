@@ -243,6 +243,12 @@ ProjectileSimDef make_projectile(Checker &r_c, const WeaponDef &p_def, const Sur
 	// STAND-IN: a TimeToLive of 0 flies 30 s, where notes R-A4 constants give a 1024 s fallback. Settle: R-A4's fallback.
 	out.time_to_live = ttl > 0 ? ttl : kMaxFlightTime;
 	out.instant_hit = p.instant_hit;
+	// SOURCE: notes R16-RQ-impacttype 1 and 3 and its checker (only a bullet's HitReactionWeaponType reaches the
+	// victim).
+	if (p.kind == ProjectileKind::Bullet && p.hit_reaction_weapon_type >= 0 &&
+			p.hit_reaction_weapon_type < kNoImpactType) {
+		out.impact_type = uint8_t(p.hit_reaction_weapon_type);
+	}
 	out.start_damage = r_c.range(p.start_damage, 0.0f, kMaxDamage, "BulletEntityData.StartDamage");
 	out.end_damage = r_c.range(p.end_damage, 0.0f, kMaxDamage, "BulletEntityData.EndDamage");
 	out.impact_impulse = r_c.range(p.impact_impulse, 0.0f, kMaxDamage, "BulletEntityData.ImpactImpulse");
@@ -481,6 +487,7 @@ template <class G> void def_groups(const WeaponSimDef &p_d, G &&r_group) {
 		r_h.add(p.gravity);
 		r_h.add(p.time_to_live);
 		r_h.add(p.instant_hit);
+		r_h.add(p.impact_type);
 	});
 	r_group("projectile damage", [&](detail::Fnv64 &r_h) {
 		r_h.add(p.start_damage);

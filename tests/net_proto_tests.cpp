@@ -1957,6 +1957,7 @@ net::CombatEvents sample_combat(Rng &r_rng, sim::Tick p_tick, size_t p_hits, siz
 			d.record.sprinting = ((b >> 13) & 1) != 0;
 			d.record.animation_index = uint8_t((b >> 14) % gp::kDeathAnimationVariants);
 			d.record.random = (b >> 8) & gp::kDeathRandomMask;
+			d.record.impact_type = (b >> 20) % 10 == 9 ? gp::kNoDeathImpactType : uint8_t((b >> 20) % 10);
 		}
 		m.deaths.push_back(d);
 	}
@@ -4839,7 +4840,7 @@ TEST_SUITE("net-proto") {
 			{ "Snapshot (v2 own weapons)", 632, 0xbc4fc5393cccf5ddull, 0 },
 			{ "SnapshotOthers", 121, 0x49f12d8715464b47ull, 0 },
 			{ "ShotEvents", 193, 0xfd648defe9b16c03ull, 0 },
-			{ "CombatEvents", 130, 0x1ffbc0de51c30cacull, 0 },
+			{ "CombatEvents", 130, 0x509dcf1c716a847aull, 0 },
 			{ "KitSelect", 3, 0xa9266a18e1c669aaull, 0 },
 			{ "Debug (SpawnTarget)", 30, 0xbf53c23636c9b9efull, 0 },
 			{ "DebugReport (v2)", 916, 0xe73adddf5cc1ab3dull, 0 },
@@ -4851,7 +4852,7 @@ TEST_SUITE("net-proto") {
 			{ "SpawnRequest", 3, 0xb1d34918e6b14818ull, 0 },
 			{ "SuicideRequest", 1, 0xaf63d14c8601d9dbull, 0 },
 			{ "LoadoutRequest", 54, 0xbff00e287a388828ull, 0 },
-			{ "CombatEvents (v3)", 147, 0xed2b28bba617ccd0ull, 0 },
+			{ "CombatEvents (v3)", 148, 0xbd138c34359b2e8full, 0 },
 			{ "MatchInfo (v3)", 94, 0x82a575b056fed172ull, 0 },
 			{ "Spawned (v3 revived)", 98, 0x8b014185e7467390ull, 0 },
 			{ "SoldierGear", 20, 0xfa6162cd1bdf3cf3ull, 0 },
@@ -5080,7 +5081,7 @@ TEST_SUITE("net-proto") {
 			{ "Snapshot (others over the datagram)", 1198, 0xf404cf6aa5b9a1b4ull, 27 },
 			{ "SnapshotOthers (others over the datagram)", 1181, 0xc0a4e295841b916cull, 78 },
 			{ "ShotEvents (dropped, clamped, one datagram)", 1193, 0x173f84791923a152ull, 83 },
-			{ "CombatEvents (budget, clamps)", 5546, 0x01933bb9071abfe1ull, 61 },
+			{ "CombatEvents (budget, clamps)", 5570, 0xee8de25507a343d0ull, 61 },
 			{ "DebugReport (every list cut at its bound)", 88266, 0xa8defafe577d38fdull, 0 },
 		};
 		check_golden(encoder_edge_datagrams(), kPins);
