@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bf3/sim/collision_world.h"
 #include "bf3/sim/vehicles/vehicle_obstacles.h"
 
 #include <Jolt/Jolt.h>
@@ -30,7 +31,10 @@ struct VehicleObstacles::Impl {
 class ObstacleContacts final : public JPH::CharacterContactListener {
 public:
 	const VehicleObstacles::Impl *obstacles = nullptr;
+	const CollisionWorld::Impl *world = nullptr;
 	std::vector<ObstacleContact> contacts;
+
+	bool OnContactValidate(const JPH::CharacterVirtual *p_character, const JPH::CharacterContact &p_contact) override;
 
 	void OnCharacterContactAdded(const JPH::CharacterVirtual *p_character, const JPH::CharacterContact &p_contact,
 			JPH::CharacterContactSettings &r_settings) override;

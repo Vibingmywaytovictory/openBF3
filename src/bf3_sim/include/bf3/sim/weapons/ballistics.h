@@ -77,6 +77,7 @@ struct ImpactEvent {
 	HitZone zone = HitZone::Body;
 	float distance = 0;
 	float penetration = 1;
+	uint32_t object = kNoStaticObject;
 };
 
 struct DetonationEvent {

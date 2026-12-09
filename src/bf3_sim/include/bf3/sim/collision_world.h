@@ -2,6 +2,7 @@
 
 #include "bf3/core/result.h"
 #include "bf3/sim/sim_types.h"
+#include "bf3/sim/static_drops.h"
 #include "bf3/sim/static_world.h"
 
 #include <cstdint>
@@ -25,6 +26,7 @@ struct StaticHit {
 	uint32_t tile = 0;
 	SurfaceTag tag;
 	uint32_t terrain = kNoStaticTerrain;
+	uint32_t object = kNoStaticObject;
 };
 
 class CollisionWorld {
@@ -36,6 +38,12 @@ public:
 	CollisionWorld &operator=(const CollisionWorld &) = delete;
 
 	const std::shared_ptr<const StaticWorldShapes> &shapes() const;
+
+	void set_drops(std::shared_ptr<const StaticDrops> p_drops);
+	core::Status add_box(uint32_t p_box, const core::Transform &p_frame, const Vec3 &p_half_extents,
+			const SurfaceTag &p_tag, uint32_t p_object);
+	void remove_box(uint32_t p_box);
+	bool has_box(uint32_t p_box) const;
 
 	bool ray(const Vec3 &p_origin, const Vec3 &p_delta, uint32_t p_mask, StaticHit *r_hit = nullptr) const;
 

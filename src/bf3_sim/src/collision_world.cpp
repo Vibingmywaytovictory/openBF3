@@ -17,6 +17,7 @@
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
+#include <Jolt/Physics/Collision/TransformedShape.h>
 
 #include <algorithm>
 #include <cmath>
@@ -94,6 +95,49 @@ private:
 
 using bf3::core::finite;
 
+JPH::BodyID body_of(const JPH::RayCastResult &p_hit) {
+	return p_hit.mBodyID;
+}
+
+JPH::BodyID body_of(const JPH::CollideShapeResult &p_hit) {
+	return p_hit.mBodyID2;
+}
+
+// WHY: a dropped object's triangles stay in the cooked tiles, so its hits are discarded before the query's own
+// collector sees them; with nothing dropped the query runs on its own collector alone.
+template <class Base> class SkipDropped final : public Base {
+public:
+	using Result = typename Base::ResultType;
+	SkipDropped(const CollisionWorld::Impl &p_world, const StaticDrops::Set &p_set, Base &r_inner) :
+			world_(p_world), set_(p_set), inner_(r_inner) {}
+	void AddHit(const Result &p_hit) override {
+		if (world_.dropped_hit(set_, body_of(p_hit), p_hit.mSubShapeID2)) {
+			return;
+		}
+		inner_.AddHit(p_hit);
+		if (inner_.ShouldEarlyOut()) {
+			this->ForceEarlyOut();
+		} else {
+			this->UpdateEarlyOutFraction(inner_.GetEarlyOutFraction());
+		}
+	}
+
+private:
+	const CollisionWorld::Impl &world_;
+	const StaticDrops::Set &set_;
+	Base &inner_;
+};
+
+template <class Base, class Run> void collect(const CollisionWorld::Impl &p_world, Base &r_collector, Run &&p_run) {
+	const std::shared_ptr<const StaticDrops::Set> set = p_world.dropped();
+	if (set == nullptr) {
+		p_run(r_collector);
+		return;
+	}
+	SkipDropped<Base> filtered(p_world, *set, r_collector);
+	p_run(filtered);
+}
+
 JPH::Vec3 to_jolt(const Vec3 &p_v) {
 	return JPH::Vec3(p_v[0], p_v[1], p_v[2]);
 }
@@ -125,6 +169,14 @@ const JPH::ObjectLayerFilter &CollisionWorld::Impl::object_filter(uint32_t p_mas
 
 void CollisionWorld::Impl::describe_hit(const JPH::BodyID &p_body, const JPH::SubShapeID &p_sub_shape, StaticHit &r_hit) const {
 	const uint64_t user = system->GetBodyInterfaceNoLock().GetUserData(p_body);
+	if ((user & kCollisionBoxUser) != 0) {
+		const auto it = boxes.find(uint32_t(user & 0xFFFF'FFFFu));
+		r_hit.tile = kNoStaticTile;
+		r_hit.layer = StaticLayer::Collision;
+		r_hit.tag = it != boxes.end() ? it->second.tag : SurfaceTag();
+		r_hit.object = it != boxes.end() ? it->second.object : kNoStaticObject;
+		return;
+	}
 	const uint64_t tile = user >> 2;
 	const uint32_t layer = uint32_t(user & 3u);
 	if (layer == kStaticTerrainBodyLayer) {
@@ -148,18 +200,34 @@ void CollisionWorld::Impl::describe_hit(const JPH::BodyID &p_body, const JPH::Su
 	}
 	const uint32_t index = static_cast<const JPH::MeshShape *>(shape)->GetTriangleUserData(p_sub_shape);
 	r_hit.tag = shapes->tag(tile, index);
+	r_hit.object = shapes->object(tile, index);
+}
+
+std::shared_ptr<const StaticDrops::Set> CollisionWorld::Impl::dropped() const {
+	std::shared_ptr<const StaticDrops::Set> set = drops != nullptr ? drops->snapshot() : nullptr;
+	return set != nullptr && !set->empty() ? set : nullptr;
+}
+
+bool CollisionWorld::Impl::dropped_hit(
+		const StaticDrops::Set &p_set, const JPH::BodyID &p_body, const JPH::SubShapeID &p_sub_shape) const {
+	const uint64_t user = system->GetBodyInterfaceNoLock().GetUserData(p_body);
+	const uint32_t object = static_object_of(shapes->impl(), user, p_sub_shape);
+	return object != kNoStaticObject && StaticDrops::holds(p_set, object);
 }
 
 namespace {
 
-JPH::Vec3 face_normal(const CollisionWorld::Impl &p_impl, const JPH::BodyID &p_body, const JPH::SubShapeID &p_sub_shape, JPH::Vec3Arg p_towards) {
+JPH::Vec3 face_normal(const CollisionWorld::Impl &p_impl, const JPH::BodyID &p_body, const JPH::SubShapeID &p_sub_shape,
+		JPH::Vec3Arg p_towards, JPH::Vec3Arg p_at) {
 	const JPH::BodyInterface &bi = p_impl.system->GetBodyInterfaceNoLock();
 	const uint64_t user = bi.GetUserData(p_body);
 	const uint64_t tile = user >> 2;
 	const uint32_t layer = uint32_t(user & 3u);
 	const StaticWorldShapes::Impl &s = p_impl.shapes->impl();
 	JPH::Vec3 n;
-	if (layer == kStaticTerrainBodyLayer) {
+	if ((user & kCollisionBoxUser) != 0) {
+		n = bi.GetTransformedShape(p_body).GetWorldSpaceSurfaceNormal(p_sub_shape, JPH::RVec3(p_at));
+	} else if (layer == kStaticTerrainBodyLayer) {
 		const JPH::RefConst<JPH::Shape> shape = bi.GetShape(p_body);
 		n = static_face_normal(s, user, shape.GetPtr(), p_sub_shape);
 	} else if (tile >= s.tiles.size() || layer >= kStaticLayerCount || s.tiles[tile].shapes[layer] == nullptr) {
@@ -172,7 +240,6 @@ JPH::Vec3 face_normal(const CollisionWorld::Impl &p_impl, const JPH::BodyID &p_b
 	}
 	return n;
 }
-
 }
 
 CollisionWorld::CollisionWorld(std::unique_ptr<Impl> p_impl) :
@@ -187,6 +254,14 @@ CollisionWorld::~CollisionWorld() {
 			bi.DestroyBodies(w.bodies.data(), int(w.bodies.size()));
 		}
 	}
+	if (w.system) {
+		JPH::BodyInterface &bi = w.system->GetBodyInterfaceNoLock();
+		for (const auto &[id, box] : w.boxes) {
+			bi.RemoveBody(box.body);
+			bi.DestroyBody(box.body);
+		}
+	}
+	w.boxes.clear();
 	w.bodies.clear();
 	w.system.reset();
 	w.temp.reset();
@@ -253,6 +328,55 @@ const std::shared_ptr<const StaticWorldShapes> &CollisionWorld::shapes() const {
 	return impl_->shapes;
 }
 
+void CollisionWorld::set_drops(std::shared_ptr<const StaticDrops> p_drops) {
+	impl_->drops = std::move(p_drops);
+}
+
+core::Status CollisionWorld::add_box(uint32_t p_box, const core::Transform &p_frame, const Vec3 &p_half_extents,
+		const SurfaceTag &p_tag, uint32_t p_object) {
+	Impl &w = *impl_;
+	if (w.boxes.contains(p_box)) {
+		return core::make_error("collision world: box " + std::to_string(p_box) + " exists");
+	}
+	const JPH::Vec3 half = to_jolt(p_half_extents);
+	if (!finite(p_frame.trans) || !(half.ReduceMin() > 0.0f)) {
+		return core::make_error("collision world: box " + std::to_string(p_box) + " has no extent");
+	}
+	const JPH::RefConst<JPH::Shape> shape =
+			new JPH::BoxShape(half, std::min(JPH::cDefaultConvexRadius, half.ReduceMin()));
+	const JPH::Mat44 m(JPH::Vec4(p_frame.right.x, p_frame.right.y, p_frame.right.z, 0.0f),
+			JPH::Vec4(p_frame.up.x, p_frame.up.y, p_frame.up.z, 0.0f),
+			JPH::Vec4(p_frame.forward.x, p_frame.forward.y, p_frame.forward.z, 0.0f),
+			JPH::Vec4(0.0f, 0.0f, 0.0f, 1.0f));
+	JPH::BodyCreationSettings settings(shape, JPH::RVec3(to_jolt(p_frame.trans)), m.GetQuaternion().Normalized(),
+			JPH::EMotionType::Static, JPH::ObjectLayer(StaticLayer::Collision));
+	settings.mUserData = kCollisionBoxUser | uint64_t(p_box);
+	JPH::BodyInterface &bi = w.system->GetBodyInterfaceNoLock();
+	JPH::Body *body = bi.CreateBody(settings);
+	if (body == nullptr) {
+		return core::make_error("collision world: Jolt refused box " + std::to_string(p_box));
+	}
+	bi.AddBody(body->GetID(), JPH::EActivation::DontActivate);
+	w.boxes.emplace(p_box, Impl::Box{ body->GetID(), p_tag, p_object });
+	return core::Status::success();
+}
+
+void CollisionWorld::remove_box(uint32_t p_box) {
+	Impl &w = *impl_;
+	const auto it = w.boxes.find(p_box);
+	if (it == w.boxes.end()) {
+		return;
+	}
+	JPH::BodyInterface &bi = w.system->GetBodyInterfaceNoLock();
+	bi.RemoveBody(it->second.body);
+	bi.DestroyBody(it->second.body);
+	w.boxes.erase(it);
+}
+
+bool CollisionWorld::has_box(uint32_t p_box) const {
+	return impl_->boxes.contains(p_box);
+}
+
 bool CollisionWorld::ray(const Vec3 &p_origin, const Vec3 &p_delta, uint32_t p_mask, StaticHit *r_hit) const {
 	const Impl &w = *impl_;
 	if (!finite(p_origin) || !finite(p_delta)) {
@@ -268,8 +392,10 @@ bool CollisionWorld::ray(const Vec3 &p_origin, const Vec3 &p_delta, uint32_t p_m
 	// faces. Settle: a note on the sidedness of Havok's level meshes.
 	settings.SetBackFaceMode(JPH::EBackFaceMode::CollideWithBackFaces);
 	JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> collector;
-	w.system->GetNarrowPhaseQueryNoLock().CastRay(cast, settings, collector, w.broadphase_filter(p_mask), w.object_filter(p_mask), w.body_filter,
-			w.shape_filter);
+	collect<JPH::CastRayCollector>(w, collector, [&](JPH::CastRayCollector &r_c) {
+		w.system->GetNarrowPhaseQueryNoLock().CastRay(cast, settings, r_c, w.broadphase_filter(p_mask),
+				w.object_filter(p_mask), w.body_filter, w.shape_filter);
+	});
 	if (!collector.HadHit()) {
 		return false;
 	}
@@ -279,7 +405,7 @@ bool CollisionWorld::ray(const Vec3 &p_origin, const Vec3 &p_delta, uint32_t p_m
 		w.describe_hit(hit.mBodyID, hit.mSubShapeID2, *r_hit);
 		r_hit->fraction = hit.mFraction;
 		r_hit->position = from_jolt(to_jolt(p_origin) + delta * hit.mFraction);
-		r_hit->normal = from_jolt(face_normal(w, hit.mBodyID, hit.mSubShapeID2, -delta));
+		r_hit->normal = from_jolt(face_normal(w, hit.mBodyID, hit.mSubShapeID2, -delta, to_jolt(r_hit->position)));
 	}
 	return true;
 }
@@ -297,8 +423,10 @@ bool CollisionWorld::ray_any(const Vec3 &p_origin, const Vec3 &p_delta, uint32_t
 	JPH::RayCastSettings settings;
 	settings.SetBackFaceMode(JPH::EBackFaceMode::CollideWithBackFaces);
 	JPH::AnyHitCollisionCollector<JPH::CastRayCollector> collector;
-	w.system->GetNarrowPhaseQueryNoLock().CastRay(cast, settings, collector, w.broadphase_filter(p_mask), w.object_filter(p_mask), w.body_filter,
-			w.shape_filter);
+	collect<JPH::CastRayCollector>(w, collector, [&](JPH::CastRayCollector &r_c) {
+		w.system->GetNarrowPhaseQueryNoLock().CastRay(cast, settings, r_c, w.broadphase_filter(p_mask),
+				w.object_filter(p_mask), w.body_filter, w.shape_filter);
+	});
 	return collector.HadHit();
 }
 
@@ -318,8 +446,11 @@ bool CollisionWorld::sweep_capsule(const Vec3 &p_feet, float p_radius, float p_h
 		JPH::CollideShapeSettings settings;
 		settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
 		JPH::ClosestHitCollisionCollector<JPH::CollideShapeCollector> collector;
-		w.system->GetNarrowPhaseQueryNoLock().CollideShape(shape, JPH::Vec3::sOne(), JPH::RMat44::sTranslation(JPH::RVec3(center)), settings,
-				JPH::RVec3(center), collector, w.broadphase_filter(p_mask), w.object_filter(p_mask), w.body_filter, w.shape_filter);
+		collect<JPH::CollideShapeCollector>(w, collector, [&](JPH::CollideShapeCollector &r_c) {
+			w.system->GetNarrowPhaseQueryNoLock().CollideShape(shape, JPH::Vec3::sOne(),
+					JPH::RMat44::sTranslation(JPH::RVec3(center)), settings, JPH::RVec3(center), r_c,
+					w.broadphase_filter(p_mask), w.object_filter(p_mask), w.body_filter, w.shape_filter);
+		});
 		if (!collector.HadHit()) {
 			return false;
 		}
@@ -333,7 +464,8 @@ bool CollisionWorld::sweep_capsule(const Vec3 &p_feet, float p_radius, float p_h
 			if (towards.LengthSq() <= 1e-12f) {
 				towards = JPH::Vec3::sAxisY();
 			}
-			r_hit->normal = from_jolt(face_normal(w, hit.mBodyID2, hit.mSubShapeID2, towards));
+			r_hit->normal =
+					from_jolt(face_normal(w, hit.mBodyID2, hit.mSubShapeID2, towards, to_jolt(r_hit->position)));
 		}
 		return true;
 	}
@@ -342,9 +474,10 @@ bool CollisionWorld::sweep_capsule(const Vec3 &p_feet, float p_radius, float p_h
 	settings.SetBackFaceMode(JPH::EBackFaceMode::CollideWithBackFaces);
 	settings.mReturnDeepestPoint = true;
 	JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
-
-	w.system->GetNarrowPhaseQueryNoLock().CastShape(cast, settings, JPH::RVec3(center), collector, w.broadphase_filter(p_mask), w.object_filter(p_mask),
-			w.body_filter, w.shape_filter);
+	collect<JPH::CastShapeCollector>(w, collector, [&](JPH::CastShapeCollector &r_c) {
+		w.system->GetNarrowPhaseQueryNoLock().CastShape(cast, settings, JPH::RVec3(center), r_c,
+				w.broadphase_filter(p_mask), w.object_filter(p_mask), w.body_filter, w.shape_filter);
+	});
 	if (!collector.HadHit()) {
 		return false;
 	}
@@ -359,7 +492,7 @@ bool CollisionWorld::sweep_capsule(const Vec3 &p_feet, float p_radius, float p_h
 		if (towards.LengthSq() <= 1e-12f) {
 			towards = -delta;
 		}
-		r_hit->normal = from_jolt(face_normal(w, hit.mBodyID2, hit.mSubShapeID2, towards));
+		r_hit->normal = from_jolt(face_normal(w, hit.mBodyID2, hit.mSubShapeID2, towards, to_jolt(r_hit->position)));
 	}
 	return true;
 }
@@ -377,8 +510,11 @@ bool CollisionWorld::overlap_capsule(const Vec3 &p_feet, float p_radius, float p
 	JPH::CollideShapeSettings settings;
 	settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
 	DeeperThanCollector collector(std::max(p_tolerance, 0.0f));
-	w.system->GetNarrowPhaseQueryNoLock().CollideShape(shape, JPH::Vec3::sOne(), JPH::RMat44::sTranslation(JPH::RVec3(center)), settings, JPH::RVec3(center),
-			collector, w.broadphase_filter(p_mask), w.object_filter(p_mask), w.body_filter, w.shape_filter);
+	collect<JPH::CollideShapeCollector>(w, collector, [&](JPH::CollideShapeCollector &r_c) {
+		w.system->GetNarrowPhaseQueryNoLock().CollideShape(shape, JPH::Vec3::sOne(),
+				JPH::RMat44::sTranslation(JPH::RVec3(center)), settings, JPH::RVec3(center), r_c,
+				w.broadphase_filter(p_mask), w.object_filter(p_mask), w.body_filter, w.shape_filter);
+	});
 	return collector.hit();
 }
 
@@ -397,8 +533,11 @@ bool CollisionWorld::overlap_box(const Vec3 &p_center, const Vec3 &p_half, float
 	JPH::CollideShapeSettings settings;
 	settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
 	DeeperThanCollector collector(std::max(p_tolerance, 0.0f));
-	w.system->GetNarrowPhaseQueryNoLock().CollideShape(shape, JPH::Vec3::sOne(), transform, settings, JPH::RVec3(to_jolt(p_center)), collector,
-			w.broadphase_filter(p_mask), w.object_filter(p_mask), w.body_filter, w.shape_filter);
+	collect<JPH::CollideShapeCollector>(w, collector, [&](JPH::CollideShapeCollector &r_c) {
+		w.system->GetNarrowPhaseQueryNoLock().CollideShape(shape, JPH::Vec3::sOne(), transform, settings,
+				JPH::RVec3(to_jolt(p_center)), r_c, w.broadphase_filter(p_mask), w.object_filter(p_mask), w.body_filter,
+				w.shape_filter);
+	});
 	return collector.hit();
 }
 

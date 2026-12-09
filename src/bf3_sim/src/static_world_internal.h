@@ -35,6 +35,7 @@ struct StaticWorldShapes::Impl {
 	struct Tile {
 		StaticTileInfo info;
 		std::vector<SurfaceTag> tags;
+		std::vector<uint32_t> objects;
 		std::array<JPH::RefConst<JPH::Shape>, kStaticLayerCount> shapes;
 	};
 	std::vector<Tile> tiles;
@@ -60,6 +61,7 @@ struct StaticWorldBuilder {
 struct StaticTileInput {
 	StaticTileInfo info;
 	std::vector<SurfaceTag> tags;
+	std::vector<uint32_t> objects;
 	std::vector<uint32_t> triangle_tags;
 };
 core::Result<StaticTileInput> prepare_static_tile(int32_t p_x, int32_t p_z, std::span<const StaticTriangle> p_triangles);
@@ -105,6 +107,8 @@ struct StaticBodySpec {
 std::vector<StaticBodySpec> static_body_specs(const StaticWorldShapes::Impl &p_world);
 
 JPH::Vec3 static_face_normal(const StaticWorldShapes::Impl &p_world, uint64_t p_user, const JPH::Shape *p_shape, const JPH::SubShapeID &p_sub);
+
+uint32_t static_object_of(const StaticWorldShapes::Impl &p_world, uint64_t p_user, const JPH::SubShapeID &p_sub);
 
 std::vector<uint8_t> encode_static_tile(const StaticWorldShapes::Impl::Tile &p_tile);
 

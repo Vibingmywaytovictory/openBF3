@@ -156,6 +156,113 @@ TEST_SUITE("sim-world-unit") {
 		CHECK(lean->tile(1).content == shapes->tile(1).content);
 	}
 
+	TEST_CASE("sim.world: a placed object's triangles keep its index: one surface over two objects is two tags, a hit "
+			  "names its object and the tile blob keeps it") {
+		std::vector<StaticTriangle> tris;
+		add_floor(tris, 1.0f, 1.0f, 30.0f, 30.0f, 0.0f, tag_of(7, 6));
+		const size_t tree_at = tris.size();
+		add_wall_x(tris, 13.0f, 9.0f, 11.0f, 0.0f, 5.0f, tag_of(111, 1));
+		add_wall_x(tris, 16.0f, 9.0f, 11.0f, 0.0f, 5.0f, tag_of(111, 1));
+		for (size_t i = tree_at; i < tree_at + 2; ++i) {
+			tris[i].object = 41;
+		}
+		for (size_t i = tree_at + 2; i < tris.size(); ++i) {
+			tris[i].object = 42;
+		}
+		const auto shapes = build(tris);
+		REQUIRE(shapes->tile_count() == 1);
+		CHECK(shapes->tile(0).tags == 3);
+		CHECK(shapes->object(0, 0) == kNoStaticObject);
+		CHECK(shapes->tag(0, 1) == shapes->tag(0, 2));
+		CHECK(shapes->object(0, 1) == 41);
+		CHECK(shapes->object(0, 2) == 42);
+		CHECK(shapes->object(0, 3) == kNoStaticObject);
+
+		std::vector<StaticTriangle> unowned = tris;
+		for (StaticTriangle &t : unowned) {
+			t.object = kNoStaticObject;
+		}
+		CHECK(build(unowned)->tile(0).content != shapes->tile(0).content);
+		CHECK(build(unowned)->tile(0).tags == 2);
+
+		const auto world = world_of(shapes);
+		StaticHit hit;
+		REQUIRE(world->ray({ 10.0f, 1.0f, 10.0f }, { 10.0f, 0.0f, 0.0f }, query_mask::kAll, &hit));
+		CHECK(hit.object == 41);
+		CHECK(hit.tag.material == 111);
+		REQUIRE(world->ray({ 10.0f, 1.0f, 10.0f }, { 0.0f, -2.0f, 0.0f }, query_mask::kAll, &hit));
+		CHECK(hit.object == kNoStaticObject);
+
+		const std::vector<uint8_t> blob = encode_static_tile_blob(*shapes, 0);
+		const std::span<const uint8_t> one(blob);
+		core::Result<std::shared_ptr<const StaticWorldShapes>> back =
+				decode_static_tile_blobs(std::span<const std::span<const uint8_t>>(&one, 1));
+		REQUIRE(back.ok());
+		CHECK((*back)->object(0, 1) == 41);
+		CHECK((*back)->object(0, 2) == 42);
+		CHECK((*back)->object(0, 0) == kNoStaticObject);
+	}
+
+	TEST_CASE("sim.world: a dropped object's triangles leave every query, the rest stay, a box stands in their place, "
+			  "and clearing the drops brings them back") {
+		std::vector<StaticTriangle> tris;
+		add_floor(tris, 1.0f, 1.0f, 30.0f, 30.0f, 0.0f, tag_of(7, 6));
+		const size_t first = tris.size();
+		add_wall_x(tris, 13.0f, 9.0f, 11.0f, 0.0f, 5.0f, tag_of(111, 1));
+		add_wall_x(tris, 16.0f, 9.0f, 11.0f, 0.0f, 5.0f, tag_of(111, 1));
+		for (size_t i = first; i < first + 2; ++i) {
+			tris[i].object = 41;
+		}
+		const auto world = world_of(build(tris));
+		auto drops = std::make_shared<StaticDrops>();
+		world->set_drops(drops);
+		const Vec3 from{ 10.0f, 1.0f, 10.0f };
+		const Vec3 along{ 10.0f, 0.0f, 0.0f };
+		StaticHit hit;
+		REQUIRE(world->ray(from, along, query_mask::kAll, &hit));
+		CHECK(hit.position[0] == doctest::Approx(13.0f));
+		CHECK(world->overlap_capsule({ 13.0f, 0.5f, 10.0f }, 0.3f, 1.8f, query_mask::kMovement, 0.01f));
+
+		drops->drop(41);
+		CHECK(drops->version() == 1);
+		REQUIRE(world->ray(from, along, query_mask::kAll, &hit));
+		CHECK(hit.position[0] == doctest::Approx(16.0f));
+		CHECK(hit.object == kNoStaticObject);
+		CHECK(world->ray_any(from, along, query_mask::kAll));
+		CHECK_FALSE(world->ray_any(from, { 4.0f, 0.0f, 0.0f }, query_mask::kAll));
+		CHECK_FALSE(world->overlap_capsule({ 13.0f, 0.5f, 10.0f }, 0.3f, 1.8f, query_mask::kMovement, 0.01f));
+		CHECK_FALSE(
+				world->overlap_box({ 13.0f, 1.5f, 10.0f }, { 0.4f, 0.4f, 0.4f }, 0.0f, query_mask::kMovement, 0.01f));
+		REQUIRE(world->sweep_capsule(
+				{ 10.0f, 0.5f, 10.0f }, 0.3f, 1.8f, { 10.0f, 0.0f, 0.0f }, query_mask::kMovement, &hit));
+		CHECK(hit.position[0] == doctest::Approx(16.0f).epsilon(0.01));
+		REQUIRE(world->ground_below({ 13.0f, 4.0f, 10.0f }, 10.0f, query_mask::kAll, &hit));
+		CHECK(hit.position[1] == doctest::Approx(0.0f));
+
+		REQUIRE(world->add_box(5, core::Transform{ { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, { 13.0f, 0.4f, 10.0f } },
+							 { 0.1f, 0.4f, 0.1f }, tag_of(111, 1), 41)
+						.ok());
+		CHECK(!world->add_box(5, core::Transform{}, { 1.0f, 1.0f, 1.0f }, {}, 0).ok());
+		REQUIRE(world->ray(from, along, query_mask::kAll, &hit));
+		CHECK(hit.position[0] == doctest::Approx(16.0f));
+		REQUIRE(world->ray({ 10.0f, 0.5f, 10.0f }, along, query_mask::kAll, &hit));
+		CHECK(hit.position[0] == doctest::Approx(12.9f));
+		CHECK(hit.normal[0] == doctest::Approx(-1.0f));
+		CHECK(hit.object == 41);
+		CHECK(hit.tag == tag_of(111, 1));
+		CHECK(world->overlap_capsule({ 13.0f, 0.0f, 10.0f }, 0.3f, 1.8f, query_mask::kMovement, 0.01f));
+		world->remove_box(5);
+		CHECK(!world->has_box(5));
+		CHECK_FALSE(world->overlap_capsule({ 13.0f, 0.0f, 10.0f }, 0.3f, 1.8f, query_mask::kMovement, 0.01f));
+
+		drops->drop(41);
+		CHECK(drops->version() == 1);
+		drops->clear();
+		REQUIRE(world->ray(from, along, query_mask::kAll, &hit));
+		CHECK(hit.position[0] == doctest::Approx(13.0f));
+		CHECK(hit.object == 41);
+	}
+
 	TEST_CASE("sim.world: query masks select the layers") {
 		std::vector<StaticTriangle> tris;
 		add_wall_x(tris, 2.0f, -5.0f, 5.0f, 0.0f, 5.0f, tag_of(10, 1, 1), StaticLayer::Raycast);

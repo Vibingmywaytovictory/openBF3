@@ -212,7 +212,8 @@ TEST_SUITE("sim-world-unit") {
 			std::vector<uint8_t> fewer = blob;
 			const uint32_t less = tags - 1;
 			std::memcpy(fewer.data() + kTagCountAt, &less, 4);
-			fewer.erase(fewer.begin() + ptrdiff_t(kTagCountAt + 4 + size_t(less) * 8), fewer.begin() + ptrdiff_t(kTagCountAt + 4 + size_t(tags) * 8));
+			fewer.erase(fewer.begin() + ptrdiff_t(kTagCountAt + 4 + size_t(less) * 12),
+					fewer.begin() + ptrdiff_t(kTagCountAt + 4 + size_t(tags) * 12));
 			const auto r = decode_one(fewer);
 			REQUIRE_FALSE(r.ok());
 			CHECK(r.error().message.find("tags") != std::string::npos);
@@ -222,7 +223,7 @@ TEST_SUITE("sim-world-unit") {
 			std::memcpy(huge.data() + kTagCountAt, &big, 4);
 			CHECK_FALSE(decode_one(huge).ok());
 		}
-		const size_t layers_at = kTagCountAt + 4 + size_t(tags) * 8;
+		const size_t layers_at = kTagCountAt + 4 + size_t(tags) * 12;
 		const size_t record_at = layers_at + 4;
 		{
 			std::vector<uint8_t> many = blob;

@@ -94,11 +94,13 @@ std::string_view collision_body_name(uint8_t p_body);
 inline constexpr uint8_t kSoupSeeThrough = 1;
 inline constexpr uint8_t kSoupInvisible = 2;
 inline constexpr uint8_t kSoupTerrain = 4;
+inline constexpr uint32_t kNoSoupObject = 0xFFFF'FFFFu;
 
 struct SoupTriangle {
 	std::array<res::Vec3, 3> v{};
 	uint32_t material = 0;
 	uint32_t placement = 0;
+	uint32_t object = kNoSoupObject;
 	uint8_t surface = 0;
 	uint8_t body = 0;
 	uint8_t flags = 0;
@@ -176,7 +178,7 @@ struct SoupOptions {
 
 };
 
-inline constexpr uint32_t kCollisionSoupVersion = 2;
+inline constexpr uint32_t kCollisionSoupVersion = 3;
 
 inline constexpr size_t kMaxSoupTriangles = size_t(1) << 25;
 

@@ -23,6 +23,7 @@ target_sources(bf3_sim PRIVATE
 target_sources(bf3_sim PRIVATE
     src/jolt_runtime.cpp
     src/jolt_runtime.h
+    src/static_drops.cpp
     src/static_world.cpp
     src/static_world_internal.h
     src/static_world_cache.cpp

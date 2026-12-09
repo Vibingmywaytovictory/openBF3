@@ -488,6 +488,7 @@ core::Status SoldierMotor::init(const CollisionWorld &p_world, const MotorParams
 	const Vec3 top = p_world.shapes()->max();
 	const JPH::RVec3 far(0.0f, std::max(top[1], 0.0f) + 10000.0f, 0.0f);
 	m.character = new JPH::CharacterVirtual(&settings, far, JPH::Quat::sIdentity(), 0, w.system.get());
+	m.touches->world = &w;
 	set_obstacles(m.obstacles);
 
 	const uint32_t mask = query_mask::kMovement;
@@ -506,7 +507,7 @@ void SoldierMotor::set_obstacles(const VehicleObstacles *p_obstacles) {
 	if (impl_->character != nullptr) {
 		impl_->character->SetCharacterVsCharacterCollision(
 				p_obstacles != nullptr ? &p_obstacles->impl().collision : nullptr);
-		impl_->character->SetListener(p_obstacles != nullptr ? impl_->touches.get() : nullptr);
+		impl_->character->SetListener(impl_->touches.get());
 	}
 }
 

@@ -171,6 +171,7 @@ struct Owner {
 	const std::vector<bool> *intact = nullptr;
 	std::string_view name;
 	uint8_t flags = 0;
+	uint32_t object = kNoSoupObject;
 };
 
 bool intact(const Owner &p_owner, uint32_t p_part) {
@@ -280,6 +281,7 @@ void build_piece(const Job &p_job, const std::vector<LeafItem> &p_items, const S
 			t.v = raw.v;
 			t.material = raw.material;
 			t.placement = r_piece.placement;
+			t.object = owner->object;
 			t.surface = surface_of(p_materials, raw.material, owner->name);
 			t.body = item.body;
 			t.flags = uint8_t(((raw.material & kMaterialSeeThrough) != 0 ? kSoupSeeThrough : 0) | owner->flags);
@@ -572,8 +574,12 @@ Result<CollisionSoup> build_collision_soup(const LoadedLevel &p_level, const Wor
 	soup.resolved_pairs = materials->resolved_pairs();
 
 	std::map<std::pair<const EbxPartition *, uint32_t>, std::vector<bool>> states;
-	const auto owner_of = [&](const PlacedObject &p_object, Owner &r_owner) -> Status {
+	const auto owner_of = [&](const PlacedObject &p_object, size_t p_index, Owner &r_owner) -> Status {
 		BF3_TRY(owner_states(p_object.entity, budget, states, r_owner.intact));
+		// WHY: a tree's triangles name it, so a hit or contact on them finds the tree and a break can drop them.
+		if (p_object.mesh && p_object.mesh->entity_type == MeshEntityType::VegetationTree) {
+			r_owner.object = uint32_t(p_index);
+		}
 		if (p_object.mesh) {
 			const Result<std::string_view> name = p_object.mesh->name(budget);
 			if (!name) {
@@ -601,7 +607,7 @@ Result<CollisionSoup> build_collision_soup(const LoadedLevel &p_level, const Wor
 			continue;
 		}
 		Owner owner;
-		BF3_TRY(owner_of(object, owner));
+		BF3_TRY(owner_of(object, at, owner));
 		it->second[*object.group->havok_subpart] = owner;
 	}
 
@@ -665,7 +671,7 @@ Result<CollisionSoup> build_collision_soup(const LoadedLevel &p_level, const Wor
 			out.state = SoupPlacement::State::Hidden;
 			continue;
 		}
-		BF3_TRY(owner_of(object, job.owner));
+		BF3_TRY(owner_of(object, c.index, job.owner));
 		for (std::string_view body : c.bodies) {
 			job.bodies.push_back(body_kind(body));
 		}

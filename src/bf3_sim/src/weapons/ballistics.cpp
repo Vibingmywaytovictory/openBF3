@@ -177,6 +177,7 @@ void describe_static(const Env &p_env, const Projectile &p_p, const StaticHit &p
 	r_e.material_value = p_h.tag.material;
 	r_e.surface = p_h.tag.surface;
 	r_e.layer = p_h.layer;
+	r_e.object = p_h.object;
 	if (const SurfaceMaterialTable *m = p_env.materials()) {
 		const SurfacePair pair = m->static_pair(p_h.tag.material);
 		r_e.physics_material = pair.physics_material;

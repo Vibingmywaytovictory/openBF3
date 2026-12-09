@@ -40,9 +40,23 @@ void put_u32(std::vector<uint8_t> &r_out, uint32_t p_value) {
 	}
 }
 
-uint64_t tag_key(const SurfaceTag &p_tag) {
-	return uint64_t(p_tag.material) | (uint64_t(p_tag.surface) << 32) | (uint64_t(p_tag.body) << 40) | (uint64_t(p_tag.flags) << 48) |
-			(uint64_t(p_tag.reserved) << 56);
+struct TagKey {
+	uint64_t tag = 0;
+	uint32_t object = kNoStaticObject;
+	bool operator==(const TagKey &) const = default;
+};
+
+struct TagKeyHash {
+	size_t operator()(const TagKey &p_key) const {
+		return size_t((p_key.tag ^ (uint64_t(p_key.object) << 17)) * 0x100000001b3ull);
+	}
+};
+
+TagKey tag_key(const StaticTriangle &p_triangle) {
+	const SurfaceTag &t = p_triangle.tag;
+	return TagKey{ uint64_t(t.material) | (uint64_t(t.surface) << 32) | (uint64_t(t.body) << 40) |
+				(uint64_t(t.flags) << 48) | (uint64_t(t.reserved) << 56),
+		p_triangle.object };
 }
 
 struct VertexKey {
@@ -121,6 +135,13 @@ const SurfaceTag &StaticWorldShapes::tag(size_t p_tile, uint32_t p_tag) const {
 		return empty_tag();
 	}
 	return impl_->tiles[p_tile].tags[p_tag];
+}
+
+uint32_t StaticWorldShapes::object(size_t p_tile, uint32_t p_tag) const {
+	if (p_tile >= impl_->tiles.size() || p_tag >= impl_->tiles[p_tile].objects.size()) {
+		return kNoStaticObject;
+	}
+	return impl_->tiles[p_tile].objects[p_tag];
 }
 
 const StaticWorldStats &StaticWorldShapes::stats() const {
@@ -202,13 +223,13 @@ core::Result<StaticTileInput> prepare_static_tile(int32_t p_x, int32_t p_z, std:
 	tile.info.x = p_x;
 	tile.info.z = p_z;
 
-	std::unordered_map<uint64_t, uint32_t> tag_index;
+	std::unordered_map<TagKey, uint32_t, TagKeyHash> tag_index;
 	std::vector<uint32_t> &triangle_tags = tile.triangle_tags;
 	triangle_tags.resize(p_triangles.size());
 	core::Hasher hasher(core::HashAlgorithm::Sha256);
 	std::vector<uint8_t> chunk;
 	chunk.reserve(64 * 1024);
-	constexpr size_t kTriangleBytes = 9 * 4 + 4 + 4 + 1;
+	constexpr size_t kTriangleBytes = 9 * 4 + 4 + 4 + 1 + 4;
 	for (size_t i = 0; i < p_triangles.size(); ++i) {
 		const StaticTriangle &t = p_triangles[i];
 		if (uint8_t(t.layer) >= kStaticLayerCount) {
@@ -224,9 +245,10 @@ core::Result<StaticTileInput> prepare_static_tile(int32_t p_x, int32_t p_z, std:
 				tile.info.max[k] = first ? v[k] : std::max(tile.info.max[k], v[k]);
 			}
 		}
-		const auto [it, inserted] = tag_index.try_emplace(tag_key(t.tag), uint32_t(tile.tags.size()));
+		const auto [it, inserted] = tag_index.try_emplace(tag_key(t), uint32_t(tile.tags.size()));
 		if (inserted) {
 			tile.tags.push_back(t.tag);
+			tile.objects.push_back(t.object);
 		}
 		triangle_tags[i] = it->second;
 
@@ -245,6 +267,9 @@ core::Result<StaticTileInput> prepare_static_tile(int32_t p_x, int32_t p_z, std:
 		chunk.push_back(t.tag.flags);
 		chunk.push_back(t.tag.reserved);
 		chunk.push_back(uint8_t(t.layer));
+		if (t.object != kNoStaticObject) {
+			put_u32(chunk, t.object);
+		}
 	}
 	hasher.update(chunk);
 	if (!hasher.finish(tile.info.content.bytes)) {
@@ -264,6 +289,7 @@ core::Result<StaticWorldShapes::Impl::Tile> cook_static_tile(StaticTileInput p_i
 	StaticWorldShapes::Impl::Tile tile;
 	tile.info = p_input.info;
 	tile.tags = std::move(p_input.tags);
+	tile.objects = std::move(p_input.objects);
 
 	const JPH::Vec3 origin = static_tile_origin(tile.info.x, tile.info.z);
 	const float cos_threshold = std::cos(p_options.active_edge_degrees * core::kDegToRadF);
@@ -323,6 +349,21 @@ core::Result<StaticWorldShapes::Impl::Tile> cook_static_tile(int32_t p_x, int32_
 	return cook_static_tile(std::move(*input), p_triangles, p_options);
 }
 
+uint32_t static_object_of(const StaticWorldShapes::Impl &p_world, uint64_t p_user, const JPH::SubShapeID &p_sub) {
+	const uint64_t tile = p_user >> 2;
+	const uint32_t layer = uint32_t(p_user & 3u);
+	if (layer >= kStaticLayerCount || tile >= p_world.tiles.size()) {
+		return kNoStaticObject;
+	}
+	const StaticWorldShapes::Impl::Tile &t = p_world.tiles[tile];
+	const JPH::Shape *shape = t.shapes[layer].GetPtr();
+	if (t.objects.empty() || shape == nullptr || shape->GetSubType() != JPH::EShapeSubType::Mesh) {
+		return kNoStaticObject;
+	}
+	const uint32_t tag = static_cast<const JPH::MeshShape *>(shape)->GetTriangleUserData(p_sub);
+	return tag < t.objects.size() ? t.objects[tag] : kNoStaticObject;
+}
+
 std::optional<StaticLayer> static_layer_of(uint8_t p_soup_body) {
 	if (p_soup_body >= kStaticLayerCount) {
 		return std::nullopt;
@@ -346,6 +387,7 @@ core::Status soup_tile_triangles(const core::level::SoupTile &p_tile, std::vecto
 		t.tag.body = s.body;
 		t.tag.flags = s.flags;
 		t.layer = *layer;
+		t.object = s.object;
 		r_out.push_back(t);
 	}
 	return core::Status::success();

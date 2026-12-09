@@ -45,7 +45,7 @@ constexpr const char *kTileMagic = "OBF3JTIL";
 constexpr const char *kWorldMagic = "OBF3JWLD";
 constexpr const char *kTerrainMagic = "OBF3JTER";
 constexpr size_t kWorldTerrainBytes = 4 + 32;
-constexpr size_t kTagBytes = 8;
+constexpr size_t kTagBytes = 12;
 constexpr size_t kLayerHeaderBytes = 1 + 4 + 4 + 4;
 constexpr size_t kWorldTileBytes = 4 + 4 + 32 + 3 * 4 + 4;
 
@@ -375,12 +375,14 @@ std::vector<uint8_t> encode_static_tile(const StaticWorldShapes::Impl::Tile &p_t
 		}
 	}
 	w.u32(uint32_t(p_tile.tags.size()));
-	for (const SurfaceTag &t : p_tile.tags) {
+	for (size_t i = 0; i < p_tile.tags.size(); ++i) {
+		const SurfaceTag &t = p_tile.tags[i];
 		w.u32(t.material);
 		w.u8(t.surface);
 		w.u8(t.body);
 		w.u8(t.flags);
 		w.u8(t.reserved);
+		w.u32(i < p_tile.objects.size() ? p_tile.objects[i] : kNoStaticObject);
 	}
 	uint32_t layers = 0;
 	for (const JPH::RefConst<JPH::Shape> &shape : p_tile.shapes) {
@@ -430,12 +432,15 @@ core::Result<StaticWorldShapes::Impl::Tile> decode_static_tile(std::span<const u
 		return r.error("jolt-tile");
 	}
 	tile.tags.resize(tags);
-	for (SurfaceTag &t : tile.tags) {
+	tile.objects.resize(tags);
+	for (size_t i = 0; i < tags; ++i) {
+		SurfaceTag &t = tile.tags[i];
 		t.material = r.u32();
 		t.surface = r.u8();
 		t.body = r.u8();
 		t.flags = r.u8();
 		t.reserved = r.u8();
+		tile.objects[i] = r.u32();
 	}
 	info.tags = uint32_t(tags);
 	const uint32_t layers = r.u32();

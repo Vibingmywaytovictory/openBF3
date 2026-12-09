@@ -62,10 +62,13 @@ struct SurfaceTag {
 	bool operator==(const SurfaceTag &) const = default;
 };
 
+inline constexpr uint32_t kNoStaticObject = 0xFFFF'FFFFu;
+
 struct StaticTriangle {
 	std::array<Vec3, 3> v{};
 	SurfaceTag tag;
 	StaticLayer layer = StaticLayer::Collision;
+	uint32_t object = kNoStaticObject;
 };
 
 struct StaticTileInfo {
@@ -152,6 +155,7 @@ public:
 	const StaticTileInfo &tile(size_t p_index) const;
 
 	const SurfaceTag &tag(size_t p_tile, uint32_t p_tag) const;
+	uint32_t object(size_t p_tile, uint32_t p_tag) const;
 	const StaticWorldStats &stats() const;
 
 	size_t terrain_count() const;
@@ -179,7 +183,7 @@ struct StaticWorldBuildOptions {
 	std::atomic<size_t> *tiles_done = nullptr;
 };
 
-inline constexpr uint32_t kStaticWorldFormatVersion = 1;
+inline constexpr uint32_t kStaticWorldFormatVersion = 2;
 inline constexpr uint32_t kStaticWorldConverterVersion = 1;
 
 inline constexpr uint32_t kStaticWorldIndexVersion = 2;

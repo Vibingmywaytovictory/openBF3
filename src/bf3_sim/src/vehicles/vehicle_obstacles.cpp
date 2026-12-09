@@ -3,6 +3,7 @@
 #include "bf3/core/util/finite.h"
 #include "bf3/sim/vehicle_world.h"
 
+#include "../collision_world_internal.h"
 #include "../jolt_convert.h"
 #include "../jolt_runtime.h"
 #include "../vehicle_world_internal.h"
@@ -132,6 +133,14 @@ bool VehicleObstacles::overlaps_capsule(const Vec3 &p_feet, float p_radius, floa
 		}
 	}
 	return false;
+}
+
+bool ObstacleContacts::OnContactValidate(const JPH::CharacterVirtual *, const JPH::CharacterContact &p_contact) {
+	if (world == nullptr || p_contact.mCharacterB != nullptr || p_contact.mBodyB.IsInvalid()) {
+		return true;
+	}
+	const std::shared_ptr<const StaticDrops::Set> dropped = world->dropped();
+	return dropped == nullptr || !world->dropped_hit(*dropped, p_contact.mBodyB, p_contact.mSubShapeIDB);
 }
 
 void ObstacleContacts::OnCharacterContactAdded(
