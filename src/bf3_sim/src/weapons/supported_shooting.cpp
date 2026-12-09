@@ -187,6 +187,8 @@ void step_supported_shooting(SupportState &r_state, const SupportInput &p_input)
 	// INFERRED: a change of the command's pose is R16-WH-bipod C3's ChangePose and Prone input, and a change of the
 	// active weapon its "weapon list changed". Settle: the unidentified pose-hold flag and soldier query.
 	const bool pose_changed = p_input.pose != r_state.pose;
+	// SOURCE: bf3dump of input/venicesoldierinputmapping: no concept maps to EIAGearDownOrExitSupportedShooting, so
+	// R16-WH-bipod C3's GearDown exit is never pressed and is not in this list.
 	if (wanted &&
 			(p_input.moving || p_input.jump_pressed || pose_changed || !p_input.allowed ||
 					(supported && p_input.weapon_changed))) {

@@ -555,6 +555,8 @@ void step_support(const WeaponTable &p_table, SoldierWeaponsState &r_state, cons
 	in.deploy_down = p_in.supported_shooting;
 	// SOURCE: notes R16-WH-bipod C3 (a move input above 1e-6 on either axis, or a jump press, ends the support).
 	in.moving = p_command.move_forward != 0 || p_command.move_right != 0;
+	// WHY: a command's kJump bit is the press, not the held key (ClientInput sets it once per counted press and a
+	// repeated command drops it, buttons::kEdgeMask).
 	in.jump_pressed = (p_command.buttons & buttons::kJump) != 0;
 	in.weapon_changed = p_in.select_slot < kMaxWeaponSlots && p_in.select_slot != r_state.active;
 	in.pose = p_command.pose;
