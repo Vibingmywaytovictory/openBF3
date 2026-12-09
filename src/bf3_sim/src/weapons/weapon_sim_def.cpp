@@ -435,6 +435,16 @@ template <class G> void def_groups(const WeaponSimDef &p_d, G &&r_group) {
 		r_h.add(p_d.support_delay_stand);
 		r_h.add(p_d.support_delay_prone);
 	});
+	r_group("scope sway", [&](detail::Fnv64 &r_h) {
+		r_h.add(p_d.breath_control);
+		r_h.add(p_d.aim_steadiness);
+		r_h.add(p_d.has_scope_sway);
+		const ScopeSwayLevel &z = p_d.scope_sway;
+		for (const float v :
+				{ z.sway_pitch, z.sway_yaw, z.supported_sway_pitch, z.supported_sway_yaw, z.time_pitch, z.time_yaw }) {
+			r_h.add(v);
+		}
+	});
 	r_group("sway", [&](detail::Fnv64 &r_h) {
 		for (const auto &stance : p_d.sway) {
 			for (const SwayState &s : stance) {
@@ -760,6 +770,25 @@ core::Result<WeaponSimDef> make_weapon_sim_def(const core::gameplay::WeaponDef &
 	d.supported_shooting = p_def.can_be_in_supported_shooting;
 	d.support_delay_stand = c.range(p_def.support_delay_stand, 0.0f, 60.0f, "SupportDelayStand");
 	d.support_delay_prone = c.range(p_def.support_delay_prone, 0.0f, 60.0f, "SupportDelayProne");
+	d.breath_control = p_def.enable_breath_control;
+	if (p_def.aiming.present) {
+		for (size_t s = 0; s < 3; ++s) {
+			d.aim_steadiness[s] =
+					c.range(p_def.aiming.poses[s].aim_steadiness, 0.0f, 10.0f, "AimingPoseData.AimSteadiness");
+		}
+		// INFERRED: zoom level 1 is the aimed level, as the look rates read it; level 0 has no scope sway (notes R-C4
+		// B3). Settle: a note on the zoom index while aimed with more than two levels.
+		if (p_def.aiming.zoom_levels.size() > 1) {
+			const core::gameplay::ZoomLook &z = p_def.aiming.zoom_levels[1];
+			d.has_scope_sway = true;
+			d.scope_sway = ScopeSwayLevel{ c.range(z.sway_pitch, -1.0f, 1.0f, "ZoomLevelData.SwayPitchMultiplier"),
+				c.range(z.sway_yaw, -1.0f, 1.0f, "ZoomLevelData.SwayYawMultiplier"),
+				c.range(z.supported_sway_pitch, -1.0f, 1.0f, "ZoomLevelData.SupportedSwayPitchMultiplier"),
+				c.range(z.supported_sway_yaw, -1.0f, 1.0f, "ZoomLevelData.SupportedSwayYawMultiplier"),
+				c.range(z.time_pitch, -10.0f, 10.0f, "ZoomLevelData.TimePitchMultiplier"),
+				c.range(z.time_yaw, -10.0f, 10.0f, "ZoomLevelData.TimeYawMultiplier") };
+		}
+	}
 
 	d.sway = p_def.sway.state;
 	for (size_t s = 0; s < 3; ++s) {

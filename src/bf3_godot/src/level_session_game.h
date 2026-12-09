@@ -166,6 +166,9 @@ struct GameState {
 	std::vector<std::unique_ptr<bf3::render::ViewmodelSet>> vm_catalog_sets;
 	std::vector<bool> def_switch_when_empty;
 	std::vector<bf3::core::gameplay::WeaponAiming> def_aiming;
+	bf3::sim::weapons::BreathParams breath_params;
+	bf3::sim::weapons::BreathState breath;
+	bf3::sim::weapons::ScopeSwayState scope_sway;
 	double vm_release_end_seen = -1;
 	float shake_factor = 0.0f;
 	bool shake_presented = false;

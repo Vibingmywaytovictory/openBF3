@@ -31,6 +31,7 @@ enum class InputAction : uint8_t {
 	Up,
 	Down,
 	CrouchHold,
+	BreathControl,
 	Count,
 };
 inline constexpr size_t kInputActionCount = size_t(InputAction::Count);
@@ -118,6 +119,9 @@ public:
 	float mouse_sensitivity = kBaseLookRadiansPerCount;
 	bool invert_look = false;
 	bool hold_to_zoom = true;
+	bool hold_for_breath = true;
+
+	void add_view(float p_yaw, float p_pitch);
 
 private:
 	void press(InputAction p_action);

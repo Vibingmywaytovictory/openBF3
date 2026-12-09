@@ -377,6 +377,20 @@ TEST_SUITE("weapons") {
 		check_install_unchanged(*w);
 	}
 
+	TEST_CASE("sim.weapons: the soldier's breath control data") {
+		WeaponsInstall *w = weapons_install();
+		if (w == nullptr) {
+			return;
+		}
+		REQUIRE(w->weapons.soldier.breath_control.has_value());
+		const core::gameplay::BreathControlDef &b = *w->weapons.soldier.breath_control;
+		CHECK(b.time == 4.0f);
+		CHECK(b.release_time == 3.0f);
+		CHECK(b.penalty_multiplier == 3.0f);
+		CHECK(b.penalty_timeout == 3.0f);
+		check_install_unchanged(*w);
+	}
+
 	TEST_CASE("sim.weapons: the M16A4 and its underslung M320 share an AltDeployId, so a switch between them takes "
 			  "AltDeployTime") {
 		WeaponsInstall *w = weapons_install();

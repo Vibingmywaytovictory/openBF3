@@ -6,6 +6,7 @@
 #include "bf3/sim/weapons/hit_target.h"
 #include "bf3/sim/weapons/locking.h"
 #include "bf3/sim/weapons/mechanics.h"
+#include "bf3/sim/weapons/scope_sway.h"
 #include "bf3/sim/weapons/sim_time.h"
 #include "bf3/sim/weapons/supported_shooting.h"
 
@@ -177,6 +178,10 @@ struct WeaponSimDef {
 	bool supported_shooting = false;
 	float support_delay_stand = 0;
 	float support_delay_prone = 0;
+	bool breath_control = false;
+	std::array<float, 3> aim_steadiness{ 1, 1, 1 };
+	bool has_scope_sway = false;
+	ScopeSwayLevel scope_sway;
 
 	std::array<std::array<SwayState, 2>, 3> sway{};
 	std::array<SwayModifier, 2> suppression_modifier{};

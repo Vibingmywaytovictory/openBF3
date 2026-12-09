@@ -566,6 +566,7 @@ bool Bf3LevelSession::game_load_assets(const host::LevelDatabase &p_db, bf3::cor
 		g.def_switch_when_empty.push_back(d.allow_switching_out_of_ammo);
 		g.def_aiming.push_back(d.aiming);
 	}
+	g.breath_params = sw::make_breath_params(shared->gunplay->soldier);
 	const bf3::core::gameplay::WeaponSwitching &switching = shared->gunplay->switching;
 	const bf3::core::gameplay::DirectWeaponSwitch *grenade =
 			switching.direct_of(bf3::core::gameplay::kThrowGrenadeAction);
@@ -1319,6 +1320,41 @@ std::string Bf3LevelSession::ai_debug_log_path() const {
 	return to_std(ProjectSettings::get_singleton()->globalize_path("user://ai_debug")) + "/ai-debug-" + stamp + ".log";
 }
 
+void step_own_scope_sway(GameState &r_game, const host::PresentationFrame &p_frame, InputMapper &r_mapper, bool p_armed,
+		double p_delta) {
+	const uint16_t def = r_game.weapon.def;
+	const uint8_t slot = r_game.weapon.active_slot;
+	const uint8_t variant = slot < p_frame.own_variants.size() ? p_frame.own_variants[slot] : 0;
+	const sw::WeaponTable *table = r_game.gunplay != nullptr ? r_game.gunplay->table.get() : nullptr;
+	const sw::WeaponSimDef *d = p_armed && table != nullptr && def != sw::kNoWeapon && def < table->defs.size()
+			? &table->def(def, variant)
+			: nullptr;
+	if (d == nullptr) {
+		r_game.breath = {};
+	}
+	const float dt = float(std::clamp(p_delta, 0.0, 0.25));
+	const bool aimed = d != nullptr && r_game.weapon.zoomed;
+	sw::BreathInput breath;
+	breath.button = r_mapper.held(InputAction::BreathControl);
+	breath.hold_mode = r_mapper.hold_for_breath;
+	breath.aimed = aimed;
+	breath.allowed = d != nullptr && d->breath_control;
+	breath.speed = bf3::core::vec::length(p_frame.own_curr.velocity);
+	breath.dt = dt;
+	sw::step_breath(r_game.breath, r_game.breath_params, breath);
+	sw::ScopeSwayInput sway;
+	sway.dt = dt;
+	sway.steadiness = d != nullptr ? d->aim_steadiness[std::min<size_t>(size_t(p_frame.own_curr.pose), 2)] : 1.0f;
+	sway.supported = p_frame.own_supported;
+	sway.breath = sw::breath_factor(r_game.breath, r_game.breath_params);
+	sway.suppression = p_frame.own_suppression;
+	sway.level = aimed && d->has_scope_sway ? &d->scope_sway : nullptr;
+	const sw::ScopeSwayDelta delta = sw::step_scope_sway(r_game.scope_sway, sway);
+	// INFERRED: R-C4's offsets add to the view with the view's own signs (yaw to the left, pitch up). Settle: retail
+	// footage of a scope's first sway frames.
+	r_mapper.add_view(delta.yaw, delta.pitch);
+}
+
 bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 	if (!game_) {
 		return false;
@@ -1594,6 +1630,7 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 	const bool own_aims = g.alive && g.weapon.valid && g.weapon.def < g.def_aiming.size();
 	mapper_.set_own_look(own_look_of(own_aims ? &g.def_aiming[g.weapon.def] : nullptr, f.own_curr.pose,
 			(f.own_curr.flags & sim::soldier_flags::kSprinting) != 0, g.weapon.valid && g.weapon.zoomed, zoom_look));
+	step_own_scope_sway(g, f, mapper_, own_aims && f.own_weapons_valid && !seat && !free_camera, p_delta);
 	g.vehicle_black = 0.0f;
 	g.vehicle_view_camera = bf3::core::gameplay::kNoVehicleCamera;
 	g.vehicle_alternate_view = false;

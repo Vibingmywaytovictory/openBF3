@@ -38,6 +38,7 @@ constexpr ActionKey kActions[] = {
 	{ InputAction::Up, "bf3_up", KEY_E },
 	{ InputAction::Down, "bf3_down", KEY_Q },
 	{ InputAction::CrouchHold, "bf3_crouch_hold", KEY_NONE },
+	{ InputAction::BreathControl, "bf3_breath", KEY_SHIFT },
 };
 static_assert(sizeof(kActions) / sizeof(kActions[0]) == kInputActionCount);
 
@@ -160,6 +161,11 @@ void InputMapper::set_game_input(bool p_on) {
 		held_.fill(false);
 		set_capture(false);
 	}
+}
+
+void InputMapper::add_view(float p_yaw, float p_pitch) {
+	view_.yaw = wrap_yaw(view_.yaw + p_yaw);
+	view_.pitch = clamp_view_pitch(view_.pitch + p_pitch);
 }
 
 void InputMapper::look(float p_dx, float p_dy) {

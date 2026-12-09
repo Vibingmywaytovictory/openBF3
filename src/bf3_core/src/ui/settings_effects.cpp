@@ -72,6 +72,7 @@ SettingsEffects settings_effects(const SettingsStore &p_store) {
 	e.safe_height = p_store.value(kSafeAreaHeightOption);
 	e.invert_look = p_store.value(kFlipLookOption) != 0.0;
 	e.hold_to_zoom = p_store.value(kHoldToZoomOption) != 0.0;
+	e.hold_for_breath = p_store.value(kHoldForBreathOption) != 0.0;
 	e.video.fullscreen = p_store.applied_value(kFullscreenOption) != 0.0;
 	e.video.monitor = uint32_t(std::max(0.0, p_store.applied_value(kMonitorOption)));
 	e.video.width = uint32_t(std::max(0.0, p_store.applied_value(kResolutionWidth)));

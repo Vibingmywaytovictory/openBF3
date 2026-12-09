@@ -29,6 +29,7 @@ inline constexpr ActionConcept kActionConcepts[] = {
 	{ "bf3_left", "infantry", "ConceptMoveLR", true },
 	{ "bf3_right", "infantry", "ConceptMoveLR", false },
 	{ "bf3_sprint", "infantry", "ConceptSprint", false },
+	{ "bf3_breath", "infantry", "ConceptBreathControl", false },
 	{ "bf3_jump", "infantry", "ConceptJump", false },
 	{ "bf3_crouch", "infantry", "ConceptCrouch", false },
 	{ "bf3_crouch_hold", "infantry", "ConceptCrouchOnHold", false },
@@ -70,6 +71,7 @@ inline constexpr std::string_view kStereoModeOption = "StereoMode";
 inline constexpr std::string_view kMouseSensitivityOption = "MouseSensitivity";
 inline constexpr std::string_view kFlipLookOption = "Scheme0FlipY";
 inline constexpr std::string_view kHoldToZoomOption = "HoldButtonToZoom";
+inline constexpr std::string_view kHoldForBreathOption = "HoldForBreathControl";
 inline constexpr std::string_view kFullscreenOption = "FullscreenEnabled";
 inline constexpr std::string_view kMonitorOption = "FullscreenScreen";
 inline constexpr std::string_view kVSyncOption = "VSync";
@@ -100,6 +102,7 @@ struct SettingsEffects {
 	double safe_height = 0.95;
 	bool invert_look = false;
 	bool hold_to_zoom = true;
+	bool hold_for_breath = true;
 	VideoEffects video;
 };
 

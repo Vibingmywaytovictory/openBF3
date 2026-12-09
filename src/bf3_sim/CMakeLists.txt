@@ -218,6 +218,11 @@ target_sources(bf3_sim PRIVATE
 )
 
 target_sources(bf3_sim PRIVATE
+    include/bf3/sim/weapons/scope_sway.h
+    src/weapons/scope_sway.cpp
+)
+
+target_sources(bf3_sim PRIVATE
     include/bf3/sim/spotting.h
     include/bf3/sim/commo.h
     src/spotting.cpp
