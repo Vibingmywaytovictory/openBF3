@@ -475,6 +475,10 @@ struct M2aCheck::State {
 			mapper().script_hold(Action(a), false);
 		}
 	}
+	// WHY: a step function sees the time before this frame's dt is added, so the mark falls in exactly one frame's
+	// [p_t, p_t + dt), even when the frame before was a long one.
+	bool reaches(double p_t, double p_mark) const { return p_t <= p_mark && p_mark < p_t + dt; }
+
 	bool save_shot(const std::string &p_name) {
 		if (options.shots_dir.empty()) {
 			return false;
@@ -2303,10 +2307,10 @@ void M2aCheck::State::handling_takedown() {
 					{ o.position[0] + std::sin(yaw) * 1.5f, o.position[1] + 1.2f,
 							o.position[2] + std::cos(yaw) * 1.5f });
 		}
-		if (p_t >= 0.2 && p_t - st.dt < 0.2) {
+		if (st.reaches(p_t, 0.2)) {
 			st.mapper().script_press(Action::Fire);
 		}
-		if (p_t >= 0.7 && p_t - st.dt < 0.7) {
+		if (st.reaches(p_t, 0.7)) {
 			st.save_shot("handling_takedown");
 		}
 		return p_t >= 2.2;

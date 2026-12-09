@@ -4146,3 +4146,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Weapons: the bipod's vertical ray finds the top of the object its face ray hit (CollisionWorld::ray_on), not another object lying on it.
 * Tests: the stream, weapon-state and replay pins this branch moved (host.server.stream, host.client.stream's sent commands, host.tdm.server's M2a weapon hash, host.tdm.replay) are re-recorded on its head.
 * Net: protocol 26 carries the supported-shooting record in the own weapons wire as notes R16-WH-bipod Side lays it out, so a server weapon state replaces the client's predicted bipod record; WeaponLane::put_server and its stand-in are gone.
+* Tests: godot.m2a.takedown presses the knife and saves its capture in the one frame whose time span holds the mark, so a long frame no longer skips them.
