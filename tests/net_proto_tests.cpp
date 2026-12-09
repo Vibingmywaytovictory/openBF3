@@ -4923,7 +4923,7 @@ TEST_SUITE("net-proto") {
 			{ "Snapshot (v2 own weapons)", 634, 0x9be721401e19304eull, 0 },
 			{ "SnapshotOthers", 122, 0x5b7e44efeb499418ull, 0 },
 			{ "ShotEvents", 193, 0xfd648defe9b16c03ull, 0 },
-			{ "CombatEvents", 131, 0x8a7fd118d66d9bb0ull, 0 },
+			{ "CombatEvents", 140, 0xf06bc1bde33a9cfaull, 0 },
 			{ "KitSelect", 3, 0xa9266a18e1c669aaull, 0 },
 			{ "Debug (SpawnTarget)", 30, 0xbf53c23636c9b9efull, 0 },
 			{ "DebugReport (v2)", 916, 0x96c7d88e9f753c21ull, 0 },
@@ -4935,7 +4935,7 @@ TEST_SUITE("net-proto") {
 			{ "SpawnRequest", 3, 0xb1d34918e6b14818ull, 0 },
 			{ "SuicideRequest", 1, 0xaf63d14c8601d9dbull, 0 },
 			{ "LoadoutRequest", 54, 0xbff00e287a388828ull, 0 },
-			{ "CombatEvents (v3)", 149, 0xafca7fe2934da7ebull, 0 },
+			{ "CombatEvents (v3)", 155, 0x9f7f53d8f829a3cdull, 0 },
 			{ "MatchInfo (v3)", 94, 0x82a575b056fed172ull, 0 },
 			{ "Spawned (v3 revived)", 98, 0x3d9fcb634f1be936ull, 0 },
 			{ "SoldierGear", 20, 0xfa6162cd1bdf3cf3ull, 0 },
@@ -5164,8 +5164,8 @@ TEST_SUITE("net-proto") {
 			{ "Snapshot (others over the datagram)", 1193, 0x393646a3ca9f385dull, 27 },
 			{ "SnapshotOthers (others over the datagram)", 1185, 0xa159b6aa9efdf2ddull, 78 },
 			{ "ShotEvents (dropped, clamped, one datagram)", 1193, 0x173f84791923a152ull, 83 },
-			{ "CombatEvents (budget, clamps)", 5581, 0x4e868d4ee81df228ull, 61 },
-			{ "DebugReport (every list cut at its bound)", 88266, 0xa8defafe577d38fdull, 0 },
+			{ "CombatEvents (budget, clamps)", 5968, 0x86a6f6c121dd0ebeull, 61 },
+			{ "DebugReport (every list cut at its bound)", 88306, 0x47ca9e85a74a0ff1ull, 0 },
 		};
 		check_golden(encoder_edge_datagrams(), kPins);
 	}
