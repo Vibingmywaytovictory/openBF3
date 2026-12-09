@@ -4027,3 +4027,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Surfaces: the global-probe fallback names the terrain-scatter meshes (R15-EN-object-probe P9, owner inferred in C13) beside the vehicle looks.
 * Surfaces: render.programs names MP_007's 8 light-map entries no placement matches (entry 73 1.5 m from any placement of its mesh, entries 174 to 176 and 178 to 181 between 7 mm and 0.6 m off theirs), so BF3's exact-key lookup misses them too (INFERRED).
 * Surfaces: the session decodes the light-map images only for the L1 look; M1 no longer holds about 24 MB of texels it never binds.
+* Surfaces: render.programs checks that every placed non-tree mesh on MP_007 has its MeshSet box and that the most-placed baked mesh's probe slot lands on its baked surfaces' centre.

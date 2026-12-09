@@ -1573,6 +1573,53 @@ TEST_SUITE("render-programs") {
 				CHECK(rock_light.rows[row][c] == doctest::Approx(rock_sample.rows[row][c]).epsilon(1e-5));
 			}
 		}
+		// SOURCE: notes R15-EN-object-probe P1 and checker C3: the slot is the box centre's world position, so a baked
+		// mesh's slot carries the bake's linear part as its baked surfaces do.
+		size_t boxless = 0;
+		std::vector<size_t> baked_instances(plan->meshes.size(), 0);
+		for (const SceneInstancePlan &inst : plan->instances) {
+			if (inst.tree != kNoSceneTree) {
+				continue;
+			}
+			boxless += plan->meshes[inst.mesh].local_box ? 0 : 1;
+			baked_instances[inst.mesh] += plan->meshes[inst.mesh].bake ? 1 : 0;
+		}
+		CHECK(boxless == 0);
+		const size_t baked_mesh =
+				size_t(std::max_element(baked_instances.begin(), baked_instances.end()) - baked_instances.begin());
+		REQUIRE(baked_instances[baked_mesh] > 0);
+		const SceneMeshPlan &washed = plan->meshes[baked_mesh];
+		bf3::core::Result<CachedMesh> washed_cached =
+				load_scene_request(nullptr, (*level)->mount(), *plan, washed.request);
+		REQUIRE(washed_cached.ok());
+		bf3::core::Result<PreparedSceneMesh> washed_baked =
+				prepare_scene_mesh(nullptr, (*level)->mount(), *plan, uint32_t(baked_mesh), washed_cached->mesh);
+		REQUIRE(washed_baked.ok());
+		bf3::core::Vec3 baked_lo{ 1e9f, 1e9f, 1e9f }, baked_hi{ -1e9f, -1e9f, -1e9f };
+		for (const PreparedSurface &s : washed_baked->lod0.surfaces) {
+			for (size_t v = 0; v < s.vertex_count(); ++v) {
+				for (size_t a = 0; a < 3; ++a) {
+					baked_lo[a] = std::min(baked_lo[a], s.positions[v * 3 + a]);
+					baked_hi[a] = std::max(baked_hi[a], s.positions[v * 3 + a]);
+				}
+			}
+		}
+		const auto washed_instance = std::find_if(plan->instances.begin(), plan->instances.end(),
+				[&](const SceneInstancePlan &p_i) { return p_i.mesh == baked_mesh; });
+		REQUIRE(washed_instance != plan->instances.end());
+		const bf3::core::Vec3 baked_slot =
+				washed_instance->transform.transform_point({ 0.5f * (baked_lo.x + baked_hi.x),
+						0.5f * (baked_lo.y + baked_hi.y), 0.5f * (baked_lo.z + baked_hi.z) });
+		const bf3::core::Vec3 washed_slot = instance_probe_position(*plan, *washed_instance);
+		std::printf(
+				"render.programs MP_007 baked mesh %s (%zu placed): slot (%.3f, %.3f, %.3f), baked surfaces' centre "
+				"(%.3f, %.3f, %.3f)\n",
+				plan->requests[washed.request].res.c_str(), baked_instances[baked_mesh], double(washed_slot.x),
+				double(washed_slot.y), double(washed_slot.z), double(baked_slot.x), double(baked_slot.y),
+				double(baked_slot.z));
+		CHECK(std::fabs(washed_slot.x - baked_slot.x) < 0.01f);
+		CHECK(std::fabs(washed_slot.y - baked_slot.y) < 0.01f);
+		CHECK(std::fabs(washed_slot.z - baked_slot.z) < 0.01f);
 		// SOURCE: notes R15-EN-surfaces checker C1: 52 of MP_007's 643 shaders bind the light-map textures, and every
 		// drawn material of a light-mapped instance on MP_007 has one of those shaders.
 		std::unique_ptr<LookResolver> resolver = LookResolver::open((*level)->mount());
