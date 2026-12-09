@@ -293,6 +293,7 @@ Result<std::vector<HitCapsule>> read_hit_capsules(const EbxResolver &p_db, std::
 		HitCapsule c;
 		c.bone = f.text(*b, "BoneName");
 		c.hit_reaction = f.enum_text(*b, "AnimationHitReactionType");
+		c.hit_reaction_type = f.enum_number(*b, "AnimationHitReactionType");
 		c.radius = f.f32(*b, "CapsuleRadius");
 		c.length = f.f32(*b, "CapsuleLength");
 		c.offset = f.vec3(*b, "CapsuleOffset");

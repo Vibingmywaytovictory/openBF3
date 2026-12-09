@@ -71,6 +71,7 @@ private:
 struct HitCapsule {
 	std::string bone;
 	std::string hit_reaction;
+	int32_t hit_reaction_type = 0;
 	float radius = 0;
 	float length = 0;
 	Vec3 offset{};

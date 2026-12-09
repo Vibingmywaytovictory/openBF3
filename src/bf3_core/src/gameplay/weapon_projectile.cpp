@@ -99,6 +99,9 @@ void read_projectile(Fields &r_f, const EbxInstance &p_projectile, ProjectileDef
 	r_projectile.detonate_on_timeout = r_f.flag_or(p, "DetonateOnTimeout", false);
 	r_projectile.server_projectile_disabled = r_f.flag_or(p, "ServerProjectileDisabled", false);
 	r_projectile.ammunition_type = r_f.text_or(p, "AmmunitionType");
+	if (const auto h = p.get("HitReactionWeaponType")) {
+		r_projectile.hit_reaction_weapon_type = h->enum_value().value_or(-1);
+	}
 	r_projectile.material = r_f.material_pair(p, "MaterialPair");
 	if (p.get("FlyBySound")) {
 		if (const std::optional<EbxRef> s = r_f.ref(p, "FlyBySound"); s && !s->is_null()) {
@@ -130,9 +133,6 @@ void read_projectile(Fields &r_f, const EbxInstance &p_projectile, ProjectileDef
 			r_projectile.time_to_arm_explosion = r_f.f32(p, "TimeToArmExplosion");
 			r_projectile.distribute_damage_over_time = r_f.f32_or(p, "DistributeDamageOverTime", 0);
 			r_projectile.instant_hit = r_f.flag(p, "InstantHit");
-			if (const auto h = p.get("HitReactionWeaponType")) {
-				r_projectile.hit_reaction_weapon_type = h->enum_value().value_or(-1);
-			}
 			if (const std::optional<EbxInstance> e = r_f.follow(p, "DudExplosion", "ExplosionEntityData", false)) {
 				read_explosion(r_f, *e, r_projectile.dud_explosion);
 			}

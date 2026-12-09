@@ -125,6 +125,18 @@ std::string Fields::enum_text(const EbxStruct &p_s, std::string_view p_field) {
 	return {};
 }
 
+int32_t Fields::enum_number(const EbxStruct &p_s, std::string_view p_field) {
+	const std::optional<EbxValue> v = value(p_s, p_field);
+	if (!v) {
+		return 0;
+	}
+	if (const std::optional<int32_t> n = v->enum_value()) {
+		return *n;
+	}
+	fail(where(p_s, p_field) + ": not an enum");
+	return 0;
+}
+
 Vec3 Fields::vec3(const EbxStruct &p_s, std::string_view p_field) {
 	const std::optional<EbxValue> v = value(p_s, p_field);
 	if (!v) {

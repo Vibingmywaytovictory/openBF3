@@ -553,6 +553,54 @@ TEST_SUITE("gameplay") {
 		}
 	}
 
+	TEST_CASE("hit reaction data on Metro: the capsules' AnimationHitReactionType and the bullets' "
+			  "HitReactionWeaponType carry the numbers of notes R16-SM-hitreact and R16-RQ-impacttype") {
+		Mounted m;
+		if (!open_or_skip(m)) {
+			return;
+		}
+		std::unique_ptr<EbxLibrary> metro = open_library(m, kMetro);
+		Result<std::vector<HitCapsule>> caps = read_hit_capsules(*metro);
+		REQUIRE_MESSAGE(caps.ok(), (caps.ok() ? std::string() : caps.error().message));
+		const std::map<std::string, int32_t> numbers{ { "HRT_Body", 0 }, { "HRT_Head", 1 }, { "HRT_RightArm", 2 },
+			{ "HRT_LeftArm", 3 }, { "HRT_RightLeg", 4 }, { "HRT_LeftLeg", 5 } };
+		std::map<std::string, int32_t> seen;
+		for (const HitCapsule &c : *caps) {
+			CAPTURE(c.bone);
+			CAPTURE(c.hit_reaction);
+			REQUIRE(numbers.contains(c.hit_reaction));
+			CHECK(c.hit_reaction_type == numbers.at(c.hit_reaction));
+			seen[c.hit_reaction] = c.hit_reaction_type;
+			const bool left = c.bone.find("Left") != std::string::npos;
+			const bool right = c.bone.find("Right") != std::string::npos;
+			if (c.bone.find("Arm") != std::string::npos) {
+				CHECK(c.hit_reaction_type == (right ? 2 : 3));
+			} else if (c.bone.find("Leg") != std::string::npos) {
+				CHECK(c.hit_reaction_type == (right ? 4 : 5));
+			} else if (c.bone.find("Spine") != std::string::npos) {
+				CHECK(c.hit_reaction_type == 0);
+			} else if (c.bone.find("Head") != std::string::npos) {
+				CHECK(c.hit_reaction_type == 1);
+			}
+			CHECK_FALSE((left && right));
+		}
+		CHECK(seen.size() == numbers.size());
+		const auto impact = [&](const char *p_weapon) {
+			CAPTURE(p_weapon);
+			return resolve(*metro, p_weapon).projectile.hit_reaction_weapon_type;
+		};
+		CHECK(impact("weapons/m16a4/u_m16a4") == 2);
+		CHECK(impact("weapons/remington870/u_870") == 4);
+		CHECK(impact("weapons/model98b/u_m98b") == 5);
+		for (const char *w : { "weapons/rpg7/u_rpg7", "weapons/m67/u_m67", "weapons/knife/u_knife",
+					 "weapons/gadgets/m320/u_m320_he", "weapons/sks/u_sks" }) {
+			const int32_t t = impact(w);
+			MESSAGE(w, " HitReactionWeaponType ", t);
+			CHECK(t >= 0);
+			CHECK(t <= 8);
+		}
+	}
+
 	TEST_CASE("every weapon variant of every MP level resolves") {
 		Mounted m;
 		if (!open_or_skip(m)) {

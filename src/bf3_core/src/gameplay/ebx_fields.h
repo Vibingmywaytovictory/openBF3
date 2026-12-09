@@ -41,6 +41,7 @@ public:
 	std::string text_or(const EbxStruct &p_s, std::string_view p_field);
 
 	std::string enum_text(const EbxStruct &p_s, std::string_view p_field);
+	int32_t enum_number(const EbxStruct &p_s, std::string_view p_field);
 	Vec3 vec3(const EbxStruct &p_s, std::string_view p_field);
 
 	std::optional<EbxStruct> sub(const EbxStruct &p_s, std::string_view p_field);
