@@ -162,7 +162,8 @@ public:
 	std::vector<uint8_t> take_thrown_out();
 	std::vector<std::pair<uint8_t, sim::Vec3>> take_put_out();
 	void take_hits(Gunplay &r_gunplay, std::vector<sim::weapons::DamageEvent> &r_damage);
-	void run_over(sim::Tick p_tick, size_t p_slot, std::span<const sim::ObstacleContact> p_contacts);
+	void run_over(sim::Tick p_tick, size_t p_slot, std::span<const sim::ObstacleContact> p_contacts,
+			const sim::SoldierState &p_soldier, const sim::MotorParams &p_motor);
 	const sim::VehicleObstacles &obstacles() const { return obstacles_; }
 	std::span<const sim::vehicles::VehicleTarget> targets() const { return targets_; }
 	std::span<const sim::weapons::PackVehicle> pack_vehicles() const { return pack_vehicles_; }
@@ -236,6 +237,7 @@ private:
 	std::array<sim::Tick, net::kMaxSlots> use_ready_{};
 	std::array<uint16_t, net::kMaxSlots> enter_target_{};
 	std::array<sim::Tick, net::kMaxSlots> enter_search_{};
+	std::array<float, net::kMaxSlots> exit_grace_{};
 	const sim::CollisionWorld *collision_ = nullptr;
 	ServerVehicleStats stats_;
 	VehicleGunnery gunnery_;

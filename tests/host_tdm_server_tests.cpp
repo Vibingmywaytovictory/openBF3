@@ -8149,8 +8149,8 @@ TEST_SUITE("host-vehicles-contact") {
 			const sim::weapons::SurfacePair pair = materials.pair_of(k.material);
 			const core::gameplay::DamageRelation relation =
 					materials.relation(pair.property, materials.zone_property(sw::HitZone::Body));
-			const float damage = sim::vehicles::run_over_damage(k.run_over, k.run_over.kill_speed + 0.01f,
-					relation.collision_multiplier, relation.collision_threshold);
+			const float damage = sim::vehicles::run_over_damage(
+					sim::vehicles::kRunOverKillDamage, relation.collision_multiplier, relation.collision_threshold);
 			std::printf("run-over data: %s: kill speed %.1f m/s, normal ignored %d, hull property %u, relation %d "
 						"(multiplier %.3f, threshold %.1f), a kill does %.1f\n",
 					k.blueprint.c_str(), double(k.run_over.kill_speed), int(k.run_over.ignore_normal),
@@ -8159,7 +8159,7 @@ TEST_SUITE("host-vehicles-contact") {
 			CHECK_MESSAGE(k.material.present, k.blueprint);
 			CHECK_MESSAGE(pair.resolved, k.blueprint);
 			CHECK_MESSAGE(relation.present, k.blueprint);
-			CHECK_MESSAGE(k.run_over.kill_speed > 0.0f, k.blueprint);
+			CHECK_MESSAGE(k.run_over.kill_speed == 5.0f, k.blueprint);
 			CHECK_MESSAGE(damage >= level->shared->motor.max_health, k.blueprint);
 			tracked += host::land_tracked(*k.model) ? 1u : 0u;
 			wheeled += host::land_jeep(*k.model) ? 1u : 0u;

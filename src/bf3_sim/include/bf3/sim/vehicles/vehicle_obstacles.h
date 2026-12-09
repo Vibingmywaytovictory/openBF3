@@ -16,6 +16,9 @@ struct ObstacleContact {
 	Vec3 position{};
 	Vec3 normal{};
 	Vec3 velocity{};
+	Vec3 hull_velocity{};
+	Vec3 soldier_velocity{};
+	Vec3 soldier_centre{};
 };
 
 class VehicleObstacles {

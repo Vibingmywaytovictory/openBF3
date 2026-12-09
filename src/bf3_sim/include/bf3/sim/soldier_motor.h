@@ -141,7 +141,8 @@ struct MotorParams {
 	float max_health = 100.0f;
 	uint16_t immortal_ticks = 120;
 	Curve fall_damage_vertical;
-	// STAND-IN: read but not applied, so a horizontal impact does no damage. Settle: a note on DamageAtHorizVelocity.
+	// STAND-IN: applied to vehicle contacts only (notes R16-RQ-roadkill 2), never to the motor's own contacts.
+	// Settle: one soldier collision handler for every contact.
 	Curve fall_damage_horizontal;
 	std::array<PoseParams, kPoseCount> poses{};
 	MotorTuning tuning;

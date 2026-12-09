@@ -72,6 +72,7 @@ core::Status ServerVehicles::rebuild() {
 	enter_search_.fill(0);
 	use_held_.fill(0);
 	seat_held_.fill(0);
+	exit_grace_.fill(0.0f);
 	sent_tick_.reset();
 	stats_.live = 0;
 	if (level_ == nullptr || shapes_ == nullptr || level_->spawners.empty()) {
@@ -227,6 +228,10 @@ void ServerVehicles::vacate(const VehicleSeat &p_seat) {
 }
 
 void ServerVehicles::exit(const VehicleSeat &p_seat) {
+	const uint8_t occupant = vehicles_[p_seat.vehicle].occupants[p_seat.seat];
+	if (occupant < exit_grace_.size()) {
+		exit_grace_[occupant] = sim::vehicles::kRunOverExitGraceSeconds;
+	}
 	vacate(p_seat);
 	ServerVehicle &v = vehicles_[p_seat.vehicle];
 	if (const std::optional<uint8_t> team =
@@ -774,6 +779,11 @@ void ServerVehicles::step_health(sim::Tick p_tick, std::span<const sim::Vec3> p_
 	if (!on()) {
 		return;
 	}
+	// SOURCE: notes R16-RQ-roadkill 3a and its checker (the exit grace counts down by dt every update, floored at 0).
+	// INFERRED: it is set on every seat exit and counts down after the motor steps. Settle: a note on its trigger.
+	for (float &grace : exit_grace_) {
+		grace = std::max(grace - sim::kTickSeconds, 0.0f);
+	}
 	for (size_t i = 0; i < vehicles_.size(); ++i) {
 		ServerVehicle &v = vehicles_[i];
 		if (!v.live) {
@@ -936,12 +946,21 @@ void ServerVehicles::gather(std::span<const sim::weapons::DamageEvent> p_events,
 	}
 }
 
-void ServerVehicles::run_over(sim::Tick p_tick, size_t p_slot, std::span<const sim::ObstacleContact> p_contacts) {
+void ServerVehicles::run_over(sim::Tick p_tick, size_t p_slot, std::span<const sim::ObstacleContact> p_contacts,
+		const sim::SoldierState &p_soldier, const sim::MotorParams &p_motor) {
 	if (!on() || seated(p_slot) || materials_ == nullptr) {
 		return;
 	}
+	const bool grace = p_slot < exit_grace_.size() && exit_grace_[p_slot] > 0.0f;
+	sim::vehicles::SoldierCollisionCurves curves;
+	// SOURCE: notes R16-RQ-roadkill 2 (the curves apply to a soldier that is not AnimationControlled).
+	// STAND-IN: a landing on a hull also runs the motor's landing damage. Settle: one soldier collision handler.
+	if (p_soldier.mode != sim::MoveMode::AnimationControlled) {
+		curves.vertical = &p_motor.fall_damage_vertical;
+		curves.horizontal = &p_motor.fall_damage_horizontal;
+	}
 	const sim::vehicles::RunOverTotal total = sim::vehicles::run_over_total(
-			p_contacts, [&](uint32_t p_hull) -> std::optional<sim::vehicles::RunOverHull> {
+			p_contacts, curves, grace, [&](uint32_t p_hull) -> std::optional<sim::vehicles::RunOverHull> {
 				if (p_hull >= vehicles_.size() || !vehicles_[p_hull].live) {
 					return std::nullopt;
 				}
@@ -962,6 +981,9 @@ void ServerVehicles::run_over(sim::Tick p_tick, size_t p_slot, std::span<const s
 	const uint8_t driver = vehicles_[*total.heaviest].occupants[0];
 	sim::weapons::DamageEvent e;
 	e.time = sim::weapons::tick_start(p_tick);
+	// SOURCE: notes R16-RQ-roadkill credit (the player in the vehicle's first entry).
+	// STAND-IN: with that seat empty the soldier is credited, not the reference the vehicle keeps. Settle: a note on
+	// which player that kept reference holds.
 	e.attacker_slot = driver != net::kNoVehicleOccupant ? driver : uint32_t(p_slot);
 	e.target = uint32_t(p_slot);
 	e.kind = sim::weapons::DamageKind::Direct;

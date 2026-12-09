@@ -42,7 +42,7 @@ public:
 			JPH::CharacterContactSettings &r_settings) override;
 
 private:
-	void record(const JPH::CharacterContact &p_contact);
+	void record(const JPH::CharacterVirtual *p_character, const JPH::CharacterContact &p_contact);
 };
 
 }

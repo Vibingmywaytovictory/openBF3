@@ -327,7 +327,7 @@ struct GameServer::Impl {
 			} else {
 				soldiers.step(i, motor, combat.motor_modifiers(i, motor.params()));
 				if (was_alive && soldier_alive(body.state)) {
-					vehicles.run_over(n, i, motor.obstacle_contacts());
+					vehicles.run_over(n, i, motor.obstacle_contacts(), body.state, motor.params());
 				}
 			}
 			++times.motor_steps;

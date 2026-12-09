@@ -8,20 +8,31 @@
 #include <optional>
 #include <span>
 
+namespace bf3::sim {
+struct Curve;
+}
+
 namespace bf3::sim::vehicles {
 
-// SOURCE: notes R2-A5 C3 (+1000 above the object's threshold).
+// SOURCE: notes R16-RQ-roadkill 3 and its checker (+1000 above the threshold, the 1e-6 gates, the 0.5 s exit grace).
 inline constexpr float kRunOverKillDamage = 1000.0f;
+inline constexpr float kRunOverEpsilon = 1e-6f;
+inline constexpr float kRunOverExitGraceSeconds = 0.5f;
 
 struct RunOverRule {
 	float kill_speed = 0;
 	bool ignore_normal = false;
 };
 
-float run_over_speed(const RunOverRule &p_rule, const Vec3 &p_velocity, const Vec3 &p_normal);
+struct SoldierCollisionCurves {
+	const Curve *vertical = nullptr;
+	const Curve *horizontal = nullptr;
+};
 
-float run_over_damage(
-		const RunOverRule &p_rule, float p_speed, float p_collision_multiplier, float p_collision_threshold);
+float run_over_contact_damage(const RunOverRule &p_rule, const ObstacleContact &p_contact,
+		const SoldierCollisionCurves &p_curves, bool p_exit_grace);
+
+float run_over_damage(float p_damage, float p_collision_multiplier, float p_collision_threshold);
 
 struct RunOverHull {
 	RunOverRule rule;
@@ -34,6 +45,6 @@ struct RunOverTotal {
 	std::optional<uint32_t> heaviest;
 };
 
-RunOverTotal run_over_total(std::span<const ObstacleContact> p_contacts,
-		const std::function<std::optional<RunOverHull>(uint32_t)> &p_hull_of);
+RunOverTotal run_over_total(std::span<const ObstacleContact> p_contacts, const SoldierCollisionCurves &p_curves,
+		bool p_exit_grace, const std::function<std::optional<RunOverHull>(uint32_t)> &p_hull_of);
 }

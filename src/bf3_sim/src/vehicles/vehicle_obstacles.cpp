@@ -143,18 +143,18 @@ bool ObstacleContacts::OnContactValidate(const JPH::CharacterVirtual *, const JP
 	return dropped == nullptr || !world->dropped_hit(*dropped, p_contact.mBodyB, p_contact.mSubShapeIDB);
 }
 
-void ObstacleContacts::OnCharacterContactAdded(
-		const JPH::CharacterVirtual *, const JPH::CharacterContact &p_contact, JPH::CharacterContactSettings &) {
-	record(p_contact);
+void ObstacleContacts::OnCharacterContactAdded(const JPH::CharacterVirtual *p_character,
+		const JPH::CharacterContact &p_contact, JPH::CharacterContactSettings &) {
+	record(p_character, p_contact);
 }
 
-void ObstacleContacts::OnCharacterContactPersisted(
-		const JPH::CharacterVirtual *, const JPH::CharacterContact &p_contact, JPH::CharacterContactSettings &) {
-	record(p_contact);
+void ObstacleContacts::OnCharacterContactPersisted(const JPH::CharacterVirtual *p_character,
+		const JPH::CharacterContact &p_contact, JPH::CharacterContactSettings &) {
+	record(p_character, p_contact);
 }
 
-void ObstacleContacts::record(const JPH::CharacterContact &p_contact) {
-	if (obstacles == nullptr || p_contact.mCharacterB == nullptr) {
+void ObstacleContacts::record(const JPH::CharacterVirtual *p_character, const JPH::CharacterContact &p_contact) {
+	if (obstacles == nullptr || p_contact.mCharacterB == nullptr || p_character == nullptr) {
 		return;
 	}
 	for (const VehicleObstacles::Impl::Proxy &p : obstacles->proxies) {
@@ -167,9 +167,11 @@ void ObstacleContacts::record(const JPH::CharacterContact &p_contact) {
 		c.position = from_jolt(at);
 		c.normal = from_jolt(p_contact.mContactNormal);
 		c.velocity = from_jolt(p.character->GetLinearVelocity() + to_jolt(p.angular).Cross(at - to_jolt(p.com)));
+		c.hull_velocity = from_jolt(p.character->GetLinearVelocity());
+		c.soldier_velocity = from_jolt(p_character->GetLinearVelocity());
+		c.soldier_centre = from_jolt(JPH::Vec3(p_character->GetCenterOfMassTransform().GetTranslation()));
 		contacts.push_back(c);
 		return;
 	}
 }
-
 }

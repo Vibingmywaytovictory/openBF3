@@ -117,20 +117,47 @@ TEST_SUITE("host-vehicles-phys-unit") {
 		CHECK(free > 3.0f);
 	}
 
-	TEST_CASE("vehicles: a run-over kills above the vehicle's KillSoldierCollisionSpeedThreshold along the contact "
-			  "normal, through the material relation's CollisionDamageMultiplier above its threshold") {
-		const sim::vehicles::RunOverRule rule{ 5.0f, false };
-		const sim::Vec3 toward{ 1.0f, 0.0f, 0.0f };
-		CHECK(sim::vehicles::run_over_speed(rule, { 6.0f, 0.0f, 0.0f }, toward) == doctest::Approx(6.0f));
-		CHECK(sim::vehicles::run_over_speed(rule, { 6.0f, 0.0f, 8.0f }, toward) == doctest::Approx(6.0f));
-		CHECK(sim::vehicles::run_over_speed(rule, { -6.0f, 0.0f, 0.0f }, toward) == 0.0f);
-		CHECK(sim::vehicles::run_over_speed({ 5.0f, true }, { 6.0f, 0.0f, 8.0f }, toward) == doctest::Approx(10.0f));
-		CHECK(sim::vehicles::run_over_damage(rule, 5.0f, 1.0f, 0.0f) == 0.0f);
-		CHECK(sim::vehicles::run_over_damage(rule, 5.01f, 1.0f, 0.0f) == sim::vehicles::kRunOverKillDamage);
-		CHECK(sim::vehicles::run_over_damage(rule, 1.3f, 1.0f, 0.0f) == 0.0f);
-		CHECK(sim::vehicles::run_over_damage(rule, 9.0f, 0.5f, 0.0f) == doctest::Approx(500.0f));
-		CHECK(sim::vehicles::run_over_damage(rule, 9.0f, 0.5f, 500.0f) == 0.0f);
-		CHECK(sim::vehicles::run_over_damage(rule, 9.0f, 0.0f, 0.0f) == 0.0f);
+	TEST_CASE("vehicles: notes R16-RQ-roadkill's run-over: the soldier contact curves on the contact velocity, +1000 "
+			  "when the hull's approach speed and the horizontal contact speed both pass "
+			  "KillSoldierCollisionSpeedThreshold, none in the exit grace, then the material relation") {
+		sim::Curve mp;
+		mp.points[0] = { 0.0f, 0.0f };
+		mp.points[1] = { 13.9f, 0.0f };
+		mp.points[2] = { 14.0f, 20.0f };
+		mp.points[3] = { 22.0f, 40.0f };
+		mp.points[4] = { 30.0f, 100.0f };
+		mp.count = 5;
+		const sim::vehicles::SoldierCollisionCurves curves{ &mp, &mp };
+		const sim::vehicles::RunOverRule tank{ 5.0f, false };
+		const auto head_on = [](float p_speed, float p_contact_speed) {
+			sim::ObstacleContact c;
+			c.position = { 0.0f, 1.0f, 0.0f };
+			c.normal = { 1.0f, 0.0f, 0.0f };
+			c.velocity = { p_contact_speed, 0.0f, 0.0f };
+			c.hull_velocity = { p_speed, 0.0f, 0.0f };
+			c.soldier_centre = { 0.3f, 0.9f, 0.0f };
+			return c;
+		};
+		const auto damage = [&](const sim::vehicles::RunOverRule &p_rule, const sim::ObstacleContact &p_c,
+									bool p_grace) {
+			return sim::vehicles::run_over_contact_damage(p_rule, p_c, curves, p_grace);
+		};
+		CHECK(damage(tank, head_on(10.0f, 10.0f), false) == doctest::Approx(1000.0f));
+		CHECK(damage(tank, head_on(4.0f, 4.0f), false) == 0.0f);
+		sim::ObstacleContact brush = head_on(12.0f, 12.0f);
+		const float off = 70.0f * core::kDegToRadF;
+		brush.hull_velocity = { 12.0f * std::cos(off), 0.0f, 12.0f * std::sin(off) };
+		CHECK(damage(tank, brush, false) == 0.0f);
+		CHECK(damage(tank, head_on(15.0f, 15.0f), false) == doctest::Approx(1022.5f));
+		CHECK(damage(tank, head_on(8.0f, 8.0f), true) == 0.0f);
+		sim::ObstacleContact glancing = head_on(6.0f, 1.0f);
+		CHECK(damage({ 5.0f, true }, glancing, false) == 0.0f);
+		CHECK(damage({ 10.0f, false }, head_on(8.0f, 8.0f), false) == 0.0f);
+		CHECK(damage({ 0.0f, false }, head_on(30.0f, 8.0f), false) == 0.0f);
+		CHECK(damage(tank, head_on(0.0f, 16.0f), false) == doctest::Approx(25.0f));
+		CHECK(sim::vehicles::run_over_damage(1000.0f, 0.5f, 0.0f) == doctest::Approx(500.0f));
+		CHECK(sim::vehicles::run_over_damage(1000.0f, 0.5f, 500.0f) == 0.0f);
+		CHECK(sim::vehicles::run_over_damage(1000.0f, 0.0f, 0.0f) == 0.0f);
 	}
 
 	TEST_CASE(
@@ -159,6 +186,8 @@ TEST_SUITE("host-vehicles-phys-unit") {
 			c.slot = p_slot;
 			c.normal = { 1.0f, 0.0f, 0.0f };
 			c.velocity = { p_speed, 0.0f, 0.0f };
+			c.hull_velocity = { p_speed, 0.0f, 0.0f };
+			c.soldier_centre = { 0.3f, 0.9f, 0.0f };
 			return c;
 		};
 		const auto hulls = [](uint32_t p_slot) -> std::optional<sim::vehicles::RunOverHull> {
@@ -174,20 +203,20 @@ TEST_SUITE("host-vehicles-phys-unit") {
 			return std::nullopt;
 		};
 		const sim::ObstacleContact one_hull[] = { contact(1, 6.0f), contact(1, 8.0f), contact(1, 6.0f) };
-		const sim::vehicles::RunOverTotal once = sim::vehicles::run_over_total(one_hull, hulls);
+		const sim::vehicles::RunOverTotal once = sim::vehicles::run_over_total(one_hull, {}, false, hulls);
 		CHECK(once.damage == doctest::Approx(40.0f));
 		REQUIRE(once.heaviest.has_value());
 		CHECK(*once.heaviest == 1u);
 
 		const sim::ObstacleContact two_hulls[] = { contact(1, 6.0f), contact(2, 4.0f), contact(1, 1.0f),
 			contact(3, 9.0f), contact(4, 30.0f) };
-		const sim::vehicles::RunOverTotal both = sim::vehicles::run_over_total(two_hulls, hulls);
+		const sim::vehicles::RunOverTotal both = sim::vehicles::run_over_total(two_hulls, {}, false, hulls);
 		CHECK(both.damage == doctest::Approx(100.0f));
 		REQUIRE(both.heaviest.has_value());
 		CHECK(*both.heaviest == 2u);
 
 		const sim::ObstacleContact slow[] = { contact(1, 4.0f), contact(2, -9.0f), contact(4, 30.0f) };
-		const sim::vehicles::RunOverTotal none = sim::vehicles::run_over_total(slow, hulls);
+		const sim::vehicles::RunOverTotal none = sim::vehicles::run_over_total(slow, {}, false, hulls);
 		CHECK(none.damage == 0.0f);
 		CHECK_FALSE(none.heaviest.has_value());
 	}
@@ -401,7 +430,8 @@ TEST_SUITE("host-vehicles-phys-unit") {
 						for (const sim::ObstacleContact &c : w->motor.obstacle_contacts()) {
 							touch = true;
 							killed = killed ||
-									sim::vehicles::run_over_speed(rule, c.velocity, c.normal) > rule.kill_speed;
+									sim::vehicles::run_over_contact_damage(rule, c, {}, false) >=
+											sim::vehicles::kRunOverKillDamage;
 						}
 						b.com_position[0] += travel;
 						REQUIRE(w->obstacles.place(0, box, b).ok());

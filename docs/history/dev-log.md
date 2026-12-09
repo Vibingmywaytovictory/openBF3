@@ -4080,3 +4080,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Trees: broken trees, stumps and pieces kept across an in-place round restart are tagged STAND-IN at GameServer::restart_round and at host.trees.game's check.
 * Trees: --tree-hits sends once the client's link is up and reports the breaks and part poses the client holds, so net.procs.trees passes with a headless --connect client: 4th M416 round breaks the beech, the shell breaks the stand, the client holds all 7 breaks.
 * Vehicles: a wreck and its crew deaths are credited to the killing hit's player unless he is missing or the driver, then to the vehicle's disabler, else to the driver alone (R16-RQ-wreck).
+* Vehicles: a run-over is the soldier contact curves on the contact velocity plus 1000 when the hull's approach speed toward the soldier and the horizontal contact speed both pass KillSoldierCollisionSpeedThreshold, none within 0.5 s of a seat exit (R16-RQ-roadkill).
