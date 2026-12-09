@@ -1421,10 +1421,14 @@ TEST_SUITE("render-programs") {
 		REQUIRE(bark_material != plan->materials.end());
 		const std::string &bark_code = plan->programs[size_t(bark_material->program)]->translated.code;
 		CHECK(bark_code.find(surface_light_head()) != std::string::npos);
-		CHECK(bark_code.find(surface_light_fragment("NORMAL", false)) != std::string::npos);
+		CHECK(bark_code.find(surface_light_fragment(kSurfaceLightNormal, false)) != std::string::npos);
+		// SOURCE: notes R15-EN-surfaces S5 and S7: the bark's target 3 takes its normal-mapped normal.
+		CHECK(bark_code.find(std::string(kSurfaceLightNormal) + " = normalize(TANGENT * bf3_nm_xy.x") !=
+				std::string::npos);
+		CHECK(bark_code.find(surface_light_fragment("NORMAL", false)) == std::string::npos);
 		CHECK(bark_code.find(surface_light_map_branch()) == std::string::npos);
 		CHECK(bark_code.find(surface_light_vertex()) != std::string::npos);
-		CHECK(leaf_program.code.find(surface_light_fragment("NORMAL", false)) == std::string::npos);
+		CHECK(leaf_program.code.find(surface_light_fragment(kSurfaceLightNormal, false)) == std::string::npos);
 		// SOURCE: notes R15-VG-gbuf3 GV1 and GV2: target 3's 8-bit round trip of PV3's and PV4's E.
 		const std::pair<std::array<float, 3>, std::array<float, 3>> gv[] = {
 			{ { 0.30905f, 0.31768f, 0.25606f }, { 0.30856f, 0.31803f, 0.25578f } },

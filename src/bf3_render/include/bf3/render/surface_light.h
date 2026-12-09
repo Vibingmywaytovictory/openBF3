@@ -33,6 +33,7 @@ inline constexpr std::array<std::string_view, 3> kObjectProbeInstance{ "bf3_obje
 inline constexpr std::string_view kLightMapUvInstance = "bf3_light_map_uv";
 inline constexpr std::string_view kLightMapOffsetInstance = "bf3_light_map_offset";
 inline constexpr uint32_t kTerrainTileTexels = 3;
+inline constexpr std::string_view kSurfaceLightNormal = "bf3_mapped_normal";
 inline constexpr std::string_view kLightMapLumaBinding = "texture_lightMapIrradianceLumaTexture";
 
 enum class EnlightenType : uint8_t {

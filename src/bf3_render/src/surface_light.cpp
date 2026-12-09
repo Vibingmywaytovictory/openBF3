@@ -330,7 +330,6 @@ std::string surface_light_map_branch() {
 // Settle: such a draw read (notes R15-EN-surfaces checker C1 left it unexamined).
 // STAND-IN: a draw no object slot was sampled for (vehicle looks) takes the level's global probe.
 // Settle: per-object slots for the dynamic owners (notes R15-EN-object-probe checker C4 left them unconfirmed).
-// STAND-IN: n is the interpolated normal before NORMAL_MAP. Settle: the program's normal map applied first.
 std::string surface_light_fragment(std::string_view p_normal, bool p_light_map) {
 	const std::string r(kObjectProbeInstance[0]), g(kObjectProbeInstance[1]), b(kObjectProbeInstance[2]);
 	return "\tvec3 bf3_sl_n = normalize((INV_VIEW_MATRIX * vec4(" + std::string(p_normal) +

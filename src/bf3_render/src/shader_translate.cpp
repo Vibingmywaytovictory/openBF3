@@ -2071,11 +2071,27 @@ uniform float roughness_value = 0.6;
 					"\tNORMAL = normalize((VIEW_MATRIX * vec4(o0.xyz * 2.0 - 1.0, 0.0)).xyz);\n" +
 					(probe_ ? light_pass_probe() : std::string());
 		}
+		// SOURCE: notes R15-EN-surfaces S5 and S7, checker C2: target 3 takes the per-pixel normal after normal
+		// mapping.
+		// WHY: Godot maps NORMAL_MAP after fragment(), so the term forms the same mapped normal itself.
+		if (full_surface()) {
+			return "\tALBEDO = o1.xyz * o1.xyz;\n" + gloss +
+					(translucent_ ? light_pass_translucency("o0.w") : std::string()) + "\tvec3 " +
+					std::string(kSurfaceLightNormal) + R"( = NORMAL;
+	if (has_normal) {
+		vec2 bf3_nm = texture(normal_tex, (normal_uv == 1 ? UV2 : UV) * normal_scale).rg;
+		NORMAL_MAP = vec3(bf3_nm, 1.0);
+		vec2 bf3_nm_xy = bf3_nm * 2.0 - 1.0;
+		)" + std::string(kSurfaceLightNormal) +
+					R"( = normalize(TANGENT * bf3_nm_xy.x + BINORMAL * bf3_nm_xy.y +
+				NORMAL * sqrt(max(0.0, 1.0 - dot(bf3_nm_xy, bf3_nm_xy))));
+	}
+)" + surface_light_fragment(kSurfaceLightNormal, request_.light_map_variant);
+		}
 		if (request_.target == ProgramTarget::Deferred) {
 			return "\tALBEDO = o1.xyz * o1.xyz;\n" + gloss +
 					(translucent_ ? light_pass_translucency("o0.w") : std::string()) +
 					(probe_ ? light_pass_probe() : std::string()) +
-					(full_surface() ? surface_light_fragment("NORMAL", request_.light_map_variant) : std::string()) +
 					R"(	if (has_normal) {
 		NORMAL_MAP = vec3(texture(normal_tex, (normal_uv == 1 ? UV2 : UV) * normal_scale).rg, 1.0);
 	}
