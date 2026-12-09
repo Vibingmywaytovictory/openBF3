@@ -1363,6 +1363,10 @@ const sim::weapons::WeaponTable *GameServer::vehicle_weapon_table() const {
 	return impl_->vehicles.gunnery().table();
 }
 
+bool GameServer::vehicle_jammed(uint16_t p_spawner) const {
+	return impl_->vehicles.jammed(p_spawner);
+}
+
 net::VehicleSpotRow GameServer::vehicle_spot_row(uint16_t p_vehicle) const {
 	const Impl &m = *impl_;
 	if (!m.combat.on() || m.spotting.vehicle_target(p_vehicle) == nullptr) {

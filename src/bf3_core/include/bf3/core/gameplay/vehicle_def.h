@@ -87,6 +87,14 @@ struct VehicleTurretDef {
 	float sound_start_rpm = 0, sound_stop_rpm = 0;
 };
 
+struct VehicleSmokeJammingDef {
+	bool enabled = false;
+	float jamming_time = 0;
+	float min_radius = 0;
+	float max_radius = 0;
+	bool report_on_start_position = false;
+};
+
 struct VehicleWeaponDef {
 	std::string damage_giver_name;
 	std::string firing;
@@ -106,6 +114,7 @@ struct VehicleWeaponDef {
 	uint32_t item_hash = 0;
 	std::string fire_input_action;
 	LockingWeapon painter;
+	VehicleSmokeJammingDef smoke_jamming;
 };
 
 struct VehicleSeatDef {

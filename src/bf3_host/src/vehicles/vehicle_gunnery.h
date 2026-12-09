@@ -75,6 +75,7 @@ public:
 	std::span<const sim::weapons::DamageEvent> vehicle_damage() const { return vehicle_damage_; }
 	const VehicleGunneryStats &stats() const { return stats_; }
 	std::span<const sim::weapons::ShotEvent> interval_shots() const { return interval_shots_; }
+	std::vector<std::pair<size_t, size_t>> take_countermeasures() { return std::exchange(countermeasures_, {}); }
 	std::optional<net::OwnSeatWeapon> seat_weapon(
 			size_t p_vehicle, const LevelVehicleKind &p_kind, uint8_t p_seat, uint8_t p_occupant) const;
 	void end_snapshot_interval() { interval_shots_.clear(); }
@@ -95,6 +96,7 @@ private:
 	sim::weapons::WeaponTickOutput tick_out_;
 	std::vector<sim::weapons::ShotEvent> interval_shots_;
 	std::vector<std::pair<sim::weapons::DetonationEvent, size_t>> muzzle_blasts_;
+	std::vector<std::pair<size_t, size_t>> countermeasures_;
 	VehicleGunneryStats stats_;
 };
 

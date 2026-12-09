@@ -64,6 +64,7 @@ struct ServerVehicleStats {
 	uint64_t run_overs = 0;
 	uint64_t water_hits = 0;
 	uint64_t water_throw_outs = 0;
+	uint64_t smoke_jams = 0;
 };
 
 // STAND-IN: an exploded vehicle stays on the wire for 6 ticks so every client sees it explode. Settle: a note on how long
@@ -117,6 +118,9 @@ struct ServerVehicle {
 	std::array<std::optional<sim::Tick>, net::kMaxVehicleSeats> player_left{};
 	sim::VehicleState wreck{};
 	uint8_t lock_warning = 0;
+	sim::Tick jam_start = 0;
+	core::gameplay::VehicleSmokeJammingDef jamming;
+	sim::Vec3 jam_at{};
 };
 
 EntryVehicle entry_vehicle(const ServerVehicle &p_vehicle);
@@ -177,6 +181,7 @@ public:
 	std::span<const sim::weapons::SweepSource> seat_sweeps() const { return seat_sweeps_; }
 	std::span<const sim::weapons::SweepSubject> sweep_subjects() const { return sweep_subjects_; }
 	void set_lock_warnings(std::span<const LockWarned> p_warnings);
+	bool jammed(size_t p_vehicle) const;
 	bool hidden_crew(size_t p_slot) const;
 	const VehicleGunnery &gunnery() const { return gunnery_; }
 	void end_gunnery_interval() { gunnery_.end_snapshot_interval(); }
@@ -262,6 +267,7 @@ private:
 	std::vector<sim::weapons::PainterSource> seat_painters_;
 	std::vector<sim::weapons::SweepSource> seat_sweeps_;
 	std::vector<sim::weapons::SweepSubject> sweep_subjects_;
+	sim::Tick now_ = 0;
 	std::vector<VehicleStrike> strikes_;
 	std::vector<sim::weapons::DamageEvent> crew_kills_;
 	std::vector<sim::weapons::DamageEvent> run_overs_;

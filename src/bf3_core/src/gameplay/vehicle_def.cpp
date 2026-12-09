@@ -587,6 +587,19 @@ Result<VehicleDef> read_vehicle_def(
 				}
 				w.painter = *painter;
 			}
+			for (const EbxInstance &jc : follow_all(budget, p_db, d, "Components")) {
+				const std::optional<EbxValue> sv =
+						jc.is_a("JammingComponentData") ? jc.data().get("SmokeJamming") : std::nullopt;
+				const std::optional<EbxStruct> s = sv ? sv->as_struct() : std::nullopt;
+				if (s && boolean(*s, "EnableSmokeJamming").value_or(false)) {
+					w.smoke_jamming.enabled = true;
+					w.smoke_jamming.jamming_time = static_cast<float>(number_or(*s, "JammingTime", 0));
+					w.smoke_jamming.min_radius = static_cast<float>(number_or(*s, "MinRadius", 0));
+					w.smoke_jamming.max_radius = static_cast<float>(number_or(*s, "MaxRadius", 0));
+					w.smoke_jamming.report_on_start_position =
+							boolean(*s, "ReportJammedBasedOnStartPosition").value_or(false);
+				}
+			}
 			w.classification = text(budget, d, "Classification");
 			w.seat = seat_index(layout.seat_of(at));
 			w.turret = turret_index(layout.aiming(at));

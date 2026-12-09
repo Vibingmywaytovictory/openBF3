@@ -159,6 +159,9 @@ void VehicleGunnery::fire(sim::Tick p_tick, size_t p_vehicle, const LevelVehicle
 				++stats_.refused;
 			}
 			const sw::ShotEvent &shot = tick_out_.shots[i];
+			if (weapon.on_countermeasure) {
+				countermeasures_.emplace_back(p_vehicle, w);
+			}
 			// INFERRED: a ShotConfigData.MuzzleExplosion goes off at the muzzle with each shot, owned by the shooter
 			// (the M1A2 smoke launcher's unspot round, notes R16-GD-smoke DATA). Settle: a note on MuzzleExplosion.
 			if (table_->def(shot.def, shot.variant).muzzle.present) {

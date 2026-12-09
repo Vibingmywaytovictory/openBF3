@@ -9239,6 +9239,12 @@ TEST_SUITE("host-vehicles-smoke") {
 		std::printf("smoke: the tank stayed Unspottable %u ticks (%.2f s)\n", unsigned(lasted),
 				double(lasted) / double(sim::kSimHz));
 		CHECK(double(lasted) / double(sim::kSimHz) == doctest::Approx(4.0).epsilon(0.05));
+		CHECK(m->server.vehicle_jammed(spawner));
+		REQUIRE(m->until([&] { return !m->server.vehicle_jammed(spawner); }, 600));
+		const sim::Tick jammed = m->now() - unspotted;
+		std::printf("smoke: the tank's lock signature stayed 0 for %u ticks (%.2f s) after the smoke\n",
+				unsigned(jammed), double(jammed) / double(sim::kSimHz));
+		CHECK(double(jammed) / double(sim::kSimHz) == doctest::Approx(7.0).epsilon(0.05));
 		CHECK(m->rules().stats().runtime_faults == 0u);
 	}
 }

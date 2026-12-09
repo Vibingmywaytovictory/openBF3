@@ -184,6 +184,7 @@ void ServerVehicles::spawn_due(sim::Tick p_tick, const sim::logic::RoundNatives 
 		++v.generation;
 		++v.spawned;
 		v.command = sim::VehicleCommand();
+		v.jamming = {};
 		v.occupants.fill(net::kNoVehicleOccupant);
 		v.seen = v.occupants;
 		v.seen_bot = {};
@@ -641,6 +642,8 @@ void ServerVehicles::refresh_targets() {
 		lock.position = hull(i).trans;
 		lock.aim = hull_centre(i);
 		lock.occupied = t.crew_count > 0;
+		// SOURCE: notes R2-G5 C and its checker (a jammed vehicle's lock signature is 0 for every lock type).
+		lock.lockable = lock.lockable && !jammed(i);
 		lock_candidates_.push_back(lock);
 		// SOURCE: notes R16-GD-tugs B2 and its checker (every server controllable is a sweep candidate, vehicles too,
 		// with its team and speed).
@@ -1195,7 +1198,44 @@ core::Status ServerVehicles::step(sim::Tick p_tick, uint64_t p_weapon_seed, cons
 		add_seat_sensors(slot, kind, h);
 		gunnery_.fire(p_tick, slot, kind, v.armament, h, v.occupants, v.seat_commands, p_weapon_seed);
 	}
+	now_ = p_tick;
+	// SOURCE: notes R2-G5 C and its checker (the smoke deploy starts the jam timer at SmokeJammingData.JammingTime
+	// and stores the deploy position, when EnableSmokeJamming is set).
+	for (const auto &[vehicle, weapon] : gunnery_.take_countermeasures()) {
+		const LevelVehicleKind &kind = level_->kinds[level_->spawners[vehicle].kind];
+		if (kind.armament == nullptr || weapon >= kind.armament->weapons.size()) {
+			continue;
+		}
+		const size_t source = kind.armament->weapons[weapon].source;
+		if (source < kind.weapons.size() && kind.weapons[source].smoke_jamming.enabled) {
+			ServerVehicle &v = vehicles_[vehicle];
+			v.jamming = kind.weapons[source].smoke_jamming;
+			v.jam_start = p_tick;
+			v.jam_at = hull(vehicle).trans;
+			++stats_.smoke_jams;
+		}
+	}
 	return s;
+}
+
+// SOURCE: notes R2-G5 C and its checker (while the timer runs the radius shrinks from MaxRadius to MinRadius; with
+// ReportJammedBasedOnStartPosition the vehicle is jammed only within it of the deploy position, else always).
+bool ServerVehicles::jammed(size_t p_vehicle) const {
+	if (p_vehicle >= vehicles_.size() || !vehicles_[p_vehicle].live || !vehicles_[p_vehicle].jamming.enabled) {
+		return false;
+	}
+	const ServerVehicle &v = vehicles_[p_vehicle];
+	const float left = v.jamming.jamming_time - float(now_ - v.jam_start) * sim::kTickSeconds;
+	if (!(left > 0.0f) || !(v.jamming.jamming_time > 0.0f)) {
+		return false;
+	}
+	if (!v.jamming.report_on_start_position) {
+		return true;
+	}
+	const float r =
+			left / v.jamming.jamming_time * (v.jamming.max_radius - v.jamming.min_radius) + v.jamming.min_radius;
+	const sim::Vec3 d = core::vec::sub(hull(p_vehicle).trans, v.jam_at);
+	return core::vec::dot(d, d) <= r * r;
 }
 
 std::optional<net::OwnSeatWeapon> ServerVehicles::own_seat_weapon(size_t p_slot) const {
