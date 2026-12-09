@@ -4422,6 +4422,121 @@ TEST_SUITE("host-tdm-conquest") {
 		CHECK(m->rules().stats().squad_spawns == 1u);
 	}
 
+	TEST_CASE("conquest: no squad spawn on a mate in a combat area's countdown (notes R16-RQ-squadspawn C1, TV4); back "
+			  "inside with his back to the area's edge, the search skips the candidates outside every area of his "
+			  "team (D g)") {
+		tdm::TdmLevel *level = tdm::load_conquest_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		std::unique_ptr<Match> m = start_match(*level, true, 67u, 0, 2);
+		std::vector<tdm::ScriptedPeer *> peers;
+		for (const char *name : { "alpha", "bravo", "charlie", "delta", "echo" }) {
+			peers.push_back(&m->join(name));
+			peers.back()->ready();
+		}
+		REQUIRE(wait_in_round(*m));
+		for (tdm::ScriptedPeer *q : peers) {
+			q->spawn_request(1, 0);
+		}
+		REQUIRE(m->until(
+				[&] {
+					return std::all_of(peers.begin(), peers.end(),
+							[&](tdm::ScriptedPeer *q) { return is_alive(m->state(q->slot())); });
+				},
+				240));
+		m->ticks(20);
+		tdm::ScriptedPeer *dead = nullptr, *mate = nullptr;
+		for (tdm::ScriptedPeer *q : peers) {
+			for (tdm::ScriptedPeer *r : peers) {
+				const net::PlayerRow *a = m->row(q->slot()), *b = m->row(r->slot());
+				REQUIRE(a != nullptr);
+				REQUIRE(b != nullptr);
+				if (dead == nullptr && q != r && a->team == b->team && a->squad != 0 && a->squad == b->squad) {
+					dead = q;
+					mate = r;
+				}
+			}
+		}
+		REQUIRE(dead != nullptr);
+		const uint8_t team = m->rules().team_of(uint8_t(mate->slot()));
+		const sim::logic::ConquestParams &params = *level->shared->logic_natives->conquest;
+		const auto inside = [&](float p_x, float p_z) {
+			for (const sim::logic::ConquestAreaData &a : params.areas) {
+				if (a.polygon.size() >= 3u && (!a.params.team_specific || a.params.team == team) &&
+						sim::logic::polygon_contains(a.polygon, p_x, p_z)) {
+					return true;
+				}
+			}
+			return false;
+		};
+		const sim::SoldierState first = *m->state(mate->slot());
+		const sim::Vec3 start = first.position;
+		REQUIRE(inside(start[0], start[2]));
+		const float behind_x = -std::sin(sim::yaw_radians(first.yaw)),
+					behind_z = -std::cos(sim::yaw_radians(first.yaw));
+		const auto behind = [&](float p_d) {
+			return ground_at(*m->world, start[0] + behind_x * p_d, start[2] + behind_z * p_d, start[1] + 300.0f);
+		};
+		float edge = 0.0f;
+		while (inside(start[0] + behind_x * (edge + 0.25f), start[2] + behind_z * (edge + 0.25f)) && edge < 4000.0f) {
+			edge += 0.25f;
+		}
+		REQUIRE(edge < 4000.0f);
+
+		m->server.on_receive(dead->peer(), net::kChannelReliable, net::encode_suicide_request());
+		m->ticks(3);
+		REQUIRE_FALSE(is_alive(m->state(dead->slot())));
+		const uint32_t earliest = m->rules().earliest_respawn(uint8_t(dead->slot()));
+		REQUIRE(m->until([&] { return m->now() >= earliest; }, 1200));
+		const uint8_t choice = host::squad_spawn_choice(dead->players, uint8_t(dead->slot()), uint8_t(mate->slot()));
+		REQUIRE(choice != 0);
+
+		const sim::Vec3 out = behind(edge + 40.0f);
+		REQUIRE_FALSE(inside(out[0], out[2]));
+		m->teleport(*mate, out, first.yaw);
+		m->ticks(2);
+		const uint64_t refused = m->rules().stats().refused[size_t(host::SpawnRefusal::SquadMate)];
+		dead->spawn_request(1, choice);
+		m->ticks(30);
+		const bool spawned_on_deserter = is_alive(m->state(dead->slot()));
+		const uint64_t refused_after = m->rules().stats().refused[size_t(host::SpawnRefusal::SquadMate)];
+
+		const sim::Vec3 near_edge = behind(edge - 0.6f);
+		REQUIRE(inside(near_edge[0], near_edge[2]));
+		m->teleport(*mate, near_edge, first.yaw);
+		m->ticks(2);
+		const sim::SoldierState back = *m->state(mate->slot());
+		const float yaw = sim::yaw_radians(back.yaw);
+		const sim::Vec3 right{ std::cos(yaw), 0.0f, -std::sin(yaw) };
+		const sim::Vec3 forward{ std::sin(yaw), 0.0f, std::cos(yaw) };
+		const auto candidate = [&](size_t p_i) {
+			const std::array<float, 2> &o = sim::kSquadSpawnOffsets[p_i];
+			return add(back.position, o[0] * right[0] + o[1] * forward[0], 0.0f, o[0] * right[2] + o[1] * forward[2]);
+		};
+		REQUIRE_FALSE(inside(candidate(0)[0], candidate(0)[2]));
+		size_t first_inside = 0;
+		while (first_inside < sim::kSquadSpawnOffsets.size() &&
+				!inside(candidate(first_inside)[0], candidate(first_inside)[2])) {
+			++first_inside;
+		}
+		REQUIRE(first_inside < sim::kSquadSpawnOffsets.size());
+		dead->spawn_request(1, choice);
+		REQUIRE(m->until([&] { return is_alive(m->state(dead->slot())); }, 240));
+		const sim::Vec3 at = m->state(dead->slot())->position;
+		const float from_candidate = core::vec::horizontal_distance(at, candidate(first_inside));
+		std::printf("conquest: a squad spawn on a mate outside the area: spawned %d, refusals %llu -> %llu; on him "
+					"0.6 m inside the edge, his back to it: candidates 0..%zu outside the area, spawned %.2f m from "
+					"candidate %zu\n",
+				int(spawned_on_deserter), (unsigned long long)refused, (unsigned long long)refused_after,
+				first_inside - 1u, double(from_candidate), first_inside);
+		CHECK_FALSE(spawned_on_deserter);
+		CHECK(refused_after == refused + 1u);
+		CHECK(from_candidate < 0.35f);
+		CHECK(inside(at[0], at[2]));
+		CHECK(m->rules().stats().squad_spawns == 1u);
+	}
+
 	TEST_CASE("conquest: a revive costs no ticket, a redeploy costs one (M-CQ2 rule 4)") {
 		tdm::TdmLevel *level = tdm::load_conquest_level_once();
 		if (level == nullptr) {
