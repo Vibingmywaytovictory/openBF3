@@ -505,6 +505,70 @@ TEST_SUITE("logic-conquest") {
 		CHECK(c.stats().strikes == 1);
 	}
 
+	TEST_CASE("logic.conquest: MP_007 ConquestSmall0's combat-area test for a squad spawn: a point inside only one "
+			  "team's area counts for that team alone, and not while the area is disabled (notes R16-RQ-squadspawn D "
+			  "g)") {
+		test::Mounted *mount = test::shared_mount_or_skip();
+		if (mount == nullptr) {
+			return;
+		}
+		const std::optional<ConquestLevel> l = load_conquest(*mount, "MP_007", "ConquestSmall0");
+		Match m = start_match(*l);
+		ConquestNatives &c = *m.natives->conquest();
+		const auto inside_other = [&](const ConquestAreaData &p_area, float p_x, float p_z) {
+			for (const ConquestAreaData &a : l->params->areas) {
+				if (&a != &p_area && a.polygon.size() >= 3u && polygon_contains(a.polygon, p_x, p_z)) {
+					return true;
+				}
+			}
+			return false;
+		};
+		size_t checked = 0;
+		for (const ConquestAreaData &a : l->params->areas) {
+			if (!a.params.team_specific || a.polygon.size() < 3u || (a.params.team != 1 && a.params.team != 2)) {
+				continue;
+			}
+			std::optional<sim::Vec3> only;
+			for (const std::array<float, 2> &v : a.polygon) {
+				for (const float f : { 0.05f, 0.2f }) {
+					float cx = 0.0f, cz = 0.0f;
+					for (const std::array<float, 2> &w : a.polygon) {
+						cx += w[0] / float(a.polygon.size());
+						cz += w[1] / float(a.polygon.size());
+					}
+					const float x = v[0] + f * (cx - v[0]), z = v[1] + f * (cz - v[1]);
+					if (!only && polygon_contains(a.polygon, x, z) && !inside_other(a, x, z)) {
+						only = sim::Vec3{ x, 0.0f, z };
+					}
+				}
+			}
+			REQUIRE(only.has_value());
+			if (!only) {
+				continue;
+			}
+			const uint8_t own = a.params.team, other = uint8_t(3 - own);
+			const bool own_before = c.in_combat_area(*only, own), other_before = c.in_combat_area(*only, other);
+			LogicEffect off;
+			off.node = a.node;
+			off.port = core::gameplay::logic_port::kDisable;
+			REQUIRE(c.effect(off, *m.runtime).ok());
+			const bool own_disabled = c.in_combat_area(*only, own);
+			LogicEffect on = off;
+			on.port = core::gameplay::logic_port::kEnable;
+			REQUIRE(c.effect(on, *m.runtime).ok());
+			std::printf("logic.conquest: a point inside only team %u's area at (%.1f, %.1f): for team %u %d, for team "
+						"%u %d, for team %u with the area disabled %d\n",
+					unsigned(own), double((*only)[0]), double((*only)[2]), unsigned(own), int(own_before),
+					unsigned(other), int(other_before), unsigned(own), int(own_disabled));
+			CHECK(own_before);
+			CHECK_FALSE(other_before);
+			CHECK_FALSE(own_disabled);
+			CHECK(c.in_combat_area(*only, own));
+			++checked;
+		}
+		CHECK(checked == 2u);
+	}
+
 	TEST_CASE("logic.conquest: the server settings: GameModeCounterModifier 2 doubles the tickets, IsDesertingAllowed "
 			  "tracks nobody, DisableTicketBleed holds the tickets and SuperFastBleed bleeds 100 times faster") {
 		test::Mounted *mount = test::shared_mount_or_skip();
