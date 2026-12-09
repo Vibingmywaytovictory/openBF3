@@ -195,6 +195,29 @@ TEST_SUITE("weapons-unit") {
 		CHECK(probe(reference + 0.3f, true).found);
 	}
 
+	TEST_CASE("supported shooting: R16-WH-bipod B2 the vertical ray finds the top of the object the face ray hit, "
+			  "not a thin plate of another object lying on it") {
+		const float reference = 1.4f;
+		const float top = reference + 0.3f;
+		std::vector<bf3::sim::StaticTriangle> tris;
+		sim_world_test::add_floor(tris, -10.0f, -10.0f, 10.0f, 10.0f, 0.0f);
+		add_box(tris, 0.6f, 1.0f, top);
+		for (size_t i = 2; i < tris.size(); ++i) {
+			tris[i].object = 1;
+		}
+		const size_t plate = tris.size();
+		sim_world_test::add_floor(tris, -2.0f, 0.6f, 2.0f, 1.0f, top + 0.02f);
+		for (size_t i = plate; i < tris.size(); ++i) {
+			tris[i].object = 2;
+		}
+		const std::unique_ptr<bf3::sim::CollisionWorld> world = sim_world_test::world_of(sim_world_test::build(tris));
+		sw::SupportFrame frame;
+		frame.reference_height = reference;
+		const SupportProbe p = sw::probe_support(*world, bf3::sim::query_mask::kAll, retail_params(), frame);
+		REQUIRE(p.found);
+		CHECK(p.point.y == doctest::Approx(top).epsilon(0.001));
+	}
+
 	TEST_CASE("supported shooting: TV3 prone on flat ground supports 0.6 m ahead with the full swing") {
 		const std::unique_ptr<bf3::sim::CollisionWorld> flat = ground_and_box(0.0f, false);
 		sw::SupportFrame frame;

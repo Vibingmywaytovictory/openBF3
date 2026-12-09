@@ -128,6 +128,41 @@ private:
 	Base &inner_;
 };
 
+// INFERRED: a hit's object is its placed object, else its terrain, else its cooked tile and layer (geometry with no
+// object merges per tile). Settle: how the level's Havok static bodies group the triangles.
+bool same_body(const StaticHit &p_a, const StaticHit &p_b) {
+	if (p_a.object != kNoStaticObject || p_b.object != kNoStaticObject) {
+		return p_a.object == p_b.object;
+	}
+	if (p_a.terrain != kNoStaticTerrain || p_b.terrain != kNoStaticTerrain) {
+		return p_a.terrain == p_b.terrain;
+	}
+	return p_a.tile == p_b.tile && p_a.layer == p_b.layer;
+}
+
+class OnBody final : public JPH::CastRayCollector {
+public:
+	OnBody(const CollisionWorld::Impl &p_world, const StaticHit &p_body) : world_(p_world), body_(p_body) {}
+	void AddHit(const JPH::RayCastResult &p_hit) override {
+		if (p_hit.mFraction >= GetEarlyOutFraction()) {
+			return;
+		}
+		StaticHit h;
+		world_.describe_hit(p_hit.mBodyID, p_hit.mSubShapeID2, h);
+		if (same_body(h, body_)) {
+			hit = p_hit;
+			had = true;
+			UpdateEarlyOutFraction(p_hit.mFraction);
+		}
+	}
+	JPH::RayCastResult hit;
+	bool had = false;
+
+private:
+	const CollisionWorld::Impl &world_;
+	const StaticHit &body_;
+};
+
 template <class Base, class Run> void collect(const CollisionWorld::Impl &p_world, Base &r_collector, Run &&p_run) {
 	const std::shared_ptr<const StaticDrops::Set> set = p_world.dropped();
 	if (set == nullptr) {
@@ -430,6 +465,39 @@ bool CollisionWorld::ray_any(const Vec3 &p_origin, const Vec3 &p_delta, uint32_t
 				w.object_filter(p_mask), w.body_filter, w.shape_filter);
 	});
 	return collector.HadHit();
+}
+
+// SOURCE: notes R16-WH-bipod B2 (the support's vertical ray is cast against the object the face ray hit only).
+bool CollisionWorld::ray_on(
+		const Vec3 &p_origin, const Vec3 &p_delta, uint32_t p_mask, const StaticHit &p_body, StaticHit *r_hit) const {
+	const Impl &w = *impl_;
+	if (!finite(p_origin) || !finite(p_delta)) {
+		return false;
+	}
+	const JPH::Vec3 delta = to_jolt(p_delta);
+	if (delta.LengthSq() <= 0.0f) {
+		return false;
+	}
+	const JPH::RRayCast cast(JPH::RVec3(to_jolt(p_origin)), delta);
+	JPH::RayCastSettings settings;
+	settings.SetBackFaceMode(JPH::EBackFaceMode::CollideWithBackFaces);
+	OnBody collector(w, p_body);
+	collect<JPH::CastRayCollector>(w, collector, [&](JPH::CastRayCollector &r_c) {
+		w.system->GetNarrowPhaseQueryNoLock().CastRay(cast, settings, r_c, w.broadphase_filter(p_mask),
+				w.object_filter(p_mask), w.body_filter, w.shape_filter);
+	});
+	if (!collector.had) {
+		return false;
+	}
+	if (r_hit != nullptr) {
+		const JPH::RayCastResult &hit = collector.hit;
+		*r_hit = StaticHit();
+		w.describe_hit(hit.mBodyID, hit.mSubShapeID2, *r_hit);
+		r_hit->fraction = hit.mFraction;
+		r_hit->position = from_jolt(to_jolt(p_origin) + delta * hit.mFraction);
+		r_hit->normal = from_jolt(face_normal(w, hit.mBodyID, hit.mSubShapeID2, -delta, to_jolt(r_hit->position)));
+	}
+	return true;
 }
 
 bool CollisionWorld::sweep_capsule(const Vec3 &p_feet, float p_radius, float p_height, const Vec3 &p_delta, uint32_t p_mask, StaticHit *r_hit) const {

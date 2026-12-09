@@ -49,6 +49,9 @@ public:
 
 	bool ray_any(const Vec3 &p_origin, const Vec3 &p_delta, uint32_t p_mask) const;
 
+	bool ray_on(const Vec3 &p_origin, const Vec3 &p_delta, uint32_t p_mask, const StaticHit &p_body,
+			StaticHit *r_hit = nullptr) const;
+
 	bool sweep_capsule(const Vec3 &p_feet, float p_radius, float p_height, const Vec3 &p_delta, uint32_t p_mask, StaticHit *r_hit = nullptr) const;
 
 	bool overlap_capsule(const Vec3 &p_feet, float p_radius, float p_height, uint32_t p_mask, float p_tolerance = 0.0f) const;

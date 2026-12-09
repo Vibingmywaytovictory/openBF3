@@ -150,16 +150,14 @@ SupportProbe probe_support(const CollisionWorld &p_world, uint32_t p_mask, const
 	}
 	const Vec3 past = core::vec::add(face->position, core::vec::scale(forward, kSupportFacePush));
 	const Vec3 top_from{ past.x, reference.y + rays.above_offset, past.z };
-	// INFERRED: the vertical ray takes any static hit, where the notes cast it against the object the face ray hit.
-	// Settle: per-object rays in the collision world.
-	const std::optional<StaticHit> top = first_hit(p_world, p_mask, top_from, past);
-	if (!top) {
+	StaticHit top_hit;
+	if (!p_world.ray_on(top_from, core::vec::sub(past, top_from), p_mask, *face, &top_hit)) {
 		return {};
 	}
 	// INFERRED: the swing returns towards the lifted probe reference, as for prone it returns to the lifted soldier
 	// point. Settle: R16-WH-bipod's unidentified probe reference.
-	return accept(top->position, lifted(reference, kSupportLift),
-			core::vec::horizontal_distance(top->position, p_frame.feet), p_params.max_yaw_deg, blocked);
+	return accept(top_hit.position, lifted(reference, kSupportLift),
+			core::vec::horizontal_distance(top_hit.position, p_frame.feet), p_params.max_yaw_deg, blocked);
 }
 
 void step_supported_shooting(SupportState &r_state, const SupportInput &p_input) {
