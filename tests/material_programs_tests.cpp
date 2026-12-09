@@ -1600,6 +1600,39 @@ TEST_SUITE("render-programs") {
 		CHECK(light_map_shaders == 52);
 		CHECK(mapped_draws > 0);
 		CHECK(unmapped_draws == 0);
+		// SOURCE: notes R15-EN-surfaces S1: an entry matches only a placement with the same 1 cm / 0.01 key.
+		// INFERRED: BF3 misses MP_007's 8 entries no placement matches too. Settle: BF3's composed placements compared.
+		std::vector<size_t> entry_uses(maps.instances.size(), 0);
+		for (const SceneInstancePlan &inst : plan->instances) {
+			if (inst.light_map >= 0) {
+				++entry_uses[size_t(inst.light_map)];
+			}
+		}
+		size_t unmatched_entries = 0;
+		float nearest_unmatched = 1e9f;
+		for (size_t e = 0; e < maps.instances.size(); ++e) {
+			if (entry_uses[e] != 0) {
+				continue;
+			}
+			++unmatched_entries;
+			const bf3::core::Vec3 &at = maps.instances[e].rows[3];
+			float nearest = 1e9f;
+			for (const SceneInstancePlan &inst : plan->instances) {
+				if (plan->meshes[inst.mesh].asset == maps.instances[e].mesh) {
+					const bf3::core::Vec3 &t = inst.transform.trans;
+					nearest = std::min(nearest,
+							std::sqrt((t.x - at.x) * (t.x - at.x) + (t.y - at.y) * (t.y - at.y) +
+									(t.z - at.z) * (t.z - at.z)));
+				}
+			}
+			nearest_unmatched = std::min(nearest_unmatched, nearest);
+			std::printf(
+					"render.programs MP_007 light-map entry %zu at (%.3f, %.3f, %.3f) unmatched: nearest placement of "
+					"its mesh %.3f m away\n",
+					e, double(at.x), double(at.y), double(at.z), double(nearest));
+		}
+		CHECK(unmatched_entries == 8);
+		CHECK(nearest_unmatched >= 0.005f);
 		// SOURCE: notes R15-EN-surfaces S2: the light maps' own gates (Enable, mode, LightMapsEnable, the textures)
 		// decide a light-mapped draw, not LightProbeEnable.
 		const std::string map_branch = surface_light_map_branch();
