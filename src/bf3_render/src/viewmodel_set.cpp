@@ -792,6 +792,11 @@ core::Result<std::unique_ptr<ViewmodelSet>> load_viewmodel_set(ViewmodelSources 
 	} else {
 		set->notes.push_back(reach.error().message + " (the hands are not held on the weapon)");
 	}
+	if (core::Result<anim::LagTable> lag = anim::read_weapon_lag_table(ant)) {
+		set->lag_table = std::move(*lag);
+	} else {
+		set->notes.push_back(lag.error().message + " (the 1p weapon does not lag)");
+	}
 	const anim::LocalPose rest = anim::rest_pose(set->rig);
 
 	set->arms.mesh = p_spec.arms_mesh;
@@ -967,6 +972,9 @@ core::Result<std::unique_ptr<ViewmodelSet>> load_viewmodel_set(ViewmodelSources 
 		if (locomotion_ant_ref && *locomotion_ant_ref >= 0 && *locomotion_ant_ref <= int64_t(UINT32_MAX)) {
 			load_viewmodel_locomotion(ant, set->rig, uint32_t(*locomotion_ant_ref), item, set->notes);
 			item.weapon_ant_ref = uint32_t(*locomotion_ant_ref);
+			if (const core::Result<uint32_t> type = anim::weapon_type_index(ant, uint32_t(*locomotion_ant_ref))) {
+				item.lag_weapon_type = *type;
+			}
 			if (vault) {
 				load_viewmodel_vault(ant, set->rig, *vault, uint32_t(*locomotion_ant_ref), item, set->notes);
 			}

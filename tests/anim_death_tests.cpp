@@ -3,8 +3,10 @@
 #include "bf3/anim/clip_asset.h"
 #include "bf3/anim/crowd_clips.h"
 #include "bf3/anim/death_anim.h"
+#include "bf3/anim/move_group.h"
 #include "bf3/anim/pose.h"
 #include "bf3/anim/pose_math.h"
+#include "bf3/anim/weapon_lag.h"
 #include "bf3/core/ant/ant_install_source.h"
 #include "bf3/core/install.h"
 #include "bf3/core/install_reader.h"
@@ -360,5 +362,43 @@ TEST_SUITE("anim-death") {
 		for (size_t j = 0; j < again.size(); ++j) {
 			CHECK(vec_dist(again[j].t, model[j].t) < 1.0e-4);
 		}
+	}
+}
+
+TEST_SUITE("anim-weapon-lag") {
+	TEST_CASE(
+			"weapon lag: the install's 1P_WeaponLagDataContextDatabase gains and its rifle, pistol and support picks") {
+		DeathData *d = death_or_skip();
+		if (d == nullptr) {
+			return;
+		}
+		const bf3::core::Result<LagTable> table = read_weapon_lag_table(*d->library);
+		REQUIRE_MESSAGE(table.ok(), (table.ok() ? "" : table.error().message));
+		CHECK(table->entries.size() == 20);
+		const uint32_t rifle = uint32_t(AntWeaponType::Rifle);
+		const LagData *unzoomed = table->pick(false, false, rifle);
+		REQUIRE(unzoomed != nullptr);
+		CHECK(unzoomed->name == "Rifle_Unzoomed_Lag Data");
+		CHECK(unzoomed->axes[0] == LagPid{ 0.3f, 1.0f, 0.0f, 0.15f, 30.0f });
+		CHECK(unzoomed->axes[1] == LagPid{ 0.4f, 1.0f, 0.0f, 0.15f, 20.0f });
+		CHECK(unzoomed->axes[2] == LagPid{ 0.4f, 4.0f, 0.0f, 0.2f, 5.0f });
+		for (const AntWeaponType t : { AntWeaponType::LMG, AntWeaponType::SniperRifle, AntWeaponType::Shotgun }) {
+			CHECK(table->pick(false, false, uint32_t(t)) == unzoomed);
+		}
+		const LagData *zoom = table->pick(true, false, rifle);
+		REQUIRE(zoom != nullptr);
+		CHECK(zoom->name == "Rifle_Zoom_Lag Data");
+		CHECK(zoom->axes[0] == LagPid{ 0.2f, 0.5f, 0.0f, -0.015f, 3.0f });
+		CHECK(zoom->axes[1] == LagPid{ 0.2f, 0.5f, 0.0f, -0.01f, 3.0f });
+		CHECK(zoom->axes[2] == LagPid{ 0.3f, 4.0f, 0.0f, 0.04f, 2.5f });
+		const LagData *supported = table->pick(true, true, rifle);
+		REQUIRE(supported != nullptr);
+		CHECK(supported->name == "Rifle_Supported_Zoom_Lag Data");
+		CHECK(supported->axes[0] == LagPid{ 0.6f, 0.0005f, 0.0f, 0.06f, 3.0f });
+		const LagData *pistol = table->pick(false, false, uint32_t(AntWeaponType::Pistol));
+		REQUIRE(pistol != nullptr);
+		CHECK(pistol->name == "Pistol_Unzoomed_Lag Data");
+		CHECK(pistol->axes[1] == LagPid{ 0.9f, 2.0f, 0.0f, 0.15f, 10.0f });
+		CHECK(table->pick(false, false, uint32_t(AntWeaponType::Unarmed)) == nullptr);
 	}
 }

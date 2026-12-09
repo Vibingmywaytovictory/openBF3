@@ -4,6 +4,7 @@
 #include "bf3/anim/pose.h"
 #include "bf3/anim/pose_math.h"
 #include "bf3/anim/skeleton.h"
+#include "bf3/anim/weapon_lag.h"
 #include "bf3/core/ant/ant_clip.h"
 #include "bf3/core/result.h"
 
@@ -56,7 +57,8 @@ struct VmClipRef {
 	std::span<const VmReachTag> reach;
 };
 
-// STAND-IN: hand-picked spring defaults for the presentation springs below. Settle: retail footage of the 1p weapon.
+// STAND-IN: hand-picked spring defaults for the bob, kick and camera springs below. Settle: retail footage of the 1p
+// weapon.
 struct SpringParams {
 	float stiffness = 120.0f;
 	float damping = 22.0f;
@@ -75,10 +77,8 @@ bool spring_at_rest(const SpringParams &p_params, float p_target, const SpringSt
 float spring_impulse_for_peak(const SpringParams &p_params, float p_peak);
 
 // STAND-IN: every default in this block is a hand-tuned presentation value (viewmodel_tuning.cfg sets them).
-// Settle: retail footage of the 1p weapon's sway, bob, kick, sprint and ADS.
+// Settle: retail footage of the 1p weapon's bob, kick, sprint and ADS.
 struct ViewmodelTuning {
-	SpringParams sway;
-	float sway_scale = 0.02f;
 	SpringParams bob;
 	float bob_amplitude = 0.01f;
 	float bob_frequency = 1.8f;
@@ -91,7 +91,6 @@ struct ViewmodelTuning {
 
 	bool operator==(const ViewmodelTuning &) const = default;
 
-	float sway_max = 0.05f;
 	float bob_ads_scale = 0.3f;
 	float sprint_blend_seconds = 0.2f;
 	float camera_kick_pitch_deg = 0.3f;
@@ -139,6 +138,7 @@ struct ViewmodelFrameInput {
 	bool switch_back = false;
 	uint8_t vault = kNoVaultAnim;
 	float vault_seconds = 0;
+	const LagData *lag = nullptr;
 };
 
 inline constexpr size_t kMaxVmStepEventTags = 4;
@@ -185,7 +185,7 @@ public:
 
 	const ViewmodelTuning &tuning() const;
 
-	std::array<SpringState, 7> springs() const;
+	std::array<SpringState, 5> springs() const;
 
 	void set_locomotion(const VmLocomotion &p_locomotion);
 

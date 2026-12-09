@@ -85,9 +85,9 @@ struct Accum {
 	double worst_unsettled_s = 0;
 	uint32_t settle_marks = 0, settle_bad = 0;
 
-	std::array<double, 4> spring_worst_s{};
-	std::array<double, 4> spring_excess_frames{ -1e9, -1e9, -1e9, -1e9 };
-	std::array<uint64_t, 4> spring_inputs{};
+	std::array<double, 3> spring_worst_s{};
+	std::array<double, 3> spring_excess_frames{ -1e9, -1e9, -1e9 };
+	std::array<uint64_t, 3> spring_inputs{};
 
 	float fov_seconds_min = 1e9f, fov_seconds_max = -1e9f;
 
@@ -218,7 +218,7 @@ void run_pass(Bf3M2aViewmodelDemo &p_demo, size_t p_kit, double p_fps, Accum &r_
 	}
 
 	double last_input = t0;
-	std::array<double, 4> spring_last_input{ t0, t0, t0, t0 };
+	std::array<double, 3> spring_last_input{ t0, t0, t0 };
 	float last_blend = 0;
 	bool last_sprint = false;
 	double prev = t0 - dt;
@@ -277,22 +277,23 @@ void run_pass(Bf3M2aViewmodelDemo &p_demo, size_t p_kit, double p_fps, Accum &r_
 		}
 
 		if (const bf3::anim::ViewmodelAnimator *animator = vm->animator()) {
-			const std::array<bf3::anim::SpringState, 7> st = animator->springs();
+			const std::array<bf3::anim::SpringState, 5> st = animator->springs();
 			bool shot = false;
 			for (const bf3::host::PresentEvent &e : events) {
 				if (e.kind == bf3::host::PresentKind::OwnShot || (e.kind == bf3::host::PresentKind::OwnTimed && e.id == sw::weapon_events::kThrown)) {
 					shot = true;
 				}
 			}
-			const bool spring_input[4] = { view.yaw_rate != 0.0f || view.pitch_rate != 0.0f, view.speed > 0.0f || view.sprinting, shot, shot };
-			const bf3::anim::SpringParams *params_of[4] = { &tuning.sway, &tuning.bob, &tuning.kick, &tuning.camera_recoil };
-			const bool at_rest[4] = {
-				bf3::anim::spring_at_rest(tuning.sway, 0.0f, st[0]) && bf3::anim::spring_at_rest(tuning.sway, 0.0f, st[1]),
-				bf3::anim::spring_at_rest(tuning.bob, 0.0f, st[2]),
-				bf3::anim::spring_at_rest(tuning.kick, 0.0f, st[3]) && bf3::anim::spring_at_rest(tuning.kick, 0.0f, st[4]),
-				bf3::anim::spring_at_rest(tuning.camera_recoil, 0.0f, st[5]) && bf3::anim::spring_at_rest(tuning.camera_recoil, 0.0f, st[6]),
+			const bool spring_input[3] = { view.speed > 0.0f || view.sprinting, shot, shot };
+			const bf3::anim::SpringParams *params_of[3] = { &tuning.bob, &tuning.kick, &tuning.camera_recoil };
+			const bool at_rest[3] = {
+				bf3::anim::spring_at_rest(tuning.bob, 0.0f, st[0]),
+				bf3::anim::spring_at_rest(tuning.kick, 0.0f, st[1]) &&
+						bf3::anim::spring_at_rest(tuning.kick, 0.0f, st[2]),
+				bf3::anim::spring_at_rest(tuning.camera_recoil, 0.0f, st[3]) &&
+						bf3::anim::spring_at_rest(tuning.camera_recoil, 0.0f, st[4]),
 			};
-			for (size_t k = 0; k < 4; ++k) {
+			for (size_t k = 0; k < 3; ++k) {
 				if (spring_input[k]) {
 					spring_last_input[k] = t;
 					++r_acc.spring_inputs[k];
@@ -346,8 +347,7 @@ void run_pass(Bf3M2aViewmodelDemo &p_demo, size_t p_kit, double p_fps, Accum &r_
 						double(vm->look_scale()), double(params.look_speed_zoom), double(vm->applied_weapon_fov()),
 						double(params.render_fov), double(params.zoom_render_fov));
 			} else if (m.label == "settle") {
-
-				later.push_back({ m.at + double(std::max(tuning.sway.settle_seconds, tuning.bob.settle_seconds)) + dt, m.slot, "settled" });
+				later.push_back({ m.at + double(tuning.bob.settle_seconds) + dt, m.slot, "settled" });
 			} else if (m.label == "settled") {
 				++r_acc.settle_marks;
 				if (!out.springs_at_rest) {
@@ -566,7 +566,7 @@ int run_m2a_viewmodel_check(Bf3M2aViewmodelDemo &p_demo) {
 					dst->worst_unsettled_s = std::max(dst->worst_unsettled_s, a.worst_unsettled_s);
 					dst->settle_marks += a.settle_marks;
 					dst->settle_bad += a.settle_bad;
-					for (size_t s = 0; s < 4; ++s) {
+					for (size_t s = 0; s < 3; ++s) {
 						dst->spring_worst_s[s] = std::max(dst->spring_worst_s[s], a.spring_worst_s[s]);
 						dst->spring_excess_frames[s] = std::max(dst->spring_excess_frames[s], a.spring_excess_frames[s]);
 						dst->spring_inputs[s] += a.spring_inputs[s];
@@ -634,16 +634,16 @@ int run_m2a_viewmodel_check(Bf3M2aViewmodelDemo &p_demo) {
 			fmt("%llu frames, worst |camera recoil offset - interpolated predicted recoil| %.2e deg (<= %.0e), largest recoil %.2f deg", (unsigned long long)all.frames,
 					all.worst_recoil_deg, kRecoilToleranceDeg, all.max_recoil_deg));
 	const bf3::anim::ViewmodelTuning &tu = base;
-	const double settle_max = std::max({ tu.sway.settle_seconds, tu.bob.settle_seconds, tu.kick.settle_seconds, tu.camera_recoil.settle_seconds });
+	const double settle_max =
+			std::max({ tu.bob.settle_seconds, tu.kick.settle_seconds, tu.camera_recoil.settle_seconds });
 	row("e19.springs", all.settle_marks > 0 && all.settle_bad == 0 && all.worst_unsettled_s <= settle_max + 1.0 / 60.0 + 1e-6,
 			fmt("worst unsettled frame %.3f s after the last spring input (<= largest settle_seconds %.2f + 1 frame); at rest at %u of %u settle marks "
 				"(mark + sway / bob settle_seconds)",
 					all.worst_unsettled_s, settle_max, all.settle_marks - all.settle_bad, all.settle_marks));
 	{
-
-		const char *names[4] = { "sway", "bob", "kick", "camera" };
-		const bf3::anim::SpringParams *ps[4] = { &tu.sway, &tu.bob, &tu.kick, &tu.camera_recoil };
-		for (size_t k = 0; k < 4; ++k) {
+		const char *names[3] = { "bob", "kick", "camera" };
+		const bf3::anim::SpringParams *ps[3] = { &tu.bob, &tu.kick, &tu.camera_recoil };
+		for (size_t k = 0; k < 3; ++k) {
 			const double excess = all.spring_excess_frames[k] < -1e8 ? 0.0 : all.spring_excess_frames[k];
 			row(std::string("e19.springs.") + names[k], all.spring_inputs[k] > 0 && excess <= 1.0 + 1e-6,
 					fmt("%llu input frames; worst %.3f s not at rest after the last input (settle_seconds %.2f; %+.2f frames past it, <= 1)",

@@ -53,6 +53,11 @@ target_sources(bf3_anim PRIVATE
 )
 
 target_sources(bf3_anim PRIVATE
+    src/weapon_lag.cpp
+    include/bf3/anim/weapon_lag.h
+)
+
+target_sources(bf3_anim PRIVATE
     src/vault_anim.cpp
     include/bf3/anim/vault_anim.h
 )

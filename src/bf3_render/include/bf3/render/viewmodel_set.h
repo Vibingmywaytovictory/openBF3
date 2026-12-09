@@ -205,6 +205,7 @@ struct ViewmodelItem {
 	std::shared_ptr<const ViewmodelLocomotionClips> locomotion;
 	std::shared_ptr<const ViewmodelVaultClips> vault;
 	std::optional<uint32_t> weapon_ant_ref;
+	uint32_t lag_weapon_type = uint32_t(anim::AntWeaponType::Rifle);
 	anim::VmThrowFlow throw_flow;
 	std::string throw_flow_name;
 };
@@ -223,6 +224,7 @@ struct ViewmodelSet {
 	std::shared_ptr<core::ant::AntLibrary> library;
 	anim::Skeleton rig;
 	anim::HandReach hand_reach;
+	std::optional<anim::LagTable> lag_table;
 	anim::EbxSkeleton arms_skeleton;
 	anim::EbxSkeleton weapon_skeleton;
 	ViewmodelPart arms;

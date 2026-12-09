@@ -620,6 +620,10 @@ void Bf3Viewmodel::present(const ViewmodelFrame &p_frame, std::span<const bf3::a
 	in.switch_back = p_frame.switch_back;
 	in.vault = p_frame.vault;
 	in.vault_seconds = p_frame.vault_seconds;
+	// SOURCE: notes R16-WH-lag B (the LagData by IsZoomed, isSupported and the weapon type's bit).
+	in.lag = set_->lag_table
+			? set_->lag_table->pick(ads_frame_.zoomed, p_frame.supported, set_->items[size_t(item_)].lag_weapon_type)
+			: nullptr;
 	animator_->step(in, p_cues, pose_, output_);
 	bf3::anim::model_pose(set_->rig, pose_, model_);
 

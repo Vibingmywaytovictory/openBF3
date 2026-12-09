@@ -2120,7 +2120,8 @@ void M2aCheck::State::build_ads() {
 						st.frames_checked, st.mismatches, st.t_mark),
 				st.frames_checked >= 30 && st.mismatches == 0 && st.t_mark > 0.2);
 		const bf3::anim::ViewmodelTuning &t = st.g.vm_tuning;
-		const double settle = std::max({ double(t.sway.settle_seconds), double(t.bob.settle_seconds), double(t.kick.settle_seconds), double(t.camera_recoil.settle_seconds) });
+		const double settle = std::max({ double(t.bob.settle_seconds), double(t.kick.settle_seconds),
+				double(t.camera_recoil.settle_seconds) });
 
 		size_t last = st.samples.size();
 		for (size_t i = 1; i < st.samples.size(); ++i) {

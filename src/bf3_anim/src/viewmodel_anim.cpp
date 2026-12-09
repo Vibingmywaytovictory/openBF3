@@ -190,9 +190,6 @@ struct KeyDef {
 			{ #s ".settle_seconds", KeyType::Float, 0.01f, 10.0f, BF3_VM_FIELD(s.settle_seconds) }
 
 const KeyDef kKeys[] = {
-	BF3_VM_SPRING(sway),
-	{ "sway_scale", KeyType::Float, 0.0f, 1.0f, BF3_VM_FIELD(sway_scale) },
-	{ "sway_max", KeyType::Float, 0.0f, 1.0f, BF3_VM_FIELD(sway_max) },
 	BF3_VM_SPRING(bob),
 	{ "bob_amplitude", KeyType::Float, 0.0f, 1.0f, BF3_VM_FIELD(bob_amplitude) },
 	{ "bob_frequency", KeyType::Float, 0.0f, 20.0f, BF3_VM_FIELD(bob_frequency) },
@@ -458,8 +455,10 @@ struct ViewmodelAnimator::Impl {
 	double bob_phase = 0;
 	uint32_t shots = 0;
 
-	SpringState sway_x, sway_y, bob_amp, kick_back, kick_pitch, cam_pitch, cam_yaw;
-	float sway_tx = 0, sway_ty = 0, bob_target = 0;
+	SpringState bob_amp, kick_back, kick_pitch, cam_pitch, cam_yaw;
+	float bob_target = 0;
+	WeaponLagFollower lag;
+	float aim_yaw = 0, aim_pitch = 0;
 	std::unique_ptr<VmDeltaLoco, VmDeltaLocoDeleter> delta_loco;
 	VmVaultRun vault_run;
 	bool has_vault = false;
@@ -958,12 +957,12 @@ struct ViewmodelAnimator::Impl {
 		}
 
 		const float speed = std::max(0.0f, finite_or(p_input.speed, 0.0f));
-		// STAND-IN: the weapon sways with the view rate and bobs with speed (full at 4 m/s, capped at 1.5, a figure
-		// eight) through the tuning springs. Settle: retail footage of the 1p weapon while turning and walking.
-		sway_tx = std::clamp(finite_or(p_input.view_yaw_rate, 0.0f) * tuning.sway_scale, -tuning.sway_max, tuning.sway_max);
-		sway_ty = std::clamp(-finite_or(p_input.view_pitch_rate, 0.0f) * tuning.sway_scale, -tuning.sway_max, tuning.sway_max);
-		step_spring(tuning.sway, sway_tx, dt, sway_x);
-		step_spring(tuning.sway, sway_ty, dt, sway_y);
+		// WHY: the follower's error depends only on how the aim angles change, so it follows the view rates' integral.
+		aim_yaw += finite_or(p_input.view_yaw_rate, 0.0f) * dt;
+		aim_pitch += finite_or(p_input.view_pitch_rate, 0.0f) * dt;
+		const std::array<float, 3> lagged = lag.step(p_input.lag, aim_pitch, aim_yaw, dt);
+		// STAND-IN: the weapon bobs with speed (full at 4 m/s, capped at 1.5, a figure eight) through the tuning
+		// spring. Settle: retail footage of the 1p weapon while walking.
 		const float move = p_input.grounded ? std::min(speed / 4.0f, 1.5f) : 0.0f;
 		bob_target = loco_applied || vault_applied
 				? 0.0f
@@ -979,14 +978,17 @@ struct ViewmodelAnimator::Impl {
 		const float bx = bob_amp.x * float(std::sin(bob_phase));
 		const float by = bob_amp.x * 0.5f * float(std::sin(2.0 * bob_phase));
 		Xform off;
-		off.t = Vec3{ sway_x.x + bx, sway_y.x + by + dy, kick_back.x + dz };
-		off.q = camera_rotation(pitch + kick_pitch.x * core::kDegToRadF, yaw, roll);
+		off.t = Vec3{ bx, by + dy, kick_back.x + dz };
+		// INFERRED: R16-WH-lag D's pitch, yaw and roll results turn the whole 1p model back against the turn about
+		// the viewmodel origin, not about Wep_Extra3. Settle: a note on the rig op's axes and pivot in camera space.
+		off.q = camera_rotation(pitch + kick_pitch.x * core::kDegToRadF - lagged[size_t(LagAxis::Pitch)],
+				yaw - lagged[size_t(LagAxis::Yaw)], roll - lagged[size_t(LagAxis::Roll)]);
 		r_out.weapon_offset = off;
 		r_out.camera_recoil_pitch_deg = cam_pitch.x;
 		r_out.camera_recoil_yaw_deg = cam_yaw.x;
-		r_out.springs_at_rest = spring_at_rest(tuning.sway, sway_tx, sway_x) && spring_at_rest(tuning.sway, sway_ty, sway_y) &&
-				spring_at_rest(tuning.bob, bob_target, bob_amp) && spring_at_rest(tuning.kick, 0.0f, kick_back) &&
-				spring_at_rest(tuning.kick, 0.0f, kick_pitch) && spring_at_rest(tuning.camera_recoil, 0.0f, cam_pitch) &&
+		r_out.springs_at_rest = spring_at_rest(tuning.bob, bob_target, bob_amp) &&
+				spring_at_rest(tuning.kick, 0.0f, kick_back) && spring_at_rest(tuning.kick, 0.0f, kick_pitch) &&
+				spring_at_rest(tuning.camera_recoil, 0.0f, cam_pitch) &&
 				spring_at_rest(tuning.camera_recoil, 0.0f, cam_yaw);
 		r_out.release_end_s = release_end;
 		if (cur.active) {
@@ -1019,8 +1021,10 @@ struct ViewmodelAnimator::Impl {
 		sprint_w = 0;
 		bob_phase = 0;
 		shots = 0;
-		sway_x = sway_y = bob_amp = kick_back = kick_pitch = cam_pitch = cam_yaw = SpringState{};
-		sway_tx = sway_ty = bob_target = 0;
+		bob_amp = kick_back = kick_pitch = cam_pitch = cam_yaw = SpringState{};
+		bob_target = 0;
+		lag.reset();
+		aim_yaw = aim_pitch = 0;
 		next_pending = false;
 		bolt_due = -1;
 		release_due = -1;
@@ -1056,10 +1060,9 @@ const ViewmodelTuning &ViewmodelAnimator::tuning() const {
 	return impl_->tuning;
 }
 
-std::array<SpringState, 7> ViewmodelAnimator::springs() const {
-	return { impl_->sway_x, impl_->sway_y, impl_->bob_amp, impl_->kick_back, impl_->kick_pitch, impl_->cam_pitch, impl_->cam_yaw };
+std::array<SpringState, 5> ViewmodelAnimator::springs() const {
+	return { impl_->bob_amp, impl_->kick_back, impl_->kick_pitch, impl_->cam_pitch, impl_->cam_yaw };
 }
-
 }
 
 namespace bf3::anim {

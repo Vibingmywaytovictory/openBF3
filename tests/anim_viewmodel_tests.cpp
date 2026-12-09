@@ -329,7 +329,7 @@ TEST_SUITE("anim-viewmodel-unit") {
 		core::Result<anim::ViewmodelTuning> back = anim::parse_viewmodel_tuning(anim::format_viewmodel_tuning(d));
 		REQUIRE(back.ok());
 		CHECK(*back == d);
-		CHECK(back->sway_max == d.sway_max);
+		CHECK(back->bob_ads_scale == d.bob_ads_scale);
 		CHECK(back->fov_transition_specific == d.fov_transition_specific);
 		const anim::ViewmodelTuning shipped = shipped_tuning();
 		core::Result<anim::ViewmodelTuning> again = anim::parse_viewmodel_tuning(anim::format_viewmodel_tuning(shipped));
@@ -337,9 +337,11 @@ TEST_SUITE("anim-viewmodel-unit") {
 		CHECK(*again == shipped);
 		CHECK(again->camera_kick_pitch_deg == shipped.camera_kick_pitch_deg);
 		CHECK(again->sprint_blend_seconds == shipped.sprint_blend_seconds);
-		std::printf("anim.viewmodel: shipped tuning: sway %.0f/%.0f, bob %.0f/%.0f, kick %.0f/%.0f, camera %.0f/%.0f (stiffness/damping)\n",
-				double(shipped.sway.stiffness), double(shipped.sway.damping), double(shipped.bob.stiffness), double(shipped.bob.damping),
-				double(shipped.kick.stiffness), double(shipped.kick.damping), double(shipped.camera_recoil.stiffness), double(shipped.camera_recoil.damping));
+		std::printf(
+				"anim.viewmodel: shipped tuning: bob %.0f/%.0f, kick %.0f/%.0f, camera %.0f/%.0f (stiffness/damping)\n",
+				double(shipped.bob.stiffness), double(shipped.bob.damping), double(shipped.kick.stiffness),
+				double(shipped.kick.damping), double(shipped.camera_recoil.stiffness),
+				double(shipped.camera_recoil.damping));
 	}
 
 	TEST_CASE("anim.viewmodel: hostile tuning text fails with the line number and never crashes") {
@@ -348,8 +350,9 @@ TEST_SUITE("anim-viewmodel-unit") {
 			const char *needle;
 		};
 		const Bad bad[] = {
-			{ "sway_scale = 0.01\nnot_a_key = 1\n", "line 2" },
-			{ "sway_scale = 0.01\nsway_scale = 0.02\n", "given twice" },
+			{ "bob_ads_scale = 0.2\nnot_a_key = 1\n", "line 2" },
+			{ "bob_ads_scale = 0.2\nbob_ads_scale = 0.3\n", "given twice" },
+			{ "sway_scale = 0.01\n", "line 1" },
 			{ "kick_back = abc\n", "needs a number" },
 			{ "kick_back = 1e30\n", "outside" },
 			{ "kick_back = nan\n", "needs a number" },
@@ -357,7 +360,7 @@ TEST_SUITE("anim-viewmodel-unit") {
 			{ "kick.stiffness = -5\n", "outside" },
 			{ "kick.damping = 1001\n", "outside" },
 			{ "fov_transition_specific = yes\n", "true or false" },
-			{ "sway.settle_seconds\n", "expected `key = value`" },
+			{ "kick.settle_seconds\n", "expected `key = value`" },
 			{ "\n\n\nads_in_seconds = 0\n", "line 4" },
 			{ "kick_back = 0.01 0.02\n", "needs a number" },
 		};
@@ -369,10 +372,11 @@ TEST_SUITE("anim-viewmodel-unit") {
 			}
 		}
 
-		core::Result<anim::ViewmodelTuning> ok = anim::parse_viewmodel_tuning("# c\r\n\r\nkick_back = 0.03 # trailing\r\nsway_max=0.04");
+		core::Result<anim::ViewmodelTuning> ok =
+				anim::parse_viewmodel_tuning("# c\r\n\r\nkick_back = 0.03 # trailing\r\nbob_ads_scale=0.04");
 		REQUIRE(ok.ok());
 		CHECK(ok->kick_back == 0.03f);
-		CHECK(ok->sway_max == 0.04f);
+		CHECK(ok->bob_ads_scale == 0.04f);
 
 		std::string junk(100000, '\x01');
 		core::Result<anim::ViewmodelTuning> j = anim::parse_viewmodel_tuning(junk);
@@ -421,7 +425,6 @@ TEST_SUITE("anim-viewmodel-unit") {
 			float step_from;
 		};
 		const Case cases[] = {
-			{ "sway", &t.sway, 0.0f, t.sway_max },
 			{ "bob", &t.bob, 0.0f, t.bob_amplitude * 1.5f },
 			{ "kick", &t.kick, std::max(t.kick_back, t.kick_pitch_deg), 0.0f },
 			{ "camera_recoil", &t.camera_recoil, t.camera_kick_pitch_deg, 0.0f },
@@ -1062,7 +1065,8 @@ TEST_SUITE("anim-viewmodel-unit") {
 		const anim::ViewmodelTuning tuning = shipped_tuning();
 		Rig rig = rifle_rig(60, false);
 		anim::ViewmodelAnimator a(rig.skeleton, rig.refs, tuning);
-		const float settle = std::max({ tuning.sway.settle_seconds, tuning.bob.settle_seconds, tuning.kick.settle_seconds, tuning.camera_recoil.settle_seconds });
+		const float settle = std::max(
+				{ tuning.bob.settle_seconds, tuning.kick.settle_seconds, tuning.camera_recoil.settle_seconds });
 		for (const float fps : kFrameRates) {
 			a.reset();
 			const float dt = 1.0f / fps;
