@@ -11662,3 +11662,152 @@ TEST_SUITE("host-gunplay-impact") {
 		tdm::check_install_unchanged(*level);
 	}
 }
+
+namespace {
+
+struct MeleeWatch final : host::GunplayObserver {
+	struct Shot {
+		uint32_t tick = 0;
+		uint8_t slot = 0;
+		sw::ShotEvent shot;
+	};
+	struct Hit {
+		uint32_t tick = 0;
+		sw::DamageEvent event;
+	};
+	std::vector<Shot> shots;
+	std::vector<Hit> hits;
+
+	void weapon_tick(uint8_t p_slot, const sim::Command &p_command, const sw::SoldierWeaponsState &p_after,
+			const sw::WeaponTickOutput &p_out) override {
+		(void)p_after;
+		for (uint8_t i = 0; i < p_out.shot_count; ++i) {
+			shots.push_back(Shot{ p_command.tick, p_slot, p_out.shots[i] });
+		}
+	}
+	void damage(uint32_t p_tick, const sw::DamageEvent &p_event, bool p_applied, float p_health_after) override {
+		(void)p_health_after;
+		if (p_applied) {
+			hits.push_back(Hit{ p_tick, p_event });
+		}
+	}
+};
+
+}
+
+TEST_SUITE("host-gunplay-melee") {
+	TEST_CASE("melee: in a Metro match a knife round from 2.5 m behind an enemy takes him down: one Direct "
+			  "DamageEvent of his health + KillDamage kills him through the rules KillDelay (1 s) after the round; "
+			  "a knife round aimed 45 degrees off an enemy 0.9 m away facing the attacker slashes him at once") {
+		tdm::TdmLevel *level = tdm::load_tdm_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		auto watch = std::make_shared<MeleeWatch>();
+		std::unique_ptr<Match> m = start_match(
+				*level, true, 59u, 0, 1, [&](host::GameServerConfig &r_config) { r_config.gunplay.observer = watch; });
+		tdm::ScriptedPeer &a = m->join("attacker");
+		a.ready();
+		tdm::ScriptedPeer &v = m->join("victim");
+		v.ready();
+		REQUIRE(wait_in_round(*m));
+		REQUIRE(m->rules().team_of(uint8_t(a.slot())) != m->rules().team_of(uint8_t(v.slot())));
+		const std::optional<Patch> patch = find_patch(*m, 3.0f);
+		REQUIRE(patch.has_value());
+		const uint8_t assault = uint8_t(host::KitRole::Assault);
+		constexpr uint8_t kKnife = 7;
+		const auto spawn = [&](tdm::ScriptedPeer &r_peer) {
+			return m->until(
+					[&] {
+						if (!is_alive(m->state(r_peer.slot())) && m->now() % 30u == 0u) {
+							r_peer.spawn_request(assault);
+						}
+						return is_alive(m->state(r_peer.slot()));
+					},
+					900);
+		};
+		REQUIRE(spawn(a));
+		REQUIRE(spawn(v));
+		bool fire = false;
+		sim::Vec3 aim{};
+		m->scripts[0] = [&](sim::Tick p_tick, const sim::SoldierState &p_state) {
+			return aim_command(*m, p_tick, p_state, aim, sim::Pose::Stand, select_and_fire(kKnife, fire));
+		};
+		const auto place = [&](const sim::Vec3 &p_attacker, const sim::Vec3 &p_victim, uint16_t p_victim_yaw) {
+			m->teleport(a, add(p_attacker, 0.0f, 0.05f, 0.0f), facing(p_attacker, p_victim));
+			m->teleport(v, add(p_victim, 0.0f, 0.05f, 0.0f), p_victim_yaw);
+			m->ticks(90);
+		};
+		const auto knife_round = [&]() -> std::optional<MeleeWatch::Shot> {
+			const size_t from = watch->shots.size();
+			fire = true;
+			const bool fired = m->until(
+					[&] {
+						for (size_t i = from; i < watch->shots.size(); ++i) {
+							if (watch->shots[i].slot == uint8_t(a.slot())) {
+								return true;
+							}
+						}
+						return false;
+					},
+					60);
+			fire = false;
+			if (!fired) {
+				return std::nullopt;
+			}
+			for (size_t i = from; i < watch->shots.size(); ++i) {
+				if (watch->shots[i].slot == uint8_t(a.slot())) {
+					return watch->shots[i];
+				}
+			}
+			return std::nullopt;
+		};
+		const auto hits_on = [&](uint32_t p_from_tick, sw::DamageKind p_kind) {
+			std::vector<MeleeWatch::Hit> out;
+			for (const MeleeWatch::Hit &h : watch->hits) {
+				if (h.tick >= p_from_tick && int(h.event.target) == v.slot() && h.event.kind == p_kind) {
+					out.push_back(h);
+				}
+			}
+			return out;
+		};
+
+		place(patch->shooter, patch->victim, facing(patch->shooter, patch->victim));
+		aim = add(patch->victim, 0.0f, 1.2f, 0.0f);
+		REQUIRE(m->server.gunplay()->weapons(uint8_t(a.slot())).active == kKnife);
+		const float health = m->state(v.slot())->health;
+		const std::optional<MeleeWatch::Shot> takedown = knife_round();
+		REQUIRE(takedown.has_value());
+		CHECK(takedown->shot.weapon_slot == kKnife);
+		REQUIRE(m->until([&] { return !is_alive(m->state(v.slot())); }, 120));
+		const std::vector<MeleeWatch::Hit> kill = hits_on(takedown->tick, sw::DamageKind::Direct);
+		REQUIRE(kill.size() == 1u);
+		MESSAGE("takedown: round at tick ", takedown->tick, ", kill at tick ", kill[0].tick, ", amount ",
+				kill[0].event.amount);
+		CHECK(kill[0].tick - takedown->tick >= 60u);
+		CHECK(kill[0].tick - takedown->tick <= 61u);
+		CHECK(kill[0].event.attacker_slot == uint32_t(a.slot()));
+		CHECK(kill[0].event.amount == doctest::Approx(health + 100.0f));
+		CHECK(hits_on(takedown->tick, sw::DamageKind::Bullet).empty());
+
+		m->ticks(300);
+		REQUIRE(spawn(v));
+		place(patch->medic, patch->victim, facing(patch->victim, patch->medic));
+		const sim::Vec3 eye = m->eye(*m->state(a.slot()));
+		const sim::Vec3 chest = add(patch->victim, 0.0f, 1.2f, 0.0f);
+		const float c = std::cos(45.0f * core::kDegToRadF), s = std::sin(45.0f * core::kDegToRadF);
+		const sim::Vec3 d{ chest[0] - eye[0], chest[1] - eye[1], chest[2] - eye[2] };
+		aim = sim::Vec3{ eye[0] + d[0] * c + d[2] * s, chest[1], eye[2] - d[0] * s + d[2] * c };
+		m->ticks(30);
+		const std::optional<MeleeWatch::Shot> slash = knife_round();
+		REQUIRE(slash.has_value());
+		m->ticks(5);
+		const std::vector<MeleeWatch::Hit> cut = hits_on(slash->tick, sw::DamageKind::Bullet);
+		REQUIRE(cut.size() == 1u);
+		MESSAGE("slash: round at tick ", slash->tick, ", hit at tick ", cut[0].tick, ", amount ", cut[0].event.amount,
+				", distance ", cut[0].event.distance);
+		CHECK(cut[0].tick == slash->tick);
+		CHECK(cut[0].event.distance < 1.8f);
+		tdm::check_install_unchanged(*level);
+	}
+}

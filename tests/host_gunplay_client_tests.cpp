@@ -1282,6 +1282,67 @@ TEST_SUITE("host-gunplay-client-unit") {
 		std::printf("weapon lane: %zu shots emitted once over 120 ticks, 80-tick replay equal by soldier_weapons_hash, dead tick carried\n", shots);
 	}
 
+	TEST_CASE("host.gunplay.client: the weapon lane with its world deploys a prone bipod on the deploy action and "
+			  "keeps its predicted record when a server weapon state without one replaces a tick") {
+		const Tables &t = tables();
+		std::shared_ptr<const host::SharedLevel> level = floor_level();
+		REQUIRE(level != nullptr);
+		core::Result<std::unique_ptr<sim::CollisionWorld>> world = sim::CollisionWorld::create(level->static_world);
+		REQUIRE(world.ok());
+		sim::SoldierMotor motor;
+		REQUIRE(motor.init(**world, level->motor).ok());
+		const sim::SettleResult spawn = sim::settle_spawn(motor, **world, level->spawns[0], 1, 50);
+		REQUIRE(spawn.ok);
+		auto table = std::make_shared<sw::WeaponTable>(*t.table);
+		table->supported_shooting.present = true;
+		table->supported_shooting.stand = { 0.55f, 1.0f, -0.2f, 1.0f };
+		table->supported_shooting.crouch = { 0.6f, 1.0f, -0.2f, 1.0f };
+		table->supported_shooting.max_yaw_deg = 45.0f;
+		table->defs[t.rifle].supported_shooting = true;
+		table->defs[t.rifle].support_delay_stand = 0.3f;
+		table->defs[t.rifle].support_delay_prone = 0.3f;
+		sim::WeaponLane lane(128, table, level->motor, 0x1234);
+		lane.set_world(world->get());
+		sim::WeaponPredictionEntry w0;
+		w0.tick = 50;
+		w0.spawn_tick = 50;
+		w0.state.player_slot = 2;
+		const std::array<uint16_t, 1> loadout{ t.rifle };
+		REQUIRE(sw::spawn_soldier_weapons(w0.state, *table, loadout, 0, 50).ok());
+		lane.put(w0);
+		sim::SoldierState state = spawn.state;
+		sim::Tick supported_at = 0, pressed_at = 0;
+		for (sim::Tick tick = 51; tick <= 260; ++tick) {
+			sim::Command c = sim::hold_command(state);
+			c.tick = tick;
+			c.sequence = tick;
+			c.pose = sim::Pose::Prone;
+			if (tick >= 200) {
+				c.buttons |= sw::weapon_buttons::kSupportedShooting;
+				pressed_at = pressed_at == 0 ? tick : pressed_at;
+			}
+			const sim::SoldierState before = state;
+			motor.step(state, c);
+			const sim::WeaponPredictionEntry e = lane.step(*lane.find(tick - 1u), c, before, state);
+			lane.put(e);
+			if (supported_at == 0 && e.state.support.supported()) {
+				supported_at = tick;
+			}
+		}
+		REQUIRE(state.pose == sim::Pose::Prone);
+		REQUIRE(supported_at != 0);
+		CHECK(supported_at - pressed_at >= 17u);
+		CHECK(supported_at - pressed_at <= 19u);
+		sim::WeaponPredictionEntry server = *lane.find(240);
+		server.state.support = sw::SupportState{};
+		lane.put_server(server);
+		CHECK(lane.find(240)->state.support.supported());
+		lane.put(server);
+		CHECK_FALSE(lane.find(240)->state.support.supported());
+		std::printf("weapon lane bipod: pressed at tick %u, supported at tick %u\n", unsigned(pressed_at),
+				unsigned(supported_at));
+	}
+
 	TEST_CASE("host.gunplay.client: ClientProjectiles: own world on the rewound records (E12 log), remote world, impacts, seeds, refusals") {
 		const Tables &t = tables();
 		std::shared_ptr<const host::SharedLevel> level = floor_level();

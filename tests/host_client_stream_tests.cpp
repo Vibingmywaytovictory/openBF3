@@ -2634,3 +2634,174 @@ TEST_SUITE("host-vehicles-exit-weapons") {
 		m.close();
 	}
 }
+
+TEST_SUITE("host-gunplay-bipod-client") {
+	TEST_CASE("bipod: a support soldier whose loadout picks a bipod variant lies prone on open Metro ground, presses "
+			  "the deploy action through a 40-60 ms client loop: the server's and the client's supported-shooting "
+			  "records go supported after SupportDelayProne, stay so for 2 s while it is held, and "
+			  "clear when the soldier moves") {
+		namespace sw = sim::weapons;
+		tt::TdmLevel *level = tt::load_tdm_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		const host::GunplayLevel &gl = *level->shared->gunplay;
+		host::GameServerConfig cfg;
+		cfg.level = level->shared;
+		cfg.max_slots = 8;
+		cfg.game_build = kStreamGameBuild;
+		cfg.dev_commands = true;
+		cfg.seed = 61;
+		cfg.gunplay.mechanics_cfg = OPENBF3_MECHANICS_CFG;
+		cfg.rules.mode = host::MatchRulesConfig::Mode::Tdm;
+		cfg.rules.deploy_screen = true;
+		cfg.rules.revive = true;
+		cfg.rules.preround_override_s = 0.0f;
+		cfg.rules.min_players_override = 1;
+		host::GameServer server;
+		const core::Status st = server.init(cfg);
+		REQUIRE_MESSAGE(st.ok(), (st.ok() ? std::string() : st.error().message));
+		core::Result<std::unique_ptr<sim::CollisionWorld>> world =
+				sim::CollisionWorld::create(level->shared->static_world);
+		REQUIRE(world.ok());
+
+		const uint8_t support = uint8_t(host::KitRole::Support);
+		Stream stream(server, level->shared);
+		host::ClientSessionConfig cc;
+		core::Result<net::NetSimConfig> ns = net::parse_netsim("lat=40-60,seed=5");
+		REQUIRE(ns.ok());
+		cc.netsim = *ns;
+		cc.request_dev_commands = true;
+		StreamClient &gunner = stream.add("gunner", 1u, 0, support, cc);
+		gunner.scripted = false;
+		const host::PresentationFrame &f = *gunner.frame;
+		const auto until = [&](const std::function<bool()> &p_done, uint32_t p_ticks) {
+			for (uint32_t t = 0; t < p_ticks; ++t) {
+				stream.run(1, [](sim::Tick) {});
+				if (p_done()) {
+					return true;
+				}
+			}
+			return false;
+		};
+		const auto alive = [&] { return f.valid && (f.own_curr.flags & sim::soldier_flags::kAlive) != 0; };
+		REQUIRE(until([&] { return f.serial != 0 && server.rules()->phase() == net::MatchPhase::InRound; }, 600));
+		const uint8_t slot = f.stats.slot;
+		const uint8_t team = server.rules()->team_of(slot);
+		const sw::WeaponTable &table = server.gunplay()->table();
+		REQUIRE(table.supported_shooting.present);
+		const host::LoadoutKit *kit = gl.loadouts.kit(team, support);
+		REQUIRE(kit != nullptr);
+		const host::LoadoutItem *bipod_item = nullptr;
+		std::array<uint32_t, host::kLoadoutAccessories> accessories{};
+		for (const host::LoadoutItem &item : kit->slots[0]) {
+			for (size_t k = 0; k < host::kLoadoutAccessories && bipod_item == nullptr; ++k) {
+				for (const uint32_t id : item.accessories[k]) {
+					std::array<uint32_t, host::kLoadoutAccessories> pick = item.default_accessories;
+					pick[k] = id;
+					if (item.def < table.defs.size() &&
+							table.def(item.def, host::loadout_variant(item, pick)).supported_shooting) {
+						bipod_item = &item;
+						accessories = pick;
+						break;
+					}
+				}
+			}
+			if (bipod_item != nullptr) {
+				break;
+			}
+		}
+		REQUIRE_MESSAGE(bipod_item != nullptr, "no support primary has a bipod accessory in the loadout");
+		MESSAGE("bipod: ", bipod_item->unlock);
+		net::LoadoutRequest request;
+		request.kit = support;
+		request.items[0] = bipod_item->identifier;
+		request.accessories = accessories;
+		gunner.loop.send_loadout_request(request);
+		stream.run(2, [](sim::Tick) {});
+		REQUIRE(until(
+				[&] {
+					if (!alive() && server.current_tick() % 30u == 0u) {
+						gunner.loop.send_spawn_request(support);
+					}
+					return alive();
+				},
+				900));
+		const sw::WeaponSlotState &primary = server.gunplay()->weapons(slot).slots[0];
+		REQUIRE(primary.def == bipod_item->def);
+		const sw::WeaponSimDef &bipod = table.def(primary.def, primary.variant);
+		REQUIRE(bipod.supported_shooting);
+
+		const sim::PoseParams &prone = level->shared->motor.poses[size_t(sim::Pose::Prone)];
+		std::vector<std::pair<sim::Vec3, float>> spots;
+		for (const sim::SpawnPoint &p : level->shared->spawns) {
+			sim::StaticHit floor;
+			if (spots.size() >= 16 ||
+					!(*world)->ground_below(sim::Vec3{ p.position[0], p.position[1] + 1.0f, p.position[2] }, 3.0f,
+							sim::query_mask::kMovement, &floor) ||
+					floor.normal[1] < 0.95f) {
+				continue;
+			}
+			for (int a = 0; a < 12; ++a) {
+				sw::SupportFrame frame;
+				frame.feet = floor.position;
+				frame.yaw = float(a) * 30.0f * core::kDegToRadF;
+				frame.reference_height = prone.eye_height;
+				frame.pose = sim::Pose::Prone;
+				if (sw::probe_support(**world, sim::query_mask::kMovement, table.supported_shooting, frame).found) {
+					spots.emplace_back(floor.position, frame.yaw);
+					break;
+				}
+			}
+		}
+		REQUIRE_FALSE(spots.empty());
+		gunner.input.pitch = 0.0f;
+		gunner.input.held_buttons = tg::select_slot_field(0);
+		bool prone_ok = false;
+		for (size_t i = 0; i < spots.size() && !prone_ok; ++i) {
+			gunner.input.pose_request = host::PoseRequest::Set;
+			gunner.input.pose = sim::Pose::Stand;
+			stream.run(60, [](sim::Tick) {});
+			net::DebugRequest teleport;
+			teleport.kind = net::DebugKind::Teleport;
+			teleport.id = uint32_t(1 + i);
+			teleport.position = sim::Vec3{ spots[i].first[0], spots[i].first[1] + 0.05f, spots[i].first[2] };
+			teleport.yaw = sim::quantize_yaw(spots[i].second);
+			gunner.loop.send_debug(teleport);
+			gunner.input.yaw = spots[i].second;
+			stream.run(30, [](sim::Tick) {});
+			gunner.input.pose = sim::Pose::Prone;
+			prone_ok = until(
+					[&] {
+						return alive() && server.soldier(slot)->pose == sim::Pose::Prone &&
+								f.own_curr.pose == sim::Pose::Prone;
+					},
+					120);
+		}
+		REQUIRE(prone_ok);
+		stream.run(60, [](sim::Tick) {});
+		REQUIRE_FALSE(server.gunplay()->weapons(slot).support.wanted());
+		REQUIRE_FALSE(f.own_supported);
+
+		gunner.input.held_buttons |= sw::weapon_buttons::kZoom | sw::weapon_buttons::kSupportedShooting;
+		const sim::Tick pressed = server.current_tick();
+		REQUIRE(until([&] { return server.gunplay()->weapons(slot).support.supported(); }, 120));
+		const sim::Tick server_supported = server.current_tick();
+		REQUIRE(until([&] { return f.own_supported; }, 60));
+		MESSAGE("bipod: pressed at tick ", pressed, ", the server's record supported at tick ", server_supported,
+				", the client's at tick ", server.current_tick());
+		CHECK(server_supported - pressed >= sim::Tick(bipod.support_delay_prone * 60.0f) - 1u);
+		CHECK(server_supported - pressed <= sim::Tick(bipod.support_delay_prone * 60.0f) + 12u);
+		uint32_t lost = 0;
+		for (int t = 0; t < 120; ++t) {
+			stream.run(1, [](sim::Tick) {});
+			lost += f.own_supported && server.gunplay()->weapons(slot).support.supported() ? 0u : 1u;
+		}
+		CHECK(lost == 0u);
+
+		gunner.input.move_forward = 1.0f;
+		REQUIRE(until([&] { return !server.gunplay()->weapons(slot).support.supported(); }, 120));
+		REQUIRE(until([&] { return !f.own_supported; }, 60));
+		tt::check_install_unchanged(*level);
+	}
+}

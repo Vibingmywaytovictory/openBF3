@@ -4135,3 +4135,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Melee: the takedown range and slash tests take the victim's pose box centre (half the pose Height, shared with the suppression) from his lag-compensated transform at the knife round's time when the rewind history has it.
 * Weapons: a bipod still deploying blocks firing when InputConfigurationAsset.DisableFiringWhileDeployingBipod is set (retail false).
 * Audio: a breath hold's start posts the BreathControl patch's breathe-in and its end the breathe-out for the own soldier.
+* Tests: host.gunplay.melee kills through the rules after a takedown and slashes at once; host.gunplay.bipod.client deploys a prone bipod through a client loop; the weapon lane keeps its predicted support record over a server state.

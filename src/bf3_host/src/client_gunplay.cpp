@@ -516,16 +516,11 @@ bool ClientGunplay::put_wire(const sim::SoldierState &p_s, sim::Tick p_spawn_tic
 			}
 		}
 	}
-	// STAND-IN: the wire carries no supported-shooting record (notes R16-WH-bipod Side replicates it), so the client
-	// keeps its own predicted one for that tick. Settle: the record in WeaponsWire.
-	if (const sim::WeaponPredictionEntry *own = lane_->find(p_s.tick)) {
-		w->support = own->state.support;
-	}
 	sim::WeaponPredictionEntry e;
 	e.tick = p_s.tick;
 	e.spawn_tick = p_spawn_tick;
 	e.state = *w;
-	lane_->put(e);
+	lane_->put_server(e);
 	return true;
 }
 

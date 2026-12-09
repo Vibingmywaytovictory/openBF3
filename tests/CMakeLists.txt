@@ -824,9 +824,9 @@ target_compile_definitions(test_gunplay_client PRIVATE "OPENBF3_MOTOR_TUNING_CFG
     "OPENBF3_MECHANICS_CFG=\"${CMAKE_SOURCE_DIR}/bf3-opensource/config/weapon_mechanics.cfg\"")
 set(_openbf3_cl_pure *PresentationEvents*keeps*order* *present_weapon*from*two*predicted* *weapon*lane*replays*catch_up*
     *ClientProjectiles*own*world*rewound* *view*sample*present_view_quality* *own*hit*ledger*
-    *duel*helpers* *duel*shooter* *server*rules*rewind*limit*)
+    *duel*helpers* *duel*shooter* *server*rules*rewind*limit* *weapon*lane*bipod*)
 openbf3_case_row(NAME host.gunplay.client.unit.pure EXE test_gunplay_client SUITE host-gunplay-client-unit
-    GROUP host-gunplay-client-unit COUNT 10 CASES ${_openbf3_cl_pure})
+    GROUP host-gunplay-client-unit COUNT 11 CASES ${_openbf3_cl_pure})
 openbf3_case_row(NAME host.gunplay.client.unit EXE test_gunplay_client SUITE host-gunplay-client-unit
     GROUP host-gunplay-client-unit COUNT 7 EXCLUDE ${_openbf3_cl_pure})
 openbf3_split_cover(NAME host.gunplay.client.unit.split_cover EXE test_gunplay_client SUITE host-gunplay-client-unit
@@ -1261,6 +1261,10 @@ add_test(NAME host.gunplay.impact COMMAND test_host_tdm --test-suite=host-gunpla
 set_tests_properties(host.gunplay.impact PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 add_test(NAME host.gunplay.m26 COMMAND test_host_tdm --test-suite=host-gunplay-m26)
 set_tests_properties(host.gunplay.m26 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+add_test(NAME host.gunplay.melee COMMAND test_host_tdm --test-suite=host-gunplay-melee)
+set_tests_properties(host.gunplay.melee PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+add_test(NAME host.gunplay.bipod.client COMMAND test_host_tdm --test-suite=host-gunplay-bipod-client)
+set_tests_properties(host.gunplay.bipod.client PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 add_test(NAME host.gadgets.guided COMMAND test_host_tdm --test-suite=host-gadgets-guided)
 set_tests_properties(host.gadgets.guided PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 add_test(NAME host.gadgets.guided.client COMMAND test_host_tdm --test-suite=host-gadgets-guided-client)
@@ -1467,6 +1471,8 @@ openbf3_cost(host.gunplay.loadout 1 10)
 openbf3_cost(host.gunplay.gadgets 1 9)
 openbf3_cost(host.gunplay.impact 1 7)
 openbf3_cost(host.gunplay.m26 1 6)
+openbf3_cost(host.gunplay.melee 1 8)
+openbf3_cost(host.gunplay.bipod.client 1 8)
 openbf3_cost(host.gadgets.guided 1 7)
 openbf3_cost(host.gadgets.guided.client 1 5)
 openbf3_cost(host.gadgets.soflam 1 8)
