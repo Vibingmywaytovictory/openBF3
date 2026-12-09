@@ -45,9 +45,9 @@ struct SwayContext {
 	SwayMove move = SwayMove::Base;
 	float move_fraction = 1.0f;
 	float suppression = 0.0f;
-	// STAND-IN: supported and light_on are never set (no bipods or weapon lights), so the conditional modifiers never
-	// apply. Settle: build supported shooting and weapon lights.
 	bool supported = false;
+	// STAND-IN: light_on is never set (no weapon lights), so the light-gated modifiers never apply. Settle: build
+	// weapon lights.
 	bool light_on = false;
 
 	constexpr bool operator==(const SwayContext &) const = default;

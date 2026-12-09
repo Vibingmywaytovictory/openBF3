@@ -183,6 +183,7 @@ private:
 		bool allowed = false;
 		bool swallow_fire = false;
 		bool ads_latched = false;
+		bool ads_key = false;
 		std::array<bool, kWeaponActionCount> held{};
 		uint32_t fire_presses = 0;
 		uint8_t wanted = 0xFF;

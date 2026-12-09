@@ -430,6 +430,11 @@ template <class G> void def_groups(const WeaponSimDef &p_d, G &&r_group) {
 		r_h.add(p_d.alt_deploy_time);
 		r_h.add(p_d.alt_deploy_id);
 	});
+	r_group("supported shooting", [&](detail::Fnv64 &r_h) {
+		r_h.add(p_d.supported_shooting);
+		r_h.add(p_d.support_delay_stand);
+		r_h.add(p_d.support_delay_prone);
+	});
 	r_group("sway", [&](detail::Fnv64 &r_h) {
 		for (const auto &stance : p_d.sway) {
 			for (const SwayState &s : stance) {
@@ -752,6 +757,9 @@ core::Result<WeaponSimDef> make_weapon_sim_def(const core::gameplay::WeaponDef &
 	d.alt_deploy_time = c.time(p_def.alt_deploy_time, "AltDeployTime");
 	d.alt_deploy_id = p_def.alt_deploy_id;
 	d.zoom_blocked_after_deploy = c.time(p_def.disable_zoom_on_deploy_time, "DisableZoomOnDeployTime");
+	d.supported_shooting = p_def.can_be_in_supported_shooting;
+	d.support_delay_stand = c.range(p_def.support_delay_stand, 0.0f, 60.0f, "SupportDelayStand");
+	d.support_delay_prone = c.range(p_def.support_delay_prone, 0.0f, 60.0f, "SupportDelayProne");
 
 	d.sway = p_def.sway.state;
 	for (size_t s = 0; s < 3; ++s) {
@@ -859,6 +867,7 @@ core::Result<std::shared_ptr<const WeaponTable>> make_weapon_table(std::span<con
 	table->infinite_magazine = p_options.infinite_magazine;
 	table->exact_aim = p_options.exact_aim;
 	table->sprint_recover_time = seconds_to_units(data_decimal(p_options.sprint_recover_seconds));
+	table->supported_shooting = p_options.supported_shooting;
 	table->hash = weapon_table_hash(*table);
 	return std::shared_ptr<const WeaponTable>(std::move(table));
 }
@@ -880,6 +889,15 @@ uint64_t weapon_table_hash(const WeaponTable &p_table) {
 		h.add(p_table.exact_aim);
 	}
 	h.add(p_table.sprint_recover_time);
+	if (p_table.supported_shooting.present) {
+		for (const SupportRays &r : { p_table.supported_shooting.stand, p_table.supported_shooting.crouch }) {
+			h.add(r.above_offset);
+			h.add(r.above_length);
+			h.add(r.below_offset);
+			h.add(r.below_length);
+		}
+		h.add(p_table.supported_shooting.max_yaw_deg);
+	}
 	if (!p_table.variants.empty()) {
 		h.add(uint64_t(p_table.variants.size()));
 		for (const std::vector<WeaponSimDef> &v : p_table.variants) {

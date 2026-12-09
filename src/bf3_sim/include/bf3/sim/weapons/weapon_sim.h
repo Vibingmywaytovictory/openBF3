@@ -6,6 +6,7 @@
 #include "bf3/sim/soldier_state.h"
 #include "bf3/sim/weapons/sim_time.h"
 #include "bf3/sim/weapons/spread_recoil.h"
+#include "bf3/sim/weapons/supported_shooting.h"
 #include "bf3/sim/weapons/weapon_input.h"
 #include "bf3/sim/weapons/weapon_sim_def.h"
 
@@ -92,6 +93,7 @@ struct SoldierWeaponsState {
 	uint32_t events = 0;
 	SimTime sprint_recover_until = 0;
 	std::array<WeaponSlotState, kMaxWeaponSlots> slots{};
+	SupportState support{};
 
 	const WeaponSlotState &current() const { return slots[active < kMaxWeaponSlots ? active : 0]; }
 };
@@ -103,6 +105,7 @@ struct WeaponContext {
 	uint16_t yaw = 0;
 	int16_t pitch = 0;
 	SwayContext sway;
+	SupportProbe support_probe;
 	bool alive = true;
 	bool sprinting = false;
 	bool locked = false;
@@ -161,6 +164,11 @@ void hold_soldier_weapons(SoldierWeaponsState &r_state, Tick p_tick);
 uint64_t soldier_weapons_hash(const SoldierWeaponsState &p_state);
 
 SwayContext weapon_sway_context(const MotorParams &p_motor, const SoldierState &p_after, const Command &p_command);
+
+bool support_probe_needed(const WeaponTable &p_table, const SoldierWeaponsState &p_state, const Command &p_command);
+
+SupportProbe weapon_support_probe(const CollisionWorld &p_world, const WeaponTable &p_table, const MotorParams &p_motor,
+		const SoldierWeaponsState &p_state, const SoldierState &p_after, const Command &p_command);
 
 WeaponContext make_weapon_context(const MotorParams &p_motor, const SoldierState &p_before, const SoldierState &p_after,
 		const Command &p_command, float p_suppression_scale = 0.0f);

@@ -106,6 +106,7 @@ public:
 
 	void set_sink(WeaponEmitSink *p_sink);
 	void set_suppression(const weapons::SuppressionDef &p_def, const weapons::SuppressionState &p_state);
+	void set_world(const CollisionWorld *p_world);
 	Tick emitted_through() const;
 	void set_emitted_through(Tick p_tick);
 	const weapons::WeaponTable &table() const;
@@ -124,6 +125,7 @@ private:
 	WeaponLaneStats stats_;
 	weapons::SuppressionDef suppression_def_;
 	weapons::SuppressionState suppression_;
+	const CollisionWorld *world_ = nullptr;
 };
 
 class WeaponReplay {

@@ -250,7 +250,7 @@ TEST_SUITE("weapons") {
 					{ "sway", "projectile damage", "projectile suppression" } },
 			{ "weapons/m27iar/u_m27iar", { "weapons/m27iar/u_m27iar_extendedmag" },
 					{ "magazine_capacity", "magazines" } },
-			{ "weapons/sv98/u_sv98", { "weapons/sv98/u_sv98_bipod" }, { "conditional" } },
+			{ "weapons/sv98/u_sv98", { "weapons/sv98/u_sv98_bipod" }, { "supported shooting", "conditional" } },
 		};
 		for (const Pick &p : picks) {
 			CAPTURE(p.weapon);
@@ -317,6 +317,66 @@ TEST_SUITE("weapons") {
 }
 
 TEST_SUITE("weapons") {
+	TEST_CASE("sim.weapons: the bipod unlock allows supported shooting and its modifier applies only while supported") {
+		WeaponsInstall *w = weapons_install();
+		if (w == nullptr) {
+			return;
+		}
+		const core::gameplay::SoldierDef &soldier = w->weapons.soldier;
+		REQUIRE(soldier.supported_shooting.has_value());
+		CHECK(soldier.supported_shooting->enter_action == "EIAFireCountermeasure");
+		CHECK(soldier.supported_shooting->min_yaw == -45.0f);
+		CHECK(soldier.supported_shooting->min_pitch == -30.0f);
+		CHECK(soldier.supported_shooting->max_pitch == 15.0f);
+		const core::Result<SupportedShootingParams> params = make_supported_shooting_params(soldier);
+		REQUIRE(params.ok());
+		CHECK(params->present);
+		CHECK(params->stand == SupportRays{ 0.55f, 1.0f, -0.2f, 1.0f });
+		CHECK(params->crouch == SupportRays{ 0.6f, 1.0f, -0.2f, 1.0f });
+		CHECK(params->max_yaw_deg == 45.0f);
+
+		const core::Result<core::gameplay::WeaponDef> plain_def = w->weapons.catalog->resolve("weapons/m16a4/u_m16a4");
+		const core::Result<core::gameplay::WeaponDef> bipod_def =
+				w->weapons.catalog->resolve("weapons/m16a4/u_m16a4", { "weapons/m16a4/u_m16a4_bipod" });
+		REQUIRE(plain_def.ok());
+		REQUIRE(bipod_def.ok());
+		const core::Result<WeaponSimDef> plain = make_weapon_sim_def(*plain_def, *w->weapons.materials);
+		const core::Result<WeaponSimDef> bipod = make_weapon_sim_def(*bipod_def, *w->weapons.materials);
+		REQUIRE(plain.ok());
+		REQUIRE(bipod.ok());
+		CHECK_FALSE(plain->supported_shooting);
+		CHECK(bipod->supported_shooting);
+		CHECK(bipod->support_delay_stand == 0.3f);
+		CHECK(bipod->support_delay_prone == 0.3f);
+		REQUIRE(bipod->conditional.size() == 1);
+		const WeaponSimDef::Conditional &c = bipod->conditional[0];
+		CHECK(c.only_supported);
+		const std::array<float, 3> unzoomed_min{ 0.123f, 0.138f, 0.158f };
+		for (size_t s = 0; s < 3; ++s) {
+			CAPTURE(s);
+			CHECK(c.mod[s][0].min_angle == doctest::Approx(unzoomed_min[s]));
+			CHECK(c.mod[s][1].min_angle == doctest::Approx(0.25f));
+		}
+		const core::gameplay::SwayModifier &stand_zoom = c.mod[0][1];
+		CHECK(stand_zoom.recoil_magnitude == doctest::Approx(0.25f));
+		CHECK(stand_zoom.recoil_angle == doctest::Approx(0.5f));
+		CHECK(stand_zoom.increase_per_shot == doctest::Approx(0.5f));
+		CHECK(stand_zoom.lag_yaw == 0.0f);
+		CHECK(stand_zoom.lag_pitch == 0.0f);
+		SwayContext zoomed;
+		zoomed.zoom = Zoom::Zoom;
+		SwayContext supported = zoomed;
+		supported.supported = true;
+		CHECK(effective_dispersion(*bipod, zoomed).min_angle == effective_dispersion(*plain, zoomed).min_angle);
+		CHECK(effective_dispersion(*bipod, zoomed).increase_per_shot ==
+				effective_dispersion(*plain, zoomed).increase_per_shot);
+		CHECK(effective_dispersion(*bipod, supported).increase_per_shot ==
+				doctest::Approx(effective_dispersion(*plain, zoomed).increase_per_shot * 0.5f));
+		CHECK(effective_dispersion(*bipod, supported).min_angle ==
+				doctest::Approx(effective_dispersion(*plain, zoomed).min_angle * 0.25f));
+		check_install_unchanged(*w);
+	}
+
 	TEST_CASE("sim.weapons: the M16A4 and its underslung M320 share an AltDeployId, so a switch between them takes "
 			  "AltDeployTime") {
 		WeaponsInstall *w = weapons_install();

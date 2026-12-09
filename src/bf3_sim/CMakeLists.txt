@@ -213,6 +213,11 @@ target_sources(bf3_sim PRIVATE
 )
 
 target_sources(bf3_sim PRIVATE
+    include/bf3/sim/weapons/supported_shooting.h
+    src/weapons/supported_shooting.cpp
+)
+
+target_sources(bf3_sim PRIVATE
     include/bf3/sim/spotting.h
     include/bf3/sim/commo.h
     src/spotting.cpp

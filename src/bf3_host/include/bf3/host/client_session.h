@@ -335,6 +335,7 @@ struct PresentationFrame {
 	uint64_t tree_part_total = 0;
 	std::array<net::TreePartWire, kMaxPresentedTreeParts> tree_parts{};
 	float own_suppression = 0.0f;
+	bool own_supported = false;
 	net::OwnLock own_lock;
 	std::optional<net::OwnSeatWeapon> own_seat_weapon;
 	std::optional<uint16_t> own_enter_target;

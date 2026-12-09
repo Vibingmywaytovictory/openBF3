@@ -516,6 +516,11 @@ bool ClientGunplay::put_wire(const sim::SoldierState &p_s, sim::Tick p_spawn_tic
 			}
 		}
 	}
+	// STAND-IN: the wire carries no supported-shooting record (notes R16-WH-bipod Side replicates it), so the client
+	// keeps its own predicted one for that tick. Settle: the record in WeaponsWire.
+	if (const sim::WeaponPredictionEntry *own = lane_->find(p_s.tick)) {
+		w->support = own->state.support;
+	}
 	sim::WeaponPredictionEntry e;
 	e.tick = p_s.tick;
 	e.spawn_tick = p_spawn_tick;
@@ -693,6 +698,7 @@ void ClientGunplay::predict(const sim::Command &p_command, const sim::SoldierSta
 	if (!on_ || p_command.tick == 0) {
 		return;
 	}
+	lane_->set_world(&p_world);
 	const sim::WeaponPredictionEntry *b = lane_->find(p_command.tick - 1u);
 	if (b == nullptr) {
 		b = lane_->newest_at_or_below(p_command.tick - 1u);
@@ -717,6 +723,7 @@ void ClientGunplay::publish(PresentationFrame &r_frame, std::span<const net::Oth
 	r_frame.own_kit = kit_;
 	r_frame.own_team = team_;
 	r_frame.own_weapons_valid = false;
+	r_frame.own_supported = false;
 	r_frame.own_lock = own_lock_.value_or(net::OwnLock{});
 	r_frame.own_seat_weapon = own_seat_weapon_;
 	r_frame.own_enter_target = own_enter_target_;
@@ -733,6 +740,7 @@ void ClientGunplay::publish(PresentationFrame &r_frame, std::span<const net::Oth
 				r_frame.own_variants[i] = b->state.slots[i].variant;
 			}
 			r_frame.own_weapons_valid = true;
+			r_frame.own_supported = b->state.support.supported();
 		}
 	}
 	r_frame.grenade_count = 0;

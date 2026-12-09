@@ -195,6 +195,10 @@ WeaponPredictionEntry WeaponLane::step(const WeaponPredictionEntry &p_from, cons
 		// WHY: the client strips the fire button while its server-sent lock is off, so the lane steps a lock-only weapon
 		// as locked.
 		context.locked = true;
+		if (world_ != nullptr) {
+			context.support_probe =
+					weapons::weapon_support_probe(*world_, *table_, motor_, out.state, p_after, p_command);
+		}
 		weapons::step_weapons_with_rules(*table_, out.state, p_command, context, match_seed_, p_from.spawn_tick, output);
 		++stats_.steps;
 		out.state.tick = p_command.tick;
@@ -235,6 +239,10 @@ void WeaponLane::set_sink(WeaponEmitSink *p_sink) {
 void WeaponLane::set_suppression(const weapons::SuppressionDef &p_def, const weapons::SuppressionState &p_state) {
 	suppression_def_ = p_def;
 	suppression_ = p_state;
+}
+
+void WeaponLane::set_world(const CollisionWorld *p_world) {
+	world_ = p_world;
 }
 
 Tick WeaponLane::emitted_through() const {

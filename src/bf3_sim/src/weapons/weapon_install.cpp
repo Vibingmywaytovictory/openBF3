@@ -72,6 +72,9 @@ WeaponTableOptions install_table_options(const InstallWeapons &p_weapons, const 
 	o.mechanics = p_mechanics;
 	o.infinite_magazine = p_infinite_magazine;
 	o.sprint_recover_seconds = p_weapons.sprint_recover_seconds;
+	if (const core::Result<SupportedShootingParams> support = make_supported_shooting_params(p_weapons.soldier)) {
+		o.supported_shooting = *support;
+	}
 	return o;
 }
 

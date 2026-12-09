@@ -1,5 +1,6 @@
 #include "bf3/sim/weapons/weapon_sim.h"
 
+#include "bf3/sim/collision_world.h"
 #include "bf3/sim/soldier_motor.h"
 #include "bf3/sim/weapons/weapon_rng.h"
 #include "weapons_internal.h"
@@ -533,6 +534,62 @@ void hold_soldier_weapons(SoldierWeaponsState &r_state, Tick p_tick) {
 	r_state.events = 0;
 }
 
+namespace {
+
+const WeaponSimDef *current_def(const WeaponTable &p_table, const SoldierWeaponsState &p_state) {
+	const WeaponSlotState &s = p_state.current();
+	return s.def != kNoWeapon && s.def < p_table.defs.size() ? &p_table.def(s.def, s.variant) : nullptr;
+}
+
+bool support_allowed(const WeaponTable &p_table, const SoldierWeaponsState &p_state, bool p_alive) {
+	const WeaponSimDef *d = current_def(p_table, p_state);
+	return p_alive && p_table.supported_shooting.present && d != nullptr && d->supported_shooting;
+}
+
+void step_support(const WeaponTable &p_table, SoldierWeaponsState &r_state, const Command &p_command,
+		const WeaponContext &p_context, const WeaponInput &p_in) {
+	const WeaponSimDef *d = current_def(p_table, r_state);
+	SupportInput in;
+	in.allowed = support_allowed(p_table, r_state, p_context.alive);
+	in.deploy_down = p_in.supported_shooting;
+	// SOURCE: notes R16-WH-bipod C3 (a move input above 1e-6 on either axis, or a jump press, ends the support).
+	in.moving = p_command.move_forward != 0 || p_command.move_right != 0;
+	in.jump_pressed = (p_command.buttons & buttons::kJump) != 0;
+	in.weapon_changed = p_in.select_slot < kMaxWeaponSlots && p_in.select_slot != r_state.active;
+	in.pose = p_command.pose;
+	in.yaw = yaw_radians(p_command.yaw);
+	in.delay_stand = d != nullptr ? d->support_delay_stand : 0.0f;
+	in.delay_prone = d != nullptr ? d->support_delay_prone : 0.0f;
+	in.dt = kTickSeconds;
+	in.probe = p_context.support_probe;
+	step_supported_shooting(r_state.support, in);
+}
+
+}
+
+bool support_probe_needed(const WeaponTable &p_table, const SoldierWeaponsState &p_state, const Command &p_command) {
+	const bool down = (p_command.buttons & weapon_buttons::kSupportedShooting) != 0;
+	const bool was_down = (p_state.support.flags & support_flags::kDeployDown) != 0;
+	return down && !was_down && !p_state.support.wanted() && !p_state.support.supported() &&
+			support_allowed(p_table, p_state, true);
+}
+
+SupportProbe weapon_support_probe(const CollisionWorld &p_world, const WeaponTable &p_table, const MotorParams &p_motor,
+		const SoldierWeaponsState &p_state, const SoldierState &p_after, const Command &p_command) {
+	if (!support_probe_needed(p_table, p_state, p_command)) {
+		return {};
+	}
+	SupportFrame frame;
+	frame.feet = p_after.position;
+	frame.yaw = yaw_radians(p_command.yaw);
+	// INFERRED: the probe reference is the eye height of the soldier's pose (notes R16-WH-bipod: "the gun height",
+	// reference transform not identified). Settle: R16-WH-bipod's probe reference.
+	frame.reference_height = eye_height(p_motor, p_after);
+	frame.pose = p_after.pose;
+	// INFERRED: the probe rays see what a soldier collides with. Settle: a note on the support probe's query layers.
+	return probe_support(p_world, query_mask::kMovement, p_table.supported_shooting, frame);
+}
+
 void step_soldier_weapons(const WeaponTable &p_table, SoldierWeaponsState &r_state, const Command &p_command, const WeaponContext &p_context,
 		uint64_t p_match_seed, WeaponTickOutput &r_out) {
 	r_out.shot_count = 0;
@@ -546,6 +603,9 @@ void step_soldier_weapons(const WeaponTable &p_table, SoldierWeaponsState &r_sta
 	Tick_ io{ p_table, p_table.mechanics, r_state, p_command, p_context, p_match_seed, r_out, tick_start(p_command.tick), tick_end(p_command.tick),
 		weapon_input(p_command), p_context.sway };
 	r_state.events = 0;
+	step_support(p_table, r_state, p_command, p_context, io.in);
+	// SOURCE: notes R16-WH-bipod E1-E2 (the sway's supported input is the supported-shooting result's supported flag).
+	io.sway.supported = r_state.support.supported();
 
 	bool blocked = !p_context.alive;
 	SimTime block_until = io.t0;
@@ -662,6 +722,14 @@ uint64_t soldier_weapons_hash(const SoldierWeaponsState &p_state) {
 	h.add(p_state.reserved1);
 	h.add(p_state.events);
 	h.add(p_state.sprint_recover_until);
+	h.add(p_state.support.progress);
+	h.add(p_state.support.point);
+	h.add(p_state.support.distance);
+	h.add(p_state.support.yaw_left_deg);
+	h.add(p_state.support.yaw_right_deg);
+	h.add(p_state.support.deploy_yaw);
+	h.add(p_state.support.flags);
+	h.add(p_state.support.pose);
 	for (const WeaponSlotState &s : p_state.slots) {
 		h.add(s.def);
 		h.add(s.phase);

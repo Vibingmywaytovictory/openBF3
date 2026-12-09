@@ -425,6 +425,11 @@ core::Result<std::shared_ptr<const sw::WeaponTable>> make_match_table(const Gunp
 	if (p_level.materials == nullptr) {
 		return core::make_error("make_match_table: no materials");
 	}
+	core::Result<sw::SupportedShootingParams> support = sw::make_supported_shooting_params(p_level.soldier);
+	if (!support) {
+		return core::error_at("make_match_table", support.error());
+	}
+	o.supported_shooting = *support;
 	return sw::make_weapon_table(p_level.defs, p_level.materials, o);
 }
 
@@ -890,6 +895,10 @@ void Gunplay::step_soldier(uint8_t p_slot, const sim::Command &p_command, const 
 	}
 	sw::WeaponContext ctx = sw::make_weapon_context(
 			m.shared->motor, p_before, p_after, p_command, suppression_scale(p_slot, p_command.tick));
+	if (m.world != nullptr) {
+		ctx.support_probe =
+				sw::weapon_support_probe(*m.world, *m.table, m.shared->motor, s.weapons, p_after, p_command);
+	}
 	ctx.locked = m.gadgets->aim_lock(p_slot, s.team, s.weapons.current().def, s.weapons.current().variant, ctx.eye_end,
 			sw::aim_direction(p_command.yaw, p_command.pitch, {}), (p_command.buttons & sim::buttons::kZoom) != 0,
 			m.world);

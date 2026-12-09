@@ -694,6 +694,7 @@ void InputMapper::weapon_frame(const bf3::host::PresentationFrame &p_frame, uint
 	for (const WeaponActionKey &a : kWeaponActions) {
 		weapon_.held[size_t(a.action)] = in->is_action_pressed(a.name);
 	}
+	weapon_.ads_key = weapon_.held[size_t(WeaponAction::Ads)];
 	if (!hold_to_zoom) {
 		weapon_.held[size_t(WeaponAction::Ads)] = weapon_.ads_latched;
 	}
@@ -736,6 +737,9 @@ void InputMapper::weapon_sample(bf3::host::InputSample &r_sample) const {
 			(weapon_.held[size_t(WeaponAction::Grenade)] || !weapon_.quick_held);
 	w.fire = weapon_.held[size_t(WeaponAction::Fire)] || quick_fire;
 	w.zoom = weapon_.held[size_t(WeaponAction::Ads)];
+	// SOURCE: notes R16-WH-bipod B (EnterSupportedShootingAction is EIAFireCountermeasure, mapped from ConceptGearDown,
+	// which copies ConceptZoom's key binding).
+	w.supported_shooting = scripted_ ? weapon_.held[size_t(WeaponAction::Ads)] : weapon_.ads_key;
 	w.reload = weapon_.held[size_t(WeaponAction::Reload)] || (weapon_.reload_until_ns != 0 && weapon_.now_ns < weapon_.reload_until_ns);
 	w.fire_mode_counter = weapon_.mode_counter;
 	w.select_slot = weapon_.wanted;

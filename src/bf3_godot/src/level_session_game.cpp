@@ -819,6 +819,7 @@ void Bf3LevelSession::game_presented(double p_delta, uint64_t p_now_ns) {
 	if (g.alive && f.own_weapons_valid && g.gunplay != nullptr && g.gunplay->table != nullptr && level != nullptr) {
 		sw::SwayContext sway = sw::weapon_sway_context(level->motor, f.own_curr, f.own_command);
 		sway.suppression = f.own_suppression;
+		sway.supported = f.own_supported;
 		g.weapon = host::present_weapon(f.own_weapons_prev, f.own_weapons_curr, f.tick,
 				host::present_own_fraction(f, p_now_ns), *g.gunplay->table, sway, f.own_variants);
 	}

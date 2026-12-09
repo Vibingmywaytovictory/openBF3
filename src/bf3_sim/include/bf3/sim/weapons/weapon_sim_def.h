@@ -7,6 +7,7 @@
 #include "bf3/sim/weapons/locking.h"
 #include "bf3/sim/weapons/mechanics.h"
 #include "bf3/sim/weapons/sim_time.h"
+#include "bf3/sim/weapons/supported_shooting.h"
 
 #include <algorithm>
 #include <array>
@@ -173,6 +174,9 @@ struct WeaponSimDef {
 	SimTime alt_deploy_time = 0;
 	int32_t alt_deploy_id = -1;
 	SimTime zoom_blocked_after_deploy = 0;
+	bool supported_shooting = false;
+	float support_delay_stand = 0;
+	float support_delay_prone = 0;
 
 	std::array<std::array<SwayState, 2>, 3> sway{};
 	std::array<SwayModifier, 2> suppression_modifier{};
@@ -217,6 +221,7 @@ struct WeaponTable {
 
 	// STAND-IN: 0.12 s until the table reads SoldierSprintSettingsData.RecoverTime. Settle: refuse a table without it.
 	SimTime sprint_recover_time = 7'200'000;
+	SupportedShootingParams supported_shooting;
 	uint64_t hash = 0;
 
 	const WeaponSimDef &def(uint16_t p_def, uint8_t p_variant) const {
@@ -242,6 +247,7 @@ struct WeaponTableOptions {
 	bool exact_aim = false;
 	// STAND-IN: 0.12 s until the install gives SoldierSprintSettingsData.RecoverTime. Settle: refuse a table without it.
 	float sprint_recover_seconds = 0.12f;
+	SupportedShootingParams supported_shooting;
 	std::span<const std::vector<WeaponSimDef>> variants;
 };
 
