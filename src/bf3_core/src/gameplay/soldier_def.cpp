@@ -2,6 +2,7 @@
 
 #include "bf3/core/gameplay/logic_world.h"
 #include "bf3/core/ids.h"
+#include "bf3/core/ui/key_bindings.h"
 #include "gameplay_read.h"
 
 #include <algorithm>
@@ -122,6 +123,11 @@ std::optional<SupportedShootingDef> read_supported_shooting(
 		}
 	}
 	out.enter_action = copy_text(r_budget, text_view(c, "EnterSupportedShootingAction"));
+	if (const EbxPartition *input = p_db.partition_by_name(ui::kInputConfigurationPartition)) {
+		if (const EbxInstance root = input->primary(); root.is_a("InputConfigurationAsset")) {
+			out.disable_firing_while_deploying = boolean(root.data(), "DisableFiringWhileDeployingBipod");
+		}
+	}
 	return out;
 }
 

@@ -932,6 +932,7 @@ uint64_t weapon_table_hash(const WeaponTable &p_table) {
 			h.add(r.below_length);
 		}
 		h.add(p_table.supported_shooting.max_yaw_deg);
+		h.add(p_table.supported_shooting.disable_firing_while_deploying);
 	}
 	if (!p_table.variants.empty()) {
 		h.add(uint64_t(p_table.variants.size()));

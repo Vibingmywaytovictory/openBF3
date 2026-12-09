@@ -4133,3 +4133,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Viewmodel: the 1p weapon lag is the Ant LagData follower picked by zoom, support and weapon type (notes R16-WH-lag), in place of the hand-tuned sway spring and its three tuning keys.
 * Weapons: a soldier in a takedown neither slashes nor starts another takedown with a second knife round.
 * Melee: the takedown range and slash tests take the victim's pose box centre (half the pose Height, shared with the suppression) from his lag-compensated transform at the knife round's time when the rewind history has it.
+* Weapons: a bipod still deploying blocks firing when InputConfigurationAsset.DisableFiringWhileDeployingBipod is set (retail false).

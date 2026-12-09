@@ -335,6 +335,8 @@ TEST_SUITE("weapons") {
 		CHECK(params->stand == SupportRays{ 0.55f, 1.0f, -0.2f, 1.0f });
 		CHECK(params->crouch == SupportRays{ 0.6f, 1.0f, -0.2f, 1.0f });
 		CHECK(params->max_yaw_deg == 45.0f);
+		REQUIRE(soldier.supported_shooting->disable_firing_while_deploying.has_value());
+		CHECK_FALSE(params->disable_firing_while_deploying);
 
 		const core::Result<core::gameplay::WeaponDef> plain_def = w->weapons.catalog->resolve("weapons/m16a4/u_m16a4");
 		const core::Result<core::gameplay::WeaponDef> bipod_def =

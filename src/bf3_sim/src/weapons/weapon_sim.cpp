@@ -607,7 +607,11 @@ void step_soldier_weapons(const WeaponTable &p_table, SoldierWeaponsState &r_sta
 	// SOURCE: notes R16-WH-bipod E1-E2 (the sway's supported input is the supported-shooting result's supported flag).
 	io.sway.supported = r_state.support.supported();
 
-	bool blocked = !p_context.alive;
+	// SOURCE: notes R16-WH-bipod E6 and R4-A3 B2 3 (a bipod still deploying blocks firing only when
+	// InputConfigurationData.DisableFiringWhileDeployingBipod is set).
+	bool blocked = !p_context.alive ||
+			(p_table.supported_shooting.disable_firing_while_deploying && r_state.support.wanted() &&
+					!r_state.support.supported());
 	SimTime block_until = io.t0;
 	if (p_table.mechanics.sprint_blocks_fire) {
 		if (p_context.sprinting) {

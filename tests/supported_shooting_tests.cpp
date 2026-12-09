@@ -267,4 +267,59 @@ TEST_SUITE("weapons-unit") {
 		}
 		CHECK(st.current().sway.dispersion == doctest::Approx(0.05f));
 	}
+	TEST_CASE("supported shooting: R4-A3 B2 3 DisableFiringWhileDeployingBipod blocks fire while the bipod deploys, "
+			  "and only when set") {
+		Synthetic s;
+		s.def = weapon("synthetic_bipod", gp::FireLogic::Automatic, 600.0f);
+		s.def.can_be_in_supported_shooting = true;
+		s.def.support_delay_stand = 0.3f;
+		s.def.support_delay_prone = 0.3f;
+		auto materials = std::make_shared<const sw::SurfaceMaterialTable>();
+		for (const bool disable : { false, true }) {
+			CAPTURE(disable);
+			auto table = std::make_shared<sw::WeaponTable>();
+			table->defs.push_back(sim_def(s, *materials));
+			table->materials = materials;
+			table->supported_shooting = retail_params();
+			table->supported_shooting.disable_firing_while_deploying = disable;
+			const std::vector<uint16_t> loadout{ 0 };
+			sw::SoldierWeaponsState st;
+			REQUIRE(sw::spawn_soldier_weapons(st, *table, loadout, 0, 0).ok());
+			sw::WeaponContext ctx;
+			sw::WeaponTickOutput out;
+			const auto step = [&](bool p_down, bool p_fire) {
+				Command c;
+				c.tick = st.tick + 1;
+				c.buttons = sw::with_weapon_input(
+						0, sw::WeaponInput{ .fire = p_fire, .zoom = true, .supported_shooting = p_down });
+				ctx.support_probe = SupportProbe{};
+				ctx.support_probe.found = sw::support_probe_needed(*table, st, c);
+				ctx.support_probe.yaw_left_deg = -45.0f;
+				ctx.support_probe.yaw_right_deg = 45.0f;
+				sw::step_soldier_weapons(*table, st, c, ctx, 7, out);
+				return uint32_t(out.shot_count);
+			};
+			for (int i = 0; i < 120; ++i) {
+				step(false, false);
+			}
+			uint32_t deploying_shots = 0;
+			uint32_t supported_shots = 0;
+			int ticks = 0;
+			while (!st.support.supported() && ticks < 60) {
+				const uint32_t shots = step(true, true);
+				(st.support.supported() ? supported_shots : deploying_shots) += shots;
+				++ticks;
+			}
+			REQUIRE(st.support.supported());
+			for (int i = 0; i < 30; ++i) {
+				supported_shots += step(true, true);
+			}
+			CHECK(supported_shots > 0u);
+			if (disable) {
+				CHECK(deploying_shots == 0u);
+			} else {
+				CHECK(deploying_shots > 0u);
+			}
+		}
+	}
 }

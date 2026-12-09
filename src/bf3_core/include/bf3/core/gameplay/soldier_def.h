@@ -125,6 +125,7 @@ struct SupportedShootingDef {
 	SupportRaysDef crouch;
 	float min_yaw = 0, max_yaw = 0, min_pitch = 0, max_pitch = 0;
 	std::string enter_action;
+	std::optional<bool> disable_firing_while_deploying;
 };
 
 struct BreathControlDef {

@@ -78,6 +78,10 @@ core::Result<SupportedShootingParams> make_supported_shooting_params(const core:
 		return core::make_error("SupportedShootingCommonData.AimingConstraints.MaxYaw " +
 				std::to_string(out.max_yaw_deg) + " is outside -180..180");
 	}
+	if (!d.disable_firing_while_deploying) {
+		return core::make_error("InputConfigurationAsset.DisableFiringWhileDeployingBipod is missing");
+	}
+	out.disable_firing_while_deploying = *d.disable_firing_while_deploying;
 	out.present = true;
 	return out;
 }

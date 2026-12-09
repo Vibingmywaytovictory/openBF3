@@ -41,6 +41,7 @@ struct SupportedShootingParams {
 	SupportRays stand;
 	SupportRays crouch;
 	float max_yaw_deg = 0;
+	bool disable_firing_while_deploying = false;
 
 	constexpr bool operator==(const SupportedShootingParams &) const = default;
 };
