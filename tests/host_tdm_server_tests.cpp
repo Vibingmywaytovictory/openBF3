@@ -8351,6 +8351,14 @@ TEST_SUITE("host-vehicles-contact") {
 
 namespace {
 
+// WHY: the zoom reaches the server one tick after the press; the controller samples at once (notes R16-GD-lock D2),
+// then on the first tick at or past each SampleRate, and locks on the sample whose held time reaches LockTime.
+sim::Tick sampled_lock_ticks(const sw::LockingControllerSimDef &p_controller) {
+	const double tick = 1.0 / double(sim::kSimHz);
+	const double every = std::ceil(sw::units_to_seconds(p_controller.sample_rate) / tick - 1e-9);
+	return sim::Tick(1.0 + every * std::ceil(sw::units_to_seconds(p_controller.lock_time) / tick / every - 1e-9));
+}
+
 struct GuidedWatch final : host::GunplayObserver {
 	uint32_t shot_index = UINT32_MAX;
 	uint16_t def = sw::kNoWeapon;
@@ -8603,6 +8611,7 @@ TEST_SUITE("host-gadgets-guided") {
 		CHECK(gunner.last_snapshot->own_lock->amount == 255);
 		CHECK(double(lock_ticks) / double(sim::kSimHz) >= 2.25);
 		CHECK(double(lock_ticks) / double(sim::kSimHz) <= 2.25 + 2.0 * 0.0667 + 1.0 / 60.0);
+		CHECK(lock_ticks == sampled_lock_ticks(def.locking.secondary));
 		const uint64_t launches = m->server.gunplay()->gadget_stats().guided_launches;
 		const uint64_t hits = m->server.stats().vehicle_hits;
 		fire = true;
@@ -8785,6 +8794,7 @@ TEST_SUITE("host-gadgets-soflam") {
 		CHECK_FALSE(lock.secondary.locked);
 		CHECK(double(lock_ticks) / double(sim::kSimHz) >= 1.5);
 		CHECK(double(lock_ticks) / double(sim::kSimHz) < 2.25);
+		CHECK(lock_ticks == sampled_lock_ticks(m->server.gunplay()->table().def(javelin->def, 0).locking.primary));
 		const uint64_t shots = m->server.gunplay()->stats().shots;
 		const uint64_t launches = m->server.gunplay()->gadget_stats().guided_launches;
 		watch->def = javelin->def;

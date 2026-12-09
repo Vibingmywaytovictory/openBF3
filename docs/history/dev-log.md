@@ -4181,3 +4181,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Locking: a controller reset by LockNever primes again like a new one, marked INFERRED.
 * Spotting: the explosion unspot rule runs over the targets the blast itself gathers (ballistics lists them for explosions with spot data), not over a second gather of its own.
 * Tests: host.gunplay.gadgets fires a real M320 smoke round through the server: the shooter's teammate beside the impact goes Unspottable for the enemy and back to None.
+* Tests: host.gadgets.guided and host.gadgets.soflam pin the Javelin's radar and laser locks to the sampled lock law (137 and 93 ticks), so they fail when the first sample comes late.
