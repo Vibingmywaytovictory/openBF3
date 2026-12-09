@@ -23,6 +23,9 @@ void read_explosion(Fields &r_f, const EbxInstance &p_e, Explosion &r_out) {
 	r_out.disable_occlusion = r_f.flag_or(e, "DisableOcclusion", false);
 	r_out.disable_static_entity_occlusion = r_f.flag_or(e, "DisableStaticEntityOcclusion", false);
 	r_out.is_causing_suppression = r_f.flag_or(e, "IsCausingSuppression", false);
+	r_out.unspots_on_explode = r_f.flag_or(e, "UnspotsOnExplode", false);
+	r_out.spots_on_explode = r_f.flag_or(e, "SpotsOnExplode", false);
+	r_out.unspottable_time = r_f.f32_or(e, "UnspottableTime", 0);
 
 	if (p_e.get("MaterialPair")) {
 		r_out.material = r_f.material_pair(e, "MaterialPair");

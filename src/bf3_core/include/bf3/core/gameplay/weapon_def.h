@@ -204,6 +204,9 @@ struct Explosion {
 	bool disable_occlusion = false;
 	bool disable_static_entity_occlusion = false;
 	bool is_causing_suppression = false;
+	bool unspots_on_explode = false;
+	bool spots_on_explode = false;
+	float unspottable_time = 0;
 
 	MaterialPairRef material;
 };

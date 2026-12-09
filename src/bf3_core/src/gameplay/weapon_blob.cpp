@@ -261,6 +261,9 @@ void io_explosion(IO &io, Explosion &e) {
 	io.v(e.disable_occlusion);
 	io.v(e.disable_static_entity_occlusion);
 	io.v(e.is_causing_suppression);
+	io.v(e.unspots_on_explode);
+	io.v(e.spots_on_explode);
+	io.v(e.unspottable_time);
 
 	io.v(e.material.present);
 	io.v(e.material.resolved);

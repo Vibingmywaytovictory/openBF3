@@ -469,6 +469,17 @@ TEST_SUITE("gameplay") {
 		CHECK(ugl.fire.initial_speed == Vec3{ 0, 1.5f, 45 });
 		CHECK(ugl.projectile.partition == "weapons/gadgets/m320/40mmgrenade");
 		CHECK(ugl.sway.partition == "weapons/gadgets/m320/40mm_gunsway");
+		CHECK_FALSE(ugl.projectile.explosion.unspots_on_explode);
+		CHECK_FALSE(ugl.projectile.explosion.spots_on_explode);
+
+		const WeaponDef smoke = resolve(*lib, "weapons/m16a4/u_m16a4_m320_smk");
+		CHECK(smoke.projectile.partition == "weapons/gadgets/m320/40mmsmoke");
+		CHECK(smoke.projectile.explosion.unspots_on_explode);
+		CHECK_FALSE(smoke.projectile.explosion.spots_on_explode);
+		CHECK(smoke.projectile.explosion.unspottable_time == 10.0f);
+		CHECK(smoke.projectile.explosion.blast_radius == 7.0f);
+		CHECK(smoke.projectile.explosion.shockwave_radius == 8.0f);
+		CHECK(smoke.projectile.explosion.blast_damage == 0.0f);
 	}
 
 	TEST_CASE("body multipliers on Metro, MP_001, Caspian and XP2_Palace") {
