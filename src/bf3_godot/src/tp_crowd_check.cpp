@@ -496,6 +496,11 @@ void Bf3TpCrowdCheck::_process(double p_delta) {
 		s.stage.camera_back = 6.0f;
 		s.stage.camera_up = 1.6f;
 		s.stage.target_height = 0.8f;
+		// WHY: the floor ends 1.6 m in front of kMetroStageOrigin's front row, over a strip with no collision below it,
+		// so a soldier falling forward slides off; 6 m along the heading puts the stage and its camera on the floor.
+		constexpr float kStageForward = 6.0f;
+		s.stage.origin.x += std::sin(s.stage.heading) * kStageForward;
+		s.stage.origin.z += std::cos(s.stage.heading) * kStageForward;
 		const host::GunplayLevel *g = shared_ ? shared_->gunplay.get() : nullptr;
 		auto def_of = [&](const char *p_variant) -> uint16_t {
 			if (g != nullptr) {
