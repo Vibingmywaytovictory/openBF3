@@ -1232,6 +1232,48 @@ TEST_CASE("squads: the own squad's members by slot with its leader, the team's s
 	CHECK(state.bad_inputs == 1);
 }
 
+TEST_CASE("squads: with OnlySquadLeaderSpawn a mate's deploy row is open only when the local player or that mate leads "
+		  "the squad (notes M-CQ3 4)") {
+	const host::HudStatic st = make_static();
+	std::vector<bf3::core::level::CharacterSpawnerDef> spawners(1);
+	spawners[0].team = 2;
+	spawners[0].location_text_sid = "ID_H_MP_DM_RANDOMSPAWN";
+	std::vector<net::PlayerRow> rows{ player(1, 2, "Me"), player(4, 2, "Leader"), player(5, 2, "Member") };
+	for (net::PlayerRow &r : rows) {
+		r.squad = 3;
+	}
+	rows[1].leader = true;
+	std::vector<bf3::present::PresentedSoldier> others(2);
+	others[0].slot = 4;
+	others[1].slot = 5;
+	host::HudFeedInput in;
+	in.tdm = true;
+	in.match_valid = true;
+	in.match.phase = net::MatchPhase::InRound;
+	in.own_slot = 1;
+	in.own_team = 2;
+	in.spawners = spawners;
+	in.players = rows;
+	in.others = others;
+	const auto open = [&](uint8_t p_rules) {
+		in.rules_flags = p_rules;
+		host::HudTdmFeedState state;
+		ui::HudModel m;
+		host::fill_hud_tdm(in, {}, st, state, m);
+		const ui::HudSpawnPointList &list = m.spawn_points.spawn_points;
+		REQUIRE(list.count == 3);
+		REQUIRE(list.points[1].player == 4);
+		REQUIRE(list.points[2].player == 5);
+		return std::pair{ list.points[1].available, list.points[2].available };
+	};
+	const uint8_t leader_only = net::rules_flags::kTdm | net::rules_flags::kOnlySquadLeaderSpawn;
+	CHECK(open(net::rules_flags::kTdm) == std::pair{ true, true });
+	CHECK(open(leader_only) == std::pair{ true, false });
+	rows[1].leader = false;
+	rows[0].leader = true;
+	CHECK(open(leader_only) == std::pair{ true, true });
+}
+
 TEST_CASE("squad orders: the own squad's standing order is the one shown; other squads', the other team's and None are "
 		  "not") {
 	std::vector<net::PlayerRow> rows{ player(1, 2, "Me"), player(2, 1, "Enemy"), player(3, 2, "Loner") };

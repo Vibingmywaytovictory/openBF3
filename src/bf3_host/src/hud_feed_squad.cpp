@@ -125,9 +125,12 @@ void feed_squad(Frame &r_frame) {
 		p.team = int8_t(r_frame.own_team);
 		p.player = m->slot;
 		const present::PresentedSoldier *at = presented(r_frame, m->slot);
-		// SOURCE: notes M-CQ3 4 (spawning on a squad mate needs the mate alive).
-		// STAND-IN: this row makes no free-seat test and no OnlySquadLeaderSpawn test. Settle: port M-CQ3 4's checks.
-		p.available = r_frame.match && deploy_phase && m->alive && at != nullptr;
+		// SOURCE: notes M-CQ3 4 and R16-RQ-squadspawn's checker (the mate alive; with OnlySquadLeaderSpawn the local
+		// player or the mate leads).
+		// STAND-IN: this row makes no free-seat test. Settle: seat spawns.
+		const bool leads = (in.rules_flags & net::rules_flags::kOnlySquadLeaderSpawn) == 0 ||
+				squad.local_player_is_squad_leader || m->leader;
+		p.available = r_frame.match && deploy_phase && m->alive && at != nullptr && leads;
 		if (at != nullptr) {
 			p.x = at->position[0];
 			p.z = at->position[2];

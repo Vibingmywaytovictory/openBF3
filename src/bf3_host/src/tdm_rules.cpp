@@ -544,8 +544,8 @@ struct TdmRules::Impl {
 	}
 
 	// SOURCE: notes M-CQ3 4 (the client UI's rule: with OnlySquadLeaderSpawn the spawning player or the mate leads).
-	// STAND-IN: the server refuses for the deploy row, which does not test it, where notes R16-RQ-squadspawn A read no
-	// such test on the server. Settle: the deploy row's OnlySquadLeaderSpawn test.
+	// INFERRED: a bot's mate choice makes the client UI's test, as a bot stands for a player at the spawn screen.
+	// Settle: the bot port's spawn choice.
 	// STAND-IN: no free-seat test for a mate in a vehicle (M-CQ3 4), as no spawn enters a seat. Settle: seat spawns.
 	bool squad_spawn_allowed(uint8_t p_slot, int p_mate) const {
 		return !config.only_squad_leader_spawn || squads.leader(p_slot) ||
@@ -613,10 +613,9 @@ struct TdmRules::Impl {
 		}
 		// SOURCE: notes R16-RQ-squadspawn A and its checker (a mate of the same team and the same non-zero squad).
 		const int mate = squad_mate(p_slot, p_spawn_choice);
-		if (mate == kNoSquadMate || mate_deserting(mate)) {
-			return SpawnRefusal::SquadMate;
-		}
-		return squad_spawn_allowed(p_slot, mate) ? SpawnRefusal::None : SpawnRefusal::NotSquadLeader;
+		// SOURCE: notes R16-RQ-squadspawn A and TV6 and its checker (no OnlySquadLeaderSpawn test here; the deploy row
+		// makes it).
+		return mate == kNoSquadMate || mate_deserting(mate) ? SpawnRefusal::SquadMate : SpawnRefusal::None;
 	}
 
 	sim::Vec3 squad_spawn_point(const sim::Vec3 &p_mate) {

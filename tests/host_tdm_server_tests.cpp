@@ -4355,8 +4355,9 @@ TEST_SUITE("host-tdm-conquest") {
 		CHECK(m->rules().stats().runtime_faults == 0u);
 	}
 
-	TEST_CASE("conquest: OnlySquadLeaderSpawn refuses a squad spawn between two members and allows one on the leader "
-			  "(M-CQ3 rule 4)") {
+	TEST_CASE(
+			"conquest: with OnlySquadLeaderSpawn on, the server spawns a member on a member he chose, as its explicit "
+			"path makes no leader test (notes R16-RQ-squadspawn A, TV6)") {
 		tdm::TdmLevel *level = tdm::load_conquest_level_once();
 		if (level == nullptr) {
 			return;
@@ -4412,17 +4413,12 @@ TEST_SUITE("host-tdm-conquest") {
 		REQUIRE(on_member != 0);
 		REQUIRE(on_leader != 0);
 		dead.spawn_request(1, on_member);
-		m->ticks(2);
-		REQUIRE_FALSE(dead.spawn_answers.empty());
-		CHECK(dead.spawn_answers.back().kind == net::SpawnAnswerKind::NotSquadLeader);
-		CHECK_FALSE(is_alive(m->state(dead.slot())));
-		CHECK(m->rules().stats().refused[size_t(host::SpawnRefusal::NotSquadLeader)] == 1u);
-		dead.spawn_request(1, on_leader);
 		REQUIRE(m->until([&] { return is_alive(m->state(dead.slot())); }, 240));
-		const float from_leader = distance(m->state(dead.slot())->position, m->state(leader->slot())->position);
-		std::printf("conquest: OnlySquadLeaderSpawn: a member's spawn on a member refused, on the leader at %.1f m\n",
-				from_leader);
-		CHECK(from_leader < 5.0f);
+		const float from_member = distance(m->state(dead.slot())->position, m->state(member.slot())->position);
+		std::printf("conquest: OnlySquadLeaderSpawn: the server spawns a member chosen by a member at %.1f m\n",
+				from_member);
+		CHECK(from_member < 5.0f);
+		CHECK(m->rules().stats().refused[size_t(host::SpawnRefusal::NotSquadLeader)] == 0u);
 		CHECK(m->rules().stats().squad_spawns == 1u);
 	}
 

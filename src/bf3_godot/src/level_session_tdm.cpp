@@ -874,6 +874,7 @@ bool Bf3LevelSession::tdm_frame(uint64_t p_now_ns, [[maybe_unused]] double p_del
 		in.tdm = true;
 		in.match_valid = f.match_valid;
 		in.match = f.match;
+		in.rules_flags = assigned_rules_.value_or(uint8_t(0));
 		in.players = std::span<const net::PlayerRow>(f.players.data(), std::min<size_t>(f.player_count, f.players.size()));
 		in.own_slot = m.own_slot;
 		in.own_team = m.own_team;

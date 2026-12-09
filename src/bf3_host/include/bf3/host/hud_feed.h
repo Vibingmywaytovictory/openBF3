@@ -115,6 +115,7 @@ struct HudFeedInput {
 	bool tdm = false;
 	bool match_valid = false;
 	net::MatchState match;
+	uint8_t rules_flags = 0;
 	std::span<const net::PlayerRow> players;
 	uint8_t own_slot = 0xFF;
 	uint8_t own_team = 0;
