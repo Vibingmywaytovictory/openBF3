@@ -4101,3 +4101,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Soldier: the climb's and the prone press's unread readings carry INFERRED tags; godot.ladder_run has its COST line.
 * Soldier: the Sliding state (notes R16-SM-slide A): ground steeper than MaxAscendAngle slides the soldier with only gravity downhill and HorizontalInputScale x the Sliding row's speed along the contour, instead of falling InAir there.
 * Soldier: the parachute's descent (notes R16-SM-parachute A-B): a Falling soldier with the parachute flag opens it; the canopy frame, its signed quadratic drag, the limited turns and DeployTime give the data's 6.46 m/s sink and 8.18 m/s glide; it lands OnGround. No input sets the flag yet.
+* Tests: net.proto.fuzz prints how many decoded deltas re-encode only with others cut from the tail.

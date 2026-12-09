@@ -1015,6 +1015,7 @@ TEST_SUITE("net-proto-fuzz") {
 		REQUIRE(so_size.delta_others == others.size());
 
 		Tally main_tally, extra_tally;
+		size_t tail_dropped = 0;
 		const auto same = [](const net::Snapshot &p_a, const net::Snapshot &p_b) {
 			return p_a.seq == p_b.seq && p_a.server_tick == p_b.server_tick &&
 					p_a.applied_sequence == p_b.applied_sequence && p_a.applied_repeated == p_b.applied_repeated &&
@@ -1038,6 +1039,7 @@ TEST_SUITE("net-proto-fuzz") {
 				net::Snapshot kept = *d;
 				kept.others.resize(kept.others.size() - std::min(dropped, kept.others.size()));
 				(again && same(kept, *again) ? main_tally.stable : main_tally.unstable)++;
+				tail_dropped += again && same(kept, *again) && dropped > 0 ? 1u : 0u;
 			} else if (type == net::MessageType::SnapshotOthers) {
 				const bf3::core::Result<net::SnapshotOthers> d = net::decode_snapshot_others(p_bytes, &store);
 				if (!d) {
@@ -1076,10 +1078,11 @@ TEST_SUITE("net-proto-fuzz") {
 			}
 			run(b);
 		}
-		std::printf("net.proto.fuzz: v5 deltas: Snapshot %zu stable %zu refused %zu unstable; SnapshotOthers %zu "
+		std::printf("net.proto.fuzz: v5 deltas: Snapshot %zu stable (%zu with others cut from the tail) %zu refused "
+					"%zu unstable; SnapshotOthers %zu "
 					"stable %zu refused %zu unstable\n",
-				main_tally.stable, main_tally.refused, main_tally.unstable, extra_tally.stable, extra_tally.refused,
-				extra_tally.unstable);
+				main_tally.stable, tail_dropped, main_tally.refused, main_tally.unstable, extra_tally.stable,
+				extra_tally.refused, extra_tally.unstable);
 		CHECK(main_tally.unstable == 0);
 		CHECK(extra_tally.unstable == 0);
 		CHECK(main_tally.stable > 1);
