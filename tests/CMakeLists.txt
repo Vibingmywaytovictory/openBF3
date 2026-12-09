@@ -273,6 +273,7 @@ set_tests_properties(sim.ragdoll PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
 add_test(NAME sim.swim.levels COMMAND test_sim_motor --test-suite=sim-swim-levels)
 set_tests_properties(sim.swim.levels PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 add_test(NAME sim.ladder.unit COMMAND test_sim_motor --test-suite=sim-ladder-unit)
+add_test(NAME sim.dive.unit COMMAND test_sim_motor --test-suite=sim-dive-unit)
 add_test(NAME sim.ladder.levels COMMAND test_sim_motor --test-suite=sim-ladder-levels)
 set_tests_properties(sim.ladder.levels PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 openbf3_test(test_anim_vault test_main.cpp anim_vault_tests.cpp anim_death_tests.cpp test_support.h)
@@ -304,8 +305,9 @@ set(_openbf3_session_pure *judge_rest*synthetic* *present_others* *GameServer*wi
     *NetThread*fake*Host*stalled* *ClientSession*started*with*no*level* *kicked*in*the*lobby*
     *inbound*queue*overflows* *collision*digest*follows* *Hello*another*game_build*
     *component*digests*differ* *client*whose*differs*kicked* *client*follows*LevelChange* *still*loading*server*moves* *client*prepares*RoundOverInfo*
-    *attaches*level*connect*timeout*after*MatchInfo* *LegWalker*relay*shooters* *server-ordered*teleport*marks*)
-openbf3_case_row(NAME host.session.unit.pure EXE test_host_session SUITE host-session-unit GROUP host-session-unit COUNT 21
+    *attaches*level*connect*timeout*after*MatchInfo* *LegWalker*relay*shooters* *server-ordered*teleport*marks*
+    *ClientInput*prone*edge*)
+openbf3_case_row(NAME host.session.unit.pure EXE test_host_session SUITE host-session-unit GROUP host-session-unit COUNT 22
     CASES ${_openbf3_session_pure})
 openbf3_case_row(NAME host.session.loadbots EXE test_host_session SUITE host-session-unit GROUP host-session-unit COUNT 1
     CASES *LoadBotFleet*socket-free*)

@@ -18,6 +18,7 @@ inline constexpr size_t kMaxMoveKeys = 12;
 inline constexpr size_t kMaxVaultVariants = 4;
 inline constexpr uint8_t kNoMovePose = 0xFF;
 inline constexpr uint8_t kPlainVaultMove = 0xFF;
+inline constexpr uint8_t kSprintToProneMove = 3;
 
 struct MoveKey {
 	Vec3 value{};
@@ -52,6 +53,8 @@ struct VaultParams {
 	std::array<SpecialMoveParams, kVaultKindCount> plain{};
 	std::array<std::array<VaultVariant, kMaxVaultVariants>, kVaultKindCount> variants{};
 	std::array<uint8_t, kVaultKindCount> variant_count{};
+	bool dive = false;
+	SpecialMoveParams sprint_to_prone;
 };
 static_assert(std::is_trivially_copyable_v<VaultParams>);
 

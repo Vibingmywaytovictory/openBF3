@@ -274,6 +274,12 @@ core::Result<VaultParams> to_vault(const core::gameplay::SpecialMovesDef &p_def)
 		}
 		v.variant_count[k] = uint8_t(variants.size());
 	}
+	if (p_def.sprint_to_prone) {
+		core::Result<SpecialMoveParams> dive = to_move(*p_def.sprint_to_prone);
+		BF3_TRY(dive);
+		v.sprint_to_prone = *dive;
+		v.dive = true;
+	}
 	v.present = true;
 	return v;
 }
@@ -314,6 +320,9 @@ void hash_vault(uint64_t &r_hash, const VaultParams &p_v) {
 			}
 			hash_move(r_hash, x.move);
 		}
+	}
+	if (p_v.dive) {
+		hash_move(r_hash, p_v.sprint_to_prone);
 	}
 }
 

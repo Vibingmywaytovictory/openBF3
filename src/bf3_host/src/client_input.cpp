@@ -41,8 +41,12 @@ sim::Command ClientInput::sample(sim::Tick p_tick, uint32_t p_own_life, const si
 	if (jumped) {
 		c.buttons |= sim::buttons::kJump;
 	}
+	const sim::Pose before = keep_pose_;
 	if (s.pose_request == PoseRequest::Set && uint8_t(s.pose) < sim::kPoseCount) {
 		keep_pose_ = s.pose;
+	}
+	if (keep_pose_ == sim::Pose::Prone && before != sim::Pose::Prone) {
+		c.buttons |= sim::buttons::kProne;
 	}
 	c.pose = keep_pose_;
 	return c;

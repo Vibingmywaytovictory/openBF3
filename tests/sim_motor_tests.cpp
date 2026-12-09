@@ -216,6 +216,12 @@ gameplay::SpecialMovesDef synthetic_special_moves() {
 						{ { 0, 0, 0, 0 }, { 0.3f, 0, 0, 0 }, { 0.31f, 0, -9.81f, 0 }, { 1.0f, 0, -9.81f, 0 } },
 						{ 1.0f, 0.45f, 0.05f, 0.8f, 2.0f, 0.9f, 2.0f, 1.0f, 1.7f }, false)),
 	};
+	s.sprint_to_prone = special_move({ { 0, 0, 0, 0 }, { 0.4f, 0, 0, 2.5f }, { 0.6f, 0, 0, 3.0f } },
+			{ { 0, 0, 0, 0 }, { 0.3f, 0, -9.81f, 0 }, { 0.4f, 0, -9.81f, 0 }, { 1.0f, 0, -9.81f, 0 } },
+			{ 1.0f, 1.0f, 0.05f, 0.8f, 2.0f, 0.9f, 2.0f, 1.0f, 1.7f }, true);
+	s.sprint_to_prone->scale_with_distance = false;
+	s.sprint_to_prone->override_pose = gameplay::SoldierPose::Prone;
+	s.sprint_to_prone->reset_pose = gameplay::SoldierPose::Prone;
 	return s;
 }
 
@@ -3533,5 +3539,97 @@ TEST_SUITE("sim-ladder-levels") {
 		const core::SnapshotDiff diff = core::diff_snapshots(m->before, m->reader->snapshot());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 		std::printf("install.unchanged: %s\n", diff.clean() ? "clean" : diff.summary().c_str());
+	}
+}
+
+TEST_SUITE("sim-dive-unit") {
+	TEST_CASE(
+			"sim.dive: R16-SM-vectors V3 at 60 Hz: prone pressed in a full sprint dives 6.25 m/s for 0.4 s and 2.5 m/s "
+			"to 0.6 s along the stored facing, prone at once, then the prone row's -15 decay stops it") {
+		Rig r = rig_of(flat_world(), params_with(shipped_tuning()));
+		const SoldierMotor &motor = *r.motor;
+		REQUIRE(motor.params().vault.dive);
+		SoldierState s = at_rest(motor, { 0.0f, 0.0f, 0.0f }, 0);
+		for (int i = 0; i < 120; ++i) {
+			motor.step(s, move_command(s.tick + 1, 127, 0, 0, Pose::Stand, buttons::kSprint));
+		}
+		REQUIRE((s.flags & soldier_flags::kSprinting) != 0);
+		CHECK(s.velocity[2] == doctest::Approx(6.5f).epsilon(0.01));
+		const float z0 = s.position[2];
+		motor.step(s, move_command(s.tick + 1, 127, 0, 0, Pose::Prone, buttons::kSprint | buttons::kProne));
+		CHECK(s.mode == MoveMode::AnimationControlled);
+		CHECK(s.vault.kind == kSprintToProneMove);
+		CHECK(s.pose == Pose::Prone);
+		CHECK(s.target_pose == Pose::Prone);
+		CHECK((s.events & soldier_events::kVaulted) == 0);
+		uint32_t curve = 1;
+		float fast = s.velocity[2];
+		float slow = 0.0f;
+		while (s.mode == MoveMode::AnimationControlled && curve < 120) {
+			const float before = s.position[2];
+			motor.step(s, move_command(s.tick + 1, 0, 0, 7000, Pose::Prone));
+			if (s.mode != MoveMode::AnimationControlled) {
+				std::printf("V3: end tick moved %.5f m (the carried velocity)\n", double(s.position[2] - before));
+				CHECK(s.position[2] - before == doctest::Approx(2.5f * kTickSeconds).epsilon(0.01));
+				break;
+			}
+			++curve;
+			slow = s.velocity[2];
+			CHECK(std::fabs(s.position[0]) < 1e-4f);
+		}
+		const float curve_distance = s.position[2] - z0 - 2.5f * kTickSeconds;
+		std::printf("V3: %u curve ticks (first %.4f m/s, last %.4f m/s), %.5f m of curve, then mode %u pose %u\n",
+				curve, double(fast), double(slow), double(curve_distance), unsigned(s.mode), unsigned(s.pose));
+		CHECK(fast == doctest::Approx(6.25f).epsilon(1e-3));
+		CHECK(slow == doctest::Approx(2.5f).epsilon(1e-3));
+		CHECK(curve == 35);
+		CHECK(curve_distance == doctest::Approx(2.5f + 0.5f * (35.0f / 60.0f - 0.4f) / 0.2f).epsilon(1e-3));
+		CHECK(s.mode == MoveMode::OnGround);
+		CHECK(s.pose == Pose::Prone);
+		uint32_t decay = 0;
+		while (horizontal(s.velocity) > 0.0f && decay < 60) {
+			motor.step(s, move_command(s.tick + 1, 0, 0, 7000, Pose::Prone));
+			++decay;
+		}
+		std::printf("V3: stopped %u ticks later, %.4f m from the press\n", decay, double(s.position[2] - z0));
+		CHECK(decay == doctest::Approx(2.5f / 15.0f / kTickSeconds).epsilon(0.1));
+		CHECK(s.position[2] - z0 ==
+				doctest::Approx(curve_distance + 2.5f * kTickSeconds + 2.5f * 2.5f / 30.0f).epsilon(0.01));
+		CHECK(s.pose == Pose::Prone);
+		CHECK(s.health == doctest::Approx(motor.params().max_health));
+	}
+
+	TEST_CASE("sim.dive: a prone soldier holding sprint and forward with prone still requested stands and runs; only "
+			  "a fresh prone press in a sprint dives") {
+		Rig r = rig_of(flat_world(), params_with(shipped_tuning()));
+		const SoldierMotor &motor = *r.motor;
+		SoldierState s = at_rest(motor, { 0.0f, 0.0f, 0.0f }, 0);
+		for (int i = 0; i < 90; ++i) {
+			motor.step(s, move_command(s.tick + 1, 0, 0, 0, Pose::Prone));
+		}
+		REQUIRE(s.pose == Pose::Prone);
+		bool dived = false;
+		for (int i = 0; i < 180; ++i) {
+			motor.step(s, move_command(s.tick + 1, 127, 0, 0, Pose::Prone, buttons::kSprint));
+			dived |= s.mode == MoveMode::AnimationControlled;
+		}
+		CHECK_FALSE(dived);
+		CHECK(s.pose == Pose::Stand);
+		CHECK((s.flags & soldier_flags::kSprinting) != 0);
+		motor.step(s, move_command(s.tick + 1, 127, 0, 0, Pose::Prone, buttons::kSprint | buttons::kProne));
+		CHECK(s.mode == MoveMode::AnimationControlled);
+	}
+
+	TEST_CASE("sim.dive: prone without sprint is the normal pose change and no dive") {
+		Rig r = rig_of(flat_world(), params_with(shipped_tuning()));
+		const SoldierMotor &motor = *r.motor;
+		SoldierState s = at_rest(motor, { 0.0f, 0.0f, 0.0f }, 0);
+		for (int i = 0; i < 60; ++i) {
+			motor.step(s, move_command(s.tick + 1, 127, 0, 0, Pose::Stand));
+		}
+		motor.step(s, move_command(s.tick + 1, 127, 0, 0, Pose::Prone, buttons::kProne));
+		CHECK(s.mode == MoveMode::OnGround);
+		CHECK(s.pose == Pose::Stand);
+		CHECK(s.target_pose == Pose::Prone);
 	}
 }

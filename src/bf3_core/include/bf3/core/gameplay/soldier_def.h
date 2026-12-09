@@ -110,6 +110,7 @@ inline constexpr std::array<const char *, kVaultStateCount> kVaultVariantFields 
 struct SpecialMovesDef {
 	std::array<std::optional<SpecialMoveDef>, kVaultStateCount> vault;
 	std::array<std::vector<VaultVariantDef>, kVaultStateCount> vault_variants;
+	std::optional<SpecialMoveDef> sprint_to_prone;
 };
 
 struct SoldierDef {

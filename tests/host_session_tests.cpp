@@ -20,6 +20,7 @@
 #include "bf3/sim/soldier_motor.h"
 #include "bf3/sim/spawn.h"
 #include "bf3/sim/static_world.h"
+#include "client_input.h"
 #include "client_prediction.h"
 #include "client_transport.h"
 #include "pipe_transport.h"
@@ -3150,5 +3151,30 @@ TEST_SUITE("host-session-unit") {
 		r.snapshot(soldier_events::kTeleported);
 		r.snapshot(soldier_events::kLanded);
 		CHECK_FALSE(r.take());
+	}
+}
+
+TEST_SUITE("host-session-unit") {
+	TEST_CASE("ClientInput: the prone edge kProne is set once, on the sample whose pose request turns prone") {
+		host::ClientInput input;
+		const sim::SoldierState spawn;
+		host::InputSample s;
+		s.life = 1;
+		s.pose_request = host::PoseRequest::Set;
+		s.pose = sim::Pose::Stand;
+		s.held_buttons = sim::buttons::kSprint | sim::buttons::kProne;
+		input.set(s);
+		const sim::Command standing = input.sample(1, 1, spawn);
+		CHECK((standing.buttons & sim::buttons::kProne) == 0);
+		CHECK((standing.buttons & sim::buttons::kSprint) != 0);
+		s.pose = sim::Pose::Prone;
+		input.set(s);
+		const sim::Command pressed = input.sample(2, 1, spawn);
+		CHECK((pressed.buttons & sim::buttons::kProne) != 0);
+		CHECK(pressed.pose == sim::Pose::Prone);
+		const sim::Command held = input.sample(3, 1, spawn);
+		CHECK((held.buttons & sim::buttons::kProne) == 0);
+		CHECK(held.pose == sim::Pose::Prone);
+		CHECK((sim::repeated_command(pressed, 4).buttons & sim::buttons::kProne) == 0);
 	}
 }

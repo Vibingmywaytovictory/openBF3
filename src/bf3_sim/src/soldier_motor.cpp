@@ -192,6 +192,7 @@ struct SoldierMotor::Impl {
 	void begin_pose(SoldierState &r_s, Pose p_to) const;
 	void request_move_pose(SoldierState &r_s, uint8_t p_pose) const;
 	void begin_vault(SoldierState &r_s, const VaultStart &p_start) const;
+	void begin_dive(SoldierState &r_s) const;
 	void step_vault(SoldierState &r_s, bool p_blocked, MotorStepInfo *r_info) const;
 	void step_swim(SoldierState &r_s, const Command &p_command, const WaterDepth &p_water, bool p_blocked,
 			MotorStepInfo *r_info) const;
@@ -241,14 +242,39 @@ void SoldierMotor::Impl::begin_vault(SoldierState &r_s, const VaultStart &p_star
 	request_move_pose(r_s, vault_move(params.vault, p_start.kind, v.variant).override_pose);
 }
 
+// SOURCE: notes R16-SM-slide B and its checker (the dive enters AnimationControlled with the facing stored and its
+// OverridePose applied forced and immediate; a blocked prone hull refuses the pose).
+void SoldierMotor::Impl::begin_dive(SoldierState &r_s) const {
+	VaultState v;
+	v.kind = kSprintToProneMove;
+	v.yaw = r_s.yaw;
+	r_s.vault = v;
+	r_s.mode = MoveMode::AnimationControlled;
+	const uint8_t pose = params.vault.sprint_to_prone.override_pose;
+	if (pose >= kPoseCount || Pose(pose) == r_s.pose) {
+		return;
+	}
+	if (!pose_fits(Pose(pose), r_s.position, r_s.yaw)) {
+		r_s.events |= soldier_events::kPoseRefused;
+		return;
+	}
+	r_s.pose = Pose(pose);
+	r_s.target_pose = Pose(pose);
+	r_s.transition_ticks = 0;
+	r_s.transition_total = 1;
+	r_s.events |= soldier_events::kPoseStarted | soldier_events::kPoseFinished;
+}
+
 void SoldierMotor::Impl::step_vault(SoldierState &r_s, bool p_blocked, MotorStepInfo *r_info) const {
 	const float dt = kTickSeconds;
 	const CollisionWorld::Impl &cw = w();
 	const uint32_t mask = query_mask::kMovement;
 	JPH::CharacterVirtual &ch = *character;
 	SoldierState &s = r_s;
+	const bool dive = s.vault.kind == kSprintToProneMove;
 	const VaultKind kind = VaultKind(std::min<uint8_t>(s.vault.kind, uint8_t(kVaultKindCount - 1)));
-	const SpecialMoveParams &move = vault_move(params.vault, kind, s.vault.variant);
+	const SpecialMoveParams &move =
+			dive ? params.vault.sprint_to_prone : vault_move(params.vault, kind, s.vault.variant);
 	const std::span<const MoveKey> keys(move.motion.data(), std::min<size_t>(move.motion_count, kMaxMoveKeys));
 	const float t0 = float(s.vault.ticks) * dt;
 	const Vec3 fall = vault_fall_velocity(move, s.vault.ticks, s.air_ticks);
@@ -268,7 +294,12 @@ void SoldierMotor::Impl::step_vault(SoldierState &r_s, bool p_blocked, MotorStep
 	const float sh = vault_horizontal_scale(scales, measure, s.vault.moved);
 	const float sv = scales.on ? scales.height : 1.0f;
 	const JPH::Vec3 motion((sy * local[2] - cy * local[0]) * sh, local[1] * sv, (cy * local[2] + sy * local[0]) * sh);
-	const JPH::Vec3 wanted = motion + (to_jolt(fall) + 0.5f * dt * to_jolt(vault_gravity(move, s.vault.ticks))) * dt;
+	JPH::Vec3 wanted = motion + (to_jolt(fall) + 0.5f * dt * to_jolt(vault_gravity(move, s.vault.ticks))) * dt;
+	// SOURCE: notes R16-SM-slide C3 and D and its checker (the tick that reaches the last key adds no curve motion).
+	// INFERRED: the character carries its velocity through that tick. Settle: notes R16-SM-slide D's same-tick order.
+	if (dive && (keys.empty() || t1 >= move_duration(move))) {
+		wanted = to_jolt(s.velocity) * dt;
+	}
 
 	const JPH::Vec3 p0 = JPH::Vec3(ch.GetPosition());
 	ch.SetLinearVelocity(wanted / dt);
@@ -795,6 +826,13 @@ void SoldierMotor::step(SoldierState &r_state, const Command &p_command, const M
 		}
 	}
 
+	// SOURCE: notes R-B3 D and R16-SM-slide B and their checkers (the prone input while OnGround, in Stand and
+	// sprinting starts SprintToProneState).
+	if (s.mode == MoveMode::OnGround && p.vault.dive && grounded0 && s.pose == Pose::Stand &&
+			s.target_pose == Pose::Stand && s.transition_ticks == 0 && (s.flags & soldier_flags::kSprinting) != 0 &&
+			(p_command.buttons & buttons::kProne) != 0) {
+		m.begin_dive(s);
+	}
 	bool blocked = (s.flags & soldier_flags::kStandBlocked) != 0;
 	if (s.transition_ticks > 0) {
 		--s.transition_ticks;

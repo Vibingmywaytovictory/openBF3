@@ -6,6 +6,7 @@
 #include "bf3/net/loopback_ping.h"
 #include "bf3/net/netsim.h"
 #include "bf3/net/protocol.h"
+#include "bf3/sim/vault.h"
 #include "bf3/sim/vehicles/vehicle_targets.h"
 
 #include <algorithm>
@@ -5996,9 +5997,11 @@ TEST_SUITE("net-proto") {
 			CHECK(same_other(dv->others[0], vaulting));
 		}
 
-		net::OtherSoldier hostile = vaulting;
-		hostile.vault_kind = 3;
-		s.others = { hostile };
-		CHECK(!net::decode_snapshot(net::encode_snapshot(s)));
+		net::OtherSoldier diving = vaulting;
+		diving.vault_kind = sim::kSprintToProneMove;
+		s.others = { diving };
+		const bf3::core::Result<net::Snapshot> dd = net::decode_snapshot(net::encode_snapshot(s));
+		REQUIRE(dd);
+		CHECK(dd->others[0].vault_kind == sim::kSprintToProneMove);
 	}
 }

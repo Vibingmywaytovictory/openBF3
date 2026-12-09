@@ -141,6 +141,9 @@ SpecialMovesDef read_special_moves(WorkBudget &r_budget, const EbxResolver &p_db
 			out.vault_variants[k].push_back(std::move(v));
 		}
 	}
+	if (const std::optional<EbxStruct> state = move_state(r_budget, p_db, c, "SprintToProneState")) {
+		out.sprint_to_prone = read_special_move(r_budget, *state);
+	}
 	return out;
 }
 

@@ -13,7 +13,8 @@ inline constexpr uint32_t kFire = 1u << 2;
 inline constexpr uint32_t kZoom = 1u << 3;
 inline constexpr uint32_t kReload = 1u << 4;
 inline constexpr uint32_t kUse = 1u << 5;
-inline constexpr uint32_t kEdgeMask = kJump;
+inline constexpr uint32_t kProne = 1u << 16;
+inline constexpr uint32_t kEdgeMask = kJump | kProne;
 inline constexpr uint32_t kWireMask = (1u << 24) - 1;
 }
 

@@ -330,7 +330,7 @@ constexpr bool other_in_range(const OtherSoldier &p_o) {
 	return p_o.team <= kMaxTeam && p_o.slot < kMaxSlots && p_o.pitch >= -kOtherPitchMaxCode * 4 &&
 			p_o.pitch <= kOtherPitchMaxCode * 4 && valid_pose(uint8_t(p_o.pose)) &&
 			valid_pose(uint8_t(p_o.target_pose)) && uint8_t(p_o.mode) < sim::kMoveModeCount &&
-			p_o.vault_kind < sim::kVaultKindCount;
+			p_o.vault_kind <= sim::kSprintToProneMove;
 }
 
 template <class A, MaybeConst<OtherSoldier> O>
