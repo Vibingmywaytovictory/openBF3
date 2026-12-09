@@ -293,6 +293,7 @@ private:
 
 	void take_influences(std::span<const TreeInfluence> p_sources);
 	bool seen(size_t p_tree) const;
+	bool broken(size_t p_tree) const;
 	void free_simulation(State &r_state);
 
 	std::vector<std::shared_ptr<const TreeRig>> rigs_;

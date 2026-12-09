@@ -583,6 +583,12 @@ bool TreeForest::seen(size_t p_tree) const {
 			[&](const TreeView &p_v) { return tree_view_sees(p_v, sphere.centre, sphere.half_diagonal); });
 }
 
+// INFERRED: broken is R13-VG-nodes N1's live-break-parts bit, set by a stem break, kept through a rip and cleared by an
+// uproot. Settle: the bit notes R15-VG-cull K18 and K19 test traced to the part creator and the part removal.
+bool TreeForest::broken(size_t p_tree) const {
+	return !drives_[p_tree].empty() && uprooted_[p_tree] == 0;
+}
+
 void TreeForest::free_simulation(State &r_state) {
 	simulation_bytes_ -= kTreeSimulationHeader + kTreeSimulationPerNode * r_state.sim->rig().bones();
 	r_state.sim.reset();
@@ -683,14 +689,15 @@ void TreeForest::frame(float p_dt, const Vec3 &p_camera, const TreeWind &p_wind,
 	if (available < kTreeStep) {
 		return;
 	}
-	// SOURCE: notes R15-VG-cull R6 1 and K19: while over the budget, free the tree with the oldest stamp below the
-	// count.
+	// SOURCE: notes R15-VG-cull R6 1 and K19: while over the budget, free the unbroken tree with the oldest stamp below
+	// the count.
 	const size_t memory = size_t(settings_.simulation_mem_kb_client) * 1024;
 	while (simulation_bytes_ > memory) {
 		size_t oldest = trees_.size();
 		for (size_t t = 0; t < trees_.size(); ++t) {
 			const State &s = states_[t];
-			if (s.sim != nullptr && s.stamp < count_ && (oldest == trees_.size() || s.stamp < states_[oldest].stamp)) {
+			if (s.sim != nullptr && !broken(t) && s.stamp < count_ &&
+					(oldest == trees_.size() || s.stamp < states_[oldest].stamp)) {
 				oldest = t;
 			}
 		}
@@ -714,11 +721,12 @@ void TreeForest::frame(float p_dt, const Vec3 &p_camera, const TreeWind &p_wind,
 		s.posed = s.queued_on_jump;
 	}
 	queue_.clear();
-	// SOURCE: notes R15-VG-cull R6 3 and K18: a tree whose stamp is more than 20 counts old is freed.
+	// SOURCE: notes R15-VG-cull R6 3 and K18: an unbroken tree whose stamp is more than 20 counts old is freed.
 	// INFERRED: influence records never hold a tree back, as the step clears them before this test. Settle: notes
 	// R15-VG-cull C5 (other record writers and the path without jobs traced).
-	for (State &s : states_) {
-		if (s.sim != nullptr && s.stamp + kTreeReleaseCounts < count_) {
+	for (size_t t = 0; t < trees_.size(); ++t) {
+		State &s = states_[t];
+		if (s.sim != nullptr && !broken(t) && s.stamp + kTreeReleaseCounts < count_) {
 			free_simulation(s);
 			++released_;
 		}

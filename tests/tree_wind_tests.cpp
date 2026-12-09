@@ -524,6 +524,42 @@ TEST_SUITE("render-trees-unit") {
 		CHECK(forest.simulation_bytes() == 2 * each);
 	}
 
+	// SOURCE: notes R15-VG-cull R6 1, R6 3, K18 and K19: a broken client tree is neither evicted nor released.
+	TEST_CASE("render.trees.unit: a broken tree out of every view is neither evicted over SimulationMemKbClient nor "
+			  "released after 20 counts, and is once uprooted") {
+		const render::TreeWind wind = render::tree_wind({}, render::LevelWind{ 91.485f, 2.0f });
+		render::VegetationSystemSettings small;
+		small.simulation_mem_kb_client = 4;
+		std::vector<render::TreePlacement> three;
+		for (const float x : { -40.0f, 30.0f, 40.0f }) {
+			core::level::LevelTransform at;
+			at.trans = Vec3{ x, 0.0f, 0.0f };
+			three.push_back(render::TreePlacement{ 0, at });
+		}
+		render::TreeForest forest({ chain_rig() }, three, small);
+		forest.set_views(std::nullopt);
+		forest.frame(0.1f, Vec3{}, wind);
+		forest.frame(render::kTreeStep, Vec3{}, wind);
+		forest.break_tree(0, 2);
+		const render::TreeSim *held = forest.sim(0);
+		REQUIRE(held != nullptr);
+		const size_t each = render::kTreeSimulationHeader + render::kTreeSimulationPerNode * 5;
+		forest.set_views(std::vector<render::TreeView>{ view_along_x(1.0f) });
+		for (int u = 0; u < 30; ++u) {
+			forest.frame(render::kTreeStep, Vec3{}, wind);
+			CHECK_FALSE(forest.stamped(0));
+		}
+		CHECK(forest.sim(0) == held);
+		CHECK(forest.evicted() == 0);
+		CHECK(forest.released() == 0);
+		CHECK(forest.simulation_bytes() == 3 * each);
+		forest.uproot_tree(0);
+		forest.frame(render::kTreeStep, Vec3{}, wind);
+		CHECK(forest.sim(0) == nullptr);
+		CHECK(forest.evicted() == 1);
+		CHECK(forest.simulation_bytes() == 2 * each);
+	}
+
 	TEST_CASE("render.trees.unit: a frame moves a tree only when it steps, and keeps the poses tree_bone_poses gives") {
 		const render::TreeWind wind = render::tree_wind({}, render::LevelWind{ 91.485f, 2.0f });
 		core::level::LevelTransform placed;
