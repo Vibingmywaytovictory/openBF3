@@ -4176,3 +4176,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Spotting: an UnspotsOnExplode blast makes the shooter's team inside its largest radius Unspottable for min(UnspottableTime, 4 s), ending an Active spot, and a SpotsOnExplode blast Active-spots his enemies there (R16-GD-smoke B).
 * Locking: a new locking controller samples on its first update (R16-GD-lock D2): a fresh Javelin laser lock takes 93 server ticks, the SOFLAM's painter 149 (152 before).
 * Locking: a locking weapon's current target is the primary controller's while it holds one, else the secondary's (R16-GD-lock B), so a Javelin locking a painted tank fires at it.
+* Gadgets: a radar sweep (T-UGS, MAV, M1A2 commander) measures the horizontal distance to the swept soldier, inclusive, in double precision (R16-GD-tugs B2).

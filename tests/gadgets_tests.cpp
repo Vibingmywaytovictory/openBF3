@@ -1239,6 +1239,12 @@ TEST_SUITE("gadgets-unit") {
 		Deployable neutral = d;
 		neutral.team = 0;
 		CHECK_FALSE(sweeps(g.sweep, neutral, subjects[0]));
+		const SweepSubject above{ 8, 2, Vec3{ 28.0f, 15.0f, 0.0f }, 3.0f };
+		const SweepSubject below{ 9, 2, Vec3{ 0.0f, -40.0f, 30.0f }, 3.0f };
+		const SweepSubject beyond{ 10, 2, Vec3{ 30.01f, 0.0f, 0.0f }, 3.0f };
+		CHECK(sweeps(g.sweep, d, above));
+		CHECK(sweeps(g.sweep, d, below));
+		CHECK_FALSE(sweeps(g.sweep, d, beyond));
 		Deployable thrown = d;
 		thrown.id = 22;
 		thrown.resting = false;

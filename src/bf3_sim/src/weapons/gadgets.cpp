@@ -1017,10 +1017,14 @@ bool sweeps(const RadarSweepDef &p_sweep, const Deployable &p_sensor, const Swee
 	return sweeps(p_sweep, p_sensor.position, p_sensor.team, p_subject);
 }
 
+// SOURCE: notes R16-GD-tugs B2 and its checker (the candidate's height is set to the sweeper's, so the distance is
+// horizontal, compared in double precision and inclusive).
 bool sweeps(const RadarSweepDef &p_sweep, const Vec3 &p_position, uint8_t p_team, const SweepSubject &p_subject) {
+	const double dx = double(p_subject.position[0]) - double(p_position[0]);
+	const double dz = double(p_subject.position[2]) - double(p_position[2]);
 	return p_team != 0 && p_subject.team != 0 && p_subject.team != p_team &&
 			p_subject.speed >= p_sweep.speed_threshold &&
-			core::vec::length(core::vec::sub(p_subject.position, p_position)) <= p_sweep.radius;
+			dx * dx + dz * dz <= double(p_sweep.radius) * double(p_sweep.radius);
 }
 
 void RadarSweeps::step(std::span<const GadgetDef> p_defs, std::span<const Deployable> p_live,
