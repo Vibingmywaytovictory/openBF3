@@ -260,4 +260,26 @@ TEST_SUITE("host-melee-unit") {
 		CHECK(unprotected.stats().takedowns == 1);
 		CHECK(fire.empty());
 	}
+
+	TEST_CASE("server melee: R3-A8 A1b and B5 a soldier on a ladder, sliding, under a parachute or in a vault is not "
+			  "on ground: no takedown from or on him, though the body touches the ground") {
+		for (const bf3::sim::MoveMode mode : { bf3::sim::MoveMode::Climbing, bf3::sim::MoveMode::Sliding,
+					 bf3::sim::MoveMode::Parachute, bf3::sim::MoveMode::AnimationControlled }) {
+			for (uint32_t who = 0; who < 2; ++who) {
+				CAPTURE(int(mode));
+				CAPTURE(who);
+				Arena a;
+				a.place(0, { 0, 0, 0 }, 0.0f);
+				a.place(1, { 0, 0, 2.0f }, 0.0f);
+				a.states[who].mode = mode;
+				bf3::host::ServerMelee melee(a.params);
+				melee.queue(a.slash());
+				std::vector<sw::DamageEvent> damage;
+				std::vector<sw::ShotEvent> fire;
+				melee.step(1, a.states, a.teams, a.motor, *a.world, a.table, damage, fire);
+				CHECK(melee.stats().takedowns == 0);
+				CHECK(fire.size() == 1);
+			}
+		}
+	}
 }

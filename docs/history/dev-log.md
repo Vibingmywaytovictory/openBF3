@@ -4139,3 +4139,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Tests: godot.m2a.handling (a deployed bipod, a breath hold that freezes the scope sway) and godot.m2a.takedown (a knife takedown) are window rows with captures.
 * Audio: MovementFoley and BreathFoley share one own-soldier patch lifecycle (OwnSoldierPatch: start, emitter, events, stop, cut) and one soldier_key, which the footstep scheduler uses too.
 * Melee: a takedown is never started on a spawn-protected (immortal) victim, notes R3-A8 B5; the knife round slashes or flies instead.
+* Melee: on ground for a takedown is the OnGround move mode, so no takedown starts from or on a soldier who is climbing a ladder, sliding, under a parachute or vaulting.

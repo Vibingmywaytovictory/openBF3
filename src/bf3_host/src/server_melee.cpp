@@ -23,7 +23,9 @@ sw::MeleeSoldier melee_soldier(const sim::SoldierState &p_s, const RewoundSoldie
 	out.forward = { std::sin(p_view.yaw), 0.0f, std::cos(p_view.yaw) };
 	out.team = p_team;
 	out.alive = soldier_alive(p_s);
-	out.on_ground = (p_s.flags & sim::soldier_flags::kGrounded) != 0;
+	// INFERRED: R3-A8 A1b's on-ground character physics state is the OnGround move mode (notes R-B numbering), so a
+	// soldier climbing, sliding, under a canopy or in a vault is not on ground. Settle: R3-A8's "state 0 = on ground".
+	out.on_ground = p_s.mode == sim::MoveMode::OnGround;
 	out.prone = p_view.pose == sim::Pose::Prone;
 	return out;
 }
