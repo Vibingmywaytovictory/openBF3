@@ -441,6 +441,7 @@ std::string_view need_icon_name(int32_t p_icon) {
 void NativeTags::update(const Camera3D *p_camera, bool p_show, Vector2 p_viewport_size) {
 	tags_.clear();
 	minimap_.clear();
+	minimap_vehicles_.clear();
 	if (session_ == nullptr) {
 		return;
 	}
@@ -496,6 +497,16 @@ void NativeTags::update(const Camera3D *p_camera, bool p_show, Vector2 p_viewpor
 	stats_.minimap_friendly += counts.friendly + counts.squad;
 	stats_.minimap_enemy += counts.enemy;
 	stats_.minimap_hidden_enemies += counts.hidden_enemies;
+	if (const host::LevelVehicles *lv = shared != nullptr ? shared->vehicles.get() : nullptr) {
+		std::array<host::MinimapVehicle, host::kMaxPresentedVehicles> hulls{};
+		const size_t nh = host::minimap_enemy_vehicles(f, viewer.team, host::present_render_ticks(f, now_ns), hulls);
+		for (size_t i = 0; i < nh; ++i) {
+			if (hulls[i].spawner < lv->spawners.size()) {
+				minimap_vehicles_.push_back(
+						NativeMinimapVehicle{ hulls[i], lv->kinds[lv->spawners[hulls[i].spawner].kind].minimap_icon });
+			}
+		}
+	}
 
 	const bool show = p_show && p_camera != nullptr && p_camera->is_inside_tree() && viewer.team != 0 && p_viewport_size.y > 0.0f;
 	if (show) {

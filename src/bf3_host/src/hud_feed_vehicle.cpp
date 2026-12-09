@@ -11,6 +11,11 @@ namespace bf3::host {
 
 namespace ui = bf3::core::ui;
 
+// INFERRED: a yaw is atan2(x, z) of the forward, the sign the compass negates. Settle: footage of a turned turret.
+float forward_yaw_deg(const core::Vec3 &p_forward) {
+	return std::atan2(p_forward[0], p_forward[2]) / core::kDegToRadF;
+}
+
 namespace {
 
 // SOURCE: notes R5-UI2 B (teamState 1 same team, 2 an empty seat or the other team).
@@ -43,11 +48,6 @@ ui::HudPassengerSeat seat_kind(const HudFeedInput &p_input, const PresentedVehic
 																					 : ui::HudPassengerSeat::Idle;
 }
 
-// INFERRED: a yaw is atan2(x, z) of the forward, the sign the compass negates. Settle: footage of a turned turret.
-float yaw_deg(const core::Vec3 &p_forward) {
-	return std::atan2(p_forward[0], p_forward[2]) / core::kDegToRadF;
-}
-
 // INFERRED: a pitch is asin of the forward's up component, positive up. Settle: footage of a raised gun's elevation.
 float pitch_deg(const core::Vec3 &p_forward) {
 	return std::asin(std::clamp(p_forward[1], -1.0f, 1.0f)) / core::kDegToRadF;
@@ -56,7 +56,7 @@ float pitch_deg(const core::Vec3 &p_forward) {
 void fill_vehicle_views(const HudFeedInput &p_input, const PresentedVehicle &p_vehicle, const LevelVehicleKind &p_kind,
 		size_t p_seat, ui::HudVehicle &r_out) {
 	const core::Transform hull = sim::vehicles::hull_transform(p_vehicle.rotation, core::Vec3{});
-	r_out.hull_yaw_deg = yaw_deg(hull.forward);
+	r_out.hull_yaw_deg = forward_yaw_deg(hull.forward);
 	const float hull_pitch = pitch_deg(hull.forward);
 	const size_t angles = std::min<size_t>(p_vehicle.turret_count, p_vehicle.turret_angle.size());
 	const std::span<const float> turret_angles(p_vehicle.turret_angle.data(), angles);
@@ -76,7 +76,7 @@ void fill_vehicle_views(const HudFeedInput &p_input, const PresentedVehicle &p_v
 			const core::Transform local = c.turret >= 0 && size_t(c.turret) < offsets.size()
 					? offsets[size_t(c.turret)].then_inner(c.transform)
 					: c.transform;
-			r_out.entry_yaw_deg[entry] = yaw_deg(hull.transform_vector(local.forward));
+			r_out.entry_yaw_deg[entry] = forward_yaw_deg(hull.transform_vector(local.forward));
 			break;
 		}
 	}

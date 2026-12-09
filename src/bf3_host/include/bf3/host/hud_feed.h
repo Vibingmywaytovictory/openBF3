@@ -230,6 +230,7 @@ std::optional<net::SquadOrder> own_squad_order(std::span<const std::array<net::S
 		std::span<const net::PlayerRow> p_players, uint8_t p_own_slot);
 
 core::ui::HudVehicle hud_vehicle(const HudFeedInput &p_input);
+float forward_yaw_deg(const core::Vec3 &p_forward);
 
 void fill_hud_tdm(const HudFeedInput &p_input, std::span<const PresentEvent> p_drained, const HudStatic &p_static, HudTdmFeedState &r_state,
 		core::ui::HudModel &r_model);

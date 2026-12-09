@@ -202,5 +202,11 @@ TEST_SUITE("commo-unit") {
 		CHECK(cm::minimap_shows_enemy(sp::SpotState::Radar, false));
 		CHECK_FALSE(cm::minimap_shows_enemy(sp::SpotState::Unspottable, false));
 		CHECK_FALSE(cm::minimap_shows_enemy(sp::SpotState::Active, true));
+		CHECK(cm::minimap_shows_enemy_vehicle(sp::SpotState::Radar, sp::SpotState::None, false));
+		CHECK(cm::minimap_shows_enemy_vehicle(sp::SpotState::None, sp::SpotState::Passive, false));
+		CHECK(cm::minimap_shows_enemy_vehicle(sp::SpotState::Unspottable, sp::SpotState::Active, false));
+		CHECK_FALSE(cm::minimap_shows_enemy_vehicle(sp::SpotState::Unspottable, sp::SpotState::None, false));
+		CHECK_FALSE(cm::minimap_shows_enemy_vehicle(sp::SpotState::None, sp::SpotState::Unspottable, false));
+		CHECK_FALSE(cm::minimap_shows_enemy_vehicle(sp::SpotState::Active, sp::SpotState::Radar, true));
 	}
 }

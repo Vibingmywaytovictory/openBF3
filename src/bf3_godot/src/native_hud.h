@@ -91,6 +91,7 @@ struct NativeHudPaintStats {
 	uint32_t minimap_icons = 0;
 	uint32_t minimap_downed = 0;
 	uint32_t minimap_orders = 0;
+	uint32_t minimap_vehicles = 0;
 	uint32_t minimap_flags = 0;
 	uint32_t minimap_letters = 0;
 	uint32_t tag_icons = 0;

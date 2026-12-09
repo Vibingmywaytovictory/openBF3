@@ -15,12 +15,14 @@
 #include "vehicles/vehicle_hits.h"
 #include "vehicles/vehicle_scope.h"
 
+#include "bf3/core/ebx_db.h"
 #include "bf3/core/gameplay/eor_fading.h"
 #include "bf3/core/gameplay/eor_timeline.h"
 #include "bf3/core/gameplay/mode_def.h"
 #include "bf3/core/level/eor_camera.h"
 #include "bf3/core/math.h"
 #include "bf3/core/thread_pool.h"
+#include "bf3/core/ui/hud_icons.h"
 #include "bf3/core/ui/text_db.h"
 #include "bf3/core/util/text.h"
 #include "bf3/host/bot_fill.h"
@@ -32,6 +34,7 @@
 #include "bf3/host/loadout.h"
 #include "bf3/host/server_level.h"
 #include "bf3/host/spotter.h"
+#include "bf3/host/vehicle_minimap.h"
 #include "bf3/net/loopback_ping.h"
 #include "bf3/present/presentation_events.h"
 #include "bf3/sim/collision_world.h"
@@ -60,6 +63,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -103,6 +107,7 @@ struct Match {
 	std::unique_ptr<sim::CollisionWorld> world;
 	sim::SoldierMotor motor;
 	uint32_t next_debug = 1;
+	std::function<void(const std::vector<host::OutDatagram> &)> on_out;
 
 	const host::TdmRules &rules() const { return *server.rules(); }
 	sim::Tick now() const { return server.current_tick(); }
@@ -121,6 +126,9 @@ struct Match {
 		server.tick(out);
 		for (auto &p : peers) {
 			p->receive(out);
+		}
+		if (on_out) {
+			on_out(out);
 		}
 	}
 	void ticks(uint32_t p_count) {
@@ -8951,7 +8959,8 @@ TEST_SUITE("host-gadgets-sweep") {
 TEST_SUITE("host-gadgets-sweep-vehicle") {
 	TEST_CASE("gadgets: MP_007 ConquestSmall0: a recon's T-UGS radar-spots an enemy-driven Growler or VDV buggy that "
 			  "drives past it within 30 m (notes R16-GD-tugs B2, test vector 4), not while it stands; the vehicle's "
-			  "Radar row names the recon, reaches his client and ends after the vehicle stops") {
+			  "Radar row names the recon, reaches his client, puts the vehicle on his minimap (notes R2-E1 C) and "
+			  "ends after the vehicle stops") {
 		tdm::TdmLevel *level = tdm::load_conquest_level_once();
 		if (level == nullptr) {
 			return;
@@ -9031,6 +9040,53 @@ TEST_SUITE("host-gadgets-sweep-vehicle") {
 		REQUIRE(growler != nullptr);
 		const uint16_t spawner = growler->spawner;
 		const host::LevelVehicleKind &kind = lv.kinds[lv.spawners[spawner].kind];
+		// SOURCE: VehicleEntityData HudData.MinimapIcon of the Growler and the VDV buggy, by bf3dump vehicle.
+		CHECK(kind.minimap_icon == "UIHudIcon_Car");
+		core::Result<std::unique_ptr<core::EbxLibrary>> ui_lib = core::EbxLibrary::open(level->install, { "Win32/UI" });
+		REQUIRE(ui_lib.ok());
+		core::Result<core::ui::HudIconAtlas> atlas = core::ui::read_hud_icon_atlas(**ui_lib);
+		REQUIRE(atlas.ok());
+		std::set<std::string> icons;
+		for (const host::LevelVehicleKind &k : lv.kinds) {
+			if (!k.spot_target.has_value()) {
+				continue;
+			}
+			const core::ui::HudIcon *icon = atlas->find(k.minimap_icon);
+			const core::ui::HudIconStateFrames *drawn =
+					icon != nullptr ? icon->state(core::ui::HudIconState::Enemy) : nullptr;
+			CHECK_MESSAGE((drawn != nullptr && !drawn->frames.empty()), (k.blueprint + " " + k.minimap_icon));
+			icons.insert(k.minimap_icon);
+		}
+		std::string icon_list;
+		for (const std::string &i : icons) {
+			icon_list += " " + i;
+		}
+		std::printf("t-ugs: the spottable vehicle kinds draw as%s, each with an Enemy state\n", icon_list.c_str());
+		host::ClientEvents recon_events(rs);
+		host::ClientMatch recon_client(recon_events, rs);
+		m->on_out = [&](const std::vector<host::OutDatagram> &p_out) {
+			for (const host::OutDatagram &d : p_out) {
+				const std::optional<net::MessageType> type = net::peek_type(d.bytes);
+				if (d.peer == recon.peer() && type &&
+						(*type == net::MessageType::SpotStates || *type == net::MessageType::VehicleStates)) {
+					net::NetSim::Datagram g;
+					g.bytes = d.bytes;
+					CHECK(recon_client.datagram(*type, g));
+				}
+			}
+		};
+		const auto on_minimap = [&](uint8_t p_viewer_team) -> std::optional<host::MinimapVehicle> {
+			auto frame = std::make_unique<host::PresentationFrame>();
+			recon_client.publish(*frame, true, 0);
+			std::array<host::MinimapVehicle, host::kMaxPresentedVehicles> marks{};
+			const size_t n = host::minimap_enemy_vehicles(*frame, p_viewer_team, double(m->now()), marks);
+			for (size_t i = 0; i < n; ++i) {
+				if (marks[i].spawner == spawner) {
+					return marks[i];
+				}
+			}
+			return std::nullopt;
+		};
 		const sim::Vec3 com = growler->state.body.com_position;
 		const std::array<float, 2> f = heading_of(growler->state.body.rotation);
 		const sim::Vec3 beside = ground_at(
@@ -9081,6 +9137,7 @@ TEST_SUITE("host-gadgets-sweep-vehicle") {
 			m->ticks(1);
 			CHECK(m->server.vehicle_spot_row(spawner).state == sim::spotting::SpotState::None);
 		}
+		CHECK_FALSE(on_minimap(team).has_value());
 		const uint64_t vehicle_spots = m->server.stats().spotting.vehicle_radar_spots;
 		forward = 127;
 		const sim::Tick started = m->now();
@@ -9104,9 +9161,23 @@ TEST_SUITE("host-gadgets-sweep-vehicle") {
 			}
 		}
 		CHECK_MESSAGE(client_saw, "the recon's client received the Growler's Radar row");
+		const std::optional<sim::VehicleState> now = m->server.vehicle_state(spawner);
+		REQUIRE(now.has_value());
+		const std::optional<host::MinimapVehicle> mark = on_minimap(team);
+		REQUIRE_MESSAGE(mark.has_value(), "the recon's minimap draws the Radar-spotted enemy vehicle");
+		const std::array<float, 2> hull = heading_of(now->body.rotation);
+		const float yaw_error = std::fabs(std::remainder(mark->yaw - std::atan2(hull[0], hull[1]), sim::kTwoPi));
+		std::printf("t-ugs: spawner %u on the recon's minimap %.2f m from the server hull, yaw off by %.3f rad\n",
+				unsigned(spawner), double(horizontal(mark->position, now->body.com_position)), double(yaw_error));
+		CHECK(horizontal(mark->position, now->body.com_position) < 1.0f);
+		CHECK(yaw_error < 0.05f);
+		CHECK_FALSE_MESSAGE(on_minimap(enemy).has_value(), "the driver's own team sees no enemy vehicle");
 		forward = 0;
 		REQUIRE(m->until(
 				[&] { return m->server.vehicle_spot_row(spawner).state == sim::spotting::SpotState::None; }, 600));
+		m->ticks(2);
+		CHECK_FALSE(on_minimap(team).has_value());
+		m->on_out = {};
 		CHECK(m->rules().stats().runtime_faults == 0u);
 	}
 }

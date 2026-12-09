@@ -1129,6 +1129,19 @@ void Bf3NativeHud::paint_minimap(const SwfEngineTarget &p_target, const ui::SwfS
 																			   : MinimapDebugKind::Friendly;
 			draw(player, state, Vector2(p.x, p.y), icon_angle(player, state, e.yaw), kind, e.feet[0], e.feet[2]);
 		}
+		// SOURCE: notes R2-E1 C (a spotted enemy vehicle is drawn on the minimap).
+		// INFERRED: drawn as its HudData.MinimapIcon in the Enemy state. Settle: footage of a spotted enemy hull.
+		for (const NativeMinimapVehicle &v : tags_->minimap_vehicles()) {
+			const ui::HudIcon *icon = a->atlas.find(v.icon);
+			const ui::ScreenPoint p = ui::minimap_project(view, v.hull.position[0], v.hull.position[2]);
+			if (icon == nullptr || !on_map(p)) {
+				continue;
+			}
+			draw(icon, ui::HudIconState::Enemy, Vector2(p.x, p.y),
+					icon_angle(icon, ui::HudIconState::Enemy, v.hull.yaw), MinimapDebugKind::Enemy, v.hull.position[0],
+					v.hull.position[2]);
+			paint_.minimap_vehicles++;
+		}
 	}
 	const ui::HudIconChoice me = ui::local_player_icon(model_.squad.local_player_has_squad || model_.squad.local_squad_members.count > 0);
 	const ui::ScreenPoint mine =

@@ -126,5 +126,7 @@ struct SpotKind {
 
 uint8_t spotted_kind(const SpotKind &p_spot, uint8_t p_viewer_team, bool p_no_3d_spotting);
 bool minimap_shows_enemy(spotting::SpotState p_state, bool p_no_minimap_spotting);
+bool minimap_shows_enemy_vehicle(
+		spotting::SpotState p_vehicle, spotting::SpotState p_driver, bool p_no_minimap_spotting);
 
 }

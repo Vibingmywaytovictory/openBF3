@@ -16,6 +16,7 @@
 #include "bf3/host/downed_mates.h"
 #include "bf3/host/hud_feed.h"
 #include "bf3/host/presentation_weapon.h"
+#include "bf3/host/vehicle_minimap.h"
 #include "bf3/net/weapons_wire.h"
 #include "bf3/sim/soldier_motor.h"
 #include "bf3/sim/weapons/weapon_install.h"
@@ -335,6 +336,50 @@ TEST_SUITE("ui-hud-feed-unit") {
 		d.on_phase(net::MatchPhase::InRound);
 		d.on_phase(net::MatchPhase::RoundOver);
 		CHECK_FALSE(d.last_position(2, x, z));
+	}
+	TEST_CASE("minimap vehicles: an enemy hull is drawn when it or its seat-0 driver is Active, Passive or Radar "
+			  "(notes R2-E1 C); never a friendly, team-0, exploded or Unspottable hull, nor for a viewer without a "
+			  "team") {
+		namespace spot = bf3::sim::spotting;
+		auto f = std::make_unique<host::PresentationFrame>();
+		const auto hull = [&](uint16_t p_spawner, uint8_t p_team, uint8_t p_driver) {
+			host::PresentedVehicle v;
+			v.spawner = p_spawner;
+			v.team = p_team;
+			v.seat_count = 2;
+			v.occupants.fill(net::kNoVehicleOccupant);
+			v.occupants[0] = p_driver;
+			v.com_position = { float(p_spawner), 0.0f, 0.0f };
+			v.window_count = 1;
+			v.window[0].pose.com_position = v.com_position;
+			f->vehicles[f->vehicle_count] = v;
+			f->vehicle_spots[f->vehicle_count] = net::VehicleSpotRow{ p_spawner };
+			return f->vehicle_count++;
+		};
+		const uint8_t radar = hull(70, 2, net::kNoVehicleOccupant);
+		hull(71, 2, 5);
+		const uint8_t friendly = hull(72, 1, net::kNoVehicleOccupant);
+		const uint8_t neutral = hull(73, 0, net::kNoVehicleOccupant);
+		const uint8_t wreck = hull(74, 2, net::kNoVehicleOccupant);
+		const uint8_t hidden = hull(75, 2, net::kNoVehicleOccupant);
+		const uint8_t mislabelled = hull(76, 2, net::kNoVehicleOccupant);
+		f->vehicle_spots[radar].state = spot::SpotState::Radar;
+		f->spots[5].state = spot::SpotState::Passive;
+		f->vehicle_spots[friendly].state = spot::SpotState::Active;
+		f->vehicle_spots[neutral].state = spot::SpotState::Radar;
+		f->vehicle_spots[wreck].state = spot::SpotState::Radar;
+		f->vehicles[wreck].exploded = true;
+		f->vehicle_spots[hidden].state = spot::SpotState::Unspottable;
+		f->vehicle_spots[mislabelled] = net::VehicleSpotRow{ 99, spot::SpotState::Radar };
+		std::array<host::MinimapVehicle, host::kMaxPresentedVehicles> out{};
+		const size_t n = host::minimap_enemy_vehicles(*f, 1, 0.0, out);
+		REQUIRE(n == 2);
+		CHECK(out[0].spawner == 70);
+		CHECK(out[1].spawner == 71);
+		CHECK(out[1].position[0] == 71.0f);
+		REQUIRE(host::minimap_enemy_vehicles(*f, 2, 0.0, out) == 1);
+		CHECK(out[0].spawner == 72);
+		CHECK(host::minimap_enemy_vehicles(*f, 0, 0.0, out) == 0);
 	}
 
 TEST_CASE("static rows from the table and its defs") {

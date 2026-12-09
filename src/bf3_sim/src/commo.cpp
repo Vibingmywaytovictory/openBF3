@@ -203,4 +203,11 @@ bool minimap_shows_enemy(spotting::SpotState p_state, bool p_no_minimap_spotting
 					p_state == spotting::SpotState::Radar);
 }
 
+// SOURCE: notes R2-E1 C (an enemy vehicle on the minimap when it or its driver soldier is Active, Passive or Radar).
+bool minimap_shows_enemy_vehicle(
+		spotting::SpotState p_vehicle, spotting::SpotState p_driver, bool p_no_minimap_spotting) {
+	return minimap_shows_enemy(p_vehicle, p_no_minimap_spotting) ||
+			minimap_shows_enemy(p_driver, p_no_minimap_spotting);
+}
+
 }

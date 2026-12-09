@@ -2,6 +2,7 @@
 
 #include "iff_frame.h"
 
+#include "bf3/host/vehicle_minimap.h"
 #include "bf3/sim/commo.h"
 
 #include "bf3/core/ui/hud_icons.h"
@@ -52,6 +53,11 @@ inline constexpr float kAlertBehindReach = 4096.0f;
 inline constexpr uint32_t kOrderTagId = 0xFF000000u;
 inline constexpr uint32_t kCaptureTagId = 0xFE000000u;
 inline constexpr uint32_t kInteractionTagId = 0xFD000000u;
+
+struct NativeMinimapVehicle {
+	host::MinimapVehicle hull;
+	std::string_view icon;
+};
 
 struct NativeAlert {
 	uint32_t id = 0;
@@ -153,6 +159,7 @@ public:
 	const std::array<std::string, 4> &kit_icons() const { return kit_icons_; }
 	const std::vector<NativeTag> &tags() const { return tags_; }
 	const std::vector<IffMinimapEntry> &minimap() const { return minimap_; }
+	const std::vector<NativeMinimapVehicle> &minimap_vehicles() const { return minimap_vehicles_; }
 	float canvas_scale() const { return canvas_scale_; }
 	const NativeTagStats &stats() const { return stats_; }
 
@@ -190,6 +197,7 @@ private:
 	NativeTagStats stats_;
 	std::vector<NativeTag> tags_;
 	std::vector<IffMinimapEntry> minimap_;
+	std::vector<NativeMinimapVehicle> minimap_vehicles_;
 	float canvas_scale_ = 1.0f;
 	double summary_at_s_ = -1.0;
 };

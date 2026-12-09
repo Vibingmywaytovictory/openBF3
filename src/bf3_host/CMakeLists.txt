@@ -203,6 +203,7 @@ target_sources(bf3_host PRIVATE
     src/hud_feed_menu.cpp
     src/hud_feed_squad.cpp
     src/hud_feed_vehicle.cpp
+    src/vehicle_minimap.cpp
     include/bf3/host/round_stats.h
     src/round_stats.cpp
 )
