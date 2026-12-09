@@ -601,6 +601,7 @@ core::Result<std::unique_ptr<Gunplay>> Gunplay::create(const SharedLevel &p_leve
 	m.melee = std::make_unique<ServerMelee>(*melee);
 	m.history = std::make_unique<LagHistory>(p_config.lag, uint32_t(net::kMaxSlots));
 	m.rewind = std::make_unique<RewindProvider>(*m.history, level.capsule_table, p_config.lag);
+	m.melee->set_rewind(m.rewind.get());
 	if (p_config.observer != nullptr && p_config.observer->wants_rewind_rows()) {
 		m.rewind->set_trace(&m.rewind_rows);
 	}
@@ -761,9 +762,7 @@ void Gunplay::suppress(uint32_t p_tick, std::span<const sim::SoldierState> p_sta
 			}
 			const sim::SoldierState &st = p_states[v];
 			// SOURCE: notes Q9 A1 to A3 (the step's closest point to the box centre, not behind the step, inside the radius).
-			// INFERRED: the bounding box centre is half the pose's height above the feet. Settle: the soldier's box data.
-			const sim::Vec3 centre{ st.position[0],
-				st.position[1] + 0.5f * m.shared->motor.poses[size_t(st.pose)].height, st.position[2] };
+			const sim::Vec3 centre = sim::soldier_box_centre(m.shared->motor, st.position, st.pose);
 			const std::optional<sw::NearMiss> miss =
 					sw::near_miss(from, to, origin, centre, m.suppression_def.sphere_radius);
 			if (!miss) {

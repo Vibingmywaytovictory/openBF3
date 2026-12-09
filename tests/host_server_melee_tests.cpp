@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <optional>
 #include <vector>
 
 namespace {
@@ -13,6 +14,7 @@ using bf3::sim::SoldierState;
 using bf3::sim::Vec3;
 
 constexpr float kEye = 1.6f;
+constexpr float kHeight = 1.8f;
 
 struct Arena {
 	sw::MeleeParams params;
@@ -33,6 +35,7 @@ struct Arena {
 		params.enable_abort = true;
 		for (auto &p : motor.poses) {
 			p.eye_height = kEye;
+			p.height = kHeight;
 		}
 		std::vector<bf3::sim::StaticTriangle> tris;
 		sim_world_test::add_floor(tris, -20.0f, -20.0f, 20.0f, 20.0f, 0.0f);
@@ -154,6 +157,62 @@ TEST_SUITE("host-melee-unit") {
 		CHECK(fire.empty());
 		CHECK(melee.stats().takedowns == 1);
 		CHECK(melee.stats().slashes == 0);
+	}
+
+	TEST_CASE("server melee: R3-A8 B3 a takedown takes the victim where the attacker's rewound view had it, 2 m "
+			  "away, though it now stands 4 m away; without a view it takes the present one and finds nobody") {
+		Arena a;
+		a.place(0, { 0, 0, 0 }, 0.0f);
+		bf3::host::LagCompConfig cfg;
+		bf3::host::LagHistory history(cfg, 2);
+		const bf3::core::gameplay::CapsulePoseTable capsules;
+		bf3::host::RewindProvider rewind(history, capsules, cfg);
+		uint16_t seq = 100;
+		for (uint32_t t = 2; t <= 60; t += 2) {
+			a.place(1, { 0, 0, t <= 58 ? 2.0f : 4.0f }, 0.0f);
+			std::vector<bf3::net::OtherSoldier> records;
+			for (uint8_t s = 0; s < 2; ++s) {
+				a.states[s].tick = t;
+				records.push_back(bf3::net::quantize_other(s, a.states[s]));
+			}
+			history.record_tick(t, records);
+			history.sent(0, seq, t, 1u << 1, 0);
+			history.ack(0, seq, 0xFFFFFFFFu, 0);
+			++seq;
+		}
+		const bf3::host::AckState at = history.ack_state(0);
+		bf3::host::ShotView view;
+		REQUIRE(history.shot_view(
+				0, at, uint8_t(at.newest & 0xFF), 6 * 256, uint8_t(bf3::sim::ViewQuality::Interpolated), view));
+		rewind.begin_tick(61, a.states);
+		rewind.note_shot(0, 1, view);
+		rewind.note_shot(0, 2, bf3::host::ShotView{});
+		const std::optional<bf3::host::RewoundSoldier> seen = rewind.rewound_soldier(0, 1, sw::tick_start(61), 1);
+		REQUIRE(seen.has_value());
+		CHECK(seen->feet.z == doctest::Approx(2.0f).epsilon(0.01));
+		CHECK_FALSE(rewind.rewound_soldier(0, 2, sw::tick_start(61), 1).has_value());
+
+		std::vector<sw::DamageEvent> damage;
+		std::vector<sw::ShotEvent> fire;
+		sw::ShotEvent shot = a.slash();
+		shot.time = sw::tick_start(61);
+		shot.shot_index = 1;
+		bf3::host::ServerMelee rewound(a.params);
+		rewound.set_rewind(&rewind);
+		rewound.queue(shot);
+		rewound.step(61, a.states, a.teams, a.motor, *a.world, a.table, damage, fire);
+		CHECK(rewound.stats().takedowns == 1);
+		CHECK(fire.empty());
+
+		shot.shot_index = 2;
+		bf3::host::ServerMelee present(a.params);
+		present.set_rewind(&rewind);
+		present.queue(shot);
+		present.step(61, a.states, a.teams, a.motor, *a.world, a.table, damage, fire);
+		CHECK(present.stats().takedowns == 0);
+		CHECK(present.stats().slash_misses == 1);
+		CHECK(fire.size() == 1);
+		rewind.end_tick();
 	}
 
 	TEST_CASE("server melee: TV5 the attacker's death during KillDelay aborts the takedown without a kill") {

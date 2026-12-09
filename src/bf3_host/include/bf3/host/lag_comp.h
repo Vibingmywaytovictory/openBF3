@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <type_traits>
 #include <vector>
@@ -38,6 +39,12 @@ struct LagCompConfig {
 	float extrapolate_max_ms = 250.0f;
 	bool pose_cache = true;
 	bool time_provider = true;
+};
+
+struct RewoundSoldier {
+	sim::Vec3 feet{};
+	float yaw = 0;
+	sim::Pose pose = sim::Pose::Stand;
 };
 
 enum class RewindVerdict : uint8_t { Present = 0, Rewound = 1, Clamped = 2, Refused = 3 };
@@ -157,6 +164,8 @@ public:
 	void set_trace(std::vector<RewindTraceRow> *r_rows);
 
 	const sim::weapons::HitTarget *present_target(uint8_t p_slot) const;
+	std::optional<RewoundSoldier> rewound_soldier(
+			uint8_t p_shooter, uint32_t p_shot_index, sim::weapons::SimTime p_time, uint8_t p_target) const;
 	double last_tick_ms() const;
 
 private:

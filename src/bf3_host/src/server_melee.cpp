@@ -13,22 +13,19 @@ bool soldier_alive(const sim::SoldierState &p_s) {
 	return (p_s.flags & sim::soldier_flags::kAlive) != 0 && p_s.mode != sim::MoveMode::Dead && p_s.life != 0;
 }
 
-sw::MeleeSoldier melee_soldier(const sim::SoldierState &p_s, uint8_t p_team) {
+RewoundSoldier present_view(const sim::SoldierState &p_s) {
+	return { p_s.position, sim::yaw_radians(p_s.yaw), p_s.pose };
+}
+
+sw::MeleeSoldier melee_soldier(const sim::SoldierState &p_s, const RewoundSoldier &p_view, uint8_t p_team) {
 	sw::MeleeSoldier out;
-	out.feet = p_s.position;
-	const float yaw = sim::yaw_radians(p_s.yaw);
-	out.forward = { std::sin(yaw), 0.0f, std::cos(yaw) };
+	out.feet = p_view.feet;
+	out.forward = { std::sin(p_view.yaw), 0.0f, std::cos(p_view.yaw) };
 	out.team = p_team;
 	out.alive = soldier_alive(p_s);
 	out.on_ground = (p_s.flags & sim::soldier_flags::kGrounded) != 0;
-	out.prone = p_s.pose == sim::Pose::Prone;
+	out.prone = p_view.pose == sim::Pose::Prone;
 	return out;
-}
-
-// INFERRED: a soldier's world bounding-box centre is half its eye height above its feet. Settle: the soldier's
-// physics bounding box per pose.
-sim::Vec3 box_centre(const sim::SoldierState &p_s, const sim::MotorParams &p_motor) {
-	return { p_s.position.x, p_s.position.y + 0.5f * sim::eye_height(p_motor, p_s), p_s.position.z };
 }
 
 uint8_t team_of(std::span<const uint8_t> p_teams, uint32_t p_slot) {
@@ -45,26 +42,41 @@ void ServerMelee::queue(const sw::ShotEvent &p_shot) {
 	queued_.push_back(p_shot);
 }
 
+// SOURCE: notes R3-A8 B3 and C3 (the victim's transform is the lag-compensated one when the rewind history has it,
+// else the current one).
+// INFERRED: the rewind time is the knife round's time. Settle: R3-A8 B3's rewind time (not re-checked).
+RewoundSoldier ServerMelee::victim_view(
+		const sw::ShotEvent &p_shot, uint32_t p_victim, const sim::SoldierState &p_present) const {
+	if (rewind_ != nullptr && p_shot.player_slot < net::kMaxSlots && p_victim < net::kMaxSlots) {
+		if (const std::optional<RewoundSoldier> r = rewind_->rewound_soldier(
+					uint8_t(p_shot.player_slot), p_shot.shot_index, p_shot.time, uint8_t(p_victim))) {
+			return *r;
+		}
+	}
+	return present_view(p_present);
+}
+
 bool ServerMelee::in_melee(uint32_t p_slot) const {
 	return std::any_of(actions_.begin(), actions_.end(),
 			[&](const ServerMeleeAction &a) { return a.attacker == p_slot || a.victim == p_slot; });
 }
 
-// INFERRED: the server picks the takedown target itself by the client's rule (notes R3-A8 A), since how the client's
-// target reaches the server is not found. Settle: R16-WH-melee's target hand-over.
+// INFERRED: the server picks the takedown target itself by the client's rule (notes R3-A8 A) on the victim as the
+// attacker saw it, since how the client's target reaches the server is not found. Settle: R16-WH-melee's hand-over.
 bool ServerMelee::start_takedown(const sw::ShotEvent &p_shot, std::span<const sim::SoldierState> p_states,
 		std::span<const uint8_t> p_teams, const sim::MotorParams &p_motor, const sim::CollisionWorld &p_world) {
 	const uint32_t a = p_shot.player_slot;
 	if (a >= p_states.size() || in_melee(a)) {
 		return false;
 	}
-	const sw::MeleeSoldier attacker = melee_soldier(p_states[a], team_of(p_teams, a));
+	const sw::MeleeSoldier attacker = melee_soldier(p_states[a], present_view(p_states[a]), team_of(p_teams, a));
 	uint32_t rays = 0;
 	for (uint32_t v = 0; v < p_states.size() && rays < sw::kMeleeRaysPerUpdate; ++v) {
 		if (v == a || in_melee(v)) {
 			continue;
 		}
-		const sw::MeleeSoldier victim = melee_soldier(p_states[v], team_of(p_teams, v));
+		const RewoundSoldier seen = victim_view(p_shot, v, p_states[v]);
+		const sw::MeleeSoldier victim = melee_soldier(p_states[v], seen, team_of(p_teams, v));
 		if (!sw::takedown_candidate(params_, attacker, victim)) {
 			continue;
 		}
@@ -73,7 +85,8 @@ bool ServerMelee::start_takedown(const sw::ShotEvent &p_shot, std::span<const si
 		const sim::Vec3 to{ victim.feet.x, victim.feet.y + sw::kMeleeRayLift, victim.feet.z };
 		if (p_world.ray_any(from, core::vec::sub(to, from), sim::query_mask::kProjectile) ||
 				!sw::takedown_resolves(params_, attacker, victim) ||
-				!sw::takedown_in_server_range(params_, p_shot.origin, box_centre(p_states[v], p_motor))) {
+				!sw::takedown_in_server_range(
+						params_, p_shot.origin, sim::soldier_box_centre(p_motor, seen.feet, seen.pose))) {
 			continue;
 		}
 		actions_.push_back(ServerMeleeAction{ a, v, p_shot.def, {} });
@@ -136,7 +149,9 @@ void ServerMelee::step(sim::Tick p_tick, std::span<const sim::SoldierState> p_st
 		std::vector<sw::SlashCandidate> candidates;
 		for (uint32_t v = 0; v < p_states.size(); ++v) {
 			if (v != shot.player_slot && soldier_alive(p_states[v])) {
-				candidates.push_back(sw::SlashCandidate{ v, team_of(p_teams, v), box_centre(p_states[v], p_motor) });
+				const RewoundSoldier seen = victim_view(shot, v, p_states[v]);
+				candidates.push_back(sw::SlashCandidate{
+						v, team_of(p_teams, v), sim::soldier_box_centre(p_motor, seen.feet, seen.pose) });
 			}
 		}
 		const std::optional<uint32_t> victim =
@@ -159,7 +174,9 @@ void ServerMelee::step(sim::Tick p_tick, std::span<const sim::SoldierState> p_st
 		// INFERRED: the slash hits the body zone; R16-WH-melee leaves the knife's per-part relation multipliers open.
 		// Settle: R16-WH-melee's MaterialPair relation multipliers.
 		e.zone = sw::HitZone::Body;
-		e.distance = core::vec::length(core::vec::sub(box_centre(p_states[*victim], p_motor), shot.origin));
+		const auto hit = std::find_if(
+				candidates.begin(), candidates.end(), [&](const sw::SlashCandidate &p_c) { return p_c.id == *victim; });
+		e.distance = core::vec::length(core::vec::sub(hit->box_centre, shot.origin));
 		e.base = float(sw::zone_damage(d.projectile, e.zone, e.distance, p_table.mechanics));
 		e.amount = e.base;
 		r_damage.push_back(e);

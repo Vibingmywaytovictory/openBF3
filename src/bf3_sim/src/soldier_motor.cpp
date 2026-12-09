@@ -1470,6 +1470,13 @@ float eye_height(const MotorParams &p_params, const SoldierState &p_state) {
 	return a + (p_params.poses[to].eye_height - a) * progress;
 }
 
+// INFERRED: a soldier's bounding-box centre is half its pose's Height above the feet; how CollisionBoxMinExpand and
+// CollisionBoxMaxExpand shift it is not in the notes. Settle: a note on the soldier's world bounding box.
+Vec3 soldier_box_centre(const MotorParams &p_params, const Vec3 &p_feet, Pose p_pose) {
+	const float height = p_params.poses[std::min<size_t>(size_t(p_pose), kPoseCount - 1)].height;
+	return { p_feet[0], p_feet[1] + 0.5f * height, p_feet[2] };
+}
+
 float SoldierMotor::eye_height(const SoldierState &p_state) const {
 	return sim::eye_height(impl_->params, p_state);
 }

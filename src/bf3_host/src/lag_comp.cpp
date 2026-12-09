@@ -575,6 +575,27 @@ const sim::weapons::HitTarget *RewindProvider::present_target(uint8_t p_slot) co
 	return p_slot < kMaxLagSlots && impl_->present[p_slot].alive ? &impl_->present[p_slot].target : nullptr;
 }
 
+std::optional<RewoundSoldier> RewindProvider::rewound_soldier(
+		uint8_t p_shooter, uint32_t p_shot_index, sim::weapons::SimTime p_time, uint8_t p_target) const {
+	const Impl &m = *impl_;
+	if (!m.config.enabled || p_shooter >= kMaxLagSlots || p_target >= kMaxLagSlots || !m.present[p_target].alive) {
+		return std::nullopt;
+	}
+	const Impl::View &v = m.views[p_shooter][p_shot_index % kShotViewRing];
+	if (!v.valid || v.refused || v.shot_index != p_shot_index || v.view.quality == uint8_t(sim::ViewQuality::None)) {
+		return std::nullopt;
+	}
+	std::array<net::TimedOther, net::kTrackSamples> list;
+	const size_t n = m.history->track(p_shooter, v.view, p_target, list);
+	if (n == 0 || list[n - 1].soldier.generation != m.present[p_target].generation) {
+		return std::nullopt;
+	}
+	const int64_t time_q8 = net::rewind_time_q8(p_time, v.view.view_back_q8, m.config.max_rewind_ticks);
+	const net::OtherPose pose = m.history->sample(std::span<const net::TimedOther>(list.data(), n), time_q8);
+	return RewoundSoldier{ pose.position, pose.yaw,
+		sim::Pose(std::min<uint8_t>(pose.pose, uint8_t(sim::kPoseCount - 1))) };
+}
+
 double RewindProvider::last_tick_ms() const {
 	return impl_->last_ms;
 }

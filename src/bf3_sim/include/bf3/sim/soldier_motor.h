@@ -175,6 +175,7 @@ float sprint_speed(const MotorParams &p_params);
 float run_speed(const MotorParams &p_params);
 
 float eye_height(const MotorParams &p_params, const SoldierState &p_state);
+Vec3 soldier_box_centre(const MotorParams &p_params, const Vec3 &p_feet, Pose p_pose);
 
 uint64_t motor_params_hash(const MotorParams &p_params);
 
