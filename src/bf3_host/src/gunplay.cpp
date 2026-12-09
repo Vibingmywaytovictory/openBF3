@@ -954,7 +954,7 @@ void Gunplay::step_soldier(uint8_t p_slot, const sim::Command &p_command, const 
 				m.gadgets->deploy(e, s.team, p_command.tick, m.world);
 			} else if (e.def < m.table->defs.size() && ServerMelee::handles(m.table->def(e.def, e.variant))) {
 				m.melee->queue(e);
-			} else if (!m.projectiles->spawn(e).ok()) {
+			} else if (!m.projectiles->spawn(e, s.team).ok()) {
 				++m.stats.projectiles_refused;
 			} else {
 				m.shot_boost[p_slot][e.shot_index % kShotBoostRing] =

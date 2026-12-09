@@ -71,6 +71,46 @@ DVec3 steer_toward(const DVec3 &p_velocity, const DVec3 &p_position, const DVec3
 	return scale(turned, speed);
 }
 
+// SOURCE: notes R16-GD-lock D2 and its checker (a new controller, forced locked on the spawn target: held target,
+// timer LockTime x its multiplier, locked, amount 1; it samples on its first update).
+void seed_missile_seeker(
+		const LockingControllerSimDef &p_def, LockState &r_state, uint32_t p_target, float p_time_multiplier) {
+	r_state = LockState();
+	if (!p_def.present) {
+		return;
+	}
+	r_state.created = true;
+	r_state.elapsed = p_def.sample_rate;
+	if (p_target == kNoLockTarget) {
+		return;
+	}
+	r_state.target = p_target;
+	r_state.time_multiplier = p_time_multiplier;
+	r_state.timer = scale_units(p_def.lock_time, double(p_time_multiplier));
+	r_state.amount = 1.0f;
+	r_state.locked = true;
+}
+
+// SOURCE: notes R2-G4 A 2 and its checker (the missile's own controller steps from the missile's transform, which faces
+// v; a target it no longer holds is cleared, another taken only while locked), R16-GD-lock D2-D3 (the missile's team).
+uint32_t step_missile_seeker(const LockingControllerSimDef &p_def, LockState &r_state, uint32_t p_target,
+		const DVec3 &p_position, const DVec3 &p_velocity, uint8_t p_team, SimTime p_dt,
+		std::span<const LockCandidate> p_candidates, const CollisionWorld *p_world) {
+	if (!p_def.present) {
+		return p_target;
+	}
+	LockAim aim;
+	aim.origin = to_f(p_position);
+	const double speed = length(p_velocity);
+	aim.forward = speed > kMissileDirectionFloor ? to_f(scale(p_velocity, 1.0 / speed)) : Vec3{ 0.0f, 0.0f, 1.0f };
+	aim.team = p_team;
+	step_lock(p_def, r_state, aim, p_dt, p_candidates, p_world);
+	if (r_state.target == p_target) {
+		return p_target;
+	}
+	return r_state.target != kNoLockTarget && r_state.locked ? r_state.target : kNoLockTarget;
+}
+
 // SOURCE: notes R2-G4 A 4-6 and its checker (the seven states, their tests, actions and thrust, |v| clamped to MaxSpeed).
 MissileStep step_guided_missile(const ProjectileSimDef &p_def, const MissileGuide &p_guide, const DVec3 &p_position,
 		const DVec3 &p_velocity, double p_flight, double p_dt, SimTime p_now,

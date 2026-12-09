@@ -49,8 +49,9 @@ struct Projectile {
 	uint8_t bounces = 0;
 	uint8_t passes = 0;
 	uint8_t variant = 0;
-	uint8_t reserved = 0;
+	uint8_t team = 0;
 	MissileGuide guide{};
+	LockState seeker{};
 };
 static_assert(std::is_trivially_copyable_v<Projectile>);
 
@@ -141,7 +142,7 @@ class ProjectileWorld {
 public:
 	ProjectileWorld(std::shared_ptr<const WeaponTable> p_table, const BallisticsLimits &p_limits = {});
 
-	core::Status spawn(const ShotEvent &p_shot);
+	core::Status spawn(const ShotEvent &p_shot, uint8_t p_team = 0);
 
 	void step(Tick p_tick, const CollisionWorld &p_world, const HitTargetProvider &p_targets, ProjectileStepOutput &r_out);
 

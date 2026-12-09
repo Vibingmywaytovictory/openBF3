@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 
 namespace bf3::sim::weapons {
 
@@ -39,6 +40,8 @@ class GuidanceTargets {
 public:
 	virtual ~GuidanceTargets() = default;
 	virtual std::optional<GuidanceTarget> guidance_target(uint32_t p_id) const = 0;
+	virtual bool runs_seekers() const { return false; }
+	virtual std::span<const LockCandidate> seeker_candidates() const { return {}; }
 };
 
 struct MissileGuide {
@@ -59,6 +62,12 @@ struct MissileStep {
 DVec3 missile_static_point(const DVec3 &p_origin, const DVec3 &p_direction, const std::array<float, 2> &p_static);
 
 DVec3 steer_toward(const DVec3 &p_velocity, const DVec3 &p_position, const DVec3 &p_target, double p_max_turn_rad);
+
+void seed_missile_seeker(
+		const LockingControllerSimDef &p_def, LockState &r_state, uint32_t p_target, float p_time_multiplier);
+uint32_t step_missile_seeker(const LockingControllerSimDef &p_def, LockState &r_state, uint32_t p_target,
+		const DVec3 &p_position, const DVec3 &p_velocity, uint8_t p_team, SimTime p_dt,
+		std::span<const LockCandidate> p_candidates, const CollisionWorld *p_world);
 
 MissileStep step_guided_missile(const ProjectileSimDef &p_def, const MissileGuide &p_guide, const DVec3 &p_position,
 		const DVec3 &p_velocity, double p_flight, double p_dt, SimTime p_now,

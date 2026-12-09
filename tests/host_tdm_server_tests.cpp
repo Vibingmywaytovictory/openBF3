@@ -8656,6 +8656,18 @@ TEST_SUITE("host-gadgets-guided") {
 					"from the centre, %.2f m above it\n",
 				double(peak - aim[1]), unsigned(state_ticks[2]), unsigned(state_ticks[3]), unsigned(state_ticks[4]),
 				double(core::vec::length(core::vec::sub(blast.position, aim))), double(blast.position[1] - aim[1]));
+		const sw::Projectile &launched = watch->flight.front().second;
+		CHECK(launched.seeker.created);
+		sim::Tick seeker_dropped = 0;
+		for (const auto &[tick, p] : watch->flight) {
+			seeker_dropped = seeker_dropped == 0 && p.seeker.target == sw::kNoLockTarget ? tick : seeker_dropped;
+		}
+		std::printf(
+				"javelin: the missile's own controller (notes R16-GD-lock D2) sampled %u times; it dropped the tank "
+				"at tick %u of a flight from tick %u\n",
+				unsigned(watch->flight.back().second.seeker.samples), unsigned(seeker_dropped),
+				unsigned(watch->flight.front().first));
+		CHECK(watch->flight.back().second.seeker.samples > 10u);
 		CHECK(state_ticks[size_t(sw::MissileState::StaticPoint)] > 0u);
 		CHECK(state_ticks[size_t(sw::MissileState::TargetOffset)] > 0u);
 		CHECK(state_ticks[size_t(sw::MissileState::Homing)] > 0u);

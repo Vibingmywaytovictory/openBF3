@@ -90,6 +90,8 @@ uint64_t gadget_defs_hash(std::span<const sw::GadgetDef> p_gadgets, std::span<co
 ServerGadgets::ServerGadgets(const GunplayLevel &p_level, std::shared_ptr<const sw::WeaponTable> p_table) :
 		level_(&p_level), table_(std::move(p_table)), field_(p_level.gadgets) {
 	lock_defs_.fill(sw::kNoWeapon);
+	// SOURCE: notes R16-GD-lock Side (the controllers, the seeding and the targets run on the server).
+	guidance_.run_seekers(true);
 }
 
 sw::DeployOutcome ServerGadgets::deploy(

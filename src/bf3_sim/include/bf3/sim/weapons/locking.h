@@ -75,6 +75,7 @@ struct GuidanceSimDef {
 	float near_radius = 0;
 	SimTime near_min_delay = 0;
 	SimTime near_max_delay = 0;
+	LockingControllerSimDef seeker;
 };
 
 struct LockCandidate {

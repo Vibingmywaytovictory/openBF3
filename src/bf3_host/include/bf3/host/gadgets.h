@@ -48,9 +48,13 @@ public:
 	void set(std::span<const sim::weapons::LockCandidate> p_candidates);
 	std::span<const sim::weapons::LockCandidate> candidates() const { return candidates_; }
 	std::optional<sim::weapons::GuidanceTarget> guidance_target(uint32_t p_id) const override;
+	bool runs_seekers() const override { return seekers_; }
+	void run_seekers(bool p_on) { seekers_ = p_on; }
+	std::span<const sim::weapons::LockCandidate> seeker_candidates() const override { return candidates_; }
 
 private:
 	std::vector<sim::weapons::LockCandidate> candidates_;
+	bool seekers_ = false;
 };
 
 sim::weapons::LockCandidate lock_candidate_of(const LevelVehicleKind &p_kind, uint16_t p_spawner, uint8_t p_team,

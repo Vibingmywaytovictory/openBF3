@@ -526,6 +526,13 @@ bool fly(Env &r_env, Projectile &r_p, SimTime p_t_end) {
 				break;
 			}
 		}
+		if (d.kind == ProjectileKind::Missile && d.guidance.seeker.present && r_env.guidance != nullptr &&
+				r_env.guidance->runs_seekers() && r_p.seeker.created) {
+			// STAND-IN: the missile keeps its spawn target when its own controller drops it; run as read (R2-G4 A 2)
+			// the 8 deg seeker also drops a top-attack target in the climb. Settle: R16-GD-lock D3 re-checked.
+			step_missile_seeker(d.guidance.seeker, r_p.seeker, r_p.guide.target, r_p.position, r_p.velocity, r_p.team,
+					segment_end - r_p.time, r_env.guidance->seeker_candidates(), &r_env.world);
+		}
 		const SegmentEnd e = next_segment(r_p, d, segment_end, r_env.guidance);
 		if (!r_env.charge(1)) {
 			return true;
@@ -686,7 +693,7 @@ Env make_env(const WeaponTable &p_table, const BallisticsLimits &p_limits, const
 ProjectileWorld::ProjectileWorld(std::shared_ptr<const WeaponTable> p_table, const BallisticsLimits &p_limits) :
 		table_(std::move(p_table)), limits_(p_limits) {}
 
-core::Status ProjectileWorld::spawn(const ShotEvent &p_shot) {
+core::Status ProjectileWorld::spawn(const ShotEvent &p_shot, uint8_t p_team) {
 	if (table_ == nullptr || p_shot.def >= table_->defs.size()) {
 		++refused_;
 		return core::make_error("ProjectileWorld::spawn: def " + std::to_string(p_shot.def) + " is not in the table");
@@ -706,7 +713,17 @@ core::Status ProjectileWorld::spawn(const ShotEvent &p_shot) {
 		return core::make_error("ProjectileWorld::spawn: " + std::to_string(limits_.max_projectiles) + " projectiles alive");
 	}
 	for (uint8_t k = 0; k < pellets; ++k) {
-		live_.push_back(make_projectile(*table_, p_shot, k));
+		Projectile p = make_projectile(*table_, p_shot, k);
+		p.team = p_team;
+		if (d.kind == ProjectileKind::Missile && d.guidance.seeker.present && guidance_ != nullptr &&
+				guidance_->runs_seekers()) {
+			float multiplier = 1.0f;
+			for (const LockCandidate &c : guidance_->seeker_candidates()) {
+				multiplier = c.id == p_shot.lock_target ? c.time_multiplier : multiplier;
+			}
+			seed_missile_seeker(d.guidance.seeker, p.seeker, p_shot.lock_target, multiplier);
+		}
+		live_.push_back(p);
 	}
 	return core::Status::success();
 }

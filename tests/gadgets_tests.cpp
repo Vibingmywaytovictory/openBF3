@@ -848,6 +848,51 @@ TEST_SUITE("gadgets-unit") {
 		CHECK(w.target() == 5u);
 	}
 
+	TEST_CASE(
+			"lock: a missile's own controller (notes R16-GD-lock D2) starts forced locked on the spawn target with the "
+			"full LockTime, samples on its first update, keeps a target in its cone, and drops one that leaves it "
+			"after ReleaseTime and the decay, which clears the missile's target (R2-G4 A 2)") {
+		LockingControllerSimDef seeker = lock_controller(0.1, 0.1, 0.1, 0.06);
+		seeker.zoom_locks[0] = LockType::Radar;
+		seeker.acceptance_angle_deg = 8.0f;
+		seeker.ray_length = 1000.0f;
+		LockState s;
+		seed_missile_seeker(seeker, s, 3, 2.0f);
+		CHECK(s.created);
+		CHECK(s.locked);
+		CHECK(s.target == 3u);
+		CHECK(s.amount == 1.0f);
+		CHECK(s.timer == scale_units(seeker.lock_time, 2.0));
+		CHECK(s.samples == 0u);
+		LockCandidate tank = candidate_at(3, off_axis(2.0f, 200.0f));
+		tank.time_multiplier = 2.0f;
+		const std::vector<LockCandidate> in_cone{ tank };
+		const DVec3 at{ 0.0, 0.0, 0.0 }, ahead{ 0.0, 0.0, 100.0 };
+		CHECK(step_missile_seeker(seeker, s, 3, at, ahead, 1, kUpdate, in_cone, nullptr) == 3u);
+		CHECK(s.samples == 1u);
+		CHECK(s.locked);
+		uint32_t target = 3;
+		for (int i = 0; i < 10; ++i) {
+			target = step_missile_seeker(seeker, s, target, at, ahead, 1, kUpdate, in_cone, nullptr);
+		}
+		CHECK(target == 3u);
+		CHECK(s.locked);
+		const DVec3 up{ 0.0, 100.0, 100.0 };
+		int dropped_after = 0;
+		for (int i = 1; i <= 30 && target != kNoLockTarget; ++i) {
+			target = step_missile_seeker(seeker, s, target, at, up, 1, kUpdate, in_cone, nullptr);
+			dropped_after = i;
+		}
+		CHECK(target == kNoLockTarget);
+		CHECK(dropped_after >= 6);
+		CHECK(dropped_after <= 14);
+		LockState none;
+		seed_missile_seeker(seeker, none, kNoLockTarget, 1.0f);
+		CHECK(none.created);
+		CHECK(none.target == kNoLockTarget);
+		CHECK_FALSE(none.locked);
+	}
+
 	TEST_CASE("lock: the warning hook (notes R16-GD-lock B checker) raises OnLockingWarning every update a "
 			  "WarnLock-vehicle controller locks a target, then OnLockedWarning every locked update, and "
 			  "OnLockedWarningLost when the target is dropped; no warnings without WarnLock") {

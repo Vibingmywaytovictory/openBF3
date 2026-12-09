@@ -224,6 +224,7 @@ GuidanceSimDef make_guidance(Checker &r_c, const ProjectileDef &p_projectile) {
 	o.near_radius = r_c.range(g.detonation_radius, 0.0f, kMaxDistance, "NearTargetDetonationData.DetonationRadius");
 	o.near_min_delay = r_c.time(g.min_detonation_delay, "NearTargetDetonationData.MinDetonationDelay");
 	o.near_max_delay = r_c.time(g.max_detonation_delay, "NearTargetDetonationData.MaxDetonationDelay");
+	o.seeker = make_lock_controller(r_c, g.controller, "MissileEntityData.LockingController");
 	if (o.near_min_delay > o.near_max_delay) {
 		r_c.fail("NearTargetDetonationData.MinDetonationDelay", "is above MaxDetonationDelay");
 	}
