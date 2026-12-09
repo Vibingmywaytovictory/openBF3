@@ -318,6 +318,30 @@ TEST_SUITE("weapons") {
 }
 
 TEST_SUITE("weapons") {
+	TEST_CASE("sim.weapons: R16-WH-breath B2 the M98B straight-pull bolt's misc modifier (both bolt flags false) "
+			  "clears UnZoomOnBoltAction and HoldBoltActionUntilZoomRelease; the silencer's (both true, the default) "
+			  "leaves them set") {
+		WeaponsInstall *w = weapons_install();
+		if (w == nullptr) {
+			return;
+		}
+		const auto resolved = [&](std::vector<std::string> p_unlocks) {
+			const core::Result<core::gameplay::WeaponDef> d =
+					w->weapons.catalog->resolve("weapons/model98b/u_m98b", p_unlocks);
+			REQUIRE(d.ok());
+			return d->fire;
+		};
+		const core::gameplay::FireFunction plain = resolved({});
+		CHECK(plain.unzoom_on_bolt_action);
+		CHECK(plain.hold_bolt_action_until_zoom_release);
+		const core::gameplay::FireFunction straight = resolved({ "weapons/model98b/u_m98b_straightpull" });
+		CHECK_FALSE(straight.unzoom_on_bolt_action);
+		CHECK_FALSE(straight.hold_bolt_action_until_zoom_release);
+		const core::gameplay::FireFunction silenced = resolved({ "weapons/model98b/u_m98b_silencer" });
+		CHECK(silenced.unzoom_on_bolt_action);
+		CHECK(silenced.hold_bolt_action_until_zoom_release);
+	}
+
 	TEST_CASE("sim.weapons: the bipod unlock allows supported shooting and its modifier applies only while supported") {
 		WeaponsInstall *w = weapons_install();
 		if (w == nullptr) {

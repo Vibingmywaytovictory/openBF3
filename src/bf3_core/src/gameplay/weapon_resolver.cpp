@@ -223,8 +223,10 @@ bool apply_modifier(Fields &r_f, const EbxInstance &p_mod, WeaponDef &r_w, std::
 		r_w.enable_breath_control |= r_f.flag(m, "EnableBreathControl");
 		r_w.can_be_in_supported_shooting |= r_f.flag(m, "CanBeInSupportedShooting");
 		r_w.silenced |= r_f.flag(m, "IsSilenced");
-		r_w.fire.unzoom_on_bolt_action |= r_f.flag(m, "UnZoomOnBoltAction");
-		r_w.fire.hold_bolt_action_until_zoom_release |= r_f.flag(m, "HoldBoltActionUntilZoomRelease");
+		// SOURCE: notes R16-WH-breath B2 and its checker (a misc flag applies only when it differs from the type's
+		// default, which is true for UnZoomOnBoltAction and HoldBoltActionUntilZoomRelease, false for the rest).
+		r_w.fire.unzoom_on_bolt_action &= r_f.flag_or(m, "UnZoomOnBoltAction", true);
+		r_w.fire.hold_bolt_action_until_zoom_release &= r_f.flag_or(m, "HoldBoltActionUntilZoomRelease", true);
 	} else if (p_mod.is_a("WeaponClassModifier")) {
 		r_w.weapon_class = r_f.enum_text(m, "WeaponClass");
 	} else if (p_mod.is_a("WeaponAimingSimulationModifier")) {

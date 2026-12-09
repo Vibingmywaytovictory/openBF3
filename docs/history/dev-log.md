@@ -4142,3 +4142,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Melee: on ground for a takedown is the OnGround move mode, so no takedown starts from or on a soldier who is climbing a ladder, sliding, under a parachute or vaulting.
 * Weapons: a bipod neither deploys nor stays deployed off the ground (on a ladder, sliding, under a parachute, in the air or a vault), read as R16-WH-bipod A3's soldier queries.
 * Weapons: the bipod exit list records from the data that no soldier input concept maps to the GearDown exit, and that a command's jump bit is the press.
+* Weapons: a WeaponMiscModifier clears UnZoomOnBoltAction and HoldBoltActionUntilZoomRelease only with false (their type default is true), so the straight-pull bolt clears them (weapon converter 13).
