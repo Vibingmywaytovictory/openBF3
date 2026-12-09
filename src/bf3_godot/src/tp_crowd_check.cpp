@@ -332,7 +332,7 @@ void Bf3TpCrowdCheck::check_at(double p_t) {
 		// WHY: a headless display draws no soldier (the RenderingServer refuses their instances), so only a window run
 		// has their surfaces to check.
 		if (DisplayServer::get_singleton()->get_name() != String("headless")) {
-			row("t 1.5 s: soldier and weapon surfaces get the hemisphere",
+			row("t 1.5 s: soldier and weapon surfaces carry the light pass",
 					st.lit_surfaces > 0 && st.light_pass_surfaces == st.lit_surfaces,
 					fmt("%u of %u", st.light_pass_surfaces, st.lit_surfaces));
 		}

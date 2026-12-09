@@ -820,9 +820,9 @@ void Bf3Fx3Demo::report_and_finish() {
 	all &= row("load", s.preload_failures == 0 && s.preloaded > 0,
 			fmt("%u blueprints preloaded, %u failed; atlas %u entries, %u outside the upload; %.2f s", s.preloaded, s.preload_failures, s.atlas_entries,
 					s.atlas_fallbacks, s.load_seconds));
-	all &= row("hemisphere",
+	all &= row("light pass",
 			s.effect_mesh_lit_surfaces > 0 && s.effect_mesh_light_pass_surfaces == s.effect_mesh_lit_surfaces,
-			fmt("%u of %u lit effect mesh surfaces (world and 1p passes) carry the light pass and BF3's hemisphere",
+			fmt("%u of %u lit effect mesh surfaces (world and 1p passes) carry the light pass",
 					s.effect_mesh_light_pass_surfaces, s.effect_mesh_lit_surfaces));
 	all &= row("draw", mismatch_frames_ == 0 && frames_ > 0,
 			fmt("drawn instances == FxWorld::particles() in %llu of %llu frames; %llu frames with 1p instances", (unsigned long long)(frames_ - mismatch_frames_),

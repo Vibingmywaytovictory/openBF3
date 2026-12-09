@@ -768,9 +768,8 @@ int run_m2a_viewmodel_check(Bf3M2aViewmodelDemo &p_demo) {
 			lit.surfaces += t.surfaces;
 			lit.light_pass += t.light_pass;
 		}
-		row("vm.hemisphere", lit.surfaces > 0 && lit.light_pass == lit.surfaces,
-				fmt("%u of %u lit arms and weapon materials carry the light pass and BF3's hemisphere", lit.light_pass,
-						lit.surfaces));
+		row("vm.light_pass", lit.surfaces > 0 && lit.light_pass == lit.surfaces,
+				fmt("%u of %u lit arms and weapon materials carry the light pass", lit.light_pass, lit.surfaces));
 		row("vm.knife_dog_tags", knives > 0 && (p_demo.knife_dog_tags() ? dogtag_drawn > 0 : (knives_hidden == knives && dogtag_drawn == 0)),
 				fmt("%u knives: dog tags %s (%u with hidden surfaces, %u dog-tag surfaces drawn; render::kDogTagTexture stand-in)", knives,
 						p_demo.knife_dog_tags() ? "drawn (--vm-dogtags)" : "hidden", knives_hidden, dogtag_drawn));

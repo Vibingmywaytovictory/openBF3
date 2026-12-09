@@ -1006,8 +1006,8 @@ bool VehicleDriveRun::step(Bf3LevelSession &r_session, const VehicleDriveInputs 
 							double(inside), p_in.own_vm != nullptr && p_in.own_vm->is_visible() ? "shown" : "hidden",
 							mapper.weapons_allowed() ? "live" : "off", unsigned(glass)));
 			const GameVehiclesStats looks = p_in.vehicles->stats();
-			row("hemisphere", looks.lit_surfaces > 0 && looks.light_pass_surfaces == looks.lit_surfaces,
-					fmt("%u of %u lit vehicle surfaces carry the light pass and BF3's hemisphere; %u blended surfaces "
+			row("light pass", looks.lit_surfaces > 0 && looks.light_pass_surfaces == looks.lit_surfaces,
+					fmt("%u of %u lit vehicle surfaces carry the light pass; %u blended surfaces "
 						"keep Godot's lighting",
 							looks.light_pass_surfaces, looks.lit_surfaces, looks.blended_surfaces));
 			hud_row(p_in, seat->seat);
