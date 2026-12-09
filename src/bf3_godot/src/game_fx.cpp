@@ -8,6 +8,7 @@
 
 #include "bf3/core/ebx_db.h"
 #include "bf3/core/gameplay/material_grid.h"
+#include "bf3/core/gameplay/soldier_decals.h"
 #include "bf3/core/gameplay/weapon_blob.h"
 #include "bf3/core/gameplay/weapon_catalog.h"
 #include "bf3/core/install.h"
@@ -18,9 +19,11 @@
 #include "bf3/fx/effect_compiler.h"
 #include "bf3/fx/emitter_atlas.h"
 #include "bf3/fx/impact_table.h"
+#include "bf3/fx/soldier_blood.h"
 #include "bf3/host/gunplay.h"
 #include "bf3/host/level_vehicles.h"
 #include "bf3/render/effect_meshes.h"
+#include "bf3/sim/collision_world.h"
 #include "bf3/sim/logic/conquest_data.h"
 
 #include <godot_cpp/classes/node3d.hpp>
@@ -47,6 +50,7 @@ namespace {
 
 constexpr size_t kMaxStartEffectDefs = 256;
 constexpr size_t kMaxNotesErrors = 8;
+constexpr size_t kFxSoldiers = 256;
 
 using bf3::core::fmt;
 using bf3::core::seconds_since;
@@ -79,6 +83,8 @@ struct Bf3GameFx::Impl {
 	fx::FxTriggerConfig config;
 	FxDecalAssets decal_assets;
 	FxDecalPool decals;
+	std::optional<fx::SoldierBlood> blood;
+	std::vector<fx::DecalCue> blood_cues;
 	Bf3FxRenderer *renderer = nullptr;
 	uint64_t renderer_id = 0;
 	std::vector<std::string> catalogue;
@@ -477,7 +483,14 @@ core::Status Bf3GameFx::load(const GameLoadInputs &p_in) {
 
 	{
 		const auto td = std::chrono::steady_clock::now();
-		const std::vector<std::string> names = fx::impact_decal_names(*m.impacts);
+		std::vector<std::string> names = fx::impact_decal_names(*m.impacts);
+		if (core::Result<core::gameplay::SoldierDecalDef> blood = core::gameplay::read_soldier_decals(lib)) {
+			names.push_back(blood->splash_decal);
+			names.push_back(blood->pool_decal);
+			m.blood.emplace(std::move(*blood));
+		} else {
+			m.note_errors("soldier decals", std::vector<std::string>{ blood.error().message });
+		}
 		m.decal_assets = FxDecalAssets::load(lib, lib.mount(0), names);
 		m.stats.decal_templates = uint32_t(m.decal_assets.templates.size());
 		m.stats.decal_templates_untextured = m.decal_assets.without_texture;
@@ -621,6 +634,30 @@ void Bf3GameFx::step(const GameFrame &p_frame) {
 	}
 	for (const fx::DecalCue &c : m.triggers->decals()) {
 		m.decals.place(c);
+	}
+	if (m.blood) {
+		std::array<host::PresentedSoldier, kFxSoldiers> soldiers{};
+		const std::span<const host::PresentedSoldier> all(soldiers.data(), soldiers_with_own(p_frame, soldiers));
+		const sim::CollisionWorld *world = p_frame.world;
+		// INFERRED: the blood rays hit the static world's bullet bodies, R16-SM-blood's allowed body class range.
+		// Settle: a note on the class range the splash ray accepts.
+		const fx::BloodRay ray = [world](const fx::Vec3 &p_from,
+										 const fx::Vec3 &p_to) -> std::optional<fx::BloodRayHit> {
+			sim::StaticHit hit;
+			if (world == nullptr ||
+					!world->ray(p_from, core::vec::sub(p_to, p_from), sim::query_mask::kProjectile, &hit)) {
+				return std::nullopt;
+			}
+			return fx::BloodRayHit{ hit.position, hit.normal };
+		};
+		m.blood_cues.clear();
+		m.blood->on_events(p_frame.events, all, ray, m.blood_cues);
+		m.blood->step(float(p_frame.dt), all, ray, m.blood_cues);
+		for (const fx::DecalCue &c : m.blood_cues) {
+			m.decals.place(c);
+		}
+		m.stats.blood_splashes = m.blood->stats().splashes;
+		m.stats.blood_pools = m.blood->stats().pools;
 	}
 	m.placed.step(*m.world, view, m.config.tier, m.start_seed);
 	m.stats.placed = m.placed.stats();

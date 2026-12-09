@@ -511,7 +511,9 @@ target_sources(bf3_core PRIVATE
 target_sources(bf3_core PRIVATE
     include/bf3/core/gameplay/material_sound.h
     src/gameplay/material_sound.cpp
+    include/bf3/core/gameplay/soldier_decals.h
     include/bf3/core/gameplay/soldier_sound.h
+    src/gameplay/soldier_decals.cpp
     src/gameplay/soldier_sound.cpp
     include/bf3/core/gameplay/soldier_camera.h
     src/gameplay/soldier_camera.cpp

@@ -1,5 +1,6 @@
 add_library(bf3_fx STATIC
     src/fx_types.cpp
+    src/soldier_blood.cpp
     src/effect_compiler.cpp
     src/effect_cache.cpp
     src/effect_library.cpp
@@ -35,6 +36,7 @@ target_sources(bf3_fx PRIVATE
 
 target_sources(bf3_fx PRIVATE
     include/bf3/fx/triggers.h
+    include/bf3/fx/soldier_blood.h
 )
 target_link_libraries(bf3_fx PUBLIC bf3_present)
 

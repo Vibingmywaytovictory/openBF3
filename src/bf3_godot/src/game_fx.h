@@ -39,6 +39,7 @@ struct GameFxStats {
 	uint64_t decals_placed = 0, decals_replaced = 0, decals_no_template = 0, decals_untextured = 0;
 	uint32_t decal_templates = 0, decal_textures = 0, decal_templates_untextured = 0;
 	uint64_t effect_sounds = 0;
+	uint64_t blood_splashes = 0, blood_pools = 0;
 	uint64_t muzzles_dropped = 0;
 	uint64_t start_effect_calls = 0, start_effect_failures = 0;
 	uint32_t texture_fallbacks = 0;

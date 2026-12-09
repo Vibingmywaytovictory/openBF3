@@ -7,6 +7,7 @@
 #include "bf3/audio/impact_audio.h"
 #include "bf3/core/ebx_db.h"
 #include "bf3/core/gameplay/material_grid.h"
+#include "bf3/core/gameplay/soldier_decals.h"
 #include "bf3/core/gameplay/vehicle_def.h"
 #include "bf3/core/gameplay/weapon_blob.h"
 #include "bf3/core/gameplay/weapon_catalog.h"
@@ -24,6 +25,7 @@
 #include "bf3/fx/impact_table.h"
 #include "bf3/fx/render_prep.h"
 #include "bf3/fx/simulator.h"
+#include "bf3/fx/soldier_blood.h"
 #include "bf3/fx/triggers.h"
 #include "bf3/host/client_projectiles.h"
 #include "bf3/host/client_session.h"
@@ -2525,5 +2527,211 @@ TEST_SUITE("fx-triggers-unit") {
 		CHECK(t.starts().empty());
 		CHECK(t.decals().empty());
 		CHECK(t.sounds().empty());
+	}
+}
+
+namespace {
+
+struct BloodScene {
+	float wall_x = 1e9f;
+	float floor_y = -1e9f;
+	uint32_t rays = 0;
+
+	BloodRay ray() {
+		return [this](const Vec3 &p_from, const Vec3 &p_to) -> std::optional<BloodRayHit> {
+			++rays;
+			std::optional<BloodRayHit> best;
+			float best_t = 2.0f;
+			const Vec3 d{ p_to.x - p_from.x, p_to.y - p_from.y, p_to.z - p_from.z };
+			if (d.x != 0.0f) {
+				const float t = (wall_x - p_from.x) / d.x;
+				if (t >= 0.0f && t <= 1.0f && t < best_t) {
+					best_t = t;
+					best = BloodRayHit{ { wall_x, p_from.y + d.y * t, p_from.z + d.z * t },
+						{ d.x > 0.0f ? -1.0f : 1.0f, 0, 0 } };
+				}
+			}
+			if (d.y != 0.0f) {
+				const float t = (floor_y - p_from.y) / d.y;
+				if (t >= 0.0f && t <= 1.0f && t < best_t) {
+					best_t = t;
+					best = BloodRayHit{ { p_from.x + d.x * t, floor_y, p_from.z + d.z * t }, { 0, 1, 0 } };
+				}
+			}
+			return best;
+		};
+	}
+};
+
+core::gameplay::SoldierDecalDef retail_blood_def() {
+	core::gameplay::SoldierDecalDef d;
+	d.splash_decal = "decals/blood/decal_blood_01";
+	d.splash_ray_length = 3.0f;
+	d.pool_decal = "decals/blood/decal_deathblood_01";
+	d.pool_ray_y_offset = 0.1f;
+	d.pool_ray_length = 0.5f;
+	return d;
+}
+
+std::vector<hk::PresentEvent> put_down(uint8_t p_victim, Vec3 p_hit, Vec3 p_direction) {
+	std::vector<hk::PresentEvent> out(2);
+	out[0].kind = hk::PresentKind::Hit;
+	out[0].slot = 1;
+	out[0].aux = p_victim;
+	out[0].pos[0] = p_hit.x;
+	out[0].pos[1] = p_hit.y;
+	out[0].pos[2] = p_hit.z;
+	present::set_hit_record(out[0], present::HitRecord{ sw::DamageKind::Bullet, 0, 2, p_direction, true });
+	out[1].kind = hk::PresentKind::Death;
+	out[1].slot = 1;
+	out[1].aux = p_victim;
+	return out;
+}
+
+std::vector<present::PresentedSoldier> standing_at(uint8_t p_slot, Vec3 p_feet) {
+	std::vector<present::PresentedSoldier> out(1);
+	out[0].slot = p_slot;
+	out[0].position = p_feet;
+	return out;
+}
+
+}
+
+TEST_SUITE("fx-blood-unit") {
+	TEST_CASE("notes R16-SM-blood B: a soldier put down by a horizontal shot splashes Decal_Blood_01 on a wall 2.2 m "
+			  "behind him, 0.01 m in front of it; none with the wall 3.5 m away or for a shot from straight above") {
+		BloodScene scene;
+		scene.wall_x = 2.2f;
+		SoldierBlood blood(retail_blood_def());
+		std::vector<DecalCue> cues;
+		const std::vector<present::PresentedSoldier> soldiers = standing_at(4, { 0.0f, 0.0f, 0.0f });
+		blood.on_events(put_down(4, { 0.0f, 1.2f, 0.0f }, { 1.0f, 0.0f, 0.0f }), soldiers, scene.ray(), cues);
+		REQUIRE(cues.size() == 1);
+		CHECK(cues[0].decal == "decals/blood/decal_blood_01");
+		CHECK(cues[0].transform.trans.x == doctest::Approx(2.19f));
+		CHECK(cues[0].transform.trans.y == doctest::Approx(1.2f));
+		CHECK(cues[0].transform.up.x == doctest::Approx(-1.0f));
+		CHECK(blood.stats().splashes == 1);
+
+		scene.wall_x = 3.5f;
+		cues.clear();
+		blood.on_events(put_down(5, { 0.0f, 1.2f, 0.0f }, { 1.0f, 0.0f, 0.0f }), soldiers, scene.ray(), cues);
+		CHECK(cues.empty());
+		CHECK(blood.stats().splash_misses == 1);
+
+		scene.floor_y = 0.0f;
+		blood.on_events(put_down(6, { 0.0f, 1.2f, 0.0f }, { 0.0f, -1.0f, 0.0f }), soldiers, scene.ray(), cues);
+		blood.on_events(put_down(7, { 0.0f, 1.2f, 0.0f }, { 0.0f, 0.0f, 0.0f }), soldiers, scene.ray(), cues);
+		CHECK(cues.empty());
+		CHECK(blood.stats().splash_refused == 2);
+		std::vector<hk::PresentEvent> fall(1);
+		fall[0].kind = hk::PresentKind::Death;
+		fall[0].aux = 8;
+		blood.on_events(fall, soldiers, scene.ray(), cues);
+		CHECK(cues.empty());
+		CHECK(blood.stats().splash_refused == 3);
+		std::vector<hk::PresentEvent> survived_then_fell = put_down(9, { 0.0f, 1.2f, 0.0f }, { 1.0f, 0.0f, 0.0f });
+		survived_then_fell[1].slot = 9;
+		blood.on_events(survived_then_fell, soldiers, scene.ray(), cues);
+		CHECK(cues.empty());
+		CHECK(blood.stats().splash_refused == 4);
+	}
+
+	TEST_CASE("notes R16-SM-blood C: the pool lies 3.0 s after the death under the body if ground is within 0.4 m "
+			  "below the reference point, once per death; a revive within 3 s gives none") {
+		BloodScene scene;
+		scene.floor_y = -0.3f;
+		SoldierBlood blood(retail_blood_def());
+		std::vector<DecalCue> cues;
+		const std::vector<present::PresentedSoldier> soldiers = standing_at(4, { 5.0f, 0.0f, 1.0f });
+		blood.on_events(put_down(4, { 5.0f, 1.2f, 1.0f }, { 0.0f, 0.0f, 1.0f }), soldiers, scene.ray(), cues);
+		CHECK(cues.empty());
+		for (int i = 0; i < 29; ++i) {
+			blood.step(0.1f, soldiers, scene.ray(), cues);
+		}
+		CHECK(cues.empty());
+		CHECK(blood.pool_timer(4) == doctest::Approx(0.1f).epsilon(1e-3));
+		blood.step(0.1001f, soldiers, scene.ray(), cues);
+		REQUIRE(cues.size() == 1);
+		CHECK(cues[0].decal == "decals/blood/decal_deathblood_01");
+		CHECK(cues[0].transform.trans.x == doctest::Approx(5.0f));
+		CHECK(cues[0].transform.trans.y == doctest::Approx(-0.3f));
+		CHECK(cues[0].transform.up.y == doctest::Approx(1.0f));
+		for (int i = 0; i < 50; ++i) {
+			blood.step(0.1f, soldiers, scene.ray(), cues);
+		}
+		CHECK(cues.size() == 1);
+
+		scene.floor_y = -0.45f;
+		blood.on_events(put_down(4, { 5.0f, 1.2f, 1.0f }, { 0.0f, 0.0f, 1.0f }), soldiers, scene.ray(), cues);
+		blood.step(3.0f, soldiers, scene.ray(), cues);
+		CHECK(cues.size() == 1);
+		CHECK(blood.stats().pool_misses == 1);
+
+		scene.floor_y = 0.0f;
+		std::vector<hk::PresentEvent> spawn(1);
+		spawn[0].kind = hk::PresentKind::Spawn;
+		spawn[0].slot = 4;
+		blood.on_events(spawn, soldiers, scene.ray(), cues);
+		blood.on_events(put_down(4, { 5.0f, 1.2f, 1.0f }, { 0.0f, 0.0f, 1.0f }), soldiers, scene.ray(), cues);
+		blood.step(2.0f, soldiers, scene.ray(), cues);
+		std::vector<hk::PresentEvent> revive(1);
+		revive[0].kind = hk::PresentKind::Revive;
+		revive[0].slot = 1;
+		revive[0].aux = 4;
+		blood.on_events(revive, soldiers, scene.ray(), cues);
+		CHECK(blood.pool_timer(4) == doctest::Approx(3.0f));
+		blood.step(5.0f, soldiers, scene.ray(), cues);
+		CHECK(cues.size() == 1);
+		CHECK(blood.stats().pools == 1);
+		CHECK(blood.stats().revived == 1);
+	}
+}
+
+TEST_SUITE("fx-blood-install") {
+	TEST_CASE("Metro's mpsoldier SoldierDecalComponentData names the two blood decals of notes R16-SM-blood with their "
+			  "ray lengths, and both templates load with the note's sizes and a texture") {
+		Retail r;
+		if (!open_retail(r)) {
+			return;
+		}
+		std::unique_ptr<LevelFx> metro = level_fx(r.install, "MP_Subway", false);
+		core::Result<core::gameplay::SoldierDecalDef> d = core::gameplay::read_soldier_decals(*metro->sources->level);
+		REQUIRE_MESSAGE(d.ok(), (d.ok() ? std::string() : d.error().message));
+		CHECK(core::iequals_ascii(d->splash_decal, "decals/blood/decal_blood_01"));
+		CHECK(core::iequals_ascii(d->pool_decal, "decals/blood/decal_deathblood_01"));
+		CHECK(d->splash_ray_length == 3.0f);
+		CHECK(d->pool_ray_y_offset == doctest::Approx(0.1f));
+		CHECK(d->pool_ray_length == 0.5f);
+		std::vector<std::string> textures;
+		for (const core::EbxLibrary::Entry &e : metro->sources->level->entries()) {
+			if (e.partition->primary().type_name() == "TextureAsset") {
+				textures.emplace_back(e.name);
+			}
+		}
+		const auto check = [&](const std::string &p_name, float p_size, float p_random) {
+			CAPTURE(p_name);
+			core::Result<DecalTemplate> t = load_decal_template(*metro->sources->level, p_name, textures);
+			REQUIRE_MESSAGE(t.ok(), (t.ok() ? std::string() : t.error().message));
+			CHECK(t->size == doctest::Approx(p_size));
+			CHECK(t->random_size == doctest::Approx(p_random));
+			CHECK(t->random_rotation == doctest::Approx(360.0f));
+			CHECK(t->clip_angle == doctest::Approx(70.0f));
+			CHECK(t->normal_offset == doctest::Approx(0.001f));
+			CHECK_FALSE(t->texture.empty());
+			MESSAGE(p_name, ": texture ", t->texture);
+		};
+		check(d->splash_decal, 1.0f, 0.0f);
+		check(d->pool_decal, 1.25f, 0.25f);
+	}
+
+	TEST_CASE("install unchanged") {
+		Retail r;
+		if (!open_retail(r)) {
+			return;
+		}
+		REQUIRE(g_before.has_value());
+		const core::SnapshotDiff diff = core::diff_snapshots(*g_before, r.reader.snapshot());
+		CHECK_MESSAGE(diff.clean(), diff.summary());
 	}
 }
