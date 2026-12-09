@@ -4144,3 +4144,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Weapons: the bipod exit list records from the data that no soldier input concept maps to the GearDown exit, and that a command's jump bit is the press.
 * Weapons: a WeaponMiscModifier clears UnZoomOnBoltAction and HoldBoltActionUntilZoomRelease only with false (their type default is true), so the straight-pull bolt clears them (weapon converter 13).
 * Weapons: the bipod's vertical ray finds the top of the object its face ray hit (CollisionWorld::ray_on), not another object lying on it.
+* Tests: the stream, weapon-state and replay pins this branch moved (host.server.stream, host.client.stream's sent commands, host.tdm.server's M2a weapon hash, host.tdm.replay) are re-recorded on its head.

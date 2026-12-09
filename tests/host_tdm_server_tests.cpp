@@ -73,7 +73,7 @@ namespace tp = bf3::test::pipe;
 namespace {
 
 constexpr uint64_t kM2aKitHash = 0x31b45dc7cc3f4271ull;
-constexpr uint64_t kM2aWeaponHash = 0xa0aaa862b33e126full;
+constexpr uint64_t kM2aWeaponHash = 0x91719f02590b2559ull;
 constexpr uint64_t kM2aMotorHash = 0x663623747ebe113eull;
 
 using tdm::distance;
