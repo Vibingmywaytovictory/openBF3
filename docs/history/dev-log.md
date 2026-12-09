@@ -4113,3 +4113,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Effects: the blood splash's start point for a blast kill is marked INFERRED (our hit carries the detonation point there).
 * Net: a hit whose damage event found no impact or detonation carries no direction on the wire (one flag bit) instead of arriving as +z; the blood splash skips it, the own-hit sound faces from the shooter and the hit reaction keeps its last Direction.
 * Server: a vehicle weapon's soldier hit takes its hit point and damage direction from the vehicle gunnery's impact or detonation, as a soldier weapon's hit does.
+* Audio: the camera's shake table ages every frame, also while the soldier is dead, seated or in the free camera, so no entry waits at full life for the soldier camera to return.

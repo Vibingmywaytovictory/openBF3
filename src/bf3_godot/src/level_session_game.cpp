@@ -1522,6 +1522,11 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 	g.cues.clear();
 	const ViewAngles &view = mapper_.view();
 	const float dt = float(std::clamp(p_delta, 1e-4, 0.25));
+	bf3::audio::CameraShake shake;
+	if (g.audio != nullptr && g.audio->built()) {
+		// WHY: the shake table ages every frame, also while no soldier camera shows it, so no entry waits at full life.
+		shake = g.audio->camera_shake(dt, g.shake_factor);
+	}
 	const float yaw_rate = g.prev_view_valid ? float((double(view.yaw) - g.prev_yaw) / double(dt)) : 0.0f;
 	const float pitch_rate = g.prev_view_valid ? float((double(view.pitch) - g.prev_pitch) / double(dt)) : 0.0f;
 	auto part_t0 = std::chrono::steady_clock::now();
@@ -1563,12 +1568,9 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 				vf.vault = f.own_curr.vault.kind;
 				vf.vault_seconds = float(f.own_curr.vault.ticks) * sim::kTickSeconds;
 			}
-			if (g.audio != nullptr && g.audio->built()) {
-				const bf3::audio::CameraShake shake = g.audio->camera_shake(dt, g.shake_factor);
-				vf.shake_pitch_rad = shake.pitch;
-				vf.shake_yaw_rad = shake.yaw;
-				vf.shake_roll_rad = shake.roll;
-			}
+			vf.shake_pitch_rad = shake.pitch;
+			vf.shake_yaw_rad = shake.yaw;
+			vf.shake_roll_rad = shake.roll;
 			own_vm->present(vf, g.cues, camera);
 			const bf3::render::ViewmodelItem *vm_item = own_vm->current_item();
 			const bool by_flow = vm_item != nullptr && vm_item->throw_flow.valid() && vm_item->throw_flow.skip_undeploy;
