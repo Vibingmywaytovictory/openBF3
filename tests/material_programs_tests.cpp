@@ -1705,38 +1705,143 @@ TEST_SUITE("render-programs") {
 			CHECK(applied.top[c] == 0.0f);
 			CHECK(applied.bottom[c] == 0.0f);
 		}
-		// SOURCE: notes R15-EN-vectors V5 (skyVis, its checker C4) and R14-EN-probe-vectors PV3 and PV4 (the hemisphere
-		// variant), at T 1 and shadow 1: a x [sat(n.L) SunColor + E + hemisphere] + a x SunColor x TranslucencyAmbient.
+		// WHY: a pixel's ambient is what its program writes: target 3 at its weight, Godot's sky ambient at one minus
+		// the IRRADIANCE weight (all of it with no IRRADIANCE write), and the hemisphere where the code adds it.
+		struct ProgramAmbient {
+			float target3 = 0.0f;
+			float sky = 1.0f;
+			bool hemisphere = false;
+		};
+		const auto weight_of = [&](const std::string &p_token) {
+			if (p_token == "1.0") {
+				return 1.0f;
+			}
+			if (p_token == "bf3_sl_w") {
+				return field.on ? 1.0f : 0.0f;
+			}
+			if (p_token == "bf3_tl_on") {
+				return maps.on ? 1.0f : 0.0f;
+			}
+			FAIL_CHECK("unknown ambient weight ", p_token);
+			return 0.0f;
+		};
+		const auto ambient_of = [&](const std::string &p_code) {
+			ProgramAmbient a;
+			const std::string term = "EMISSION += ALBEDO * bf3_target3(";
+			const size_t at = p_code.find(term);
+			if (at != std::string::npos) {
+				const std::string line = p_code.substr(at, p_code.find('\n', at) - at);
+				const size_t times = line.rfind(") * ");
+				a.target3 = times == std::string::npos || line.find(';', times) == std::string::npos
+						? 1.0f
+						: weight_of(line.substr(times + 4, line.find(';', times) - times - 4));
+			}
+			const std::string zero = "IRRADIANCE = vec4(0.0, 0.0, 0.0, ";
+			const size_t irradiance = p_code.find(zero);
+			if (irradiance != std::string::npos) {
+				const size_t from = irradiance + zero.size();
+				a.sky = 1.0f - weight_of(p_code.substr(from, p_code.find(')', from) - from));
+			}
+			a.hemisphere = p_code.find(light_pass_hemisphere()) != std::string::npos;
+			return a;
+		};
+		LookVec3 sky_low{};
+		for (size_t c = 0; c < 3; ++c) {
+			sky_low[c] = std::min({ frame.ambient_up[c], frame.ambient_horizon[c], frame.ambient_down[c] });
+		}
+		const auto rock_program = std::find_if(rock_mesh->surface_materials.begin(), rock_mesh->surface_materials.end(),
+				[&](uint32_t p_m) { return plan->materials[p_m].program >= 0; });
+		REQUIRE(rock_program != rock_mesh->surface_materials.end());
+		const std::string &rock_code = plan->programs[size_t(plan->materials[*rock_program].program)]->translated.code;
+		CHECK(rock_code.find(surface_light_map_branch()) != std::string::npos);
+		// WHY: render.terrain checks that every MP_007 terrain material carries this target 3 term and the hemisphere.
+		const std::string terrain_code =
+				terrain_light_fragment("(MODEL_MATRIX * vec4(terrain_normal, 0.0)).xyz") + light_pass_hemisphere();
+		const auto terrain_e = [&](float p_n_y) {
+			return terrain_light_map_irradiance(maps, *images, 89.3f, 413.5f, p_n_y).value_or(std::array<float, 3>{});
+		};
+		const std::array<float, 3> grey{ 0.2f, 0.2f, 0.2f };
+		const LookVec3 rock_n{ 0.7532f, -0.4466f, -0.4829f }, slope{ 0.70710678f, 0.70710678f, 0.0f };
+		// SOURCE: notes R15-EN-vectors V1 to V3 (a 0.2, shadow 1) and V5 (the leaf's a, T 1), their checker C1 to C4,
+		// and R14-EN-probe-vectors PV3 and PV4: the skyVis and hemisphere columns of each pixel's lit total.
 		struct LitVector {
-			bool sky_visibility_pass;
-			const char *note;
-			std::array<float, 3> toward, away;
+			const char *name;
+			const std::string *code;
+			LookVec3 n;
+			std::array<float, 3> a, e;
+			std::array<float, 3> sky_visibility, hemisphere;
 		};
 		const LitVector lit_vectors[] = {
-			{ true, "R15-EN-vectors V5", { 0.6683f, 0.6241f, 0.2601f }, { 0.0714f, 0.0776f, 0.0335f } },
-			{ false, "R14-EN-probe-vectors PV3/PV4", { 0.7010f, 0.6704f, 0.2875f }, { 0.0813f, 0.0908f, 0.0410f } },
+			{ "V1 terrain up", &terrain_code, { 0.0f, 1.0f, 0.0f }, grey, terrain_e(1.0f),
+					{ 0.3730f, 0.3661f, 0.3508f }, { 0.4191f, 0.4347f, 0.4420f } },
+			{ "V1 terrain slope", &terrain_code, slope, grey, terrain_e(slope.y), { 0.6440f, 0.6299f, 0.6004f },
+					{ 0.6919f, 0.7011f, 0.6950f } },
+			{ "V2 rock wall", &rock_code, rock_n, grey, rock, { 0.5301f, 0.5142f, 0.4806f },
+					{ 0.5614f, 0.5604f, 0.5416f } },
+			{ "V3 bark toward the sun", &bark_code, bark[0].first, grey, probe_irradiance(tree.rows, bark[0].first),
+					{ 0.7864f, 0.7647f, 0.7144f }, { 0.8281f, 0.8265f, 0.7965f } },
+			{ "V3 bark away", &bark_code, bark[1].first, grey, probe_irradiance(tree.rows, bark[1].first),
+					{ 0.0280f, 0.0362f, 0.0337f }, { 0.0405f, 0.0539f, 0.0564f } },
+			{ "V3 bark up", &bark_code, bark[2].first, grey, probe_irradiance(tree.rows, bark[2].first),
+					{ 0.3766f, 0.3700f, 0.3529f }, { 0.4228f, 0.4386f, 0.4440f } },
+			{ "V5 leaf toward the sun", &leaf_program.code, vectors[4].n, albedo, probe_irradiance(probe, vectors[4].n),
+					{ 0.6683f, 0.6241f, 0.2601f }, { 0.7010f, 0.6704f, 0.2875f } },
+			{ "V5 leaf away", &leaf_program.code, vectors[5].n, albedo, probe_irradiance(probe, vectors[5].n),
+					{ 0.0714f, 0.0776f, 0.0335f }, { 0.0813f, 0.0908f, 0.0410f } },
 		};
 		for (const LitVector &lv : lit_vectors) {
-			const LightPassHemisphere hemi = light_pass_hemisphere_of(frame, lv.sky_visibility_pass);
-			for (const auto &[v, want] : { std::pair{ vectors[4], lv.toward }, std::pair{ vectors[5], lv.away } }) {
-				const std::array<float, 3> e = probe_irradiance(probe, v.n);
-				const float n_dot_l = std::max(0.0f, vec::dot(v.n, to_sun));
-				const float n_dot_h = vec::dot(v.n, hemi.direction);
+			const ProgramAmbient drawn = ambient_of(*lv.code);
+			CHECK_MESSAGE(drawn.target3 == 1.0f, lv.name);
+			const std::array<float, 3> e = target3_round_trip(lv.e);
+			const bool translucent = lv.code->find(light_pass_translucency("o0.w")) != std::string::npos;
+			const float n_dot_l = std::max(0.0f, vec::dot(lv.n, to_sun));
+			for (const bool sky_visibility : { probe.sky_visibility_pass, false }) {
+				const LightPassHemisphere hemi = light_pass_hemisphere_of(frame, sky_visibility);
+				const float n_dot_h = vec::dot(lv.n, hemi.direction);
+				const std::array<float, 3> &want = sky_visibility ? lv.sky_visibility : lv.hemisphere;
 				std::array<float, 3> lit{};
 				for (size_t c = 0; c < 3; ++c) {
-					const float ambient = hemi.bottom[c] + (hemi.top[c] - hemi.bottom[c]) * (0.5f + 0.5f * n_dot_h);
+					const float hemisphere = drawn.hemisphere
+							? hemi.bottom[c] + (hemi.top[c] - hemi.bottom[c]) * (0.5f + 0.5f * n_dot_h)
+							: 0.0f;
 					const float sun = frame.sun_color[c] * frame.sun_energy * n_dot_l;
-					lit[c] = albedo[c] * (sun + ambient + e[c]) + albedo[c] * frame.translucency[c];
+					lit[c] = lv.a[c] * (sun + drawn.target3 * e[c] + drawn.sky * sky_low[c] + hemisphere) +
+							(translucent ? lv.a[c] * frame.translucency[c] : 0.0f);
 				}
-				std::printf("render.programs MP_007 probe %s lit at T 1, %s light pass: (%.4f, %.4f, %.4f), %s (%.4f, "
-							"%.4f, %.4f)\n",
-						v.name, lv.sky_visibility_pass ? "skyVis" : "hemisphere", double(lit[0]), double(lit[1]),
-						double(lit[2]), lv.note, double(want[0]), double(want[1]), double(want[2]));
+				std::printf("render.programs MP_007 %s lit, %s light pass, as drawn (target 3 x %.0f, sky ambient x "
+							"%.0f, hemisphere %s): (%.4f, %.4f, %.4f), note (%.4f, %.4f, %.4f)\n",
+						lv.name, sky_visibility ? "skyVis" : "hemisphere", double(drawn.target3), double(drawn.sky),
+						drawn.hemisphere ? "yes" : "no", double(lit[0]), double(lit[1]), double(lit[2]),
+						double(want[0]), double(want[1]), double(want[2]));
 				for (size_t c = 0; c < 3; ++c) {
-					CHECK_MESSAGE(std::fabs(lit[c] - want[c]) <= 1e-3f, v.name, " ", lv.note, " lit channel ", c);
+					CHECK_MESSAGE(std::fabs(lit[c] - want[c]) <= 1e-3f, lv.name,
+							sky_visibility ? " skyVis" : " hemisphere", " lit channel ", c);
 				}
 			}
 		}
+
+		size_t lit_programs = 0, target3_programs = 0, decal_programs = 0;
+		for (size_t i = 0; i < plan->programs.size(); ++i) {
+			const std::string &code = plan->programs[i]->translated.code;
+			if (!uses_light_pass(code)) {
+				continue;
+			}
+			++lit_programs;
+			const ProgramAmbient drawn = ambient_of(code);
+			if (drawn.target3 == 1.0f && drawn.sky == 0.0f) {
+				++target3_programs;
+			} else if (code.find("decal_cover") != std::string::npos) {
+				++decal_programs;
+			} else {
+				std::printf("render.programs MP_007 lit program %zu: target 3 x %.0f, sky ambient x %.0f\n", i,
+						double(drawn.target3), double(drawn.sky));
+			}
+		}
+		std::printf("render.programs MP_007 lit programs: %zu, %zu take target 3 in place of Godot's sky ambient, %zu "
+					"deferred decals keep it\n",
+				lit_programs, target3_programs, decal_programs);
+		CHECK(lit_programs > 0);
+		CHECK(target3_programs + decal_programs == lit_programs);
 
 		// SOURCE: notes R13-VG-nodes B2 and R13-VG-leaf-srgb S4: MP_007's billboard tree samples its texture raw,
 		// cuts alpha at 0.6, writes T 0 and takes its normal from the terrain atlas at the instance.

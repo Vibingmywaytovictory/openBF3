@@ -345,6 +345,7 @@ TEST_SUITE("render-terrain") {
 			// SOURCE: notes R15-EN-surfaces S6: the terrain writes its light map at its normal into target 3.
 			CHECK(mat.code.find(terrain_light_fragment("(MODEL_MATRIX * vec4(terrain_normal, 0.0)).xyz")) !=
 					std::string::npos);
+			CHECK(mat.code.find(light_pass_hemisphere()) != std::string::npos);
 			CHECK(!mat.textures.empty());
 		}
 		const auto combo_at = [&](float p_x, float p_z) {
