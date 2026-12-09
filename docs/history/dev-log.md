@@ -4122,3 +4122,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Animation: an ANT graph reader (state flows, transitions, blends, signals, a reachable-object census) and a state-flow evaluator with the read blend laws; anim.graph checks the MP soldier and M16A4 census and R16-AN-vectors' tables A and B.
 * Animation: a dying soldier's death clip blends in over its death node's AccelBlend (15 ticks; an explosion at once) from the alive pose, and the dying update already advances clip and blend (notes R16-AN-death D1).
 * Animation: the crowd's death clip age adds the dying update's own step once, so uneven frame times keep it monotonic.
+* Animation: clip routes carry ClipControllerAsset.DeltaTrajectory into the evaluator's clip clock; anim.death checks that all 151 standing and explosion death picks emit the trajectory delta.

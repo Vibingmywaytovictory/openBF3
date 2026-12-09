@@ -118,6 +118,7 @@ core::Status AntFlowRunner::enter(const AntTransitionDef *p_via, uint32_t p_node
 			a.route = std::move(*r);
 			a.clip.num_ticks = float(a.route->num_ticks);
 			a.clip.fps_scale = a.route->fps_scale;
+			a.clip.delta_trajectory = a.route->delta_trajectory;
 			// INFERRED: BranchInPhase starts the target's clip at DestinationPhase of its length.
 			// Settle: the phase law traced (notes R16-AN-eval E10b).
 			a.clip.time = a.start_phase * a.clip.num_ticks;

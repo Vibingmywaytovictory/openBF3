@@ -69,6 +69,7 @@ struct AntClipRoute {
 	uint32_t anim_index = 0;
 	uint32_t num_ticks = 0;
 	float fps = 30.0f, fps_scale = 0.5f;
+	uint32_t delta_trajectory = 0;
 
 	float start_in_tick = 0.0f, end_in_tick = 0.0f;
 	float sequence_scale = 1.0f;

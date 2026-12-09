@@ -366,6 +366,7 @@ TEST_SUITE("anim-graph") {
 			CHECK(cur.route->controller == "ReloadClipFull");
 			CHECK(cur.route->num_ticks == 140);
 			CHECK(cur.route->fps_scale == 0.5f);
+			CHECK_FALSE(cur.clip.emits_trajectory_delta());
 			CHECK(runner.weight("ReloadClipFullNode") ==
 					doctest::Approx(std::min(0.2f * float(n), 1.0f)).epsilon(1e-5));
 			CHECK(cur.clip.frame() == float(n));

@@ -411,6 +411,10 @@ core::Result<AntClipRoute> route_from(const AntLibrary &p_library, const AntPack
 			route.num_ticks = ticks;
 			route.fps = fps;
 			route.fps_scale = scale;
+			int64_t delta_trajectory = 0;
+			if (cur.read_int("DeltaTrajectory", delta_trajectory) && delta_trajectory >= 0) {
+				route.delta_trajectory = uint32_t(delta_trajectory);
+			}
 			if (!route.sequence) {
 				route.start_in_tick = 0.0f;
 				route.end_in_tick = float(ticks);
@@ -1520,6 +1524,8 @@ core::Result<AntDeathFlow> read_death_flow(const AntLibrary &p_library, const Ch
 			return core::make_error("death flow: " + label(t) + " does not blend in by an AccelBlend" +
 					(blend ? std::string() : ": " + blend.error().message));
 		}
+		// INFERRED: a death clip blends in by its DeathNode exit's blend alone, as the conduit hands over at once.
+		// Settle: the conduit hand-over traced (notes R16-AN-death D1 grades it inferred).
 		n.blend_in_ticks = blend->ticks;
 		for (const auto &[field, out] : { std::pair<const char *, std::vector<std::string> *>{
 												  "EntryConditionsRequiredTrue", &n.requires_true },

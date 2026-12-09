@@ -119,6 +119,23 @@ TEST_SUITE("anim-death") {
 		CHECK(linear_pick(flow->crouch, 0.9f)->route.controller == "Death_Crouch_Right_Body");
 		CHECK(linear_pick(flow->crouch, 0.95f)->route.controller == "Death_Crouch1");
 		CHECK(linear_pick(flow->crouch, 0.1f)->route.controller == "Death_Crouch_Front_Body2");
+		uint32_t emitting = 0, picks = 0;
+		bool standback3 = false;
+		for (const AntContextTable *t : { &flow->stand, &flow->explosion }) {
+			for (const AntContextRow &row : t->rows) {
+				for (const AntLinearPick &p : row.choice.picks) {
+					++picks;
+					emitting += p.route.delta_trajectory != 0 ? 1 : 0;
+					if (p.route.controller == "Death_StandBack3") {
+						standback3 = true;
+						CHECK(p.route.delta_trajectory == 1);
+					}
+				}
+			}
+		}
+		CHECK(standback3);
+		CHECK(picks == 151);
+		CHECK(emitting == picks);
 		const AntLinearPick &last = flow->crouch.back();
 		REQUIRE(last.route.float_tags.size() >= 1);
 		bool found = false;
