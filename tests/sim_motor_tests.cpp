@@ -2058,7 +2058,7 @@ TEST_SUITE("sim-motor-unit") {
 		CHECK(std::fabs(vault_gravity(standing_high, 12)[1]) < 1e-3f);
 		CHECK(vault_gravity(standing_high, 13)[1] == doctest::Approx(-9.81f).epsilon(1e-4));
 		CHECK(vault_gravity(standing_high, 44)[1] == doctest::Approx(-9.81f).epsilon(1e-4));
-		CHECK(vault_gravity(standing_high, 47) == Vec3{ 0.0f, 0.0f, 0.0f });
+		CHECK(vault_gravity(standing_high, 47)[1] == doctest::Approx(-9.81f).epsilon(1e-4));
 		CHECK(std::fabs(vault_fall_velocity(standing_high, 12, 12)[1]) < 1e-3f);
 		CHECK(vault_fall_velocity(standing_high, 24, 24)[1] == doctest::Approx(-9.81f * 12.0f / 60.0f).epsilon(1e-4));
 		CHECK(vault_fall_velocity(standing_high, 24, 6)[1] == doctest::Approx(-9.81f * 6.0f / 60.0f).epsilon(1e-4));
@@ -2069,6 +2069,44 @@ TEST_SUITE("sim-motor-unit") {
 		CHECK(vault_fall_velocity(standing_low, 30, 30) == Vec3{ 0.0f, 0.0f, 0.0f });
 		const SpecialMoveParams &hurdle = vault_move(params.vault, VaultKind::OverLow, kPlainVaultMove);
 		CHECK(vault_gravity(hurdle, 36)[1] == doctest::Approx(-9.81f * 0.5f).epsilon(1e-3));
+	}
+
+	TEST_CASE("sim.motor: vault probes per notes R16-RQ-vault: reach 0.5 m x the 3D speed clamped to 1.2..5 along the "
+			  "facing, GravityPoints held after the last key and extrapolated before the first") {
+		using namespace vault_rules;
+		CHECK(vault_probe_reach(Vec3{ 0.0f, -2.0f, 1.0f }) == doctest::Approx(0.5f * std::sqrt(5.0f)));
+		CHECK(vault_probe_reach(Vec3{ 0.0f, 0.0f, 0.0f }) == doctest::Approx(0.6f));
+		CHECK(vault_probe_reach(Vec3{ 0.0f, 0.0f, 6.5f }) == doctest::Approx(2.5f));
+
+		const Vec3 feet{ 0.0f, 0.0f, 0.0f };
+		const Vec3 facing{ 0.0f, 0.0f, 1.0f };
+		std::vector<StaticTriangle> wall = flat_world(20.0f);
+		add_box(wall, { -3.0f, 0.0f, 0.5f }, { 3.0f, 1.0f, 0.7f });
+		const std::unique_ptr<CollisionWorld> tv1 = world_of(build(wall));
+		const std::optional<VaultStart> still =
+				probe_vault(*tv1, feet, facing, query_mask::kMovement, vault_probe_reach(0.0f));
+		REQUIRE(still);
+		CHECK(still->kind == VaultKind::OverHigh);
+		CHECK(still->measure.distance == doctest::Approx(0.5f).epsilon(1e-3));
+
+		std::vector<StaticTriangle> crate = flat_world(20.0f);
+		add_box(crate, { -3.0f, 0.0f, 1.0f }, { 3.0f, 1.0f, 1.3f });
+		const std::unique_ptr<CollisionWorld> tv4 = world_of(build(crate));
+		CHECK_FALSE(
+				probe_vault(*tv4, feet, facing, query_mask::kMovement, vault_probe_reach(Vec3{ 0.0f, 0.0f, 1.0f })));
+		const std::optional<VaultStart> falling =
+				probe_vault(*tv4, feet, facing, query_mask::kMovement, vault_probe_reach(Vec3{ 0.0f, -2.0f, 1.0f }));
+		REQUIRE(falling);
+		CHECK(falling->measure.distance == doctest::Approx(1.0f).epsilon(1e-3));
+
+		SpecialMoveParams late;
+		late.gravity[0] = { { 0.0f, 0.0f, 0.0f }, 0.3f };
+		late.gravity[1] = { { 0.0f, -9.81f, 0.0f }, 0.7f };
+		late.gravity_count = 2;
+		CHECK(vault_gravity(late, 30)[1] == doctest::Approx(-4.905f).epsilon(1e-4));
+		CHECK(vault_gravity(late, 54)[1] == doctest::Approx(-9.81f).epsilon(1e-4));
+		CHECK(vault_gravity(late, 6)[1] == doctest::Approx(9.81f * 0.2f / 0.4f).epsilon(1e-4));
+		CHECK(vault_gravity(SpecialMoveParams{}, 6) == Vec3{ 0.0f, 0.0f, 0.0f });
 	}
 
 	TEST_CASE("sim.motor: a soldier running at an obstacle vaults from where jump is pressed: each kind and each of "
@@ -2808,6 +2846,11 @@ void vault_level_case(const char *p_level, const char *p_mode, size_t p_spots, s
 		return;
 	}
 	const std::vector<VaultSpot> spots = find_vault_spots(*m->motor, *m->world, m->points, 24);
+	const VaultParams &data = m->motor->params().vault;
+	std::printf("%s %s: OptimumHeightOfObject over high %.3f, up %.3f, over low %.3f m\n", p_level, p_mode,
+			double(data.plain[size_t(VaultKind::OverHigh)].optimum_height),
+			double(data.plain[size_t(VaultKind::UpHigh)].optimum_height),
+			double(data.plain[size_t(VaultKind::OverLow)].optimum_height));
 	std::printf("%s %s: %zu vault spots (a flat, square, non-terrain face %.0f..%.0f m ahead of a settled start on or "
 				"6 m around a spawn point, top %.1f..%.1f m, "
 				"clear above for %.1f m beyond, flat run-up)\n",

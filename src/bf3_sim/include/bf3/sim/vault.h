@@ -69,8 +69,8 @@ struct VaultStart {
 namespace vault_rules {
 // SOURCE: notes Q10 1 and its checker (forward input at least 0.2; exactly 0.2 passes).
 inline constexpr float kMinForwardInput = 0.2f;
-// STAND-IN: the probes' middle reference height, which notes R-B4 leave open (their guess about 0.9 m).
-// Settle: a note that reads the middle height.
+// STAND-IN: 0.75 m above the feet; notes R16-RQ-vault A put it 0.9 m above a character position not tied to the feet,
+// and 0.9 m above the feet misses the data's OverLow optimum (0.45 m). Settle: that position's height above the feet.
 inline constexpr float kMiddleHeight = 0.75f;
 // SOURCE: notes R-B4 B (high, middle and low probes +0.5, -0.2 and -0.4 m from the middle height).
 inline constexpr float kHighOffset = 0.5f;
@@ -78,7 +78,7 @@ inline constexpr float kMiddleOffset = -0.2f;
 inline constexpr float kLowOffset = -0.4f;
 // SOURCE: notes R-B4 checker (each height probe runs 0.5 m along one horizontal local axis).
 inline constexpr float kProbeReach = 0.5f;
-// SOURCE: notes Q10 constants (detection ray scales 1.2 and 5; the note infers their meaning).
+// SOURCE: notes Q10 constants and R16-RQ-vault C (detection ray scales 1.2 and 5 clamp the soldier's 3D speed).
 inline constexpr float kDetectionRayMinScale = 1.2f;
 inline constexpr float kDetectionRayMaxScale = 5.0f;
 // SOURCE: notes Q10 3 and its checker (1.8 m down rays, 0.1 m least height, 1e-6 m past the face, vault-up 0.25 m
@@ -103,6 +103,7 @@ inline constexpr float kContactCos = -0.5f;
 const char *vault_kind_name(VaultKind p_kind);
 bool vault_input_allows(float p_forward);
 float vault_probe_reach(float p_speed);
+float vault_probe_reach(const Vec3 &p_velocity);
 float vault_probe_height(float p_fraction);
 VaultKind vault_up_or_over(VaultKind p_kind, float p_front_height, float p_further_height);
 uint8_t choose_vault_variant(const VaultParams &p_params, VaultKind p_kind, const VaultMeasure &p_measure);

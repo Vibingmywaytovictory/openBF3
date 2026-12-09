@@ -4082,3 +4082,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Vehicles: a wreck and its crew deaths are credited to the killing hit's player unless he is missing or the driver, then to the vehicle's disabler, else to the driver alone (R16-RQ-wreck).
 * Vehicles: a run-over is the soldier contact curves on the contact velocity plus 1000 when the hull's approach speed toward the soldier and the horizontal contact speed both pass KillSoldierCollisionSpeedThreshold, none within 0.5 s of a seat exit (R16-RQ-roadkill).
 * Gadgets: a placed charge's delayed blast runs at the first 30 Hz update whose float clock, added in double, reaches its SpawnDelay; a SpawnDelay of 0 blasts in the trigger tick (R16-RQ-charge).
+* Motor: the vault probes reach 0.5 m x the soldier's 3D speed clamped to 1.2..5 along his yaw, and a GravityPoints curve is held after its last key and extrapolated before its first (R16-RQ-vault B, C, F); the middle height stays 0.75 m.

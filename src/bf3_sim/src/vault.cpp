@@ -23,7 +23,8 @@ Vec3 at(const Vec3 &p_feet, const Vec3 &p_forward, float p_ahead, float p_up) {
 
 }
 
-// INFERRED: Q10's "reference point" the height probes start 1.8 m above is the feet. Settle: a note naming that point.
+// INFERRED: the measurement rays' transform is the soldier's at his feet (notes R16-RQ-vault E: its writer is not
+// found). Settle: a note on the special-moves transform's writer.
 float vault_height_at(
 		const CollisionWorld &p_world, const Vec3 &p_feet, const Vec3 &p_forward, float p_ahead, uint32_t p_mask) {
 	StaticHit hit;
@@ -59,8 +60,14 @@ bool vault_input_allows(float p_forward) {
 	return !(vault_rules::kMinForwardInput > p_forward);
 }
 
-// INFERRED: Q10's detection ray scales 1.2 and 5, named without their input, clamp the horizontal speed in m/s.
-// Settle: a note on the scales' input.
+// SOURCE: notes R16-RQ-vault C and its checker (0.5 x clamp(|v|, 1.2, 5), raised to the minimum, then capped).
+// INFERRED: the clamped vector is the soldier's velocity in m/s. Settle: a note naming the vector the scale reads.
+float vault_probe_reach(const Vec3 &p_velocity) {
+	const float speed =
+			std::sqrt(p_velocity[0] * p_velocity[0] + p_velocity[1] * p_velocity[1] + p_velocity[2] * p_velocity[2]);
+	return vault_probe_reach(speed);
+}
+
 float vault_probe_reach(float p_speed) {
 	return vault_rules::kProbeReach *
 			clamp_between(p_speed, vault_rules::kDetectionRayMinScale, vault_rules::kDetectionRayMaxScale);
@@ -159,13 +166,25 @@ float move_duration(const SpecialMoveParams &p_move) {
 	return n == 0 ? 0.0f : p_move.motion[n - 1].time;
 }
 
-// INFERRED: the GravityPoints sample at the move clock is the tick's gravity, none past the last key (notes R-B4 E7
-// read a per-tick override and leave its use open). Settle: a note on how the override is applied.
+// SOURCE: notes R16-RQ-vault F and its checker (sampled at the move clock: linear, the last key held, the first pair
+// extrapolated before the first key, none from an empty curve).
+// INFERRED: the sample replaces the tick's gravity, in m/s^2. Settle: a note on the gravity override's consumer.
 Vec3 vault_gravity(const SpecialMoveParams &p_move, uint32_t p_tick) {
 	const size_t n = std::min<size_t>(p_move.gravity_count, kMaxMoveKeys);
 	const float time = float(p_tick) * kTickSeconds;
-	if (n == 0 || time > p_move.gravity[n - 1].time) {
+	if (n == 0) {
 		return {};
+	}
+	const MoveKey &first = p_move.gravity[0];
+	if (n >= 2 && time < first.time) {
+		const MoveKey &next = p_move.gravity[1];
+		const float span = next.time - first.time;
+		if (span > 0.0f) {
+			const float w = (time - first.time) / span;
+			return Vec3{ first.value[0] + (next.value[0] - first.value[0]) * w,
+				first.value[1] + (next.value[1] - first.value[1]) * w,
+				first.value[2] + (next.value[2] - first.value[2]) * w };
+		}
 	}
 	return *sample_move_keys(std::span<const MoveKey>(p_move.gravity.data(), n), time);
 }
@@ -199,8 +218,8 @@ bool vault_contact_aborts(const Vec3 &p_contact_offset, const Vec3 &p_normal, co
 }
 
 // SOURCE: notes R-B4 B (high probe refuses, middle gives VaultOverHigh, low VaultOverLow) and Q10 3 (the measurement).
-// INFERRED: the rays start on the soldier's axis above the feet along his facing, the side and back rays at the
-// hitting probe's height (Q10 3c-3e geometry). Settle: a note on the probes' origin and frame.
+// SOURCE: notes R16-RQ-vault B and its checker (the height probes start on the soldier's axis, reach along his yaw).
+// INFERRED: the side and back rays sit at the hitting probe's height (Q10 3c-3e). Settle: a note on those rays' frame.
 // INFERRED: Q10 3d's length 4 x fraction is taken as 4 x (1 - fraction) of a ray cast back from 4 m past the face.
 // Settle: a note on the back ray's start and fraction.
 std::optional<VaultStart> probe_vault(
