@@ -345,6 +345,62 @@ TEST_CASE("squads: a soldier carries its row's squad, the viewer its own, and a 
 			"not");
 }
 
+TEST_CASE("the minimap: a spotted enemy soldier shows on foot, not seated in an unspotted vehicle (notes R2-E1 C)") {
+	bool ok = true;
+	auto rc_ = [&](bool p_c) {
+		ok = ok && p_c;
+		return p_c;
+	};
+	Recorded rec;
+	auto state = [](uint8_t p_slot, uint32_t p_tick) {
+		return sample(p_tick, p_slot, p_slot < 4 ? uint8_t(1) : uint8_t(2), float(p_slot) * 2.0f, true, false);
+	};
+	publish(rec, 100, state);
+	host::PresentationFrame &f = rec.frame;
+	f.stats.slot = 0;
+	for (const uint8_t slot : { uint8_t(5), uint8_t(6) }) {
+		f.spots[slot] = net::SpotRow{ slot, bf3::sim::spotting::SpotState::Active, 0 };
+	}
+	f.spots[7] = net::SpotRow{ 7, bf3::sim::spotting::SpotState::Radar, 0 };
+	const ui::NametagViewer viewer{ 1, 0 };
+	gs::IffReveal reveal;
+	auto spotted = [&](gs::IffMinimapCounts &r_c) {
+		std::array<gs::IffSoldier, net::kMaxSlots> soldiers{};
+		const size_t n = gs::iff_soldiers(f, rec.now_ns + 4'166'667ull, soldiers);
+		std::array<gs::IffMinimapEntry, net::kMaxSlots> mm{};
+		r_c = gs::IffMinimapCounts{};
+		const size_t m =
+				gs::iff_minimap(std::span<const gs::IffSoldier>(soldiers.data(), n), viewer, reveal, 1.0, mm, &r_c);
+		std::set<uint8_t> out;
+		for (size_t i = 0; i < m; ++i) {
+			if (mm[i].relation == ui::TagRelation::Enemy) {
+				out.insert(mm[i].slot);
+			}
+		}
+		return out;
+	};
+	gs::IffMinimapCounts on_foot;
+	RC((spotted(on_foot) == std::set<uint8_t>{ 5, 6, 7 }));
+	RC(on_foot.spotted_enemies == 3);
+	RC(on_foot.hidden_enemies == 1);
+
+	f.vehicle_count = 1;
+	host::PresentedVehicle &hull = f.vehicles[0];
+	hull.spawner = 3;
+	hull.team = 2;
+	hull.seat_count = 3;
+	hull.occupants.fill(net::kNoVehicleOccupant);
+	hull.occupants[0] = 5;
+	hull.occupants[2] = 7;
+	gs::IffMinimapCounts seated;
+	RC(spotted(seated) == std::set<uint8_t>{ 6 });
+	RC(seated.spotted_enemies == 1);
+	RC(seated.hidden_enemies == 3);
+	row("minimap.seated", ok,
+			"Active slots 5, 6 and Radar slot 7 on foot: 3 spotted enemy dots; "
+			"slot 5 driving and slot 7 in seat 2 of an unspotted hull: only slot 6");
+}
+
 TEST_CASE("the kit's appearance by name") {
 	bool ok = true;
 	auto rc_ = [&](bool p_c) { ok = ok && p_c; return p_c; };

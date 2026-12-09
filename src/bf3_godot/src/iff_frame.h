@@ -21,6 +21,7 @@ struct IffSoldier {
 	uint8_t squad = 0;
 	bool leader = false;
 	bool alive = false;
+	bool seated = false;
 	bool bot = false;
 	bool firing = false;
 	uint32_t sample_tick = 0;
