@@ -3490,9 +3490,12 @@ TEST_SUITE("sim-ladder-levels") {
 		if (m == nullptr) {
 			return;
 		}
-		core::Result<std::vector<core::level::LadderPlacement>> placed =
+		core::Result<core::level::LadderRead> read =
 				core::level::read_ladders(*m->collision.level, *m->collision.world);
-		REQUIRE_MESSAGE(placed.ok(), (placed.ok() ? std::string() : placed.error().message));
+		REQUIRE_MESSAGE(read.ok(), (read.ok() ? std::string() : read.error().message));
+		const std::vector<core::level::LadderPlacement> *placed = &read->ladders;
+		CHECK(read->hidden == 0);
+		CHECK(read->unbuilt == 0);
 		std::vector<LadderVolume> volumes;
 		for (const core::level::LadderPlacement &l : *placed) {
 			const LadderVolume v = ladder_volume(l.frame, l.local_min, l.local_max);
@@ -3631,5 +3634,67 @@ TEST_SUITE("sim-dive-unit") {
 		CHECK(s.mode == MoveMode::OnGround);
 		CHECK(s.pose == Pose::Stand);
 		CHECK(s.target_pose == Pose::Prone);
+	}
+}
+
+TEST_SUITE("sim-ladder-census") {
+	TEST_CASE("sim.ladder: every MP level's ladders (largest Conquest or Domination mode) read from their collision "
+			  "bodies: none hidden or unbuilt, each at least 1 m tall") {
+		core::InstallReader reader;
+		if (!reader.locate({})) {
+			bf3::test::skip_install_case(reader.describe().c_str());
+			return;
+		}
+		const core::InstallSnapshot before = reader.snapshot();
+		core::Result<std::shared_ptr<core::Install>> install = core::Install::open(reader);
+		REQUIRE_MESSAGE(install.ok(), (install.ok() ? std::string() : install.error().message));
+		const std::pair<const char *, const char *> levels[] = { { "MP_001", "ConquestLarge0" },
+			{ "MP_003", "ConquestLarge0" }, { "MP_007", "ConquestLarge0" }, { "MP_011", "ConquestLarge0" },
+			{ "MP_012", "ConquestLarge0" }, { "MP_013", "ConquestLarge0" }, { "MP_017", "ConquestLarge0" },
+			{ "MP_018", "ConquestLarge0" }, { "MP_Subway", "ConquestLarge0" }, { "XP1_001", "ConquestAssaultLarge0" },
+			{ "XP1_002", "ConquestLarge0" }, { "XP1_003", "ConquestAssaultLarge0" },
+			{ "XP1_004", "ConquestAssaultLarge0" }, { "XP2_Factory", "Domination0" }, { "XP2_Office", "Domination0" },
+			{ "XP2_Palace", "Domination0" }, { "XP2_Skybar", "Domination0" }, { "XP3_Desert", "ConquestLarge0" },
+			{ "XP3_Alborz", "ConquestLarge0" }, { "XP3_Shield", "ConquestLarge0" }, { "XP3_Valley", "ConquestLarge0" },
+			{ "XP4_Quake", "ConquestLarge0" }, { "XP4_FD", "ConquestLarge0" }, { "XP4_Parl", "ConquestLarge0" },
+			{ "XP4_Rubble", "ConquestAssaultLarge0" }, { "XP5_001", "ConquestLarge0" }, { "XP5_002", "ConquestLarge0" },
+			{ "XP5_003", "ConquestLarge0" }, { "XP5_004", "ConquestLarge0" } };
+		size_t total = 0, with = 0, hidden = 0, unbuilt = 0;
+		std::set<std::string> kinds;
+		for (const auto &[level, mode] : levels) {
+			core::Result<std::unique_ptr<core::level::LoadedLevel>> loaded =
+					core::level::load_level(*install, level, mode);
+			REQUIRE_MESSAGE(loaded.ok(), level, ": ", (loaded.ok() ? std::string() : loaded.error().message));
+			core::Result<std::unique_ptr<core::level::World>> world = core::level::World::traverse(**loaded);
+			REQUIRE_MESSAGE(world.ok(), level, ": ", (world.ok() ? std::string() : world.error().message));
+			core::Result<core::level::LadderRead> read = core::level::read_ladders(**loaded, **world);
+			REQUIRE_MESSAGE(read.ok(), level, ": ", (read.ok() ? std::string() : read.error().message));
+			std::printf("%s %s: %zu ladders, %zu hidden, %zu unbuilt\n", level, mode, read->ladders.size(),
+					read->hidden, read->unbuilt);
+			total += read->ladders.size();
+			with += read->ladders.empty() ? 0 : 1;
+			hidden += read->hidden;
+			unbuilt += read->unbuilt;
+			for (const core::level::LadderPlacement &l : read->ladders) {
+				const LadderVolume v = ladder_volume(l.frame, l.local_min, l.local_max);
+				kinds.insert(l.res);
+				CHECK_MESSAGE(v.max[1] - v.min[1] >= 1.0f, level, " ", l.res);
+			}
+			std::vector<LadderVolume> volumes;
+			for (const core::level::LadderPlacement &l : read->ladders) {
+				volumes.push_back(ladder_volume(l.frame, l.local_min, l.local_max));
+			}
+			CHECK(LadderSet::build(volumes).ok());
+		}
+		std::printf("ladders: %zu placements on %zu levels, %zu ladder bodies, %zu hidden, %zu unbuilt\n", total, with,
+				kinds.size(), hidden, unbuilt);
+		CHECK(unbuilt == 0);
+		CHECK(hidden == 0);
+		CHECK(total == 334);
+		CHECK(with == 21);
+		CHECK(kinds.size() == 20);
+		const core::SnapshotDiff diff = core::diff_snapshots(before, reader.snapshot());
+		CHECK_MESSAGE(diff.clean(), diff.summary());
+		std::printf("install.unchanged: %s\n", diff.clean() ? "clean" : diff.summary().c_str());
 	}
 }

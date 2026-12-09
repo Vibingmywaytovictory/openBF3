@@ -4097,3 +4097,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Soldier: the sprint dive (SprintToProneState, notes R16-SM-slide B-D): a prone press while sprinting on the ground goes prone at once and follows the data's 2.5 m in 0.4 s and 0.5 m to 0.6 s along the stored facing; the client sends the prone press as an edge button.
 * Bots: a bot climbing a ladder gets full throttle and look-up after its plan execution, as OpenBF2's actionExecutePlan does (the STAND-IN for openBF3's missing ladder is gone).
 * Tests: godot.ladder_run (window) climbs a Caspian Border ladder to its top and dives from a sprint through the game's scripted input, with captures.
+* Soldier: the ladder reader skips hidden or unbuilt ladders as the collision soup does; sim.ladder.census reads 334 ladders on 21 MP levels.

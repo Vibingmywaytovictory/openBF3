@@ -342,13 +342,13 @@ core::Result<std::shared_ptr<const SharedLevel>> load_shared_level(const LevelDa
 		shared->water = std::move(*surface);
 		core::fnv1a_value(shared->collision_digest, shared->water->digest());
 	}
-	core::Result<std::vector<core::level::LadderPlacement>> ladders = core::level::read_ladders(level, world);
+	core::Result<core::level::LadderRead> ladders = core::level::read_ladders(level, world);
 	if (!ladders) {
 		return core::error_at("load_shared_level: ladders", ladders.error());
 	}
-	if (!ladders->empty()) {
+	if (!ladders->ladders.empty()) {
 		std::vector<sim::LadderVolume> volumes;
-		for (const core::level::LadderPlacement &l : *ladders) {
+		for (const core::level::LadderPlacement &l : ladders->ladders) {
 			volumes.push_back(sim::ladder_volume(l.frame, l.local_min, l.local_max));
 		}
 		core::Result<std::shared_ptr<const sim::LadderSet>> set = sim::LadderSet::build(volumes);

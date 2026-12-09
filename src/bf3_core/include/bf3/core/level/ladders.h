@@ -22,6 +22,11 @@ struct LadderPlacement {
 	size_t triangles = 0;
 };
 
-Result<std::vector<LadderPlacement>> read_ladders(const LoadedLevel &p_level, const World &p_world);
+struct LadderRead {
+	std::vector<LadderPlacement> ladders;
+	size_t hidden = 0;
+	size_t unbuilt = 0;
+};
 
+Result<LadderRead> read_ladders(const LoadedLevel &p_level, const World &p_world);
 }

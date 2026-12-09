@@ -276,6 +276,8 @@ add_test(NAME sim.ladder.unit COMMAND test_sim_motor --test-suite=sim-ladder-uni
 add_test(NAME sim.dive.unit COMMAND test_sim_motor --test-suite=sim-dive-unit)
 add_test(NAME sim.ladder.levels COMMAND test_sim_motor --test-suite=sim-ladder-levels)
 set_tests_properties(sim.ladder.levels PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+add_test(NAME sim.ladder.census COMMAND test_sim_motor --test-suite=sim-ladder-census)
+set_tests_properties(sim.ladder.census PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 openbf3_test(test_anim_vault test_main.cpp anim_vault_tests.cpp anim_death_tests.cpp test_support.h)
 target_link_libraries(test_anim_vault PRIVATE bf3_anim)
 add_test(NAME anim.vault COMMAND test_anim_vault --test-suite=anim-vault)
