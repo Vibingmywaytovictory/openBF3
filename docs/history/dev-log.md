@@ -4099,3 +4099,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Tests: godot.ladder_run (window) climbs a Caspian Border ladder to its top and dives from a sprint through the game's scripted input, with captures.
 * Soldier: the ladder reader skips hidden or unbuilt ladders as the collision soup does; sim.ladder.census reads 334 ladders on 21 MP levels.
 * Soldier: the climb's and the prone press's unread readings carry INFERRED tags; godot.ladder_run has its COST line.
+* Soldier: the Sliding state (notes R16-SM-slide A): ground steeper than MaxAscendAngle slides the soldier with only gravity downhill and HorizontalInputScale x the Sliding row's speed along the contour, instead of falling InAir there.

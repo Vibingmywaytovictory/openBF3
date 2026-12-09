@@ -681,9 +681,12 @@ SwayContext weapon_sway_context(const MotorParams &p_motor, const SoldierState &
 	sway.stance = Stance(std::min<uint8_t>(uint8_t(p_after.target_pose), 2));
 	sway.zoom = (p_command.buttons & weapon_buttons::kZoom) != 0 ? Zoom::Zoom : Zoom::NoZoom;
 	const float hs2 = p_after.velocity[0] * p_after.velocity[0] + p_after.velocity[2] * p_after.velocity[2];
+	// INFERRED: a soldier sliding down a steep slope sways as one in the air. Settle: a note on the sway while Sliding.
+	const bool airborne = p_after.mode == MoveMode::Jumping || p_after.mode == MoveMode::InAir ||
+			p_after.mode == MoveMode::Falling || p_after.mode == MoveMode::Sliding;
 	if ((p_after.flags & soldier_flags::kSprinting) != 0) {
 		sway.move = SwayMove::Sprinting;
-	} else if (p_after.mode == MoveMode::Jumping || p_after.mode == MoveMode::InAir || p_after.mode == MoveMode::Falling) {
+	} else if (airborne) {
 		sway.move = SwayMove::Jumping;
 	} else if (hs2 > kSwayMovingSpeed * kSwayMovingSpeed) {
 		sway.move = SwayMove::Moving;

@@ -32,6 +32,12 @@ constexpr float kHugProbeRadius = 0.05f;
 // STAND-IN: the prone footprint box starts 0.1 m above the feet. Settle: a note on the prone collision box.
 constexpr float kFootprintFloorClearance = 0.1f;
 
+// SOURCE: notes R-B1 B and its checker (only a contact whose normal's up component is above 0.2 supports).
+constexpr float kSupportUp = 0.2f;
+
+// SOURCE: notes R-B1 G (the frame step changes the velocity by at most 100 m/s a tick).
+constexpr float kMaxFrameStep = 100.0f;
+
 constexpr float kMaxCoordinate = 1.0e6f;
 constexpr float kMaxSpeed = 500.0f;
 
@@ -123,6 +129,13 @@ float directional_speed(const StateSpeed &p_speed, float p_forward, float p_righ
 	return p_speed.velocity * (w_forward * along + (1.0f - w_forward) * side);
 }
 
+// STAND-IN: Jolt's OnSteepGround (the supporting contact steeper than MaxAscendAngle) for notes R-B1 B3's averaged
+// contact normal against MaxAscendAngle. Settle: R-B1 B3 and its checker on the support classification.
+bool on_sliding_support(const JPH::CharacterVirtual &p_character) {
+	return p_character.GetGroundState() == JPH::CharacterBase::EGroundState::OnSteepGround &&
+			p_character.GetGroundNormal().GetY() > kSupportUp;
+}
+
 std::vector<JPH::Vec3> hull_recovery(const JPH::CharacterVirtual &p_character) {
 	std::vector<JPH::Vec3> pushes;
 	for (const JPH::CharacterContact &c : p_character.GetActiveContacts()) {
@@ -200,6 +213,13 @@ struct SoldierMotor::Impl {
 	bool step_climb(SoldierState &r_s, const Command &p_command, const LadderProbe &p_probe, bool p_in_water,
 			bool p_supported, bool p_blocked, MotorStepInfo *r_info) const;
 	void move_free(SoldierState &r_s, const Vec3 &p_velocity, bool p_gravity) const;
+	JPH::Vec3 move_body(SoldierState &r_s, const JPH::Vec3 &p_velocity, float p_gravity_scale,
+			const std::vector<JPH::Vec3> &p_recovery) const;
+	void land(SoldierState &r_s, float p_fallen, float p_v_prev) const;
+	void settle_body(SoldierState &r_s, const JPH::Vec3 &p_disp, float p_v_prev, MoveMode p_air_mode, bool p_blocked,
+			float p_target_speed, MotorStepInfo *r_info) const;
+	void step_slide(SoldierState &r_s, const Command &p_command, bool p_sprint_held, const JPH::Vec3 &p_normal,
+			const std::vector<JPH::Vec3> &p_recovery, bool p_blocked, MotorStepInfo *r_info) const;
 	void set_still_flags(SoldierState &r_s, bool p_blocked) const;
 };
 
@@ -458,6 +478,171 @@ void SoldierMotor::Impl::move_free(SoldierState &r_s, const Vec3 &p_velocity, bo
 	const JPH::Vec3 v_after = ch.GetLinearVelocity();
 	r_s.position = from_jolt(JPH::Vec3(ch.GetPosition()));
 	r_s.velocity = { v_after.GetX(), v_after.GetY() - 0.5f * g * dt, v_after.GetZ() };
+}
+
+JPH::Vec3 SoldierMotor::Impl::move_body(SoldierState &r_s, const JPH::Vec3 &p_velocity, float p_gravity_scale,
+		const std::vector<JPH::Vec3> &p_recovery) const {
+	const float dt = kTickSeconds;
+	const CollisionWorld::Impl &cw = w();
+	const uint32_t mask = query_mask::kMovement;
+	JPH::CharacterVirtual &ch = *character;
+	const float g = params.tuning.gravity * p_gravity_scale;
+	const JPH::Vec3 v_mid(p_velocity.GetX(), p_velocity.GetY() - 0.5f * g * dt, p_velocity.GetZ());
+	const JPH::Vec3 p0 = JPH::Vec3(ch.GetPosition());
+	ch.SetLinearVelocity(v_mid);
+	JPH::CharacterVirtual::ExtendedUpdateSettings update;
+	update.mStickToFloorStepDown = JPH::Vec3::sZero();
+	update.mWalkStairsStepUp = JPH::Vec3::sZero();
+	ch.ExtendedUpdate(dt, JPH::Vec3(0.0f, -g, 0.0f), update, cw.broadphase_filter(mask), cw.object_filter(mask),
+			cw.body_filter, cw.shape_filter, *cw.temp);
+	const JPH::Vec3 p1 = JPH::Vec3(ch.GetPosition());
+	const JPH::Vec3 disp = without_recovery(p1 - p0, p_recovery);
+	const JPH::Vec3 free = v_mid * dt;
+	Vec3 v{ p_velocity.GetX(), p_velocity.GetY() - g * dt, p_velocity.GetZ() };
+	if (std::fabs(disp.GetX() - free.GetX()) > kClipTolerance ||
+			std::fabs(disp.GetZ() - free.GetZ()) > kClipTolerance) {
+		v[0] = disp.GetX() / dt;
+		v[2] = disp.GetZ() / dt;
+	}
+	if (std::fabs(disp.GetY() - free.GetY()) > kClipTolerance) {
+		v[1] = disp.GetY() / dt - 0.5f * g * dt;
+	}
+	r_s.position = from_jolt(p1);
+	r_s.velocity = v;
+	return disp;
+}
+
+void SoldierMotor::Impl::land(SoldierState &r_s, float p_fallen, float p_v_prev) const {
+	const float g = params.tuning.gravity;
+	const float vc2 = p_v_prev * p_v_prev + 2.0f * g * p_fallen;
+	const float impact = vc2 > 0.0f ? std::sqrt(vc2) : 0.0f;
+	if (impact >= params.tuning.min_landing_speed) {
+		r_s.events |= soldier_events::kLanded;
+		r_s.impact_speed = impact;
+		// INFERRED: fall damage is CollisionData.DamageAtVerticalVelocity at the landing impact speed (notes R-A5 7 did
+		// not find its evaluation). Settle: a note on the fall damage evaluation.
+		const float damage = eval(params.fall_damage_vertical, impact);
+		if (damage >= 1.0f && r_s.protect_ticks == 0) {
+			r_s.damage = damage;
+			r_s.health = std::max(0.0f, r_s.health - damage);
+			r_s.events |= soldier_events::kDamaged;
+		}
+	}
+}
+
+// SOURCE: notes R16-SM-slide A2 and R16-SM-parachute B1 and their checkers (supported -> OnGround, steep -> Sliding).
+void SoldierMotor::Impl::settle_body(SoldierState &r_s, const JPH::Vec3 &p_disp, float p_v_prev, MoveMode p_air_mode,
+		bool p_blocked, float p_target_speed, MotorStepInfo *r_info) const {
+	const JPH::CharacterVirtual &ch = *character;
+	const JPH::CharacterBase::EGroundState ground_state = ch.GetGroundState();
+	const bool grounded = ground_state == JPH::CharacterBase::EGroundState::OnGround;
+	const bool steep = ground_state == JPH::CharacterBase::EGroundState::OnSteepGround;
+	const bool sliding = on_sliding_support(ch);
+	if (grounded) {
+		land(r_s, -p_disp.GetY(), p_v_prev);
+		r_s.mode = MoveMode::OnGround;
+		r_s.velocity[1] = 0.0f;
+	} else if (sliding && params.slide.present) {
+		r_s.mode = MoveMode::Sliding;
+	} else {
+		r_s.mode = p_air_mode;
+	}
+	if (grounded || steep) {
+		const JPH::Vec3 n = ch.GetGroundNormal();
+		r_s.ground_normal = n.LengthSq() > 1e-6f ? from_jolt(n.Normalized()) : Vec3{ 0.0f, 1.0f, 0.0f };
+	} else {
+		r_s.ground_normal = { 0.0f, 1.0f, 0.0f };
+	}
+	uint16_t flags = soldier_flags::kAlive;
+	flags |= grounded ? soldier_flags::kGrounded : 0;
+	flags |= steep ? soldier_flags::kSteepGround : 0;
+	flags |= p_blocked ? soldier_flags::kStandBlocked : 0;
+	flags |= r_s.protect_ticks > 0 ? soldier_flags::kSpawnProtected : 0;
+	if (r_s.health <= 0.0f) {
+		r_s.health = 0.0f;
+		r_s.mode = MoveMode::Dead;
+		r_s.events |= soldier_events::kDied;
+		flags = uint16_t(flags & ~soldier_flags::kAlive);
+	}
+	r_s.flags = flags;
+	r_s.air_ticks = grounded ? 0 : uint16_t(std::min<uint32_t>(uint32_t(r_s.air_ticks) + 1u, 0xFFFFu));
+	if (r_info != nullptr) {
+		r_info->target_speed = p_target_speed;
+		r_info->horizontal_speed = std::sqrt(r_s.velocity[0] * r_s.velocity[0] + r_s.velocity[2] * r_s.velocity[2]);
+		r_info->pose_blocked = p_blocked;
+		r_info->contacts = uint32_t(ch.GetActiveContacts().size());
+		if (!grounded) {
+			StaticHit hit;
+			r_info->ground_distance = world->ground_below(r_s.position, 1000.0f, query_mask::kMovement, &hit)
+					? r_s.position[1] - hit.position[1]
+					: 1000.0f;
+		}
+	}
+}
+
+// SOURCE: notes R16-SM-slide A3 and its checker (the Sliding row, HorizontalInputScale on both throttles, R-B1 G's
+// frame step; only the change along the contour normalise(n.z, 0, -n.x) is kept; then g x GravityScale x dt).
+void SoldierMotor::Impl::step_slide(SoldierState &r_s, const Command &p_command, bool p_sprint_held,
+		const JPH::Vec3 &p_normal, const std::vector<JPH::Vec3> &p_recovery, bool p_blocked,
+		MotorStepInfo *r_info) const {
+	SoldierState &s = r_s;
+	const SlideParams &sp = params.slide;
+	const StateSpeed &speed = params.poses[size_t(smaller_pose(s.pose, s.target_pose))].sliding;
+	float f = axis_value(p_command.move_forward) * sp.horizontal_input_scale;
+	float rgt = axis_value(p_command.move_right) * sp.horizontal_input_scale;
+	const float mag2 = f * f + rgt * rgt;
+	const bool sprinting = p_sprint_held && speed.sprint_multiplier > 0.0f;
+	float along = 0.0f;
+	float side = 0.0f;
+	float target_speed = 0.0f;
+	if (mag2 > 0.0f) {
+		float mag = std::sqrt(mag2);
+		if (mag > 1.0f) {
+			f /= mag;
+			rgt /= mag;
+			mag = 1.0f;
+		}
+		float value = directional_speed(speed, f, rgt) * eval(params.poses[size_t(s.pose)].throttle, mag);
+		if (sprinting) {
+			value *= speed.sprint_multiplier * params.body_sprint_multiplier;
+		}
+		along = value * f / mag;
+		side = value * rgt / mag;
+		target_speed = value;
+	}
+	float gain = speed.acceleration_factor;
+	if (sprinting) {
+		gain = speed.sprint_factor;
+	} else if (along == 0.0f && side == 0.0f) {
+		gain = speed.deceleration_factor;
+	}
+	const JPH::Vec3 n = p_normal;
+	const float yaw = yaw_radians(s.yaw);
+	const JPH::Vec3 facing(JPH::Sin(yaw), 0.0f, JPH::Cos(yaw));
+	// INFERRED: the frame's forward axis is the facing projected on the surface and normalised, its side axis forward x
+	// n. Settle: notes R-B1 G on how the facing axes are made tangent.
+	const JPH::Vec3 projected = facing - facing.Dot(n) * n;
+	const JPH::Vec3 contour(n.GetZ(), 0.0f, -n.GetX());
+	const JPH::Vec3 v = to_jolt(s.velocity);
+	JPH::Vec3 kept = JPH::Vec3::sZero();
+	if (projected.LengthSq() > 1e-12f && contour.LengthSq() > 1e-12f) {
+		const JPH::Vec3 ft = projected.Normalized();
+		const JPH::Vec3 st = ft.Cross(n);
+		const JPH::Vec3 delta = (along - v.Dot(ft)) * ft + (side - v.Dot(st)) * st - v.Dot(n) * n;
+		JPH::Vec3 change = gain * delta;
+		const float change_length = change.Length();
+		if (change_length > kMaxFrameStep) {
+			change *= kMaxFrameStep / change_length;
+		}
+		const JPH::Vec3 c = contour.Normalized();
+		kept = c * c.Dot(change);
+	}
+	const float v_prev = s.velocity[1];
+	const JPH::Vec3 disp = move_body(s, v + kept, sp.gravity_scale, p_recovery);
+	settle_body(s, disp, v_prev, MoveMode::InAir, p_blocked, target_speed, r_info);
+	if (sprinting && (s.flags & soldier_flags::kAlive) != 0) {
+		s.flags |= soldier_flags::kSprinting;
+	}
 }
 
 // INFERRED: the tick that enters Climbing moves the soldier no further; the climbing step starts the next tick (notes
@@ -923,7 +1108,11 @@ void SoldierMotor::step(SoldierState &r_state, const Command &p_command, const M
 		return soldier_in_water(p.swim, water, test, *m.world, s.position);
 	};
 	LadderProbe ladder;
-	if (m.ladders != nullptr && p.ladder.present && s.mode != MoveMode::AnimationControlled) {
+	// SOURCE: notes R16-SM-ladder B and R-B2 D and their checkers (Falling, Sliding and Parachute have no ladder
+	// transition).
+	const bool ladder_mode = s.mode == MoveMode::OnGround || s.mode == MoveMode::Jumping || s.mode == MoveMode::InAir ||
+			s.mode == MoveMode::Swimming || s.mode == MoveMode::Climbing;
+	if (m.ladders != nullptr && p.ladder.present && ladder_mode) {
 		LadderProbeInput in;
 		in.feet = s.position;
 		in.radius = p.radius;
@@ -960,7 +1149,9 @@ void SoldierMotor::step(SoldierState &r_state, const Command &p_command, const M
 	if (s.mode != MoveMode::AnimationControlled && p.swim.present) {
 		const bool supported = ch.IsSupported();
 		const bool in_water = in_water_now(s.mode == MoveMode::Swimming);
-		if (in_water && (s.mode == MoveMode::OnGround || s.mode == MoveMode::InAir || s.mode == MoveMode::Falling)) {
+		if (in_water &&
+				(s.mode == MoveMode::OnGround || s.mode == MoveMode::InAir || s.mode == MoveMode::Falling ||
+						s.mode == MoveMode::Sliding)) {
 			s.mode = MoveMode::Swimming;
 		} else if (!in_water && s.mode == MoveMode::Swimming && supported) {
 			s.mode = MoveMode::OnGround;
@@ -975,6 +1166,17 @@ void SoldierMotor::step(SoldierState &r_state, const Command &p_command, const M
 			m.step_swim(s, p_command, water, blocked, r_info);
 			return;
 		}
+	}
+	// SOURCE: notes R16-SM-slide A2 and its checker (Sliding: supported -> OnGround, unsupported -> InAir, after
+	// water).
+	if (s.mode == MoveMode::Sliding) {
+		const JPH::CharacterBase::EGroundState ground_state = ch.GetGroundState();
+		if (on_sliding_support(ch) && p.slide.present) {
+			m.step_slide(s, p_command, sprint_held, ground_plane, recovery, blocked, r_info);
+			return;
+		}
+		s.mode = ground_state == JPH::CharacterBase::EGroundState::OnGround ? MoveMode::OnGround : MoveMode::InAir;
+		grounded0 = s.mode == MoveMode::OnGround;
 	}
 	if (s.mode != MoveMode::AnimationControlled && p.vault.present && (p_command.buttons & buttons::kJump) != 0 &&
 			grounded0 && s.pose == Pose::Stand && s.target_pose == Pose::Stand && s.transition_ticks == 0 &&
@@ -1137,22 +1339,7 @@ void SoldierMotor::step(SoldierState &r_state, const Command &p_command, const M
 	}
 
 	if (grounded1 && !grounded0) {
-		const float fallen = -disp.GetY();
-		const float v_prev = s.velocity[1];
-		const float vc2 = v_prev * v_prev + 2.0f * g * fallen;
-		const float impact = vc2 > 0.0f ? std::sqrt(vc2) : 0.0f;
-		if (impact >= tun.min_landing_speed) {
-			s.events |= soldier_events::kLanded;
-			s.impact_speed = impact;
-			// INFERRED: fall damage is CollisionData.DamageAtVerticalVelocity at the landing impact speed (notes R-A5 7 did not
-			// find its evaluation). Settle: a note on the fall damage evaluation.
-			const float damage = eval(p.fall_damage_vertical, impact);
-			if (damage >= 1.0f && s.protect_ticks == 0) {
-				s.damage = damage;
-				s.health = std::max(0.0f, s.health - damage);
-				s.events |= soldier_events::kDamaged;
-			}
-		}
+		m.land(s, -disp.GetY(), s.velocity[1]);
 	}
 
 	s.position = from_jolt(p1);
@@ -1169,10 +1356,13 @@ void SoldierMotor::step(SoldierState &r_state, const Command &p_command, const M
 	flags |= sprinting ? soldier_flags::kSprinting : 0;
 	flags |= blocked ? soldier_flags::kStandBlocked : 0;
 	flags |= s.protect_ticks > 0 ? soldier_flags::kSpawnProtected : 0;
+	const bool sliding = steep && on_sliding_support(ch);
 	if (grounded1) {
 		s.mode = MoveMode::OnGround;
 	} else if (jumped || (s.mode == MoveMode::Jumping && vy > 0.0f)) {
 		s.mode = MoveMode::Jumping;
+	} else if (sliding && p.slide.present) {
+		s.mode = MoveMode::Sliding;
 	} else if (s.mode == MoveMode::Falling || vy < -p.free_fall_velocity) {
 		s.mode = MoveMode::Falling;
 	} else {

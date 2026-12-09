@@ -463,6 +463,13 @@ core::Result<MotorParams> make_motor_params(const core::gameplay::SoldierDef &p_
 	const core::gameplay::MovementStateDef *jumping = p_def.state("JumpStateData");
 	const core::gameplay::MovementStateDef *swimming = p_def.state("SwimmingStateData");
 	const core::gameplay::MovementStateDef *climbing = p_def.state("ClimbingStateData");
+	const core::gameplay::MovementStateDef *sliding = p_def.state("SlidingStateData");
+	// SOURCE: notes R-B1 G and its checker C8 (a positive gain closes that fraction of the gap per tick; only OnGround
+	// has the negative-gain branch), so the Sliding gains are fractions whatever the tuning's models.
+	MotorTuning fraction_tuning = p.tuning;
+	fraction_tuning.acceleration_model = GainModel::FractionPerReferenceTick;
+	fraction_tuning.deceleration_model = GainModel::FractionPerReferenceTick;
+	fraction_tuning.sprint_model = GainModel::FractionPerReferenceTick;
 	for (size_t i = 0; i < kPoseCount; ++i) {
 		const SoldierPose pose = SoldierPose(i);
 		const core::gameplay::PoseDef *def = p_def.pose(pose);
@@ -527,8 +534,9 @@ core::Result<MotorParams> make_motor_params(const core::gameplay::SoldierDef &p_
 		pp.jumping = state_speed(jumping);
 		pp.swimming = state_speed(swimming);
 		pp.climbing = state_speed(climbing);
+		pp.sliding = state_speed(sliding);
 		for (const StateSpeed *s :
-				{ &pp.on_ground, &pp.in_air, &pp.falling, &pp.jumping, &pp.swimming, &pp.climbing }) {
+				{ &pp.on_ground, &pp.in_air, &pp.falling, &pp.jumping, &pp.swimming, &pp.climbing, &pp.sliding }) {
 			if (!speed_finite(*s)) {
 				return core::make_error(std::string("motor params: a speed of pose ") + core::gameplay::soldier_pose_name(pose) + " is not finite");
 			}
@@ -539,6 +547,7 @@ core::Result<MotorParams> make_motor_params(const core::gameplay::SoldierDef &p_
 		set_factors(pp.jumping, p.tuning, p.tuning.air_control_scale);
 		set_factors(pp.swimming, p.tuning, 1.0f);
 		set_factors(pp.climbing, p.tuning, 1.0f);
+		set_factors(pp.sliding, fraction_tuning, 1.0f);
 	}
 	const std::optional<float> under = scalar_of(p_def, "SwimmingStateData", "BodyUnderWater");
 	if (swimming != nullptr && under && *under >= 0.0f && *under <= 10.0f && std::isfinite(p_def.water_depth_limit) &&
@@ -552,6 +561,14 @@ core::Result<MotorParams> make_motor_params(const core::gameplay::SoldierDef &p_
 		core::Result<LadderParams> ladder = to_ladder(p_def, *climbing);
 		BF3_TRY(ladder);
 		p.ladder = *ladder;
+	}
+	const std::optional<float> input_scale = scalar_of(p_def, "SlidingStateData", "HorizontalInputScale");
+	const std::optional<float> gravity_scale = scalar_of(p_def, "SlidingStateData", "GravityScale");
+	if (sliding != nullptr && input_scale && gravity_scale && *input_scale >= 0.0f && *input_scale <= 10.0f &&
+			*gravity_scale >= 0.0f && *gravity_scale <= 10.0f) {
+		p.slide.present = true;
+		p.slide.horizontal_input_scale = *input_scale;
+		p.slide.gravity_scale = *gravity_scale;
 	}
 	if (p.poses[size_t(Pose::Stand)].height < 2.0f * p.radius || p.poses[size_t(Pose::Crouch)].height < 2.0f * p.radius) {
 		return core::make_error("motor params: the stand or crouch height is below the capsule diameter");
@@ -627,6 +644,13 @@ uint64_t motor_params_hash(const MotorParams &p_params) {
 		}
 		for (const PoseParams &pp : p_params.poses) {
 			hash_speed(h, pp.climbing);
+		}
+	}
+	if (p_params.slide.present) {
+		hash_value(h, p_params.slide.horizontal_input_scale);
+		hash_value(h, p_params.slide.gravity_scale);
+		for (const PoseParams &pp : p_params.poses) {
+			hash_speed(h, pp.sliding);
 		}
 	}
 	return h;

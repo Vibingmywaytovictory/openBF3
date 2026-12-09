@@ -18,8 +18,9 @@ enum class MoveMode : uint8_t {
 	Parachute = 6,
 	AnimationControlled = 7,
 	Dead = 8,
+	Sliding = 9,
 };
-inline constexpr size_t kMoveModeCount = 9;
+inline constexpr size_t kMoveModeCount = 10;
 
 namespace soldier_flags {
 inline constexpr uint16_t kAlive = 1u << 0;

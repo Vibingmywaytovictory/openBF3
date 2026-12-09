@@ -274,6 +274,7 @@ add_test(NAME sim.swim.levels COMMAND test_sim_motor --test-suite=sim-swim-level
 set_tests_properties(sim.swim.levels PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 add_test(NAME sim.ladder.unit COMMAND test_sim_motor --test-suite=sim-ladder-unit)
 add_test(NAME sim.dive.unit COMMAND test_sim_motor --test-suite=sim-dive-unit)
+add_test(NAME sim.slide.unit COMMAND test_sim_motor --test-suite=sim-slide-unit)
 add_test(NAME sim.ladder.levels COMMAND test_sim_motor --test-suite=sim-ladder-levels)
 set_tests_properties(sim.ladder.levels PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 add_test(NAME sim.ladder.census COMMAND test_sim_motor --test-suite=sim-ladder-census)

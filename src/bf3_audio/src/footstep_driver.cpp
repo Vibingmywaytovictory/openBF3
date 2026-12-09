@@ -27,8 +27,11 @@ float distance(const Vec3 &p_a, const Vec3 &p_b) {
 	return std::sqrt(dx * dx + dy * dy + dz * dz);
 }
 
+// INFERRED: a soldier sliding down a steep slope takes no steps and lands like one in the air. Settle: a note on the
+// footsteps and the landing sound of the Sliding state.
 bool airborne(sim::MoveMode p_mode) {
-	return p_mode == sim::MoveMode::Jumping || p_mode == sim::MoveMode::InAir || p_mode == sim::MoveMode::Falling;
+	return p_mode == sim::MoveMode::Jumping || p_mode == sim::MoveMode::InAir || p_mode == sim::MoveMode::Falling ||
+			p_mode == sim::MoveMode::Sliding;
 }
 
 uint16_t track_key(const FootstepSoldier &p_s) {

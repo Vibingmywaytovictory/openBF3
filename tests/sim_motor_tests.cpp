@@ -305,7 +305,13 @@ gameplay::SoldierDef synthetic_soldier() {
 		{ "ClimbOffHorizontalDistance", 0.99288 }, { "ClimbOffHorizontalTime", 0.75 } };
 	d.ladder_accept_angle = 90;
 	d.ladder_accept_angle_pitch = -10;
-	d.states = { ground, jump, air, falling, swimming, climbing };
+	gameplay::MovementStateDef sliding;
+	sliding.type = "SlidingStateData";
+	sliding.poses = { speed(SoldierPose::Stand, 4, 1, 1, 1, 0.2f, 0.8f, 1, 0),
+		speed(SoldierPose::Crouch, 2, 1, 1, 1, 0.32f, 0.8f, 1, 0),
+		speed(SoldierPose::Prone, 0.9f, 1, 1, 1, 0.64f, 0.8f, 1, 0) };
+	sliding.scalars = { { "HorizontalInputScale", 0.3 }, { "GravityScale", 1 } };
+	d.states = { ground, jump, air, falling, swimming, climbing, sliding };
 	d.fall_damage_vertical = { { 0, 0 }, { 13.9f, 0 }, { 14, 20 }, { 22, 40 }, { 30, 100 } };
 	d.fall_damage_horizontal = d.fall_damage_vertical;
 	d.special_moves = synthetic_special_moves();
@@ -3634,6 +3640,102 @@ TEST_SUITE("sim-dive-unit") {
 		CHECK(s.mode == MoveMode::OnGround);
 		CHECK(s.pose == Pose::Stand);
 		CHECK(s.target_pose == Pose::Prone);
+	}
+}
+
+struct SlideRun {
+	std::vector<SoldierState> trace;
+	size_t first = 0;
+	size_t count = 0;
+};
+
+SlideRun slide_down_bank(int8_t p_forward, int8_t p_right) {
+	std::vector<StaticTriangle> t;
+	const float tan55 = std::tan(55.0f * kPi / 180.0f);
+	const float run_z = 10.0f / tan55;
+	add_floor(t, -20.0f, run_z, 20.0f, 40.0f, 0.0f);
+	add_quad(t, { -20.0f, 10.0f, 0.0f }, { 20.0f, 10.0f, 0.0f }, { 20.0f, 0.0f, run_z }, { -20.0f, 0.0f, run_z });
+	Rig r = rig_of(t, params_with(shipped_tuning()));
+	REQUIRE(r.motor->params().slide.present);
+	// WHY: the quad's two triangles meet on a diagonal that reaches x = 16 only 1 m above the floor; Jolt's contact
+	// on that internal edge is walkable and would end the slide early.
+	SoldierState s = r.motor->spawn_state({ 16.0f, 10.0f - 0.5f * tan55 + 0.3f, 0.5f }, 0, 1, 100, false);
+	SlideRun out;
+	bool started = false;
+	bool ended = false;
+	for (int i = 0; i < 240; ++i) {
+		const bool input = started && !ended;
+		r.motor->step(s, move_command(s.tick + 1, input ? p_forward : 0, input ? p_right : 0, 0));
+		out.trace.push_back(s);
+		if (s.mode == MoveMode::Sliding && !ended) {
+			out.first = started ? out.first : out.trace.size() - 1;
+			started = true;
+			++out.count;
+		} else if (started) {
+			ended = true;
+		}
+	}
+	return out;
+}
+
+float downhill(const Vec3 &p_v) {
+	const float a = 55.0f * kPi / 180.0f;
+	return -p_v[1] * std::sin(a) + p_v[2] * std::cos(a);
+}
+
+TEST_SUITE("sim-slide-unit") {
+	TEST_CASE("sim.slide: R16-SM-vectors V4 at 60 Hz: on a 55 degree bank the soldier slides (never Falling), gaining "
+			  "g dt a tick that the slope turns into g sin(55) dt downhill, no sideways drift, OnGround on the floor") {
+		const SlideRun idle = slide_down_bank(0, 0);
+		REQUIRE(idle.count > 40);
+		bool falling = false;
+		for (const SoldierState &e : idle.trace) {
+			falling = falling || e.mode == MoveMode::Falling;
+		}
+		const size_t a = idle.first + 5;
+		const size_t b = idle.first + 35;
+		const float gain = (downhill(idle.trace[b].velocity) - downhill(idle.trace[a].velocity)) / float(b - a);
+		const float want = 9.81f * std::sin(55.0f * kPi / 180.0f) * kTickSeconds;
+		float drift = 0.0f;
+		for (size_t i = idle.first; i < idle.first + idle.count; ++i) {
+			drift = std::max(drift, std::fabs(idle.trace[i].velocity[0]));
+		}
+		std::printf("V4: %zu Sliding ticks from tick %zu, %.5f m/s a tick downhill (g sin55 dt %.5f), sideways %.6f\n",
+				idle.count, idle.first + 1, double(gain), double(want), double(drift));
+		CHECK_FALSE(falling);
+		CHECK(gain == doctest::Approx(want).epsilon(0.01));
+		CHECK(drift < 1e-4f);
+		CHECK(idle.trace.back().mode == MoveMode::OnGround);
+		CHECK(grounded(idle.trace.back()));
+		CHECK(idle.trace.back().health == 100.0f);
+	}
+
+	TEST_CASE("sim.slide: R16-SM-slide A3: steering keeps only the change along the contour; strafe x "
+			  "HorizontalInputScale reaches the Sliding row's speed sideways, forward input changes nothing") {
+		const MotorParams params = params_with(shipped_tuning());
+		const PoseParams &stand = params.poses[size_t(Pose::Stand)];
+		const float m = params.slide.horizontal_input_scale;
+		const float want = stand.sliding.velocity * stand.sliding.right * eval(stand.throttle, m);
+		const SlideRun idle = slide_down_bank(0, 0);
+		const SlideRun strafe = slide_down_bank(0, kAxisMax);
+		const SlideRun forward = slide_down_bank(kAxisMax, 0);
+		REQUIRE(strafe.count > 50);
+		REQUIRE(forward.count > 50);
+		const size_t at = strafe.first + 40;
+		const SoldierState &e = strafe.trace[at];
+		std::printf("A3: strafe sideways %.4f m/s after 40 Sliding ticks (row %.4f), downhill %.4f vs idle %.4f; "
+					"forward input sideways %.6f, downhill %.4f\n",
+				double(e.velocity[0]), double(want), double(downhill(e.velocity)),
+				double(downhill(idle.trace[at].velocity)), double(forward.trace[at].velocity[0]),
+				double(downhill(forward.trace[at].velocity)));
+		CHECK(m == doctest::Approx(0.3f));
+		CHECK(e.mode == MoveMode::Sliding);
+		CHECK(-e.velocity[0] == doctest::Approx(want).epsilon(0.02));
+		CHECK(downhill(e.velocity) == doctest::Approx(downhill(idle.trace[at].velocity)).epsilon(0.01));
+		CHECK(std::fabs(forward.trace[at].velocity[0]) < 1e-4f);
+		CHECK(downhill(forward.trace[at].velocity) == doctest::Approx(downhill(idle.trace[at].velocity)).epsilon(1e-4));
+		CHECK(forward.first == idle.first);
+		CHECK(strafe.first == idle.first);
 	}
 }
 

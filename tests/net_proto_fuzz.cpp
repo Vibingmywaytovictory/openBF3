@@ -1033,7 +1033,11 @@ TEST_SUITE("net-proto-fuzz") {
 				}
 				size_t dropped = 0;
 				const bf3::core::Result<net::Snapshot> again = net::decode_snapshot(net::encode_snapshot(*d, &dropped));
-				(again && dropped == 0 && same(*d, *again) ? main_tally.stable : main_tally.unstable)++;
+				// WHY: a delta can carry more others than their absolute form fits in one datagram (a mutated mode can
+				// add an other's vault fields); the absolute encode then drops whole others from the tail.
+				net::Snapshot kept = *d;
+				kept.others.resize(kept.others.size() - std::min(dropped, kept.others.size()));
+				(again && same(kept, *again) ? main_tally.stable : main_tally.unstable)++;
 			} else if (type == net::MessageType::SnapshotOthers) {
 				const bf3::core::Result<net::SnapshotOthers> d = net::decode_snapshot_others(p_bytes, &store);
 				if (!d) {

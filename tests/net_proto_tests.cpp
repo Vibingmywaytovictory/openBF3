@@ -937,7 +937,7 @@ TEST_SUITE("net-proto") {
 		net::Snapshot s = sample_snapshot(rng, 0);
 		const size_t header = net::encode_snapshot(s).size();
 		MESSAGE("snapshot header + own state: ", header, " bytes");
-		CHECK(header == 117);
+		CHECK(header == 97);
 
 		s = sample_snapshot(rng, 48);
 		size_t dropped = 99;
@@ -963,8 +963,8 @@ TEST_SUITE("net-proto") {
 		auto dn = net::decode_snapshot(net::encode_snapshot(s, &dropped));
 		REQUIRE(dn);
 		CHECK_FALSE(dn->own.has_value());
-		CHECK(dn->others.size() == 51);
-		CHECK(dropped == 127 - 51);
+		CHECK(dn->others.size() == 52);
+		CHECK(dropped == 127 - 52);
 	}
 
 	TEST_CASE("proto: snapshot invariants and hostile snapshots") {
@@ -1001,7 +1001,7 @@ TEST_SUITE("net-proto") {
 		};
 		CHECK(net::decode_snapshot(with_own(2, 8, 1.0f)));
 		CHECK_FALSE(net::decode_snapshot(with_own(3, 0, 1.0f)));
-		CHECK_FALSE(net::decode_snapshot(with_own(0, 9, 1.0f)));
+		CHECK_FALSE(net::decode_snapshot(with_own(0, uint8_t(sim::kMoveModeCount), 1.0f)));
 		CHECK_FALSE(net::decode_snapshot(with_own(0, 0, std::numeric_limits<float>::quiet_NaN())));
 		CHECK_FALSE(net::decode_snapshot(with_own(0, 0, std::numeric_limits<float>::infinity())));
 
@@ -1151,7 +1151,7 @@ TEST_SUITE("net-proto") {
 		CHECK(net::decode_spawned(spawned(127, 2, 8, 50.0f)));
 		CHECK_FALSE(net::decode_spawned(spawned(128, 0, 0, 50.0f)));
 		CHECK_FALSE(net::decode_spawned(spawned(0, 3, 0, 50.0f)));
-		CHECK_FALSE(net::decode_spawned(spawned(0, 0, 9, 50.0f)));
+		CHECK_FALSE(net::decode_spawned(spawned(0, 0, uint8_t(sim::kMoveModeCount), 50.0f)));
 		CHECK_FALSE(net::decode_spawned(spawned(0, 0, 0, std::numeric_limits<float>::quiet_NaN())));
 		sim::SoldierState bad_pitch = st;
 		bad_pitch.pitch = 9000;
@@ -2412,7 +2412,7 @@ TEST_SUITE("net-proto") {
 		s.own_weapons = sample_weapons_wire(rng);
 		const size_t with_weapons = net::encode_snapshot(s).size();
 		MESSAGE("snapshot header + own state: ", header, " bytes; + a random 8-slot weapons wire: ", with_weapons, " bytes");
-		CHECK(header == 97);
+		CHECK(header == 117);
 
 		net::WeaponsWire kit;
 		kit.next_shot_index = 1234;
@@ -2534,11 +2534,11 @@ TEST_SUITE("net-proto") {
 
 		MESSAGE("64 players: Snapshot ", once.size(), " B with ", keep, " others, fnv1a ", fnv1a(once), "; SnapshotOthers ", tail.size(), " B with ",
 				rest.others.size(), " others, fnv1a ", fnv1a(tail));
-		CHECK(once.size() == 1184);
+		CHECK(once.size() == 1183);
 		CHECK(keep == 38);
-		CHECK(fnv1a(once) == 0x9a19b35867b94b59ull);
+		CHECK(fnv1a(once) == 0x4a7ce076e51a01d2ull);
 		CHECK(tail.size() == 575);
-		CHECK(fnv1a(tail) == 0x401da85ae723d67aull);
+		CHECK(fnv1a(tail) == 0xe3e7c3abefe3bbaaull);
 	}
 
 	TEST_CASE("proto v2: set_other_weapon masks to the wire widths; others' weapon fields round trip") {
@@ -4869,7 +4869,7 @@ TEST_SUITE("net-proto") {
 		}
 		CHECK(types.size() == 40);
 		static constexpr GoldenPin kPins[] = {
-			{ "Snapshot", 369, 0xda8c7114bac9cc9cull, 0 },
+			{ "Snapshot", 369, 0xf4d11d1ba495dcd7ull, 0 },
 			{ "Snapshot (no own)", 20, 0xa85c8a910ea8826bull, 0 },
 			{ "CommandPacket", 58, 0x0561e87f8ae9a655ull, 0 },
 			{ "Hello", 20, 0x3176799d360d4f93ull, 0 },
@@ -4880,16 +4880,16 @@ TEST_SUITE("net-proto") {
 			{ "Kick", 20, 0x24730a3e43ab6c1aull, 0 },
 			{ "Bye", 1, 0xaf63cb4c8601cfa9ull, 0 },
 			{ "Debug", 30, 0x3f09a8f270a73a7dull, 0 },
-			{ "DebugReport", 532, 0x1fc222836d161a43ull, 0 },
-			{ "Snapshot (v2 own weapons)", 632, 0xbc4fc5393cccf5ddull, 0 },
-			{ "SnapshotOthers", 121, 0x49f12d8715464b47ull, 0 },
+			{ "DebugReport", 514, 0xec22d1f3c5c0ad48ull, 0 },
+			{ "Snapshot (v2 own weapons)", 634, 0x9be721401e19304eull, 0 },
+			{ "SnapshotOthers", 122, 0x5b7e44efeb499418ull, 0 },
 			{ "ShotEvents", 193, 0xfd648defe9b16c03ull, 0 },
 			{ "CombatEvents", 131, 0x8a7fd118d66d9bb0ull, 0 },
 			{ "KitSelect", 3, 0xa9266a18e1c669aaull, 0 },
 			{ "Debug (SpawnTarget)", 30, 0xbf53c23636c9b9efull, 0 },
-			{ "DebugReport (v2)", 916, 0xe73adddf5cc1ab3dull, 0 },
+			{ "DebugReport (v2)", 916, 0x96c7d88e9f753c21ull, 0 },
 			{ "MatchInfo (v2)", 94, 0x5eda48704c0862e2ull, 0 },
-			{ "Spawned (v2)", 98, 0xdda4f57b21059febull, 0 },
+			{ "Spawned (v2)", 98, 0x162518e4063b3b7eull, 0 },
 			{ "MatchState", 42, 0x6e8a7b2bfcb229a0ull, 0 },
 			{ "PlayerList (full)", 217, 0x8ad8a19f7b621f12ull, 0 },
 			{ "PlayerList (delta)", 51, 0x94d11dcdb2a83842ull, 0 },
@@ -4898,7 +4898,7 @@ TEST_SUITE("net-proto") {
 			{ "LoadoutRequest", 54, 0xbff00e287a388828ull, 0 },
 			{ "CombatEvents (v3)", 149, 0xafca7fe2934da7ebull, 0 },
 			{ "MatchInfo (v3)", 94, 0x82a575b056fed172ull, 0 },
-			{ "Spawned (v3 revived)", 98, 0x8b014185e7467390ull, 0 },
+			{ "Spawned (v3 revived)", 98, 0x3d9fcb634f1be936ull, 0 },
 			{ "SoldierGear", 20, 0xfa6162cd1bdf3cf3ull, 0 },
 			{ "Mismatch", 2, 0x07c26e07b48c3c08ull, 0 },
 			{ "RoundOverInfo", 68, 0x00a78cf9ae380179ull, 0 },
@@ -5115,15 +5115,15 @@ TEST_SUITE("net-proto") {
 			{ "Loading (permille above 1000)", 11, 0xd2694e25edbe818full, 0 },
 			{ "Bye", 1, 0xaf63cb4c8601cfa9ull, 0 },
 			{ "MatchInfo (out-of-range fields travel as given)", 199, 0x5c40fecca265b345ull, 0 },
-			{ "Spawned (out-of-range fields travel as given)", 98, 0xc74f17ff5bde5468ull, 0 },
+			{ "Spawned (out-of-range fields travel as given)", 98, 0x7e7162398bfaf4ceull, 0 },
 			{ "Debug (out-of-range fields travel as given)", 30, 0x8236dbe05bdccf42ull, 0 },
 			{ "MatchState (clamped)", 42, 0x06f49c6520c2a109ull, 0 },
 			{ "PlayerList (canonicalised)", 50, 0xe2b018756621270eull, 8 },
 			{ "PlayerList (full drops removed)", 27, 0x47ea6ae9e75df6d4ull, 1 },
 			{ "CommandPacket (clamped, chain cut at a gap)", 57, 0x54a8e4154ecc6c70ull, 0 },
 			{ "CommandPacket (no commands)", 0, 0xcbf29ce484222325ull, 0 },
-			{ "Snapshot (others over the datagram)", 1198, 0xf404cf6aa5b9a1b4ull, 27 },
-			{ "SnapshotOthers (others over the datagram)", 1181, 0xc0a4e295841b916cull, 78 },
+			{ "Snapshot (others over the datagram)", 1193, 0x393646a3ca9f385dull, 27 },
+			{ "SnapshotOthers (others over the datagram)", 1185, 0xa159b6aa9efdf2ddull, 78 },
 			{ "ShotEvents (dropped, clamped, one datagram)", 1193, 0x173f84791923a152ull, 83 },
 			{ "CombatEvents (budget, clamps)", 5581, 0x4e868d4ee81df228ull, 61 },
 			{ "DebugReport (every list cut at its bound)", 88266, 0xa8defafe577d38fdull, 0 },

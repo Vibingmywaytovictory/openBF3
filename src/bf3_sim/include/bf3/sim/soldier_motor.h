@@ -118,6 +118,7 @@ struct PoseParams {
 	StateSpeed jumping;
 	StateSpeed swimming;
 	StateSpeed climbing;
+	StateSpeed sliding;
 };
 
 struct SwimParams {
@@ -125,6 +126,12 @@ struct SwimParams {
 	float depth_limit = 0;
 	float body_under_water = 0;
 	bool pose_change_during_transition = false;
+};
+
+struct SlideParams {
+	bool present = false;
+	float horizontal_input_scale = 0;
+	float gravity_scale = 0;
 };
 
 struct MotorParams {
@@ -151,6 +158,7 @@ struct MotorParams {
 	VaultParams vault;
 	SwimParams swim;
 	LadderParams ladder;
+	SlideParams slide;
 
 	uint32_t protect_abort_buttons = 0;
 	bool protect_abort_move = false;
