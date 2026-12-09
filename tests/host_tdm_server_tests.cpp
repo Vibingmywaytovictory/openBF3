@@ -7128,6 +7128,7 @@ struct LauncherWatch final : host::GunplayObserver {
 	std::vector<sw::DamageEvent> hits;
 	std::vector<sw::DetonationEvent> detonations;
 	std::vector<sw::ShotEvent> shots;
+	std::vector<sw::BlastReachEvent> reach;
 
 	void weapon_tick(uint8_t p_slot, const sim::Command &p_command, const sw::SoldierWeaponsState &p_after,
 			const sw::WeaponTickOutput &p_out) override {
@@ -7138,6 +7139,7 @@ struct LauncherWatch final : host::GunplayObserver {
 			uint32_t p_tick, const sw::ProjectileStepOutput &p_out, std::span<const sw::Projectile> p_live) override {
 		(void)p_tick, (void)p_live;
 		detonations.insert(detonations.end(), p_out.detonations.begin(), p_out.detonations.end());
+		reach.insert(reach.end(), p_out.spot_reach.begin(), p_out.spot_reach.end());
 	}
 	void damage(uint32_t p_tick, const sw::DamageEvent &p_event, bool p_applied, float p_health_after) override {
 		(void)p_tick, (void)p_health_after;
@@ -7503,7 +7505,45 @@ TEST_SUITE("host-gunplay-gadgets") {
 				double(shg.projectile.falloff_end));
 
 		const sw::ProjectileSimDef &smk = table.defs[defs[2]].projectile;
-		REQUIRE(shoot(2, v_ground, from, add(to, 2.0f * toward[0], 0.05f, 2.0f * toward[2]), 90));
+		tdm::ScriptedPeer &mate = *by_team[team][3];
+		std::optional<sim::Vec3> beside;
+		for (const float side : { 1.0f, -1.0f, 1.5f, -1.5f }) {
+			const sim::Vec3 at = add(to, -side * toward[2], 0.05f, side * toward[0]);
+			if (!beside && m->motor.fits_standing(at)) {
+				beside = at;
+			}
+		}
+		REQUIRE(beside.has_value());
+		m->teleport(mate, *beside);
+		const uint64_t unspots_before = m->server.stats().spotting.blast_unspots;
+		const auto rows_for = [](const tdm::ScriptedPeer &p_peer, int p_slot, sim::spotting::SpotState p_state) {
+			size_t n = 0;
+			for (const net::SpotStates &msg : p_peer.spot_states) {
+				n += size_t(std::count_if(msg.rows.begin(), msg.rows.end(),
+						[&](const net::SpotRow &r) { return int(r.slot) == p_slot && r.state == p_state; }));
+			}
+			return n;
+		};
+		watch->reach.clear();
+		const float smoke_flight = (run - 2.0f) / smk.launch_velocity[2];
+		const float smoke_lead =
+				-0.5f * smk.gravity * smoke_flight * smoke_flight - smk.launch_velocity[1] * smoke_flight;
+		REQUIRE(shoot(2, v_ground, from, add(to, 2.0f * toward[0], 0.05f + smoke_lead, 2.0f * toward[2]), 90));
+		const auto reached = [&](int p_slot) {
+			return std::any_of(watch->reach.begin(), watch->reach.end(),
+					[&](const sw::BlastReachEvent &r) { return int(r.target) == p_slot && r.def == defs[2]; });
+		};
+		CHECK(reached(mate.slot()));
+		CHECK(reached(v_ground.slot()));
+		CHECK(m->server.stats().spotting.blast_unspots == unspots_before + 1u);
+		CHECK(rows_for(v_ground, mate.slot(), sim::spotting::SpotState::Unspottable) >= 1u);
+		CHECK(rows_for(mate, v_ground.slot(), sim::spotting::SpotState::Unspottable) == 0u);
+		CHECK(rows_for(v_ground, by_team[team][2]->slot(), sim::spotting::SpotState::Unspottable) == 0u);
+		m->ticks(240);
+		CHECK(last_spot_row(v_ground, mate.slot()).value_or(net::SpotRow{}).state == sim::spotting::SpotState::None);
+		m->teleport(mate, add(*aside, 2.0f, 0.05f, 0.0f));
+		std::printf("M320 smoke: the shooter's teammate beside the blast went Unspottable for the enemy and back to "
+					"None; the enemy there kept his state\n");
 		REQUIRE(watch->detonations.size() == 1u);
 		CHECK(watch->detonations[0].def == defs[2]);
 		CHECK_FALSE(watch->detonations[0].dud);

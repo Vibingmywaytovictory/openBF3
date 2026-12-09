@@ -4180,3 +4180,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Spotting: host.spotting checks that Metro's loaded weapon table carries the M320 smoke round's unspot data (10 s, 8 m).
 * Locking: a controller reset by LockNever primes again like a new one, marked INFERRED.
 * Spotting: the explosion unspot rule runs over the targets the blast itself gathers (ballistics lists them for explosions with spot data), not over a second gather of its own.
+* Tests: host.gunplay.gadgets fires a real M320 smoke round through the server: the shooter's teammate beside the impact goes Unspottable for the enemy and back to None.
