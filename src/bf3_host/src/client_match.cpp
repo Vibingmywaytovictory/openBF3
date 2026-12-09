@@ -70,15 +70,19 @@ bool ClientMatch::datagram(net::MessageType p_type, const net::NetSim::Datagram 
 			}
 			if (s->full) {
 				spots_ = kNoSpots;
-				vehicle_spots_ = {};
+				vehicle_spots_.clear();
 			}
 			for (const net::SpotRow &row : s->rows) {
 				spots_[row.slot] = row;
 			}
 			for (const net::VehicleSpotRow &row : s->vehicles) {
-				if (row.vehicle < vehicle_spots_.size()) {
-					vehicle_spots_[row.vehicle] = row;
+				if (row.vehicle >= net::kMaxVehicleSpotRows) {
+					continue;
 				}
+				if (row.vehicle >= vehicle_spots_.size()) {
+					vehicle_spots_.resize(size_t(row.vehicle) + 1);
+				}
+				vehicle_spots_[row.vehicle] = row;
 			}
 			++spot_state_messages_;
 			return true;
@@ -265,13 +269,19 @@ void ClientMatch::publish(PresentationFrame &r_frame, bool p_have_own, uint32_t 
 	r_frame.tree_part_total = tree_part_total_;
 	r_frame.tree_parts = tree_parts_;
 	r_frame.spots = spots_;
-	r_frame.vehicle_spots = vehicle_spots_;
 	r_frame.own_order = own_order_;
 	r_frame.conquest_valid = conquest_valid_;
 	r_frame.conquest = conquest_;
 	r_frame.spawn_answer_serial = spawn_answers_;
 	r_frame.spawn_answer = spawn_answer_;
 	vehicles_.publish(r_frame);
+	for (size_t i = 0; i < r_frame.vehicle_spots.size(); ++i) {
+		const uint16_t spawner = i < r_frame.vehicle_count ? r_frame.vehicles[i].spawner : uint16_t(0);
+		r_frame.vehicle_spots[i] = i < r_frame.vehicle_count && spawner < vehicle_spots_.size()
+				? vehicle_spots_[spawner]
+				: net::VehicleSpotRow{ spawner };
+		r_frame.vehicle_spots[i].vehicle = spawner;
+	}
 }
 
 void ClientMatch::stats(ClientStats &r_stats) const {

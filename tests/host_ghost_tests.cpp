@@ -1090,6 +1090,54 @@ TEST_SUITE("host-ghost") {
 		CHECK(out[3].id == 2u);
 	}
 
+	TEST_CASE("vehicle spot rows: the client keeps a row by its spawner past 63 and presents it beside its vehicle") {
+		const uint8_t own = 2;
+		host::ClientEvents events(own);
+		host::ClientMatch match(events, own);
+		net::VehicleStates vehicles;
+		vehicles.server_tick = 100;
+		for (const uint16_t spawner : { uint16_t(70), uint16_t(5), uint16_t(1000) }) {
+			net::VehicleWire w;
+			w.spawner = spawner;
+			w.generation = 1;
+			w.team = 1;
+			w.seat_count = 1;
+			w.state.wheel_count = 4;
+			vehicles.vehicles.push_back(w);
+		}
+		net::NetSim::Datagram d;
+		d.bytes = net::encode_vehicle_states(vehicles);
+		REQUIRE(match.datagram(net::MessageType::VehicleStates, d));
+		net::SpotStates spots;
+		spots.server_tick = 100;
+		spots.full = true;
+		spots.vehicles = { net::VehicleSpotRow{ 5, sim::spotting::SpotState::Active, 3 },
+			net::VehicleSpotRow{ 70, sim::spotting::SpotState::Radar, 4 },
+			net::VehicleSpotRow{ 1000, sim::spotting::SpotState::Passive, 6 } };
+		d.bytes = net::encode_spot_states(spots);
+		REQUIRE(match.datagram(net::MessageType::SpotStates, d));
+		auto frame = std::make_unique<host::PresentationFrame>();
+		match.publish(*frame, false, 0);
+		REQUIRE(frame->vehicle_count == 3u);
+		for (size_t i = 0; i < frame->vehicle_count; ++i) {
+			const uint16_t spawner = frame->vehicles[i].spawner;
+			const auto sent = std::find_if(spots.vehicles.begin(), spots.vehicles.end(),
+					[&](const net::VehicleSpotRow &p_row) { return p_row.vehicle == spawner; });
+			REQUIRE(sent != spots.vehicles.end());
+			CHECK_MESSAGE(frame->vehicle_spots[i] == *sent, spawner);
+		}
+		spots.full = false;
+		spots.vehicles = { net::VehicleSpotRow{ 70, sim::spotting::SpotState::None } };
+		d.bytes = net::encode_spot_states(spots);
+		REQUIRE(match.datagram(net::MessageType::SpotStates, d));
+		match.publish(*frame, false, 0);
+		for (size_t i = 0; i < frame->vehicle_count; ++i) {
+			const bool radar_ended = frame->vehicles[i].spawner == 70;
+			CHECK((frame->vehicle_spots[i].state == sim::spotting::SpotState::None) == radar_ended);
+		}
+		CHECK(frame->vehicle_spots[frame->vehicle_count].state == sim::spotting::SpotState::None);
+	}
+
 	TEST_CASE("a remote track lasts three of its own sample gaps, at least 1 s, and a removal ends it") {
 		host::ClientSessionConfig config;
 		host::RemoteTracks tracks(config);
