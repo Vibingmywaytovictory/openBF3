@@ -11408,6 +11408,8 @@ TEST_SUITE("host-trees-game") {
 		CHECK(std::find(breakable.begin(), breakable.end(), uint32_t(rammed->node)) != breakable.end());
 		CHECK(past_first > 4.0f);
 
+		// STAND-IN: the tree broken in the last round is still broken, as GameServer::restart_round keeps breaks.
+		// Settle: as at GameServer::restart_round.
 		REQUIRE(restart());
 		REQUIRE(board());
 		const float through = ram(first);

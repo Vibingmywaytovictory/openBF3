@@ -1362,6 +1362,8 @@ void GameServer::restart_round() {
 	std::vector<RulesOrder> orders;
 	rules->restart_in_place(m.tick, orders);
 	m.vehicles.restart();
+	// STAND-IN: broken trees, stumps and pieces carry across an in-place restart. Settle: a note on what a BF3 round
+	// restart does to destructible trees, and a reset message clients apply to their forests.
 	m.trees.attach(m.world.get(), m.vehicles.world());
 	m.trees_vehicle_tick = 0;
 	if (Gunplay *g = m.combat.gunplay()) {
