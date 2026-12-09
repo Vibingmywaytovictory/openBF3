@@ -435,6 +435,10 @@ template <class G> void def_groups(const WeaponSimDef &p_d, G &&r_group) {
 		r_h.add(p_d.support_delay_stand);
 		r_h.add(p_d.support_delay_prone);
 	});
+	r_group("melee", [&](detail::Fnv64 &r_h) {
+		r_h.add(p_d.melee_canned_animation);
+		r_h.add(p_d.melee_sphere_damage);
+	});
 	r_group("scope sway", [&](detail::Fnv64 &r_h) {
 		r_h.add(p_d.breath_control);
 		r_h.add(p_d.aim_steadiness);
@@ -771,6 +775,8 @@ core::Result<WeaponSimDef> make_weapon_sim_def(const core::gameplay::WeaponDef &
 	d.support_delay_stand = c.range(p_def.support_delay_stand, 0.0f, 60.0f, "SupportDelayStand");
 	d.support_delay_prone = c.range(p_def.support_delay_prone, 0.0f, 60.0f, "SupportDelayProne");
 	d.breath_control = p_def.enable_breath_control;
+	d.melee_canned_animation = p_def.melee_canned_animation;
+	d.melee_sphere_damage = p_def.melee_sphere_damage;
 	if (p_def.aiming.present) {
 		for (size_t s = 0; s < 3; ++s) {
 			d.aim_steadiness[s] =

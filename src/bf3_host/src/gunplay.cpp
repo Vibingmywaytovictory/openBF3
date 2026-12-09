@@ -24,6 +24,7 @@
 #include "bf3/sim/weapons/weapon_install.h"
 #include "bf3/sim/weapons/weapon_rules.h"
 #include "server_gadgets.h"
+#include "server_melee.h"
 
 #include <algorithm>
 #include <array>
@@ -495,6 +496,7 @@ struct Gunplay::Impl {
 	uint8_t flags = 0;
 	std::unique_ptr<sw::ProjectileWorld> projectiles;
 	std::unique_ptr<ServerGadgets> gadgets;
+	std::unique_ptr<ServerMelee> melee;
 	std::vector<GadgetSoldier> gadget_soldiers;
 	std::span<const sw::PackVehicle> pack_vehicles;
 	std::span<const sw::ImpactEvent> vehicle_impacts;
@@ -592,6 +594,11 @@ core::Result<std::unique_ptr<Gunplay>> Gunplay::create(const SharedLevel &p_leve
 		return core::error_at("Gunplay", suppression.error());
 	}
 	m.suppression_def = *suppression;
+	core::Result<sw::MeleeParams> melee = sw::make_melee_params(level.soldier);
+	if (!melee) {
+		return core::error_at("Gunplay", melee.error());
+	}
+	m.melee = std::make_unique<ServerMelee>(*melee);
 	m.history = std::make_unique<LagHistory>(p_config.lag, uint32_t(net::kMaxSlots));
 	m.rewind = std::make_unique<RewindProvider>(*m.history, level.capsule_table, p_config.lag);
 	if (p_config.observer != nullptr && p_config.observer->wants_rewind_rows()) {
@@ -945,6 +952,8 @@ void Gunplay::step_soldier(uint8_t p_slot, const sim::Command &p_command, const 
 			const sw::ShotEvent &e = s.out.shots[i];
 			if (m.gadgets->is_gadget(e.def)) {
 				m.gadgets->deploy(e, s.team, p_command.tick, m.world);
+			} else if (e.def < m.table->defs.size() && ServerMelee::handles(m.table->def(e.def, e.variant))) {
+				m.melee->queue(e);
 			} else if (!m.projectiles->spawn(e).ok()) {
 				++m.stats.projectiles_refused;
 			} else {
@@ -989,9 +998,23 @@ void Gunplay::step_projectiles(uint32_t p_tick, std::span<const sim::SoldierStat
 		return;
 	}
 	m.rewind->begin_tick(p_tick, p_states, std::span<const uint8_t>(m.teams.data(), std::min(p_states.size(), m.teams.size())));
+	std::vector<sw::DamageEvent> melee_damage;
+	std::vector<sw::ShotEvent> melee_fire;
+	m.melee->step(p_tick, p_states, std::span<const uint8_t>(m.teams.data(), std::min(p_states.size(), m.teams.size())),
+			m.shared->motor, *m.world, *m.table, melee_damage, melee_fire);
+	for (const sw::ShotEvent &e : melee_fire) {
+		if (!m.projectiles->spawn(e).ok()) {
+			++m.stats.projectiles_refused;
+		}
+	}
 	m.flying.assign(m.projectiles->live().begin(), m.projectiles->live().end());
 	const sim::vehicles::JoinedTargets targets(*m.rewind, m.vehicle_targets);
 	m.projectiles->step(p_tick, *m.world, targets, m.step_out);
+	m.step_out.damage.insert(m.step_out.damage.end(), melee_damage.begin(), melee_damage.end());
+	m.stats.melee_takedowns = m.melee->stats().takedowns;
+	m.stats.melee_takedown_kills = m.melee->stats().takedown_kills;
+	m.stats.melee_slashes = m.melee->stats().slashes;
+	m.stats.melee_slash_misses = m.melee->stats().slash_misses;
 	m.gadgets->detonate_packs(p_tick, p_states, m.teams, m.pack_vehicles, *m.world, targets, m.step_out);
 	m.rewind->end_tick();
 	suppress(p_tick, p_states);

@@ -144,6 +144,8 @@ target_sources(bf3_host PRIVATE
     src/loadout.cpp
     src/target_bots.cpp
     src/gunplay.cpp
+    src/server_melee.cpp
+    src/server_melee.h
 )
 target_link_libraries(bf3_host PUBLIC bf3_anim)
 

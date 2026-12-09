@@ -4129,3 +4129,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Weapons: a switch between two weapons sharing an AltDeployId (a rifle and its underslung launcher) takes the new weapon's AltDeployTime; the crowd's WeaponStates[0] stand-in is narrowed to the C4.
 * Weapons: bipods deploy on the aim key's press against an edge or prone ground (SupportDelayStand/Prone, 0.3 s on rifles) and apply their OnlyInSupportedShooting modifiers; the server and the client lane probe the world on a press.
 * Weapons: breath control and the scope sway run on the client from BreathControlData, AimSteadiness and the aimed zoom level's sway multipliers; the bf3_breath key (Left Shift in the install) and HoldForBreathControl.
+* Weapons: the server decides knife takedowns (a knife round with UseCannedAnimation on a target from behind kills after KillDelay with health + KillDamage) and UseSphereDamage slashes (1.8 m, 60 degree cone); a miss fires the knife round.

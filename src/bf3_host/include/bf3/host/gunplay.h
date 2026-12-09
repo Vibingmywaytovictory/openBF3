@@ -90,6 +90,7 @@ struct GunplayStats {
 	double weapons_ms = 0, projectiles_ms = 0, rewind_ms = 0;
 	uint64_t shots = 0, hits = 0, deaths = 0, damage_dropped = 0;
 	uint64_t weapon_precondition_failures = 0;
+	uint64_t melee_takedowns = 0, melee_takedown_kills = 0, melee_slashes = 0, melee_slash_misses = 0;
 	LagCompStats lag;
 
 	uint64_t slot_field_clamped = 0;

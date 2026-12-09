@@ -634,7 +634,7 @@ void InputMapper::script_press(WeaponAction p_action) {
 			break;
 		case WeaponAction::Knife:
 			// STAND-IN: the melee key selects the knife slot; no quick melee from another weapon is run.
-			// Settle: the data's melee switching rule.
+			// Settle: notes R16-WH-melee A2, the quick switch rule (UseQuickSwitch, FireAndSwitchBackToPrev).
 			select_weapon(7);
 			break;
 		case WeaponAction::FireMode:

@@ -179,6 +179,8 @@ struct WeaponSimDef {
 	float support_delay_stand = 0;
 	float support_delay_prone = 0;
 	bool breath_control = false;
+	bool melee_canned_animation = false;
+	bool melee_sphere_damage = false;
 	std::array<float, 3> aim_steadiness{ 1, 1, 1 };
 	bool has_scope_sway = false;
 	ScopeSwayLevel scope_sway;

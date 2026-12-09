@@ -4,6 +4,7 @@
 #include "bf3/core/gameplay/weapon_blob.h"
 #include "bf3/core/util/text.h"
 #include "bf3/sim/weapons/damage.h"
+#include "bf3/sim/weapons/melee.h"
 #include "bf3/sim_harness/weapon_install_checks.h"
 
 #include <doctest/doctest.h>
@@ -441,6 +442,30 @@ TEST_SUITE("weapons") {
 		CHECK(deploy_seconds(0) == doctest::Approx(0.5));
 		CHECK(deploy_seconds(2) == doctest::Approx(defs[2].deploy_time));
 		CHECK(deploy_seconds(0) == doctest::Approx(0.67));
+		check_install_unchanged(*w);
+	}
+
+	TEST_CASE("sim.weapons: the soldier's melee settings and the knife's slash reach") {
+		WeaponsInstall *w = weapons_install();
+		if (w == nullptr) {
+			return;
+		}
+		const core::Result<MeleeParams> m = make_melee_params(w->weapons.soldier);
+		REQUIRE(m.ok());
+		CHECK(m->present);
+		CHECK(m->trigger_delay == 0.0f);
+		CHECK(m->defend_window == 0.0f);
+		CHECK(m->kill_delay == 1.0f);
+		CHECK(m->end_delay == 4.0f);
+		CHECK(m->invalid_zone_deg == 150.0f);
+		CHECK(m->attack_distance == 2.7f);
+		CHECK(m->max_height_difference == 1.2f);
+		CHECK(m->kill_damage == 100.0f);
+		CHECK(m->enable_abort);
+		const core::Result<core::gameplay::WeaponDef> knife = w->weapons.catalog->resolve("weapons/knife/u_knife");
+		REQUIRE(knife.ok());
+		CHECK(knife->projectile.start_damage == 100.0f);
+		CHECK(slash_radius(knife->projectile.time_to_live, knife->fire.initial_speed) == doctest::Approx(1.8f));
 		check_install_unchanged(*w);
 	}
 }
