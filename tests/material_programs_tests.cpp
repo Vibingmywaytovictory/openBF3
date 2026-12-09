@@ -15,6 +15,7 @@
 #include "bf3/render/light_probe.h"
 #include "bf3/render/look_environment.h"
 #include "bf3/render/look_materials.h"
+#include "bf3/render/look_shader.h"
 #include "bf3/render/mesh_cache.h"
 #include "bf3/render/shader_database.h"
 #include "bf3/render/shader_translate.h"
@@ -1753,6 +1754,8 @@ TEST_SUITE("render-programs") {
 				[&](uint32_t p_m) { return plan->materials[p_m].program >= 0; });
 		REQUIRE(rock_program != rock_mesh->surface_materials.end());
 		const std::string &rock_code = plan->programs[size_t(plan->materials[*rock_program].program)]->translated.code;
+		const std::string rock_generic = look_generic_code(look_generic_index(plan->materials[*rock_program], false));
+		CHECK(rock_generic.find(surface_light_map_branch()) != std::string::npos);
 		CHECK(rock_code.find(surface_light_map_branch()) != std::string::npos);
 		// WHY: render.terrain checks that every MP_007 terrain material carries this target 3 term and the hemisphere.
 		const std::string terrain_code =
@@ -1777,6 +1780,8 @@ TEST_SUITE("render-programs") {
 			{ "V1 terrain slope", &terrain_code, slope, grey, terrain_e(slope.y), { 0.6440f, 0.6299f, 0.6004f },
 					{ 0.6919f, 0.7011f, 0.6950f } },
 			{ "V2 rock wall", &rock_code, rock_n, grey, rock, { 0.5301f, 0.5142f, 0.4806f },
+					{ 0.5614f, 0.5604f, 0.5416f } },
+			{ "V2 rock wall through the L1 look", &rock_generic, rock_n, grey, rock, { 0.5301f, 0.5142f, 0.4806f },
 					{ 0.5614f, 0.5604f, 0.5416f } },
 			{ "V3 bark toward the sun", &bark_code, bark[0].first, grey, probe_irradiance(tree.rows, bark[0].first),
 					{ 0.7864f, 0.7647f, 0.7144f }, { 0.8281f, 0.8265f, 0.7965f } },
@@ -1842,6 +1847,43 @@ TEST_SUITE("render-programs") {
 				lit_programs, target3_programs, decal_programs);
 		CHECK(lit_programs > 0);
 		CHECK(target3_programs + decal_programs == lit_programs);
+
+		// WHY: a level material without a program draws with the L1 look's generic code, so the census reads that code.
+		std::vector<bool> drawn(plan->materials.size(), false);
+		for (const SceneMeshPlan &m : plan->meshes) {
+			for (uint32_t s : m.surface_materials) {
+				if (s < drawn.size()) {
+					drawn[s] = true;
+				}
+			}
+		}
+		size_t lit_materials = 0, target3_materials = 0, blended_materials = 0, generic_materials = 0;
+		size_t generic_light_map = 0;
+		for (size_t i = 0; i < plan->materials.size(); ++i) {
+			const SceneMaterialPlan &mat = plan->materials[i];
+			const std::string code = mat.program >= 0 ? plan->programs[size_t(mat.program)]->translated.code
+													  : look_generic_code(look_generic_index(mat, false));
+			if (!drawn[i] || !uses_light_pass(code)) {
+				continue;
+			}
+			++lit_materials;
+			generic_materials += mat.program < 0 ? 1 : 0;
+			generic_light_map += mat.program < 0 && mat.look && mat.look->light_map_variant ? 1 : 0;
+			const ProgramAmbient drawn_ambient = ambient_of(code);
+			if (drawn_ambient.target3 == 1.0f && drawn_ambient.sky == 0.0f) {
+				++target3_materials;
+				CHECK(replaces_sky_ambient(code));
+			} else if (mat.blend) {
+				++blended_materials;
+			} else {
+				FAIL_CHECK("MP_007 lit material ", i, " (", mat.slot.shader, ") keeps Godot's sky ambient");
+			}
+		}
+		std::printf("render.programs MP_007 lit level materials: %zu (%zu through the L1 look, %zu of them with a "
+					"LightMap variant), %zu take target 3 in place of Godot's sky ambient, %zu blended keep it\n",
+				lit_materials, generic_materials, generic_light_map, target3_materials, blended_materials);
+		CHECK(generic_materials > 0);
+		CHECK(target3_materials + blended_materials == lit_materials);
 
 		// SOURCE: notes R13-VG-nodes B2 and R13-VG-leaf-srgb S4: MP_007's billboard tree samples its texture raw,
 		// cuts alpha at 0.6, writes T 0 and takes its normal from the terrain atlas at the instance.

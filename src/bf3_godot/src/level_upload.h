@@ -65,6 +65,8 @@ struct UploadStats {
 	uint64_t program_materials = 0;
 	uint64_t program_instances = 0;
 	uint64_t lit_materials = 0;
+	uint64_t target3_materials = 0;
+	uint64_t blended_lit_materials = 0;
 	uint64_t gloss_materials = 0;
 	uint64_t gbuffer_materials = 0;
 	uint64_t level_materials = 0;

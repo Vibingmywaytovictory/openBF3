@@ -922,6 +922,7 @@ void LookResolver::attach_program(LookMaterial &r_out, const SurfaceShader &p_sh
 		bool p_hidden_mask, LookPrograms p_programs) {
 	const bool deferred = p_programs == LookPrograms::Deferred;
 	ProgramInfo &info = program_info(p_shader);
+	r_out.light_map_variant = info.light_map_variant;
 	if (!r_out.color) {
 		r_out.flat_colour = info.flat_colour;
 		r_out.flat_unlit = info.flat_colour && info.flat_unlit;

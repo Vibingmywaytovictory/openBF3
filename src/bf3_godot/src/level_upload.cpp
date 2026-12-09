@@ -466,9 +466,9 @@ void LevelUpload::begin(std::shared_ptr<const render::LevelScenePlan> p_plan, co
 	RenderingServer *rs = RenderingServer::get_singleton();
 	register_light_pass_globals();
 	if (plan.look == render::SceneLook::L1) {
-		for (int v = 0; v < 6; ++v) {
+		for (size_t v = 0; v < render::kLookGenericShaders; ++v) {
 			const RID shader = rs->shader_create();
-			rs->shader_set_code(shader, to_godot(render::look_shader_code(v / 2, (v & 1) != 0)));
+			rs->shader_set_code(shader, to_godot(render::look_generic_code(v)));
 			shaders_.push_back(shader);
 		}
 		program_shaders_ = shaders_.size();
@@ -741,12 +741,14 @@ void LevelUpload::create_materials(double p_deadline_us) {
 						m, material_shader(next_material_, program ? program_shaders_ + size_t(mp.program) : generic));
 				{
 					const std::string code = program ? plan.programs[size_t(mp.program)]->translated.code
-													 : render::look_shader_code(int(generic / 2), (generic & 1) != 0);
+													 : render::look_generic_code(generic);
 					std::lock_guard lock(stats_mutex_);
 					stats_.program_materials += program ? 1 : 0;
 					stats_.gloss_materials += program && plan.programs[size_t(mp.program)]->translated.gloss ? 1 : 0;
 					stats_.gbuffer_materials += mp.look && mp.look->gbuffer_lanes ? 1 : 0;
 					stats_.lit_materials += render::uses_light_pass(code) ? 1 : 0;
+					stats_.target3_materials += render::replaces_sky_ambient(code) ? 1 : 0;
+					stats_.blended_lit_materials += render::uses_light_pass(code) && mp.blend ? 1 : 0;
 					stats_.level_materials += render::unshaded(code) ? 0 : 1;
 				}
 				if (program && mp.look) {
@@ -761,6 +763,8 @@ void LevelUpload::create_materials(double p_deadline_us) {
 				rs->material_set_param(m, "albedo_scale", mp.albedo_scale);
 				rs->material_set_param(m, "normal_uv", look_uv(mp.normal_uv));
 				rs->material_set_param(m, "normal_scale", mp.normal_scale);
+				rs->material_set_param(
+						m, to_godot(std::string(render::kLookLightMapVariant)), mp.look && mp.look->light_map_variant);
 				if (mp.glass) {
 					rs->material_set_param(m, "glass_opacity", render::kLookGlassOpacity);
 				}
@@ -1160,8 +1164,7 @@ void LevelUpload::update_pages() {
 
 size_t LevelUpload::generic_index(const render::SceneMaterialPlan &p_material) const {
 	static const bool blend_off = ("," + user_arg_value("look-off") + ",").find(",blend,") != std::string::npos;
-	const int mode = p_material.blend && !blend_off ? 2 : (p_material.alpha_test ? 1 : 0);
-	return size_t(2 * mode + (p_material.double_sided ? 1 : 0));
+	return render::look_generic_index(p_material, blend_off);
 }
 
 RID LevelUpload::generic_shader(const render::SceneMaterialPlan &p_material) const {
@@ -1180,7 +1183,7 @@ RID LevelUpload::material_shader(size_t p_material, size_t p_shader) {
 	}
 	const std::string code = p_shader >= program_shaders_
 			? plan_->programs[p_shader - program_shaders_]->translated.code
-			: render::look_shader_code(int(p_shader / 2), (p_shader & 1) != 0);
+			: render::look_generic_code(p_shader);
 	const bf3::core::Result<std::string> skinned = render::tree_skin_shader(code);
 	RID shader = shaders_[p_shader];
 	if (skinned) {

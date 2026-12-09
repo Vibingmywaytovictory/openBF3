@@ -1074,6 +1074,13 @@ void Bf3LevelSession::try_done() {
 				(unsigned long long)upload.gloss_materials, (unsigned long long)upload.gbuffer_materials,
 				(unsigned long long)upload.terrain_lit, (unsigned long long)upload.terrain_materials);
 		UtilityFunctions::print(line);
+		std::snprintf(line, sizeof(line),
+				"[level] target 3: %llu of %llu lit level materials take target 3 in place of Godot's sky ambient, "
+				"%llu "
+				"blended",
+				(unsigned long long)upload.target3_materials, (unsigned long long)upload.lit_materials,
+				(unsigned long long)upload.blended_lit_materials);
+		UtilityFunctions::print(line);
 	}
 	UtilityFunctions::print(to_godot("[level] " + cache_summary()));
 	if (!bots_line_.empty()) {

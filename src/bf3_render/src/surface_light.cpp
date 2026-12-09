@@ -346,7 +346,7 @@ std::string surface_light_map_branch() {
 // Settle: the meshes that terrain-module pass draws, named.
 // STAND-IN: other draws no object slot was sampled for (vehicle looks) take the level's global probe too.
 // Settle: per-object slots for the dynamic owners (notes R15-EN-object-probe checker C4 left them unconfirmed).
-std::string surface_light_fragment(std::string_view p_normal, bool p_light_map) {
+std::string surface_light_fragment(std::string_view p_normal, bool p_light_map, std::string_view p_light_map_gate) {
 	const std::string r(kObjectProbeInstance[0]), g(kObjectProbeInstance[1]), b(kObjectProbeInstance[2]);
 	return "\tvec3 bf3_sl_n = normalize((INV_VIEW_MATRIX * vec4(" + std::string(p_normal) +
 			", 0.0)).xyz);\n"
@@ -359,7 +359,10 @@ std::string surface_light_fragment(std::string_view p_normal, bool p_light_map) 
 			"\tvec3 bf3_sl_e = max(vec3(dot(bf3_sl_own ? " +
 			r + " : bf3_sh_probe_r, bf3_sl_n1), dot(bf3_sl_own ? " + g +
 			" : bf3_sh_probe_g, bf3_sl_n1), dot(bf3_sl_own ? " + b + " : bf3_sh_probe_b, bf3_sl_n1)), vec3(0.0));\n" +
-			(p_light_map ? surface_light_map_branch() : std::string()) +
+			(!p_light_map ? std::string()
+							: p_light_map_gate.empty() ? surface_light_map_branch()
+													   : "\tif (" + std::string(p_light_map_gate) + ") {\n" +
+									surface_light_map_branch() + "\t}\n") +
 			"\tEMISSION += ALBEDO * bf3_target3(bf3_sl_e) * bf3_sl_w;\n\tIRRADIANCE = vec4(0.0, 0.0, 0.0, bf3_sl_w);\n";
 }
 
@@ -392,4 +395,8 @@ std::string terrain_light_fragment(std::string_view p_world_normal) {
 			"\tIRRADIANCE = vec4(0.0, 0.0, 0.0, bf3_tl_on);\n";
 }
 
+bool replaces_sky_ambient(std::string_view p_code) {
+	return p_code.find("EMISSION += ALBEDO * bf3_target3(") != std::string_view::npos &&
+			p_code.find("IRRADIANCE = vec4(0.0, 0.0, 0.0, ") != std::string_view::npos;
+}
 }

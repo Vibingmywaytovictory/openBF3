@@ -111,6 +111,7 @@ struct LookMaterial {
 	bool flat_unlit = false;
 	bool gbuffer_lanes = false;
 	bool shader_transparent = false;
+	bool light_map_variant = false;
 };
 
 struct LookStats {

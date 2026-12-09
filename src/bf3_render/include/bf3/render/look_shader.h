@@ -1,9 +1,20 @@
 #pragma once
 
+#include <cstddef>
 #include <string>
+#include <string_view>
 
 namespace bf3::render {
 
-std::string look_shader_code(int p_alpha_mode, bool p_double_sided, bool p_viewmodel = false);
+struct SceneMaterialPlan;
 
+inline constexpr std::string_view kLookLightMapVariant = "light_map_variant";
+inline constexpr size_t kLookGenericShaders = 6;
+
+std::string look_shader_code(
+		int p_alpha_mode, bool p_double_sided, bool p_viewmodel = false, bool p_surface_light = false);
+
+size_t look_generic_index(const SceneMaterialPlan &p_material, bool p_blend_off);
+
+std::string look_generic_code(size_t p_index);
 }

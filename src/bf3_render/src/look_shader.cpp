@@ -1,6 +1,8 @@
 #include "bf3/render/look_shader.h"
 
+#include "bf3/render/level_scene.h"
 #include "bf3/render/light_pass.h"
+#include "bf3/render/surface_light.h"
 
 #include <string>
 
@@ -29,7 +31,10 @@ std::string viewmodel_projection() {
 // projected texture coordinates.
 // STAND-IN: the defaults where a material gives none: grey 0.55, roughness 0.6, alpha cut 0.5.
 // Settle: the material data.
-std::string look_shader_code(int p_alpha_mode, bool p_double_sided, bool p_viewmodel) {
+// SOURCE: notes R15-EN-surfaces S3, S5, S7 and checker C2: a level mesh's G-buffer draw writes target 3 from its
+// light map or its object's probe, at the per-pixel normal after normal mapping.
+// WHY: Godot maps NORMAL_MAP after fragment(), so the term forms the same mapped normal itself.
+std::string look_shader_code(int p_alpha_mode, bool p_double_sided, bool p_viewmodel, bool p_surface_light) {
 	std::string code = "shader_type spatial;\n";
 	code += std::string("render_mode blend_mix, ") + (p_alpha_mode == 2 ? "depth_draw_never" : "depth_draw_opaque") +
 			", diffuse_burley, specular_schlick_ggx, " + (p_double_sided ? "cull_disabled" : "cull_back") + ";\n";
@@ -52,12 +57,16 @@ uniform vec3 emission_value = vec3(0.0);
 uniform float glass_opacity = 0.0;
 uniform float alpha_cut = 0.5;
 )" + light_pass_head() +
+			(p_surface_light
+							? surface_light_head() + "uniform bool " + std::string(kLookLightMapVariant) + " = false;\n"
+							: std::string()) +
 			R"(varying vec3 world_pos;
 varying vec3 world_nrm;
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_nrm = mat3(MODEL_MATRIX) * NORMAL;
-)" + (p_viewmodel ? viewmodel_projection() : std::string()) +
+)" + (p_surface_light ? surface_light_vertex() : std::string()) +
+			(p_viewmodel ? viewmodel_projection() : std::string()) +
 			R"(}
 vec2 look_uv(int p_set, float p_scale, vec2 p_uv0, vec2 p_uv1) {
 	if (p_set == 1) {
@@ -74,18 +83,38 @@ void fragment() {
 	vec4 c = has_albedo ? texture(albedo_tex, look_uv(albedo_uv, albedo_scale, UV, UV2)) : vec4(1.0);
 	ALBEDO = c.rgb * albedo_tint;
 )" + light_pass_gloss("1.0 - roughness_value", "specular_value") +
-			R"(	EMISSION = emission_value;
-	if (has_normal) {
-		NORMAL_MAP = vec3(texture(normal_tex, look_uv(normal_uv, normal_scale, UV, UV2)).rg, 1.0);
+			"\tEMISSION = emission_value;\n";
+	const std::string sampled = "texture(normal_tex, look_uv(normal_uv, normal_scale, UV, UV2)).rg";
+	if (!p_surface_light) {
+		code += "\tif (has_normal) {\n\t\tNORMAL_MAP = vec3(" + sampled + ", 1.0);\n\t}\n";
+	} else {
+		const std::string n(kSurfaceLightNormal);
+		code += "\tvec3 " + n + " = NORMAL;\n\tif (has_normal) {\n\t\tvec2 bf3_nm = " + sampled +
+				";\n\t\tNORMAL_MAP = vec3(bf3_nm, 1.0);\n\t\tvec2 bf3_nm_xy = bf3_nm * 2.0 - 1.0;\n\t\t" + n +
+				" = normalize(TANGENT * bf3_nm_xy.x + BINORMAL * bf3_nm_xy.y +\n\t\t\t\tNORMAL * sqrt(max(0.0, 1.0 - "
+				"dot(bf3_nm_xy, bf3_nm_xy))));\n\t}\n";
 	}
-)";
 	if (p_alpha_mode == 1) {
 		code += "\tALPHA = c.a;\n\tALPHA_SCISSOR_THRESHOLD = alpha_cut;\n";
 	} else if (p_alpha_mode == 2) {
 		code += "\tALPHA = glass_opacity > 0.0 ? glass_opacity : c.a;\n";
 	}
+	if (p_surface_light) {
+		code += surface_light_fragment(kSurfaceLightNormal, true, kLookLightMapVariant);
+	}
 	code += light_pass_hemisphere() + "}\n" + light_pass_code();
 	return code;
 }
 
+size_t look_generic_index(const SceneMaterialPlan &p_material, bool p_blend_off) {
+	const int mode = p_material.blend && !p_blend_off ? 2 : (p_material.alpha_test ? 1 : 0);
+	return size_t(2 * mode + (p_material.double_sided ? 1 : 0));
+}
+
+// SOURCE: notes R15-EN-surfaces S10 and checker C11: with Enlighten on, target 3 is the light pass's whole ambient.
+// WHY: a blended level material draws in the forward pass, which writes no target 3.
+std::string look_generic_code(size_t p_index) {
+	const int mode = int(p_index / 2);
+	return look_shader_code(mode, (p_index & 1) != 0, false, mode != 2);
+}
 }
