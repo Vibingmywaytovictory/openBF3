@@ -1,5 +1,6 @@
 #include "client_vehicle_prediction.h"
 
+#include "bf3/core/gameplay/tree_break.h"
 #include "bf3/core/math.h"
 #include "bf3/sim/vehicles/tyre_rules.h"
 #include "bf3/sim/vehicles/vehicle_input.h"
@@ -88,6 +89,7 @@ core::Status ClientVehiclePrediction::init(const SharedLevel &p_level) {
 	}
 	sim::VehicleWorldOptions o;
 	o.max_vehicles = uint32_t(std::min<size_t>(level_->spawners.size(), sim::kMaxVehicleSlots));
+	o.max_boxes = core::gameplay::kMaxTreeStumps;
 	o.tuning = level_->tuning;
 	core::Result<std::unique_ptr<sim::VehicleWorld>> w = sim::VehicleWorld::create(p_level.static_world, o);
 	if (!w) {

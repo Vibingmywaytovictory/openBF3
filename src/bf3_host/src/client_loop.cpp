@@ -253,6 +253,7 @@ void ClientLoop::iterate() {
 			hold(std::move(d), now);
 		}
 	}
+	trees.apply(match.tree_breaks());
 	link.send_requests(now);
 	send_load_report(now);
 	send_prepare_report(now);
@@ -319,6 +320,8 @@ core::Status ClientLoop::attach_level(std::shared_ptr<const SharedLevel> p_level
 	prediction.set_seats(&vehicle_prediction);
 	prediction.set_obstacles(&vehicle_prediction.obstacles());
 	prediction.set_water(p_level->water.get());
+	trees.configure(p_level->trees, p_level->static_world.get());
+	trees.attach(world.get(), vehicle_prediction.world());
 	level = std::move(p_level);
 	following = false;
 	std::vector<HeldDatagram> replay;
@@ -359,6 +362,8 @@ void ClientLoop::reset_level_state() {
 	std::construct_at(&gunplay, config, feed, slot, now_ns, match.gear());
 	std::construct_at(&prediction, config, clock, input, gunplay);
 	std::construct_at(&vehicle_prediction);
+	trees.configure(nullptr, nullptr);
+	trees.attach(nullptr, nullptr);
 	world.reset();
 	level.reset();
 	have_match = false;

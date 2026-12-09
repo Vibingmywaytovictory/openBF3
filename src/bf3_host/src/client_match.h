@@ -23,6 +23,7 @@ public:
 	void combat(const net::CombatEvents &p_events, bool p_have_own, uint32_t p_own_life);
 	void deployables(const net::Deployables &p_message);
 	void tree_states(const net::TreeStates &p_message);
+	std::span<const net::TreeBreakWire> tree_breaks() const { return tree_breaks_; }
 	void restrict(sim::Command &r_command);
 	bool unspawned(sim::Tick p_tick, bool p_have_own, sim::Tick p_life_spawn_tick);
 	void publish(PresentationFrame &r_frame, bool p_have_own, uint32_t p_own_life) const;

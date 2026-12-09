@@ -2366,4 +2366,132 @@ TEST_SUITE("host-trees") {
 		const core::SnapshotDiff diff = core::diff_snapshots(m.before, m.reader.snapshot());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 	}
+	TEST_CASE("host.trees.replicate: a vehicle pushed into treebeech_l_01's fallen piece splits it at node 7 into two "
+			  "pieces, and a client takes the split and drives both nodes from their poses") {
+		namespace gp = core::gameplay;
+		namespace sw = sim::weapons;
+		test::Mounted m;
+		if (!test::open_or_skip(m)) {
+			return;
+		}
+		const BeechLevel level = load_mp007_trees(m);
+		auto trees = std::make_shared<const render::LevelTrees>(level.trees);
+		std::optional<size_t> large;
+		for (size_t t = 0; t < trees->trees.size() && !large; ++t) {
+			const core::level::PlacedObject &o = level.world->objects[trees->objects[t]];
+			const std::string name =
+					core::to_lower_ascii(level.loaded->db().name_of(o.entity.partition().guid()).value_or(""));
+			if (name.substr(name.rfind('/') + 1) == "treebeech_l_01") {
+				large = t;
+			}
+		}
+		REQUIRE(large);
+		const Vec3 at = trees->trees[*large].transform.trans;
+		std::vector<sim::StaticTriangle> floor;
+		sim_world_test::add_floor(floor, at.x - 60.0f, at.z - 60.0f, at.x + 60.0f, at.z + 60.0f, at.y - 0.6f);
+		core::Result<std::shared_ptr<const sim::StaticWorldShapes>> shapes = sim::build_static_world(floor);
+		REQUIRE(shapes.ok());
+		host::ServerTrees server;
+		REQUIRE(server.configure(trees, *shapes, 2).ok());
+
+		// SOURCE: notes R15-VG-break-vectors BV2: the MBT shell's explosion (ShockwaveImpulse 2500) breaks node 3.
+		sw::WeaponTable table;
+		table.defs.resize(1);
+		sw::ProjectileSimDef &shell = table.defs[0].projectile;
+		shell.kind = gp::ProjectileKind::Bullet;
+		shell.explosion.present = true;
+		shell.explosion.shockwave_impulse = 2500.0f;
+		shell.explosion.shockwave_radius = 15.0f;
+		sw::ProjectileStepOutput out;
+		sw::DetonationEvent blast;
+		blast.def = 0;
+		blast.position = vec::add(at, Vec3{ -5.0f, 0.0f, 0.0f });
+		out.detonations.push_back(blast);
+		server.take(out, table);
+		const uint32_t object = uint32_t(trees->objects[*large]);
+		const auto of_large = [&] {
+			std::vector<net::TreeBreakWire> mine;
+			for (const net::TreeBreakWire &w : server.breaks()) {
+				if (w.object == object) {
+					mine.push_back(w);
+				}
+			}
+			return mine;
+		};
+		REQUIRE(of_large().size() == 1);
+		REQUIRE(of_large()[0].node == 3);
+		sim::Tick tick = 0;
+		while (tick < 600) {
+			server.step(++tick);
+		}
+		const std::optional<sim::TreePartPose> lying = server.node_pose(*large, 3);
+		REQUIRE(lying);
+		const core::Transform piece = core::Transform::from_rotation_translation(lying->rotation, lying->position);
+		const TreeRig &rig = *trees->rigs[trees->trees[*large].rig];
+		// WHY: the vehicle is aimed at the piece where joint 7 lies, carried from its rest place by the piece's pose.
+		const gp::TreeBreakParts shape = gp::tree_break_parts(rig, *trees->breaks[trees->trees[*large].rig],
+				trees->trees[*large].transform, 3, server.damage(*large)->nodes());
+		const core::Transform moved = piece.then_inner(shape.falling.frame.inverse());
+		const Vec3 joint = moved.transform_point(trees->trees[*large].transform.transform_point(rig.rest[7].trans));
+		const std::shared_ptr<const sim::VehicleModel> jeep = sim_world_test::box_model(1.0f, 1.5f, 2.5f);
+		host::TreeMover mover{ 0, jeep, {} };
+		mover.pose.origin = Vec3{ joint.x, at.y - 0.55f, joint.z - 8.0f };
+		mover.pose.linear_velocity = Vec3{ 0.0f, 0.0f, 6.0f };
+		// WHY: a heavy mover, so the hit passes M 3 whatever the type's CollisionImpactMultiplier.
+		mover.pose.mass = 60000.0f;
+		for (int k = 0; k < 180 && of_large().size() == 1; ++k) {
+			server.move(std::span<const host::TreeMover>(&mover, 1));
+			server.step(++tick);
+			mover.pose.origin.z += 6.0f / 60.0f;
+		}
+		std::printf(
+				"host.trees.replicate: treebeech_l_01 %zu: piece at (%.2f %.2f %.2f), joint 7 at (%.2f %.2f %.2f); %zu "
+				"breaks, %llu part contacts, %llu splits\n",
+				*large, double(lying->position.x), double(lying->position.y), double(lying->position.z),
+				double(joint.x), double(joint.y), double(joint.z), of_large().size(),
+				(unsigned long long)server.stats().part_collisions, (unsigned long long)server.stats().splits);
+		server.move({});
+		REQUIRE(of_large().size() == 2);
+		const net::TreeBreakWire split = of_large()[1];
+		CHECK(split.kind == net::TreeBreakKind::Split);
+		CHECK(split.node == 3);
+		CHECK(split.joint == 7);
+		CHECK(server.node_pose(*large, 3));
+		CHECK(server.node_pose(*large, 7));
+
+		uint8_t own = 0;
+		host::ClientEvents events(own);
+		host::ClientMatch client(events, own);
+		render::TreeForest forest(trees->rigs, trees->trees);
+		godot_side::TreeBreaks breaks;
+		breaks.reset(trees.get());
+		const std::unique_ptr<host::PresentationFrame> frame = std::make_unique<host::PresentationFrame>();
+		frame->valid = true;
+		for (int k = 0; k < 120; ++k) {
+			server.step(++tick);
+			for (host::TreeMessage &msg : server.messages(1, tick)) {
+				net::NetSim::Datagram d;
+				d.bytes = std::move(msg.bytes);
+				CHECK(client.datagram(net::MessageType::TreeStates, d));
+			}
+			client.publish(*frame, false, 0);
+			breaks.take(*frame, forest);
+			breaks.blend(1.0f / 60.0f, forest);
+			forest.frame(1.0f / 60.0f, at, render::tree_wind({}, std::nullopt));
+		}
+		CHECK(breaks.stats().splits == 1);
+		CHECK(breaks.stats().unknown == 0);
+		std::printf(
+				"host.trees.replicate: the client took %llu breaks, %llu splits, %llu rips, %llu poses, %llu unknown\n",
+				(unsigned long long)breaks.stats().breaks, (unsigned long long)breaks.stats().splits,
+				(unsigned long long)breaks.stats().rips, (unsigned long long)breaks.stats().poses,
+				(unsigned long long)breaks.stats().unknown);
+		CHECK(breaks.pose(uint32_t(trees->objects[*large]), 3));
+		CHECK(breaks.pose(uint32_t(trees->objects[*large]), 7));
+		const render::TreeSim *sim = forest.sim(*large);
+		REQUIRE(sim != nullptr);
+		CHECK((sim->states()[7] & render::kTreeNodePhysics) != 0);
+		const core::SnapshotDiff diff = core::diff_snapshots(m.before, m.reader.snapshot());
+		CHECK_MESSAGE(diff.clean(), diff.summary());
+	}
 }

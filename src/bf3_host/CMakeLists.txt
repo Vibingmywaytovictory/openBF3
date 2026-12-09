@@ -48,6 +48,8 @@ target_sources(bf3_host PRIVATE
     src/server_spotting.h
     src/server_trees.h
     src/server_trees.cpp
+    src/client_trees.h
+    src/client_trees.cpp
     include/bf3/host/level_vehicles.h
     src/vehicles/level_vehicles.cpp
     src/vehicles/server_vehicles.h

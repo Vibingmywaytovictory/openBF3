@@ -22,6 +22,8 @@ namespace bf3::godot_side {
 struct TreeBreakStats {
 	uint64_t breaks = 0;
 	uint64_t rips = 0;
+	uint64_t splits = 0;
+	uint64_t uproots = 0;
 	uint64_t poses = 0;
 	uint64_t unknown = 0;
 	uint64_t bends = 0;

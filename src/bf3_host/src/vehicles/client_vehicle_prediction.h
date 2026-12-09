@@ -49,6 +49,7 @@ public:
 
 	bool driving() const { return driving_; }
 	const sim::VehicleObstacles &obstacles() const { return obstacles_; }
+	sim::VehicleWorld *world() { return world_.get(); }
 
 private:
 	struct Entry {

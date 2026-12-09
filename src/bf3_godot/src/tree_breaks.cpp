@@ -47,8 +47,8 @@ TreeBreaks::Part *TreeBreaks::find(uint32_t p_object, uint32_t p_node) {
 	return nullptr;
 }
 
-// SOURCE: notes R13-VG-nodes N4 and R15-VG-split S1 and S3: a client applies a replicated break with the same flags
-// and rebuilds its parts as moved only by the server's poses; a replicated rip tears the piece off.
+// SOURCE: notes R13-VG-nodes N4 to N6, R15-VG-split S1, S3, S4d and S6: a client applies a replicated break, split,
+// rip or uproot with the same flags and moves its parts only by the server's poses.
 void TreeBreaks::apply(const bf3::net::TreeBreakWire &p_wire, render::TreeForest &r_forest) {
 	const auto it = tree_of_object_.find(uint64_t(p_wire.object));
 	if (it == tree_of_object_.end() || trees_ == nullptr) {
@@ -64,15 +64,44 @@ void TreeBreaks::apply(const bf3::net::TreeBreakWire &p_wire, render::TreeForest
 		++stats_.rips;
 		return;
 	}
+	if (p_wire.kind == bf3::net::TreeBreakKind::Uproot) {
+		r_forest.uproot_tree(t);
+		++stats_.uproots;
+		return;
+	}
 	const gp::TreePlacement &placed = trees_->trees[t];
 	const std::shared_ptr<const gp::TreeRig> &rig = trees_->rigs[placed.rig];
 	const std::optional<gp::TreeBreakData> &data = trees_->breaks[placed.rig];
+	std::vector<uint8_t> &nodes = nodes_[t];
+	if (rig != nullptr) {
+		nodes.resize(rig->bones(), 0);
+	}
+	if (p_wire.kind == bf3::net::TreeBreakKind::Split) {
+		Part *lower = find(p_wire.object, p_wire.node);
+		if (rig == nullptr || !data || lower == nullptr || p_wire.joint >= rig->bones() ||
+				find(p_wire.object, p_wire.joint) != nullptr) {
+			++stats_.unknown;
+			return;
+		}
+		const gp::TreeSplitParts pieces =
+				gp::tree_split_parts(*rig, *data, placed.transform, p_wire.node, p_wire.joint, nodes);
+		nodes[p_wire.joint] |= gp::tree_node::kKeepOwnMatrix | gp::tree_node::kPhysicsDriven;
+		lower->shape = pieces.lower;
+		lower->target.reset();
+		lower->posed = false;
+		Part upper;
+		upper.tree = t;
+		upper.node = p_wire.joint;
+		upper.shape = pieces.upper;
+		parts_.push_back(upper);
+		r_forest.split_tree(t, p_wire.node, p_wire.joint);
+		++stats_.splits;
+		return;
+	}
 	if (rig == nullptr || !data || p_wire.node >= rig->bones() || find(p_wire.object, p_wire.node) != nullptr) {
 		++stats_.unknown;
 		return;
 	}
-	std::vector<uint8_t> &nodes = nodes_[t];
-	nodes.resize(rig->bones(), 0);
 	nodes[p_wire.node] |= gp::tree_node::kKeepOwnMatrix | gp::tree_node::kPhysicsDriven;
 	Part part;
 	part.tree = t;
