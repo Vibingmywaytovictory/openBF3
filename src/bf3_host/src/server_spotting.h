@@ -45,12 +45,16 @@ bool soldier_low_ammo(const Gunplay &p_gunplay, uint8_t p_slot, float p_need_per
 class ServerSpotting {
 public:
 	void configure(size_t p_slots, const sim::spotting::SpottingDef &p_def);
+	void configure_vehicles(std::vector<std::optional<sim::spotting::TargetDef>> p_defs);
 	const sim::spotting::SpottingDef &def() const { return def_; }
 	void reset(size_t p_slot);
 
 	void spot(uint8_t p_spotter, const net::SpotRequest &p_request, std::span<const uint8_t> p_alive);
 	void radar(uint8_t p_target, uint8_t p_spotter, std::span<const uint8_t> p_alive);
 	void blast(const SpotBlast &p_blast, std::span<const SpotReached> p_reached, std::span<const uint8_t> p_alive);
+	void radar_vehicle(uint16_t p_vehicle, uint8_t p_spotter, std::span<const uint8_t> p_live);
+	void blast_vehicle(const SpotBlast &p_blast, uint16_t p_vehicle, uint8_t p_team, std::span<const uint8_t> p_live);
+	void step_vehicles(float p_dt, std::span<const uint8_t> p_live);
 	std::optional<OrderDelivery> order(
 			uint8_t p_issuer, const net::OrderRequest &p_request, std::span<const uint8_t> p_alive);
 	void step(float p_dt, std::span<const uint8_t> p_alive);
@@ -68,15 +72,22 @@ public:
 	net::SpotStates full(sim::Tick p_tick) const;
 
 	const sim::spotting::SpotTarget &target(uint8_t p_slot) const { return targets_[p_slot]; }
+	const sim::spotting::SpotTarget *vehicle_target(uint16_t p_vehicle) const {
+		return p_vehicle < vehicle_targets_.size() ? &vehicle_targets_[p_vehicle] : nullptr;
+	}
 	bool low_ammo(uint8_t p_slot) const { return low_ammo_[p_slot] != 0; }
 	const StoredOrder &stored_order(uint8_t p_slot) const { return orders_[p_slot]; }
 	const SpottingStats &stats() const { return stats_; }
 
 	net::SpotRow row(uint8_t p_slot) const;
+	net::VehicleSpotRow vehicle_row(uint16_t p_vehicle) const;
 
 private:
 	sim::spotting::SpottingDef def_;
 	std::vector<sim::spotting::SpotTarget> targets_;
+	std::vector<std::optional<sim::spotting::TargetDef>> vehicle_defs_;
+	std::vector<sim::spotting::SpotTarget> vehicle_targets_;
+	std::vector<net::VehicleSpotRow> vehicle_sent_;
 	std::vector<uint8_t> low_ammo_;
 	std::vector<uint8_t> low_health_;
 	std::vector<net::SpotRow> sent_;

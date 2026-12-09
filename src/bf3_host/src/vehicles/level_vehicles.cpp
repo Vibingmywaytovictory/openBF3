@@ -241,6 +241,12 @@ core::Result<std::shared_ptr<const LevelVehicles>> load_level_vehicles(const Lev
 									r.speed_threshold } });
 				}
 			}
+			if (core::Result<std::optional<sim::spotting::TargetDef>> t =
+							sim::spotting::make_target_def(def->spotting_target)) {
+				k.spot_target = *t;
+			} else {
+				out->notes.push_back("vehicle " + s.blueprint + " unspottable: " + t.error().message);
+			}
 			// INFERRED: a vehicle can be entered within the largest of its seats' EntryRadius from its centre.
 			// Settle: a note on the use key's entry test.
 			for (const core::gameplay::VehicleSeatDef &seat : def->seats) {

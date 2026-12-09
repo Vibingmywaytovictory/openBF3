@@ -613,6 +613,7 @@ void ServerVehicles::refresh_targets() {
 	targets_.clear();
 	pack_vehicles_.clear();
 	lock_candidates_.clear();
+	sweep_subjects_.clear();
 	for (size_t i = 0; i < vehicles_.size(); ++i) {
 		const ServerVehicle &v = vehicles_[i];
 		if (!v.live) {
@@ -641,6 +642,10 @@ void ServerVehicles::refresh_targets() {
 		lock.aim = hull_centre(i);
 		lock.occupied = t.crew_count > 0;
 		lock_candidates_.push_back(lock);
+		// SOURCE: notes R16-GD-tugs B2 and its checker (every server controllable is a sweep candidate, vehicles too,
+		// with its team and speed).
+		sweep_subjects_.push_back(sim::weapons::SweepSubject{ 0, v.team, hull(i).trans,
+				core::vec::length(state.body.linear_velocity), sim::weapons::SweepKind::Vehicle, uint16_t(i) });
 	}
 	refresh_obstacles();
 }

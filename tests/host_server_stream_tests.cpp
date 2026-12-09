@@ -26,9 +26,9 @@ namespace tt = bf3::test::tdm;
 
 namespace {
 
-constexpr uint64_t kTdmStreamHash = 0xb9e2e331f80f87d9ull;
+constexpr uint64_t kTdmStreamHash = 0x7e1ac1e3a3311e8bull;
 constexpr uint64_t kTdmStateHash = 0xd5a5403c9ccb28beull;
-constexpr uint64_t kDevStreamHash = 0x11493107954ebbc2ull;
+constexpr uint64_t kDevStreamHash = 0xcce4d046ac7430a9ull;
 constexpr uint64_t kDevStateHash = 0xa5a6d5ebd22c1673ull;
 
 struct StreamRecorder {

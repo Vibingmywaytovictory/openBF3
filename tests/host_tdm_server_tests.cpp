@@ -8923,6 +8923,169 @@ TEST_SUITE("host-gadgets-sweep") {
 	}
 }
 
+TEST_SUITE("host-gadgets-sweep-vehicle") {
+	TEST_CASE("gadgets: MP_007 ConquestSmall0: a recon's T-UGS radar-spots an enemy-driven Growler or VDV buggy that "
+			  "drives past it within 30 m (notes R16-GD-tugs B2, test vector 4), not while it stands; the vehicle's "
+			  "Radar row names the recon, reaches his client and ends after the vehicle stops") {
+		tdm::TdmLevel *level = tdm::load_conquest_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		const host::GunplayLevel &gl = *level->shared->gunplay;
+		const host::LevelVehicles &lv = *level->shared->vehicles;
+		std::unique_ptr<Match> m = start_match(*level, true, 149u, 0, 1);
+		tdm::ScriptedPeer &recon = m->join("recon");
+		tdm::ScriptedPeer &driver = m->join("driver");
+		recon.ready();
+		driver.ready();
+		REQUIRE(wait_in_round(*m));
+		const uint8_t rs = uint8_t(recon.slot()), ds = uint8_t(driver.slot());
+		const uint8_t team = m->rules().team_of(rs);
+		const uint8_t enemy = m->rules().team_of(ds);
+		REQUIRE(enemy != team);
+		const uint8_t gadget1 = uint8_t(core::gameplay::WeaponSlot::Gadget1);
+		const host::LoadoutKit *kit = gl.loadouts.kit(team, uint8_t(host::KitRole::Recon));
+		REQUIRE(kit != nullptr);
+		const auto tugs = std::find_if(kit->slots[gadget1].begin(), kit->slots[gadget1].end(),
+				[](const host::LoadoutItem &i) { return i.unlock == "weapons/gadgets/t-ugs/u_ugs"; });
+		REQUIRE(tugs != kit->slots[gadget1].end());
+		net::LoadoutRequest request;
+		request.kit = uint8_t(host::KitRole::Recon);
+		request.items[gadget1] = tugs->identifier;
+		m->server.on_receive(recon.peer(), net::kChannelReliable, net::encode_loadout_request(request));
+		m->ticks(1);
+		recon.spawn_request(uint8_t(host::KitRole::Recon));
+		driver.spawn_request(0);
+		REQUIRE(m->until([&] { return is_alive(m->state(rs)) && is_alive(m->state(ds)); }, 900));
+		const sim::CollisionWorld &w = *m->world;
+		VehicleWatch watch;
+		float latest_delay = 0.0f;
+		for (const host::LevelVehicleSpawner &s : lv.spawners) {
+			latest_delay = std::max(latest_delay, s.initial_spawn_delay);
+		}
+		for (uint32_t t = 0; t < sim::seconds_to_ticks(latest_delay) + 120u; ++t) {
+			m->tick();
+			watch.take(m->out, driver.peer());
+		}
+		std::vector<sim::Vec3> parked;
+		for (const net::VehicleWire &v : watch.latest) {
+			parked.push_back(v.state.body.com_position);
+		}
+		const net::VehicleWire *growler = nullptr;
+		sim::Vec3 sensor_at{}, recon_at{};
+		for (const net::VehicleWire &v : watch.latest) {
+			const host::LevelVehicleKind &kind = lv.kinds[lv.spawners[v.spawner].kind];
+			if ((kind.blueprint != "vehicles/growleritv/growleritv" &&
+						kind.blueprint != "vehicles/vdv_buggy/vdv_buggy") ||
+					!kind.spot_target.has_value() ||
+					!parked_upright(v.state.body.rotation, v.state.body.linear_velocity) ||
+					(v.team != 0 && v.team != enemy) ||
+					tdm::clear_run(w, v.state.body.com_position, v.state.body.rotation, parked, 40.0f) < 35.0f) {
+				continue;
+			}
+			const std::array<float, 2> f = heading_of(v.state.body.rotation);
+			const sim::Vec3 &c = v.state.body.com_position;
+			for (const float side : { 8.0f, -8.0f }) {
+				const sim::Vec3 s =
+						ground_at(w, c[0] + 15.0f * f[0] + side * f[1], c[2] + 15.0f * f[1] - side * f[0], c[1] + 5.0f);
+				const sim::Vec3 stand = ground_at(w, s[0] + 1.5f * f[1] * (side > 0 ? 1.0f : -1.0f),
+						s[2] - 1.5f * f[0] * (side > 0 ? 1.0f : -1.0f), c[1] + 5.0f);
+				if (std::fabs(s[1] - c[1]) < 2.0f && std::fabs(stand[1] - s[1]) < 0.3f &&
+						clear(w, add(stand, 0.0f, 1.6f, 0.0f), add(s, 0.0f, 0.2f, 0.0f)) &&
+						m->motor.fits_standing(stand)) {
+					growler = &v;
+					sensor_at = s;
+					recon_at = stand;
+					break;
+				}
+			}
+			if (growler != nullptr) {
+				break;
+			}
+		}
+		REQUIRE(growler != nullptr);
+		const uint16_t spawner = growler->spawner;
+		const host::LevelVehicleKind &kind = lv.kinds[lv.spawners[spawner].kind];
+		const sim::Vec3 com = growler->state.body.com_position;
+		const std::array<float, 2> f = heading_of(growler->state.body.rotation);
+		const sim::Vec3 beside = ground_at(
+				w, com[0] + 0.6f * kind.entry_radius * f[1], com[2] - 0.6f * kind.entry_radius * f[0], com[1] + 5.0f);
+		m->teleport(driver, beside, facing(beside, com));
+		m->teleport(recon, recon_at, facing(recon_at, sensor_at));
+		m->ticks(20);
+		bool fire = false;
+		uint32_t use = 0;
+		int8_t forward = 0;
+		m->scripts[0] = [&](sim::Tick p_tick, const sim::SoldierState &p_state) {
+			return aim_command(*m, p_tick, p_state, sensor_at, sim::Pose::Stand, select_and_fire(gadget1, fire));
+		};
+		m->scripts[1] = [&](sim::Tick p_tick, const sim::SoldierState &p_state) {
+			sim::Command c = sim::idle_command(p_tick, p_state.yaw, p_state.pitch, p_state.target_pose);
+			c.buttons |= use;
+			c.move_forward = forward;
+			return c;
+		};
+		const auto run = [&](uint32_t p_ticks) {
+			for (uint32_t t = 0; t < p_ticks; ++t) {
+				m->tick();
+				watch.take(m->out, driver.peer());
+			}
+		};
+		use = sim::buttons::kUse;
+		run(kUseLead);
+		use = 0;
+		REQUIRE(m->until(
+				[&] {
+					watch.take(m->out, driver.peer());
+					const net::VehicleWire *v = watch.of(spawner);
+					return v != nullptr && v->occupants[0] == ds;
+				},
+				60));
+		m->ticks(60);
+		const uint64_t deploys = m->server.gunplay()->gadget_stats().deploys;
+		fire = true;
+		REQUIRE(m->until([&] { return m->server.gunplay()->gadget_stats().deploys > deploys; }, 120));
+		fire = false;
+		const auto placed =
+				std::find_if(m->server.gunplay()->deployables().begin(), m->server.gunplay()->deployables().end(),
+						[&](const sw::Deployable &d) { return d.def == tugs->def && d.owner == rs; });
+		REQUIRE(placed != m->server.gunplay()->deployables().end());
+		REQUIRE(placed->resting);
+		const sim::Vec3 sensor = placed->position;
+		for (int i = 0; i < 150; ++i) {
+			m->ticks(1);
+			CHECK(m->server.vehicle_spot_row(spawner).state == sim::spotting::SpotState::None);
+		}
+		const uint64_t vehicle_spots = m->server.stats().spotting.vehicle_radar_spots;
+		forward = 127;
+		const sim::Tick started = m->now();
+		REQUIRE(m->until(
+				[&] { return m->server.vehicle_spot_row(spawner).state == sim::spotting::SpotState::Radar; }, 300));
+		const std::optional<sim::VehicleState> at = m->server.vehicle_state(spawner);
+		REQUIRE(at.has_value());
+		const float range = horizontal(at->body.com_position, sensor);
+		std::printf("t-ugs: the %s was radar-spotted %u ticks after it set off, %.1f m from the sensor at %.2f m/s\n",
+				kind.blueprint.c_str(), unsigned(m->now() - started), double(range),
+				double(speed_of(at->body.linear_velocity)));
+		CHECK(m->server.vehicle_spot_row(spawner).spotter == rs);
+		CHECK(range <= 30.0f);
+		CHECK(m->server.stats().spotting.vehicle_radar_spots > vehicle_spots);
+		m->ticks(2);
+		bool client_saw = false;
+		for (const net::SpotStates &s : recon.spot_states) {
+			for (const net::VehicleSpotRow &r : s.vehicles) {
+				client_saw = client_saw ||
+						(r.vehicle == spawner && r.state == sim::spotting::SpotState::Radar && r.spotter == rs);
+			}
+		}
+		CHECK_MESSAGE(client_saw, "the recon's client received the Growler's Radar row");
+		forward = 0;
+		REQUIRE(m->until(
+				[&] { return m->server.vehicle_spot_row(spawner).state == sim::spotting::SpotState::None; }, 600));
+		CHECK(m->rules().stats().runtime_faults == 0u);
+	}
+}
+
 TEST_SUITE("host-gunplay-m26") {
 	TEST_CASE("gadgets: an assault's slot 2 M26 MASS picked in CUSTOMIZE fires each of its rounds in a Metro match: "
 			  "buckshot and flechette 12 pellets of falloff damage, the frag round one pellet that detonates its "

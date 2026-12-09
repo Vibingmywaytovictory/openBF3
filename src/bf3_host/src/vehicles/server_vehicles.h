@@ -173,6 +173,7 @@ public:
 	std::span<const sim::weapons::LockCandidate> lock_candidates() const { return lock_candidates_; }
 	std::span<const sim::weapons::PainterSource> seat_painters() const { return seat_painters_; }
 	std::span<const sim::weapons::SweepSource> seat_sweeps() const { return seat_sweeps_; }
+	std::span<const sim::weapons::SweepSubject> sweep_subjects() const { return sweep_subjects_; }
 	bool hidden_crew(size_t p_slot) const;
 	const VehicleGunnery &gunnery() const { return gunnery_; }
 	void end_gunnery_interval() { gunnery_.end_snapshot_interval(); }
@@ -257,6 +258,7 @@ private:
 	std::vector<std::vector<SeatPainterDef>> kind_painters_;
 	std::vector<sim::weapons::PainterSource> seat_painters_;
 	std::vector<sim::weapons::SweepSource> seat_sweeps_;
+	std::vector<sim::weapons::SweepSubject> sweep_subjects_;
 	std::vector<VehicleStrike> strikes_;
 	std::vector<sim::weapons::DamageEvent> crew_kills_;
 	std::vector<sim::weapons::DamageEvent> run_overs_;

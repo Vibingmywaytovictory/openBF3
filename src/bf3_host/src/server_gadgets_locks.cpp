@@ -62,6 +62,10 @@ void ServerGadgets::set_seat_sweeps(std::span<const sw::SweepSource> p_seats) {
 	seat_sweeps_.assign(p_seats.begin(), p_seats.end());
 }
 
+void ServerGadgets::set_vehicle_sweep_subjects(std::span<const sw::SweepSubject> p_vehicles) {
+	vehicle_subjects_.assign(p_vehicles.begin(), p_vehicles.end());
+}
+
 void ServerGadgets::paint(const sim::CollisionWorld *p_world) {
 	sw::LockStepStats s;
 	painters_.step(

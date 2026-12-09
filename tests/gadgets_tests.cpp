@@ -1272,4 +1272,35 @@ TEST_SUITE("gadgets-unit") {
 			CHECK(hits.empty());
 		}
 	}
+
+	TEST_CASE("gadgets: a radar sweep's candidates are every controllable, so an enemy jeep moving past a T-UGS is "
+			  "swept as a vehicle (notes R16-GD-tugs B2, test vector 4) and a parked one is not") {
+		GadgetDef g;
+		g.kind = GadgetKind::RadarSweep;
+		g.def = 7;
+		g.sweep = RadarSweepDef{ 30.0f, seconds_to_units(2.0), 2.05f };
+		const std::vector<GadgetDef> defs{ g };
+		Deployable d;
+		d.id = 21;
+		d.def = 7;
+		d.team = 1;
+		d.owner = 4;
+		d.resting = true;
+		const std::vector<Deployable> live{ d };
+		const std::vector<SweepSubject> subjects{
+			{ 0, 2, Vec3{ 20.0f, 0.0f, 0.0f }, 11.1f, SweepKind::Vehicle, 12 },
+			{ 0, 2, Vec3{ 0.0f, 0.0f, 10.0f }, 0.0f, SweepKind::Vehicle, 13 },
+			{ 0, 1, Vec3{ 5.0f, 0.0f, 0.0f }, 11.1f, SweepKind::Vehicle, 14 },
+		};
+		RadarSweeps r;
+		std::vector<SweepHit> hits;
+		for (Tick t = 1; t <= 120; ++t) {
+			r.step(defs, live, subjects, hits);
+		}
+		REQUIRE(hits.size() == 1u);
+		CHECK(hits[0].kind == SweepKind::Vehicle);
+		CHECK(hits[0].vehicle == 12u);
+		CHECK(hits[0].owner == 4u);
+		CHECK(hits[0].sensor == 21u);
+	}
 }

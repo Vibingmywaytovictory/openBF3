@@ -67,6 +67,7 @@ struct SpottingDef {
 
 core::Result<SpotterDef> make_spotter_def(std::span<const std::pair<std::string, double>> p_spotting);
 core::Result<SpottingDef> make_spotting_def(const core::gameplay::SoldierDef &p_soldier);
+core::Result<std::optional<TargetDef>> make_target_def(std::span<const std::pair<std::string, double>> p_target);
 
 struct SpotTarget {
 	SpotState state = SpotState::None;

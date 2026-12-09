@@ -2075,6 +2075,23 @@ template <class A, MaybeConst<SpotStates> M> void serialize(A &r_a, M &r_m) {
 		serialize(r_a, r_m.rows[i]);
 		r_a.check("spot rows not ascending", [&] { return i == 0 || r_m.rows[i].slot > r_m.rows[i - 1].slot; });
 	}
+	uint64_t vehicles = r_m.vehicles.size();
+	r_a.varint(vehicles);
+	r_a.check("vehicle spot row count out of range",
+			[&] { return vehicles <= kMaxVehicleSpotRows && r_a.fits(vehicles * 27u); });
+	const size_t v = r_a.resize(r_m.vehicles, size_t(vehicles));
+	for (size_t i = 0; i < v && r_a.ok(); ++i) {
+		auto &row = r_m.vehicles[i];
+		r_a.bits(row.vehicle, 16);
+		r_a.bits(row.state, 3);
+		r_a.bits(row.spotter, 8);
+		r_a.check("vehicle spot row out of range", [&] {
+			return uint8_t(row.state) < sim::spotting::kSpotStateCount &&
+					(row.spotter < kMaxSlots || row.spotter == sim::spotting::kNoSpotter);
+		});
+		r_a.check("vehicle spot rows not ascending",
+				[&] { return i == 0 || r_m.vehicles[i].vehicle > r_m.vehicles[i - 1].vehicle; });
+	}
 }
 
 template <class A, MaybeConst<OrderNotice> M> void serialize(A &r_a, M &r_m) {

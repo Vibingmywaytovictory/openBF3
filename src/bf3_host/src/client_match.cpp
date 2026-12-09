@@ -70,9 +70,15 @@ bool ClientMatch::datagram(net::MessageType p_type, const net::NetSim::Datagram 
 			}
 			if (s->full) {
 				spots_ = kNoSpots;
+				vehicle_spots_ = {};
 			}
 			for (const net::SpotRow &row : s->rows) {
 				spots_[row.slot] = row;
+			}
+			for (const net::VehicleSpotRow &row : s->vehicles) {
+				if (row.vehicle < vehicle_spots_.size()) {
+					vehicle_spots_[row.vehicle] = row;
+				}
 			}
 			++spot_state_messages_;
 			return true;
@@ -259,6 +265,7 @@ void ClientMatch::publish(PresentationFrame &r_frame, bool p_have_own, uint32_t 
 	r_frame.tree_part_total = tree_part_total_;
 	r_frame.tree_parts = tree_parts_;
 	r_frame.spots = spots_;
+	r_frame.vehicle_spots = vehicle_spots_;
 	r_frame.own_order = own_order_;
 	r_frame.conquest_valid = conquest_valid_;
 	r_frame.conquest = conquest_;

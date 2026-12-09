@@ -6,6 +6,7 @@
 #include "bf3/core/gameplay/weapon_def.h"
 #include "bf3/core/result.h"
 #include "bf3/net/protocol.h"
+#include "bf3/sim/spotting.h"
 #include "bf3/sim/vehicle_model.h"
 #include "bf3/sim/vehicle_world.h"
 #include "bf3/sim/vehicles/run_over_rules.h"
@@ -73,6 +74,7 @@ struct LevelVehicleKind {
 	core::Vec3 interaction_offset{};
 	uint32_t item_hash = 0;
 	std::vector<LevelRadarSweep> radar_sweeps;
+	std::optional<sim::spotting::TargetDef> spot_target;
 };
 
 struct LevelVehicleSpawner {

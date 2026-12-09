@@ -212,6 +212,7 @@ public:
 	void set_lock_candidates(std::span<const sim::weapons::LockCandidate> p_candidates);
 	void set_seat_painters(std::span<const sim::weapons::PainterSource> p_seats);
 	void set_seat_sweeps(std::span<const sim::weapons::SweepSource> p_seats);
+	void set_vehicle_sweep_subjects(std::span<const sim::weapons::SweepSubject> p_vehicles);
 	const sim::weapons::LaserPainters &painters() const;
 	const sim::weapons::WeaponLockState &lock_state(uint8_t p_slot) const;
 	void set_vehicle_targets(std::span<const sim::vehicles::VehicleTarget> p_targets);

@@ -137,6 +137,7 @@ void ServerGadgets::step(sim::Tick p_tick, const sim::CollisionWorld *p_world,
 					sw::SweepSubject{ uint8_t(i), s.team, s.state->position, core::vec::length(s.state->velocity) });
 		}
 	}
+	sweep_subjects_.insert(sweep_subjects_.end(), vehicle_subjects_.begin(), vehicle_subjects_.end());
 	sweeps_.step(field_.defs(), field_.live(), seat_sweeps_, sweep_subjects_, sweep_hits_);
 	stats_.radar_sweeps = sweeps_.sweep_count();
 	stats_.sweep_hits += sweep_hits_.size();

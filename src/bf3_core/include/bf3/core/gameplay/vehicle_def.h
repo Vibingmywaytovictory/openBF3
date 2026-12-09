@@ -216,6 +216,7 @@ struct VehicleDef {
 	std::vector<uint16_t> unheld_parts;
 	std::vector<VehicleWeaponDef> weapons;
 	std::vector<VehicleRadarSweepDef> radar_sweeps;
+	std::vector<std::pair<std::string, double>> spotting_target;
 	size_t components = 0;
 
 	float max_zone_health() const;

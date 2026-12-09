@@ -49,6 +49,7 @@ private:
 	uint64_t tree_messages_ = 0;
 	uint64_t bad_tree_messages_ = 0;
 	std::array<net::SpotRow, net::kMaxSlots> spots_ = kNoSpots;
+	std::array<net::VehicleSpotRow, kMaxPresentedVehicles> vehicle_spots_{};
 	ReceivedOrder own_order_;
 	bool conquest_valid_ = false;
 	net::ConquestState conquest_;

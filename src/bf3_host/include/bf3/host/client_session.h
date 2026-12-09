@@ -340,6 +340,7 @@ struct PresentationFrame {
 	std::optional<net::OwnSeatWeapon> own_seat_weapon;
 	std::optional<uint16_t> own_enter_target;
 	std::array<net::SpotRow, net::kMaxSlots> spots = kNoSpots;
+	std::array<net::VehicleSpotRow, kMaxPresentedVehicles> vehicle_spots{};
 	ReceivedOrder own_order;
 	bool conquest_valid = false;
 	net::ConquestState conquest;

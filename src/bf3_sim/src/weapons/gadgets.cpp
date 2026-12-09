@@ -1012,7 +1012,7 @@ void LaserPainters::clear() {
 
 // SOURCE: notes R2-E1 radar sweep (team not 0 and not the sweeper's, within ControllableSweepRadius, at least
 // ControllableSpeedThreshold).
-// STAND-IN: only soldiers are swept and a MAV sweeps from where it was placed. Settle: vehicles and a flown MAV.
+// STAND-IN: a MAV sweeps from where it was placed. Settle: a flown MAV (notes R16-GD-mav A and C).
 bool sweeps(const RadarSweepDef &p_sweep, const Deployable &p_sensor, const SweepSubject &p_subject) {
 	return sweeps(p_sweep, p_sensor.position, p_sensor.team, p_subject);
 }
@@ -1063,7 +1063,7 @@ void RadarSweeps::step(std::span<const GadgetDef> p_defs, std::span<const Deploy
 		++sweeps_;
 		for (const SweepSubject &s : p_subjects) {
 			if (sweeps(sweep, source.position, source.team, s)) {
-				r_hits.push_back(SweepHit{ s.slot, source.owner, source.key });
+				r_hits.push_back(SweepHit{ s.slot, source.owner, source.key, s.kind, s.vehicle });
 			}
 		}
 	}

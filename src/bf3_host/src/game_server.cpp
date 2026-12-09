@@ -675,6 +675,8 @@ struct GameServer::Impl {
 		}
 	}
 
+	std::vector<uint8_t> vehicle_live;
+
 	const std::vector<uint8_t> &alive() {
 		alive_mask.assign(slots.size(), 0);
 		for (size_t i = 0; i < slots.size(); ++i) {
@@ -689,8 +691,13 @@ struct GameServer::Impl {
 			return;
 		}
 		spotting.step(sim::kTickSeconds, alive());
+		spotting.step_vehicles(sim::kTickSeconds, vehicles_live());
 		for (const sim::weapons::SweepHit &h : combat.gunplay()->take_sweep_hits()) {
-			spotting.radar(h.target, h.owner, alive_mask);
+			if (h.kind == sim::weapons::SweepKind::Vehicle) {
+				spotting.radar_vehicle(h.vehicle, h.owner, vehicle_live);
+			} else {
+				spotting.radar(h.target, h.owner, alive_mask);
+			}
 		}
 		blast_spotting(*g);
 		step_bot_spotters(g->level().soldier);
@@ -710,6 +717,15 @@ struct GameServer::Impl {
 				spotting.set_low_ammo(uint8_t(i), alive_mask[i] != 0 && soldier_low_ammo(*g, uint8_t(i), need));
 			}
 		}
+	}
+
+	const std::vector<uint8_t> &vehicles_live() {
+		const std::span<const ServerVehicle> v = vehicles.vehicles();
+		vehicle_live.assign(v.size(), 0);
+		for (size_t i = 0; i < v.size(); ++i) {
+			vehicle_live[i] = v[i].live ? 1 : 0;
+		}
+		return vehicle_live;
 	}
 
 	uint8_t spot_team(size_t p_slot) const {
@@ -1217,6 +1233,13 @@ core::Status GameServer::Impl::init_gameplay() {
 		return core::error_at("GameServer", spotting_def.error());
 	}
 	spotting.configure(slots.size(), *spotting_def);
+	std::vector<std::optional<sim::spotting::TargetDef>> vehicle_spots;
+	if (const LevelVehicles *lv = vehicles.level()) {
+		for (const LevelVehicleSpawner &s : lv->spawners) {
+			vehicle_spots.push_back(s.kind < lv->kinds.size() ? lv->kinds[s.kind].spot_target : std::nullopt);
+		}
+	}
+	spotting.configure_vehicles(std::move(vehicle_spots));
 	view.set_spotting(&spotting);
 	std::vector<FlyBy> fly_by;
 	for (const core::gameplay::WeaponDef &d : config.level->gunplay->defs) {
@@ -1249,6 +1272,7 @@ void GameServer::Impl::step_rules(sim::Tick p_tick) {
 		combat.gunplay()->set_lock_candidates(vehicles.lock_candidates());
 		combat.gunplay()->set_seat_painters(vehicles.seat_painters());
 		combat.gunplay()->set_seat_sweeps(vehicles.seat_sweeps());
+		combat.gunplay()->set_vehicle_sweep_subjects(vehicles.sweep_subjects());
 		combat.resolve(p_tick, slots, soldiers, combat_log,
 				[&](const sim::weapons::HitTargetProvider &p_targets,
 						std::vector<sim::weapons::DamageEvent> &r_damage) {
@@ -1315,6 +1339,14 @@ net::SpotRow GameServer::spot_row(uint8_t p_slot) const {
 		return net::SpotRow{ p_slot };
 	}
 	return m.spotting.row(p_slot);
+}
+
+net::VehicleSpotRow GameServer::vehicle_spot_row(uint16_t p_vehicle) const {
+	const Impl &m = *impl_;
+	if (!m.combat.on() || m.spotting.vehicle_target(p_vehicle) == nullptr) {
+		return net::VehicleSpotRow{ p_vehicle };
+	}
+	return m.spotting.vehicle_row(p_vehicle);
 }
 
 const ServerView &GameServer::view() const {

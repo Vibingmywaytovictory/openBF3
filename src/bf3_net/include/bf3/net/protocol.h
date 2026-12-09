@@ -27,7 +27,7 @@
 
 namespace bf3::net {
 
-inline constexpr uint16_t kProtocolVersion = 26;
+inline constexpr uint16_t kProtocolVersion = 27;
 inline constexpr uint8_t kChannelUnreliable = 0;
 inline constexpr uint8_t kChannelReliable = 1;
 inline constexpr uint8_t kChannelBulk = 2;
@@ -904,10 +904,20 @@ struct SpotRow {
 	bool operator==(const SpotRow &) const = default;
 };
 
+struct VehicleSpotRow {
+	uint16_t vehicle = 0;
+	sim::spotting::SpotState state = sim::spotting::SpotState::None;
+	uint8_t spotter = sim::spotting::kNoSpotter;
+
+	bool operator==(const VehicleSpotRow &) const = default;
+};
+inline constexpr size_t kMaxVehicleSpotRows = 1024;
+
 struct SpotStates {
 	sim::Tick server_tick = 0;
 	bool full = false;
 	std::vector<SpotRow> rows;
+	std::vector<VehicleSpotRow> vehicles;
 };
 
 struct OrderNotice {

@@ -1058,6 +1058,10 @@ void Gunplay::set_seat_sweeps(std::span<const sw::SweepSource> p_seats) {
 	impl_->gadgets->set_seat_sweeps(p_seats);
 }
 
+void Gunplay::set_vehicle_sweep_subjects(std::span<const sw::SweepSubject> p_vehicles) {
+	impl_->gadgets->set_vehicle_sweep_subjects(p_vehicles);
+}
+
 const sw::LaserPainters &Gunplay::painters() const {
 	return impl_->gadgets->painters();
 }

@@ -2186,12 +2186,12 @@ void append_v2_samples(std::vector<std::pair<std::string, std::vector<uint8_t>>>
 
 TEST_SUITE("net-proto") {
 	TEST_CASE("proto v2: version, message types and the bounds") {
-		CHECK(net::kProtocolVersion == 26);
+		CHECK(net::kProtocolVersion == 27);
 		for (const uint8_t t : { uint8_t(3), uint8_t(4), uint8_t(23), uint8_t(24) }) {
 			CHECK(net::peek_type(std::span<const uint8_t>(&t, 1)).has_value());
 		}
-		CHECK(net::Hello{}.protocol == 26);
-		CHECK(net::MatchInfo{}.protocol == 26);
+		CHECK(net::Hello{}.protocol == 27);
+		CHECK(net::MatchInfo{}.protocol == 27);
 	}
 
 	TEST_CASE("proto v2: MatchInfo, Spawned, KitSelect and the new Debug kinds round trip; out-of-range values are refused") {
@@ -4571,7 +4571,7 @@ TEST_SUITE("net-proto") {
 		const std::vector<uint8_t> bytes = net::encode_kick(kick);
 		const std::optional<std::string> v3 = decode_kick_v3(bytes);
 		REQUIRE(v3.has_value());
-		CHECK(*v3 == "protocol 3 (server 26)");
+		CHECK(*v3 == "protocol 3 (server 27)");
 		auto v4 = net::decode_kick(bytes);
 		REQUIRE(v4);
 		CHECK(v4->code == net::KickReason::Protocol);
@@ -4964,8 +4964,8 @@ TEST_SUITE("net-proto") {
 			{ "Snapshot", 369, 0xf4d11d1ba495dcd7ull, 0 },
 			{ "Snapshot (no own)", 20, 0xa85c8a910ea8826bull, 0 },
 			{ "CommandPacket", 58, 0x0561e87f8ae9a655ull, 0 },
-			{ "Hello", 20, 0x0b4fb3d9cab0a262ull, 0 },
-			{ "MatchInfo", 126, 0x774d120c678ccaf5ull, 0 },
+			{ "Hello", 20, 0x4e94dc53314aecbdull, 0 },
+			{ "MatchInfo", 126, 0x66899773b17889e6ull, 0 },
 			{ "Ready", 34, 0x50302cdf0f51bcb5ull, 0 },
 			{ "Spawned", 98, 0xededd38e508ae170ull, 0 },
 			{ "Loading", 11, 0x6d0d37720d72edd7ull, 0 },
@@ -4980,7 +4980,7 @@ TEST_SUITE("net-proto") {
 			{ "KitSelect", 3, 0xa9266a18e1c669aaull, 0 },
 			{ "Debug (SpawnTarget)", 30, 0xbf53c23636c9b9efull, 0 },
 			{ "DebugReport (v2)", 916, 0x96c7d88e9f753c21ull, 0 },
-			{ "MatchInfo (v2)", 94, 0x81aa327d74a48797ull, 0 },
+			{ "MatchInfo (v2)", 94, 0xb2065bc78574d3fcull, 0 },
 			{ "Spawned (v2)", 98, 0x162518e4063b3b7eull, 0 },
 			{ "MatchState", 42, 0x6e8a7b2bfcb229a0ull, 0 },
 			{ "PlayerList (full)", 217, 0x8ad8a19f7b621f12ull, 0 },
@@ -4989,7 +4989,7 @@ TEST_SUITE("net-proto") {
 			{ "SuicideRequest", 1, 0xaf63d14c8601d9dbull, 0 },
 			{ "LoadoutRequest", 54, 0xbff00e287a388828ull, 0 },
 			{ "CombatEvents (v3)", 155, 0x9f7f53d8f829a3cdull, 0 },
-			{ "MatchInfo (v3)", 94, 0x1047c22dbdceb1c7ull, 0 },
+			{ "MatchInfo (v3)", 94, 0x2ac44aa1d8747f20ull, 0 },
 			{ "Spawned (v3 revived)", 98, 0x3d9fcb634f1be936ull, 0 },
 			{ "SoldierGear", 20, 0xfa6162cd1bdf3cf3ull, 0 },
 			{ "Mismatch", 2, 0x07c26e07b48c3c08ull, 0 },
@@ -5001,14 +5001,14 @@ TEST_SUITE("net-proto") {
 			{ "LogicDelta", 13, 0xb406185960cdf447ull, 0 },
 			{ "SquadRequest", 4, 0x339b5db77a00fa9bull, 0 },
 			{ "SquadOrder", 18, 0x786f0a82bee37cb8ull, 0 },
-			{ "MatchInfo (v4)", 157, 0xbc3681ba25b43a2dull, 0 },
+			{ "MatchInfo (v4)", 157, 0x3d833fadad98f75cull, 0 },
 			{ "Ready (v4 digests)", 82, 0x52d9ba4d4bfcaf1eull, 0 },
 			{ "Kick (v4 reason)", 25, 0xc256cbdc95a2f23cull, 0 },
 			{ "PlayerList (v4 squads)", 89, 0x1f220dc607e2158aull, 0 },
 			{ "Deployables (v6)", 44, 0x31464dca16626048ull, 0 },
 			{ "SpotRequest (v9)", 6, 0xc688b6c47201944full, 0 },
 			{ "OrderRequest (v9)", 3, 0xe7189017e2f77d38ull, 0 },
-			{ "SpotStates (v9)", 14, 0xa2c912bf59e26278ull, 0 },
+			{ "SpotStates (v9)", 15, 0x7e0d5325bbad51e8ull, 0 },
 			{ "OrderNotice (v9)", 3, 0xf5bd1717ea80524bull, 0 },
 			{ "ConquestState (v11)", 61, 0x026a78587b1a83a7ull, 0 },
 			{ "SpawnAnswer (v11)", 3, 0x4e7b94181d5e21b6ull, 0 },
@@ -5096,7 +5096,7 @@ TEST_SUITE("net-proto") {
 		CHECK(bad([](net::Deployables &r) { r.removed[0] = 0; }));
 		CHECK(bad([](net::Deployables &r) { r.removed.assign(net::kMaxDeployablesPerMessage + 1, 4); }));
 		CHECK(net::peek_type(net::encode_deployables(m)) == net::MessageType::Deployables);
-		CHECK(net::kProtocolVersion == 26);
+		CHECK(net::kProtocolVersion == 27);
 	}
 
 	TEST_CASE("proto v9: spot and order requests, spot states and order notices round-trip and refuse what is out of "
@@ -5142,6 +5142,18 @@ TEST_SUITE("net-proto") {
 		CHECK(bad([](net::SpotStates &r) { r.rows[1].slot = 1; }));
 		CHECK(bad([](net::SpotStates &r) { r.rows[0].state = sp::SpotState(5); }));
 		CHECK(bad([](net::SpotStates &r) { r.rows[0].spotter = 200; }));
+		net::SpotStates vs;
+		vs.vehicles = { { 3, sp::SpotState::Radar, 4 }, { 40, sp::SpotState::Unspottable, sp::kNoSpotter },
+			{ 1023, sp::SpotState::None, sp::kNoSpotter } };
+		const auto vehicle_states = net::decode_spot_states(net::encode_spot_states(vs));
+		REQUIRE(vehicle_states.ok());
+		CHECK(vehicle_states->vehicles == vs.vehicles);
+		CHECK(vehicle_states->rows.empty());
+		CHECK(bad([](net::SpotStates &r) {
+			r.vehicles = { { 9, sp::SpotState::Radar, 1 }, { 9, sp::SpotState::None, 1 } };
+		}));
+		CHECK(bad([](net::SpotStates &r) { r.vehicles = { { 2, sp::SpotState(5), 1 } }; }));
+		CHECK(bad([](net::SpotStates &r) { r.vehicles = { { 2, sp::SpotState::Radar, 200 } }; }));
 		const auto notice = net::decode_order_notice(net::encode_order_notice({ cm::OrderType::RequestAmmo, 127 }));
 		REQUIRE(notice.ok());
 		CHECK(notice->order == cm::OrderType::RequestAmmo);
@@ -5149,7 +5161,7 @@ TEST_SUITE("net-proto") {
 		CHECK_FALSE(net::decode_order_notice(net::encode_order_notice({ cm::OrderType::Count, 1 })).ok());
 		CHECK(net::peek_type(net::encode_order_notice({ cm::OrderType::RequestAmmo, 1 })) ==
 				net::MessageType::OrderNotice);
-		CHECK(net::kProtocolVersion == 26);
+		CHECK(net::kProtocolVersion == 27);
 	}
 
 	TEST_CASE("proto v11: ConquestState carries tickets, bleed, every capture point, the own return tick and the "
@@ -5197,12 +5209,12 @@ TEST_SUITE("net-proto") {
 		CHECK_FALSE(net::spawn_choice_is_flag(uint8_t(net::kSpawnChoiceFlag + net::kMaxConquestPoints)));
 		CHECK_FALSE(net::spawn_choice_is_flag(net::kSpawnChoiceBeacon));
 		CHECK_FALSE(net::spawn_choice_is_flag(4));
-		CHECK(net::kProtocolVersion == 26);
+		CHECK(net::kProtocolVersion == 27);
 	}
 
 	TEST_CASE("proto: golden bytes of the encoders' clamp, cut and drop paths") {
 		static constexpr GoldenPin kPins[] = {
-			{ "Hello (name cut inside a code point)", 43, 0x63b592fc9ea3818aull, 0 },
+			{ "Hello (name cut inside a code point)", 43, 0xdcefe046f77ca243ull, 0 },
 			{ "Kick (reason cut at 2048 bytes)", 2051, 0x028412f145ceb5d9ull, 0 },
 			{ "Loading (permille above 1000)", 11, 0xd2694e25edbe818full, 0 },
 			{ "Bye", 1, 0xaf63cb4c8601cfa9ull, 0 },

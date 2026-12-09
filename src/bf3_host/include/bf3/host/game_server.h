@@ -148,6 +148,8 @@ struct SpottingStats {
 	uint64_t presses = 0;
 	uint64_t blast_unspots = 0;
 	uint64_t blast_spots = 0;
+	uint64_t vehicle_radar_spots = 0;
+	uint64_t vehicle_blast_unspots = 0;
 };
 
 struct GameServerStats {
@@ -255,6 +257,7 @@ public:
 	bool request_focus_order(uint8_t p_slot, uint32_t p_marker);
 	void request_loadout(uint8_t p_slot, const net::LoadoutRequest &p_request);
 	net::SpotRow spot_row(uint8_t p_slot) const;
+	net::VehicleSpotRow vehicle_spot_row(uint16_t p_vehicle) const;
 
 	bool level_ended() const;
 	void restart_round();

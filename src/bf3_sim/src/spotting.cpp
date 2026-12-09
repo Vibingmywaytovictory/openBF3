@@ -67,17 +67,29 @@ core::Result<SpottingDef> make_spotting_def(const core::gameplay::SoldierDef &p_
 		out.spotter = *spotter;
 		out.spotter_present = true;
 	}
-	if (!excluded(p_soldier.spotting_target)) {
-		TargetDef &t = out.target;
-		const Bound bounds[] = { { "ActiveSpottedTime", 3600.0, &t.active_time },
-			{ "PassiveSpottedTime", 3600.0, &t.passive_time },
-			{ "ActiveSpottedTimeMultiplier", 100.0, &t.active_multiplier },
-			{ "PassiveSpottedTimeMultiplier", 100.0, &t.passive_multiplier },
-			{ "SpotOnFireMultiplier", 100.0, &t.on_fire_multiplier } };
-		BF3_TRY(read_bounds("SpottingTargetComponentData", p_soldier.spotting_target, bounds));
+	core::Result<std::optional<TargetDef>> target = make_target_def(p_soldier.spotting_target);
+	if (!target) {
+		return target.error();
+	}
+	if (*target) {
+		out.target = **target;
 		out.target_present = true;
 	}
 	return out;
+}
+
+core::Result<std::optional<TargetDef>> make_target_def(std::span<const std::pair<std::string, double>> p_target) {
+	if (excluded(p_target)) {
+		return std::optional<TargetDef>();
+	}
+	TargetDef t;
+	const Bound bounds[] = { { "ActiveSpottedTime", 3600.0, &t.active_time },
+		{ "PassiveSpottedTime", 3600.0, &t.passive_time },
+		{ "ActiveSpottedTimeMultiplier", 100.0, &t.active_multiplier },
+		{ "PassiveSpottedTimeMultiplier", 100.0, &t.passive_multiplier },
+		{ "SpotOnFireMultiplier", 100.0, &t.on_fire_multiplier } };
+	BF3_TRY(read_bounds("SpottingTargetComponentData", p_target, bounds));
+	return std::optional<TargetDef>(t);
 }
 
 // SOURCE: notes Q11 B (ignored when Unspottable or already Active, ActiveSpottedTime x its multiplier).

@@ -130,6 +130,51 @@ void ServerSpotting::blast(
 	}
 }
 
+void ServerSpotting::configure_vehicles(std::vector<std::optional<sp::TargetDef>> p_defs) {
+	vehicle_defs_ = std::move(p_defs);
+	vehicle_targets_.assign(vehicle_defs_.size(), sp::SpotTarget{});
+	vehicle_sent_.assign(vehicle_defs_.size(), net::VehicleSpotRow{});
+	for (size_t i = 0; i < vehicle_sent_.size(); ++i) {
+		vehicle_sent_[i].vehicle = uint16_t(i);
+	}
+}
+
+// SOURCE: notes R16-GD-tugs B3 (a swept controllable's spotting target takes the Radar spot as a soldier's does).
+void ServerSpotting::radar_vehicle(uint16_t p_vehicle, uint8_t p_spotter, std::span<const uint8_t> p_live) {
+	if (p_vehicle >= vehicle_targets_.size() || !vehicle_defs_[p_vehicle] || p_vehicle >= p_live.size() ||
+			p_live[p_vehicle] == 0) {
+		return;
+	}
+	stats_.vehicle_radar_spots += sp::apply_radar(vehicle_targets_[p_vehicle], *vehicle_defs_[p_vehicle], p_spotter,
+										  sp::kRadarSweepSpottedTime)
+			? 1u
+			: 0u;
+}
+
+// SOURCE: notes R16-GD-smoke B3 and its checker (controllables in the blast's list with a spotting target, vehicles
+// too; the shooter's team equal to the vehicle's makes it Unspottable).
+void ServerSpotting::blast_vehicle(
+		const SpotBlast &p_blast, uint16_t p_vehicle, uint8_t p_team, std::span<const uint8_t> p_live) {
+	if (p_vehicle >= vehicle_targets_.size() || !vehicle_defs_[p_vehicle] || p_vehicle >= p_live.size() ||
+			p_live[p_vehicle] == 0 || (!p_blast.spotting.unspots && !p_blast.spotting.spots)) {
+		return;
+	}
+	if (sp::apply_explosion(vehicle_targets_[p_vehicle], *vehicle_defs_[p_vehicle], p_blast.spotting, p_blast.shooter,
+				p_team == p_blast.team)) {
+		stats_.vehicle_blast_unspots += vehicle_targets_[p_vehicle].state == sp::SpotState::Unspottable ? 1u : 0u;
+	}
+}
+
+void ServerSpotting::step_vehicles(float p_dt, std::span<const uint8_t> p_live) {
+	for (size_t i = 0; i < vehicle_targets_.size(); ++i) {
+		if (i >= p_live.size() || p_live[i] == 0) {
+			vehicle_targets_[i] = sp::SpotTarget{};
+			continue;
+		}
+		sp::step_target(vehicle_targets_[i], p_dt);
+	}
+}
+
 std::optional<OrderDelivery> ServerSpotting::order(
 		uint8_t p_issuer, const net::OrderRequest &p_request, std::span<const uint8_t> p_alive) {
 	++stats_.order_requests;
@@ -276,7 +321,14 @@ std::optional<net::SpotStates> ServerSpotting::take_changes(sim::Tick p_tick) {
 			sent_[i] = now;
 		}
 	}
-	if (out.rows.empty()) {
+	for (size_t i = 0; i < vehicle_targets_.size(); ++i) {
+		const net::VehicleSpotRow now = vehicle_row(uint16_t(i));
+		if (now != vehicle_sent_[i]) {
+			out.vehicles.push_back(now);
+			vehicle_sent_[i] = now;
+		}
+	}
+	if (out.rows.empty() && out.vehicles.empty()) {
 		return std::nullopt;
 	}
 	++stats_.state_messages;
@@ -290,7 +342,14 @@ net::SpotStates ServerSpotting::full(sim::Tick p_tick) const {
 	for (size_t i = 0; i < targets_.size(); ++i) {
 		out.rows.push_back(row(uint8_t(i)));
 	}
+	for (size_t i = 0; i < vehicle_targets_.size(); ++i) {
+		out.vehicles.push_back(vehicle_row(uint16_t(i)));
+	}
 	return out;
 }
 
+net::VehicleSpotRow ServerSpotting::vehicle_row(uint16_t p_vehicle) const {
+	const sp::SpotTarget &t = vehicle_targets_[p_vehicle];
+	return net::VehicleSpotRow{ p_vehicle, t.state, t.state == sp::SpotState::None ? sp::kNoSpotter : t.spotter };
+}
 }

@@ -291,17 +291,23 @@ private:
 	std::vector<PainterSource> sources_;
 };
 
+enum class SweepKind : uint8_t { Soldier = 0, Vehicle = 1 };
+
 struct SweepSubject {
 	uint8_t slot = 0;
 	uint8_t team = 0;
 	Vec3 position{};
 	float speed = 0;
+	SweepKind kind = SweepKind::Soldier;
+	uint16_t vehicle = 0;
 };
 
 struct SweepHit {
 	uint8_t target = 0;
 	uint8_t owner = 0;
 	uint32_t sensor = 0;
+	SweepKind kind = SweepKind::Soldier;
+	uint16_t vehicle = 0;
 };
 
 struct SweepSource {
