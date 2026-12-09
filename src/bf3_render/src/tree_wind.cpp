@@ -181,6 +181,20 @@ void TreeSim::break_stem(uint32_t p_node) {
 	}
 }
 
+// SOURCE: notes R15-VG-split S4d: a split's joint keeps its own matrix and is driven by the upper piece, and the
+// parents of the old base and of the joint turn rigid.
+void TreeSim::split(uint32_t p_base, uint32_t p_joint) {
+	if (p_base == 0 || p_joint == 0 || p_base >= rig_->bones() || p_joint >= rig_->bones()) {
+		return;
+	}
+	states_[p_base] |= kTreeNodePhysics | kTreeNodeFrozen;
+	states_[p_joint] |= kTreeNodePhysics | kTreeNodeFrozen;
+	rigid_[p_base] = 1;
+	rigid_[p_joint] = 1;
+	rigid_[size_t(rig_->parents[p_base])] = 1;
+	rigid_[size_t(rig_->parents[p_joint])] = 1;
+}
+
 void TreeSim::drive(uint32_t p_node, const Transform &p_frame) {
 	if (p_node < frames_.size() && has(p_node, kTreeNodePhysics)) {
 		frames_[p_node] = p_frame;
@@ -416,6 +430,7 @@ TreeForest::TreeForest(std::vector<std::shared_ptr<const TreeRig>> p_rigs, std::
 	// the registration reads (notes R15-VG-cull R1) traced to its mesh field.
 	cull_ = bounds_;
 	drives_.resize(trees_.size());
+	uprooted_.assign(trees_.size(), 0);
 }
 
 // STAND-IN: a broken tree's cull sphere grows by twice its rest nodes' half diagonal to keep a fallen piece drawn and
@@ -449,6 +464,31 @@ void TreeForest::rip_tree(size_t p_tree, uint32_t p_node) {
 				states_[p_tree].sim->rip(p_node);
 			}
 		}
+	}
+}
+
+void TreeForest::split_tree(size_t p_tree, uint32_t p_base, uint32_t p_joint) {
+	if (p_tree >= trees_.size()) {
+		return;
+	}
+	for (const Drive &d : drives_[p_tree]) {
+		if (d.node == p_joint) {
+			return;
+		}
+	}
+	drives_[p_tree].push_back(Drive{ p_joint, false, p_base });
+	if (states_[p_tree].sim != nullptr) {
+		states_[p_tree].sim->split(p_base, p_joint);
+	}
+}
+
+void TreeForest::uproot_tree(size_t p_tree) {
+	if (p_tree >= trees_.size() || uprooted_[p_tree] != 0) {
+		return;
+	}
+	uprooted_[p_tree] = 1;
+	if (states_[p_tree].sim != nullptr) {
+		states_[p_tree].sim->uproot();
 	}
 }
 
@@ -491,10 +531,17 @@ std::optional<size_t> TreeForest::tree_at(const Vec3 &p_point) const {
 void TreeForest::replay(size_t p_tree) {
 	TreeSim &sim = *states_[p_tree].sim;
 	for (const Drive &d : drives_[p_tree]) {
-		sim.break_stem(d.node);
+		if (d.split_from) {
+			sim.split(*d.split_from, d.node);
+		} else {
+			sim.break_stem(d.node);
+		}
 		if (d.ripped) {
 			sim.rip(d.node);
 		}
+	}
+	if (uprooted_[p_tree] != 0) {
+		sim.uproot();
 	}
 }
 

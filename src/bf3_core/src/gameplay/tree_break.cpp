@@ -35,6 +35,48 @@ Transform placed_frame(const level::LevelTransform &p_placement) {
 	return Transform{ vec::scale(r.right, s), vec::scale(r.up, s), vec::scale(r.forward, s), p_placement.trans };
 }
 
+// SOURCE: notes R15-VG-split S1e and S4d: a piece is a box on its base node's rest frame, from the base plus b up to
+// the tip node, half width StemPhysicsWidth x s, and the base node rides its stored offset from the box.
+// INFERRED: heights are taken from the true rest positions, which the note allows in place of the code's own
+// construction (h 2.3725 against 2.4588 on the beech). Settle: the rest position construction re-read.
+void piece_box(const TreeRig &p_rig, const TreeBreakData &p_data, const level::LevelTransform &p_placement,
+		uint32_t p_base, uint32_t p_tip, bool p_hinge, TreePartBox &r_box, Transform &r_node_from_part) {
+	const float s = placed_scale(p_placement);
+	const Transform rotation = placed_rotation(p_placement);
+	const Vec3 &at = p_placement.trans;
+	const float r = p_data.stem_physics_width * s;
+	const Transform &rest = p_rig.rest_frames[p_base];
+	const Vec3 base{ 0.0f, p_hinge ? kTreeHingePartBase : kTreePartBase, 0.0f };
+	const Vec3 lift{ 0.0f, p_hinge ? kTreeHingeBaseLift : 0.0f, 0.0f };
+	const float top_y = vec::dot(vec::sub(p_rig.rest[p_tip].trans, p_rig.rest[p_base].trans), rest.up);
+	const float base_y = vec::dot(vec::sub(lift, base), rest.up);
+	const float h = s * 0.5f * (top_y - base_y);
+	const Vec3 up = rotation.transform_vector(rest.up);
+	const Vec3 origin =
+			vec::add(at, rotation.transform_vector(vec::scale(vec::add(p_rig.rest[p_base].trans, base), s)));
+	r_box.frame = Transform{ rotation.transform_vector(rest.right), up, rotation.transform_vector(rest.forward),
+		vec::add(origin, vec::scale(up, h)) };
+	r_box.half_extents = Vec3{ r, h, r };
+	r_box.max_angular_velocity = h > 0.0f
+			? std::clamp(kTreePartAngularReach / h, kTreePartAngularLow, kTreePartAngularHigh)
+			: kTreePartAngularHigh;
+	r_box.linear_damping = kTreePartLinearDamping;
+	r_box.simulated = true;
+	const Transform node_rest{ rotation.transform_vector(rest.right), up, rotation.transform_vector(rest.forward),
+		vec::add(at, rotation.transform_vector(vec::scale(p_rig.rest[p_base].trans, s))) };
+	r_node_from_part = r_box.frame.inverse().then_inner(node_rest);
+}
+
+uint32_t top_stem(const TreeRig &p_rig, uint32_t p_from, std::span<const uint8_t> p_nodes) {
+	uint32_t top = p_from;
+	for (uint32_t i = p_from + 1; i < p_rig.stem_bones && i < p_rig.bones(); ++i) {
+		if (i < p_nodes.size() && (p_nodes[i] & tree_node::kKeepOwnMatrix) != 0) {
+			break;
+		}
+		top = i;
+	}
+	return top;
+}
 }
 
 // SOURCE: notes R15-VG-billboard H1 and its checker: node 0 keeps 1; stem nodes take StemHitpoints, first-level
@@ -185,6 +227,88 @@ void TreeDamage::apply_break(uint32_t p_node) {
 	nodes_[p_node] |= tree_node::kKeepOwnMatrix | tree_node::kPhysicsDriven;
 }
 
+// SOURCE: notes R15-VG-split S4b and its checker: the short-base stem node nearest the hit above a single-child stem
+// base, the record copy's quirk, and the joint's validity tests.
+std::optional<uint32_t> TreeDamage::split_joint(uint32_t p_base, const Vec3 &p_model_point) const {
+	const TreeRig &r = *rig_;
+	if (p_base == 0 || p_base >= r.bones() || r.stem[p_base] == 0 || r.children[p_base].size() > 1 ||
+			r.children[p_base].empty()) {
+		return std::nullopt;
+	}
+	uint32_t end = r.stem_bones;
+	for (uint32_t i = p_base + 1; i < r.stem_bones && i < r.bones(); ++i) {
+		if ((nodes_[i] & tree_node::kKeepOwnMatrix) != 0) {
+			end = i;
+			break;
+		}
+	}
+	uint32_t joint = r.children[p_base][0];
+	float best = kTreeJointSearchStart;
+	for (uint32_t i = joint; i + 1 < end && i < r.bones(); ++i) {
+		if ((nodes_[i] & tree_node::kShortBase) == 0) {
+			continue;
+		}
+		const Vec3 d = vec::sub(r.rest[i].trans, p_model_point);
+		const float distance = vec::dot(d, d);
+		if (distance < best) {
+			best = distance;
+			joint = i;
+		}
+	}
+	if (r.children[joint].size() == 1) {
+		const uint32_t child = r.children[joint][0];
+		if ((nodes_[child] & tree_node::kShortBase) != 0 && (nodes_[child] & tree_node::kKeepOwnMatrix) == 0 &&
+				child < r.stem_bones) {
+			joint = child;
+		}
+	}
+	const bool valid = (nodes_[joint] & tree_node::kPhysicsDriven) == 0 && r.stem[joint] != 0 &&
+			(nodes_[joint] & tree_node::kShortBase) != 0 && !r.children[joint].empty() && joint != p_base &&
+			joint + 1 < r.stem_bones;
+	return valid ? std::optional<uint32_t>(joint) : std::nullopt;
+}
+
+// SOURCE: notes R13-VG-nodes N6 checker: the count is 0 unless the piece's base is a STEM node with one child, else the
+// stem positions after it up to StemBoneCount - 1 or a frozen node; a rip needs fewer than 5.
+// INFERRED: StemBoneCount - 1 itself counts. Settle: the helper's bound re-read.
+bool TreeDamage::rip_allowed(uint32_t p_base) const {
+	const TreeRig &r = *rig_;
+	if (p_base >= r.bones()) {
+		return false;
+	}
+	uint32_t count = 0;
+	if (r.stem[p_base] != 0 && r.children[p_base].size() == 1) {
+		for (uint32_t i = p_base + 1; i < r.stem_bones && i < r.bones(); ++i) {
+			if ((nodes_[i] & tree_node::kKeepOwnMatrix) != 0) {
+				break;
+			}
+			++count;
+		}
+	}
+	return count < kTreeRipStemLimit;
+}
+
+// SOURCE: notes R15-VG-split S4d: the joint keeps its own matrix and is driven by the upper piece.
+void TreeDamage::apply_split(uint32_t p_base, uint32_t p_joint) {
+	if (p_base >= rig_->bones() || p_joint >= rig_->bones()) {
+		return;
+	}
+	nodes_[p_base] |= tree_node::kKeepOwnMatrix | tree_node::kPhysicsDriven;
+	nodes_[p_joint] |= tree_node::kKeepOwnMatrix | tree_node::kPhysicsDriven;
+}
+
+// SOURCE: notes R13-VG-nodes N5 and R15-VG-split S6: a tree with break parts whose root part is hit uproots once:
+// node 1 keeps its own matrix and any hinge lets go.
+bool TreeDamage::uproot() {
+	if (uprooted_ || breaks_.empty() || rig_->bones() < 2 || (nodes_[1] & tree_node::kKeepOwnMatrix) != 0) {
+		return false;
+	}
+	nodes_[1] |= tree_node::kKeepOwnMatrix;
+	hinged_ = false;
+	uprooted_ = true;
+	return true;
+}
+
 bool tree_break_hinged(
 		const TreeRig &p_rig, const TreeBreakData &p_data, uint32_t p_node, std::span<const uint8_t> p_nodes) {
 	if (!(p_node < kTreeHingeBelowNode) || !p_data.constraint_stem_b1) {
@@ -200,8 +324,6 @@ bool tree_break_hinged(
 
 // SOURCE: notes R15-VG-split S1d to S1h and its checker: the upright stump box from node 1 to the broken node, and the
 // falling box on the broken node's rest frame up to the tip of the top stem bone, half width StemPhysicsWidth x s.
-// INFERRED: heights are taken from the true rest positions, which the note allows in place of the code's own
-// construction (h 2.3725 against 2.4588 on the beech). Settle: the rest position construction re-read.
 TreeBreakParts tree_break_parts(const TreeRig &p_rig, const TreeBreakData &p_data,
 		const level::LevelTransform &p_placement, uint32_t p_node, std::span<const uint8_t> p_nodes) {
 	TreeBreakParts out;
@@ -226,39 +348,39 @@ TreeBreakParts tree_break_parts(const TreeRig &p_rig, const TreeBreakData &p_dat
 		vec::add(at, rotation.transform_vector(stump_centre)) };
 	out.stump.half_extents = Vec3{ r, h0, r };
 
-	uint32_t top = c;
-	for (uint32_t i = c + 1; i < p_rig.stem_bones && i < p_rig.bones(); ++i) {
-		if (i < p_nodes.size() && (p_nodes[i] & tree_node::kKeepOwnMatrix) != 0) {
-			break;
-		}
-		top = i;
-	}
-	const Transform &rest = p_rig.rest_frames[c];
-	const Vec3 base{ 0.0f, out.hinge ? kTreeHingePartBase : kTreePartBase, 0.0f };
-	const Vec3 lift{ 0.0f, out.hinge ? kTreeHingeBaseLift : 0.0f, 0.0f };
-	const float top_y = vec::dot(vec::sub(p_rig.rest[p_rig.tips[top]].trans, p_rig.rest[c].trans), rest.up);
-	const float base_y = vec::dot(vec::sub(lift, base), rest.up);
-	const float h = s * 0.5f * (top_y - base_y);
-	const Vec3 up = rotation.transform_vector(rest.up);
-	const Vec3 origin = vec::add(at, rotation.transform_vector(vec::scale(vec::add(p_rig.rest[c].trans, base), s)));
-	out.falling.frame = Transform{ rotation.transform_vector(rest.right), up, rotation.transform_vector(rest.forward),
-		vec::add(origin, vec::scale(up, h)) };
-	out.falling.half_extents = Vec3{ r, h, r };
+	const uint32_t top = top_stem(p_rig, c, p_nodes);
+	piece_box(p_rig, p_data, p_placement, c, p_rig.tips[top], out.hinge, out.falling, out.node_from_part);
+	const float h = out.falling.half_extents.y;
 	out.falling.mass = kTreePartMass;
 	out.falling.centre_of_mass = Vec3{ 0.0f, -(out.hinge ? kTreeHingePartMassShift : kTreePartMassShift) * h, 0.0f };
-	out.falling.max_angular_velocity = h > 0.0f
-			? std::clamp(kTreePartAngularReach / h, kTreePartAngularLow, kTreePartAngularHigh)
-			: kTreePartAngularHigh;
-	out.falling.linear_damping = kTreePartLinearDamping;
 	out.falling.angular_damping = out.hinge ? kTreeHingePartAngularDamping : kTreePartAngularDamping;
 	if (!out.hinge) {
 		out.falling.spin = kTreePartSpin;
 	}
-	out.falling.simulated = true;
+	return out;
+}
 
-	const Transform node_rest{ rotation.transform_vector(rest.right), up, rotation.transform_vector(rest.forward),
-		vec::add(at, rotation.transform_vector(vec::scale(p_rig.rest[c].trans, s))) };
-	out.node_from_part = out.falling.frame.inverse().then_inner(node_rest);
+// SOURCE: notes R15-VG-split S4d: the lower piece from the old base to the tip of the joint's bone, the upper from the
+// joint to the top stem bone's tip, each 200 with spin and stem damping, no centre-of-mass shift and no hinge.
+TreeSplitParts tree_split_parts(const TreeRig &p_rig, const TreeBreakData &p_data,
+		const level::LevelTransform &p_placement, uint32_t p_base, uint32_t p_joint, std::span<const uint8_t> p_nodes) {
+	TreeSplitParts out;
+	if (p_base >= p_rig.bones() || p_joint >= p_rig.bones()) {
+		return out;
+	}
+	std::vector<uint8_t> prior(p_nodes.begin(), p_nodes.end());
+	if (p_joint < prior.size()) {
+		prior[p_joint] &= uint8_t(~(tree_node::kKeepOwnMatrix | tree_node::kPhysicsDriven));
+	}
+	piece_box(p_rig, p_data, p_placement, p_base, p_rig.tips[p_joint], false, out.lower.falling,
+			out.lower.node_from_part);
+	piece_box(p_rig, p_data, p_placement, p_joint, p_rig.tips[top_stem(p_rig, p_joint, prior)], false,
+			out.upper.falling, out.upper.node_from_part);
+	for (TreePartBox *b : { &out.lower.falling, &out.upper.falling }) {
+		b->mass = kTreeSplitPartMass;
+		b->angular_damping = kTreePartAngularDamping;
+		b->spin = kTreePartSpin;
+	}
 	return out;
 }
 

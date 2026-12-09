@@ -159,6 +159,7 @@ public:
 	void push_influences(std::span<const TreeInfluence> p_influences, float p_clock);
 	void bend(uint32_t p_node, float p_magnitude, const core::Vec3 &p_direction, bool p_with_body);
 	void break_stem(uint32_t p_node);
+	void split(uint32_t p_base, uint32_t p_joint);
 	void drive(uint32_t p_node, const core::Transform &p_frame);
 	void uproot();
 	void rip(uint32_t p_node);
@@ -230,6 +231,8 @@ public:
 	void set_cull_box(size_t p_tree, const core::Vec3 &p_low, const core::Vec3 &p_high);
 	void break_tree(size_t p_tree, uint32_t p_node);
 	void rip_tree(size_t p_tree, uint32_t p_node);
+	void split_tree(size_t p_tree, uint32_t p_base, uint32_t p_joint);
+	void uproot_tree(size_t p_tree);
 	void drive_tree(size_t p_tree, uint32_t p_node, const core::Transform &p_frame);
 	void bend_tree(size_t p_tree, float p_magnitude, const core::Vec3 &p_direction);
 	std::optional<size_t> tree_at(const core::Vec3 &p_point) const;
@@ -282,6 +285,7 @@ private:
 	struct Drive {
 		uint32_t node = 0;
 		bool ripped = false;
+		std::optional<uint32_t> split_from;
 		std::optional<core::Transform> frame;
 	};
 
@@ -297,6 +301,7 @@ private:
 	std::vector<Bounds> bounds_;
 	std::vector<Bounds> cull_;
 	std::vector<std::vector<Drive>> drives_;
+	std::vector<uint8_t> uprooted_;
 	std::optional<std::vector<TreeView>> views_;
 	std::vector<uint32_t> queue_;
 	size_t simulation_bytes_ = 0;

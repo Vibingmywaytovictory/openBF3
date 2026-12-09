@@ -1965,8 +1965,9 @@ TEST_SUITE("render-trees") {
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 	}
 
-	TEST_CASE("render.trees: MP_007's breakable stem nodes, and R15-VG-break-vectors' bullet burst and tank shell on "
-			  "treebeech_m_02_cluster with its parts") {
+	TEST_CASE(
+			"render.trees: MP_007's breakable stem nodes, R15-VG-break-vectors' bullet burst and tank shell on "
+			"treebeech_m_02_cluster with its parts, treebeech_l_01's split at its joint, the rip rule and the uproot") {
 		namespace gp = core::gameplay;
 		test::Mounted m;
 		if (!test::open_or_skip(m)) {
@@ -1981,8 +1982,8 @@ TEST_SUITE("render-trees") {
 			{ "bushazalea_m_01", { 2 } }, { "bushazalea_m_01_cluster", { 3 } }
 		};
 		std::set<std::string> seen;
-		std::optional<gp::TreeBreakData> beech_data, linden_data;
-		std::shared_ptr<const TreeRig> linden;
+		std::optional<gp::TreeBreakData> beech_data, linden_data, large_data;
+		std::shared_ptr<const TreeRig> linden, large;
 		for (size_t r = 0; r < level.trees.rigs.size(); ++r) {
 			const std::string name = core::to_lower_ascii(
 					level.loaded->db().name_of(level.trees.entities[r].partition().guid()).value_or(""));
@@ -2007,6 +2008,9 @@ TEST_SUITE("render-trees") {
 			} else if (type == "treelinden_l_01") {
 				linden_data = *data;
 				linden = level.trees.rigs[r];
+			} else if (type == "treebeech_l_01") {
+				large_data = *data;
+				large = level.trees.rigs[r];
 			}
 		}
 		CHECK(seen.size() == expected.size());
@@ -2124,6 +2128,71 @@ TEST_SUITE("render-trees") {
 		CHECK(hanging.impact(*shell));
 		CHECK(hanging.hinged());
 		CHECK(!hanging.impact(*shell));
+
+		// SOURCE: notes R15-VG-split S4 and SV4: treebeech_l_01 broken at 3 splits at its joint 7 into 3 to the tip of
+		// bone 7 and 7 to the top, 200 each with spin and no centre-of-mass shift; the beech has no joint to split.
+		REQUIRE(large_data);
+		REQUIRE(large != nullptr);
+		gp::TreeDamage big(large, *large_data, core::level::LevelTransform{});
+		const std::optional<gp::TreeBreak> big_fell = big.impact(*shell);
+		REQUIRE(big_fell);
+		REQUIRE(big_fell->node == 3);
+		CHECK(!big.hinged());
+		const std::optional<uint32_t> joint = big.split_joint(3, large->rest[7].trans);
+		REQUIRE(joint);
+		CHECK(*joint == 7);
+		CHECK(big.split_joint(3, large->rest[4].trans) == joint);
+		CHECK(!big.split_joint(1, large->rest[7].trans));
+		const gp::TreeSplitParts pieces =
+				gp::tree_split_parts(*large, *large_data, core::level::LevelTransform{}, 3, 7, big.nodes());
+		big.apply_split(3, 7);
+		CHECK((big.nodes()[7] & gp::tree_node::kKeepOwnMatrix) != 0);
+		CHECK(!big.split_joint(3, large->rest[7].trans));
+		for (const gp::TreeBreakParts *piece : { &pieces.lower, &pieces.upper }) {
+			CHECK(piece->falling.mass == 200.0f);
+			CHECK(piece->falling.centre_of_mass == Vec3{});
+			CHECK(piece->falling.spin);
+			CHECK(piece->falling.angular_damping == doctest::Approx(0.65f));
+			CHECK(piece->falling.simulated);
+		}
+		const auto top_of = [](const gp::TreePartBox &p_box) {
+			return vec::add(p_box.frame.trans, vec::scale(p_box.frame.up, p_box.half_extents.y));
+		};
+		const float base_up = gp::kTreePartBase;
+		const Vec3 &lower_up = large->rest_frames[3].up;
+		CHECK(vec::dot(vec::sub(top_of(pieces.lower.falling), large->rest[large->tips[7]].trans), lower_up) ==
+				doctest::Approx(2.0f * base_up * lower_up.y).epsilon(1e-3));
+		const core::Transform joint_frame =
+				gp::tree_node_frame(pieces.upper, pieces.upper.falling.frame, core::level::LevelTransform{});
+		CHECK(vec::length(vec::sub(joint_frame.trans, large->rest[7].trans)) < 1e-4f);
+		gp::TreeDamage beech_split(level.beech, *beech_data, core::level::LevelTransform{});
+		REQUIRE(beech_split.impact(*shell));
+		CHECK(!beech_split.split_joint(3, beech.rest[5].trans));
+		std::printf("render.trees treebeech_l_01: split at joint %u; lower half length %.4f, upper %.4f; rip %s on the "
+					"beech, %s on treebeech_l_01\n",
+				*joint, double(pieces.lower.falling.half_extents.y), double(pieces.upper.falling.half_extents.y),
+				beech_split.rip_allowed(3) ? "allowed" : "refused", big.rip_allowed(3) ? "allowed" : "refused");
+		// SOURCE: notes R13-VG-nodes N6 checker: the beech's piece from 3 has 4 stem positions above it (4..7),
+		// under 5.
+		CHECK(beech_split.rip_allowed(3));
+
+		// SOURCE: notes R13-VG-nodes N5 and R15-VG-split S6: only a tree with break parts uproots, once.
+		gp::TreeDamage rooted(level.beech, *beech_data, core::level::LevelTransform{});
+		CHECK(!rooted.uproot());
+		REQUIRE(rooted.impact(*shell));
+		CHECK(rooted.uproot());
+		CHECK(rooted.uprooted());
+		CHECK((rooted.nodes()[1] & gp::tree_node::kKeepOwnMatrix) != 0);
+		CHECK(!rooted.uproot());
+		render::TreeSim torn(level.beech);
+		torn.break_stem(3);
+		torn.uproot();
+		CHECK((torn.states()[1] & render::kTreeNodeDetached) != 0);
+		render::TreeSim split_sim(large);
+		split_sim.break_stem(3);
+		split_sim.split(3, 7);
+		CHECK((split_sim.states()[7] & render::kTreeNodePhysics) != 0);
+		CHECK(split_sim.rigid()[size_t(large->parents[7])] == 1);
 		const core::SnapshotDiff diff = core::diff_snapshots(m.before, m.reader.snapshot());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 	}

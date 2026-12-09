@@ -54,6 +54,15 @@ inline constexpr float kTreePartAngularLow = 0.7f;
 inline constexpr float kTreePartAngularHigh = 3.0f;
 inline constexpr float kTreePartMassShift = 0.4f;
 inline constexpr float kTreeHingePartMassShift = 0.7f;
+// SOURCE: notes R13-VG-nodes N6 checker: a collision splits or rips a falling piece only above M 3, and a rip needs
+// a body of 0.01 or more and fewer than 5 stem positions above the piece.
+inline constexpr float kTreeSplitMagnitude = 3.0f;
+inline constexpr float kTreeRipMassFloor = 0.01f;
+inline constexpr uint32_t kTreeRipStemLimit = 5;
+// SOURCE: notes R15-VG-split S4b: the joint search starts at a squared distance of 100000.
+inline constexpr float kTreeJointSearchStart = 100000.0f;
+// WHY: a vehicle world holds one stump box per broken tree, up to this many trees at once.
+inline constexpr uint32_t kMaxTreeStumps = 1024;
 // SOURCE: notes R15-VG-split S2: a client moves a part 7 dt of the way to its replicated pose each frame.
 inline constexpr float kTreePartBlendRate = 7.0f;
 
@@ -99,6 +108,11 @@ public:
 	std::optional<TreeBreak> impact(const TreeImpact &p_impact);
 	uint32_t chosen_node(const Vec3 &p_point, bool p_collision) const;
 	void apply_break(uint32_t p_node);
+	std::optional<uint32_t> split_joint(uint32_t p_base, const Vec3 &p_model_point) const;
+	bool rip_allowed(uint32_t p_base) const;
+	void apply_split(uint32_t p_base, uint32_t p_joint);
+	bool uproot();
+	Vec3 model_point(const Vec3 &p_world) const;
 
 	const TreeRig &rig() const { return *rig_; }
 	const TreeBreakData &data() const { return data_; }
@@ -107,9 +121,9 @@ public:
 	std::span<const uint8_t> nodes() const { return nodes_; }
 	std::span<const TreeBreak> breaks() const { return breaks_; }
 	bool hinged() const { return hinged_; }
+	bool uprooted() const { return uprooted_; }
 
 private:
-	Vec3 model_point(const Vec3 &p_world) const;
 
 	std::shared_ptr<const TreeRig> rig_;
 	TreeBreakData data_;
@@ -118,6 +132,7 @@ private:
 	std::vector<uint8_t> nodes_;
 	std::vector<TreeBreak> breaks_;
 	bool hinged_ = false;
+	bool uprooted_ = false;
 };
 
 struct TreePartBox {
@@ -144,6 +159,14 @@ bool tree_break_hinged(
 
 TreeBreakParts tree_break_parts(const TreeRig &p_rig, const TreeBreakData &p_data,
 		const level::LevelTransform &p_placement, uint32_t p_node, std::span<const uint8_t> p_nodes);
+
+struct TreeSplitParts {
+	TreeBreakParts lower;
+	TreeBreakParts upper;
+};
+
+TreeSplitParts tree_split_parts(const TreeRig &p_rig, const TreeBreakData &p_data,
+		const level::LevelTransform &p_placement, uint32_t p_base, uint32_t p_joint, std::span<const uint8_t> p_nodes);
 
 Transform tree_node_frame(
 		const TreeBreakParts &p_parts, const Transform &p_part_pose, const level::LevelTransform &p_placement);
