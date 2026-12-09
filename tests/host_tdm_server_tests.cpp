@@ -3810,6 +3810,20 @@ TEST_SUITE("host-spotting") {
 		REQUIRE(host::place_spot_body(body, level->shared->gunplay->soldier, sim::Pose::Prone, { 0.0f, 0.0f, 0.0f }));
 		CHECK(body.body.b[1] == doctest::Approx(0.35f));
 		CHECK(body.centre[1] == doctest::Approx(0.35f));
+		const sim::weapons::WeaponTable &table = m->server.gunplay()->table();
+		size_t unspotting = 0;
+		for (size_t d = 0; d < table.defs.size(); ++d) {
+			for (size_t v = 0; v <= (d < table.variants.size() ? table.variants[d].size() : 0u); ++v) {
+				const sim::weapons::ExplosionSimDef &x = table.def(uint16_t(d), uint8_t(v)).projectile.explosion;
+				if (x.unspots) {
+					++unspotting;
+					CHECK(x.unspottable_time == 10.0f);
+					CHECK(x.gather_radius() == 8.0f);
+				}
+			}
+		}
+		MESSAGE("weapon defs and variants whose explosion unspots: ", unspotting);
+		CHECK(unspotting >= 1u);
 		send_spot(*m, alpha, uint8_t(sim::spotting::SpotType::Active), { b });
 		const sim::Tick applied = m->now();
 		m->tick();
