@@ -34,10 +34,6 @@ bool airborne(sim::MoveMode p_mode) {
 			p_mode == sim::MoveMode::Sliding;
 }
 
-uint16_t track_key(const FootstepSoldier &p_s) {
-	return uint16_t((uint16_t(p_s.slot) << 8) | p_s.generation);
-}
-
 }
 
 // STAND-IN: soldiers past the patch's last attenuation point get no steps. Settle: notes R-D3's culling of quiet sounds.
@@ -125,7 +121,7 @@ void FootstepScheduler::step(std::span<const FootstepSoldier> p_soldiers, const 
 		if (!(d <= params_.radius_m)) {
 			continue;
 		}
-		const uint16_t key = track_key(s);
+		const uint16_t key = soldier_key(s);
 		auto it = std::find_if(tracks_.begin(), tracks_.end(), [key](const Track &t) { return t.key == key; });
 		const float speed = speed_of(s.velocity);
 		// INFERRED: CurrentVelocityNormalized is the 3-D speed over the blueprint's MathOp scale (50), from the patch's

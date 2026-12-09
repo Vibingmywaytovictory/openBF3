@@ -4137,3 +4137,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Audio: a breath hold's start posts the BreathControl patch's breathe-in and its end the breathe-out for the own soldier.
 * Tests: host.gunplay.melee kills through the rules after a takedown and slashes at once; host.gunplay.bipod.client deploys a prone bipod through a client loop; the weapon lane keeps its predicted support record over a server state.
 * Tests: godot.m2a.handling (a deployed bipod, a breath hold that freezes the scope sway) and godot.m2a.takedown (a knife takedown) are window rows with captures.
+* Audio: MovementFoley and BreathFoley share one own-soldier patch lifecycle (OwnSoldierPatch: start, emitter, events, stop, cut) and one soldier_key, which the footstep scheduler uses too.

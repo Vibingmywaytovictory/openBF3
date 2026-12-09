@@ -72,6 +72,10 @@ struct FootstepSoldier {
 };
 static_assert(std::is_trivially_copyable_v<FootstepSoldier>);
 
+constexpr uint16_t soldier_key(const FootstepSoldier &p_s) {
+	return uint16_t((uint16_t(p_s.slot) << 8) | p_s.generation);
+}
+
 struct FootstepPost {
 	uint8_t slot = 0;
 	FootstepEvent event = FootstepEvent::Left;

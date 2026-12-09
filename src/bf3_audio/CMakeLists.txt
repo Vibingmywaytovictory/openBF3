@@ -79,6 +79,8 @@ target_sources(bf3_audio PRIVATE
     src/movement_foley.cpp
     include/bf3/audio/breath_foley.h
     src/breath_foley.cpp
+    include/bf3/audio/own_soldier_patch.h
+    src/own_soldier_patch.cpp
 )
 
 target_sources(bf3_audio PRIVATE

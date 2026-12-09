@@ -5,7 +5,6 @@
 #include "bf3/core/audio/sound_ports.h"
 #include "bf3/core/gameplay/soldier_sound.h"
 #include "bf3/core/util/finite.h"
-#include "bf3/core/util/splitmix64.h"
 
 #include <algorithm>
 #include <array>
@@ -21,10 +20,6 @@ namespace {
 constexpr uint32_t kJump = uint32_t(core::gameplay::logic_port_id("Jump"));
 constexpr uint32_t kVault = uint32_t(core::gameplay::logic_port_id("Vault"));
 
-uint16_t soldier_key(const FootstepSoldier &p_s) {
-	return uint16_t((uint16_t(p_s.slot) << 8) | p_s.generation);
-}
-
 float speed_of(const Vec3 &p_v) {
 	return std::sqrt(p_v.x * p_v.x + p_v.y * p_v.y + p_v.z * p_v.z);
 }
@@ -33,58 +28,27 @@ float speed_of(const Vec3 &p_v) {
 
 MovementFoley::MovementFoley(std::shared_ptr<const core::audio::SoundProgram> p_program,
 		std::shared_ptr<const core::audio::WaveBank> p_bank, const AudioTuning &p_tuning) :
-		program_(std::move(p_program)), bank_(std::move(p_bank)), tuning_(p_tuning) {}
+		patch_(std::move(p_program), std::move(p_bank), p_tuning) {}
 
-bool MovementFoley::push(MixerCore &r_mixer, MixerCommandType p_type, uint32_t p_hash, float p_value) {
-	MixerCommand c;
-	c.type = p_type;
-	c.handle = handle_;
-	c.name_hash = p_hash;
-	c.value = p_value;
-	if (!r_mixer.push(c)) {
-		++stats_.push_failures;
-		return false;
-	}
-	return true;
+MovementFoleyStats MovementFoley::stats() const {
+	MovementFoleyStats out = stats_;
+	static_cast<OwnPatchCounters &>(out) = patch_.counters();
+	return out;
 }
 
 bool MovementFoley::start(
 		MixerCore &r_mixer, const FootstepSoldier &p_own, float p_speed, const ListenerState &p_listener) {
-	core::Result<std::unique_ptr<PatchInstance>> inst = PatchInstance::create(
-			program_, bank_, tuning_, core::splitmix64(uint64_t(soldier_key(p_own)) ^ (stats_.starts << 24)), kMixRate);
-	if (!inst) {
-		++stats_.create_failures;
+	const PatchParameter speed{ uint32_t(ssp::kSpeed), p_speed };
+	if (!patch_.start(r_mixer, p_own, p_listener, std::span<const PatchParameter>(&speed, 1), trace_next_)) {
 		return false;
 	}
-	EmitterState em;
-	em.position = p_own.position;
-	(*inst)->set_geometry(em, p_listener);
-	(*inst)->set_parameter(uint32_t(ssp::kSpeed), p_speed);
-	(*inst)->set_parameter(uint32_t(ssp::kIsFirstPerson), p_own.first_person ? 1.0f : 0.0f);
-	(*inst)->set_sampler_trace(trace_next_);
-	const InstanceHandle handle = r_mixer.next_handle();
-	MixerCommand c;
-	c.type = MixerCommandType::Start;
-	c.handle = handle;
-	c.instance = inst->get();
-	if (!r_mixer.push(c)) {
-		++stats_.push_failures;
-		return false;
-	}
-	(void)inst->release();
 	if (trace_next_ != nullptr) {
-		traced_ = handle;
+		traced_ = patch_.handle();
 		trace_next_ = nullptr;
 	}
-	handle_ = handle;
-	key_ = soldier_key(p_own);
 	speed_ = p_speed;
 	first_person_ = p_own.first_person;
 	mode_ = p_own.mode;
-	if (program_->start_event != 0) {
-		(void)push(r_mixer, MixerCommandType::PostEvent, program_->start_event, 0.0f);
-	}
-	++stats_.starts;
 	return true;
 }
 
@@ -93,66 +57,52 @@ bool MovementFoley::start(
 void MovementFoley::step(MixerCore &r_mixer, const FootstepSoldier *p_own, const ListenerState &p_listener) {
 	const bool alive = p_own != nullptr && p_own->mode != sim::MoveMode::Dead && core::finite(p_own->position) &&
 			core::finite(p_own->velocity);
-	if (handle_ != kNoInstance && (!alive || soldier_key(*p_own) != key_)) {
+	if (patch_.orphaned(alive ? p_own : nullptr)) {
 		stop(r_mixer);
 	}
-	if (!alive || !program_) {
+	if (!alive || !patch_.playable()) {
 		return;
 	}
 	// SOURCE: notes R5-AU2 D1 (Speed is the length of the 3-D velocity).
 	// STAND-IN: not clamped to the current maximum speed as D1 reads. Settle: clamp to the pose's speed as R5-AU2 D1.
 	const float speed = speed_of(p_own->velocity);
 	stats_.peak_speed = std::max(stats_.peak_speed, speed);
-	if (handle_ == kNoInstance) {
+	if (patch_.handle() == kNoInstance) {
 		(void)start(r_mixer, *p_own, speed, p_listener);
 		return;
 	}
-	MixerCommand em;
-	em.type = MixerCommandType::SetEmitter;
-	em.handle = handle_;
 	// STAND-IN: the sound sits at the soldier's position without notes R5-AU2 D9's 0.2 offset in first person.
 	// Settle: apply D9's offset.
-	em.emitter.position = p_own->position;
-	if (!r_mixer.push(em)) {
-		++stats_.push_failures;
-	}
+	patch_.place(r_mixer, p_own->position);
 	if (std::fabs(speed - speed_) >= kMovementSpeedStep &&
-			push(r_mixer, MixerCommandType::SetParameter, uint32_t(ssp::kSpeed), speed)) {
+			patch_.push(r_mixer, MixerCommandType::SetParameter, uint32_t(ssp::kSpeed), speed)) {
 		speed_ = speed;
 		++stats_.updates;
 	}
 	if (p_own->first_person != first_person_ &&
-			push(r_mixer, MixerCommandType::SetParameter, uint32_t(ssp::kIsFirstPerson),
+			patch_.push(r_mixer, MixerCommandType::SetParameter, uint32_t(ssp::kIsFirstPerson),
 					p_own->first_person ? 1.0f : 0.0f)) {
 		first_person_ = p_own->first_person;
 	}
 	if (p_own->mode == sim::MoveMode::Jumping && mode_ != sim::MoveMode::Jumping &&
-			push(r_mixer, MixerCommandType::PostEvent, kJump, 0.0f)) {
+			patch_.push(r_mixer, MixerCommandType::PostEvent, kJump, 0.0f)) {
 		++stats_.jumps;
 	}
 	// INFERRED: Vault is posted on entering the animation-controlled mode (notes R5-AU2 D4 post it once per vault flag).
 	// Settle: a note on when the vault flag is raised.
 	if (p_own->mode == sim::MoveMode::AnimationControlled && mode_ != sim::MoveMode::AnimationControlled &&
-			push(r_mixer, MixerCommandType::PostEvent, kVault, 0.0f)) {
+			patch_.push(r_mixer, MixerCommandType::PostEvent, kVault, 0.0f)) {
 		++stats_.vaults;
 	}
 	mode_ = p_own->mode;
 }
 
 void MovementFoley::on_cut(const MixerCutEvent &p_event) {
-	const MixerCutKind k = p_event.kind;
-	if (k != MixerCutKind::Finish && k != MixerCutKind::Refused && k != MixerCutKind::Cull && k != MixerCutKind::Kill &&
-			k != MixerCutKind::Drop) {
-		return;
-	}
-	if (traced_ != kNoInstance && p_event.handle == traced_) {
+	if (ends_instance(p_event.kind) && traced_ != kNoInstance && p_event.handle == traced_) {
 		traced_ = kNoInstance;
 		trace_closed_ = true;
 	}
-	if (handle_ != kNoInstance && p_event.handle == handle_) {
-		handle_ = kNoInstance;
-		++stats_.ended;
-	}
+	patch_.on_cut(p_event);
 }
 
 void MovementFoley::trace_next(SamplerTrace *r_trace) {
@@ -258,21 +208,13 @@ LoopVoices loop_voices(const SamplerTrace &p_trace, uint32_t p_node, uint64_t p_
 }
 
 void MovementFoley::stop(MixerCore &r_mixer) {
-	if (handle_ == kNoInstance) {
+	if (patch_.handle() == kNoInstance) {
 		return;
 	}
-	if (speed_ != 0.0f && push(r_mixer, MixerCommandType::SetParameter, uint32_t(ssp::kSpeed), 0.0f)) {
+	if (speed_ != 0.0f && patch_.push(r_mixer, MixerCommandType::SetParameter, uint32_t(ssp::kSpeed), 0.0f)) {
 		speed_ = 0.0f;
 	}
-	MixerCommand c;
-	c.type = MixerCommandType::Stop;
-	c.handle = handle_;
-	if (!r_mixer.push(c)) {
-		++stats_.push_failures;
-		return;
-	}
-	handle_ = kNoInstance;
-	++stats_.stops;
+	patch_.stop(r_mixer);
 }
 
 }
