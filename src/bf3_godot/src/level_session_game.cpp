@@ -334,6 +334,9 @@ void Bf3LevelSession::game_parse_args() {
 	if (has_check_arg("water-run")) {
 		g.water_run = std::make_unique<WaterRunCheck>(user_arg_value("water-shots"));
 	}
+	if (has_check_arg("ladder-run")) {
+		g.ladder_run = std::make_unique<LadderRunCheck>(user_arg_value("ladder-shots"));
+	}
 	if (has_check_arg("bot-vehicles")) {
 		g.bot_vehicles = std::make_unique<BotVehiclesCheck>(user_arg_value("bot-vehicles-shots"));
 	}
@@ -1794,6 +1797,18 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 			UtilityFunctions::print(
 					to_godot(std::string("WATER RUN: ") + (g.water_run->exit_code() == 0 ? "PASS" : "FAIL")));
 			finish(g.water_run->exit_code());
+			return true;
+		}
+	}
+	if (g.ladder_run != nullptr && !g.finished) {
+		LadderRunInputs in;
+		in.alive = g.alive;
+		in.shot = [this](const std::string &p_path) { return save_screenshot(p_path); };
+		if (g.ladder_run->step(*this, in, p_delta)) {
+			g.finished = true;
+			UtilityFunctions::print(
+					to_godot(std::string("LADDER RUN: ") + (g.ladder_run->exit_code() == 0 ? "PASS" : "FAIL")));
+			finish(g.ladder_run->exit_code());
 			return true;
 		}
 	}

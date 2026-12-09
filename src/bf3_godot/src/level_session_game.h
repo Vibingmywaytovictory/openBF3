@@ -16,6 +16,7 @@
 #include "game_settings.h"
 #include "game_vehicles.h"
 #include "icons3d_check.h"
+#include "ladder_run_check.h"
 #include "level_session.h"
 #include "m2a_check.h"
 #include "minimap_modes_check.h"
@@ -296,6 +297,7 @@ struct Bf3LevelSession::Game : GameState {
 	std::unique_ptr<VehicleDriveRun> vehicle_drive;
 	std::unique_ptr<VaultRunCheck> vault_run;
 	std::unique_ptr<WaterRunCheck> water_run;
+	std::unique_ptr<LadderRunCheck> ladder_run;
 	std::unique_ptr<BotVehiclesCheck> bot_vehicles;
 	std::unique_ptr<BotArrivalCheck> bot_arrival;
 	std::unique_ptr<AudioAreasCheck> audio_areas;

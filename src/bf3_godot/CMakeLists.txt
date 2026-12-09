@@ -400,6 +400,8 @@ if(OPENBF3_BUILD_CHECKS)
     target_sources(bf3_godot PRIVATE
         src/water_run_check.cpp
         src/water_run_check.h
+        src/ladder_run_check.cpp
+        src/ladder_run_check.h
     )
     target_sources(bf3_godot PRIVATE
         src/bot_arrival_check.cpp
