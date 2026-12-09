@@ -284,8 +284,8 @@ std::string light_pass_probe() {
 
 // SOURCE: notes R5-VG1 7 and R14-EN-probe-vectors rule chain 4: albedo x lerp(GroundColor, SkyColor, 0.5 + 0.5 n.H),
 // unshadowed, with H as built (not renormalised).
-// INFERRED: n is the world normal on Godot's axes before NORMAL_MAP, as the probe's. Settle: the normal's space read
-// and the program's normal map applied before the ambient terms.
+// SOURCE: notes R15-VG-gbuf3 F4 and checker: n is the world normal; openBF3's world is BF3's.
+// STAND-IN: n is the interpolated normal before NORMAL_MAP. Settle: the program's normal map applied first.
 std::string light_pass_hemisphere() {
 	return "\tEMISSION += ALBEDO * mix(" + std::string(kHemisphereBottomGlobal) + ", " +
 			std::string(kHemisphereTopGlobal) +
