@@ -5,6 +5,8 @@
 
 #include <godot_cpp/variant/utility_functions.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cstdio>
 #include <sstream>
 
@@ -16,6 +18,7 @@ namespace gp = bf3::core::gameplay;
 
 // WHY: the hits wait a second of play so the listen server has the client's slot and its trees set up.
 constexpr double kTreeHitsDelay = 1.0;
+constexpr double kTreeHitsTellEvery = 1.0;
 constexpr uint32_t kTreeHitsShots = 6;
 
 }
@@ -41,7 +44,7 @@ TreeHitsRun::TreeHitsRun(const std::string &p_spec) {
 // the two R15-VG-break-vectors names.
 void TreeHitsRun::step(host::ClientSession *p_client, const host::PresentationFrame &p_frame,
 		std::span<const gp::WeaponDef> p_defs, std::span<const gp::WeaponDef> p_vehicle_defs, double p_delta) {
-	if (p_client == nullptr || !p_frame.valid) {
+	if (p_client == nullptr) {
 		return;
 	}
 	net::DebugReport report;
@@ -49,6 +52,28 @@ void TreeHitsRun::step(host::ClientSession *p_client, const host::PresentationFr
 		godot::UtilityFunctions::print(to_godot("[tree hits] " + report.text));
 	}
 	if (sent_) {
+		since_told_ += p_delta;
+		if (since_told_ >= kTreeHitsTellEvery &&
+				(p_frame.tree_break_total != breaks_told_ || p_frame.tree_part_total != poses_told_)) {
+			since_told_ = 0.0;
+			breaks_told_ = p_frame.tree_break_total;
+			poses_told_ = p_frame.tree_part_total;
+			std::array<uint32_t, 4> kinds{};
+			const uint32_t held = std::min<uint32_t>(breaks_told_, uint32_t(host::kMaxPresentedTreeBreaks));
+			for (uint32_t i = breaks_told_ - held; i < breaks_told_; ++i) {
+				++kinds[size_t(p_frame.tree_breaks[i % host::kMaxPresentedTreeBreaks].kind) % kinds.size()];
+			}
+			godot::UtilityFunctions::print(to_godot("[tree hits] the client holds " +
+					std::to_string(kinds[size_t(net::TreeBreakKind::Break)]) + " breaks, " +
+					std::to_string(kinds[size_t(net::TreeBreakKind::Rip)]) + " rips, " +
+					std::to_string(kinds[size_t(net::TreeBreakKind::Split)]) + " splits, " +
+					std::to_string(kinds[size_t(net::TreeBreakKind::Uproot)]) + " uproots and " +
+					std::to_string(poses_told_) + " part poses from the server"));
+		}
+		return;
+	}
+	// WHY: the server takes a tree hit from any joined peer, so a client that has not spawned still sends.
+	if (!p_client->stats().connected) {
 		return;
 	}
 	waited_ += p_delta;

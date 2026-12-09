@@ -35,6 +35,9 @@ private:
 	std::string error_;
 	double waited_ = 0.0;
 	bool sent_ = false;
+	double since_told_ = 0.0;
+	uint32_t breaks_told_ = 0;
+	uint64_t poses_told_ = 0;
 };
 
 }
