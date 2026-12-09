@@ -68,6 +68,7 @@ std::optional<Vec3> own_hit_forward(const host::PresentEvent &p_hit, std::span<c
 
 struct OwnHitStats {
 	uint64_t hits = 0;
+	uint64_t not_bullets = 0;
 	uint64_t starts = 0;
 	uint64_t refused = 0;
 };

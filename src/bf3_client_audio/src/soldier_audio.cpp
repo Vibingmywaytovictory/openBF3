@@ -151,8 +151,8 @@ void footstep_soldiers(const host::PresentationFrame *p_frame, std::span<const h
 	}
 }
 
-// INFERRED: the own-hit sound plays at the listener facing from the shooter's eye to the hit, or the listener's forward
-// when the shooter is not presented, once per Hit (a blast's too). Settle: a note on SoldierSoundData.BulletImpact.
+// INFERRED: the own-hit sound faces the bullet's travel, from the shooter's eye to the hit when the hit carries no
+// direction, else the listener's forward. Settle: a note on the orientation BulletImpact is created with.
 std::optional<Vec3> own_hit_forward(const host::PresentEvent &p_hit, std::span<const host::PresentedSoldier> p_others) {
 	for (const host::PresentedSoldier &p : p_others) {
 		if (p.slot != p_hit.slot) {
@@ -181,14 +181,23 @@ void OwnHitAudio::on_events(std::span<const host::PresentEvent> p_events,
 			continue;
 		}
 		++stats_.hits;
+		// SOURCE: notes R16-WH-shake B (only a bullet hit's impulse plays SoldierSoundData.BulletImpact, at the hit
+		// point; an explosion's never does).
+		const present::HitRecord record = present::hit_record_of(e);
+		if (!record.valid || record.kind != sim::weapons::DamageKind::Bullet) {
+			++stats_.not_bullets;
+			continue;
+		}
 		const uint64_t key = hit_key(e);
 		if (std::find(heard_.begin(), heard_.end(), key) != heard_.end() || !program_) {
 			continue;
 		}
 		heard_.push_back(key);
 		EmitterState em;
-		em.position = p_listener.position;
-		em.forward = own_hit_forward(e, p_others).value_or(p_listener.forward);
+		em.position = Vec3{ e.pos[0], e.pos[1], e.pos[2] };
+		const Vec3 d{ record.direction.x, record.direction.y, record.direction.z };
+		const bool travels = d.x * d.x + d.y * d.y + d.z * d.z > 0.5f;
+		em.forward = travels ? d : own_hit_forward(e, p_others).value_or(p_listener.forward);
 		OneShotOptions o;
 		o.set_first_person = true;
 		o.first_person = true;

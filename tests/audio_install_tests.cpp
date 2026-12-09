@@ -2403,8 +2403,8 @@ TEST_SUITE("audio-footsteps") {
 		check_unchanged(*f);
 	}
 
-	TEST_CASE("OwnHitAudio: bullet_impact_1pplayer starts once per shot that hits the own soldier, facing from the "
-			  "shooter's eye to the hit") {
+	TEST_CASE("OwnHitAudio: bullet_impact_1pplayer starts at the hit point once per bullet that hits the own soldier, "
+			  "facing its travel or from the shooter's eye to the hit; blasts start none") {
 		Fixture *f = need_install();
 		Result<gp::SoldierSoundDef> d = gp::read_soldier_sounds(f->metro->db());
 		REQUIRE(d.ok());
@@ -2426,7 +2426,8 @@ TEST_SUITE("audio-footsteps") {
 			e.pos[1] = 1.5f;
 			e.pos[2] = 0.0f;
 			e.dir[1] = 1.0f;
-			e.seed = 11u + p_shot;
+			bf3::present::set_hit_record(e,
+					bf3::present::HitRecord{ bf3::sim::weapons::DamageKind::Bullet, 0, 2, { 0.0f, 0.0f, 1.0f }, true });
 			return e;
 		};
 		const ba::Vec3 forward = ba::own_hit_forward(hit(9, 1, 0, 0), others).value_or(ba::Vec3{});
@@ -2445,12 +2446,19 @@ TEST_SUITE("audio-footsteps") {
 		const uint8_t victim = bf3::host::present_flags::kOwnVictim;
 		bf3::host::PresentEvent death = hit(9, 3, 0, victim);
 		death.kind = bf3::host::PresentKind::Death;
-		const std::array<bf3::host::PresentEvent, 6> events{ hit(9, 1, 0, victim), hit(9, 1, 1, victim),
-			hit(9, 2, 0, victim), hit(4, 1, 0, victim), hit(9, 5, 0, bf3::host::present_flags::kOwnShooter), death };
+		bf3::host::PresentEvent blast = hit(9, 6, 0, victim);
+		bf3::present::set_hit_record(blast,
+				bf3::present::HitRecord{ bf3::sim::weapons::DamageKind::Blast, 7, 6, { 1.0f, 0.0f, 0.0f }, true });
+		bf3::host::PresentEvent no_record = hit(9, 7, 0, victim);
+		no_record.seed = 0;
+		const std::array<bf3::host::PresentEvent, 8> events{ hit(9, 1, 0, victim), hit(9, 1, 1, victim),
+			hit(9, 2, 0, victim), hit(4, 1, 0, victim), hit(9, 5, 0, bf3::host::present_flags::kOwnShooter), death,
+			blast, no_record };
 		ba::ListenerState listener;
 		listener.position = ba::Vec3{ 0.0f, 1.5f, 0.0f };
 		audio.on_events(events, others, listener, mixer.earliest_frame());
-		CHECK(audio.stats().hits == 4);
+		CHECK(audio.stats().hits == 6);
+		CHECK(audio.stats().not_bullets == 2);
 		CHECK(audio.stats().starts == 3);
 		CHECK(audio.stats().refused == 0);
 		std::vector<float> out(2 * 800);
