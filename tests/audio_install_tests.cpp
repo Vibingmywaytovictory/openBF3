@@ -1,3 +1,4 @@
+#include "audio_shake_support.h"
 #include "test_scratch.h"
 #include "test_support.h"
 
@@ -64,6 +65,8 @@ using namespace bf3::core;
 using namespace bf3::core::audio;
 namespace cp = bf3::core::audio::port;
 namespace ba = bf3::audio;
+using bf3::test::shake_trace;
+using bf3::test::ShakeTrace;
 namespace fs = std::filesystem;
 using ba::SamplerTraceEntry;
 using ba::SamplerTraceKind;
@@ -2473,6 +2476,69 @@ TEST_SUITE("audio-footsteps") {
 		CHECK(finished == 3);
 		CHECK(fates.size() == 3);
 		CHECK(pool.live() == 0);
+		check_unchanged(*f);
+	}
+
+	TEST_CASE("own-hit camera shake: bullet_impact_1pplayer's CameraShake follows notes R16-WH-shake C for a hit at "
+			  "relative yaw 0, 90 and 180 degrees, within one audio update and the noise envelope, gone by 0.7 s") {
+		Fixture *f = need_install();
+		Result<gp::SoldierSoundDef> d = gp::read_soldier_sounds(f->metro->db());
+		REQUIRE(d.ok());
+		const StepPatch own = step_patch(*f->install, *f->metro, d->bullet_impact);
+		const double dt = double(ba::kBlockFrames) / double(ba::kMixRate);
+		const auto a1 = [](double t) { return std::clamp(1.0 - t / 0.35, 0.0, 1.0); };
+		const auto a2 = [](double t) {
+			return t < 0.2 ? std::max(t, 0.0) / 0.2 : std::clamp(1.0 - (t - 0.2) / 0.5, 0.0, 1.0);
+		};
+		const auto base = [&](double t_amp, double t_freq, double t_timer) {
+			const double freq = 4.0 + 2.0 * (std::clamp(a1(t_freq), 0.5, 1.0) - 0.5) / 0.5;
+			return std::pow(a1(t_amp), 2.5) * std::sin(6.28 * std::max(t_timer, 0.0) * freq);
+		};
+		struct Axis {
+			float ba::PatchHaptics::*field;
+			double scale;
+		};
+		for (const float psi : { 0.0f, 90.0f, 180.0f }) {
+			const double front = psi <= 22.0f ? 1.0 : (psi >= 157.0f ? -1.0 : 0.0);
+			const double side = psi >= 23.0f && psi <= 156.0f ? 1.0 : 0.0;
+			const std::array<Axis, 3> axes{ Axis{ &ba::PatchHaptics::shake_pitch, -0.05 * front },
+				Axis{ &ba::PatchHaptics::shake_yaw, 0.05 * side }, Axis{ &ba::PatchHaptics::shake_roll, 0.02 * side } };
+			ba::ListenerState listener;
+			listener.position = ba::Vec3{ 0.0f, 1.5f, 0.0f };
+			ba::EmitterState em;
+			em.position = ba::Vec3{ 0.0f, 1.3f, 0.1f };
+			const float r = psi * 3.14159265f / 180.0f;
+			em.forward = ba::Vec3{ -std::sin(r), 0.0f, std::cos(r) };
+			const ShakeTrace s = shake_trace(own.program, own.bank, em, listener, 200);
+			MESSAGE("psi ", psi, ": peaks pitch ", s.peak(&ba::PatchHaptics::shake_pitch), ", yaw ",
+					s.peak(&ba::PatchHaptics::shake_yaw), ", roll ", s.peak(&ba::PatchHaptics::shake_roll), " over ",
+					s.shaking(), " of ", s.blocks.size(), " blocks");
+			REQUIRE(s.blocks.size() > size_t(0.8 / dt));
+			for (const Axis &axis : axes) {
+				for (size_t b = 0; b < s.blocks.size(); ++b) {
+					const double tb = double(b) * dt;
+					double lo = 1e9, hi = -1e9, noise = 0.0;
+					// WHY: notes R16-WH-shake let the Timer and each Adsr lag by up to one audio update on their own.
+					for (int k = 0; k <= 20; ++k) {
+						const double t = tb - dt + 2.0 * dt * double(k) / 20.0;
+						for (int lags = 0; lags < 8; ++lags) {
+							const double v = axis.scale *
+									base(std::max(t - dt * double(lags & 1), 0.0),
+											std::max(t - dt * double((lags >> 1) & 1), 0.0),
+											t - dt * double((lags >> 2) & 1));
+							lo = std::min(lo, v);
+							hi = std::max(hi, v);
+						}
+						noise = std::max(noise, 0.02 * std::pow(a2(t), 3.5));
+					}
+					const double got = double(s.blocks[b].*axis.field);
+					CHECK_MESSAGE(
+							got >= lo - noise - 1e-6, "psi ", psi, " block ", b, ": ", got, " below ", lo - noise);
+					CHECK_MESSAGE(
+							got <= hi + noise + 1e-6, "psi ", psi, " block ", b, ": ", got, " above ", hi + noise);
+				}
+			}
+		}
 		check_unchanged(*f);
 	}
 

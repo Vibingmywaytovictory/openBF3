@@ -150,7 +150,6 @@ struct OneShotOptions {
 	uint32_t mix_rate = kMixRate;
 	std::function<void(PatchInstance &, InstanceHandle)> before_start;
 	uint64_t join_key = 0;
-	bool shakes_camera = false;
 };
 
 constexpr uint64_t one_shot_join_key(uint8_t p_slot, bool p_first_person) {
@@ -183,7 +182,6 @@ public:
 
 	InstanceHandle last_handle() const;
 	bool contains(InstanceHandle p_handle) const;
-	bool shakes_camera(InstanceHandle p_handle) const;
 
 	uint32_t resend_emitters(MixerCore &r_mixer) const;
 
@@ -203,7 +201,6 @@ private:
 		bool stopped = false;
 		uint64_t join_key = 0;
 		const core::audio::SoundProgram *program = nullptr;
-		bool shakes_camera = false;
 	};
 	uint32_t limit_ = kTuningVoices;
 	std::vector<Entry> live_;

@@ -1,3 +1,4 @@
+#include "audio_shake_support.h"
 #include "test_support.h"
 #include "weapons_support.h"
 
@@ -66,6 +67,8 @@ using namespace bf3::core;
 using namespace bf3::core::audio;
 namespace cp = bf3::core::audio::port;
 namespace ba = bf3::audio;
+using bf3::test::shake_trace;
+using bf3::test::ShakeTrace;
 namespace host = bf3::host;
 namespace present = bf3::present;
 namespace sw = bf3::sim::weapons;
@@ -1664,9 +1667,8 @@ TEST_SUITE("audio-router") {
 				ba::FlyByStep::Plays);
 	}
 
-	TEST_CASE(
-			"fly-bys: the patch's CameraShake values reach the router's shake table, one entry per instance, and "
-			"fade out over 0.5 s after the instance ends; the same patch started as a plain one-shot does not shake") {
+	TEST_CASE("fly-bys: the patch's CameraShake values reach the router's shake table, one entry per instance, and "
+			  "fade out over 0.5 s after the instance ends; the same patch started as a plain one-shot shakes too") {
 		Rig r;
 		constexpr uint64_t kMatch = 0x5eed;
 		Builder b;
@@ -1709,14 +1711,14 @@ TEST_SUITE("audio-router") {
 		r.idle(4);
 		CHECK(r.pool->started() == 3);
 		CHECK(fb.stats().starts == 2);
-		CHECK(r.router->haptics().sources() == 2);
-		const ba::CameraShake both = r.router->haptics().step(0.0f, 1.0f);
-		MESSAGE("shake: pitch ", both.pitch, ", yaw ", both.yaw, ", roll ", both.roll, " from ", both.sources,
+		CHECK(r.router->haptics().sources() == 3);
+		const ba::CameraShake all = r.router->haptics().step(0.0f, 1.0f);
+		MESSAGE("shake: pitch ", all.pitch, ", yaw ", all.yaw, ", roll ", all.roll, " from ", all.sources,
 				" instances");
-		CHECK(both.sources == 2);
-		CHECK(both.pitch == doctest::Approx(0.80716f).epsilon(1e-4));
-		CHECK(both.yaw == doctest::Approx(-1.76934f).epsilon(1e-4));
-		CHECK(both.roll == doctest::Approx(-0.02140f).epsilon(1e-4));
+		CHECK(all.sources == 3);
+		CHECK(all.pitch == doctest::Approx(0.80812f).epsilon(1e-4));
+		CHECK(all.yaw == doctest::Approx(-3.08738f).epsilon(1e-4));
+		CHECK(all.roll == doctest::Approx(-0.67097f).epsilon(1e-4));
 		CHECK(r.router->haptics().blocks() > 0);
 		r.idle(int(ba::kOneShotStopAfterSeconds * 60.0) + 60);
 		CHECK(r.pool->live() == 0);
@@ -3183,58 +3185,123 @@ TEST_SUITE("audio-game") {
 		CHECK(named == 10);
 		CHECK(programs.size() == 2);
 		MESSAGE(named, " defs name a fly-by, ", programs.size(), " patches:\n", table);
-		struct Shake {
-			float pitch = 0.0f, yaw = 0.0f, roll = 0.0f;
-			uint32_t blocks = 0, shaking = 0;
-			bool finished = false;
-		};
-		const auto shake_at = [&](const std::shared_ptr<const SoundProgram> &p_program, float p_distance) {
-			Result<std::unique_ptr<ba::PatchInstance>> made =
-					ba::PatchInstance::create(p_program, f->assets.bank, ba::AudioTuning{}, 11, ba::kMixRate);
-			REQUIRE_MESSAGE(made.ok(), (made.ok() ? std::string() : made.error().message));
-			ba::PatchInstance &inst = **made;
-			ba::EmitterState em;
-			em.position = ba::Vec3{ p_distance, 0.0f, 0.0f };
-			inst.set_geometry(em, ba::ListenerState{});
-			inst.post_event(p_program->start_event, 0);
-			std::vector<float> storage(size_t(MasterBus::Unknown) * 2 * ba::kBlockFrames, 0.0f);
-			ba::BusBuffers buses;
-			for (size_t i = 0; i < size_t(MasterBus::Unknown); ++i) {
-				buses.channels[i][0] = storage.data() + (i * 2) * ba::kBlockFrames;
-				buses.channels[i][1] = storage.data() + (i * 2 + 1) * ba::kBlockFrames;
-			}
-			Shake out;
-			for (; out.blocks < 400 && !inst.finished(); ++out.blocks) {
-				std::fill(storage.begin(), storage.end(), 0.0f);
-				buses.frames = ba::kBlockFrames;
-				buses.first_frame = uint64_t(out.blocks) * ba::kBlockFrames;
-				inst.process_block(buses);
-				const ba::PatchHaptics h = inst.haptics();
-				out.pitch = std::max(out.pitch, std::fabs(h.shake_pitch));
-				out.yaw = std::max(out.yaw, std::fabs(h.shake_yaw));
-				out.roll = std::max(out.roll, std::fabs(h.shake_roll));
-				out.shaking += ba::has_haptics(h) ? 1u : 0u;
-			}
-			out.finished = inst.finished();
-			return out;
-		};
 		for (const std::shared_ptr<const SoundProgram> &p : programs) {
 			CHECK(std::count_if(p->nodes.begin(), p->nodes.end(),
 						  [](const SoundNode &n) { return n.type == SoundNodeType::CameraShake; }) == 1);
 			for (const float distance : { 0.5f, 2.0f }) {
-				const Shake s = shake_at(p, distance);
-				MESSAGE(p->name, " passing at ", distance, " m: CameraShake peaks pitch ", s.pitch, ", yaw ", s.yaw,
-						", roll ", s.roll, " over ", s.shaking, " of ", s.blocks, " blocks");
+				ba::EmitterState em;
+				em.position = ba::Vec3{ distance, 0.0f, 0.0f };
+				const ShakeTrace s = shake_trace(p, f->assets.bank, em, ba::ListenerState{}, 400);
+				const float pitch = s.peak(&ba::PatchHaptics::shake_pitch);
+				MESSAGE(p->name, " passing at ", distance, " m: CameraShake peaks pitch ", pitch, ", yaw ",
+						s.peak(&ba::PatchHaptics::shake_yaw), ", roll ", s.peak(&ba::PatchHaptics::shake_roll),
+						" over ", s.shaking(), " of ", s.blocks.size(), " blocks");
 				CHECK(s.finished);
 				if (distance < 1.0f) {
-					CHECK(s.shaking > 0);
-					CHECK(s.pitch > 0.0f);
-					CHECK(s.pitch < 0.1f);
+					CHECK(s.shaking() > 0);
+					CHECK(pitch > 0.0f);
+					CHECK(pitch < 0.1f);
 				} else {
-					CHECK(s.shaking == 0);
+					CHECK(s.shaking() == 0);
 				}
 			}
 		}
+		check_game_unchanged(*f);
+	}
+
+	TEST_CASE("camera shake from explosions: Metro's hand grenade patch shakes within the R16-WH-shake D falloff, "
+			  "delayed by distance, none from 45 m, and an explosion 5 m away reaches the router's shake table") {
+		GameFixture *f = need_game_install();
+		if (f == nullptr) {
+			return;
+		}
+		std::string_view grenade;
+		for (const auto &[def, names] : f->detonation_sounds) {
+			for (const std::string &n : names) {
+				if (n.find("explosion_handgrenade") != std::string::npos && f->assets.impacts->find(n)) {
+					grenade = n;
+				}
+			}
+		}
+		REQUIRE_MESSAGE(!grenade.empty(), "no detonation names explosion_handgrenade");
+		const std::shared_ptr<const SoundProgram> program = f->assets.impacts->find(grenade);
+		const double update_s = double(ba::kBlockFrames) / double(ba::kMixRate);
+		const auto near = [](float p_d) { return (std::clamp(p_d, 5.0f, 45.0f) - 5.0f) / 40.0f; };
+		std::vector<float> yaw_peaks;
+		for (const float d : { 5.0f, 10.0f, 20.0f, 30.0f, 40.0f, 45.0f, 60.0f }) {
+			ba::EmitterState em;
+			em.position = ba::Vec3{ d, 0.0f, 0.0f };
+			const ShakeTrace s = shake_trace(program, f->assets.bank, em, ba::ListenerState{}, 400);
+			const double g = std::pow(1.0 - double(near(d)), 4.0);
+			const double release = 0.8 - 0.5 * double(near(d));
+			const double delay = 3.0 * (std::clamp(double(d), 20.0, 1020.0) - 20.0) / 1000.0;
+			MESSAGE(grenade, " at ", d, " m: peaks pitch ", s.peak(&ba::PatchHaptics::shake_pitch), ", yaw ",
+					s.peak(&ba::PatchHaptics::shake_yaw), ", roll ", s.peak(&ba::PatchHaptics::shake_roll), " over ",
+					s.shaking(), " of ", s.blocks.size(), " blocks, first at ", double(s.first_shaking()) * update_s,
+					" s; G ", g, ", release ", release, " s, delay ", delay, " s");
+			yaw_peaks.push_back(s.peak(&ba::PatchHaptics::shake_yaw));
+			if (g == 0.0) {
+				CHECK(s.shaking() == 0);
+				continue;
+			}
+			CHECK(s.shaking() > 0);
+			// WHY: the Timer ticks on the first update past its period and the envelopes follow on the next one; notes
+			// R16-WH-shake let each node of a graph pass lag by up to one audio update.
+			const double onset = double(s.first_shaking()) * update_s;
+			CHECK(onset >= delay);
+			CHECK(onset <= delay + 2.0 * update_s + 1e-9);
+			for (size_t b = s.first_shaking(); b < s.blocks.size(); ++b) {
+				const double since = double(b - s.first_shaking()) * update_s - update_s;
+				const double e1 = std::clamp(1.0 - since / release, 0.0, 1.0);
+				const double amp = g * e1 * e1 * e1;
+				const ba::PatchHaptics &h = s.blocks[b];
+				CHECK_MESSAGE(std::fabs(h.shake_yaw) <= 0.125 * amp + 1e-6, "block ", b, " yaw ", h.shake_yaw);
+				CHECK_MESSAGE(std::fabs(h.shake_roll) <= 0.06 * amp + 1e-6, "block ", b, " roll ", h.shake_roll);
+				CHECK_MESSAGE(std::fabs(h.shake_pitch) <= 0.8 * amp + 1e-6, "block ", b, " pitch ", h.shake_pitch);
+			}
+		}
+		for (size_t i = 1; i < 5; ++i) {
+			CHECK(yaw_peaks[i] < yaw_peaks[i - 1]);
+		}
+
+		std::array<float, 2> router_yaw{};
+		std::array<uint32_t, 2> router_sources{};
+		for (const int i : { 0, 1 }) {
+			GameRig rig(*f, nullptr);
+			rig.listener.position = { 0.0f, 0.0f, 0.0f };
+			std::vector<NetShooter> nobody;
+			NetStream net;
+			std::vector<host::PresentEvent> events;
+			std::vector<ba::EffectSoundRequest> effects;
+			const double t_start = 600.25;
+			for (uint64_t fi = 0; fi < uint64_t(3 * 60); ++fi) {
+				const double t = t_start + double(fi);
+				const uint64_t now_ns = uint64_t(std::llround(t * kNsPerTick));
+				events.clear();
+				effects.clear();
+				net.advance(t, nobody, events);
+				net.publish(t, now_ns, nobody);
+				if (fi == 30) {
+					ba::EffectSoundRequest q;
+					q.patch = grenade;
+					q.effect = 1;
+					q.position = { i == 0 ? 5.0f : 50.0f, 0.0f, 0.0f };
+					effects.push_back(q);
+				}
+				rig.frame(*net.frame, now_ns, events, 0, {}, effects);
+				const ba::CameraShake c = rig.router->haptics().step(1.0f / 60.0f, 1.0f);
+				router_yaw[size_t(i)] = std::max(router_yaw[size_t(i)], std::fabs(c.yaw));
+				router_sources[size_t(i)] = std::max(router_sources[size_t(i)], c.sources);
+				net.trim(nobody);
+			}
+			CHECK(rig.impacts->stats().effect_sounds == 1);
+		}
+		MESSAGE("router: grenade at 5 m yaw peak ", router_yaw[0], " from ", router_sources[0], " sources; at 50 m ",
+				router_yaw[1], " from ", router_sources[1]);
+		CHECK(router_sources[0] == 1);
+		CHECK(router_yaw[0] > 0.0f);
+		CHECK(router_yaw[0] <= 0.125f + 1e-6f);
+		CHECK(router_sources[1] == 0);
 		check_game_unchanged(*f);
 	}
 

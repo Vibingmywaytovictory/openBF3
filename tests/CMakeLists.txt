@@ -871,7 +871,7 @@ target_link_libraries(test_audio_unit PRIVATE bf3_audio bf3_core)
 foreach(_openbf3_audio_suite xas patch dsp mixer footsteps)
     add_test(NAME audio.${_openbf3_audio_suite}.unit COMMAND test_audio_unit --test-suite=audio-${_openbf3_audio_suite})
 endforeach()
-openbf3_test(test_audio_install test_main.cpp audio_install_tests.cpp test_support.h)
+openbf3_test(test_audio_install test_main.cpp audio_install_tests.cpp test_support.h audio_shake_support.h)
 target_link_libraries(test_audio_install PRIVATE bf3_client_audio bf3_audio bf3_core bf3_sim_harness)
 set_tests_properties(audio.xas.unit audio.patch.unit audio.dsp.unit audio.mixer.unit audio.footsteps.unit PROPERTIES TIMEOUT 300)
 add_test(NAME audio.oracles COMMAND test_audio_install --test-suite=audio-oracles)
@@ -1092,7 +1092,7 @@ add_test(NAME render.program_database.unit COMMAND test_render_light_pass --test
 add_test(NAME render.light_pass COMMAND test_render_light_pass --test-suite=render-light-pass)
 set_tests_properties(render.light_pass PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
-openbf3_test(test_audio_router test_main.cpp audio_router_tests.cpp test_support.h weapons_support.h)
+openbf3_test(test_audio_router test_main.cpp audio_router_tests.cpp test_support.h weapons_support.h audio_shake_support.h)
 target_link_libraries(test_audio_router PRIVATE bf3_audio bf3_client_audio bf3_host bf3_fx bf3_core bf3_sim_harness)
 target_compile_definitions(test_audio_router PRIVATE OPENBF3_AUDIO_TUNING_CFG="${PROJECT_SOURCE_DIR}/bf3-opensource/config/audio_tuning.cfg"
     OPENBF3_AU3_SHOTS="${CMAKE_BINARY_DIR}/shots")

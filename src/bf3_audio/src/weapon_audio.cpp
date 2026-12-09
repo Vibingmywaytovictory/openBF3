@@ -365,7 +365,6 @@ bool OneShotPool::start(MixerCore &r_mixer, std::shared_ptr<const ca::SoundProgr
 	e.emitter = p_emitter;
 	e.join_key = p_options.join_key;
 	e.program = p_program.get();
-	e.shakes_camera = p_options.shakes_camera;
 	live_.push_back(e);
 	peak_ = std::max<uint32_t>(peak_, uint32_t(live_.size()));
 	++started_;
@@ -408,11 +407,6 @@ InstanceHandle OneShotPool::last_handle() const {
 
 bool OneShotPool::contains(InstanceHandle p_handle) const {
 	return std::any_of(live_.begin(), live_.end(), [&](const Entry &e) { return e.handle == p_handle; });
-}
-
-bool OneShotPool::shakes_camera(InstanceHandle p_handle) const {
-	return std::any_of(
-			live_.begin(), live_.end(), [&](const Entry &e) { return e.handle == p_handle && e.shakes_camera; });
 }
 
 uint32_t OneShotPool::resend_emitters(MixerCore &r_mixer) const {
@@ -1330,9 +1324,9 @@ struct WeaponAudioRouter::Impl {
 		for (int guard = 0; guard < 64; ++guard) {
 			const size_t n = mixer.poll_feedback(fb);
 			for (size_t i = 0; i < n; ++i) {
-				if (pool.shakes_camera(fb[i].handle)) {
-					haptics.note(fb[i]);
-				}
+				// SOURCE: notes R-C1 A and R16-WH-shake E (every playing patch's CameraShake node writes the camera's
+				// shake table: explosions, firing, the own hit, vehicles and fly-bys alike).
+				haptics.note(fb[i]);
 				if (!fb[i].finished) {
 					continue;
 				}
