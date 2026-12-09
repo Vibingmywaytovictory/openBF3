@@ -99,7 +99,6 @@ public:
 	const WeaponPredictionEntry *find(Tick p_tick) const;
 	const WeaponPredictionEntry *newest_at_or_below(Tick p_tick) const;
 	void put(const WeaponPredictionEntry &p_entry);
-	void put_server(WeaponPredictionEntry p_entry);
 	void clear();
 
 	WeaponPredictionEntry step(const WeaponPredictionEntry &p_from, const Command &p_command, const SoldierState &p_before, const SoldierState &p_after);

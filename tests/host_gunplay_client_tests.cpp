@@ -1282,8 +1282,8 @@ TEST_SUITE("host-gunplay-client-unit") {
 		std::printf("weapon lane: %zu shots emitted once over 120 ticks, 80-tick replay equal by soldier_weapons_hash, dead tick carried\n", shots);
 	}
 
-	TEST_CASE("host.gunplay.client: the weapon lane with its world deploys a prone bipod on the deploy action and "
-			  "keeps its predicted record when a server weapon state without one replaces a tick") {
+	TEST_CASE("host.gunplay.client: the weapon lane with its world deploys a prone bipod on the deploy action; a "
+			  "server weapon state through the wire replaces the predicted supported-shooting record either way") {
 		const Tables &t = tables();
 		std::shared_ptr<const host::SharedLevel> level = floor_level();
 		REQUIRE(level != nullptr);
@@ -1311,6 +1311,9 @@ TEST_SUITE("host-gunplay-client-unit") {
 		REQUIRE(sw::spawn_soldier_weapons(w0.state, *table, loadout, 0, 50).ok());
 		lane.put(w0);
 		sim::SoldierState state = spawn.state;
+		std::vector<sim::Command> commands(261);
+		std::vector<sim::SoldierState> states(261);
+		states[50] = state;
 		sim::Tick supported_at = 0, pressed_at = 0;
 		for (sim::Tick tick = 51; tick <= 260; ++tick) {
 			sim::Command c = sim::hold_command(state);
@@ -1323,6 +1326,8 @@ TEST_SUITE("host-gunplay-client-unit") {
 			}
 			const sim::SoldierState before = state;
 			motor.step(state, c);
+			commands[tick] = c;
+			states[tick] = state;
 			const sim::WeaponPredictionEntry e = lane.step(*lane.find(tick - 1u), c, before, state);
 			lane.put(e);
 			if (supported_at == 0 && e.state.support.supported()) {
@@ -1333,12 +1338,45 @@ TEST_SUITE("host-gunplay-client-unit") {
 		REQUIRE(supported_at != 0);
 		CHECK(supported_at - pressed_at >= 17u);
 		CHECK(supported_at - pressed_at <= 19u);
-		sim::WeaponPredictionEntry server = *lane.find(240);
+
+		const auto put_through_wire = [&](sim::WeaponPredictionEntry p_server) {
+			net::BitWriter bw(4096);
+			net::write_weapons_wire(bw, net::weapons_wire_view(p_server.state, p_server.tick));
+			const std::vector<uint8_t> bytes = bw.take();
+			net::BitReader br(bytes);
+			net::WeaponsWire read;
+			REQUIRE(net::read_weapons_wire(br, read).ok());
+			core::Result<sw::SoldierWeaponsState> w =
+					net::weapons_from_wire(read, p_server.tick, p_server.state.player_slot, table->defs.size());
+			REQUIRE(w.ok());
+			p_server.state = *w;
+			lane.put(p_server);
+		};
+		const sim::WeaponPredictionEntry predicted = *lane.find(240);
+		REQUIRE(predicted.state.support.supported());
+		sim::WeaponPredictionEntry server = predicted;
 		server.state.support = sw::SupportState{};
-		lane.put_server(server);
-		CHECK(lane.find(240)->state.support.supported());
-		lane.put(server);
-		CHECK_FALSE(lane.find(240)->state.support.supported());
+		server.state.support.flags = sw::support_flags::kDeployDown;
+		server.state.support.pose = sim::Pose::Prone;
+		put_through_wire(server);
+		CHECK(lane.find(240)->state.support == server.state.support);
+		for (sim::Tick tick = 241; tick <= 260; ++tick) {
+			lane.put(lane.step(*lane.find(tick - 1u), commands[tick], states[tick - 1u], states[tick]));
+		}
+		CHECK_FALSE(lane.find(260)->state.support.wanted());
+		CHECK_FALSE(lane.find(260)->state.support.supported());
+
+		server = predicted;
+		server.tick = 150;
+		server.state.tick = 150;
+		put_through_wire(server);
+		CHECK(lane.find(150)->state.support == predicted.state.support);
+		for (sim::Tick tick = 151; tick <= 160; ++tick) {
+			sim::Command c = commands[tick];
+			c.buttons |= sw::weapon_buttons::kSupportedShooting;
+			lane.put(lane.step(*lane.find(tick - 1u), c, states[tick - 1u], states[tick]));
+		}
+		CHECK(lane.find(160)->state.support.supported());
 		std::printf("weapon lane bipod: pressed at tick %u, supported at tick %u\n", unsigned(pressed_at),
 				unsigned(supported_at));
 	}

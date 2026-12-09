@@ -555,6 +555,22 @@ constexpr void delta(A &r_a, W &r_w, const WeaponsWire &p_b, int64_t p_shift) {
 	for (size_t i = 0; i < r_w.idle.size(); ++i) {
 		timers_delta(r_a, r_w.idle[i], shifted(p_b.idle[i], p_shift));
 	}
+	bool support = !(r_w.support == p_b.support);
+	r_a.bits(support, 1);
+	if (!support) {
+		r_a.store(r_w.support, [&] { return p_b.support; });
+		return;
+	}
+	lane(r_a, r_w.support.flags, p_b.support.flags, 8);
+	lane(r_a, r_w.support.pose, p_b.support.pose, 8);
+	float_lane(r_a, r_w.support.progress, p_b.support.progress);
+	float_lane(r_a, r_w.support.point.x, p_b.support.point.x);
+	float_lane(r_a, r_w.support.point.y, p_b.support.point.y);
+	float_lane(r_a, r_w.support.point.z, p_b.support.point.z);
+	float_lane(r_a, r_w.support.distance, p_b.support.distance);
+	float_lane(r_a, r_w.support.yaw_left_deg, p_b.support.yaw_left_deg);
+	float_lane(r_a, r_w.support.yaw_right_deg, p_b.support.yaw_right_deg);
+	float_lane(r_a, r_w.support.deploy_yaw, p_b.support.deploy_yaw);
 }
 
 }

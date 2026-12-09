@@ -241,15 +241,6 @@ void WeaponLane::set_suppression(const weapons::SuppressionDef &p_def, const wea
 	suppression_ = p_state;
 }
 
-// STAND-IN: the wire carries no supported-shooting record (notes R16-WH-bipod Side replicates it), so a server
-// state keeps the lane's own predicted one for that tick. Settle: the record in WeaponsWire.
-void WeaponLane::put_server(WeaponPredictionEntry p_entry) {
-	if (const WeaponPredictionEntry *own = find(p_entry.tick)) {
-		p_entry.state.support = own->state.support;
-	}
-	put(p_entry);
-}
-
 void WeaponLane::set_world(const CollisionWorld *p_world) {
 	world_ = p_world;
 }

@@ -21,6 +21,19 @@ Vec3 rotate_about_up(const Vec3 &p_v, float p_degrees) {
 	return { p_v.x * c + p_v.z * s, p_v.y, -p_v.x * s + p_v.z * c };
 }
 
+// WHY: notes R16-WH-bipod Side sends the support point, limits and yaw only while wanted or supported, so a record
+// that is neither keeps none of them and a server state read from the wire is the state it was made from.
+void clear_idle(SupportState &r_state) {
+	if (r_state.wanted() || r_state.supported()) {
+		return;
+	}
+	r_state.point = Vec3{};
+	r_state.distance = 0.0f;
+	r_state.yaw_left_deg = 0.0f;
+	r_state.yaw_right_deg = 0.0f;
+	r_state.deploy_yaw = 0.0f;
+}
+
 Vec3 lifted(const Vec3 &p_v, float p_height) {
 	return { p_v.x, p_v.y + p_height, p_v.z };
 }
@@ -168,6 +181,7 @@ void step_supported_shooting(SupportState &r_state, const SupportInput &p_input)
 		r_state.progress = 0.0f;
 		r_state.flags = p_input.deploy_down ? support_flags::kDeployDown : uint8_t(0);
 		r_state.pose = p_input.pose;
+		clear_idle(r_state);
 		return;
 	}
 	bool wanted = r_state.wanted();
@@ -207,6 +221,7 @@ void step_supported_shooting(SupportState &r_state, const SupportInput &p_input)
 	r_state.flags = uint8_t((wanted ? support_flags::kWanted : 0u) | (supported ? support_flags::kSupported : 0u) |
 			(p_input.deploy_down ? support_flags::kDeployDown : 0u));
 	r_state.pose = p_input.pose;
+	clear_idle(r_state);
 }
 
 }

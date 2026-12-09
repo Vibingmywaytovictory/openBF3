@@ -1890,6 +1890,23 @@ net::WeaponsWire sample_weapons_wire(Rng &r_rng) {
 			t.sway.spring_yaw_rate = b * 0.1f;
 		}
 	}
+	const uint32_t k = w.next_shot_index;
+	sw::SupportState &support = w.support;
+	support.flags = uint8_t(k % 8u);
+	support.pose = sim::Pose((k >> 3) % uint32_t(sim::kPoseCount));
+	if (support.wanted() != support.supported()) {
+		support.progress = float((k >> 5) % 101u) / 100.0f;
+	} else {
+		support.progress = support.supported() ? 1.0f : 0.0f;
+	}
+	if (support.wanted() || support.supported()) {
+		support.point = { float((k >> 8) % 2000u) / 10.0f - 100.0f, float((k >> 12) % 500u) / 10.0f,
+			float((k >> 16) % 2000u) / 10.0f - 100.0f };
+		support.distance = float((k >> 20) % 100u) / 100.0f;
+		support.yaw_left_deg = -float((k >> 22) % 4u) * 15.0f;
+		support.yaw_right_deg = float((k >> 24) % 4u) * 15.0f;
+		support.deploy_yaw = float((k >> 26) % 63u) / 10.0f - 3.1f;
+	}
 	return w;
 }
 
@@ -2169,12 +2186,12 @@ void append_v2_samples(std::vector<std::pair<std::string, std::vector<uint8_t>>>
 
 TEST_SUITE("net-proto") {
 	TEST_CASE("proto v2: version, message types and the bounds") {
-		CHECK(net::kProtocolVersion == 25);
+		CHECK(net::kProtocolVersion == 26);
 		for (const uint8_t t : { uint8_t(3), uint8_t(4), uint8_t(23), uint8_t(24) }) {
 			CHECK(net::peek_type(std::span<const uint8_t>(&t, 1)).has_value());
 		}
-		CHECK(net::Hello{}.protocol == 25);
-		CHECK(net::MatchInfo{}.protocol == 25);
+		CHECK(net::Hello{}.protocol == 26);
+		CHECK(net::MatchInfo{}.protocol == 26);
 	}
 
 	TEST_CASE("proto v2: MatchInfo, Spawned, KitSelect and the new Debug kinds round trip; out-of-range values are refused") {
@@ -2539,11 +2556,11 @@ TEST_SUITE("net-proto") {
 
 		MESSAGE("64 players: Snapshot ", once.size(), " B with ", keep, " others, fnv1a ", fnv1a(once), "; SnapshotOthers ", tail.size(), " B with ",
 				rest.others.size(), " others, fnv1a ", fnv1a(tail));
-		CHECK(once.size() == 1183);
-		CHECK(keep == 38);
-		CHECK(fnv1a(once) == 0x4a7ce076e51a01d2ull);
-		CHECK(tail.size() == 575);
-		CHECK(fnv1a(tail) == 0xe3e7c3abefe3bbaaull);
+		CHECK(once.size() == 1193);
+		CHECK(keep == 37);
+		CHECK(fnv1a(once) == 0xf08ed6419be5c749ull);
+		CHECK(tail.size() == 597);
+		CHECK(fnv1a(tail) == 0xf96d010adf86995bull);
 	}
 
 	TEST_CASE("proto v2: set_other_weapon masks to the wire widths; others' weapon fields round trip") {
@@ -3133,6 +3150,26 @@ TEST_SUITE("net-proto") {
 		CHECK(back->slots[0].hold_start == sw::tick_start(st.tick) - sw::SimTime(net::kWeaponsWireMaxOffset));
 		CHECK(back->slots[3].mode_counter == 3);
 		CHECK_FALSE(net::weapons_from_wire(v, st.tick, 0, 1).ok());
+		sw::SoldierWeaponsState deploying = st;
+		deploying.support.flags = sw::support_flags::kWanted | sw::support_flags::kDeployDown;
+		deploying.support.pose = sim::Pose::Prone;
+		deploying.support.progress = 0.4f;
+		deploying.support.point = { 3.5f, 1.25f, -7.0f };
+		deploying.support.distance = 0.6f;
+		deploying.support.yaw_left_deg = -45.0f;
+		deploying.support.yaw_right_deg = 30.0f;
+		deploying.support.deploy_yaw = 1.5f;
+		{
+			net::BitWriter dw(4096);
+			net::write_weapons_wire(dw, net::weapons_wire_view(deploying, deploying.tick));
+			const std::vector<uint8_t> bytes = dw.take();
+			net::BitReader dr(bytes);
+			net::WeaponsWire read;
+			REQUIRE(net::read_weapons_wire(dr, read).ok());
+			auto deployed_back = net::weapons_from_wire(read, deploying.tick, 0, 2);
+			REQUIRE(deployed_back.ok());
+			CHECK(deployed_back->support == deploying.support);
+		}
 		net::WeaponsWire bad = v;
 		bad.active = 8;
 		CHECK_FALSE(net::weapons_from_wire(bad, st.tick, 0, 2).ok());
@@ -3140,7 +3177,8 @@ TEST_SUITE("net-proto") {
 		bad.timers[0].slot = 0xFF;
 		CHECK_FALSE(net::weapons_from_wire(bad, st.tick, 0, 2).ok());
 
-		const auto wire_bytes = [&](uint32_t p_active, uint64_t p_def, int64_t p_offset, float p_spread) {
+		const auto wire_bytes = [&](uint32_t p_active, uint64_t p_def, int64_t p_offset, float p_spread,
+										uint32_t p_support_flags = 0, uint32_t p_pose = 0, float p_progress = 0.0f) {
 			net::BitWriter w(256);
 			w.write_bits(1, 32);
 			w.write_bits(p_active, 8);
@@ -3174,6 +3212,16 @@ TEST_SUITE("net-proto") {
 				w.write_bool(false);
 				w.write_bits(0, 2);
 			}
+			w.write_bits(p_support_flags, 3);
+			w.write_bits(p_pose, 2);
+			if (p_support_flags == sw::support_flags::kWanted) {
+				w.write_f32(p_progress);
+			}
+			if (p_support_flags != 0) {
+				for (int i = 0; i < 7; ++i) {
+					w.write_f32(0.0f);
+				}
+			}
 			return w.take();
 		};
 		const auto reads = [](const std::vector<uint8_t> &p_bytes) {
@@ -3188,6 +3236,11 @@ TEST_SUITE("net-proto") {
 		CHECK_FALSE(reads(wire_bytes(0, 3, int64_t(net::kWeaponsWireMaxOffset) + 1, 1.0f)));
 		CHECK_FALSE(reads(wire_bytes(0, 3, -1000, std::numeric_limits<float>::infinity())));
 		CHECK_FALSE(reads(wire_bytes(0, 3, -1000, std::numeric_limits<float>::quiet_NaN())));
+		CHECK(reads(wire_bytes(0, 3, -1000, 1.0f, sw::support_flags::kWanted, 2, 0.5f)));
+		CHECK_FALSE(reads(wire_bytes(0, 3, -1000, 1.0f, 0, 3)));
+		CHECK_FALSE(reads(wire_bytes(0, 3, -1000, 1.0f, sw::support_flags::kWanted, 2, 1.5f)));
+		CHECK_FALSE(reads(
+				wire_bytes(0, 3, -1000, 1.0f, sw::support_flags::kWanted, 2, std::numeric_limits<float>::quiet_NaN())));
 
 		net::Snapshot s = sample_snapshot(rng, 0);
 		net::WeaponsWire nan = sample_weapons_wire(rng);
@@ -4518,7 +4571,7 @@ TEST_SUITE("net-proto") {
 		const std::vector<uint8_t> bytes = net::encode_kick(kick);
 		const std::optional<std::string> v3 = decode_kick_v3(bytes);
 		REQUIRE(v3.has_value());
-		CHECK(*v3 == "protocol 3 (server 25)");
+		CHECK(*v3 == "protocol 3 (server 26)");
 		auto v4 = net::decode_kick(bytes);
 		REQUIRE(v4);
 		CHECK(v4->code == net::KickReason::Protocol);
@@ -4911,8 +4964,8 @@ TEST_SUITE("net-proto") {
 			{ "Snapshot", 369, 0xf4d11d1ba495dcd7ull, 0 },
 			{ "Snapshot (no own)", 20, 0xa85c8a910ea8826bull, 0 },
 			{ "CommandPacket", 58, 0x0561e87f8ae9a655ull, 0 },
-			{ "Hello", 20, 0x3176799d360d4f93ull, 0 },
-			{ "MatchInfo", 126, 0xff6227408b856410ull, 0 },
+			{ "Hello", 20, 0x0b4fb3d9cab0a262ull, 0 },
+			{ "MatchInfo", 126, 0x774d120c678ccaf5ull, 0 },
 			{ "Ready", 34, 0x50302cdf0f51bcb5ull, 0 },
 			{ "Spawned", 98, 0xededd38e508ae170ull, 0 },
 			{ "Loading", 11, 0x6d0d37720d72edd7ull, 0 },
@@ -4920,14 +4973,14 @@ TEST_SUITE("net-proto") {
 			{ "Bye", 1, 0xaf63cb4c8601cfa9ull, 0 },
 			{ "Debug", 30, 0x3f09a8f270a73a7dull, 0 },
 			{ "DebugReport", 594, 0x14e4fa3f7305c1a8ull, 0 },
-			{ "Snapshot (v2 own weapons)", 634, 0x9be721401e19304eull, 0 },
+			{ "Snapshot (v2 own weapons)", 667, 0x14a4b066446259f1ull, 0 },
 			{ "SnapshotOthers", 122, 0x5b7e44efeb499418ull, 0 },
 			{ "ShotEvents", 193, 0xfd648defe9b16c03ull, 0 },
 			{ "CombatEvents", 140, 0xf06bc1bde33a9cfaull, 0 },
 			{ "KitSelect", 3, 0xa9266a18e1c669aaull, 0 },
 			{ "Debug (SpawnTarget)", 30, 0xbf53c23636c9b9efull, 0 },
 			{ "DebugReport (v2)", 916, 0x96c7d88e9f753c21ull, 0 },
-			{ "MatchInfo (v2)", 94, 0x5eda48704c0862e2ull, 0 },
+			{ "MatchInfo (v2)", 94, 0x81aa327d74a48797ull, 0 },
 			{ "Spawned (v2)", 98, 0x162518e4063b3b7eull, 0 },
 			{ "MatchState", 42, 0x6e8a7b2bfcb229a0ull, 0 },
 			{ "PlayerList (full)", 217, 0x8ad8a19f7b621f12ull, 0 },
@@ -4936,7 +4989,7 @@ TEST_SUITE("net-proto") {
 			{ "SuicideRequest", 1, 0xaf63d14c8601d9dbull, 0 },
 			{ "LoadoutRequest", 54, 0xbff00e287a388828ull, 0 },
 			{ "CombatEvents (v3)", 155, 0x9f7f53d8f829a3cdull, 0 },
-			{ "MatchInfo (v3)", 94, 0x82a575b056fed172ull, 0 },
+			{ "MatchInfo (v3)", 94, 0x1047c22dbdceb1c7ull, 0 },
 			{ "Spawned (v3 revived)", 98, 0x3d9fcb634f1be936ull, 0 },
 			{ "SoldierGear", 20, 0xfa6162cd1bdf3cf3ull, 0 },
 			{ "Mismatch", 2, 0x07c26e07b48c3c08ull, 0 },
@@ -4948,7 +5001,7 @@ TEST_SUITE("net-proto") {
 			{ "LogicDelta", 13, 0xb406185960cdf447ull, 0 },
 			{ "SquadRequest", 4, 0x339b5db77a00fa9bull, 0 },
 			{ "SquadOrder", 18, 0x786f0a82bee37cb8ull, 0 },
-			{ "MatchInfo (v4)", 157, 0x38c76ff8ff31a6c2ull, 0 },
+			{ "MatchInfo (v4)", 157, 0xbc3681ba25b43a2dull, 0 },
 			{ "Ready (v4 digests)", 82, 0x52d9ba4d4bfcaf1eull, 0 },
 			{ "Kick (v4 reason)", 25, 0xc256cbdc95a2f23cull, 0 },
 			{ "PlayerList (v4 squads)", 89, 0x1f220dc607e2158aull, 0 },
@@ -5043,7 +5096,7 @@ TEST_SUITE("net-proto") {
 		CHECK(bad([](net::Deployables &r) { r.removed[0] = 0; }));
 		CHECK(bad([](net::Deployables &r) { r.removed.assign(net::kMaxDeployablesPerMessage + 1, 4); }));
 		CHECK(net::peek_type(net::encode_deployables(m)) == net::MessageType::Deployables);
-		CHECK(net::kProtocolVersion == 25);
+		CHECK(net::kProtocolVersion == 26);
 	}
 
 	TEST_CASE("proto v9: spot and order requests, spot states and order notices round-trip and refuse what is out of "
@@ -5096,7 +5149,7 @@ TEST_SUITE("net-proto") {
 		CHECK_FALSE(net::decode_order_notice(net::encode_order_notice({ cm::OrderType::Count, 1 })).ok());
 		CHECK(net::peek_type(net::encode_order_notice({ cm::OrderType::RequestAmmo, 1 })) ==
 				net::MessageType::OrderNotice);
-		CHECK(net::kProtocolVersion == 25);
+		CHECK(net::kProtocolVersion == 26);
 	}
 
 	TEST_CASE("proto v11: ConquestState carries tickets, bleed, every capture point, the own return tick and the "
@@ -5144,12 +5197,12 @@ TEST_SUITE("net-proto") {
 		CHECK_FALSE(net::spawn_choice_is_flag(uint8_t(net::kSpawnChoiceFlag + net::kMaxConquestPoints)));
 		CHECK_FALSE(net::spawn_choice_is_flag(net::kSpawnChoiceBeacon));
 		CHECK_FALSE(net::spawn_choice_is_flag(4));
-		CHECK(net::kProtocolVersion == 25);
+		CHECK(net::kProtocolVersion == 26);
 	}
 
 	TEST_CASE("proto: golden bytes of the encoders' clamp, cut and drop paths") {
 		static constexpr GoldenPin kPins[] = {
-			{ "Hello (name cut inside a code point)", 43, 0xca257323c9a15471ull, 0 },
+			{ "Hello (name cut inside a code point)", 43, 0x63b592fc9ea3818aull, 0 },
 			{ "Kick (reason cut at 2048 bytes)", 2051, 0x028412f145ceb5d9ull, 0 },
 			{ "Loading (permille above 1000)", 11, 0xd2694e25edbe818full, 0 },
 			{ "Bye", 1, 0xaf63cb4c8601cfa9ull, 0 },
@@ -5161,7 +5214,7 @@ TEST_SUITE("net-proto") {
 			{ "PlayerList (full drops removed)", 27, 0x47ea6ae9e75df6d4ull, 1 },
 			{ "CommandPacket (clamped, chain cut at a gap)", 57, 0x54a8e4154ecc6c70ull, 0 },
 			{ "CommandPacket (no commands)", 0, 0xcbf29ce484222325ull, 0 },
-			{ "Snapshot (others over the datagram)", 1193, 0x393646a3ca9f385dull, 27 },
+			{ "Snapshot (others over the datagram)", 1199, 0x0dc6ac409253cbe1ull, 28 },
 			{ "SnapshotOthers (others over the datagram)", 1185, 0xa159b6aa9efdf2ddull, 78 },
 			{ "ShotEvents (dropped, clamped, one datagram)", 1193, 0x173f84791923a152ull, 83 },
 			{ "CombatEvents (budget, clamps)", 5968, 0x86a6f6c121dd0ebeull, 61 },
@@ -5241,6 +5294,12 @@ net::WeaponsWire nudged_weapons(Rng &r_rng, const net::WeaponsWire &p_base) {
 	if (r_rng.below(2) == 0) {
 		++w.next_shot_index;
 		w.slots[w.active].magazine -= 1;
+		if (w.next_shot_index % 4u == 0) {
+			w.support.flags ^= sw::support_flags::kDeployDown;
+		}
+		if (w.support.wanted() != w.support.supported()) {
+			w.support.progress = float(w.next_shot_index % 101u) / 100.0f;
+		}
 	}
 	if (r_rng.below(4) == 0) {
 		w.events = uint32_t(r_rng.below(1u << 16));

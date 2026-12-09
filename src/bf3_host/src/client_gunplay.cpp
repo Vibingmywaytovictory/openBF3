@@ -520,7 +520,7 @@ bool ClientGunplay::put_wire(const sim::SoldierState &p_s, sim::Tick p_spawn_tic
 	e.tick = p_s.tick;
 	e.spawn_tick = p_spawn_tick;
 	e.state = *w;
-	lane_->put_server(e);
+	lane_->put(e);
 	return true;
 }
 

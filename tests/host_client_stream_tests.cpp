@@ -69,13 +69,13 @@ struct StreamHashes {
 	uint64_t stats = 0;
 };
 
-constexpr StreamHashes kAlpha{ 0xb212bcd28a4a043eull, 0x46e9d08632bea783ull, 0xfbb7770ad2eebdfcull,
+constexpr StreamHashes kAlpha{ 0x9f3bfd2a5102a439ull, 0x39d334c1f3989d00ull, 0xfbb7770ad2eebdfcull,
 	0x443be9a82a5f2e25ull, 0x0dbedfa1580ac8a7ull, 0x2e731924e663e9ddull };
-constexpr StreamHashes kBravo{ 0x93a80cbf20337e41ull, 0x19709cac4bf2d6d2ull, 0x84ed29669887d0f2ull,
+constexpr StreamHashes kBravo{ 0x4d1b914bd4c444d4ull, 0x0ffdd9f2476072ccull, 0x84ed29669887d0f2ull,
 	0xb8faad7a4d4534ffull, 0x8fe597eb0b006053ull, 0x3aae53fe570545a4ull };
-constexpr StreamHashes kCharlie{ 0xefe203133554e954ull, 0x0d042d562bfe5336ull, 0x0d042d562bfe5336ull,
+constexpr StreamHashes kCharlie{ 0xa3819970a24cce4dull, 0x0d042d562bfe5336ull, 0x0d042d562bfe5336ull,
 	0x0d042d562bfe5336ull, 0x0d042d562bfe5336ull, 0xd4bbb61a31c1220aull };
-constexpr StreamHashes kDelta{ 0x62d6072a7008e4fdull, 0x33f22cedb8db4c70ull, 0x71c317bd9c5d3d0bull,
+constexpr StreamHashes kDelta{ 0xd42dc8a876a5ad74ull, 0x4435158d5186e35eull, 0x71c317bd9c5d3d0bull,
 	0x9d73df418acd8dacull, 0x24dbf25bc7a181e3ull, 0xfeb81668a201e17aull };
 
 constexpr uint32_t kTdmTicks = 1500;
@@ -2639,7 +2639,7 @@ TEST_SUITE("host-gunplay-bipod-client") {
 	TEST_CASE("bipod: a support soldier whose loadout picks a bipod variant lies prone on open Metro ground, presses "
 			  "the deploy action through a 40-60 ms client loop: the server's and the client's supported-shooting "
 			  "records go supported after SupportDelayProne, stay so for 2 s while it is held, and "
-			  "clear when the soldier moves") {
+			  "clear when the soldier moves, with no weapon reconciliation from the press to the undeploy") {
 		namespace sw = sim::weapons;
 		tt::TdmLevel *level = tt::load_tdm_level_once();
 		if (level == nullptr) {
@@ -2783,6 +2783,7 @@ TEST_SUITE("host-gunplay-bipod-client") {
 		REQUIRE_FALSE(server.gunplay()->weapons(slot).support.wanted());
 		REQUIRE_FALSE(f.own_supported);
 
+		const uint64_t reconciled_before = gunner.loop.stats().weapon_reconciliations;
 		gunner.input.held_buttons |= sw::weapon_buttons::kZoom | sw::weapon_buttons::kSupportedShooting;
 		const sim::Tick pressed = server.current_tick();
 		REQUIRE(until([&] { return server.gunplay()->weapons(slot).support.supported(); }, 120));
@@ -2802,6 +2803,9 @@ TEST_SUITE("host-gunplay-bipod-client") {
 		gunner.input.move_forward = 1.0f;
 		REQUIRE(until([&] { return !server.gunplay()->weapons(slot).support.supported(); }, 120));
 		REQUIRE(until([&] { return !f.own_supported; }, 60));
+		const uint64_t reconciled = gunner.loop.stats().weapon_reconciliations - reconciled_before;
+		MESSAGE("bipod: ", reconciled, " weapon reconciliations from the press to the undeploy");
+		CHECK(reconciled == 0u);
 		tt::check_install_unchanged(*level);
 	}
 }

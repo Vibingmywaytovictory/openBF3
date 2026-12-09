@@ -21,11 +21,16 @@ constexpr unsigned kBurstBits = 6;
 constexpr unsigned kFlagBits = 7;
 constexpr unsigned kEventBits = 16;
 constexpr unsigned kPhaseBits = 3;
+constexpr unsigned kSupportFlagBits = 3;
+constexpr unsigned kPoseBits = 2;
 static_assert(sw::kMaxBulletsPerBurst < (1 << kBurstBits));
 static_assert(sw::slot_flags::kReleasePending == (1u << (kFlagBits - 1)), "a new slot flag needs a wider wire field");
 static_assert(sw::weapon_events::kFireBlocked == (1u << (kEventBits - 1)), "a new weapon event needs a wider wire field");
 static_assert(uint8_t(sw::WeaponPhase::Releasing) == (1u << kPhaseBits) - 1u, "a new weapon phase needs a wider wire field");
 static_assert(sw::kMaxWeaponSlots == 8);
+static_assert(sw::support_flags::kDeployDown == (1u << (kSupportFlagBits - 1)),
+		"a new support flag needs a wider wire field");
+static_assert(sim::kPoseCount <= (1u << kPoseBits));
 
 constexpr uint32_t mask(unsigned p_bits) {
 	return (1u << p_bits) - 1u;
@@ -211,6 +216,43 @@ template <class A, MaybeConst<sw::GunSwayState> S> bool wire_sway(A &r_a, S &r_s
 			r_s.shots <= sw::kSwayShotCountCap;
 }
 
+// SOURCE: notes R16-WH-bipod Side and its checker: progress only while exactly one of wanted and supported is set,
+// the support point, distance, yaw limits and yaw only while either is.
+// INFERRED: valid is not sent, as the lane recomputes it from the weapon each update; pitch and the yaw offset are not
+// kept by the sim. Settle: the record's valid, pitch and yaw offset fields.
+// WHY: the deploy key's last level and the pose are the record's press and pose-change memory, which a replay from a
+// server state needs.
+template <class A, MaybeConst<sw::SupportState> S> bool wire_support(A &r_a, S &r_s) {
+	r_a.bits(r_s.flags, kSupportFlagBits);
+	r_a.bits(r_s.pose, kPoseBits);
+	const bool wanted = (r_s.flags & sw::support_flags::kWanted) != 0;
+	const bool supported = (r_s.flags & sw::support_flags::kSupported) != 0;
+	if (wanted != supported) {
+		r_a.f32(r_s.progress);
+	} else {
+		r_a.store(r_s.progress, [&] { return supported ? 1.0f : 0.0f; });
+	}
+	if (wanted || supported) {
+		r_a.f32(r_s.point.x);
+		r_a.f32(r_s.point.y);
+		r_a.f32(r_s.point.z);
+		r_a.f32(r_s.distance);
+		r_a.f32(r_s.yaw_left_deg);
+		r_a.f32(r_s.yaw_right_deg);
+		r_a.f32(r_s.deploy_yaw);
+	} else {
+		r_a.store(r_s.point, [] { return sim::Vec3{}; });
+		r_a.store(r_s.distance, [] { return 0.0f; });
+		r_a.store(r_s.yaw_left_deg, [] { return 0.0f; });
+		r_a.store(r_s.yaw_right_deg, [] { return 0.0f; });
+		r_a.store(r_s.deploy_yaw, [] { return 0.0f; });
+	}
+	return uint8_t(r_s.pose) < sim::kPoseCount && r_s.progress >= 0.0f && r_s.progress <= 1.0f &&
+			std::isfinite(r_s.point.x) && std::isfinite(r_s.point.y) && std::isfinite(r_s.point.z) &&
+			std::isfinite(r_s.distance) && std::isfinite(r_s.yaw_left_deg) && std::isfinite(r_s.yaw_right_deg) &&
+			std::isfinite(r_s.deploy_yaw);
+}
+
 template <class A, MaybeConst<WeaponsWire> W>
 void serialize_weapons(A &r_a, W &r_wire, const WeaponsWireFaults &p_faults) {
 	r_a.bits(r_wire.next_shot_index, 32);
@@ -250,6 +292,10 @@ void serialize_weapons(A &r_a, W &r_wire, const WeaponsWireFaults &p_faults) {
 		ok = wire_offset(r_a, t.hold_start) && ok;
 		r_a.check(p_faults.field, [&] { return ok && std::isfinite(t.next_shot_carry); });
 	}
+	if (r_a.ok()) {
+		const bool support_ok = wire_support(r_a, r_wire.support);
+		r_a.check(p_faults.field, [&] { return support_ok; });
+	}
 }
 
 }
@@ -287,6 +333,7 @@ WeaponsWire weapons_wire_view(const sw::SoldierWeaponsState &p_state, sim::Tick 
 		o.reserve = s.reserve;
 		timed_place(w, i) = timers_of(s, i, base);
 	}
+	w.support = p_state.support;
 	return w;
 }
 
@@ -343,6 +390,12 @@ core::Result<sw::SoldierWeaponsState> weapons_from_wire(const WeaponsWire &p_wir
 		s.sway = t->sway;
 		s.hold_start = time_from(t->hold_start, base);
 	}
+	const sw::SupportState &support = p_wire.support;
+	if (uint8_t(support.pose) >= sim::kPoseCount || !(support.progress >= 0.0f && support.progress <= 1.0f) ||
+			!std::isfinite(support.point.x) || !std::isfinite(support.point.y) || !std::isfinite(support.point.z)) {
+		return core::make_error("weapons wire: supported-shooting record out of range");
+	}
+	st.support = support;
 	return st;
 }
 

@@ -4,6 +4,7 @@
 #include "bf3/net/bit_stream.h"
 #include "bf3/sim/sim_types.h"
 #include "bf3/sim/weapons/spread_recoil.h"
+#include "bf3/sim/weapons/supported_shooting.h"
 #include "bf3/sim/weapons/weapon_input.h"
 #include "bf3/sim/weapons/weapon_sim.h"
 
@@ -53,6 +54,7 @@ struct WeaponsWire {
 	std::array<WeaponTimersWire, 2> timers{};
 
 	std::array<WeaponTimersWire, sim::weapons::kMaxWeaponSlots> idle{};
+	sim::weapons::SupportState support{};
 
 	bool operator==(const WeaponsWire &) const = default;
 };
