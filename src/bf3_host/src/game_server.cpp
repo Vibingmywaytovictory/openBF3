@@ -1100,6 +1100,7 @@ GameServerStats GameServer::stats() const {
 	g.vehicle_wreck_blast_vehicle_hits = m.vehicles.stats().wreck_blast_vehicle_hits;
 	g.vehicle_unlocated_hits = m.vehicles.stats().unlocated;
 	g.vehicle_pushes = m.vehicles.stats().pushes;
+	g.trees = m.trees.stats();
 	g.step_precondition_failures = m.step_precondition_failures;
 	g.last_step_ms = m.last_step_ms;
 	m.snapshots.stats(g);

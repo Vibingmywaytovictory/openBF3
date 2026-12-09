@@ -3,6 +3,7 @@
 #include "bf3/core/gameplay/tree_break.h"
 #include "bf3/core/gameplay/tree_rig.h"
 #include "bf3/core/result.h"
+#include "bf3/host/server_tree_stats.h"
 #include "bf3/net/protocol.h"
 #include "bf3/sim/collision_world.h"
 #include "bf3/sim/static_drops.h"
@@ -20,22 +21,6 @@
 #include <vector>
 
 namespace bf3::host {
-
-struct ServerTreeStats {
-	uint64_t bullet_hits = 0;
-	uint64_t damaging_hits = 0;
-	uint64_t missile_hits = 0;
-	uint64_t explosion_hits = 0;
-	uint64_t collisions = 0;
-	uint64_t part_collisions = 0;
-	uint64_t breaks = 0;
-	uint64_t splits = 0;
-	uint64_t rips = 0;
-	uint64_t collision_rips = 0;
-	uint64_t uproots = 0;
-	uint64_t part_failures = 0;
-	uint64_t messages = 0;
-};
 
 struct TreeMessage {
 	std::vector<uint8_t> bytes;

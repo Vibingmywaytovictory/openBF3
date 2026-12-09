@@ -5,6 +5,7 @@
 #include "bf3/host/gunplay.h"
 #include "bf3/host/level_load.h"
 #include "bf3/host/net_stats.h"
+#include "bf3/host/server_tree_stats.h"
 #include "bf3/host/server_view.h"
 #include "bf3/host/tdm_rules.h"
 #include "bf3/net/protocol.h"
@@ -205,6 +206,7 @@ struct GameServerStats {
 	uint64_t vehicle_wreck_blast_vehicle_hits = 0;
 	uint64_t vehicle_unlocated_hits = 0;
 	uint64_t vehicle_pushes = 0;
+	ServerTreeStats trees;
 };
 
 class GameServer {
