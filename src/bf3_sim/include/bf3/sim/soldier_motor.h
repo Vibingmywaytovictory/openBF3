@@ -4,6 +4,7 @@
 #include "bf3/core/result.h"
 #include "bf3/sim/command.h"
 #include "bf3/sim/ladder.h"
+#include "bf3/sim/parachute.h"
 #include "bf3/sim/sim_types.h"
 #include "bf3/sim/soldier_state.h"
 #include "bf3/sim/vault.h"
@@ -159,6 +160,7 @@ struct MotorParams {
 	SwimParams swim;
 	LadderParams ladder;
 	SlideParams slide;
+	ParachuteParams parachute;
 
 	uint32_t protect_abort_buttons = 0;
 	bool protect_abort_move = false;

@@ -78,6 +78,16 @@ struct LadderState {
 };
 static_assert(std::is_trivially_copyable_v<LadderState>);
 
+struct ParachuteState {
+	Vec3 right{};
+	Vec3 up{};
+	Vec3 forward{};
+	float deploy = 0;
+
+	bool operator==(const ParachuteState &) const = default;
+};
+static_assert(std::is_trivially_copyable_v<ParachuteState>);
+
 struct SoldierState {
 	Tick tick = 0;
 	uint32_t life = 0;
@@ -104,6 +114,7 @@ struct SoldierState {
 	float damage = 0.0f;
 	VaultState vault;
 	LadderState ladder;
+	ParachuteState parachute;
 
 	bool operator==(const SoldierState &) const = default;
 };

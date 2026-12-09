@@ -72,6 +72,12 @@ uint64_t soldier_state_hash(const SoldierState &p_state) {
 		h.add3(p_state.ladder.anchor);
 		h.add(p_state.ladder.off_progress);
 	}
+	if (p_state.parachute != ParachuteState{}) {
+		h.add3(p_state.parachute.right);
+		h.add3(p_state.parachute.up);
+		h.add3(p_state.parachute.forward);
+		h.add(p_state.parachute.deploy);
+	}
 	return h.value();
 }
 

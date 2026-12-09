@@ -164,7 +164,8 @@ bool state_in_range(const sim::SoldierState &p_s) {
 			p_s.pitch >= -sim::kPitchLimit && p_s.pitch <= sim::kPitchLimit && finite(p_s.health) &&
 			finite(p_s.impact_speed) && finite(p_s.damage) && finite(p_s.vault.distance) && finite(p_s.vault.height) &&
 			finite(p_s.vault.length) && finite(p_s.vault.moved) && uint8_t(p_s.ladder.phase) < sim::kLadderPhaseCount &&
-			finite(p_s.ladder.anchor) && finite(p_s.ladder.off_progress);
+			finite(p_s.ladder.anchor) && finite(p_s.ladder.off_progress) && finite(p_s.parachute.right) &&
+			finite(p_s.parachute.up) && finite(p_s.parachute.forward) && finite(p_s.parachute.deploy);
 }
 
 template <class A, MaybeConst<sim::SoldierState> S>
@@ -198,6 +199,11 @@ constexpr bool serialize(A &r_a, S &r_s) {
 		serialize_ladder(r_a, r_s.ladder);
 	} else {
 		r_a.store(r_s.ladder, [] { return sim::LadderState{}; });
+	}
+	if (r_s.mode == sim::MoveMode::Parachute) {
+		serialize_parachute(r_a, r_s.parachute);
+	} else {
+		r_a.store(r_s.parachute, [] { return sim::ParachuteState{}; });
 	}
 	return r_a.valid([&] { return state_in_range(r_s); });
 }

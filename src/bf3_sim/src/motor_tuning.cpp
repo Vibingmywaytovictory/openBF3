@@ -366,6 +366,31 @@ core::Result<LadderParams> to_ladder(
 	l.present = true;
 	return l;
 }
+
+core::Result<ParachuteParams> to_parachute(const core::gameplay::MovementStateDef &p_chute) {
+	ParachuteParams c;
+	const auto field = [&](std::string_view p_name, float p_min, float p_max, float &r_out) -> core::Status {
+		const std::optional<double> v = p_chute.scalar(p_name);
+		if (!v || !std::isfinite(*v) || *v < p_min || *v > p_max) {
+			return core::make_error(
+					"motor params: ParachuteStateData." + std::string(p_name) + " is missing or unusable");
+		}
+		r_out = float(*v);
+		return core::Status::success();
+	};
+	BF3_TRY(field("DeployTime", 0.0f, 60.0f, c.deploy_time));
+	BF3_TRY(field("TerminalVelocity", 1e-3f, 1000.0f, c.terminal_velocity));
+	BF3_TRY(field("ForwardDragCoefficient", 0.0f, 100.0f, c.forward_drag));
+	BF3_TRY(field("AngleOfAttack", -90.0f, 90.0f, c.angle_of_attack_degrees));
+	BF3_TRY(field("BankOffset", -100.0f, 100.0f, c.bank_offset));
+	BF3_TRY(field("ThrottleOffset", -100.0f, 100.0f, c.throttle_offset));
+	BF3_TRY(field("BrakeOffset", -100.0f, 100.0f, c.brake_offset));
+	BF3_TRY(field("MaxRollVelocity", 0.0f, 3600.0f, c.max_roll_degrees));
+	BF3_TRY(field("MaxPitchVelocity", 0.0f, 3600.0f, c.max_pitch_degrees));
+	BF3_TRY(field("MaxYawVelocity", 0.0f, 3600.0f, c.max_yaw_degrees));
+	c.present = true;
+	return c;
+}
 }
 
 core::Result<MotorTuning> parse_motor_tuning(std::string_view p_text) {
@@ -570,6 +595,11 @@ core::Result<MotorParams> make_motor_params(const core::gameplay::SoldierDef &p_
 		p.slide.horizontal_input_scale = *input_scale;
 		p.slide.gravity_scale = *gravity_scale;
 	}
+	if (const core::gameplay::MovementStateDef *chute = p_def.state("ParachuteStateData")) {
+		core::Result<ParachuteParams> parachute = to_parachute(*chute);
+		BF3_TRY(parachute);
+		p.parachute = *parachute;
+	}
 	if (p.poses[size_t(Pose::Stand)].height < 2.0f * p.radius || p.poses[size_t(Pose::Crouch)].height < 2.0f * p.radius) {
 		return core::make_error("motor params: the stand or crouch height is below the capsule diameter");
 	}
@@ -644,6 +674,14 @@ uint64_t motor_params_hash(const MotorParams &p_params) {
 		}
 		for (const PoseParams &pp : p_params.poses) {
 			hash_speed(h, pp.climbing);
+		}
+	}
+	if (p_params.parachute.present) {
+		const ParachuteParams &c = p_params.parachute;
+		for (const float f : { c.deploy_time, c.terminal_velocity, c.forward_drag, c.angle_of_attack_degrees,
+					 c.bank_offset, c.throttle_offset, c.brake_offset, c.max_roll_degrees, c.max_pitch_degrees,
+					 c.max_yaw_degrees }) {
+			hash_value(h, f);
 		}
 	}
 	if (p_params.slide.present) {

@@ -780,7 +780,8 @@ TEST_SUITE("net-proto") {
 		}
 		const std::vector<uint8_t> b = net::encode_debug_report(rep);
 		MESSAGE("DebugReport with 1,200 trace states and 102 sweep rows: ", b.size(), " bytes");
-		CHECK(b.size() < 100 * 1024);
+		// WHY: a trace state under the parachute carries 40 more bytes (its canopy frame and deploy fraction).
+		CHECK(b.size() < 128 * 1024);
 		auto d = net::decode_debug_report(b);
 		REQUIRE(d);
 		CHECK(same_report(*d, rep));
@@ -4880,7 +4881,7 @@ TEST_SUITE("net-proto") {
 			{ "Kick", 20, 0x24730a3e43ab6c1aull, 0 },
 			{ "Bye", 1, 0xaf63cb4c8601cfa9ull, 0 },
 			{ "Debug", 30, 0x3f09a8f270a73a7dull, 0 },
-			{ "DebugReport", 514, 0xec22d1f3c5c0ad48ull, 0 },
+			{ "DebugReport", 594, 0x14e4fa3f7305c1a8ull, 0 },
 			{ "Snapshot (v2 own weapons)", 634, 0x9be721401e19304eull, 0 },
 			{ "SnapshotOthers", 122, 0x5b7e44efeb499418ull, 0 },
 			{ "ShotEvents", 193, 0xfd648defe9b16c03ull, 0 },
@@ -5754,6 +5755,55 @@ TEST_SUITE("net-proto") {
 
 		net::Snapshot hostile = s;
 		hostile.own->ladder.phase = sim::LadderPhase(9);
+		CHECK(!net::decode_snapshot(net::encode_snapshot(hostile)));
+	}
+
+	TEST_CASE("proto v25: a soldier under the parachute carries its canopy frame and deploy fraction, absolute and as "
+			  "a delta; any other mode carries none") {
+		Rng rng(0xC4A7Eull);
+		const sim::Tick tick = 910000;
+		net::Snapshot s = sample_snapshot(rng, 0);
+		REQUIRE(s.own);
+		s.seq = 310;
+		s.server_tick = tick;
+		s.own->tick = tick;
+		s.own->mode = sim::MoveMode::OnGround;
+		s.own->vault = {};
+		s.own->ladder = {};
+		const size_t still = net::encode_snapshot(s).size();
+		s.own->mode = sim::MoveMode::Parachute;
+		s.own->parachute = { { 0.98f, 0.0f, -0.2f }, { 0.01f, 0.99f, 0.05f }, { 0.2f, -0.05f, 0.98f }, 0.5f };
+		const std::vector<uint8_t> open = net::encode_snapshot(s);
+		CHECK(open.size() == still + 40);
+		const bf3::core::Result<net::Snapshot> d = net::decode_snapshot(open);
+		REQUIRE(d);
+		CHECK(d->own == s.own);
+
+		net::Snapshot landed = s;
+		landed.own->mode = sim::MoveMode::OnGround;
+		const bf3::core::Result<net::Snapshot> dl = net::decode_snapshot(net::encode_snapshot(landed));
+		REQUIRE(dl);
+		CHECK(dl->own->parachute == sim::ParachuteState{});
+		CHECK(net::encode_snapshot(landed).size() == still);
+
+		net::SnapshotBaselines store;
+		sim::SoldierState base = *s.own;
+		base.tick = tick - 2;
+		base.parachute.deploy = 0.25f;
+		base.parachute.forward[1] = 0.0f;
+		store.keep(309, tick - 2, base, s.own_weapons, {});
+		net::SnapshotBases bases;
+		bases.own = { 1, tick - 2, base, s.own_weapons };
+		net::SnapshotSize size;
+		const std::vector<uint8_t> delta = net::encode_snapshot(s, nullptr, &bases, net::kMaxDatagramBytes, &size);
+		CHECK(size.own_delta);
+		CHECK(delta.size() < open.size());
+		const bf3::core::Result<net::Snapshot> dv = net::decode_snapshot(delta, &store);
+		REQUIRE(dv);
+		CHECK(dv->own == s.own);
+
+		net::Snapshot hostile = s;
+		hostile.own->parachute.deploy = std::numeric_limits<float>::quiet_NaN();
 		CHECK(!net::decode_snapshot(net::encode_snapshot(hostile)));
 	}
 

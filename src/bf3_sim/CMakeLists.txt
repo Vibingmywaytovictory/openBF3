@@ -45,7 +45,9 @@ target_sources(bf3_sim PRIVATE
     src/soldier_water.h
     src/soldier_water.cpp
     include/bf3/sim/ladder.h
+    include/bf3/sim/parachute.h
     src/ladder.cpp
+    src/parachute.cpp
 )
 
 target_sources(bf3_sim PRIVATE

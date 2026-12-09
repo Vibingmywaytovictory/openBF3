@@ -322,6 +322,44 @@ constexpr bool ladder_differs(const sim::LadderState &p_a, const sim::LadderStat
 			float_differs(p_a.anchor[2], p_b.anchor[2]) || float_differs(p_a.off_progress, p_b.off_progress);
 }
 
+template <class A, MaybeConst<sim::ParachuteState> P> constexpr void serialize_parachute(A &r_a, P &r_p) {
+	for (size_t k = 0; k < 3; ++k) {
+		r_a.f32(r_p.right[k]);
+		r_a.f32(r_p.up[k]);
+		r_a.f32(r_p.forward[k]);
+	}
+	r_a.f32(r_p.deploy);
+}
+
+constexpr bool parachute_differs(const sim::ParachuteState &p_a, const sim::ParachuteState &p_b) {
+	bool differs = float_differs(p_a.deploy, p_b.deploy);
+	for (size_t k = 0; k < 3; ++k) {
+		differs = differs || float_differs(p_a.right[k], p_b.right[k]) || float_differs(p_a.up[k], p_b.up[k]) ||
+				float_differs(p_a.forward[k], p_b.forward[k]);
+	}
+	return differs;
+}
+
+template <class A, MaybeConst<sim::SoldierState> S>
+constexpr void delta_parachute(A &r_a, S &r_s, const sim::SoldierState &p_b) {
+	if (r_s.mode != sim::MoveMode::Parachute && p_b.mode != sim::MoveMode::Parachute) {
+		r_a.store(r_s.parachute, [] { return sim::ParachuteState{}; });
+		return;
+	}
+	bool parachute = parachute_differs(r_s.parachute, p_b.parachute);
+	r_a.bits(parachute, 1);
+	if (!parachute) {
+		r_a.store(r_s.parachute, [&] { return p_b.parachute; });
+		return;
+	}
+	for (size_t k = 0; k < 3; ++k) {
+		float_lane(r_a, r_s.parachute.right[k], p_b.parachute.right[k]);
+		float_lane(r_a, r_s.parachute.up[k], p_b.parachute.up[k]);
+		float_lane(r_a, r_s.parachute.forward[k], p_b.parachute.forward[k]);
+	}
+	float_lane(r_a, r_s.parachute.deploy, p_b.parachute.deploy);
+}
+
 template <class A, MaybeConst<sim::SoldierState> S>
 constexpr void delta_ladder(A &r_a, S &r_s, const sim::SoldierState &p_b) {
 	if (r_s.mode != sim::MoveMode::Climbing && p_b.mode != sim::MoveMode::Climbing) {
@@ -427,6 +465,7 @@ constexpr void delta(A &r_a, S &r_s, const sim::SoldierState &p_b, sim::Tick p_t
 	}
 	delta_vault(r_a, r_s, p_b);
 	delta_ladder(r_a, r_s, p_b);
+	delta_parachute(r_a, r_s, p_b);
 	r_a.store(r_s.tick, [&] { return p_tick; });
 }
 

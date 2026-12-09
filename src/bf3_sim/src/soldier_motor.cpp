@@ -220,6 +220,8 @@ struct SoldierMotor::Impl {
 			float p_target_speed, MotorStepInfo *r_info) const;
 	void step_slide(SoldierState &r_s, const Command &p_command, bool p_sprint_held, const JPH::Vec3 &p_normal,
 			const std::vector<JPH::Vec3> &p_recovery, bool p_blocked, MotorStepInfo *r_info) const;
+	void step_parachute(SoldierState &r_s, const Command &p_command, const std::vector<JPH::Vec3> &p_recovery,
+			bool p_blocked, MotorStepInfo *r_info) const;
 	void set_still_flags(SoldierState &r_s, bool p_blocked) const;
 };
 
@@ -645,6 +647,21 @@ void SoldierMotor::Impl::step_slide(SoldierState &r_s, const Command &p_command,
 	}
 }
 
+// SOURCE: notes R16-SM-parachute B and its checker (UD and LR are the forward and strafe throttles; v - dV + g dt).
+void SoldierMotor::Impl::step_parachute(SoldierState &r_s, const Command &p_command,
+		const std::vector<JPH::Vec3> &p_recovery, bool p_blocked, MotorStepInfo *r_info) const {
+	SoldierState &s = r_s;
+	const MotorTuning &tun = params.tuning;
+	const Vec3 v = parachute_velocity(params.parachute, s.parachute, s.velocity, axis_value(p_command.move_forward),
+			axis_value(p_command.move_right), tun.gravity, kTickSeconds, tun.reference_hz);
+	const float v_prev = s.velocity[1];
+	const JPH::Vec3 disp = move_body(s, to_jolt(v), 1.0f, p_recovery);
+	settle_body(s, disp, v_prev, MoveMode::Parachute, p_blocked, 0.0f, r_info);
+	if (s.mode != MoveMode::Parachute) {
+		s.parachute = ParachuteState{};
+	}
+}
+
 // INFERRED: the tick that enters Climbing moves the soldier no further; the climbing step starts the next tick (notes
 // R16-SM-vectors V1 tick 0). Settle: notes R16-SM-ladder B on the entry tick's integration.
 void SoldierMotor::Impl::enter_climb(SoldierState &r_s, uint8_t p_flags, size_t p_ladder, bool p_blocked) const {
@@ -989,6 +1006,9 @@ void SoldierMotor::step(SoldierState &r_state, const Command &p_command, const M
 	if (s.mode != MoveMode::Climbing) {
 		s.ladder = LadderState{};
 	}
+	if (s.mode != MoveMode::Parachute) {
+		s.parachute = ParachuteState{};
+	}
 
 	if (s.protect_ticks > 0) {
 		--s.protect_ticks;
@@ -1136,6 +1156,18 @@ void SoldierMotor::step(SoldierState &r_state, const Command &p_command, const M
 			ch.SetLinearVelocity(to_jolt(s.velocity));
 		}
 	}
+	// SOURCE: notes R16-SM-parachute B1 and its checker (Parachute: supported -> OnGround, steep -> Sliding, before
+	// water; each clears the parachute).
+	if (s.mode == MoveMode::Parachute && ch.IsSupported()) {
+		s.parachute = ParachuteState{};
+		const bool steep_now = ch.GetGroundState() == JPH::CharacterBase::EGroundState::OnSteepGround;
+		if (!steep_now) {
+			s.mode = MoveMode::OnGround;
+		} else {
+			s.mode = on_sliding_support(ch) && p.slide.present ? MoveMode::Sliding : MoveMode::InAir;
+		}
+		grounded0 = s.mode == MoveMode::OnGround;
+	}
 	const bool swam_before = s.mode == MoveMode::Swimming;
 	if (s.mode == MoveMode::Climbing) {
 		if (m.ladders == nullptr || !p.ladder.present) {
@@ -1151,8 +1183,9 @@ void SoldierMotor::step(SoldierState &r_state, const Command &p_command, const M
 		const bool in_water = in_water_now(s.mode == MoveMode::Swimming);
 		if (in_water &&
 				(s.mode == MoveMode::OnGround || s.mode == MoveMode::InAir || s.mode == MoveMode::Falling ||
-						s.mode == MoveMode::Sliding)) {
+						s.mode == MoveMode::Sliding || s.mode == MoveMode::Parachute)) {
 			s.mode = MoveMode::Swimming;
+			s.parachute = ParachuteState{};
 		} else if (!in_water && s.mode == MoveMode::Swimming && supported) {
 			s.mode = MoveMode::OnGround;
 			grounded0 = true;
@@ -1177,6 +1210,22 @@ void SoldierMotor::step(SoldierState &r_state, const Command &p_command, const M
 		}
 		s.mode = ground_state == JPH::CharacterBase::EGroundState::OnGround ? MoveMode::OnGround : MoveMode::InAir;
 		grounded0 = s.mode == MoveMode::OnGround;
+	}
+	// SOURCE: notes R16-SM-parachute A and R-B2 D and their checkers (only Falling opens the parachute, on the input's
+	// parachute flag, after its supported, sliding and water transitions).
+	// INFERRED: the opening tick already runs the Parachute step with p = 0. Settle: notes R16-SM-parachute A.
+	if (s.mode == MoveMode::Falling && p.parachute.present && (p_command.buttons & buttons::kParachute) != 0 &&
+			!ch.IsSupported()) {
+		s.mode = MoveMode::Parachute;
+		s.parachute = open_parachute(s.yaw);
+	}
+	if (s.mode == MoveMode::Parachute) {
+		if (p.parachute.present) {
+			m.step_parachute(s, p_command, recovery, blocked, r_info);
+			return;
+		}
+		s.mode = MoveMode::Falling;
+		s.parachute = ParachuteState{};
 	}
 	if (s.mode != MoveMode::AnimationControlled && p.vault.present && (p_command.buttons & buttons::kJump) != 0 &&
 			grounded0 && s.pose == Pose::Stand && s.target_pose == Pose::Stand && s.transition_ticks == 0 &&

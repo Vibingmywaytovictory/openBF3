@@ -311,7 +311,13 @@ gameplay::SoldierDef synthetic_soldier() {
 		speed(SoldierPose::Crouch, 2, 1, 1, 1, 0.32f, 0.8f, 1, 0),
 		speed(SoldierPose::Prone, 0.9f, 1, 1, 1, 0.64f, 0.8f, 1, 0) };
 	sliding.scalars = { { "HorizontalInputScale", 0.3 }, { "GravityScale", 1 } };
-	d.states = { ground, jump, air, falling, swimming, climbing, sliding };
+	gameplay::MovementStateDef chute;
+	chute.type = "ParachuteStateData";
+	chute.poses = { speed(SoldierPose::Stand, 9, 1, 1, 1, 0, 0, 0, 0) };
+	chute.scalars = { { "DeployTime", 1 }, { "TerminalVelocity", 5 }, { "ForwardDragCoefficient", 0.02 },
+		{ "AngleOfAttack", 10 }, { "BankOffset", 0.3 }, { "ThrottleOffset", 0.3 }, { "BrakeOffset", 0.175 },
+		{ "MaxRollVelocity", 45 }, { "MaxPitchVelocity", 100 }, { "MaxYawVelocity", 30 } };
+	d.states = { ground, jump, air, falling, swimming, climbing, sliding, chute };
 	d.fall_damage_vertical = { { 0, 0 }, { 13.9f, 0 }, { 14, 20 }, { 22, 40 }, { 30, 100 } };
 	d.fall_damage_horizontal = d.fall_damage_vertical;
 	d.special_moves = synthetic_special_moves();
@@ -3736,6 +3742,134 @@ TEST_SUITE("sim-slide-unit") {
 		CHECK(downhill(forward.trace[at].velocity) == doctest::Approx(downhill(idle.trace[at].velocity)).epsilon(1e-4));
 		CHECK(forward.first == idle.first);
 		CHECK(strafe.first == idle.first);
+	}
+}
+
+Vec3 chute_glide(const ParachuteParams &p_params, float p_throttle, float p_strafe, uint32_t p_ticks,
+		ParachuteState *r_state = nullptr, std::vector<Vec3> *r_trace = nullptr) {
+	const float dt = 1.0f / 30.0f;
+	ParachuteState c = open_parachute(quantize_yaw(kPi));
+	Vec3 v{ 0.0f, -16.5f, 0.0f };
+	for (uint32_t i = 0; i < p_ticks; ++i) {
+		v = parachute_velocity(p_params, c, v, p_throttle, p_strafe, 9.81f, dt, 30.0f);
+		v[1] -= 9.81f * dt;
+		if (r_trace != nullptr) {
+			r_trace->push_back(v);
+		}
+	}
+	if (r_state != nullptr) {
+		*r_state = c;
+	}
+	return v;
+}
+
+TEST_SUITE("sim-chute-unit") {
+	TEST_CASE("sim.chute: R16-SM-parachute's test vectors at 30 Hz: opened at 16.5 m/s, ticks 1 / 2 / 10 / 30; after "
+			  "30 s no input sinks 6.46 and glides 8.18 m/s along the facing, throttle 10.5 / 11.06, brake 5.00 and "
+			  "0.5 m/s backward") {
+		const MotorParams params = params_with(shipped_tuning());
+		const ParachuteParams &c = params.parachute;
+		REQUIRE(c.present);
+		const ParachuteState open = open_parachute(quantize_yaw(kPi));
+		CHECK(open.forward[2] == doctest::Approx(1.0f));
+		CHECK(open.right[0] == doctest::Approx(1.0f));
+		CHECK(open.up[1] == doctest::Approx(1.0f));
+		CHECK(open.deploy == 0.0f);
+		std::vector<Vec3> trace;
+		chute_glide(c, 0.0f, 0.0f, 30, nullptr, &trace);
+		std::printf("chute: ticks 1 %.4f, 2 %.4f, 10 %.4f, 30 %.4f (glide %.4f)\n", double(trace[0][1]),
+				double(trace[1][1]), double(trace[9][1]), double(trace[29][1]), double(trace[29][2]));
+		CHECK(trace[0][1] == doctest::Approx(-16.827f).epsilon(1e-4));
+		CHECK(trace[1][1] == doctest::Approx(-17.0305f).epsilon(1e-4));
+		CHECK(trace[9][1] == doctest::Approx(-14.6454f).epsilon(1e-3));
+		CHECK(trace[29][1] == doctest::Approx(-8.5155f).epsilon(1e-3));
+		CHECK(trace[29][2] == doctest::Approx(-4.1877f).epsilon(1e-3));
+		const Vec3 idle = chute_glide(c, 0.0f, 0.0f, 900);
+		const Vec3 throttle = chute_glide(c, 1.0f, 0.0f, 900);
+		const Vec3 brake = chute_glide(c, -1.0f, 0.0f, 900);
+		std::printf("chute 30 s: idle %.4f / %.4f, throttle %.4f / %.4f, brake %.4f / %.4f\n", double(idle[1]),
+				double(idle[2]), double(throttle[1]), double(throttle[2]), double(brake[1]), double(brake[2]));
+		CHECK(idle[1] == doctest::Approx(-6.46f).epsilon(2e-3));
+		CHECK(idle[2] == doctest::Approx(-8.18f).epsilon(2e-3));
+		CHECK(std::fabs(idle[0]) < 1e-3f);
+		CHECK(throttle[1] == doctest::Approx(-10.5f).epsilon(2e-3));
+		CHECK(throttle[2] == doctest::Approx(-11.06f).epsilon(2e-3));
+		CHECK(brake[1] == doctest::Approx(-5.00f).epsilon(2e-3));
+		CHECK(brake[2] == doctest::Approx(0.515f).epsilon(0.02));
+	}
+
+	TEST_CASE("sim.chute: R16-SM-parachute B4-B5: a bank keeps the canopy frame orthonormal and turns the glide; "
+			  "no turn exceeds its Max rate") {
+		const MotorParams params = params_with(shipped_tuning());
+		ParachuteState c;
+		std::vector<Vec3> trace;
+		const Vec3 banked = chute_glide(params.parachute, 0.0f, 1.0f, 900, &c, &trace);
+		const auto dot3 = [](const Vec3 &p_a, const Vec3 &p_b) {
+			return p_a[0] * p_b[0] + p_a[1] * p_b[1] + p_a[2] * p_b[2];
+		};
+		std::printf("chute bank: v %.4f %.4f %.4f, |up| %.6f, right.forward %.6f\n", double(banked[0]),
+				double(banked[1]), double(banked[2]), double(std::sqrt(dot3(c.up, c.up))),
+				double(dot3(c.right, c.forward)));
+		CHECK(std::sqrt(dot3(c.up, c.up)) == doctest::Approx(1.0f).epsilon(1e-3));
+		CHECK(std::fabs(dot3(c.right, c.forward)) < 1e-3f);
+		CHECK(std::fabs(dot3(c.up, c.forward)) < 1e-3f);
+		CHECK(std::fabs(banked[0]) > 0.1f);
+		float max_turn = 0.0f;
+		ParachuteState a = open_parachute(quantize_yaw(kPi));
+		Vec3 v{ 0.0f, -16.5f, 0.0f };
+		for (int i = 0; i < 300; ++i) {
+			const ParachuteState before = a;
+			v = parachute_velocity(params.parachute, a, v, 0.0f, 1.0f, 9.81f, 1.0f / 30.0f, 30.0f);
+			v[1] -= 9.81f / 30.0f;
+			max_turn = std::max(max_turn, std::acos(std::clamp(dot3(before.forward, a.forward), -1.0f, 1.0f)));
+		}
+		const float limit = (100.0f + 45.0f + 30.0f) * kPi / 180.0f / 30.0f;
+		std::printf("chute bank: largest forward-row turn %.5f rad a tick (sum of the limits %.5f)\n", double(max_turn),
+				double(limit));
+		CHECK(max_turn <= limit);
+	}
+
+	TEST_CASE("sim.chute: the motor at 60 Hz: the parachute flag does nothing InAir, opens once Falling (the first "
+			  "tick only gravity), glides to the 30 Hz steady state and lands OnGround with the parachute cleared") {
+		Rig r = rig_of(flat_world(600.0f), params_with(shipped_tuning()));
+		const SoldierMotor &motor = *r.motor;
+		const uint16_t yaw = quantize_yaw(kPi);
+		SoldierState s = motor.spawn_state({ 0.0f, 400.0f, 0.0f }, yaw, 1, 100, false);
+		const auto chute = [&](Tick p_tick) {
+			return move_command(p_tick, 0, 0, yaw, Pose::Stand, buttons::kParachute);
+		};
+		bool early = false;
+		while (s.mode != MoveMode::Parachute && s.tick < 400) {
+			const SoldierState before = s;
+			motor.step(s, chute(s.tick + 1));
+			early = early || (s.mode == MoveMode::Parachute && before.mode != MoveMode::Falling);
+			if (s.mode == MoveMode::Parachute) {
+				CHECK(before.velocity[1] < -motor.params().free_fall_velocity);
+				CHECK(s.velocity[1] == doctest::Approx(before.velocity[1] - 9.81f * kTickSeconds).epsilon(1e-5));
+				CHECK(s.parachute.deploy == doctest::Approx(kTickSeconds));
+			}
+		}
+		CHECK_FALSE(early);
+		REQUIRE(s.mode == MoveMode::Parachute);
+		for (int i = 0; i < 1800; ++i) {
+			motor.step(s, chute(s.tick + 1));
+		}
+		std::printf("chute 60 Hz after 30 s: v %.4f %.4f %.4f at %.1f m\n", double(s.velocity[0]),
+				double(s.velocity[1]), double(s.velocity[2]), double(s.position[1]));
+		CHECK(s.mode == MoveMode::Parachute);
+		CHECK(s.velocity[1] == doctest::Approx(-6.46f).epsilon(5e-3));
+		CHECK(s.velocity[2] == doctest::Approx(-8.18f).epsilon(5e-3));
+		bool fell = false;
+		while (s.mode == MoveMode::Parachute && s.tick < 20000) {
+			motor.step(s, chute(s.tick + 1));
+			fell = fell || s.mode == MoveMode::Falling;
+		}
+		std::printf("chute landed at tick %u, mode %u, impact %.3f m/s\n", unsigned(s.tick), unsigned(s.mode),
+				double(s.impact_speed));
+		CHECK_FALSE(fell);
+		CHECK(s.mode == MoveMode::OnGround);
+		CHECK(s.parachute == ParachuteState{});
+		CHECK(s.health == 100.0f);
 	}
 }
 
