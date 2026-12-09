@@ -22,6 +22,8 @@
 
 #include "bf3/host/firefight_run.h"
 #include "bf3/host/kits.h"
+#include "bf3/host/level_load.h"
+#include "bf3/host/loadout.h"
 #include "bf3/net/protocol.h"
 #include "bf3/sim/command.h"
 #include "bf3/sim/weapons/hit_target.h"
@@ -765,6 +767,21 @@ struct M2aCheck::State {
 	void build_audio();
 	void build_fx();
 	void build_firefight();
+	void build_handling();
+	void build_handling_lane();
+	void handling_bipod();
+	void handling_breath();
+	void handling_takedown();
+	std::optional<net::LoadoutRequest> handling_loadout(
+			uint8_t p_kit, const std::function<bool(const sw::WeaponSimDef &)> &p_want) const;
+	void handling_kit(
+			const std::string &p_tag, uint8_t p_kit, const std::function<bool(const sw::WeaponSimDef &)> &p_want);
+	float hd_yaw = 0, hd_pitch = 0, hd_moved = 0, hd_t = 0;
+	uint32_t hd_holds = 0;
+	uint64_t hd_ins = 0;
+	bool hd_found = false;
+	std::vector<std::pair<sim::Vec3, float>> hd_spots;
+	size_t hd_spot = 0;
 	void automatic_mode();
 	void fx_account();
 	void kill_row(const char *p_name, sw::HitZone p_zone, float p_distance, int p_kill_in, double p_per_hit);
@@ -812,6 +829,14 @@ void M2aCheck::State::build_case(M2aCase p_case) {
 		case M2aCase::Fx:
 			case_timeout = std::max(case_timeout, 420.0);
 			build_fx();
+			break;
+		case M2aCase::Handling:
+			case_timeout = std::max(case_timeout, 240.0);
+			build_handling();
+			break;
+		case M2aCase::Takedown:
+			build_handling_lane();
+			handling_takedown();
 			break;
 		case M2aCase::Firefight: {
 
@@ -2002,6 +2027,345 @@ void M2aCheck::State::build_hud() {
 		return true;
 	});
 	select_slot(0);
+}
+
+std::optional<net::LoadoutRequest> M2aCheck::State::handling_loadout(
+		uint8_t p_kit, const std::function<bool(const sw::WeaponSimDef &)> &p_want) const {
+	const std::shared_ptr<const host::SharedLevel> level = s.shared_level();
+	if (!level || !level->gunplay || g.gunplay == nullptr || g.gunplay->table == nullptr) {
+		return std::nullopt;
+	}
+	const host::LoadoutKit *kit = level->gunplay->loadouts.kit(g.team, p_kit);
+	const sw::WeaponTable &t = *g.gunplay->table;
+	for (size_t i = 0; kit != nullptr && i < kit->slots[0].size(); ++i) {
+		const host::LoadoutItem &item = kit->slots[0][i];
+		if (item.def >= t.defs.size()) {
+			continue;
+		}
+		for (size_t k = 0; k <= host::kLoadoutAccessories; ++k) {
+			const size_t options = k < host::kLoadoutAccessories ? item.accessories[k].size() : 1;
+			for (size_t o = 0; o < options; ++o) {
+				std::array<uint32_t, host::kLoadoutAccessories> pick = item.default_accessories;
+				if (k < host::kLoadoutAccessories) {
+					pick[k] = item.accessories[k][o];
+				}
+				if (p_want(t.def(item.def, host::loadout_variant(item, pick)))) {
+					net::LoadoutRequest q;
+					q.kit = p_kit;
+					q.items[0] = item.identifier;
+					q.accessories = pick;
+					return q;
+				}
+			}
+		}
+	}
+	return std::nullopt;
+}
+
+void M2aCheck::State::handling_kit(
+		const std::string &p_tag, uint8_t p_kit, const std::function<bool(const sw::WeaponSimDef &)> &p_want) {
+	add(p_tag + " loadout", 2.0, [p_tag, p_kit, p_want](State &st, double p_t, bool p_first) {
+		if (p_first && st.client() != nullptr) {
+			const std::optional<net::LoadoutRequest> q = st.handling_loadout(p_kit, p_want);
+			st.hd_found = q.has_value();
+			const std::shared_ptr<const host::SharedLevel> level = st.s.shared_level();
+			const host::LoadoutKit *kit =
+					level && level->gunplay ? level->gunplay->loadouts.kit(st.g.team, p_kit) : nullptr;
+			st.note(fmt("%s: catalog %zu items, kit %s with %zu primaries, request %s", p_tag.c_str(),
+					level && level->gunplay ? level->gunplay->loadouts.items : size_t(0), kit ? "found" : "missing",
+					kit ? kit->slots[0].size() : size_t(0), q ? "sent" : "none"));
+			st.client()->send_kit_select(net::KitSelect{ p_kit, st.g.team });
+			if (q) {
+				st.client()->send_loadout_request(*q);
+			}
+		}
+		return p_t >= 0.3;
+	});
+	respawn_at([](State &st) { return st.lane ? st.lane->spawn_index : 0u; });
+	teleport_lane();
+	add(p_tag + " primary", 3.0, [p_tag, p_want](State &st, double, bool p_first) {
+		if (p_first) {
+			st.mapper().script_select(0);
+		}
+		if (!st.ready() || st.g.weapon.active_slot != 0) {
+			return false;
+		}
+		const net::WeaponSlotWire &w = st.f().own_weapons_curr.slots[0];
+		const sw::WeaponSimDef *d = w.def < st.g.gunplay->table->defs.size()
+				? &st.g.gunplay->table->def(w.def, st.f().own_variants[0])
+				: nullptr;
+		const bool ok = st.hd_found && d != nullptr && p_want(*d);
+		st.note(fmt("%s: primary def %u variant %u, kit %u team %u", p_tag.c_str(), unsigned(w.def),
+				unsigned(st.f().own_variants[0]), unsigned(st.f().own_kit), unsigned(st.f().own_team)));
+		st.row(p_tag + ".loadout", ok ? 1.0 : 0.0, "the kit's loadout picks a primary variant with the mechanic", ok);
+		return true;
+	});
+}
+
+void M2aCheck::State::handling_bipod() {
+	const std::string tag = "bipod";
+	handling_kit(
+			tag, uint8_t(host::KitRole::Support), [](const sw::WeaponSimDef &p_d) { return p_d.supported_shooting; });
+	add(tag + " prone spots", 4.0, [](State &st, double, bool) {
+		st.hd_spots.clear();
+		st.hd_spot = 0;
+		const std::shared_ptr<const host::SharedLevel> level = st.s.shared_level();
+		if (!level || st.g.world == nullptr || !st.g.gunplay->table->supported_shooting.present) {
+			return true;
+		}
+		const float eye = level->motor.poses[size_t(sim::Pose::Prone)].eye_height;
+		std::vector<sim::Vec3> feet;
+		if (st.lane) {
+			feet.push_back(st.lane->feet);
+		}
+		for (const sim::SpawnPoint &p : level->spawns) {
+			feet.push_back(p.position);
+		}
+		for (size_t i = 0; i < feet.size() && st.hd_spots.size() < 12; ++i) {
+			sim::StaticHit floor;
+			if (!st.g.world->ground_below(sim::Vec3{ feet[i][0], feet[i][1] + 1.0f, feet[i][2] }, 3.0f,
+						sim::query_mask::kMovement, &floor) ||
+					floor.normal[1] < 0.95f) {
+				continue;
+			}
+			for (int a = 0; a < 12; ++a) {
+				sw::SupportFrame frame;
+				frame.feet = floor.position;
+				frame.yaw = (i == 0 && st.lane ? sim::yaw_radians(st.lane->yaw) : 0.0f) +
+						float(a) * 30.0f * float(bf3::core::kDegToRad);
+				frame.reference_height = eye;
+				frame.pose = sim::Pose::Prone;
+				if (sw::probe_support(
+							*st.g.world, sim::query_mask::kMovement, st.g.gunplay->table->supported_shooting, frame)
+								.found) {
+					st.hd_spots.emplace_back(floor.position, frame.yaw);
+					break;
+				}
+			}
+		}
+		return true;
+	});
+	add(tag + " prone", 50.0, [tag](State &st, double p_t, bool p_first) {
+		if (st.hd_spot >= st.hd_spots.size()) {
+			st.row(tag + ".spot", double(st.hd_spots.size()),
+					"a spot where the bipod probe finds support and the soldier can lie prone", false);
+			return true;
+		}
+		if (p_first) {
+			st.hd_t = -10.0f;
+		}
+		const std::pair<sim::Vec3, float> &spot = st.hd_spots[st.hd_spot];
+		if (st.hd_t < 0.0f) {
+			st.hd_t = float(p_t);
+			st.mapper().set_requested_pose(sim::Pose::Stand);
+			net::DebugRequest q;
+			q.kind = net::DebugKind::Teleport;
+			q.position = sim::Vec3{ spot.first[0], spot.first[1] + 0.05f, spot.first[2] };
+			q.yaw = sim::quantize_yaw(spot.second);
+			st.mapper().script_view(spot.second, 0.0f);
+			st.send(q);
+			return false;
+		}
+		const double since = p_t - double(st.hd_t);
+		if (since >= 0.5) {
+			st.mapper().set_requested_pose(sim::Pose::Prone);
+		}
+		if (since >= 2.0 && st.ready() && st.f().own_curr.pose == sim::Pose::Prone) {
+			return true;
+		}
+		if (since >= 4.0) {
+			++st.hd_spot;
+			st.hd_t = -10.0f;
+		}
+		return false;
+	});
+	add(tag + " deploy", 4.0, [](State &st, double p_t, bool p_first) {
+		if (p_first) {
+			st.mapper().script_hold(Action::Ads, true);
+		}
+		st.hd_t = float(p_t);
+		return st.f().own_supported || p_t >= 3.0;
+	});
+	add(tag + " rows", 2.0, [tag](State &st, double p_t, bool) {
+		if (p_t < 1.0) {
+			return false;
+		}
+		const bool supported = st.f().own_supported;
+		st.row(tag + ".supported", supported ? double(st.hd_t) : -1.0,
+				"prone with the aim key held, the predicted supported-shooting record is supported within 3 s "
+				"(SupportDelayProne 0.3 s; value: seconds)",
+				supported);
+		st.save_shot("handling_bipod");
+		st.mapper().script_hold(Action::Ads, false);
+		st.mapper().set_requested_pose(sim::Pose::Stand);
+		return true;
+	});
+	add(tag + " stand", 4.0, [](State &st, double p_t, bool) {
+		return p_t >= 0.5 && !st.f().own_supported && st.f().own_curr.pose == sim::Pose::Stand && st.ready();
+	});
+}
+
+void M2aCheck::State::handling_breath() {
+	const std::string tag = "breath";
+	handling_kit(tag, uint8_t(host::KitRole::Recon), [](const sw::WeaponSimDef &p_d) { return p_d.breath_control; });
+	add(tag + " aim", 4.0, [](State &st, double p_t, bool p_first) {
+		if (p_first) {
+			st.mapper().script_hold(Action::Ads, true);
+		}
+		return p_t >= 1.5 && st.g.weapon.zoomed;
+	});
+	const auto sway = [](State &st, double p_t, bool p_first) {
+		const ViewAngles v = st.mapper().view();
+		if (p_first) {
+			st.hd_yaw = v.yaw;
+			st.hd_pitch = v.pitch;
+			st.hd_moved = 0.0f;
+		}
+		st.hd_moved = std::max(st.hd_moved, std::max(std::fabs(v.yaw - st.hd_yaw), std::fabs(v.pitch - st.hd_pitch)));
+		return p_t >= 1.5;
+	};
+	add(tag + " sway", 3.0, sway);
+	add(tag + " sway row", 1.0, [tag](State &st, double, bool) {
+		st.row(tag + ".sway_moves", double(st.hd_moved),
+				"zoomed and still, the scope sway moves the view over 1.5 s (rad; notes R-C4 B)", st.hd_moved > 1e-4f);
+		st.hd_holds = st.g.breath_holds;
+		st.hd_ins = st.g.audio != nullptr ? st.g.audio->stats().breath.ins : 0;
+		st.mapper().script_hold(InputAction::BreathControl, true);
+		return true;
+	});
+	add(tag + " hold", 2.0, [](State &, double p_t, bool) { return p_t >= 0.8; });
+	add(tag + " held sway", 3.0, sway);
+	add(tag + " rows", 2.0, [tag](State &st, double p_t, bool) {
+		if (p_t < 0.2) {
+			return false;
+		}
+		st.row(tag + ".hold_started", double(st.g.breath_holds - st.hd_holds),
+				"the breath key held while zoomed and still starts one hold (notes R-C4 A2)",
+				st.g.breath_holds == st.hd_holds + 1u);
+		st.row(tag + ".held_freezes", double(st.hd_moved),
+				"0.8 s into the hold the scope sway stands still over 1.5 s (rad; R-C4 A6 and B2)",
+				st.hd_moved < 1e-5f);
+		const uint64_t ins = st.g.audio != nullptr ? st.g.audio->stats().breath.ins : 0;
+		st.row(tag + ".breathe_in", double(ins - st.hd_ins),
+				"the hold posted the BreathControl patch's breathe-in event once (notes R5-AU2 D6)",
+				ins == st.hd_ins + 1u);
+		st.save_shot("handling_breath");
+		st.mapper().script_hold(InputAction::BreathControl, false);
+		st.mapper().script_hold(Action::Ads, false);
+		return true;
+	});
+}
+
+void M2aCheck::State::handling_takedown() {
+	const std::string tag = "takedown";
+	add(tag + " kit", 2.0, [](State &st, double p_t, bool p_first) {
+		if (p_first && st.client() != nullptr) {
+			st.client()->send_kit_select(net::KitSelect{ uint8_t(host::KitRole::Assault), st.g.team });
+		}
+		return p_t >= 0.3;
+	});
+	respawn_at([](State &st) { return st.lane ? st.lane->spawn_index : 0u; });
+	teleport_lane();
+	select_slot(7);
+	add(tag + " target", 10.0, [](State &st, double, bool p_first) {
+		if (p_first) {
+			const sim::SoldierState &o = st.f().own_curr;
+			const float yaw = st.mapper().view().yaw;
+			sim::Vec3 at = { o.position[0] + std::sin(yaw) * 1.5f, o.position[1],
+				o.position[2] + std::cos(yaw) * 1.5f };
+			sim::StaticHit floor;
+			if (st.g.world != nullptr &&
+					st.g.world->ray({ at[0], at[1] + 1.5f, at[2] }, { 0.0f, -4.0f, 0.0f }, sim::query_mask::kMovement,
+							&floor)) {
+				at[1] = at[1] + 1.5f - 4.0f * floor.fraction;
+			}
+			net::DebugRequest q;
+			q.kind = net::DebugKind::SpawnTarget;
+			q.slot = 0;
+			q.position = at;
+			q.yaw = sim::quantize_yaw(yaw);
+			q.pose = sim::Pose::Stand;
+			st.send(q);
+		}
+		if (!st.poll_report()) {
+			return false;
+		}
+		st.note("takedown: SpawnTarget " + std::string(st.report.ok ? "ok: " : "refused: ") + st.report.text);
+		return true;
+	});
+	wait(0.5);
+	add(tag + " knife", 3.0, [](State &st, double p_t, bool p_first) {
+		if (p_first) {
+			st.mark();
+			const sim::SoldierState &o = st.f().own_curr;
+			const float yaw = st.mapper().view().yaw;
+			st.aim_at(st.eye(),
+					{ o.position[0] + std::sin(yaw) * 1.5f, o.position[1] + 1.2f,
+							o.position[2] + std::cos(yaw) * 1.5f });
+		}
+		if (p_t >= 0.2 && p_t - st.dt < 0.2) {
+			st.mapper().script_press(Action::Fire);
+		}
+		if (p_t >= 0.7 && p_t - st.dt < 0.7) {
+			st.save_shot("handling_takedown");
+		}
+		return p_t >= 2.2;
+	});
+	add(tag + " rows", 1.0, [tag](State &st, double, bool) {
+		uint32_t shot_tick = 0;
+		for (size_t i = st.mark_server; i < st.g.server_shots.size() && shot_tick == 0; ++i) {
+			if (st.g.server_shots[i].shot.weapon_slot == 7) {
+				shot_tick = st.g.server_shots[i].tick;
+			}
+		}
+		const ServerShotRecorder::Damage *kill = nullptr;
+		uint32_t other_hits = 0;
+		for (size_t i = st.mark_damage; i < st.g.server_damage.size(); ++i) {
+			const ServerShotRecorder::Damage &d = st.g.server_damage[i];
+			if (d.event.attacker_slot != st.g.own_slot || d.event.target != 0) {
+				continue;
+			}
+			if (d.event.kind == sw::DamageKind::Direct && kill == nullptr) {
+				kill = &d;
+			} else {
+				++other_hits;
+			}
+		}
+		const double delay = kill != nullptr && shot_tick != 0 ? double(kill->tick - shot_tick) / 60.0 : -1.0;
+		st.note(fmt("takedown: active slot %u, own shots %llu since the mark, %zu server shots since the mark",
+				unsigned(st.g.weapon.active_slot), (unsigned long long)(st.g.own_shots_seen - st.mark_own_shots),
+				st.g.server_shots.size() - st.mark_server));
+		st.note(fmt("takedown: knife round at tick %u, %s, %u other hits on the target, %zu server damage events",
+				shot_tick, kill != nullptr ? "a Direct kill event" : "no Direct event", other_hits,
+				st.g.server_damage.size() - st.mark_damage));
+		st.row(tag + ".killed_after_delay", delay,
+				"a knife round 1.5 m behind the enemy target kills it with one Direct DamageEvent KillDelay (1 s) "
+				"after the round, nothing before (s; notes R3-A8 D)",
+				kill != nullptr && kill->applied && kill->health_after <= 0.0f && delay >= 0.99 && delay <= 1.04 &&
+						other_hits == 0);
+		return true;
+	});
+}
+
+void M2aCheck::State::build_handling_lane() {
+	add("handling: range lane", 5.0, [](State &st, double, bool) {
+		if (st.g.world != nullptr && st.s.shared_level() != nullptr) {
+			st.lane = sw::find_range_lane(*st.g.world, st.s.shared_level()->spawns, st.f().eye_height_curr, 20.0f);
+		}
+		return true;
+	});
+}
+
+void M2aCheck::State::build_handling() {
+	build_handling_lane();
+	handling_bipod();
+	handling_breath();
+	add("handling: restore", 2.0, [](State &st, double p_t, bool p_first) {
+		if (p_first && st.client() != nullptr) {
+			st.client()->send_kit_select(net::KitSelect{ st.g.kit, st.g.team });
+		}
+		return p_t >= 0.3;
+	});
 }
 
 void M2aCheck::State::build_ads() {

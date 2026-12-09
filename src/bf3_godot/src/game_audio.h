@@ -3,6 +3,7 @@
 #include "game_frame.h"
 
 #include "bf3/audio/audio_config.h"
+#include "bf3/audio/breath_foley.h"
 #include "bf3/audio/game_audio_check.h"
 #include "bf3/audio/haptics_feed.h"
 #include "bf3/audio/impact_audio.h"
@@ -46,6 +47,7 @@ struct GameAudioStats {
 	audio::FlyByAudioStats flybys;
 	audio::FootstepStats footsteps;
 	audio::OwnHitStats own_hits;
+	audio::BreathFoleyStats breath;
 	uint64_t mixer_frames = 0;
 	uint64_t short_blocks = 0, late_blocks = 0, late_commands = 0, ring_overflows = 0;
 	uint32_t peak_instances = 0;

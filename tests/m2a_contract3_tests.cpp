@@ -86,7 +86,8 @@ static_assert(uint8_t(fx::TriggerPurpose::Muzzle) == 0 && uint8_t(fx::TriggerPur
 		uint8_t(fx::TriggerPurpose::ImpactChoice) == 3 && uint8_t(fx::TriggerPurpose::ImpactEffect) == 4 &&
 		uint8_t(fx::TriggerPurpose::ImpactSpread) == 5 && uint8_t(fx::TriggerPurpose::Decal) == 6 && uint8_t(fx::TriggerPurpose::Detonation) == 7);
 static_assert(uint8_t(gs::M2aCase::Range) == 0 && uint8_t(gs::M2aCase::Fx) == 6 && uint8_t(gs::M2aCase::Play) == 7 &&
-		uint8_t(gs::M2aCase::Firefight) == 8 && gs::kM2aCaseCount == 9);
+		uint8_t(gs::M2aCase::Firefight) == 8 && uint8_t(gs::M2aCase::Handling) == 9 &&
+		uint8_t(gs::M2aCase::Takedown) == 10 && gs::kM2aCaseCount == 11);
 static_assert(gs::m2a_case_name(gs::M2aCase::Play) == "play" && gs::m2a_case_name(gs::M2aCase::Firefight) == "firefight");
 static_assert(gs::m2a_case_from_name("audio") == gs::M2aCase::Audio && !gs::m2a_case_from_name("Audio").has_value());
 static_assert(gs::m2a_case_track(gs::M2aCase::Audio) == gs::M2aTrack::Au3 && gs::m2a_case_track(gs::M2aCase::Fx) == gs::M2aTrack::Fx3 &&

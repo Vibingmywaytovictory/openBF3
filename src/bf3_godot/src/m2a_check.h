@@ -16,9 +16,22 @@ namespace bf3::godot_side {
 class Bf3LevelSession;
 struct GameState;
 
-enum class M2aCase : uint8_t { Range = 0, Reload = 1, Kits = 2, Hud = 3, Ads = 4, Audio = 5, Fx = 6, Play = 7, Firefight = 8 };
-inline constexpr uint32_t kM2aCaseCount = 9;
-inline constexpr std::array<std::string_view, kM2aCaseCount> kM2aCaseNames{ "range", "reload", "kits", "hud", "ads", "audio", "fx", "play", "firefight" };
+enum class M2aCase : uint8_t {
+	Range = 0,
+	Reload = 1,
+	Kits = 2,
+	Hud = 3,
+	Ads = 4,
+	Audio = 5,
+	Fx = 6,
+	Play = 7,
+	Firefight = 8,
+	Handling = 9,
+	Takedown = 10
+};
+inline constexpr uint32_t kM2aCaseCount = 11;
+inline constexpr std::array<std::string_view, kM2aCaseCount> kM2aCaseNames{ "range", "reload", "kits", "hud", "ads",
+	"audio", "fx", "play", "firefight", "handling", "takedown" };
 
 inline constexpr std::array<M2aCase, 7> kM2aAllCases{ M2aCase::Range, M2aCase::Reload, M2aCase::Kits, M2aCase::Hud, M2aCase::Ads, M2aCase::Audio,
 	M2aCase::Fx };

@@ -836,6 +836,9 @@ GameAudioStats Bf3GameAudio::stats() const {
 	if (m.own_hit) {
 		s.own_hits = m.own_hit->stats();
 	}
+	if (m.breath) {
+		s.breath = m.breath->stats();
+	}
 	const ba::MixerStats &ms = m.mixer->stats();
 	s.mixer_frames = ms.frames.load(std::memory_order_relaxed);
 	s.short_blocks = ms.short_blocks.load(std::memory_order_relaxed);

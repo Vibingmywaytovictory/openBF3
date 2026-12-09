@@ -304,7 +304,8 @@ void Bf3LevelSession::game_parse_args() {
 	}
 	g.next_kit = g.kit;
 	g.next_team = g.team;
-	g.record_predicted = g.wants_case(M2aCase::Range) || g.wants_case(M2aCase::Reload) || g.wants_case(M2aCase::Kits);
+	g.record_predicted = g.wants_case(M2aCase::Range) || g.wants_case(M2aCase::Reload) || g.wants_case(M2aCase::Kits) ||
+			g.wants_case(M2aCase::Takedown);
 	g.check_options.shots_dir = utf8_path(user_arg_value("m2a-shots"));
 #if OPENBF3_BUILD_CHECKS
 	if (has_check_arg("native-hud-moments")) {
@@ -717,8 +718,8 @@ void Bf3LevelSession::game_server_config(host::GameServerConfig &r_game) {
 	r_game.gunplay.player_team = g.team;
 	if (g.checks()) {
 		r_game.gunplay.observer = g.recorder;
-		if (g.wants_case(M2aCase::Range) || g.wants_case(M2aCase::Kits) || g.wants_case(M2aCase::Fx)) {
-
+		if (g.wants_case(M2aCase::Range) || g.wants_case(M2aCase::Kits) || g.wants_case(M2aCase::Fx) ||
+				g.wants_case(M2aCase::Takedown)) {
 			r_game.gunplay.exact_aim = true;
 			r_game.gunplay.target_bots = 1;
 			r_game.gunplay.target_team = g.team == 1 ? 2 : 1;
