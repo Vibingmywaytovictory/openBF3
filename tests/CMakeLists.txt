@@ -1171,6 +1171,8 @@ target_compile_definitions(test_host_tdm PRIVATE "OPENBF3_MOTOR_TUNING_CFG=\"${C
 add_test(NAME host.tdm.server COMMAND test_host_tdm --test-suite=host-tdm-server)
 add_test(NAME host.trees.server COMMAND test_host_tdm --test-suite=host-trees-server)
 set_tests_properties(host.trees.server PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+add_test(NAME host.trees.game COMMAND test_host_tdm --test-suite=host-trees-game)
+set_tests_properties(host.trees.game PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 set_tests_properties(host.tdm.server PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 openbf3_cost(host.tdm.server 3 8)
 add_test(NAME host.spotting COMMAND test_host_tdm --test-suite=host-spotting)

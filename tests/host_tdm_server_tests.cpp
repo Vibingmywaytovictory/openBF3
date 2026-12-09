@@ -10923,3 +10923,254 @@ TEST_SUITE("host-trees-server") {
 		tdm::check_install_unchanged(*level);
 	}
 }
+
+namespace {
+
+struct TreeWatch {
+	std::vector<net::TreeBreakWire> breaks;
+
+	void take(std::span<const host::OutDatagram> p_out, uint32_t p_peer) {
+		for (const host::OutDatagram &d : p_out) {
+			if (d.peer != p_peer || net::peek_type(d.bytes) != net::MessageType::TreeStates) {
+				continue;
+			}
+			const core::Result<net::TreeStates> m = net::decode_tree_states(d.bytes);
+			if (!m) {
+				continue;
+			}
+			for (size_t i = 0; i < m->breaks.size(); ++i) {
+				const size_t at = size_t(m->first_break) + i;
+				breaks.resize(std::max(breaks.size(), at + 1));
+				breaks[at] = m->breaks[i];
+			}
+		}
+	}
+	size_t count(uint32_t p_object, net::TreeBreakKind p_kind) const {
+		return size_t(std::count_if(breaks.begin(), breaks.end(),
+				[&](const net::TreeBreakWire &p_b) { return p_b.object == p_object && p_b.kind == p_kind; }));
+	}
+	std::optional<net::TreeBreakWire> of(uint32_t p_object, net::TreeBreakKind p_kind) const {
+		for (const net::TreeBreakWire &b : breaks) {
+			if (b.object == p_object && b.kind == p_kind) {
+				return b;
+			}
+		}
+		return std::nullopt;
+	}
+};
+
+float length3(const sim::Vec3 &p_v) {
+	return std::sqrt(p_v[0] * p_v[0] + p_v[1] * p_v[1] + p_v[2] * p_v[2]);
+}
+
+// WHY: a straight drive from the vehicle to the tree and 8 m past it must find flat ground clear of every static
+// body but the tree's own and of the other parked vehicles.
+bool drive_lane_clear(const sim::CollisionWorld &p_world, const sim::Vec3 &p_from, const sim::Vec3 &p_tree,
+		uint32_t p_object, std::span<const sim::Vec3> p_others) {
+	const float dx = p_tree[0] - p_from[0], dz = p_tree[2] - p_from[2];
+	const float reach = std::sqrt(dx * dx + dz * dz);
+	if (reach < 1.0f) {
+		return false;
+	}
+	const sim::Vec3 d{ dx / reach, 0.0f, dz / reach };
+	for (const sim::Vec3 &o : p_others) {
+		const float along = (o[0] - p_from[0]) * d[0] + (o[2] - p_from[2]) * d[2];
+		const float side = std::fabs((o[0] - p_from[0]) * d[2] - (o[2] - p_from[2]) * d[0]);
+		if (along > 2.0f && along < reach + 10.0f && side < 5.0f) {
+			return false;
+		}
+	}
+	float last = p_from[1];
+	for (float s = 4.0f; s <= reach + 8.0f; s += 2.0f) {
+		sim::StaticHit ground;
+		const sim::Vec3 at = add(p_from, s * d[0], 0.0f, s * d[2]);
+		if (!p_world.ground_below(add(at, 0.0f, 4.0f, 0.0f), 10.0f, sim::query_mask::kCollision, &ground) ||
+				ground.normal[1] < 0.9f || std::fabs(ground.position[1] - last) > 0.7f) {
+			return false;
+		}
+		last = ground.position[1];
+		if (std::fabs(s - reach) < 3.0f) {
+			continue;
+		}
+		if (ground.object == p_object ||
+				p_world.overlap_box(add(ground.position, 0.0f, 1.6f, 0.0f), { 2.0f, 1.0f, 2.0f },
+						std::atan2(d[0], d[2]), sim::query_mask::kCollision)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+float wrap_angle(float p_a) {
+	const float half = 180.0f * core::kDegToRadF;
+	while (p_a > half) {
+		p_a -= 2.0f * half;
+	}
+	while (p_a < -half) {
+		p_a += 2.0f * half;
+	}
+	return p_a;
+}
+
+}
+
+TEST_SUITE("host-trees-game") {
+	// SOURCE: notes R15-VG-break-vectors BV1: an M416 round within 8 m takes trunc(25 m_mat) off node 3's 100 hit
+	// points, and the 4th breaks it with impulse min(4000, 400 x 0.375) = 150.
+	TEST_CASE("host.trees.game: on MP_007 a peer's soldier fires single M416 rounds from 6 m into a beech through the "
+			  "server's gunplay: rounds 1 to 3 damage node 3, the 4th breaks it with impulse 150 and the peer takes "
+			  "the break") {
+		tdm::TdmLevel *level = tdm::load_conquest_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		const gp::LevelTrees &trees = *level->shared->trees;
+		const host::GunplayLevel &gl = *level->shared->gunplay;
+		uint8_t team = 0;
+		const host::LoadoutKit *kit = nullptr;
+		const host::LoadoutItem *rifle = nullptr;
+		for (const uint8_t t : { uint8_t(1), uint8_t(2) }) {
+			const host::LoadoutKit *k = gl.loadouts.kit(t, 0);
+			for (size_t i = 0; k != nullptr && rifle == nullptr && i < k->slots[0].size(); ++i) {
+				const host::LoadoutItem &item = k->slots[0][i];
+				if (item.def < gl.defs.size() && gl.defs[item.def].blueprint_name.find("M416") != std::string::npos) {
+					team = t;
+					kit = k;
+					rifle = &item;
+				}
+			}
+		}
+		REQUIRE(rifle != nullptr);
+		std::unique_ptr<Match> m = start_match(*level, true, 71u, 0, 1, [&](host::GameServerConfig &r_cfg) {
+			r_cfg.gunplay.exact_aim = true;
+			r_cfg.gunplay.infinite_magazine = true;
+			r_cfg.gunplay.player_team = team;
+		});
+		tdm::ScriptedPeer &p = m->join("rifleman");
+		p.ready();
+		REQUIRE(wait_in_round(*m));
+		const uint8_t slot = uint8_t(p.slot());
+		REQUIRE(m->rules().team_of(slot) == team);
+		net::LoadoutRequest request;
+		request.kit = 0;
+		request.items = kit->defaults;
+		request.items[0] = rifle->identifier;
+		request.accessories = rifle->default_accessories;
+		request.specialization = kit->default_specialization;
+		m->server.on_receive(p.peer(), net::kChannelReliable, net::encode_loadout_request(request));
+		m->ticks(1);
+		REQUIRE(m->server.stats().gunplay.loadout_select == 1u);
+		p.spawn_request(0);
+		REQUIRE(m->until([&] { return is_alive(m->state(p.slot())); }, 240));
+		REQUIRE(m->server.gunplay()->weapons(slot).slots[0].def == rifle->def);
+
+		const sim::weapons::WeaponTable &table = m->server.gunplay()->table();
+		struct Stand {
+			size_t tree = 0;
+			sim::Vec3 feet{};
+			sim::Vec3 aim{};
+			float range = 0.0f;
+			sim::StaticHit hit;
+		};
+		std::optional<Stand> stand;
+		const float eye = m->motor.eye_height(*m->state(slot));
+		for (size_t t = 0; t < trees.trees.size() && !stand; ++t) {
+			if (!beech_like(trees, t)) {
+				continue;
+			}
+			const sim::Vec3 base = trees.trees[t].transform.trans;
+			const uint32_t own = uint32_t(trees.objects[t]);
+			for (int k = 0; k < 8 && !stand; ++k) {
+				const float a = float(k) * 45.0f * core::kDegToRadF;
+				sim::StaticHit ground;
+				if (!m->world->ground_below(add(base, 6.0f * std::sin(a), 3.0f, 6.0f * std::cos(a)), 6.0f,
+							sim::query_mask::kMovement, &ground) ||
+						ground.normal[1] < 0.9f || ground.object == own ||
+						!m->motor.fits_standing(add(ground.position, 0.0f, 0.05f, 0.0f))) {
+					continue;
+				}
+				const sim::Vec3 from = add(ground.position, 0.0f, eye, 0.0f);
+				const sim::Vec3 aim{ base[0], from[1], base[2] };
+				sim::StaticHit h;
+				const sim::Vec3 ray{ 1.5f * (aim[0] - from[0]), 1.5f * (aim[1] - from[1]), 1.5f * (aim[2] - from[2]) };
+				if (!m->world->ray(from, ray, sim::query_mask::kProjectile, &h) || h.object != own) {
+					continue;
+				}
+				const float range = horizontal(from, h.position);
+				if (range > 4.0f && range < 7.5f) {
+					stand = Stand{ t, add(ground.position, 0.0f, 0.05f, 0.0f), h.position, range, h };
+				}
+			}
+		}
+		REQUIRE(stand);
+		const uint32_t object = uint32_t(trees.objects[stand->tree]);
+		const sim::weapons::SurfacePair trunk = table.materials->static_pair(stand->hit.tag.material);
+		std::printf("host.trees.game: beech %zu (object %u), the soldier %.2f m from its trunk, trunk property %u "
+					"penetrable %d\n",
+				stand->tree, object, double(stand->range), unsigned(trunk.property), int(trunk.penetrable));
+		m->teleport(p, stand->feet, facing(stand->feet, stand->aim));
+		REQUIRE(m->until([&] { return horizontal(m->state(slot)->position, stand->feet) < 0.3f; }, 30));
+		bool fire = false;
+		m->scripts[0] = [&](sim::Tick p_tick, const sim::SoldierState &p_state) {
+			return aim_command(*m, p_tick, p_state, stand->aim, sim::Pose::Stand, select_and_fire(0, fire));
+		};
+		m->ticks(90);
+		TreeWatch seen;
+		int broke_on = 0;
+		for (int round = 1; round <= 6 && broke_on == 0; ++round) {
+			const host::GameServerStats before = m->server.stats();
+			fire = true;
+			m->tick();
+			seen.take(m->out, p.peer());
+			fire = false;
+			for (int k = 0; k < 30; ++k) {
+				m->tick();
+				seen.take(m->out, p.peer());
+			}
+			const host::GameServerStats after = m->server.stats();
+			std::printf("host.trees.game: round %d: %llu shots, %llu tree hits, %llu damaging, %llu breaks\n", round,
+					(unsigned long long)(after.gunplay.shots - before.gunplay.shots),
+					(unsigned long long)(after.trees.bullet_hits - before.trees.bullet_hits),
+					(unsigned long long)(after.trees.damaging_hits - before.trees.damaging_hits),
+					(unsigned long long)(after.trees.breaks - before.trees.breaks));
+			CHECK(after.gunplay.shots == before.gunplay.shots + 1u);
+			CHECK(after.trees.damaging_hits == before.trees.damaging_hits + 1u);
+			if (after.trees.breaks > before.trees.breaks) {
+				broke_on = round;
+			}
+		}
+		CHECK(broke_on == 4);
+		const std::optional<net::TreeBreakWire> broke = seen.of(object, net::TreeBreakKind::Break);
+		REQUIRE(broke);
+		CHECK(broke->node == 3);
+		CHECK(length3(broke->impulse) == doctest::Approx(150.0f).epsilon(1e-4));
+		CHECK(m->server.stats().trees.breaks == 1u);
+
+		// WHY: a round whose tick ends inside the trunk meets its other surfaces in the next tick's output.
+		host::ServerTrees split;
+		REQUIRE(split.configure(level->shared->trees, level->shared->static_world, 1).ok());
+		sim::weapons::ImpactEvent entry;
+		entry.kind = sim::weapons::ImpactKind::Static;
+		entry.def = rifle->def;
+		entry.position = stand->hit.position;
+		entry.velocity = { 900.0f * (stand->aim[0] - stand->feet[0]) / stand->range, 0.0f,
+			900.0f * (stand->aim[2] - stand->feet[2]) / stand->range };
+		entry.distance = stand->range;
+		entry.physics_property = trunk.property;
+		entry.object = object;
+		entry.player_slot = slot;
+		entry.shot_index = 7;
+		sim::weapons::ProjectileStepOutput first_tick, next_tick;
+		first_tick.impacts = { entry, entry };
+		next_tick.impacts = { entry };
+		split.take(first_tick, table);
+		split.step(1);
+		split.take(next_tick, table);
+		split.step(2);
+		CHECK(split.stats().damaging_hits == 1u);
+		next_tick.impacts[0].shot_index = 8;
+		split.take(next_tick, table);
+		CHECK(split.stats().damaging_hits == 2u);
+		tdm::check_install_unchanged(*level);
+	}
+}

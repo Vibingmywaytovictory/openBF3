@@ -4072,3 +4072,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Trees: a vehicle's contact with a stump uproots the tree only above R13-VG-nodes N1's 0.1 m/s relative speed.
 * Trees: the free-falling hinged piece (R15-VG-split S1g), N1's lowering and quarter rule, the unspawned tree effects and the uproot after a rip are tagged STAND-IN or INFERRED.
 * Host: GameServerStats carries the server's tree stats.
+* Trees: a round that crosses several surfaces of one tree hits it once (INFERRED from R15-VG-break-vectors BV1); host.trees.game fires single M416 rounds through a GameServer's gunplay into an MP_007 beech, which breaks on the 4th, not the 2nd.

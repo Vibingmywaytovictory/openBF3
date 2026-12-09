@@ -84,6 +84,14 @@ private:
 		uint32_t part = 0;
 		core::gameplay::TreePartBox box;
 	};
+	struct Credit {
+		const sim::weapons::WeaponTable *table = nullptr;
+		uint32_t player = 0;
+		uint32_t shot = 0;
+		uint8_t pellet = 0;
+		uint32_t object = 0;
+		sim::Tick tick = 0;
+	};
 
 	void impact(const sim::weapons::ImpactEvent &p_impact, const sim::weapons::WeaponTable &p_table);
 	void detonation(const sim::weapons::DetonationEvent &p_detonation, const sim::weapons::WeaponTable &p_table);
@@ -111,6 +119,7 @@ private:
 	std::vector<net::TreeBreakWire> wires_;
 	std::vector<Viewer> viewers_;
 	std::vector<uint32_t> movers_;
+	std::vector<Credit> credited_;
 	uint32_t next_part_ = 0;
 	sim::Tick last_step_ = 0;
 	ServerTreeStats stats_;

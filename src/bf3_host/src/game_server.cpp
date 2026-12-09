@@ -47,6 +47,8 @@ namespace {
 
 using bf3::core::ms_since;
 
+// WHY: each dev tree round is its own round, apart from every real shot, so ServerTrees credits each one.
+constexpr uint32_t kDevTreeShotBase = 0x80000000u;
 }
 
 struct GameServer::Impl {
@@ -72,6 +74,7 @@ struct GameServer::Impl {
 	ServerVehicles vehicles;
 	ServerTrees trees;
 	sim::Tick trees_vehicle_tick = 0;
+	uint32_t dev_tree_rounds = 0;
 	std::vector<uint8_t> alive_mask;
 	DevCommands dev{ slots, soldiers, spawner, combat, match, motor, outbox,
 		[this](size_t p_slot) { reset_slot(p_slot); } };
@@ -603,6 +606,7 @@ struct GameServer::Impl {
 				i.distance = 8.0f;
 				i.physics_property = property;
 				i.object = hit.object;
+				i.shot_index = kDevTreeShotBase + dev_tree_rounds++;
 				out.impacts.push_back(i);
 			}
 		}

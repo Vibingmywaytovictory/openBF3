@@ -2316,6 +2316,7 @@ TEST_SUITE("host-trees") {
 			i.distance = 8.0f;
 			i.material_value = 1;
 			i.object = uint32_t(trees->objects[shot]);
+			i.shot_index = uint32_t(hit);
 			out.impacts.push_back(i);
 			server.take(out, table);
 			if (!server.breaks().empty()) {
