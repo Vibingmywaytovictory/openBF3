@@ -70,6 +70,8 @@ void SoldierBlood::on_events(std::span<const present::PresentEvent> p_events,
 			case present::PresentKind::Hit: {
 				const present::HitRecord r = present::hit_record_of(e);
 				Soldier &s = soldiers_[e.aux];
+				// INFERRED: p is our hit's point, which for a blast is the detonation's. Settle: a note on the position
+				// the put-down message carries for an explosion.
 				s.has_hit = r.valid;
 				s.hit_shooter = e.slot;
 				s.hit_shot = e.id;

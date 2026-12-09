@@ -4110,3 +4110,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Effects: a put-down soldier splashes SoldierDecalComponentData's Decal_Blood_01 on the wall up to 3 m behind him along the killing hit, and a killed one leaves Decal_DeathBlood_01 under him 3 s later unless revived (notes R16-SM-blood B, C).
 * Effects check: godot.fx3_demo puts a soldier down 1.5 m before Metro's concrete wall and captures the blood splash (gate: one splash).
 * Tests: host.gunplay.loadout fires rifle rounds into a Metro enemy's head, body and thigh and checks each hit's kind, bone, impact type and direction from the server; audio.game starts the own-hit sound on the game's mixer and pool and checks that a bullet hit reaches the shake table and a blast does not, and that no gun patch carries a CameraShake node.
+* Effects: the blood splash's start point for a blast kill is marked INFERRED (our hit carries the detonation point there).
