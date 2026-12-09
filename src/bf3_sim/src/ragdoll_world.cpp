@@ -295,6 +295,8 @@ core::Result<std::unique_ptr<RagdollWorld>> RagdollWorld::create(std::shared_ptr
 	JPH::BodyInterface &bi = w.system->GetBodyInterfaceNoLock();
 	w.statics.reserve(specs.size());
 	for (const StaticBodySpec &spec : specs) {
+		// STAND-IN: the level keeps Jolt's default friction 0.2, combined with each body's by geometric mean.
+		// Settle: the level's base friction and Havok's combine (R9-VS-surface gives only the materials' modifiers).
 		JPH::BodyCreationSettings body(spec.shape, JPH::RVec3(spec.position), spec.rotation, JPH::EMotionType::Static,
 				JPH::ObjectLayer(spec.layer));
 		body.mUserData = spec.user;
