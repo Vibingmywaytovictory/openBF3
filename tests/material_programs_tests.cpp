@@ -1529,6 +1529,50 @@ TEST_SUITE("render-programs") {
 				"render.programs MP_007 rock wall LOD0: %zu vertices with a RadiosityTexCoord, %zu at V2's vertex\n",
 				radiosity_vertices, rock_vertex);
 		CHECK(rock_vertex > 0);
+		// SOURCE: notes R15-EN-object-probe P1 and checker C3: a mesh entity's probe slot sits at its local box centre
+		// in the world; the rock wall's box is its MeshSet's stored bounds.
+		bf3::core::Result<MeshHead> rock_head =
+				read_mesh_head((*level)->mount(), plan->requests[rock_mesh->request].res);
+		REQUIRE(rock_head.ok());
+		REQUIRE(rock_mesh->local_box.has_value());
+		const std::array<bf3::core::Vec3, 2> &rock_box = *rock_mesh->local_box;
+		CHECK(rock_box[0].x == rock_head->mesh.bounds_min.x);
+		CHECK(rock_box[1].y == rock_head->mesh.bounds_max.y);
+		CHECK(rock_box[1].z == rock_head->mesh.bounds_max.z);
+		bf3::core::Vec3 surface_lo{ 1e9f, 1e9f, 1e9f }, surface_hi{ -1e9f, -1e9f, -1e9f };
+		for (const PreparedSurface &s : rock_cached->mesh.meshes.front().surfaces) {
+			for (size_t v = 0; v < s.vertex_count(); ++v) {
+				for (size_t a = 0; a < 3; ++a) {
+					surface_lo[a] = std::min(surface_lo[a], s.positions[v * 3 + a]);
+					surface_hi[a] = std::max(surface_hi[a], s.positions[v * 3 + a]);
+				}
+			}
+		}
+		const auto rock_instance = std::find_if(plan->instances.begin(), plan->instances.end(),
+				[&](const SceneInstancePlan &p_i) { return p_i.mesh == size_t(rock_mesh - plan->meshes.begin()); });
+		REQUIRE(rock_instance != plan->instances.end());
+		const bf3::core::Vec3 centre{ 0.5f * (rock_box[0].x + rock_box[1].x), 0.5f * (rock_box[0].y + rock_box[1].y),
+			0.5f * (rock_box[0].z + rock_box[1].z) };
+		CHECK(!rock_mesh->bake.has_value());
+		const bf3::core::Vec3 slot = rock_instance->transform.transform_point(centre);
+		const bf3::core::Vec3 got_slot = instance_probe_position(*plan, *rock_instance);
+		std::printf("render.programs MP_007 rock wall probe slot (%.3f, %.3f, %.3f) from the MeshSet box centre (%.3f, "
+					"%.3f, %.3f); the LOD0 surfaces' box centre is (%.3f, %.3f, %.3f)\n",
+				double(got_slot.x), double(got_slot.y), double(got_slot.z), double(centre.x), double(centre.y),
+				double(centre.z), double(0.5f * (surface_lo.x + surface_hi.x)),
+				double(0.5f * (surface_lo.y + surface_hi.y)), double(0.5f * (surface_lo.z + surface_hi.z)));
+		CHECK(std::fabs(got_slot.x - slot.x) < 1e-4f);
+		CHECK(std::fabs(got_slot.y - slot.y) < 1e-4f);
+		CHECK(std::fabs(got_slot.z - slot.z) < 1e-4f);
+		const ObjectSurfaceLight rock_light = instance_surface_light(*plan, *rock_instance);
+		const ProbeSample rock_sample = sample_probe_field(field, slot);
+		CHECK(rock_light.probe);
+		CHECK(rock_light.light_map);
+		for (size_t row = 0; row < 4; ++row) {
+			for (size_t c = 0; c < 4; ++c) {
+				CHECK(rock_light.rows[row][c] == doctest::Approx(rock_sample.rows[row][c]).epsilon(1e-5));
+			}
+		}
 		// SOURCE: notes R15-EN-surfaces checker C1: 52 of MP_007's 643 shaders bind the light-map textures, and every
 		// drawn material of a light-mapped instance on MP_007 has one of those shaders.
 		std::unique_ptr<LookResolver> resolver = LookResolver::open((*level)->mount());

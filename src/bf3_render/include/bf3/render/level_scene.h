@@ -124,6 +124,7 @@ struct SceneMeshPlan {
 	bool world_kind = false;
 	uint32_t instances = 0;
 	core::Guid asset;
+	std::optional<std::array<core::Vec3, 2>> local_box;
 	EnlightenType enlighten_type = EnlightenType::Dynamic;
 };
 

@@ -62,15 +62,9 @@ void register_surface_light_globals() {
 			global_name(render::kTerrainTileCountGlobal), RenderingServer::GLOBAL_VAR_TYPE_INT, 0);
 }
 
-void set_instance_surface_light(const RID &p_instance, const render::LevelScenePlan &p_plan,
-		const render::SceneInstancePlan &p_entry, const std::optional<AABB> &p_local_box) {
-	std::optional<std::array<core::Vec3, 2>> box;
-	if (p_local_box) {
-		const Vector3 lo = p_local_box->position, hi = p_local_box->position + p_local_box->size;
-		box = std::array<core::Vec3, 2>{ core::Vec3{ float(lo.x), float(lo.y), float(lo.z) },
-			core::Vec3{ float(hi.x), float(hi.y), float(hi.z) } };
-	}
-	const render::ObjectSurfaceLight light = render::instance_surface_light(p_plan, p_entry, box);
+void set_instance_surface_light(
+		const RID &p_instance, const render::LevelScenePlan &p_plan, const render::SceneInstancePlan &p_entry) {
+	const render::ObjectSurfaceLight light = render::instance_surface_light(p_plan, p_entry);
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (light.probe) {
 		for (size_t c = 0; c < render::kObjectProbeInstance.size(); ++c) {

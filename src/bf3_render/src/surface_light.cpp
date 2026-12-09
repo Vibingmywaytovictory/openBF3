@@ -249,16 +249,27 @@ bool has_light_map_variant(const SurfaceShader &p_shader) {
 // SOURCE: notes R15-EN-object-probe P1, checker C2 and C3: a tree's slot at its position, a mesh entity's at its local
 // box centre in the world; a LightProbe mesh takes the nearest authored probe, the others interpolate.
 // SOURCE: notes R15-EN-object-probe P4: a static object is sampled once, on its first visible frame.
-ObjectSurfaceLight instance_surface_light(const LevelScenePlan &p_plan, const SceneInstancePlan &p_instance,
-		const std::optional<std::array<core::Vec3, 2>> &p_local_box) {
+// INFERRED: the mesh's local box is its MeshSet's stored bounds. Settle: the box the slot allocation reads, named.
+core::Vec3 instance_probe_position(const LevelScenePlan &p_plan, const SceneInstancePlan &p_instance) {
+	if (p_instance.tree != kNoSceneTree || p_instance.mesh >= p_plan.meshes.size() ||
+			!p_plan.meshes[p_instance.mesh].local_box) {
+		return p_instance.transform.trans;
+	}
+	const SceneMeshPlan &mesh = p_plan.meshes[p_instance.mesh];
+	const std::array<core::Vec3, 2> &b = *mesh.local_box;
+	core::Vec3 c{ 0.5f * (b[0].x + b[1].x), 0.5f * (b[0].y + b[1].y), 0.5f * (b[0].z + b[1].z) };
+	if (mesh.bake) {
+		const std::array<core::Vec3, 3> &m = *mesh.bake;
+		c = { m[0].x * c.x + m[0].y * c.y + m[0].z * c.z, m[1].x * c.x + m[1].y * c.y + m[1].z * c.z,
+			m[2].x * c.x + m[2].y * c.y + m[2].z * c.z };
+	}
+	return p_instance.transform.transform_point(c);
+}
+
+ObjectSurfaceLight instance_surface_light(const LevelScenePlan &p_plan, const SceneInstancePlan &p_instance) {
 	ObjectSurfaceLight out;
 	if (p_plan.probe_field.on && p_instance.mesh < p_plan.meshes.size()) {
-		core::Vec3 at = p_instance.transform.trans;
-		if (p_instance.tree == kNoSceneTree && p_local_box) {
-			const std::array<core::Vec3, 2> &b = *p_local_box;
-			at = p_instance.transform.transform_point(
-					{ 0.5f * (b[0].x + b[1].x), 0.5f * (b[0].y + b[1].y), 0.5f * (b[0].z + b[1].z) });
-		}
+		const core::Vec3 at = instance_probe_position(p_plan, p_instance);
 		out.probe = true;
 		out.rows = p_plan.meshes[p_instance.mesh].enlighten_type == EnlightenType::LightProbe &&
 						p_instance.tree == kNoSceneTree

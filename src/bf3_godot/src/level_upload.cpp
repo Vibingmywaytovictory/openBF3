@@ -1021,7 +1021,7 @@ void LevelUpload::create_instances(double p_deadline_us) {
 		for (int k = 0; k < 32 && next < list.size(); ++k, ++next) {
 			const RID inst = rs->instance_create2(meshes_[mesh], scenario_);
 			rs->instance_set_transform(inst, instance_transform(plan.instances[list[next]].transform));
-			set_instance_surface_light(inst, plan, plan.instances[list[next]], mesh_bounds_[mesh]);
+			set_instance_surface_light(inst, plan, plan.instances[list[next]]);
 			// INFERRED: every level mesh casts the sun's shadow from both faces; the data says nothing of how BF3 draws
 			// single-sided shells into its shadow maps. Settle: a note on BF3's sun shadow casters.
 			rs->instance_geometry_set_cast_shadows_setting(inst, RenderingServer::SHADOW_CASTING_SETTING_DOUBLE_SIDED);

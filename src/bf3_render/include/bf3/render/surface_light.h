@@ -97,8 +97,9 @@ struct ObjectSurfaceLight {
 	core::res::Vec2 uv_translation{};
 };
 
-ObjectSurfaceLight instance_surface_light(const LevelScenePlan &p_plan, const SceneInstancePlan &p_instance,
-		const std::optional<std::array<core::Vec3, 2>> &p_local_box);
+core::Vec3 instance_probe_position(const LevelScenePlan &p_plan, const SceneInstancePlan &p_instance);
+
+ObjectSurfaceLight instance_surface_light(const LevelScenePlan &p_plan, const SceneInstancePlan &p_instance);
 
 std::string surface_light_head();
 

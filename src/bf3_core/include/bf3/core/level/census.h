@@ -57,6 +57,7 @@ struct SceneMesh {
 	std::array<int32_t, 9> bake_key{};
 	size_t placements = 0;
 	float radius = 0.0f;
+	std::array<core::Vec3, 2> local_box{};
 	bool world_kind = false;
 	std::vector<bool> lods;
 	bool kept = false;

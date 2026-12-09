@@ -164,6 +164,7 @@ int32_t total_order_key(float p_value) {
 
 struct MeshResult {
 	float radius = 0.0f;
+	std::array<Vec3f, 2> local_box{};
 	std::vector<std::vector<bool>> lods;
 	std::string error;
 	bool out_of_budget = false;
@@ -565,6 +566,7 @@ Result<MeshCensus> mesh_census(const EbxResolver &p_db, const LevelMount &p_moun
 					sum += d * d;
 				}
 				r.radius = std::sqrt(sum) * 0.5f;
+				r.local_box = { set.bounds_min, set.bounds_max };
 				r.lods = std::move(lods);
 				return r;
 			},
@@ -586,6 +588,7 @@ Result<MeshCensus> mesh_census(const EbxResolver &p_db, const LevelMount &p_moun
 			const std::vector<std::pair<uint32_t, LevelTransform>> &placed = placements[variants[k]];
 			mesh.placements = placed.size();
 			mesh.lods = r.lods[k];
+			mesh.local_box = r.local_box;
 			float bake_scale = 1.0f;
 			if (mesh.bake) {
 				bake_scale = 0.0f;
