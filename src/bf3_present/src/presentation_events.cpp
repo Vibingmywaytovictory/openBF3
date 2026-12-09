@@ -110,6 +110,13 @@ HitRecord hit_record_of(const PresentEvent &p_event) {
 	return r;
 }
 
+// WHY: the server sends a zero direction for a hit whose damage event found no impact or detonation.
+bool has_direction(const HitRecord &p_record) {
+	const core::Vec3 &d = p_record.direction;
+	return std::isfinite(d.x) && std::isfinite(d.y) && std::isfinite(d.z) &&
+			(d.x != 0.0f || d.y != 0.0f || d.z != 0.0f);
+}
+
 bool PresentationEvents::push(const PresentEvent &p_event) {
 	const uint64_t head = head_.load(std::memory_order_relaxed);
 	const uint64_t tail = tail_.load(std::memory_order_acquire);

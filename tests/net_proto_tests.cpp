@@ -3045,6 +3045,7 @@ TEST_SUITE("net-proto") {
 			w.write_bits(0, 2);
 			w.write_bits(net::kNoHitBone, net::kHitBoneBits);
 			w.write_bits(net::kNoHitImpact, net::kHitImpactBits);
+			w.write_bits(1, 1);
 			w.write_bits(128, 8);
 			w.write_bits(255, 8);
 		};
@@ -3062,6 +3063,30 @@ TEST_SUITE("net-proto") {
 			w.write_varint(0);
 			hit(w, 10'000'001);
 		}), kFrame));
+	}
+
+	TEST_CASE("proto v25: a hit without a damage direction decodes with none, not +z; a direction costs 16 more bits") {
+		Rng rng(29);
+		const sim::Tick tick = 4000;
+		net::CombatEvents m = sample_combat(rng, tick, 2, 0, 0);
+		m.hits[0].direction = {};
+		m.hits[1].direction = { 0.0f, 0.0f, -1.0f };
+		auto d = net::decode_combat_events(net::encode_combat_events(m, kFrame), kFrame);
+		REQUIRE(d);
+		REQUIRE(d->hits.size() == 2);
+		CHECK(d->hits[0].direction[0] == 0.0f);
+		CHECK(d->hits[0].direction[1] == 0.0f);
+		CHECK(d->hits[0].direction[2] == 0.0f);
+		CHECK(d->hits[1].direction[2] == doctest::Approx(-1.0f));
+		m.hits[0].direction = { NAN, 0.0f, 1.0f };
+		d = net::decode_combat_events(net::encode_combat_events(m, kFrame), kFrame);
+		REQUIRE(d);
+		CHECK(d->hits[0].direction[2] == 0.0f);
+		m.hits.resize(1);
+		m.hits[0].direction = {};
+		const size_t none = net::encode_combat_events(m, kFrame).size();
+		m.hits[0].direction = { 1.0f, 0.0f, 0.0f };
+		CHECK(net::encode_combat_events(m, kFrame).size() == none + 2);
 	}
 
 	TEST_CASE("proto v2: the weapons wire round trips every field; offsets saturate at 35 s; hostile bytes are refused") {
@@ -5547,7 +5572,7 @@ TEST_SUITE("net-proto") {
 	}
 
 	TEST_CASE("proto v25: a hit carries its damage kind, the capsule's hit reaction bone, the projectile's impact type "
-			  "and the unit damage direction; each costs a fixed 25 bits") {
+			  "and the unit damage direction; each with a direction costs a fixed 26 bits") {
 		Rng rng(2025);
 		const sim::Tick tick = 70000;
 		net::CombatEvents m = sample_combat(rng, tick, 1, 0, 0);
@@ -5567,7 +5592,7 @@ TEST_SUITE("net-proto") {
 		h.kind = sw::DamageKind::Blast;
 		h.bone = net::kNoHitBone;
 		h.impact = net::kNoHitImpact;
-		h.direction = {};
+		h.direction = { 0.0f, 1.0f, 0.0f };
 		const std::vector<uint8_t> blast = net::encode_combat_events(m, kFrame);
 		auto b = net::decode_combat_events(blast, kFrame);
 		REQUIRE(b);
@@ -5575,7 +5600,7 @@ TEST_SUITE("net-proto") {
 		CHECK(b->hits[0].bone == net::kNoHitBone);
 		CHECK(b->hits[0].impact == net::kNoHitImpact);
 		CHECK(blast.size() == bytes.size());
-		CHECK(2 + net::kHitBoneBits + net::kHitImpactBits + 2 * 8 == 25);
+		CHECK(2 + net::kHitBoneBits + net::kHitImpactBits + 1 + 2 * 8 == 26);
 	}
 
 	TEST_CASE("proto v24: the own enter target travels with the own state as a 16-bit spawner index") {

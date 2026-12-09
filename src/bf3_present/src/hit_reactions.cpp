@@ -36,7 +36,11 @@ bool HitReactions::on_hit(uint8_t p_victim, const HitReactionInput &p_input) {
 		const core::gameplay::DeathFrame frame = core::gameplay::death_frame_of_yaw(p_input.victim_yaw);
 		const core::Vec3 &d = p_input.record.direction;
 		b.hit = true;
-		b.direction = hit_reaction_direction(core::vec::dot(frame.right, d), core::vec::dot(frame.forward, d));
+		// STAND-IN: a hit with no direction (a vehicle weapon's, whose impact the server does not match) keeps the
+		// last Direction. Settle: vehicle weapon impacts in the soldiers' damage events.
+		if (has_direction(p_input.record)) {
+			b.direction = hit_reaction_direction(core::vec::dot(frame.right, d), core::vec::dot(frame.forward, d));
+		}
 		b.firing_distance = core::vec::length(core::vec::sub(p_input.event_position, p_input.victim_position));
 		b.bone_type = p_input.record.bone < kHitReactionBoneLimit ? p_input.record.bone : uint8_t(0);
 		// STAND-IN: a hit whose projectile has no HitReactionWeaponType on our side (a vehicle weapon's) keeps the

@@ -62,7 +62,8 @@ TEST_SUITE("present-hit-reactions-unit") {
 	}
 
 	TEST_CASE("notes R16-SM-hitreact A: a rifle bullet in the left thigh from 35 m sets BoneType 5, ImpactType 2, "
-			  "Direction 1 and FiringDistance 35; the camera is untouched (no camera output exists)") {
+			  "FiringDistance 35 and, in the inferred frame (+x the victim's right), Direction 1; the camera is "
+			  "untouched (no camera output exists)") {
 		bp::HitReactions h;
 		h.begin_frame();
 		CHECK(h.binding(4).impact_type == 3);
@@ -135,6 +136,25 @@ TEST_SUITE("present-hit-reactions-unit") {
 		CHECK(h.binding(3).impact_type == 4);
 		CHECK(h.counter() == 2);
 		CHECK(h.ignored() == 3);
+	}
+
+	TEST_CASE("a hit without a damage direction packs as none and keeps the last Direction") {
+		bp::PresentEvent e;
+		e.kind = bp::PresentKind::Hit;
+		bp::set_hit_record(e, bullet(2, 2, {}));
+		const bp::HitRecord none = bp::hit_record_of(e);
+		CHECK(none.valid);
+		CHECK_FALSE(bp::has_direction(none));
+		bp::set_hit_record(e, bullet(2, 2, { 0.0f, 0.0f, -1.0f }));
+		CHECK(bp::has_direction(bp::hit_record_of(e)));
+		bp::HitReactions h;
+		h.begin_frame();
+		CHECK(h.on_hit(6, input(bullet(2, 2, { -1.0f, 0.0f, 0.1f }), 70.0f, {})));
+		CHECK(h.binding(6).direction == 2);
+		h.begin_frame();
+		CHECK(h.on_hit(6, input(none, 50.0f, {})));
+		CHECK(h.binding(6).direction == 2);
+		CHECK(h.binding(6).events == 2);
 	}
 
 	TEST_CASE("Hit events: the victim and the shooter come from the presented soldiers, health from the event") {

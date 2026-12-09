@@ -34,6 +34,7 @@
 #include "bf3/host/level_load.h"
 #include "bf3/host/level_vehicles.h"
 #include "bf3/host/presentation_events.h"
+#include "bf3/net/protocol.h"
 #include "bf3/render/effect_meshes.h"
 #include "bf3/render/texture_prep.h"
 #include "bf3/sim/collision_world.h"
@@ -2635,6 +2636,51 @@ TEST_SUITE("fx-blood-unit") {
 		blood.on_events(survived_then_fell, soldiers, scene.ray(), cues);
 		CHECK(cues.empty());
 		CHECK(blood.stats().splash_refused == 4);
+	}
+
+	TEST_CASE("a killing hit that crosses the wire without a damage direction (a vehicle weapon's without a matched "
+			  "impact) casts no splash ray; the same hit with one splashes") {
+		const sim::Tick tick = 5000;
+		net::CombatEvents m;
+		m.server_tick = tick;
+		net::HitEvent h;
+		h.victim = 4;
+		h.shooter = 1;
+		h.shot_index = 77;
+		h.damage = 100.0f;
+		h.position = { 0.0f, 1.2f, 0.0f };
+		h.normal = { 0.0f, 1.0f, 0.0f };
+		h.time = sw::tick_start(tick);
+		h.bone = 0;
+		h.impact = 2;
+		m.hits.push_back(h);
+		const net::ShotQuantization frame =
+				net::shot_frame_of({ -10.0f, -10.0f, -10.0f }, { 10.0f, 10.0f, 10.0f }, 1.0f);
+		const auto delivered = [&](const sim::Vec3 &p_direction) {
+			m.hits[0].direction = p_direction;
+			core::Result<net::CombatEvents> d = net::decode_combat_events(net::encode_combat_events(m, frame), frame);
+			REQUIRE(d.ok());
+			REQUIRE(d->hits.size() == 1);
+			const net::HitEvent &x = d->hits[0];
+			std::vector<hk::PresentEvent> events =
+					put_down(x.victim, { x.position[0], x.position[1], x.position[2] }, { 0.0f, 0.0f, 0.0f });
+			present::set_hit_record(events[0],
+					present::HitRecord{
+							x.kind, x.bone, x.impact, { x.direction[0], x.direction[1], x.direction[2] }, true });
+			return events;
+		};
+		BloodScene scene;
+		scene.wall_x = 2.2f;
+		SoldierBlood blood(retail_blood_def());
+		std::vector<DecalCue> cues;
+		const std::vector<present::PresentedSoldier> soldiers = standing_at(4, { 0.0f, 0.0f, 0.0f });
+		blood.on_events(delivered({}), soldiers, scene.ray(), cues);
+		CHECK(cues.empty());
+		CHECK(scene.rays == 0);
+		CHECK(blood.stats().splash_refused == 1);
+		blood.on_events(delivered({ 1.0f, 0.0f, 0.0f }), soldiers, scene.ray(), cues);
+		CHECK(cues.size() == 1);
+		CHECK(blood.stats().splashes == 1);
 	}
 
 	TEST_CASE("notes R16-SM-blood C: the pool lies 3.0 s after the death under the body if ground is within 0.4 m "

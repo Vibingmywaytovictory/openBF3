@@ -195,9 +195,9 @@ void OwnHitAudio::on_events(std::span<const host::PresentEvent> p_events,
 		heard_.push_back(key);
 		EmitterState em;
 		em.position = Vec3{ e.pos[0], e.pos[1], e.pos[2] };
-		const Vec3 d{ record.direction.x, record.direction.y, record.direction.z };
-		const bool travels = d.x * d.x + d.y * d.y + d.z * d.z > 0.5f;
-		em.forward = travels ? d : own_hit_forward(e, p_others).value_or(p_listener.forward);
+		stats_.undirected += present::has_direction(record) ? 0u : 1u;
+		em.forward = present::has_direction(record) ? Vec3{ record.direction.x, record.direction.y, record.direction.z }
+													: own_hit_forward(e, p_others).value_or(p_listener.forward);
 		OneShotOptions o;
 		o.set_first_person = true;
 		o.first_person = true;

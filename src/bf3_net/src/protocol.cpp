@@ -1496,7 +1496,18 @@ void serialize(A &r_a, H &r_h, CombatFrame &r_f) {
 	r_a.bits(r_h.kind, 2);
 	r_a.bits(r_h.bone, kHitBoneBits);
 	r_a.bits(r_h.impact, kHitImpactBits);
-	octa(r_a, r_h.direction, kNormalBits);
+	// WHY: a hit whose damage event found no impact or detonation (a vehicle weapon's) has no direction; octa would
+	// turn that zero into +z.
+	bool directed = r_a.encode([&] {
+		const sim::Vec3 &d = r_h.direction;
+		return finite(d) && d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > 0.0f;
+	});
+	r_a.bits(directed, 1);
+	if (directed) {
+		octa(r_a, r_h.direction, kNormalBits);
+	} else {
+		r_a.store(r_h.direction, [] { return sim::Vec3{}; });
+	}
 }
 
 template <class A, MaybeConst<DeathEvent> D>

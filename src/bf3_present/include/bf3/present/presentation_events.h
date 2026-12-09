@@ -76,6 +76,7 @@ struct HitRecord {
 
 void set_hit_record(PresentEvent &r_event, const HitRecord &p_record);
 HitRecord hit_record_of(const PresentEvent &p_event);
+bool has_direction(const HitRecord &p_record);
 core::gameplay::DeathRecord death_record_of(const PresentEvent &p_event);
 
 inline constexpr size_t kPresentationEventCapacity = 2048;

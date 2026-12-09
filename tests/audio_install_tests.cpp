@@ -2484,6 +2484,14 @@ TEST_SUITE("audio-footsteps") {
 		CHECK(finished == 3);
 		CHECK(fates.size() == 3);
 		CHECK(pool.live() == 0);
+		CHECK(audio.stats().undirected == 0);
+		bf3::host::PresentEvent undirected = hit(9, 8, 0, victim);
+		bf3::present::set_hit_record(
+				undirected, bf3::present::HitRecord{ bf3::sim::weapons::DamageKind::Bullet, 0, 2, {}, true });
+		audio.on_events(
+				std::span<const bf3::host::PresentEvent>(&undirected, 1), others, listener, mixer.earliest_frame());
+		CHECK(audio.stats().starts == 4);
+		CHECK(audio.stats().undirected == 1);
 		check_unchanged(*f);
 	}
 

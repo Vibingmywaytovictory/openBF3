@@ -71,6 +71,7 @@ struct OwnHitStats {
 	uint64_t not_bullets = 0;
 	uint64_t starts = 0;
 	uint64_t refused = 0;
+	uint64_t undirected = 0;
 };
 static_assert(std::is_trivially_copyable_v<OwnHitStats>);
 
