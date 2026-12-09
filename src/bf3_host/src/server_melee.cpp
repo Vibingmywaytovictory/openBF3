@@ -64,7 +64,8 @@ bool ServerMelee::in_melee(uint32_t p_slot) const {
 // INFERRED: the server picks the takedown target itself by the client's rule (notes R3-A8 A) on the victim as the
 // attacker saw it, since how the client's target reaches the server is not found. Settle: R16-WH-melee's hand-over.
 bool ServerMelee::start_takedown(const sw::ShotEvent &p_shot, std::span<const sim::SoldierState> p_states,
-		std::span<const uint8_t> p_teams, const sim::MotorParams &p_motor, const sim::CollisionWorld &p_world) {
+		std::span<const uint8_t> p_teams, const sim::MotorParams &p_motor, const sim::CollisionWorld &p_world,
+		const sw::Mechanics &p_mechanics) {
 	const uint32_t a = p_shot.player_slot;
 	if (a >= p_states.size() || in_melee(a)) {
 		return false;
@@ -72,7 +73,9 @@ bool ServerMelee::start_takedown(const sw::ShotEvent &p_shot, std::span<const si
 	const sw::MeleeSoldier attacker = melee_soldier(p_states[a], present_view(p_states[a]), team_of(p_teams, a));
 	uint32_t rays = 0;
 	for (uint32_t v = 0; v < p_states.size() && rays < sw::kMeleeRaysPerUpdate; ++v) {
-		if (v == a || in_melee(v)) {
+		// SOURCE: notes R3-A8 B5 (an immortal victim refuses the takedown's start).
+		// INFERRED: immortal is the spawn protection that refuses damage (notes R2-A5 A2). Settle: R2-A5 A2's label.
+		if (v == a || in_melee(v) || sw::spawn_immortal(p_states[v], p_mechanics)) {
 			continue;
 		}
 		const RewoundSoldier seen = victim_view(p_shot, v, p_states[v]);
@@ -137,7 +140,7 @@ void ServerMelee::step(sim::Tick p_tick, std::span<const sim::SoldierState> p_st
 		if (in_melee(shot.player_slot)) {
 			continue;
 		}
-		if (d.melee_canned_animation && start_takedown(shot, p_states, p_teams, p_motor, p_world)) {
+		if (d.melee_canned_animation && start_takedown(shot, p_states, p_teams, p_motor, p_world, p_table.mechanics)) {
 			continue;
 		}
 		if (!d.melee_sphere_damage) {

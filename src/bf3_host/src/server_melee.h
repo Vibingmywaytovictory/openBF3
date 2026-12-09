@@ -50,7 +50,8 @@ private:
 	RewoundSoldier victim_view(
 			const sim::weapons::ShotEvent &p_shot, uint32_t p_victim, const sim::SoldierState &p_present) const;
 	bool start_takedown(const sim::weapons::ShotEvent &p_shot, std::span<const sim::SoldierState> p_states,
-			std::span<const uint8_t> p_teams, const sim::MotorParams &p_motor, const sim::CollisionWorld &p_world);
+			std::span<const uint8_t> p_teams, const sim::MotorParams &p_motor, const sim::CollisionWorld &p_world,
+			const sim::weapons::Mechanics &p_mechanics);
 
 	sim::weapons::MeleeParams params_;
 	const RewindProvider *rewind_ = nullptr;

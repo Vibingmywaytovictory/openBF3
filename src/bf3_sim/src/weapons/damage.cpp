@@ -91,11 +91,15 @@ Vec3 crew_throw_impulse(const ExplosionSimDef &p_explosion, const Vec3 &p_draws)
 	return core::vec::scale(direction, kCrewThrowShare * (p_explosion.present ? p_explosion.impulse : 0.0f));
 }
 
+bool spawn_immortal(const SoldierState &p_soldier, const Mechanics &p_mechanics) {
+	return p_mechanics.spawn_protection_blocks && (p_soldier.flags & soldier_flags::kSpawnProtected) != 0;
+}
+
 bool apply_damage(SoldierState &r_soldier, float p_amount, const Mechanics &p_mechanics) {
 	if (!(p_amount > 0) || r_soldier.mode == MoveMode::Dead || (r_soldier.flags & soldier_flags::kAlive) == 0) {
 		return false;
 	}
-	if (p_mechanics.spawn_protection_blocks && (r_soldier.flags & soldier_flags::kSpawnProtected) != 0) {
+	if (spawn_immortal(r_soldier, p_mechanics)) {
 		return false;
 	}
 	r_soldier.health -= p_amount;

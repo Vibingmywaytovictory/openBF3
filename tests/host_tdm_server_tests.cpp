@@ -11698,7 +11698,9 @@ struct MeleeWatch final : host::GunplayObserver {
 TEST_SUITE("host-gunplay-melee") {
 	TEST_CASE("melee: in a Metro match a knife round from 2.5 m behind an enemy takes him down: one Direct "
 			  "DamageEvent of his health + KillDamage kills him through the rules KillDelay (1 s) after the round; "
-			  "a knife round aimed 45 degrees off an enemy 0.9 m away facing the attacker slashes him at once") {
+			  "a knife round aimed 45 degrees off an enemy 0.9 m away facing the attacker slashes him at once; "
+			  "a spawn-protected enemy outside his front sector is not taken down; the round slashes instead (notes "
+			  "R3-A8 B5)") {
 		tdm::TdmLevel *level = tdm::load_tdm_level_once();
 		if (level == nullptr) {
 			return;
@@ -11727,7 +11729,6 @@ TEST_SUITE("host-gunplay-melee") {
 					900);
 		};
 		REQUIRE(spawn(a));
-		REQUIRE(spawn(v));
 		bool fire = false;
 		sim::Vec3 aim{};
 		m->scripts[0] = [&](sim::Tick p_tick, const sim::SoldierState &p_state) {
@@ -11771,6 +11772,34 @@ TEST_SUITE("host-gunplay-melee") {
 			}
 			return out;
 		};
+
+		m->spawn_at(v, patch->spawn);
+		REQUIRE(m->until([&] { return is_alive(m->state(v.slot())); }, 60));
+		REQUIRE(m->state(v.slot())->protect_ticks > 0);
+		REQUIRE(core::vec::horizontal_distance(m->state(v.slot())->position, patch->victim) < 0.3f);
+		const float victim_yaw = sim::yaw_radians(m->state(v.slot())->yaw);
+		const float behind_cos = std::cos(75.0f * core::kDegToRadF);
+		const sim::Vec3 &spot = std::sin(victim_yaw) <= behind_cos
+				? patch->shooter
+				: (std::cos(victim_yaw) >= -behind_cos ? patch->enemy_medic : patch->medic);
+		m->teleport(a, add(spot, 0.0f, 0.05f, 0.0f), facing(spot, patch->victim));
+		aim = add(patch->victim, 0.0f, 1.2f, 0.0f);
+		m->ticks(5);
+		REQUIRE(m->server.gunplay()->weapons(uint8_t(a.slot())).active == kKnife);
+		REQUIRE(m->state(v.slot())->protect_ticks > 0);
+		const uint64_t slash_rounds_before =
+				m->server.gunplay()->stats().melee_slashes + m->server.gunplay()->stats().melee_slash_misses;
+		const uint64_t takedowns_before = m->server.gunplay()->stats().melee_takedowns;
+		const std::optional<MeleeWatch::Shot> refused = knife_round();
+		REQUIRE(refused.has_value());
+		m->ticks(5);
+		MESSAGE("protected victim: round at tick ", refused->tick, ", ", m->state(v.slot())->protect_ticks,
+				" protected ticks left");
+		CHECK(m->server.gunplay()->stats().melee_takedowns == takedowns_before);
+		CHECK(m->server.gunplay()->stats().melee_slashes + m->server.gunplay()->stats().melee_slash_misses ==
+				slash_rounds_before + 1u);
+		CHECK(hits_on(refused->tick, sw::DamageKind::Direct).empty());
+		CHECK(is_alive(m->state(v.slot())));
 
 		place(patch->shooter, patch->victim, facing(patch->shooter, patch->victim));
 		aim = add(patch->victim, 0.0f, 1.2f, 0.0f);

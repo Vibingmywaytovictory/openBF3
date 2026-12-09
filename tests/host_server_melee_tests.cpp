@@ -235,4 +235,29 @@ TEST_SUITE("host-melee-unit") {
 		CHECK_FALSE(melee.in_melee(1));
 		CHECK(melee.stats().takedown_aborts == 1);
 	}
+
+	TEST_CASE("server melee: R3-A8 B5 a spawn-protected victim is refused the takedown and the round slashes instead; "
+			  "with spawn protection off the same round takes him down") {
+		Arena a;
+		a.place(0, { 0, 0, 0 }, 0.0f);
+		a.place(1, { 0, 0, 2.0f }, 0.0f);
+		a.states[1].flags = uint16_t(a.states[1].flags | bf3::sim::soldier_flags::kSpawnProtected);
+		std::vector<sw::DamageEvent> damage;
+		std::vector<sw::ShotEvent> fire;
+		bf3::host::ServerMelee protected_victim(a.params);
+		protected_victim.queue(a.slash());
+		protected_victim.step(1, a.states, a.teams, a.motor, *a.world, a.table, damage, fire);
+		CHECK(protected_victim.stats().takedowns == 0);
+		CHECK_FALSE(protected_victim.in_melee(0));
+		CHECK(protected_victim.stats().slash_misses == 1);
+		CHECK(fire.size() == 1);
+
+		a.table.mechanics.spawn_protection_blocks = false;
+		fire.clear();
+		bf3::host::ServerMelee unprotected(a.params);
+		unprotected.queue(a.slash());
+		unprotected.step(1, a.states, a.teams, a.motor, *a.world, a.table, damage, fire);
+		CHECK(unprotected.stats().takedowns == 1);
+		CHECK(fire.empty());
+	}
 }

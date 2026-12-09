@@ -55,6 +55,7 @@ Vec3 explosion_impulse(
 		const ExplosionSimDef &p_explosion, const Vec3 &p_at, const Vec3 &p_reference, const ImpulseBox &p_box);
 Vec3 crew_throw_impulse(const ExplosionSimDef &p_explosion, const Vec3 &p_draws);
 
+bool spawn_immortal(const SoldierState &p_soldier, const Mechanics &p_mechanics);
 bool apply_damage(SoldierState &r_soldier, float p_amount, const Mechanics &p_mechanics);
 
 std::array<int32_t, kHitZoneCount> shots_to_kill(const WeaponSimDef &p_def, double p_distance, float p_health, const Mechanics &p_mechanics);
