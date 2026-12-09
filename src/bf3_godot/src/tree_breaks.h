@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -42,6 +43,7 @@ public:
 	size_t parts() const { return parts_.size(); }
 	std::optional<bf3::core::Transform> pose(uint32_t p_object, uint32_t p_node) const;
 	const TreeBreakStats &stats() const { return stats_; }
+	std::string describe_parts() const;
 
 private:
 	struct Part {

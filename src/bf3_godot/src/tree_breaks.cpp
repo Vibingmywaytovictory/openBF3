@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace bf3::godot_side {
 
@@ -173,6 +174,36 @@ void TreeBreaks::blend(float p_dt, render::TreeForest &r_forest) {
 		stats_.largest_tilt_degrees = std::max(stats_.largest_tilt_degrees, std::acos(up) / bf3::core::kDegToRadF);
 		r_forest.drive_tree(p.tree, p.node, gp::tree_node_frame(p.shape, pose, trees_->trees[p.tree].transform));
 	}
+}
+
+// WHY: a part lies down once its piece has turned more than half way from upright.
+std::string TreeBreaks::describe_parts() const {
+	std::string list;
+	size_t lying = 0, posed = 0;
+	for (const Part &p : parts_) {
+		if (trees_ == nullptr) {
+			break;
+		}
+		const Transform pose = Transform::from_rotation_translation(p.rotation, p.position);
+		const float tilt = std::acos(std::clamp(vec::normalize(pose.up).y, -1.0f, 1.0f)) / bf3::core::kDegToRadF;
+		const bool shown = p.posed && !p.ripped;
+		posed += shown ? 1 : 0;
+		lying += shown && tilt > 45.0f ? 1 : 0;
+		const bf3::core::Vec3 &base = trees_->trees[p.tree].transform.trans;
+		char item[200];
+		std::snprintf(item, sizeof(item),
+				"; tree %zu node %u%s%s%s at (%.1f %.1f %.1f), %.1f m from its base, tilt %.0f", p.tree,
+				unsigned(p.node), p.ripped ? " ripped" : "", p.posed ? "" : " unposed", p.target ? "" : " no target",
+				double(p.position.x), double(p.position.y), double(p.position.z),
+				double(vec::length(vec::sub(p.position, base))), double(tilt));
+		list += item;
+	}
+	char head[160];
+	std::snprintf(head, sizeof(head),
+			"[tree parts] %zu parts, %zu posed, %zu lying; %llu splits, %llu rips, %llu uproots", parts_.size(), posed,
+			lying, (unsigned long long)stats_.splits, (unsigned long long)stats_.rips,
+			(unsigned long long)stats_.uproots);
+	return head + list;
 }
 
 std::optional<Transform> TreeBreaks::pose(uint32_t p_object, uint32_t p_node) const {

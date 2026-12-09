@@ -4075,3 +4075,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Trees: a round that crosses several surfaces of one tree hits it once (INFERRED from R15-VG-break-vectors BV1); host.trees.game fires single M416 rounds through a GameServer's gunplay into an MP_007 beech, which breaks on the 4th, not the 2nd.
 * Trees: host.trees.game drives a tank into an MP_007 tree through a GameServer's vehicle contacts before and after in-place round restarts, and breaks a beech with a tank shell's direct hit.
 * Trees: godot.trees_break shells an open-ground stand (7 breaks with the shot beech) and frames its stumps and beech 1373's felled crown instead of the inside of a rock.
+* Godot: the trees report lists each broken tree's part with its state, place, distance from its base and tilt.

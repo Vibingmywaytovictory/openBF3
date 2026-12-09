@@ -435,7 +435,7 @@ std::string TreeBridge::describe() const {
 			(unsigned long long)breaks_.stats().breaks, (unsigned long long)breaks_.stats().rips,
 			(unsigned long long)breaks_.stats().poses, (unsigned long long)breaks_.stats().unknown,
 			(unsigned long long)breaks_.stats().bends, double(breaks_.stats().largest_tilt_degrees));
-	return line;
+	return std::string(line) + "\n" + breaks_.describe_parts();
 }
 
 }
