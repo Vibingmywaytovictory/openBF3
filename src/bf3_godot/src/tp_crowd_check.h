@@ -75,6 +75,7 @@ private:
 	uint64_t frame_ = 0;
 	int shot_index_ = 0;
 	double rebases_after_switch_ = 0.0;
+	int start_shift_ = 0;
 	std::vector<std::string> failures_;
 	std::vector<std::string> rows_;
 };

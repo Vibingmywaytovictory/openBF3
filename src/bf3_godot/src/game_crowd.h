@@ -62,6 +62,7 @@ struct GameCrowdCorpse {
 	float root_fraction = 1.0f;
 	float root_offset = -1.0f;
 	float hips_height = -1.0f;
+	float hips_reach = -1.0f;
 	std::string controller;
 	float ragdoll_tick = -1.0f;
 };
@@ -79,6 +80,7 @@ public:
 	bool loaded() const;
 
 	void set_corpse_seconds(float p_seconds);
+	void set_ragdoll_clock_lead(double p_seconds);
 	bool build(godot::Node3D *p_parent, std::string *r_error);
 	bool built() const;
 	void step(const GameFrame &p_frame);

@@ -212,6 +212,8 @@ struct Bf3GameCrowd::Impl {
 	std::array<std::array<CamCorpse, 2>, kSlotsPerTeam> cam_corpses{};
 	float corpse_seconds = anim::kCrowdDeathHideSeconds;
 	bool corpses_kept = false;
+	// WHY: a row reads RagdollBlend off the death clip's clock, so each ragdoll starts an update earlier or later.
+	double ragdoll_clock_lead = 0.0;
 	uint64_t cam_counts[5] = {};
 	bool cam_event(const host::PresentEvent &p_e, const GameFrame &p_frame);
 	void cam_new_life(uint32_t p_slot, Slot &r_s);
@@ -1415,6 +1417,10 @@ void Bf3GameCrowd::set_corpse_seconds(float p_seconds) {
 	m.corpses_kept = true;
 }
 
+void Bf3GameCrowd::set_ragdoll_clock_lead(double p_seconds) {
+	impl_->ragdoll_clock_lead = std::isfinite(p_seconds) ? p_seconds : 0.0;
+}
+
 uint8_t Bf3GameCrowd::Impl::death_clip_of(
 		const core::gameplay::DeathRecord &p_record, uint8_t p_pose, const anim::Vec3 &p_velocity) const {
 	if (!have_death_clips || !p_record.valid) {
@@ -1497,8 +1503,9 @@ void Bf3GameCrowd::Impl::step_ragdolls(double p_dt) {
 		// SOURCE: notes R5-DT1 D and E (the weight follows the graph's RagdollBlend; 1 at once for a body not animating).
 		// INFERRED: RagdollBlend read from the clip's tag, and a death with no clip as the notes' not-animating branch.
 		// Settle: a note on the graph's RagdollBlend output and on deaths without a death clip.
-		const float target =
-				c.clip < death_clips.clips.size() ? death_clips.clips[c.clip].ragdoll_target(float(c.age)) : 1.0f;
+		const float target = c.clip < death_clips.clips.size()
+				? death_clips.clips[c.clip].ragdoll_target(float(c.age + ragdoll_clock_lead))
+				: 1.0f;
 		// SOURCE: notes R5-DT2 B1 (while w < 1 the bodies follow the animated pose and take its velocities).
 		if (c.blend.copies_pose()) {
 			const std::span<const anim::Xform> model = eval->model(i);
@@ -1580,6 +1587,9 @@ void Bf3GameCrowd::Impl::step_ragdolls(double p_dt) {
 		}
 		if (ragdoll_hips >= 0 && size_t(ragdoll_hips) < c.poses.size()) {
 			c.seen.hips_height = c.poses[size_t(ragdoll_hips)].position.y - root_x[i].t.y;
+			const float dx = c.poses[size_t(ragdoll_hips)].position.x - root_x[i].t.x;
+			const float dz = c.poses[size_t(ragdoll_hips)].position.z - root_x[i].t.z;
+			c.seen.hips_reach = std::sqrt(dx * dx + dz * dz);
 			ragdoll_hips_height = std::max(ragdoll_hips_height, c.seen.hips_height);
 		}
 		ragdoll_rig.joints_model(c.bodies, root_x[i], c.joints);

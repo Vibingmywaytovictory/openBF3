@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 
 namespace bf3::godot_side {
 
@@ -375,9 +376,12 @@ void Bf3TpCrowdCheck::check_at(double p_t) {
 		for (const Kill &kill : kKills) {
 			const GameCrowdCorpse c = crowd_.corpse_of(soldiers[kill.victim].slot);
 			const bool sequence = c.start_age >= 0.0f && c.start_age == c.rise_age;
-			const bool first_frame = c.start_age <= float(kStep * 1.5);
+			const float shift = float(double(start_shift_) * kStep);
+			const bool first_frame = c.start_age <= float(kStep * 1.5) + std::max(shift, 0.0f);
 			const float tag = c.ragdoll_tick / anim::kAntTicksPerSecond;
-			const bool on_tag = c.ragdoll_tick >= 0.0f && c.rise_age >= tag && c.rise_age <= tag + float(kStep * 1.5);
+			const float rise_from = start_shift_ == 0 ? tag : std::max(tag + shift, 0.0f);
+			const float rise_by = (start_shift_ == 0 ? tag : std::max(tag + shift, float(kStep))) + float(kStep * 1.5);
+			const bool on_tag = c.ragdoll_tick >= 0.0f && c.rise_age >= rise_from && c.rise_age <= rise_by;
 			const bool ok = c.controller == kill.clip && on_tag && sequence && c.start_weight < 1.0f &&
 					(first_frame || c.start_speed > 0.0f);
 			row(fmt("t 3.2 s: %s: %s, then a ragdoll from its RagdollBlend tag", kill.name, kill.clip), c.active && ok,
@@ -400,12 +404,16 @@ void Bf3TpCrowdCheck::check_at(double p_t) {
 				fmt("%u in the world, %llu started, %llu failed", st.ragdolls, (unsigned long long)st.ragdolls_started,
 						(unsigned long long)st.ragdoll_failures));
 	} else if (std::fabs(p_t - (kDeathAt + double(kCorpseSeconds) - 0.05)) < kStep * 0.5) {
+		// STAND-IN: two body lengths; a body's slide rests on the stand-in hand-over velocities and level friction.
+		// Settle: notes on how the engine takes the hand-over joint velocities (R5-DT2 B1 gives when, not how).
+		const float reach_bound = 2.0f * script_->stage.box_height;
 		for (const Kill &kill : kKills) {
 			const GameCrowdCorpse c = crowd_.corpse_of(soldiers[kill.victim].slot);
-			row(fmt("t %.2f s: %s: all ragdoll, lying, frozen", p_t, kill.name),
-					c.weight == 1.0f && c.hips_height >= 0.0f && c.hips_height < 0.4f && c.frozen,
-					fmt("weight %.3f, hips %.3f m above the death position, frozen at %.2f s", double(c.weight),
-							double(c.hips_height), double(c.frozen_age)));
+			row(fmt("t %.2f s: %s: all ragdoll, lying within two body lengths, frozen", p_t, kill.name),
+					c.weight == 1.0f && c.hips_height >= 0.0f && c.hips_height < 0.4f && c.hips_reach < reach_bound &&
+							c.frozen,
+					fmt("weight %.3f, hips %.3f m above and %.3f m beside the death position, frozen at %.2f s",
+							double(c.weight), double(c.hips_height), double(c.hips_reach), double(c.frozen_age)));
 		}
 	} else if (std::fabs(p_t - 3.4) < kStep * 0.5) {
 		row("t 3.4 s: the holding M67 soldier draws the 3P throw-in", st.throwing == 1,
@@ -482,6 +490,12 @@ void Bf3TpCrowdCheck::_process(double p_delta) {
 		}
 		std::string err;
 		crowd_.set_corpse_seconds(kCorpseSeconds);
+		const std::string shift = user_arg_value("tp-start-shift");
+		if (!shift.empty()) {
+			start_shift_ = std::atoi(shift.c_str());
+			crowd_.set_ragdoll_clock_lead(-double(start_shift_) * kStep);
+			log(fmt("ragdolls start %+d update(s) into their death clips", start_shift_));
+		}
 		if (!crowd_.build(this, &err)) {
 			log("build failed: " + err);
 			finish(1);
