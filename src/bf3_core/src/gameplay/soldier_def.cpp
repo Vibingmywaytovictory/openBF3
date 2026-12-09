@@ -90,6 +90,87 @@ std::optional<EbxStruct> move_state(
 	return state;
 }
 
+SupportRaysDef read_support_rays(const EbxStruct &p_common, std::string_view p_field) {
+	SupportRaysDef out;
+	const std::optional<EbxValue> value = p_common.get(p_field);
+	const std::optional<EbxStruct> rays = value ? value->as_struct() : std::nullopt;
+	if (rays) {
+		out.above_offset = static_cast<float>(number_or(*rays, "RayAboveGunHeightOffset", 0));
+		out.above_length = static_cast<float>(number_or(*rays, "RayAboveLength", 0));
+		out.below_offset = static_cast<float>(number_or(*rays, "RayBelowGunHeightOffset", 0));
+		out.below_length = static_cast<float>(number_or(*rays, "RayBelowLength", 0));
+	}
+	return out;
+}
+
+std::optional<SupportedShootingDef> read_supported_shooting(
+		WorkBudget &r_budget, const EbxResolver &p_db, const EbxInstance &p_component) {
+	const std::optional<EbxInstance> common = p_db.follow(p_component.data(), "CommonData");
+	if (!common || !common->is_a("SupportedShootingCommonData") || !r_budget.take_type(common->data())) {
+		return std::nullopt;
+	}
+	const EbxStruct c = common->data();
+	SupportedShootingDef out;
+	out.stand = read_support_rays(c, "Stand");
+	out.crouch = read_support_rays(c, "Crouch");
+	if (const std::optional<EbxValue> value = c.get("AimingConstraints")) {
+		if (const std::optional<EbxStruct> aim = value->as_struct()) {
+			out.min_yaw = static_cast<float>(number_or(*aim, "MinYaw", 0));
+			out.max_yaw = static_cast<float>(number_or(*aim, "MaxYaw", 0));
+			out.min_pitch = static_cast<float>(number_or(*aim, "MinPitch", 0));
+			out.max_pitch = static_cast<float>(number_or(*aim, "MaxPitch", 0));
+		}
+	}
+	out.enter_action = copy_text(r_budget, text_view(c, "EnterSupportedShootingAction"));
+	return out;
+}
+
+std::optional<BreathControlDef> read_breath_control(
+		WorkBudget &r_budget, const EbxResolver &p_db, const EbxStruct &p_entity) {
+	for (const EbxInstance &b : follow_all(r_budget, p_db, p_entity, "BreathControl")) {
+		if (!b.is_a("BreathControlData")) {
+			continue;
+		}
+		const EbxStruct d = b.data();
+		BreathControlDef out;
+		out.time = static_cast<float>(number_or(d, "BreathControlTime", 0));
+		out.release_time = static_cast<float>(number_or(d, "BreathControlReleaseTime", 0));
+		out.penalty_multiplier = static_cast<float>(number_or(d, "BreathControlPenaltyMultiplier", 0));
+		out.penalty_timeout = static_cast<float>(number_or(d, "BreathControlPenaltyTimeout", 0));
+		return out;
+	}
+	return std::nullopt;
+}
+
+std::optional<MeleeDef> read_melee(WorkBudget &r_budget, const EbxResolver &p_db, const EbxPartition &p_blueprint) {
+	if (!r_budget.take(p_blueprint.instance_count())) {
+		return std::nullopt;
+	}
+	for (size_t i = 0; i < p_blueprint.instance_count(); ++i) {
+		const std::optional<EbxInstance> entity = p_blueprint.instance(i);
+		if (!entity || !entity->is_a("MeleeEntityData")) {
+			continue;
+		}
+		const std::optional<EbxInstance> common = p_db.follow(entity->data(), "CommonData");
+		if (!common || !common->is_a("MeleeEntityCommonData") || !r_budget.take_type(common->data())) {
+			return std::nullopt;
+		}
+		const EbxStruct d = common->data();
+		MeleeDef out;
+		out.trigger_delay = static_cast<float>(number_or(d, "TriggerDelay", 0));
+		out.defend_window = static_cast<float>(number_or(d, "DefendWindow", 0));
+		out.kill_delay = static_cast<float>(number_or(d, "KillDelay", 0));
+		out.end_delay = static_cast<float>(number_or(d, "MeleeEndDelay", 0));
+		out.invalid_zone_deg = static_cast<float>(number_or(d, "InvalidMeleeAttackZone", 0));
+		out.attack_distance = static_cast<float>(number_or(d, "MeleeAttackDistance", 0));
+		out.max_height_difference = static_cast<float>(number_or(d, "MaxAttackHeightDifference", 0));
+		out.kill_damage = static_cast<float>(number_or(d, "KillDamage", 0));
+		out.enable_abort = boolean(d, "EnableAbortPossibility").value_or(false);
+		return out;
+	}
+	return std::nullopt;
+}
+
 SpecialMoveDef read_special_move(WorkBudget &r_budget, const EbxStruct &p_move) {
 	SpecialMoveDef out;
 	const EbxStruct &d = p_move;
@@ -496,6 +577,11 @@ Result<SoldierDef> read_soldier_def(const EbxResolver &p_db, std::string_view p_
 	if (const std::optional<EbxInstance> c = first_of(budget, components, "SpecialMovesComponentData")) {
 		out.special_moves = read_special_moves(budget, p_db, *c);
 	}
+	if (const std::optional<EbxInstance> c = first_of(budget, components, "SupportedShootingComponentData")) {
+		out.supported_shooting = read_supported_shooting(budget, p_db, *c);
+	}
+	out.breath_control = read_breath_control(budget, p_db, e);
+	out.melee = read_melee(budget, p_db, *partition);
 	if (const std::optional<EbxInstance> c = first_of(budget, components, "RagdollComponentData")) {
 		if (const std::optional<EbxInstance> asset = p_db.follow(c->data(), "RagdollAsset");
 				asset && budget.take_type(asset->data())) {

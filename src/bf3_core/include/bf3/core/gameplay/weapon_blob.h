@@ -19,9 +19,9 @@ class LevelMount;
 
 namespace bf3::core::gameplay {
 
-inline constexpr uint32_t kWeaponBlobFormatVersion = 10;
+inline constexpr uint32_t kWeaponBlobFormatVersion = 11;
 
-inline constexpr uint32_t kWeaponConverterVersion = 11;
+inline constexpr uint32_t kWeaponConverterVersion = 12;
 inline constexpr const char *kWeaponCacheKind = "weapon";
 inline constexpr const char *kWeaponDepsCacheKind = "weapon-deps";
 

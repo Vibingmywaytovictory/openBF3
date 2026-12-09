@@ -113,6 +113,39 @@ struct SpecialMovesDef {
 	std::optional<SpecialMoveDef> sprint_to_prone;
 };
 
+struct SupportRaysDef {
+	float above_offset = 0;
+	float above_length = 0;
+	float below_offset = 0;
+	float below_length = 0;
+};
+
+struct SupportedShootingDef {
+	SupportRaysDef stand;
+	SupportRaysDef crouch;
+	float min_yaw = 0, max_yaw = 0, min_pitch = 0, max_pitch = 0;
+	std::string enter_action;
+};
+
+struct BreathControlDef {
+	float time = 0;
+	float release_time = 0;
+	float penalty_multiplier = 0;
+	float penalty_timeout = 0;
+};
+
+struct MeleeDef {
+	float trigger_delay = 0;
+	float defend_window = 0;
+	float kill_delay = 0;
+	float end_delay = 0;
+	float invalid_zone_deg = 0;
+	float attack_distance = 0;
+	float max_height_difference = 0;
+	float kill_damage = 0;
+	bool enable_abort = false;
+};
+
 struct SoldierDef {
 	std::string blueprint;
 	std::string physics;
@@ -167,6 +200,9 @@ struct SoldierDef {
 	std::vector<SpecializationDef> specializations;
 
 	std::optional<SpecialMovesDef> special_moves;
+	std::optional<SupportedShootingDef> supported_shooting;
+	std::optional<BreathControlDef> breath_control;
+	std::optional<MeleeDef> melee;
 
 	const PoseDef *pose(SoldierPose p_pose) const;
 	const MovementStateDef *state(std::string_view p_type) const;

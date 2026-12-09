@@ -124,6 +124,7 @@ void read_firing_data(Fields &r_f, const EbxInstance &p_wfd, WeaponDef &r_w) {
 	r_w.firing_data = r_f.partition_name(p_wfd.partition()) + "#" + p_wfd.guid().to_string();
 	r_w.deploy_time = r_f.f32(w, "DeployTime");
 	r_w.alt_deploy_time = r_f.f32(w, "AltDeployTime");
+	r_w.alt_deploy_id = r_f.i32_or(w, "AltDeployId", -1);
 	r_w.disable_zoom_on_deploy_time = r_f.f32_or(w, "DisableZoomOnDeployTime", 0);
 	r_w.support_delay_stand = r_f.f32_or(w, "SupportDelayStand", 0);
 	r_w.support_delay_prone = r_f.f32_or(w, "SupportDelayProne", 0);
@@ -148,7 +149,7 @@ void read_aiming(Fields &r_f, std::string_view p_controller, WeaponAiming &r_aim
 			return;
 		}
 		r_aiming.poses[i] = AimingPose{ r_f.f32(*pose, "MinimumPitch"), r_f.f32(*pose, "MaximumPitch"),
-			r_f.f32(*pose, "SpeedMultiplier") };
+			r_f.f32(*pose, "SpeedMultiplier"), r_f.f32(*pose, "AimSteadiness") };
 	}
 	const OptionalEbxArray levels = r_f.array(d, "ZoomLevels");
 	if (!levels) {
@@ -167,7 +168,10 @@ void read_aiming(Fields &r_f, std::string_view p_controller, WeaponAiming &r_aim
 		}
 		const EbxStruct z = level->data();
 		r_aiming.zoom_levels.push_back(
-				ZoomLook{ r_f.f32(z, "LookSpeedMultiplier"), r_f.f32(z, "SprintLookSpeedMultiplier") });
+				ZoomLook{ r_f.f32(z, "LookSpeedMultiplier"), r_f.f32(z, "SprintLookSpeedMultiplier"),
+						r_f.f32(z, "SwayPitchMultiplier"), r_f.f32(z, "SwayYawMultiplier"),
+						r_f.f32(z, "SupportedSwayPitchMultiplier"), r_f.f32(z, "SupportedSwayYawMultiplier"),
+						r_f.f32(z, "TimePitchMultiplier"), r_f.f32(z, "TimeYawMultiplier") });
 	}
 	r_aiming.present = r_f.ok();
 }
@@ -204,6 +208,10 @@ bool apply_modifier(Fields &r_f, const EbxInstance &p_mod, WeaponDef &r_w, std::
 		}
 		if (alt >= 0) {
 			r_w.alt_deploy_time = alt;
+		}
+		// SOURCE: notes R16-WH-underslung constants (an AltDeployId of -2 in a modifier keeps the firing data's id).
+		if (const int32_t id = r_f.i32_or(m, "AltDeployId", -2); id != -2) {
+			r_w.alt_deploy_id = id;
 		}
 		if (zoom >= 0) {
 			r_w.disable_zoom_on_deploy_time = zoom;
@@ -291,6 +299,9 @@ Result<WeaponDef> resolve_weapon(const EbxResolver &p_db, std::string_view p_par
 	if (const std::optional<EbxInstance> lw = p_db.follow(swd->data(), "CustomWeaponType");
 			lw && lw->is_a("LockingWeaponData")) {
 		read_locking_weapon(f, *lw, w.locking);
+	} else if (lw && lw->is_a("MeleeWeaponData")) {
+		w.melee_canned_animation = f.flag(lw->data(), "UseCannedAnimation");
+		w.melee_sphere_damage = f.flag(lw->data(), "UseSphereDamage");
 	}
 
 	const std::vector<ModifierEntry> mods = active_modifiers(f, s, active);

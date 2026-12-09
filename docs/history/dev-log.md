@@ -4125,3 +4125,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Animation: clip routes carry ClipControllerAsset.DeltaTrajectory into the evaluator's clip clock; anim.death checks that all 151 standing and explosion death picks emit the trajectory delta.
 * Ragdolls: the level bodies in the ragdoll world keep Jolt's default friction, now tagged STAND-IN; a body that slides far after its hand-over rests on it.
 * Ragdolls: the crowd's hand-over comment cites R5-DT2 B1 as its checker corrected it (the pose is followed while the weight is 0; the velocities go in once when it first rises).
+* Weapons: the soldier, weapon and aiming readers take SupportedShootingCommonData, BreathControlData, MeleeEntityCommonData, AimSteadiness, the zoom levels' sway multipliers, AltDeployId and MeleeWeaponData's two flags (weapon blob format 11, converter 12).

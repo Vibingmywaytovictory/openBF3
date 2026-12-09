@@ -382,6 +382,7 @@ void io_def(IO &io, WeaponDef &d) {
 	io.v(d.firing_data);
 	io.v(d.deploy_time);
 	io.v(d.alt_deploy_time);
+	io.v(d.alt_deploy_id);
 	io.v(d.disable_zoom_on_deploy_time);
 	io.v(d.support_delay_stand);
 	io.v(d.support_delay_prone);
@@ -394,11 +395,20 @@ void io_def(IO &io, WeaponDef &d) {
 		io.v(p.min_pitch_deg);
 		io.v(p.max_pitch_deg);
 		io.v(p.speed_multiplier);
+		io.v(p.aim_steadiness);
 	}
 	io.vec(d.aiming.zoom_levels, 8, [](IO &p_io, ZoomLook &p_z) {
 		p_io.v(p_z.look_speed);
 		p_io.v(p_z.sprint_look_speed);
+		p_io.v(p_z.sway_pitch);
+		p_io.v(p_z.sway_yaw);
+		p_io.v(p_z.supported_sway_pitch);
+		p_io.v(p_z.supported_sway_yaw);
+		p_io.v(p_z.time_pitch);
+		p_io.v(p_z.time_yaw);
 	});
+	io.v(d.melee_canned_animation);
+	io.v(d.melee_sphere_damage);
 	io.v(d.locking.present);
 	io.v(d.locking.fire_only_when_locked);
 	io.v(d.locking.is_guided);

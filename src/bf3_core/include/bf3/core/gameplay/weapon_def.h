@@ -312,11 +312,18 @@ struct AimingPose {
 	float min_pitch_deg = -90.0f;
 	float max_pitch_deg = 90.0f;
 	float speed_multiplier = 1.0f;
+	float aim_steadiness = 1.0f;
 };
 
 struct ZoomLook {
 	float look_speed = 1.0f;
 	float sprint_look_speed = 1.0f;
+	float sway_pitch = 0.0f;
+	float sway_yaw = 0.0f;
+	float supported_sway_pitch = 0.0f;
+	float supported_sway_yaw = 0.0f;
+	float time_pitch = 0.0f;
+	float time_yaw = 0.0f;
 };
 
 inline constexpr size_t kMaxZoomLevels = 8;
@@ -354,6 +361,7 @@ struct WeaponDef {
 	std::string firing_data;
 	float deploy_time = 0;
 	float alt_deploy_time = 0;
+	int32_t alt_deploy_id = -1;
 	float disable_zoom_on_deploy_time = 0;
 	float support_delay_stand = 0;
 	float support_delay_prone = 0;
@@ -363,6 +371,8 @@ struct WeaponDef {
 	GunSway sway;
 	WeaponAiming aiming;
 	LockingWeapon locking;
+	bool melee_canned_animation = false;
+	bool melee_sphere_damage = false;
 };
 
 const char *fire_logic_name(FireLogic p_logic);
