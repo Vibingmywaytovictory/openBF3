@@ -33,6 +33,7 @@ inline constexpr std::array<std::string_view, 3> kObjectProbeInstance{ "bf3_obje
 inline constexpr std::string_view kLightMapUvInstance = "bf3_light_map_uv";
 inline constexpr std::string_view kLightMapOffsetInstance = "bf3_light_map_offset";
 inline constexpr uint32_t kTerrainTileTexels = 3;
+inline constexpr std::string_view kLightMapLumaBinding = "texture_lightMapIrradianceLumaTexture";
 
 enum class EnlightenType : uint8_t {
 	Dynamic = 0,
@@ -83,6 +84,9 @@ std::vector<std::array<float, 4>> terrain_tile_texels(const LightMapSet &p_set);
 
 struct LevelScenePlan;
 struct SceneInstancePlan;
+struct SurfaceShader;
+
+bool has_light_map_variant(const SurfaceShader &p_shader);
 
 struct ObjectSurfaceLight {
 	bool probe = false;
@@ -99,7 +103,9 @@ std::string surface_light_head();
 
 std::string surface_light_vertex();
 
-std::string surface_light_fragment(std::string_view p_normal);
+std::string surface_light_map_branch();
+
+std::string surface_light_fragment(std::string_view p_normal, bool p_light_map);
 
 std::string terrain_light_fragment(std::string_view p_world_normal);
 

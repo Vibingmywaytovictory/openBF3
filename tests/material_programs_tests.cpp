@@ -14,6 +14,7 @@
 #include "bf3/render/light_pass.h"
 #include "bf3/render/light_probe.h"
 #include "bf3/render/look_environment.h"
+#include "bf3/render/look_materials.h"
 #include "bf3/render/mesh_cache.h"
 #include "bf3/render/shader_database.h"
 #include "bf3/render/shader_translate.h"
@@ -28,7 +29,9 @@
 #include <cstdio>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -1418,9 +1421,10 @@ TEST_SUITE("render-programs") {
 		REQUIRE(bark_material != plan->materials.end());
 		const std::string &bark_code = plan->programs[size_t(bark_material->program)]->translated.code;
 		CHECK(bark_code.find(surface_light_head()) != std::string::npos);
-		CHECK(bark_code.find(surface_light_fragment("NORMAL")) != std::string::npos);
+		CHECK(bark_code.find(surface_light_fragment("NORMAL", false)) != std::string::npos);
+		CHECK(bark_code.find(surface_light_map_branch()) == std::string::npos);
 		CHECK(bark_code.find(surface_light_vertex()) != std::string::npos);
-		CHECK(leaf_program.code.find(surface_light_fragment("NORMAL")) == std::string::npos);
+		CHECK(leaf_program.code.find(surface_light_fragment("NORMAL", false)) == std::string::npos);
 		// SOURCE: notes R15-VG-gbuf3 GV1 and GV2: target 3's 8-bit round trip of PV3's and PV4's E.
 		const std::pair<std::array<float, 3>, std::array<float, 3>> gv[] = {
 			{ { 0.30905f, 0.31768f, 0.25606f }, { 0.30856f, 0.31803f, 0.25578f } },
@@ -1521,6 +1525,33 @@ TEST_SUITE("render-programs") {
 				"render.programs MP_007 rock wall LOD0: %zu vertices with a RadiosityTexCoord, %zu at V2's vertex\n",
 				radiosity_vertices, rock_vertex);
 		CHECK(rock_vertex > 0);
+		// SOURCE: notes R15-EN-surfaces checker C1: 52 of MP_007's 643 shaders bind the light-map textures, and every
+		// drawn material of a light-mapped instance on MP_007 has one of those shaders.
+		std::unique_ptr<LookResolver> resolver = LookResolver::open((*level)->mount());
+		REQUIRE(resolver != nullptr);
+		const std::span<const SurfaceShader> all_shaders = resolver->shaders().all();
+		const size_t light_map_shaders = size_t(std::count_if(all_shaders.begin(), all_shaders.end(),
+				[](const SurfaceShader &p_s) { return has_light_map_variant(p_s); }));
+		size_t mapped_draws = 0, unmapped_draws = 0;
+		for (const SceneInstancePlan &inst : plan->instances) {
+			if (inst.light_map < 0) {
+				continue;
+			}
+			for (uint32_t m : plan->meshes[inst.mesh].surface_materials) {
+				if (m >= plan->materials.size() || plan->materials[m].program < 0) {
+					continue;
+				}
+				const bool mapped = plan->programs[size_t(plan->materials[m].program)]->translated.code.find(
+											surface_light_map_branch()) != std::string::npos;
+				++(mapped ? mapped_draws : unmapped_draws);
+			}
+		}
+		std::printf("render.programs MP_007 light-map shaders: %zu of %zu; light-mapped instances' draws: %zu with the "
+					"light map, %zu without\n",
+				light_map_shaders, all_shaders.size(), mapped_draws, unmapped_draws);
+		CHECK(light_map_shaders == 52);
+		CHECK(mapped_draws > 0);
+		CHECK(unmapped_draws == 0);
 		// WHY: openBF3 lights the leaf's hemisphere with Godot's sky ambient, not BF3's hemisphere; the gap to PV3 and
 		// PV4's lit pixels is printed, not gated.
 		for (const ProbeVector &v : { vectors[4], vectors[5] }) {

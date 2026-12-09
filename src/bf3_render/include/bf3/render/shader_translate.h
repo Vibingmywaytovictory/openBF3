@@ -97,6 +97,7 @@ struct ProgramRequest {
 	ProgramBlend blend = ProgramBlend::Mix;
 	bool double_sided = false;
 	bool translucent = false;
+	bool light_map_variant = false;
 	float view_pull = 0.0f;
 	std::function<bool(uint32_t)> srgb;
 	std::function<uint32_t(uint32_t)> texture_usage;

@@ -3,8 +3,10 @@
 #include "bf3/core/res/res_loader.h"
 #include "bf3/core/superbundle_mount.h"
 #include "bf3/core/util/text.h"
+#include "bf3/render/dxbc.h"
 #include "bf3/render/level_scene.h"
 #include "bf3/render/light_pass.h"
+#include "bf3/render/shader_database.h"
 
 #include <algorithm>
 #include <cmath>
@@ -229,6 +231,21 @@ std::array<float, 3> target3_round_trip(const std::array<float, 3> &p_e) {
 	return out;
 }
 
+// SOURCE: notes R15-EN-surfaces checker C1: only the light-map-capable shaders carry a LightMap variant, the ones
+// whose solutions bind the light-map textures.
+bool has_light_map_variant(const SurfaceShader &p_shader) {
+	for (const ShaderSolution &s : p_shader.solutions) {
+		if (!s.pixel_program) {
+			continue;
+		}
+		core::Result<dxbc::Program> pixel = dxbc::parse(*s.pixel_program);
+		if (pixel && pixel->binding(dxbc::BindingType::Texture, kLightMapLumaBinding) != nullptr) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // SOURCE: notes R15-EN-object-probe P1, checker C2 and C3: a tree's slot at its position, a mesh entity's at its local
 // box centre in the world; a LightProbe mesh takes the nearest authored probe, the others interpolate.
 // SOURCE: notes R15-EN-object-probe P4: a static object is sampled once, on its first visible frame.
@@ -292,25 +309,8 @@ std::string surface_light_vertex() {
 	return "\tbf3_radiosity_uv = CUSTOM1.xy;\n";
 }
 
-// SOURCE: notes R15-EN-surfaces S3, S5 and S7: a draw with a light-map entry takes the light map, else its object's
-// probe max(0, row . (n, 1)); target 3 is the light pass's whole ambient in the skyVis pass (S10).
-// STAND-IN: a draw no object slot was sampled for (vehicle looks) takes the level's global probe.
-// Settle: per-object slots for the dynamic owners (notes R15-EN-object-probe checker C4 left them unconfirmed).
-// STAND-IN: n is the interpolated normal before NORMAL_MAP. Settle: the program's normal map applied first.
-std::string surface_light_fragment(std::string_view p_normal) {
-	const std::string r(kObjectProbeInstance[0]), g(kObjectProbeInstance[1]), b(kObjectProbeInstance[2]);
-	return "\tvec3 bf3_sl_n = normalize((INV_VIEW_MATRIX * vec4(" + std::string(p_normal) +
-			", 0.0)).xyz);\n"
-			"\tbool bf3_sl_own = any(notEqual(" +
-			r +
-			", vec4(0.0)));\n"
-			"\tvec4 bf3_sl_n1 = vec4(bf3_sl_n, 1.0);\n"
-			"\tvec3 bf3_sl_e = max(vec3(dot(bf3_sl_own ? " +
-			r + " : bf3_sh_probe_r, bf3_sl_n1), dot(bf3_sl_own ? " + g +
-			" : bf3_sh_probe_g, bf3_sl_n1), dot(bf3_sl_own ? " + b +
-			" : bf3_sh_probe_b, bf3_sl_n1)), vec3(0.0));\n"
-			"\tif (" +
-			std::string(kLightMapOffsetInstance) + ".z > 0.5 && " + std::string(kLightMapGlobal) +
+std::string surface_light_map_branch() {
+	return "\tif (" + std::string(kLightMapOffsetInstance) + ".z > 0.5 && " + std::string(kLightMapGlobal) +
 			" > 0.5) {\n"
 			"\t\tvec2 bf3_sl_uv = vec2(dot(" +
 			std::string(kLightMapUvInstance) + ".xy, bf3_radiosity_uv), dot(" + std::string(kLightMapUvInstance) +
@@ -321,10 +321,30 @@ std::string surface_light_fragment(std::string_view p_normal) {
 			", bf3_sl_uv);\n"
 			"\t\tfloat bf3_sl_f = (0.5 * dot(bf3_sl_n, bf3_sl_d.bgr * 2.0 - 1.0) + 0.5) / max(bf3_sl_d.a, 0.0001);\n"
 			"\t\tbf3_sl_e = bf3_light_map_e(bf3_sl_uv, bf3_sl_f);\n"
-			"\t}\n"
-			"\tEMISSION += ALBEDO * bf3_target3(bf3_sl_e) * " +
-			std::string(kSurfaceLightGlobal) + ";\n\tIRRADIANCE = vec4(0.0, 0.0, 0.0, " +
-			std::string(kSurfaceLightGlobal) + ");\n";
+			"\t}\n";
+}
+
+// SOURCE: notes R15-EN-surfaces S3, S5 and S7: a draw with a light-map entry takes the light map, else its object's
+// probe max(0, row . (n, 1)); target 3 is the light pass's whole ambient in the skyVis pass (S10).
+// INFERRED: a light-mapped instance's draw whose shader has no LightMap variant takes its probe instead.
+// Settle: such a draw read (notes R15-EN-surfaces checker C1 left it unexamined).
+// STAND-IN: a draw no object slot was sampled for (vehicle looks) takes the level's global probe.
+// Settle: per-object slots for the dynamic owners (notes R15-EN-object-probe checker C4 left them unconfirmed).
+// STAND-IN: n is the interpolated normal before NORMAL_MAP. Settle: the program's normal map applied first.
+std::string surface_light_fragment(std::string_view p_normal, bool p_light_map) {
+	const std::string r(kObjectProbeInstance[0]), g(kObjectProbeInstance[1]), b(kObjectProbeInstance[2]);
+	return "\tvec3 bf3_sl_n = normalize((INV_VIEW_MATRIX * vec4(" + std::string(p_normal) +
+			", 0.0)).xyz);\n"
+			"\tbool bf3_sl_own = any(notEqual(" +
+			r +
+			", vec4(0.0)));\n"
+			"\tvec4 bf3_sl_n1 = vec4(bf3_sl_n, 1.0);\n"
+			"\tvec3 bf3_sl_e = max(vec3(dot(bf3_sl_own ? " +
+			r + " : bf3_sh_probe_r, bf3_sl_n1), dot(bf3_sl_own ? " + g +
+			" : bf3_sh_probe_g, bf3_sl_n1), dot(bf3_sl_own ? " + b + " : bf3_sh_probe_b, bf3_sl_n1)), vec3(0.0));\n" +
+			(p_light_map ? surface_light_map_branch() : std::string()) +
+			"\tEMISSION += ALBEDO * bf3_target3(bf3_sl_e) * " + std::string(kSurfaceLightGlobal) +
+			";\n\tIRRADIANCE = vec4(0.0, 0.0, 0.0, " + std::string(kSurfaceLightGlobal) + ");\n";
 }
 
 std::string terrain_light_fragment(std::string_view p_world_normal) {

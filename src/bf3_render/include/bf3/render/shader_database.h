@@ -121,6 +121,7 @@ public:
 
 	const SurfaceShader *by_name(std::string_view p_partition) const;
 	size_t size() const { return database_.shaders.size(); }
+	std::span<const SurfaceShader> all() const { return database_.shaders; }
 	bool empty() const { return database_.shaders.empty(); }
 
 private:

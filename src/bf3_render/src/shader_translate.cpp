@@ -2004,8 +2004,8 @@ private:
 		return request_.target == ProgramTarget::Deferred || request_.target == ProgramTarget::DeferredDecal;
 	}
 
-	// SOURCE: notes R15-EN-surfaces S3 and checker C1: every full (four-target) mesh program writes target 3 from its
-	// light map or its object's probe; simple surfaces take the fixup's global probe instead.
+	// SOURCE: notes R15-EN-surfaces S3 and checker C1: every full (four-target) mesh program has the probe variant
+	// and the light-map-capable ones the light map too; simple surfaces take the fixup's global probe instead.
 	bool full_surface() const { return request_.target == ProgramTarget::Deferred && !probe_ && !page_normal_; }
 
 	bool face_blind() const {
@@ -2075,7 +2075,7 @@ uniform float roughness_value = 0.6;
 			return "\tALBEDO = o1.xyz * o1.xyz;\n" + gloss +
 					(translucent_ ? light_pass_translucency("o0.w") : std::string()) +
 					(probe_ ? light_pass_probe() : std::string()) +
-					(full_surface() ? surface_light_fragment("NORMAL") : std::string()) +
+					(full_surface() ? surface_light_fragment("NORMAL", request_.light_map_variant) : std::string()) +
 					R"(	if (has_normal) {
 		NORMAL_MAP = vec3(texture(normal_tex, (normal_uv == 1 ? UV2 : UV) * normal_scale).rg, 1.0);
 	}

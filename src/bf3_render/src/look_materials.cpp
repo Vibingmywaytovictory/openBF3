@@ -5,6 +5,7 @@
 #include "bf3/core/superbundle_mount.h"
 #include "bf3/core/util/text.h"
 #include "bf3/render/dxbc.h"
+#include "bf3/render/surface_light.h"
 #include "bf3/render/terrain_page.h"
 
 #include <algorithm>
@@ -321,6 +322,7 @@ struct LookResolver::ProgramInfo {
 	bool flat_unlit = false;
 	std::optional<float> alpha_cut;
 	ProgramBinding alpha_cut_texture;
+	bool light_map_variant = false;
 };
 
 namespace {
@@ -741,6 +743,7 @@ LookResolver::ProgramInfo &LookResolver::program_info(const SurfaceShader &p_sha
 	auto info = std::make_unique<ProgramInfo>();
 	info->target = is_transparent(p_shader.surface_type) ? ProgramTarget::Forward : ProgramTarget::Deferred;
 	info->shader = &p_shader;
+	info->light_map_variant = info->target == ProgramTarget::Deferred && has_light_map_variant(p_shader);
 	const uint32_t target_register = info->target == ProgramTarget::Deferred ? 1u : 0u;
 	const auto finish = [&]() -> ProgramInfo & {
 		++(info->refusal.empty() ? stats_.programs_translated : stats_.programs_refused);
@@ -883,6 +886,7 @@ core::Result<TranslatedProgram> LookResolver::translate(
 			: (blend == 1 || blend == 3) ? ProgramBlend::Add
 										 : ProgramBlend::Mix;
 	request.double_sided = (p_info.solution->flags & kSolutionCullNone) != 0;
+	request.light_map_variant = p_info.light_map_variant;
 	// SOURCE: notes R15-VG-stencil S1 and S2, checker-confirmed: the Simple geometry pass alone writes stencil 1, and
 	// the fixup lights those pixels' targets 2 and 3 (R15-VG-gbuf3 F2).
 	// INFERRED: the Simple pass draws the OpaqueAlphaTestSimple surfaces (pass mask 8, inferred-strong in S4).
