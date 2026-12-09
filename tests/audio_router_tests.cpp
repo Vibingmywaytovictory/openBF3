@@ -17,6 +17,7 @@
 #include "bf3/audio/weapon_sound.h"
 #include "bf3/client_audio/game_audio_frame.h"
 #include "bf3/client_audio/kit_audio.h"
+#include "bf3/client_audio/soldier_audio.h"
 #include "bf3/client_audio/sound_fate_ledger.h"
 #include "bf3/core/audio/sound_ports.h"
 #include "bf3/core/audio/sound_program.h"
@@ -3302,6 +3303,95 @@ TEST_SUITE("audio-game") {
 		CHECK(router_yaw[0] > 0.0f);
 		CHECK(router_yaw[0] <= 0.125f + 1e-6f);
 		CHECK(router_sources[1] == 0);
+		check_game_unchanged(*f);
+	}
+
+	TEST_CASE("camera shake from an own hit: OwnHitAudio on the game's mixer and pool starts BulletImpact for a bullet "
+			  "hit, whose CameraShake reaches the router's table; a blast hit starts nothing and shakes nothing") {
+		GameFixture *f = need_game_install();
+		if (f == nullptr) {
+			return;
+		}
+		std::vector<std::string> report;
+		Result<ba::SoldierAudioAssets> soldier = ba::load_soldier_audio(f->metro->db(), *f->gunplay->materials, report);
+		REQUIRE_MESSAGE(soldier.ok(), (soldier.ok() ? std::string() : soldier.error().message));
+		REQUIRE(soldier->own_hit);
+		std::array<uint32_t, 2> sources{};
+		std::array<float, 2> pitch{};
+		for (const int i : { 0, 1 }) {
+			GameRig rig(*f, nullptr);
+			rig.listener.position = { 0.0f, 1.6f, 0.0f };
+			ba::OwnHitAudio own(*rig.mixer, soldier->own_hit, f->assets.bank, f->tuning, *rig.pool);
+			std::vector<NetShooter> nobody;
+			NetStream net;
+			std::vector<host::PresentEvent> events;
+			const double t_start = 600.25;
+			for (uint64_t fi = 0; fi < uint64_t(2 * 60); ++fi) {
+				const double t = t_start + double(fi);
+				const uint64_t now_ns = uint64_t(std::llround(t * kNsPerTick));
+				events.clear();
+				net.advance(t, nobody, events);
+				net.publish(t, now_ns, nobody);
+				if (fi == 30) {
+					host::PresentEvent e;
+					e.kind = host::PresentKind::Hit;
+					e.timeline = host::PresentTimeline::Immediate;
+					e.flags = host::present_flags::kOwnVictim;
+					e.slot = 3;
+					e.aux = 0;
+					e.id = 9;
+					e.extra = 5000;
+					e.pos[1] = 1.3f;
+					bf3::present::set_hit_record(e,
+							bf3::present::HitRecord{ i == 0 ? sw::DamageKind::Bullet : sw::DamageKind::Blast, 0, 2,
+									{ 0.0f, 0.0f, 1.0f }, true });
+					own.on_events(
+							std::span<const host::PresentEvent>(&e, 1), {}, rig.listener, rig.mixer->earliest_frame());
+				}
+				rig.frame(*net.frame, now_ns, events, 0);
+				const ba::CameraShake c = rig.router->haptics().step(1.0f / 60.0f, 1.0f);
+				sources[size_t(i)] = std::max(sources[size_t(i)], c.sources);
+				pitch[size_t(i)] = std::max(pitch[size_t(i)], std::fabs(c.pitch));
+				net.trim(nobody);
+			}
+			CHECK(own.stats().starts == (i == 0 ? 1u : 0u));
+		}
+		MESSAGE("own hit: bullet shakes from ", sources[0], " sources, pitch peak ", pitch[0], "; blast ", sources[1]);
+		CHECK(sources[0] == 1);
+		CHECK(pitch[0] > 0.0f);
+		CHECK(pitch[0] <= 0.05f + 0.02f);
+		CHECK(sources[1] == 0);
+		check_game_unchanged(*f);
+	}
+
+	TEST_CASE("camera shake from firing: no gun patch of Metro's weapon table carries a CameraShake node, only the "
+			  "launchers notes R16-WH-shake E lists may") {
+		GameFixture *f = need_game_install();
+		if (f == nullptr) {
+			return;
+		}
+		const std::array<std::string_view, 5> launchers{ "m136", "at4", "smaw", "m224", "tow" };
+		std::set<std::string> shaking, all;
+		for (const ba::WeaponAudioDef &d : f->assets.table->defs) {
+			if (!d.program) {
+				continue;
+			}
+			all.insert(d.program->name);
+			if (std::any_of(d.program->nodes.begin(), d.program->nodes.end(),
+						[](const SoundNode &n) { return n.type == SoundNodeType::CameraShake; })) {
+				shaking.insert(d.program->name);
+			}
+		}
+		std::string list;
+		for (const std::string &n : shaking) {
+			list += " " + n;
+			CHECK_MESSAGE(std::any_of(launchers.begin(), launchers.end(),
+								  [&](std::string_view l) { return to_lower_ascii(n).find(l) != std::string::npos; }),
+					n);
+		}
+		MESSAGE(all.size(), " weapon patches, with a CameraShake node:", list);
+		CHECK(all.contains(kM16Patch));
+		CHECK_FALSE(shaking.contains(kM16Patch));
 		check_game_unchanged(*f);
 	}
 

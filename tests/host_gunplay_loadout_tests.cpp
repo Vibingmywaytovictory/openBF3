@@ -454,6 +454,114 @@ TEST_SUITE("host-gunplay-loadout") {
 		tdm::check_install_unchanged(*level);
 	}
 
+	TEST_CASE("hit records on Metro: rifle bullets into an enemy's head, body and thigh are Bullet hits carrying the "
+			  "capsule's hit reaction bone, the bullet's impact type and the shot's direction") {
+		tdm::TdmLevel *level = tdm::load_tdm_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		const host::GunplayLevel &gl = *level->shared->gunplay;
+		host::GunplayConfig config;
+		config.mechanics_cfg = OPENBF3_MECHANICS_CFG;
+		config.exact_aim = true;
+		core::Result<std::unique_ptr<host::Gunplay>> made = host::Gunplay::create(*level->shared, config);
+		REQUIRE_MESSAGE(made.ok(), (made.ok() ? std::string() : made.error().message));
+		host::Gunplay &g = **made;
+		core::Result<std::unique_ptr<sim::CollisionWorld>> world =
+				sim::CollisionWorld::create(level->shared->static_world);
+		REQUIRE(world.ok());
+		g.set_world(**world);
+		const std::optional<host::DuelSite> site =
+				host::find_duel_site(**world, *level->shared, 30.0f, host::kDuelLaneHalf);
+		REQUIRE(site.has_value());
+		sim::SoldierMotor motor;
+		REQUIRE(motor.init(**world, level->shared->motor).ok());
+		const uint8_t assault = uint8_t(host::KitRole::Assault);
+		const uint8_t shooter = 0, target = 1;
+		const sim::Tick spawn = 100;
+		std::vector<sim::SoldierState> states(4);
+		const auto place = [&](uint8_t p_slot, uint8_t p_team, const sim::Vec3 &p_feet, uint16_t p_yaw) {
+			g.on_spawn(p_slot, assault, p_team, spawn);
+			REQUIRE(g.armed(p_slot));
+			states[p_slot] = motor.spawn_state(p_feet, p_yaw, 1, spawn, false);
+			states[p_slot].flags = uint16_t(states[p_slot].flags | sim::soldier_flags::kGrounded);
+		};
+		place(shooter, 1, site->shooter, site->shooter_yaw);
+		place(target, 2, site->target, site->shooter_yaw);
+		const sim::Vec3 eye{ site->shooter[0], site->shooter[1] + motor.eye_height(states[shooter]), site->shooter[2] };
+		struct Sink final : host::CombatEventSink {
+			std::vector<net::HitEvent> hits;
+			void hit(const net::HitEvent &p_hit) override { hits.push_back(p_hit); }
+			void death(const net::DeathEvent &) override {}
+			void detonation(const net::DetonationWire &) override {}
+		} sink;
+		sim::Tick tick = spawn;
+		bool firing = false;
+		host::ViewAim view{};
+		const auto step = [&] {
+			++tick;
+			for (uint8_t s = 0; s < 2; ++s) {
+				sim::Command c = sim::hold_command(states[s]);
+				c.tick = tick;
+				c.yaw = s == shooter ? sim::quantize_yaw(view.yaw) : states[s].yaw;
+				c.pitch = s == shooter ? sim::quantize_pitch(view.pitch) : int16_t(0);
+				c.buttons = s == shooter && firing ? sim::buttons::kFire : 0u;
+				states[s].tick = tick;
+				g.step_soldier(s, c, states[s], states[s]);
+			}
+			g.step_projectiles(tick, states);
+			g.apply_rules(tick, states, sink);
+		};
+		const auto shoot_at = [&](float p_height) {
+			const sim::Vec3 aim{ site->target[0], site->target[1] + p_height, site->target[2] };
+			view = host::aim_at(eye, aim);
+			for (uint32_t i = 0; i < 30; ++i) {
+				step();
+			}
+			const uint64_t before = g.stats().shots;
+			firing = true;
+			for (uint32_t i = 0; i < 120 && g.stats().shots == before; ++i) {
+				step();
+			}
+			firing = false;
+			for (uint32_t i = 0; i < 30; ++i) {
+				step();
+			}
+		};
+		const uint16_t def = g.weapons(shooter).current().def;
+		REQUIRE(def < gl.defs.size());
+		const int32_t impact = gl.defs[def].projectile.hit_reaction_weapon_type;
+		shoot_at(motor.eye_height(states[target]));
+		shoot_at(1.1f);
+		shoot_at(0.6f);
+		REQUIRE(sink.hits.size() >= 2);
+		bool head = false, legs = false, body = false;
+		for (const net::HitEvent &h : sink.hits) {
+			CAPTURE(int(h.zone));
+			CHECK(h.kind == sim::weapons::DamageKind::Bullet);
+			CHECK(int32_t(h.impact) == impact);
+			const sim::Vec3 to{ site->target[0] - eye[0], 0.0f, site->target[2] - eye[2] };
+			const float along = (h.direction[0] * to[0] + h.direction[2] * to[2]) / std::hypot(to[0], to[2]);
+			CHECK(along > 0.95f);
+			if (h.zone == sim::weapons::HitZone::Head) {
+				head = true;
+				CHECK(h.bone == 1);
+			} else if (h.zone == sim::weapons::HitZone::Legs) {
+				legs = true;
+				CHECK((h.bone == 4 || h.bone == 5));
+			} else {
+				body = true;
+				CHECK((h.bone == 0 || h.bone == 2 || h.bone == 3));
+			}
+		}
+		std::printf("hit records: %zu hits, impact type %d, head %d, body %d, legs %d\n", sink.hits.size(), int(impact),
+				int(head), int(body), int(legs));
+		CHECK(head);
+		CHECK((body || legs));
+		CHECK(impact == 2);
+		tdm::check_install_unchanged(*level);
+	}
+
 	TEST_CASE("suppression: near misses fill an enemy's counter by the projectile's multiplier (Q9), Cover halves it, "
 			  "the shooter's Suppression at the bullet's spawn raises it (R2-A7), 0.4 enters the suppressed state") {
 		tdm::TdmLevel *level = tdm::load_tdm_level_once();
