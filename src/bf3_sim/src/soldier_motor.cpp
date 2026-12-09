@@ -460,6 +460,8 @@ void SoldierMotor::Impl::move_free(SoldierState &r_s, const Vec3 &p_velocity, bo
 	r_s.velocity = { v_after.GetX(), v_after.GetY() - 0.5f * g * dt, v_after.GetZ() };
 }
 
+// INFERRED: the tick that enters Climbing moves the soldier no further; the climbing step starts the next tick (notes
+// R16-SM-vectors V1 tick 0). Settle: notes R16-SM-ladder B on the entry tick's integration.
 void SoldierMotor::Impl::enter_climb(SoldierState &r_s, uint8_t p_flags, size_t p_ladder, bool p_blocked) const {
 	r_s.mode = MoveMode::Climbing;
 	r_s.ladder = LadderState{};
@@ -476,6 +478,8 @@ bool SoldierMotor::Impl::step_climb(SoldierState &r_s, const Command &p_command,
 	const LadderParams &lp = params.ladder;
 	SoldierState &s = r_s;
 	LadderState &l = s.ladder;
+	// INFERRED: while the overlap is lost (the climb-off phases) the state keeps the last ladder's base and height.
+	// Settle: notes R16-SM-ladder D on which ladder the climb-off reads once the remembered ladder is cleared.
 	if (p_probe.at) {
 		l.index = uint16_t(p_probe.index);
 	}
@@ -596,6 +600,8 @@ bool SoldierMotor::Impl::step_climb(SoldierState &r_s, const Command &p_command,
 			} else {
 				teleport({ s.position[0], s.position[1] + vd * dt / lp.off_vertical_time, s.position[2] });
 			}
+			// INFERRED: the teleporting phases zero the whole velocity, where notes R16-SM-ladder D6 and D8 read the
+			// vertical part 0. Settle: the horizontal output of those phases.
 			s.velocity = { 0.0f, 0.0f, 0.0f };
 			break;
 		case LadderPhase::OffOver: {

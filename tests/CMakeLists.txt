@@ -1609,6 +1609,7 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
     openbf3_cost(godot.water_run 1 40)
     openbf3_godot_row(godot.ladder_run godot_ladder_run.cmake WINDOW TIMEOUT 240)
     set_tests_properties(godot.ladder_run PROPERTIES RUN_SERIAL TRUE)
+    openbf3_cost(godot.ladder_run 1 31)
     openbf3_godot_row(godot.conquest_hud godot_conquest_hud.cmake WINDOW TIMEOUT 240)
     set_tests_properties(godot.conquest_hud PROPERTIES RUN_SERIAL TRUE)
     openbf3_cost(godot.conquest_hud 1 60)

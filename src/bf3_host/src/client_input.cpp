@@ -41,6 +41,8 @@ sim::Command ClientInput::sample(sim::Tick p_tick, uint32_t p_own_life, const si
 	if (jumped) {
 		c.buttons |= sim::buttons::kJump;
 	}
+	// INFERRED: the prone press is the sample whose pose request turns prone (the sample carries the pose, not the
+	// key). Settle: notes R-B3 D on the prone input action.
 	const sim::Pose before = keep_pose_;
 	if (s.pose_request == PoseRequest::Set && uint8_t(s.pose) < sim::kPoseCount) {
 		keep_pose_ = s.pose;

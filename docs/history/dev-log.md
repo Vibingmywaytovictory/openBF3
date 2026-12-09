@@ -4098,3 +4098,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Bots: a bot climbing a ladder gets full throttle and look-up after its plan execution, as OpenBF2's actionExecutePlan does (the STAND-IN for openBF3's missing ladder is gone).
 * Tests: godot.ladder_run (window) climbs a Caspian Border ladder to its top and dives from a sprint through the game's scripted input, with captures.
 * Soldier: the ladder reader skips hidden or unbuilt ladders as the collision soup does; sim.ladder.census reads 334 ladders on 21 MP levels.
+* Soldier: the climb's and the prone press's unread readings carry INFERRED tags; godot.ladder_run has its COST line.
