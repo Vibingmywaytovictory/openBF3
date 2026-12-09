@@ -765,11 +765,12 @@ LevelCensus level_census(const std::shared_ptr<bf3::core::Install> &p_install, c
 		++out.drawn;
 		const std::string code = mat.program >= 0 ? plan->programs[size_t(mat.program)]->translated.code
 												  : look_generic_code(look_generic_index(mat, false));
+		// WHY: only a transparent surface shader draws in the forward pass, which writes no target 3.
 		if (uses_light_pass(code)) {
 			++out.lit;
 			if (replaces_sky_ambient(code)) {
 				++out.target3;
-			} else if (mat.blend) {
+			} else if (mat.blend && mat.look && mat.look->shader_transparent) {
 				++out.blended_lit;
 			} else {
 				out.sky_kept.push_back(to_lower_ascii(mat.slot.shader));
@@ -947,7 +948,7 @@ TEST_SUITE("render-programs") {
 			}
 			std::printf(
 					"render.programs %s: %zu lit drawn materials, %zu take target 3 in place of Godot's sky ambient, "
-					"%zu blended keep it, %zu others keep it\n",
+					"%zu blended with a transparent shader keep it, %zu others keep it\n",
 					kCensusLevels[i], c.lit, c.target3, c.blended_lit, c.sky_kept.size());
 			// SOURCE: notes R15-EN-surfaces S3, S10 and checker C5, C11: every G-buffer draw writes target 3, the whole
 			// ambient of the light pass on these Enlighten-on levels.
@@ -1896,14 +1897,16 @@ TEST_SUITE("render-programs") {
 			if (drawn_ambient.target3 == 1.0f && drawn_ambient.sky == 0.0f) {
 				++target3_materials;
 				CHECK(replaces_sky_ambient(code));
-			} else if (mat.blend) {
+			} else if (mat.blend && mat.look && mat.look->shader_transparent) {
 				++blended_materials;
 			} else {
 				FAIL_CHECK("MP_007 lit material ", i, " (", mat.slot.shader, ") keeps Godot's sky ambient");
 			}
 		}
-		std::printf("render.programs MP_007 lit level materials: %zu (%zu through the L1 look, %zu of them with a "
-					"LightMap variant), %zu take target 3 in place of Godot's sky ambient, %zu blended keep it\n",
+		std::printf(
+				"render.programs MP_007 lit level materials: %zu (%zu through the L1 look, %zu of them with a "
+				"LightMap variant), %zu take target 3 in place of Godot's sky ambient, %zu blended with a transparent "
+				"shader keep it\n",
 				lit_materials, generic_materials, generic_light_map, target3_materials, blended_materials);
 		CHECK(generic_materials > 0);
 		CHECK(target3_materials + blended_materials == lit_materials);
