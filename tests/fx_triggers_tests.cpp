@@ -11,6 +11,7 @@
 #include "bf3/core/gameplay/vehicle_def.h"
 #include "bf3/core/gameplay/weapon_blob.h"
 #include "bf3/core/gameplay/weapon_catalog.h"
+#include "bf3/core/gameplay/weapon_resolver.h"
 #include "bf3/core/install.h"
 #include "bf3/core/install_reader.h"
 #include "bf3/core/install_snapshot.h"
@@ -2330,6 +2331,18 @@ TEST_SUITE("fx-install-vehicles") {
 			const size_t always = size_t(std::count_if(v.wreck->effects.begin(), v.wreck->effects.end(),
 					[](const core::gameplay::VehicleWreckEffectDef &p_e) { return p_e.gate < 0; }));
 			CHECK(always == 2);
+			core::Result<core::gameplay::WeaponDef> smoke =
+					core::gameplay::resolve_vehicle_weapon(lib, "vehicles/common/weapondata/tank_smoke_firing");
+			REQUIRE_MESSAGE(smoke.ok(), (smoke.ok() ? std::string() : smoke.error().message));
+			CHECK(smoke->muzzle_explosion.unspots_on_explode);
+			core::Result<FireEffectTable> smoke_fx =
+					load_fire_effects(lib, std::vector<core::gameplay::WeaponDef>{ *smoke });
+			REQUIRE(smoke_fx.ok());
+			const std::string screen = smoke_fx->defs[0].detonation;
+			MESSAGE("tank smoke launcher: its muzzle blast shows " << screen);
+			CHECK_FALSE(screen.empty());
+			CHECK(leaf(screen) != kGrenadeEffectName);
+			CHECK(fx->library->get(screen).ok());
 		}
 	}
 

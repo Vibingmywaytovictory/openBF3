@@ -203,6 +203,17 @@ void read_def(const core::EbxResolver &p_db, const gp::WeaponDef &p_def, size_t 
 			}
 		}
 	}
+	const std::optional<core::EbxValue> shot_value = f.get("Shot");
+	const std::optional<core::EbxStruct> shot = shot_value ? shot_value->as_struct() : std::nullopt;
+	// INFERRED: a muzzle blast is presented as the weapon's detonation, so a weapon whose projectile has no
+	// DetonationEffect shows its MuzzleExplosion's (the tank smoke screen). Settle: a note on MuzzleExplosion.
+	if (r.ok() && r_w.detonation.empty() && shot) {
+		if (const std::optional<core::EbxInstance> mx = p_db.follow(*shot, "MuzzleExplosion")) {
+			if (r.maybe(mx->data(), "DetonationEffect")) {
+				r_w.detonation = r.external_name(mx->data(), "DetonationEffect");
+			}
+		}
+	}
 	if (!r.ok()) {
 		r_notes.push_back(r.message());
 		r_w.first_person.clear();
