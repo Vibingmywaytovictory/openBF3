@@ -2,6 +2,7 @@
 
 #include "bf3/core/result.h"
 #include "bf3/sim/sim_types.h"
+#include "bf3/sim/static_drops.h"
 #include "bf3/sim/static_world.h"
 #include "bf3/sim/vehicle_model.h"
 #include "bf3/sim/vehicle_types.h"
@@ -9,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <vector>
@@ -20,6 +22,7 @@ inline constexpr uint32_t kMaxVehicleSlots = 64;
 
 struct VehicleWorldOptions {
 	uint32_t max_vehicles = 16;
+	uint32_t max_boxes = 0;
 	uint32_t temp_allocator_bytes = 16u << 20;
 	uint32_t max_body_pairs = 65536;
 	uint32_t max_contact_constraints = 16384;
@@ -62,6 +65,22 @@ struct VehicleContacts {
 	float max_penetration = 0;
 };
 
+inline constexpr uint32_t kNoVehicleBox = 0xFFFF'FFFFu;
+
+struct VehicleObjectContact {
+	VehicleSlot slot = 0;
+	uint32_t object = kNoStaticObject;
+	uint32_t box = kNoVehicleBox;
+	Vec3 point{};
+	Vec3 velocity{};
+	float mass = 0.0f;
+	bool passed = false;
+
+	bool operator==(const VehicleObjectContact &) const = default;
+};
+
+using VehicleContactGate = std::function<bool(const VehicleObjectContact &)>;
+
 enum class VehicleSnapshotSection : uint8_t { Global = 0, Bodies = 1, Contacts = 2, Constraints = 3 };
 inline constexpr size_t kVehicleSnapshotSectionCount = 4;
 const char *vehicle_snapshot_section_name(VehicleSnapshotSection p_section);
@@ -97,6 +116,14 @@ public:
 
 	VehicleState state(VehicleSlot p_slot) const;
 	VehicleContacts contacts(VehicleSlot p_slot) const;
+	float mass(VehicleSlot p_slot) const;
+
+	void set_drops(std::shared_ptr<const StaticDrops> p_drops);
+	void set_contact_gate(VehicleContactGate p_gate);
+	std::span<const VehicleObjectContact> object_contacts() const;
+	core::Status add_box(uint32_t p_box, const core::Transform &p_frame, const Vec3 &p_half_extents);
+	void remove_box(uint32_t p_box);
+	bool has_box(uint32_t p_box) const;
 
 	void save(VehicleWorldSnapshot &r_snapshot) const;
 

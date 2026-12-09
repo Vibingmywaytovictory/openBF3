@@ -9,8 +9,14 @@
 #include "vehicles/land_model.h"
 
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
+#include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
@@ -205,6 +211,181 @@ void VehicleContactCounter::count(const JPH::Body &p_body1, const JPH::Body &p_b
 	}
 }
 
+bool VehicleContactCounter::owner(
+		const JPH::Body &p_fixed, const JPH::SubShapeID &p_sub, uint32_t &r_object, uint32_t &r_box) const {
+	const uint64_t user = p_fixed.GetUserData();
+	r_object = kNoStaticObject;
+	r_box = kNoVehicleBox;
+	if ((user & kVehicleBoxUser) != 0) {
+		r_box = uint32_t(user & 0xFFFF'FFFFu);
+		return true;
+	}
+	if (shapes != nullptr) {
+		r_object = static_object_of(*shapes, user, p_sub);
+	}
+	return r_object != kNoStaticObject;
+}
+
+void VehicleContactCounter::record(const VehicleObjectContact &p_contact) {
+	if (objects == nullptr) {
+		return;
+	}
+	for (const VehicleObjectContact &c : *objects) {
+		if (c.slot == p_contact.slot && c.object == p_contact.object && c.box == p_contact.box) {
+			return;
+		}
+	}
+	objects->push_back(p_contact);
+}
+
+// WHY: a dropped object's triangles stay in the cooked tiles, so its contacts are refused here; a contact the gate
+// passes (it breaks what it hits) is recorded and refused too.
+JPH::ValidateResult VehicleContactCounter::OnContactValidate(const JPH::Body &p_body1, const JPH::Body &p_body2,
+		JPH::RVec3Arg p_base, const JPH::CollideShapeResult &p_result) {
+	if (dropped == nullptr && gate == nullptr) {
+		return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+	}
+	const bool second = p_body2.IsStatic();
+	const JPH::Body &fixed = second ? p_body2 : p_body1;
+	const JPH::Body &moving = second ? p_body1 : p_body2;
+	if (!fixed.IsStatic() || moving.GetObjectLayer() != kVehicleLayer) {
+		return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+	}
+	uint32_t object = kNoStaticObject;
+	uint32_t box = kNoVehicleBox;
+	if (!owner(fixed, second ? p_result.mSubShapeID2 : p_result.mSubShapeID1, object, box)) {
+		return JPH::ValidateResult::AcceptContact;
+	}
+	if (object != kNoStaticObject && dropped != nullptr && StaticDrops::holds(*dropped, object)) {
+		return JPH::ValidateResult::RejectContact;
+	}
+	const uint32_t index = moving.GetID().GetIndex();
+	if (gate == nullptr || index < static_bodies || contacts == nullptr || index - static_bodies >= contacts->size()) {
+		return JPH::ValidateResult::AcceptContact;
+	}
+	const JPH::RVec3 at = p_base + (second ? p_result.mContactPointOn2 : p_result.mContactPointOn1);
+	VehicleObjectContact c;
+	c.slot = VehicleSlot(index - static_bodies);
+	c.object = object;
+	c.box = box;
+	c.point = from_jolt(JPH::Vec3(at));
+	c.velocity = from_jolt(moving.GetPointVelocity(at));
+	c.mass = moving.GetMotionProperties()->GetInverseMass() > 0.0f
+			? 1.0f / moving.GetMotionProperties()->GetInverseMass()
+			: 0.0f;
+	if (!(*gate)(c)) {
+		return JPH::ValidateResult::AcceptContact;
+	}
+	c.passed = true;
+	record(c);
+	return JPH::ValidateResult::RejectContact;
+}
+
+void VehicleContactCounter::touch(
+		const JPH::Body &p_body1, const JPH::Body &p_body2, const JPH::ContactManifold &p_manifold) {
+	const bool second = p_body2.IsStatic();
+	const JPH::Body &fixed = second ? p_body2 : p_body1;
+	const JPH::Body &moving = second ? p_body1 : p_body2;
+	if (objects == nullptr || !fixed.IsStatic() || moving.GetObjectLayer() != kVehicleLayer) {
+		return;
+	}
+	uint32_t object = kNoStaticObject;
+	uint32_t box = kNoVehicleBox;
+	if (!owner(fixed, second ? p_manifold.mSubShapeID2 : p_manifold.mSubShapeID1, object, box)) {
+		return;
+	}
+	const uint32_t index = moving.GetID().GetIndex();
+	if (index < static_bodies || contacts == nullptr || index - static_bodies >= contacts->size() ||
+			p_manifold.mRelativeContactPointsOn1.empty()) {
+		return;
+	}
+	const JPH::RVec3 at =
+			second ? p_manifold.GetWorldSpaceContactPointOn2(0) : p_manifold.GetWorldSpaceContactPointOn1(0);
+	VehicleObjectContact c;
+	c.slot = VehicleSlot(index - static_bodies);
+	c.object = object;
+	c.box = box;
+	c.point = from_jolt(JPH::Vec3(at));
+	c.velocity = from_jolt(moving.GetPointVelocity(at));
+	c.mass = moving.GetMotionProperties()->GetInverseMass() > 0.0f
+			? 1.0f / moving.GetMotionProperties()->GetInverseMass()
+			: 0.0f;
+	record(c);
+}
+
+// STAND-IN: a wheel whose cast meets a dropped object's triangle is cast again as a ray along its suspension that
+// skips them, in place of its own cast shape. Settle: wheel casts that skip a dropped object's triangles.
+bool DroppingWheelTester::Collide(JPH::PhysicsSystem &r_system, const JPH::VehicleConstraint &p_constraint,
+		JPH::uint p_wheel, JPH::RVec3Arg p_origin, JPH::Vec3Arg p_direction, const JPH::BodyID &p_vehicle,
+		JPH::Body *&r_body, JPH::SubShapeID &r_sub, JPH::RVec3 &r_position, JPH::Vec3 &r_normal,
+		float &r_length) const {
+	if (!inner_->Collide(r_system, p_constraint, p_wheel, p_origin, p_direction, p_vehicle, r_body, r_sub, r_position,
+				r_normal, r_length)) {
+		return false;
+	}
+	if (contacts_.dropped == nullptr || r_body == nullptr || !r_body->IsStatic() || contacts_.shapes == nullptr) {
+		return true;
+	}
+	const StaticDrops::Set &dropped = *contacts_.dropped;
+	const StaticWorldShapes::Impl &shapes = *contacts_.shapes;
+	const uint32_t object = static_object_of(shapes, r_body->GetUserData(), r_sub);
+	if (object == kNoStaticObject || !StaticDrops::holds(dropped, object)) {
+		return true;
+	}
+	const JPH::WheelSettings &wheel = *p_constraint.GetWheel(p_wheel)->GetSettings();
+	const float reach = wheel.mSuspensionMaxLength + wheel.mRadius;
+	const JPH::RRayCast ray{ p_origin, reach * p_direction };
+	const JPH::BodyInterface &bi = r_system.GetBodyInterfaceNoLock();
+	class Skip final : public JPH::CastRayCollector {
+	public:
+		Skip(const JPH::BodyInterface &p_bodies, const StaticWorldShapes::Impl &p_shapes,
+				const StaticDrops::Set &p_dropped) : bodies_(p_bodies), shapes_(p_shapes), dropped_(p_dropped) {}
+		void AddHit(const JPH::RayCastResult &p_hit) override {
+			const uint32_t o = static_object_of(shapes_, bodies_.GetUserData(p_hit.mBodyID), p_hit.mSubShapeID2);
+			if ((o != kNoStaticObject && StaticDrops::holds(dropped_, o)) || p_hit.mFraction >= GetEarlyOutFraction()) {
+				return;
+			}
+			hit = p_hit;
+			found = true;
+			UpdateEarlyOutFraction(p_hit.mFraction);
+		}
+		JPH::RayCastResult hit;
+		bool found = false;
+
+	private:
+		const JPH::BodyInterface &bodies_;
+		const StaticWorldShapes::Impl &shapes_;
+		const StaticDrops::Set &dropped_;
+	};
+	Skip collector(bi, shapes, dropped);
+	const JPH::DefaultBroadPhaseLayerFilter broad(
+			r_system.GetObjectVsBroadPhaseLayerFilter(), inner_->GetObjectLayer());
+	const JPH::DefaultObjectLayerFilter layers(r_system.GetObjectLayerPairFilter(), inner_->GetObjectLayer());
+	const JPH::IgnoreSingleBodyFilter body(p_vehicle);
+	r_system.GetNarrowPhaseQueryNoLock().CastRay(ray, JPH::RayCastSettings(), collector, broad, layers, body);
+	if (!collector.found) {
+		return false;
+	}
+	const JPH::BodyLockRead lock(r_system.GetBodyLockInterfaceNoLock(), collector.hit.mBodyID);
+	if (!lock.Succeeded()) {
+		return false;
+	}
+	r_body = const_cast<JPH::Body *>(&lock.GetBody());
+	r_sub = collector.hit.mSubShapeID2;
+	r_position = ray.GetPointOnRay(collector.hit.mFraction);
+	r_normal = r_body->GetWorldSpaceSurfaceNormal(r_sub, r_position);
+	r_length = std::max(0.0f, reach * collector.hit.mFraction - wheel.mRadius);
+	return true;
+}
+
+void DroppingWheelTester::PredictContactProperties(JPH::PhysicsSystem &r_system,
+		const JPH::VehicleConstraint &p_constraint, JPH::uint p_wheel, JPH::RVec3Arg p_origin, JPH::Vec3Arg p_direction,
+		const JPH::BodyID &p_vehicle, JPH::Body *&r_body, JPH::SubShapeID &r_sub, JPH::RVec3 &r_position,
+		JPH::Vec3 &r_normal, float &r_length) const {
+	inner_->PredictContactProperties(r_system, p_constraint, p_wheel, p_origin, p_direction, p_vehicle, r_body, r_sub,
+			r_position, r_normal, r_length);
+}
+
 bool VehicleSaveFilter::ShouldSaveBody(const JPH::Body &p_body) const {
 	return !p_body.IsStatic();
 }
@@ -274,7 +455,13 @@ VehicleWorld::~VehicleWorld() {
 			bi.RemoveBodies(w.statics.data(), int(w.statics.size()));
 			bi.DestroyBodies(w.statics.data(), int(w.statics.size()));
 		}
+		for (const auto &[box, at] : w.boxes) {
+			const JPH::BodyID id(JPH::uint32(w.statics.size() + w.vehicles.size() + at));
+			bi.RemoveBody(id);
+			bi.DestroyBody(id);
+		}
 	}
+	w.boxes.clear();
 	w.statics.clear();
 	w.system.reset();
 	w.jobs.reset();
@@ -331,7 +518,7 @@ core::Result<std::unique_ptr<VehicleWorld>> VehicleWorld::create(std::shared_ptr
 	}
 	const std::vector<StaticBodySpec> specs = static_body_specs(p_shapes->impl());
 	const size_t static_bodies = specs.size();
-	const uint64_t max_bodies = uint64_t(static_bodies) + p_options.max_vehicles;
+	const uint64_t max_bodies = uint64_t(static_bodies) + p_options.max_vehicles + p_options.max_boxes;
 	if (max_bodies > (1u << 22)) {
 		return core::make_error("vehicle world: " + std::to_string(max_bodies) + " bodies exceed Jolt's limit");
 	}
@@ -349,6 +536,9 @@ core::Result<std::unique_ptr<VehicleWorld>> VehicleWorld::create(std::shared_ptr
 	w.listener = std::make_unique<VehicleContactCounter>();
 	w.listener->static_bodies = uint32_t(static_bodies);
 	w.listener->contacts = &w.contacts;
+	w.listener->shapes = &w.shapes->impl();
+	w.listener->objects = &w.objects;
+	w.box_used.assign(p_options.max_boxes, 0);
 	w.temp = std::make_unique<JPH::TempAllocatorImpl>(p_options.temp_allocator_bytes);
 	w.jobs = std::make_unique<JPH::JobSystemSingleThreaded>(JPH::cMaxPhysicsJobs);
 	w.system = std::make_unique<JPH::PhysicsSystem>();
@@ -501,17 +691,19 @@ core::Status VehicleWorld::add_vehicle(VehicleSlot p_slot, std::shared_ptr<const
 
 	Impl::Vehicle &v = w.vehicles[p_slot];
 	v.constraint = new JPH::VehicleConstraint(*created, vehicle);
+	JPH::RefConst<JPH::VehicleCollisionTester> tester;
 	switch (m.tester) {
 		case WheelCollisionTester::Cylinder:
-			v.tester = new JPH::VehicleCollisionTesterCastCylinder(kVehicleLayer);
+			tester = new JPH::VehicleCollisionTesterCastCylinder(kVehicleLayer);
 			break;
 		case WheelCollisionTester::Sphere:
-			v.tester = new JPH::VehicleCollisionTesterCastSphere(kVehicleLayer, 0.5f * m.wheels[0].width);
+			tester = new JPH::VehicleCollisionTesterCastSphere(kVehicleLayer, 0.5f * m.wheels[0].width);
 			break;
 		case WheelCollisionTester::Ray:
-			v.tester = new JPH::VehicleCollisionTesterRay(kVehicleLayer);
+			tester = new JPH::VehicleCollisionTesterRay(kVehicleLayer);
 			break;
 	}
+	v.tester = new DroppingWheelTester(tester, *w.listener);
 	v.constraint->SetVehicleCollisionTester(v.tester);
 
 	const float ground = w.options.tuning.ground_friction;
@@ -609,6 +801,12 @@ core::Status VehicleWorld::step(std::span<const VehicleSlot> p_slots, std::span<
 	for (VehicleContacts &c : w.contacts) {
 		c = VehicleContacts();
 	}
+	w.objects.clear();
+	w.listener->dropped = w.drops != nullptr ? w.drops->snapshot() : nullptr;
+	if (w.listener->dropped != nullptr && w.listener->dropped->empty()) {
+		w.listener->dropped.reset();
+	}
+	w.listener->gate = w.gate ? &w.gate : nullptr;
 
 	for (VehicleSlot s = 0; s < w.vehicles.size(); ++s) {
 		if (w.vehicles[s].used) {
@@ -716,6 +914,80 @@ VehicleState VehicleWorld::state(VehicleSlot p_slot) const {
 
 VehicleContacts VehicleWorld::contacts(VehicleSlot p_slot) const {
 	return p_slot < impl_->contacts.size() ? impl_->contacts[p_slot] : VehicleContacts();
+}
+
+float VehicleWorld::mass(VehicleSlot p_slot) const {
+	const Impl &w = *impl_;
+	if (!has_vehicle(p_slot)) {
+		return 0.0f;
+	}
+	const JPH::BodyLockRead lock(w.system->GetBodyLockInterfaceNoLock(), w.vehicles[p_slot].body);
+	const JPH::MotionProperties *m = lock.Succeeded() ? lock.GetBody().GetMotionPropertiesUnchecked() : nullptr;
+	return m != nullptr && m->GetInverseMass() > 0.0f ? 1.0f / m->GetInverseMass() : 0.0f;
+}
+
+void VehicleWorld::set_drops(std::shared_ptr<const StaticDrops> p_drops) {
+	impl_->drops = std::move(p_drops);
+}
+
+void VehicleWorld::set_contact_gate(VehicleContactGate p_gate) {
+	impl_->gate = std::move(p_gate);
+}
+
+std::span<const VehicleObjectContact> VehicleWorld::object_contacts() const {
+	return impl_->objects;
+}
+
+core::Status VehicleWorld::add_box(uint32_t p_box, const core::Transform &p_frame, const Vec3 &p_half_extents) {
+	Impl &w = *impl_;
+	if (w.boxes.contains(p_box)) {
+		return core::make_error("vehicle world: box " + std::to_string(p_box) + " exists");
+	}
+	const auto free = std::find(w.box_used.begin(), w.box_used.end(), uint8_t(0));
+	if (free == w.box_used.end()) {
+		return core::make_error("vehicle world: " + std::to_string(w.box_used.size()) + " boxes in use");
+	}
+	if (!(p_half_extents.x > 0.0f && p_half_extents.y > 0.0f && p_half_extents.z > 0.0f)) {
+		return core::make_error("vehicle world: box " + std::to_string(p_box) + " has no extent");
+	}
+	const JPH::Vec3 half = to_jolt(p_half_extents);
+	const JPH::RefConst<JPH::Shape> shape =
+			new JPH::BoxShape(half, std::min(JPH::cDefaultConvexRadius, half.ReduceMin()));
+	const JPH::Mat44 m(JPH::Vec4(p_frame.right.x, p_frame.right.y, p_frame.right.z, 0.0f),
+			JPH::Vec4(p_frame.up.x, p_frame.up.y, p_frame.up.z, 0.0f),
+			JPH::Vec4(p_frame.forward.x, p_frame.forward.y, p_frame.forward.z, 0.0f),
+			JPH::Vec4(0.0f, 0.0f, 0.0f, 1.0f));
+	JPH::BodyCreationSettings body(shape, JPH::RVec3(to_jolt(p_frame.trans)), m.GetQuaternion().Normalized(),
+			JPH::EMotionType::Static, JPH::ObjectLayer(StaticLayer::Collision));
+	body.mUserData = kVehicleBoxUser | uint64_t(p_box);
+	const uint32_t at = uint32_t(free - w.box_used.begin());
+	JPH::BodyInterface &bi = w.system->GetBodyInterfaceNoLock();
+	JPH::Body *created = bi.CreateBodyWithID(JPH::BodyID(JPH::uint32(w.statics.size() + w.vehicles.size() + at)), body);
+	if (created == nullptr) {
+		return core::make_error("vehicle world: Jolt refused box " + std::to_string(p_box));
+	}
+	bi.AddBody(created->GetID(), JPH::EActivation::DontActivate);
+	w.box_used[at] = 1;
+	w.boxes.emplace(p_box, at);
+	return core::Status::success();
+}
+
+void VehicleWorld::remove_box(uint32_t p_box) {
+	Impl &w = *impl_;
+	const auto it = w.boxes.find(p_box);
+	if (it == w.boxes.end()) {
+		return;
+	}
+	const JPH::BodyID id(JPH::uint32(w.statics.size() + w.vehicles.size() + it->second));
+	JPH::BodyInterface &bi = w.system->GetBodyInterfaceNoLock();
+	bi.RemoveBody(id);
+	bi.DestroyBody(id);
+	w.box_used[it->second] = 0;
+	w.boxes.erase(it);
+}
+
+bool VehicleWorld::has_box(uint32_t p_box) const {
+	return impl_->boxes.contains(p_box);
 }
 
 void VehicleWorld::save(VehicleWorldSnapshot &r_snapshot) const {

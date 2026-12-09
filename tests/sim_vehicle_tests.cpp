@@ -775,6 +775,106 @@ TEST_SUITE("sim-vehicle-unit") {
 		CHECK(end[2] - start[2] > 5.0f);
 	}
 
+	TEST_CASE("sim.vehicle: a vehicle meeting an object's triangles or a box reports the contact with its mass and "
+			  "speed, passes what the gate passes and what is dropped, and is stopped by the rest") {
+		const auto lane = [](uint32_t p_object) {
+			std::vector<StaticTriangle> tris;
+			StaticTriangle a;
+			a.v = { Vec3{ -400.0f, 0.0f, -400.0f }, Vec3{ -400.0f, 0.0f, 400.0f }, Vec3{ 400.0f, 0.0f, -400.0f } };
+			StaticTriangle b;
+			b.v = { Vec3{ 400.0f, 0.0f, -400.0f }, Vec3{ -400.0f, 0.0f, 400.0f }, Vec3{ 400.0f, 0.0f, 400.0f } };
+			tris.push_back(a);
+			tris.push_back(b);
+			StaticTriangle c;
+			c.v = { Vec3{ -3.0f, 0.0f, 20.0f }, Vec3{ -3.0f, 3.0f, 20.0f }, Vec3{ 3.0f, 0.0f, 20.0f } };
+			c.object = p_object;
+			StaticTriangle d;
+			d.v = { Vec3{ 3.0f, 0.0f, 20.0f }, Vec3{ -3.0f, 3.0f, 20.0f }, Vec3{ 3.0f, 3.0f, 20.0f } };
+			d.object = p_object;
+			tris.push_back(c);
+			tris.push_back(d);
+			core::Result<std::shared_ptr<const StaticWorldShapes>> made = build_static_world(tris);
+			REQUIRE(made.ok());
+			return *made;
+		};
+		const std::shared_ptr<const VehicleModel> m = fixture_model();
+		const std::shared_ptr<const StaticWorldShapes> shapes = lane(9);
+		const auto drive = [&](VehicleWorld &r_w, std::vector<VehicleObjectContact> &r_seen,
+								   StaticDrops *r_drops = nullptr) {
+			settle(r_w);
+			for (int t = 0; t < 900 && r_w.state(0).body.origin[2] < 26.0f; ++t) {
+				step1(r_w, command(127, 0, 0));
+				for (const VehicleObjectContact &c : r_w.object_contacts()) {
+					r_seen.push_back(c);
+					if (c.passed && r_drops != nullptr) {
+						r_drops->drop(c.object);
+					}
+				}
+			}
+			return r_w.state(0).body.origin[2];
+		};
+		VehicleWorldOptions o;
+		o.max_vehicles = 1;
+		o.max_boxes = 2;
+		o.tuning = m->tuning;
+
+		core::Result<std::unique_ptr<VehicleWorld>> wall = VehicleWorld::create(shapes, o);
+		REQUIRE(wall.ok());
+		REQUIRE((*wall)->add_vehicle(0, m, placed(0, 0, 0)).ok());
+		std::vector<VehicleObjectContact> stopped;
+		CHECK(drive(**wall, stopped) < 20.0f);
+		REQUIRE(!stopped.empty());
+		CHECK(stopped[0].object == 9);
+		CHECK(stopped[0].box == kNoVehicleBox);
+		CHECK(!stopped[0].passed);
+		CHECK(stopped[0].mass == doctest::Approx(m->mass).epsilon(0.01));
+		CHECK(stopped[0].velocity[2] > 1.0f);
+		CHECK(stopped[0].point[2] == doctest::Approx(20.0f).epsilon(0.02));
+
+		core::Result<std::unique_ptr<VehicleWorld>> gated = VehicleWorld::create(shapes, o);
+		REQUIRE(gated.ok());
+		REQUIRE((*gated)->add_vehicle(0, m, placed(0, 0, 0)).ok());
+		(*gated)->set_contact_gate([](const VehicleObjectContact &p_c) { return p_c.object == 9; });
+		auto broken = std::make_shared<StaticDrops>();
+		(*gated)->set_drops(broken);
+		std::vector<VehicleObjectContact> passed;
+		CHECK(drive(**gated, passed, broken.get()) > 25.0f);
+		REQUIRE(!passed.empty());
+		CHECK(passed[0].passed);
+		CHECK(passed[0].object == 9);
+
+		core::Result<std::unique_ptr<VehicleWorld>> dropped = VehicleWorld::create(shapes, o);
+		REQUIRE(dropped.ok());
+		REQUIRE((*dropped)->add_vehicle(0, m, placed(0, 0, 0)).ok());
+		auto drops = std::make_shared<StaticDrops>();
+		drops->drop(9);
+		(*dropped)->set_drops(drops);
+		std::vector<VehicleObjectContact> none;
+		CHECK(drive(**dropped, none) > 25.0f);
+		CHECK(none.empty());
+
+		core::Result<std::unique_ptr<VehicleWorld>> boxed = VehicleWorld::create(lane(kNoStaticObject), o);
+		REQUIRE(boxed.ok());
+		REQUIRE((*boxed)->add_vehicle(0, m, placed(0, 0, 0)).ok());
+		REQUIRE((*boxed)->add_box(77, core::Transform{ { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, { 0.0f, 1.0f, 12.0f } },
+								Vec3{ 0.3f, 1.0f, 0.3f })
+						.ok());
+		CHECK(!(*boxed)->add_box(77, core::Transform{}, Vec3{ 1.0f, 1.0f, 1.0f }).ok());
+		CHECK((*boxed)->has_box(77));
+		std::vector<VehicleObjectContact> boxes;
+		CHECK(drive(**boxed, boxes) < 12.0f);
+		REQUIRE(!boxes.empty());
+		CHECK(boxes[0].box == 77);
+		CHECK(boxes[0].object == kNoStaticObject);
+		(*boxed)->remove_box(77);
+		CHECK(!(*boxed)->has_box(77));
+		std::vector<VehicleObjectContact> after;
+		CHECK(drive(**boxed, after) < 20.0f);
+		for (const VehicleObjectContact &c : after) {
+			CHECK(c.box == kNoVehicleBox);
+		}
+	}
+
 	TEST_CASE("sim.vehicle: steering sign: a positive steer at speed turns the heading towards -X (negative yaw rate about +Y)") {
 		const std::shared_ptr<const StaticWorldShapes> shapes = ground_shapes(false);
 		const std::shared_ptr<const VehicleModel> m = fixture_model();

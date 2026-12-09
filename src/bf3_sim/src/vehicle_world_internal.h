@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bf3/sim/vehicle_world.h"
+#include "static_world_internal.h"
 
 #include <Jolt/Jolt.h>
 
@@ -18,6 +19,7 @@
 #include <Jolt/Physics/Vehicle/WheeledVehicleController.h>
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <span>
 #include <vector>
@@ -58,13 +60,22 @@ private:
 	bool failed_ = false;
 };
 
+inline constexpr uint64_t kVehicleBoxUser = uint64_t(1) << 63;
+
 class VehicleContactCounter final : public JPH::ContactListener {
 public:
 	uint32_t static_bodies = 0;
 	std::vector<VehicleContacts> *contacts = nullptr;
+	const StaticWorldShapes::Impl *shapes = nullptr;
+	std::shared_ptr<const StaticDrops::Set> dropped;
+	const VehicleContactGate *gate = nullptr;
+	std::vector<VehicleObjectContact> *objects = nullptr;
 
+	JPH::ValidateResult OnContactValidate(const JPH::Body &p_body1, const JPH::Body &p_body2, JPH::RVec3Arg p_base,
+			const JPH::CollideShapeResult &p_result) override;
 	void OnContactAdded(const JPH::Body &p_body1, const JPH::Body &p_body2, const JPH::ContactManifold &p_manifold, JPH::ContactSettings &) override {
 		count(p_body1, p_body2, p_manifold);
+		touch(p_body1, p_body2, p_manifold);
 	}
 	void OnContactPersisted(const JPH::Body &p_body1, const JPH::Body &p_body2, const JPH::ContactManifold &p_manifold, JPH::ContactSettings &) override {
 		count(p_body1, p_body2, p_manifold);
@@ -72,6 +83,26 @@ public:
 
 private:
 	void count(const JPH::Body &p_body1, const JPH::Body &p_body2, const JPH::ContactManifold &p_manifold);
+	void touch(const JPH::Body &p_body1, const JPH::Body &p_body2, const JPH::ContactManifold &p_manifold);
+	bool owner(const JPH::Body &p_fixed, const JPH::SubShapeID &p_sub, uint32_t &r_object, uint32_t &r_box) const;
+	void record(const VehicleObjectContact &p_contact);
+};
+
+class DroppingWheelTester final : public JPH::VehicleCollisionTester {
+public:
+	DroppingWheelTester(JPH::RefConst<JPH::VehicleCollisionTester> p_inner, const VehicleContactCounter &p_contacts) :
+			inner_(std::move(p_inner)), contacts_(p_contacts) {}
+	bool Collide(JPH::PhysicsSystem &r_system, const JPH::VehicleConstraint &p_constraint, JPH::uint p_wheel,
+			JPH::RVec3Arg p_origin, JPH::Vec3Arg p_direction, const JPH::BodyID &p_vehicle, JPH::Body *&r_body,
+			JPH::SubShapeID &r_sub, JPH::RVec3 &r_position, JPH::Vec3 &r_normal, float &r_length) const override;
+	void PredictContactProperties(JPH::PhysicsSystem &r_system, const JPH::VehicleConstraint &p_constraint,
+			JPH::uint p_wheel, JPH::RVec3Arg p_origin, JPH::Vec3Arg p_direction, const JPH::BodyID &p_vehicle,
+			JPH::Body *&r_body, JPH::SubShapeID &r_sub, JPH::RVec3 &r_position, JPH::Vec3 &r_normal,
+			float &r_length) const override;
+
+private:
+	JPH::RefConst<JPH::VehicleCollisionTester> inner_;
+	const VehicleContactCounter &contacts_;
 };
 
 class VehicleSaveFilter final : public JPH::StateRecorderFilter {
@@ -118,6 +149,12 @@ struct VehicleWorld::Impl {
 	std::vector<Vehicle> vehicles;
 	std::vector<VehicleContacts> contacts;
 	Tick tick = 0;
+
+	std::shared_ptr<const StaticDrops> drops;
+	VehicleContactGate gate;
+	std::vector<VehicleObjectContact> objects;
+	std::map<uint32_t, uint32_t> boxes;
+	std::vector<uint8_t> box_used;
 
 	std::vector<VehicleSlot> used_slots() const;
 
