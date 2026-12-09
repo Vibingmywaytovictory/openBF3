@@ -23,6 +23,7 @@
 #include "native_hud_moments.h"
 #include "net_overlay.h"
 #include "net_overlay_check.h"
+#include "smoke_sight_check.h"
 #include "tdm_flow.h"
 #include "tree_hits_check.h"
 #include "vault_run_check.h"
@@ -312,6 +313,7 @@ struct Bf3LevelSession::Game : GameState {
 	std::unique_ptr<CrosshairWalkRun> crosshair_walk;
 	std::unique_ptr<TreeHitsRun> tree_hits;
 	std::unique_ptr<GadgetsDrawRun> gadgets_draw;
+	std::unique_ptr<SmokeSightRun> smoke_sight;
 	std::unique_ptr<VehicleDriveRun> vehicle_drive;
 	std::unique_ptr<VaultRunCheck> vault_run;
 	std::unique_ptr<WaterRunCheck> water_run;

@@ -327,6 +327,9 @@ void Bf3LevelSession::game_parse_args() {
 	if (has_check_arg("gadgets-draw")) {
 		g.gadgets_draw = std::make_unique<GadgetsDrawRun>();
 	}
+	if (has_check_arg("smoke-sight")) {
+		g.smoke_sight = std::make_unique<SmokeSightRun>(user_arg_value("smoke-sight-shot"));
+	}
 	if (has_check_arg("vehicle-drive")) {
 		g.vehicle_drive = std::make_unique<VehicleDriveRun>(user_arg_value("vehicle-shots"),
 				has_user_arg("vehicle-zoom"), has_user_arg("vehicle-ifv"), has_user_arg("vehicle-boost"),
@@ -1965,6 +1968,29 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 			UtilityFunctions::print(
 					to_godot(std::string("GADGETS DRAW: ") + (g.gadgets_draw->exit_code() == 0 ? "PASS" : "FAIL")));
 			finish(g.gadgets_draw->exit_code());
+			return true;
+		}
+	}
+	if (g.smoke_sight != nullptr && !g.finished) {
+		SmokeSightInputs in;
+		in.alive = g.alive;
+		in.spawn_screen = tdm_spawn_screen_shown();
+		in.own_slot = g.own_slot;
+		in.weapon = &g.weapon;
+		in.level = shared_level();
+		in.deploy = [this] {
+			scripted_ui_key(KEY_ENTER, true);
+			scripted_ui_key(KEY_ENTER, false);
+		};
+		in.shot = [this](const std::string &p_path) { return save_screenshot(p_path); };
+		in.fx_detonations = [&g] { return g.fx != nullptr ? g.fx->stats().triggers.detonations : uint64_t(0); };
+		in.fx_particles = [&g] { return g.fx != nullptr ? g.fx->stats().particles : 0u; };
+		in.world = g.world.get();
+		if (g.smoke_sight->step(*this, in, p_delta)) {
+			g.finished = true;
+			UtilityFunctions::print(
+					to_godot(std::string("SMOKE SIGHT: ") + (g.smoke_sight->exit_code() == 0 ? "PASS" : "FAIL")));
+			finish(g.smoke_sight->exit_code());
 			return true;
 		}
 	}
