@@ -330,6 +330,9 @@ void Bf3LevelSession::game_parse_args() {
 	if (has_check_arg("smoke-sight")) {
 		g.smoke_sight = std::make_unique<SmokeSightRun>(user_arg_value("smoke-sight-shot"));
 	}
+	if (has_check_arg("minimap-vehicle")) {
+		g.minimap_vehicle = std::make_unique<MinimapVehicleRun>(user_arg_value("minimap-vehicle-shot"));
+	}
 	if (has_check_arg("vehicle-drive")) {
 		g.vehicle_drive = std::make_unique<VehicleDriveRun>(user_arg_value("vehicle-shots"),
 				has_user_arg("vehicle-zoom"), has_user_arg("vehicle-ifv"), has_user_arg("vehicle-boost"),
@@ -1999,6 +2002,27 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 			UtilityFunctions::print(
 					to_godot(std::string("SMOKE SIGHT: ") + (g.smoke_sight->exit_code() == 0 ? "PASS" : "FAIL")));
 			finish(g.smoke_sight->exit_code());
+			return true;
+		}
+	}
+	if (g.minimap_vehicle != nullptr && !g.finished) {
+		MinimapVehicleInputs in;
+		in.alive = g.alive;
+		in.spawn_screen = tdm_spawn_screen_shown();
+		in.own_slot = g.own_slot;
+		in.level = shared_level();
+		in.hud = g.native_hud;
+		in.world = g.world.get();
+		in.deploy = [this] {
+			scripted_ui_key(KEY_ENTER, true);
+			scripted_ui_key(KEY_ENTER, false);
+		};
+		in.shot = [this](const std::string &p_path) { return save_screenshot(p_path); };
+		if (g.minimap_vehicle->step(*this, in, p_delta)) {
+			g.finished = true;
+			UtilityFunctions::print(to_godot(
+					std::string("MINIMAP VEHICLE: ") + (g.minimap_vehicle->exit_code() == 0 ? "PASS" : "FAIL")));
+			finish(g.minimap_vehicle->exit_code());
 			return true;
 		}
 	}

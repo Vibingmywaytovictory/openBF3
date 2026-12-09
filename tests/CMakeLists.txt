@@ -1572,6 +1572,7 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
     openbf3_godot_row(godot.crosshair_walk godot_crosshair_walk.cmake WINDOW TIMEOUT 120)
     openbf3_godot_row(godot.gadgets_draw godot_gadgets_draw.cmake WINDOW TIMEOUT 120)
     openbf3_godot_row(godot.smoke_sight godot_smoke_sight.cmake WINDOW TIMEOUT 160)
+    openbf3_godot_row(godot.minimap_vehicle godot_minimap_vehicle.cmake WINDOW TIMEOUT 300)
     openbf3_godot_row(godot.vault_run godot_vault_run.cmake WINDOW TIMEOUT 180)
     openbf3_godot_row(godot.vehicle_drive godot_vehicle_drive.cmake WINDOW TIMEOUT 180 ARGS -DZOOM=1
         -DPROGRAM_MATERIALS=320 -DLOOK_MATERIALS=5)
@@ -1602,9 +1603,10 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
     openbf3_cost(godot.vehicle_drive.boost 1 48)
     openbf3_cost(godot.vehicle_drive.tank_audio 1 48)
     set_tests_properties(godot.gadgets_draw godot.vault_run godot.vehicle_drive godot.vehicle_drive.lag godot.vehicle_drive.audio
-        godot.vehicle_drive.audio_window godot.vehicle_drive.ifv godot.smoke_sight PROPERTIES RUN_SERIAL TRUE)
+        godot.vehicle_drive.audio_window godot.vehicle_drive.ifv godot.smoke_sight godot.minimap_vehicle PROPERTIES RUN_SERIAL TRUE)
     openbf3_cost(godot.gadgets_draw 1 30)
     openbf3_cost(godot.smoke_sight 1 40)
+    openbf3_cost(godot.minimap_vehicle 1 120)
     openbf3_cost(godot.vault_run 1 17)
     openbf3_cost(godot.vehicle_drive 1 48)
     openbf3_cost(godot.vehicle_drive.lag 1 34)

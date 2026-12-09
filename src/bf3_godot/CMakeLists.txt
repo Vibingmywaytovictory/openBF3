@@ -394,6 +394,10 @@ if(OPENBF3_BUILD_CHECKS)
         src/smoke_sight_check.h
     )
     target_sources(bf3_godot PRIVATE
+        src/minimap_vehicle_check.cpp
+        src/minimap_vehicle_check.h
+    )
+    target_sources(bf3_godot PRIVATE
         src/vehicle_drive_check.cpp
         src/vehicle_drive_check.h
     )

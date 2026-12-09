@@ -677,6 +677,28 @@ struct GameServer::Impl {
 	}
 
 	std::vector<uint8_t> vehicle_live;
+	struct DebugRadar {
+		uint16_t vehicle = 0;
+		uint8_t spotter = 0;
+		uint32_t ticks = 0;
+	};
+	std::vector<DebugRadar> debug_radar;
+
+	// WHY: a dev request radar-spots a vehicle every tick for a while, as a sweep over it would, so a window row can
+	// draw a spotted hull without waiting for one to drive past a sensor.
+	void vehicle_radar(size_t p_slot, const net::DebugRequest &p_request) {
+		if (!config.dev_commands || combat.gunplay() == nullptr || p_request.index > UINT16_MAX ||
+				spotting.vehicle_target(uint16_t(p_request.index)) == nullptr) {
+			dev.report(uint32_t(p_slot), p_request.id, false,
+					"vehicle radar: needs dev commands, gunplay and a spottable vehicle");
+			return;
+		}
+		const uint32_t ticks = std::clamp<uint32_t>(p_request.ticks, 1u, net::kMaxTraceTicks);
+		debug_radar.push_back(DebugRadar{ uint16_t(p_request.index), uint8_t(p_slot), ticks });
+		dev.report(uint32_t(p_slot), p_request.id, true,
+				"vehicle " + std::to_string(p_request.index) + " radar-spotted for " + std::to_string(ticks) +
+						" ticks");
+	}
 
 	const std::vector<uint8_t> &alive() {
 		alive_mask.assign(slots.size(), 0);
@@ -700,6 +722,11 @@ struct GameServer::Impl {
 				spotting.radar(h.target, h.owner, alive_mask);
 			}
 		}
+		for (DebugRadar &r : debug_radar) {
+			spotting.radar_vehicle(r.vehicle, r.spotter, vehicle_live);
+			--r.ticks;
+		}
+		std::erase_if(debug_radar, [](const DebugRadar &p_radar) { return p_radar.ticks == 0; });
 		blast_spotting(*g);
 		vehicles.set_lock_warnings(combat.gunplay()->take_lock_warnings());
 		step_bot_spotters(g->level().soldier);
@@ -1077,6 +1104,10 @@ void GameServer::on_receive(uint32_t p_peer, uint8_t p_channel, std::span<const 
 			}
 			if (d->kind == net::DebugKind::TreeHit) {
 				m.tree_hit(size_t(at), *d);
+				return;
+			}
+			if (d->kind == net::DebugKind::VehicleRadar) {
+				m.vehicle_radar(size_t(at), *d);
 				return;
 			}
 			m.dev.handle_debug(size_t(at), *d);

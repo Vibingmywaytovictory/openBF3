@@ -1177,7 +1177,8 @@ TEST_SUITE("net-proto") {
 		CHECK(net::decode_debug(debug(8, 10.0f, 60)));
 		CHECK(net::decode_debug(debug(9, 10.0f, 60)));
 		CHECK(net::decode_debug(debug(10, 10.0f, 60)));
-		CHECK_FALSE(net::decode_debug(debug(11, 10.0f, 60)));
+		CHECK(net::decode_debug(debug(11, 10.0f, 60)));
+		CHECK_FALSE(net::decode_debug(debug(12, 10.0f, 60)));
 		CHECK_FALSE(net::decode_debug(debug(1, std::numeric_limits<float>::infinity(), 60)));
 		CHECK_FALSE(net::decode_debug(debug(1, 2.0e6f, 60)));
 		CHECK_FALSE(net::decode_debug(debug(5, 0.0f, net::kMaxTraceTicks + 1)));
@@ -2269,7 +2270,9 @@ TEST_SUITE("net-proto") {
 		bad.pose = sim::Pose::Stand;
 		bad.kind = net::DebugKind::Hold;
 		CHECK(net::decode_debug(net::encode_debug(bad)));
-		bad.kind = net::DebugKind(11);
+		bad.kind = net::DebugKind::VehicleRadar;
+		CHECK(net::decode_debug(net::encode_debug(bad)));
+		bad.kind = net::DebugKind(12);
 		CHECK_FALSE(net::decode_debug(net::encode_debug(bad)));
 	}
 
