@@ -71,6 +71,15 @@ core::Result<VehicleAudioAssets> load_vehicle_audio(
 			(alternate ? view->alternate : view->normal) = program_of(o.patch, "view switch");
 		}
 		a.view_sounds.push_back(std::move(views));
+		std::array<uint16_t, 2> warnings{ kNoVehicleProgram, kNoVehicleProgram };
+		for (const core::gameplay::VehicleSoundField &o : def->others) {
+			if (o.field == "WarningSystemComponentData.LockingWarnSoundEffect") {
+				warnings[0] = program_of(o.patch, "locking warning");
+			} else if (o.field == "WarningSystemComponentData.LockedWarnSoundEffect") {
+				warnings[1] = program_of(o.patch, "locked warning");
+			}
+		}
+		a.warning_programs.push_back(warnings);
 		// SOURCE: notes R5-VS1 Rule 2 item 19 (DisabledDamageThreshold over the vehicle's maximum health).
 		// INFERRED: the maximum health is the largest zone MaxHealth, as R5-VS1 infers. Settle: a note on that getter.
 		float full = 0.0f;

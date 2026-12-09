@@ -700,6 +700,7 @@ struct GameServer::Impl {
 			}
 		}
 		blast_spotting(*g);
+		vehicles.set_lock_warnings(combat.gunplay()->take_lock_warnings());
 		step_bot_spotters(g->level().soldier);
 		for (const auto &[slot, request] : spotting.take_queued_orders()) {
 			order(slot, request);

@@ -58,6 +58,7 @@ struct LockingSimDef {
 	bool homing = false;
 	bool painter = false;
 	SimTime painted_time = 0;
+	bool warn_vehicles = false;
 	LockingControllerSimDef primary;
 	LockingControllerSimDef secondary;
 };
@@ -137,4 +138,15 @@ struct WeaponLockState {
 void step_weapon_lock(const LockingSimDef &p_def, WeaponLockState &r_state, const LockAim &p_aim, SimTime p_dt,
 		std::span<const LockCandidate> p_candidates, const CollisionWorld *p_world, LockStepStats *r_stats = nullptr);
 
+enum class LockWarning : uint8_t { Locking = 1, Locked = 2, LockingLost = 3, LockedLost = 4 };
+
+struct LockWarningEvent {
+	uint32_t target = kNoLockTarget;
+	LockWarning kind = LockWarning::Locking;
+	bool operator==(const LockWarningEvent &) const = default;
+};
+
+uint8_t lock_code(const LockState &p_state);
+size_t lock_warnings(const LockingSimDef &p_def, const WeaponLockState &p_before, const WeaponLockState &p_after,
+		std::span<LockWarningEvent, 2> r_out);
 }

@@ -110,6 +110,7 @@ void read_locking_weapon(Fields &r_f, const EbxInstance &p_locking, LockingWeapo
 	r_out.is_homing = r_f.flag(l, "IsHoming");
 	r_out.laser_painter = p_locking.is_a("LaserPainterData");
 	r_out.time_object_is_painted = r_out.laser_painter ? r_f.f32(l, "TimeObjectIsPainted") : 0.0f;
+	r_out.warn_lock = r_f.enum_text(l, "WarnLock");
 	if (const std::optional<EbxInstance> c = r_f.follow(l, "LockingController", "LockingControllerData", false)) {
 		detail::read_locking_controller(r_f, *c, r_out.primary);
 	}

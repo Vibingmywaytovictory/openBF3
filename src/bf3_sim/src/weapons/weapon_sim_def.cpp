@@ -195,6 +195,9 @@ LockingSimDef make_locking(Checker &r_c, const core::gameplay::LockingWeapon &p_
 	o.homing = p_locking.is_homing;
 	o.painter = p_locking.laser_painter;
 	o.painted_time = r_c.time(p_locking.time_object_is_painted, "LaserPainterData.TimeObjectIsPainted");
+	// SOURCE: notes R16-GD-lock B checker (WarnLock picks vehicles, soldiers or both; wtWarnVehicle on the launchers).
+	// INFERRED: every WarnLock value naming Vehicle warns vehicles. Settle: the WarnLock enum's values.
+	o.warn_vehicles = p_locking.warn_lock.find("Vehicle") != std::string::npos;
 	o.primary = make_lock_controller(r_c, p_locking.primary, "LockingController");
 	o.secondary = make_lock_controller(r_c, p_locking.secondary, "SecondaryLockingController");
 	return o;

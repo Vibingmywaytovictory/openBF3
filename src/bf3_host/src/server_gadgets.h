@@ -63,6 +63,7 @@ public:
 	const sim::weapons::GuidanceTargets &guidance() const { return guidance_; }
 	const sim::weapons::LaserPainters &painters() const { return painters_; }
 	std::vector<sim::weapons::SweepHit> take_sweep_hits() { return std::exchange(sweep_hits_, {}); }
+	std::vector<LockWarned> take_lock_warnings() { return std::exchange(lock_warnings_, {}); }
 
 	std::optional<sim::Vec3> squad_beacon(uint8_t p_slot, uint8_t p_team, const SquadTable *p_squads) const;
 	std::span<const sim::weapons::Deployable> live() const { return field_.live(); }
@@ -102,6 +103,7 @@ private:
 	std::vector<sim::weapons::SweepSubject> sweep_subjects_;
 	std::vector<sim::weapons::SweepSubject> vehicle_subjects_;
 	std::vector<sim::weapons::SweepHit> sweep_hits_;
+	std::vector<LockWarned> lock_warnings_;
 	mutable GadgetStats stats_;
 	sim::Tick tick_ = 0;
 };
@@ -112,6 +114,7 @@ std::optional<net::OwnLock> own_lock_wire(const sim::weapons::WeaponLockState &p
 // ghost manager's update rates.
 inline constexpr sim::Tick kDeployableScopeTicks = 30;
 inline constexpr uint32_t kPackShotIndex = 0x80000000u;
+inline constexpr size_t kMaxLockWarnings = 2u * net::kMaxSlots;
 inline constexpr size_t kPackBlastWork = 1u << 16;
 
 struct DeployableSyncStats {

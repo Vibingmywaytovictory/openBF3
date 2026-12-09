@@ -8612,6 +8612,19 @@ TEST_SUITE("host-gadgets-guided") {
 		CHECK(double(lock_ticks) / double(sim::kSimHz) >= 2.25);
 		CHECK(double(lock_ticks) / double(sim::kSimHz) <= 2.25 + 2.0 * 0.0667 + 1.0 / 60.0);
 		CHECK(lock_ticks == sampled_lock_ticks(def.locking.secondary));
+		const host::GadgetStats &warned = m->server.gunplay()->gadget_stats();
+		std::printf("javelin: warnings raised on the tank: %llu locking, %llu locked\n",
+				(unsigned long long)warned.lock_warnings[size_t(sw::LockWarning::Locking)],
+				(unsigned long long)warned.lock_warnings[size_t(sw::LockWarning::Locked)]);
+		CHECK(warned.lock_warnings[size_t(sw::LockWarning::Locking)] > 0u);
+		CHECK(warned.lock_warnings[size_t(sw::LockWarning::Locked)] >= 1u);
+		CHECK(m->until(
+				[&] {
+					vehicles.take(m->out, gunner.peer());
+					const net::VehicleWire *w = vehicles.of(tank);
+					return w != nullptr && w->lock_warning == 2;
+				},
+				60));
 		const uint64_t launches = m->server.gunplay()->gadget_stats().guided_launches;
 		const uint64_t hits = m->server.stats().vehicle_hits;
 		fire = true;

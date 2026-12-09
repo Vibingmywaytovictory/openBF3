@@ -10,6 +10,7 @@
 #include "bf3/host/level_vehicles.h"
 #include "bf3/host/presented_vehicle.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -26,13 +27,21 @@ struct VehicleTriggerView {
 	uint8_t own_slot = 0xFF;
 	uint32_t own_camera = core::gameplay::kNoVehicleCamera;
 	bool own_alternate_view = false;
+	float dt = 0.0f;
 };
+
+// SOURCE: notes R12-VS-triggers Rule 2c-d (a warning request lives 0.5 s and restarts its slot for 0.5 s each update).
+inline constexpr float kWarningRequestSeconds = 0.5f;
+inline constexpr float kWarningSlotSeconds = 0.5f;
 
 struct VehicleTriggerStats {
 	uint64_t bullet_impacts = 0;
 	float last_impact_hp = 0.0f;
 	uint64_t view_switches = 0;
 	uint64_t view_cuts = 0;
+	std::array<uint64_t, 2> warnings_started{};
+	uint64_t warnings_stopped = 0;
+	uint8_t warning_playing = 0;
 	uint64_t releases = 0;
 	uint64_t push_failures = 0;
 	uint64_t create_failures = 0;
@@ -64,8 +73,16 @@ private:
 		uint16_t spawner = 0;
 		uint8_t generation = 0;
 	};
+	struct WarningSlot {
+		InstanceHandle handle = kNoInstance;
+		float timer = 0.0f;
+		float request = 0.0f;
+	};
 	InstanceHandle play(MixerCore &r_mixer, uint16_t p_program, const EmitterState &p_emitter,
 			const ListenerState &p_listener, uint32_t p_param, float p_value, uint64_t p_frame);
+	void step_warnings(MixerCore &r_mixer, std::span<const host::PresentedVehicle> p_vehicles,
+			const host::LevelVehicles &p_level, const VehicleAudioAssets &p_assets, const VehicleTriggerView &p_view,
+			uint64_t p_frame);
 
 	std::vector<std::shared_ptr<const core::audio::SoundProgram>> programs_;
 	std::shared_ptr<const core::audio::WaveBank> bank_;
@@ -76,6 +93,8 @@ private:
 	uint32_t view_camera_ = core::gameplay::kNoVehicleCamera;
 	bool view_alternate_ = false;
 	InstanceHandle view_handle_ = kNoInstance;
+	std::array<WarningSlot, 2> warnings_{};
+	uint32_t warning_vehicle_ = UINT32_MAX;
 	InstanceHandle last_handle_ = kNoInstance;
 	uint64_t seeds_ = 0;
 	VehicleTriggerStats stats_;

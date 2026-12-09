@@ -62,6 +62,7 @@ struct PresentedVehicle {
 	sim::vehicles::VehicleCondition condition = sim::vehicles::VehicleCondition::Healthy;
 	bool burning = false;
 	bool exploded = false;
+	uint8_t lock_warning = 0;
 	uint8_t window_count = 0;
 	std::array<PresentedVehicleSample, kVehicleWindow> window{};
 	float throttle = 0;

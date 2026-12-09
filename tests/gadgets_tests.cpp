@@ -848,6 +848,59 @@ TEST_SUITE("gadgets-unit") {
 		CHECK(w.target() == 5u);
 	}
 
+	TEST_CASE("lock: the warning hook (notes R16-GD-lock B checker) raises OnLockingWarning every update a "
+			  "WarnLock-vehicle controller locks a target, then OnLockedWarning every locked update, and "
+			  "OnLockedWarningLost when the target is dropped; no warnings without WarnLock") {
+		LockingSimDef def;
+		def.present = true;
+		def.homing = true;
+		def.warn_vehicles = true;
+		def.secondary = lock_controller(2.25, 1.0, 0.5, 0.06);
+		def.secondary.zoom_locks = { LockType::Never, LockType::Radar };
+		def.secondary.zoom_lock_count = 2;
+		LockAim aim;
+		aim.team = 1;
+		aim.zoom = 1;
+		const LockCandidate tank = candidate_at(3, off_axis(1.0f, 100.0f));
+		WeaponLockState w;
+		std::vector<LockWarning> seen;
+		const auto update = [&](std::span<const LockCandidate> p_candidates) {
+			const WeaponLockState before = w;
+			step_weapon_lock(def, w, aim, kUpdate, p_candidates, nullptr);
+			std::array<LockWarningEvent, 2> events{};
+			const size_t n = lock_warnings(def, before, w, events);
+			for (size_t i = 0; i < n; ++i) {
+				CHECK(events[i].target == 3u);
+				seen.push_back(events[i].kind);
+			}
+			return n;
+		};
+		const std::vector<LockCandidate> with{ tank };
+		size_t locking = 0;
+		while (!w.secondary.locked && locking < 200) {
+			locking += update(with);
+		}
+		REQUIRE(w.secondary.locked);
+		CHECK(std::count(seen.begin(), seen.end(), LockWarning::Locking) == std::ptrdiff_t(seen.size() - 1));
+		CHECK(seen.back() == LockWarning::Locked);
+		const size_t before_locked = seen.size();
+		for (int i = 0; i < 10; ++i) {
+			CHECK(update(with) == 1u);
+		}
+		CHECK(std::count(seen.begin() + std::ptrdiff_t(before_locked), seen.end(), LockWarning::Locked) == 10);
+		for (int i = 0; i < 200 && w.secondary.target != kNoLockTarget; ++i) {
+			update({});
+		}
+		REQUIRE(w.secondary.target == kNoLockTarget);
+		CHECK((seen.back() == LockWarning::LockedLost || seen.back() == LockWarning::LockingLost));
+		CHECK(std::count(seen.begin(), seen.end(), LockWarning::LockedLost) +
+						std::count(seen.begin(), seen.end(), LockWarning::LockingLost) ==
+				1);
+		def.warn_vehicles = false;
+		w = WeaponLockState();
+		CHECK(update(with) == 0u);
+	}
+
 	TEST_CASE(
 			"lock: R-G5 and R3-G5 E candidates: inside AcceptanceAngle and RayLength, beyond 10 m, in front, of "
 			"another team, occupied or LockOnEmptyVehicles, a signature above 1e-6 for the zoom level's LockType; the "

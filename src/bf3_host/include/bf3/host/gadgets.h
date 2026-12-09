@@ -32,7 +32,13 @@ struct GadgetStats {
 	uint64_t painted_candidates = 0;
 	uint64_t radar_sweeps = 0;
 	uint64_t sweep_hits = 0;
+	std::array<uint64_t, 5> lock_warnings{};
 	sim::weapons::GadgetFieldStats field;
+};
+
+struct LockWarned {
+	sim::weapons::LockWarningEvent event;
+	uint8_t player = 0;
 };
 
 struct LevelVehicleKind;

@@ -1313,7 +1313,31 @@ net::VehicleWire ServerVehicles::wire_of(size_t p_vehicle, const sim::VehicleSta
 	w.condition = uint8_t(v.health.condition);
 	w.burning = vehicle_burning(kind.damage, v.health);
 	w.exploded = v.health.exploded;
+	w.lock_warning = v.lock_warning;
 	return w;
+}
+
+// SOURCE: notes R16-GD-lock B checker (each update a locking weapon raises OnLockingWarning or OnLockedWarning on its
+// target) and R12-VS-triggers Rule 2d (state 1 requests Locking, 2 Locked, renewed while the requests keep coming).
+// INFERRED: the target vehicle carries the highest warning raised on it this tick to its clients. Settle: a note on
+// how the warning events reach the target's client.
+void ServerVehicles::set_lock_warnings(std::span<const LockWarned> p_warnings) {
+	for (ServerVehicle &v : vehicles_) {
+		v.lock_warning = 0;
+	}
+	for (const LockWarned &w : p_warnings) {
+		if (w.event.target < sim::vehicles::kVehicleTargetIdBase) {
+			continue;
+		}
+		const size_t i = w.event.target - sim::vehicles::kVehicleTargetIdBase;
+		if (i >= vehicles_.size() || !vehicles_[i].live) {
+			continue;
+		}
+		const uint8_t level = w.event.kind == sim::weapons::LockWarning::Locked
+				? 2
+				: (w.event.kind == sim::weapons::LockWarning::Locking ? 1 : 0);
+		vehicles_[i].lock_warning = std::max(vehicles_[i].lock_warning, level);
+	}
 }
 
 // SOURCE: notes M-CQ1 1 and its checker (an occupant is tested at the vehicle's own x and z, y raised by the centre

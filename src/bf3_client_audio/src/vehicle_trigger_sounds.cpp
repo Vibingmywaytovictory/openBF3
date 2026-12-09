@@ -138,8 +138,87 @@ void VehicleTriggerSounds::step(MixerCore &r_mixer, std::span<const host::Presen
 	}
 	view_camera_ = own ? p_view.own_camera : core::gameplay::kNoVehicleCamera;
 	view_alternate_ = alternate;
+	step_warnings(r_mixer, p_vehicles, p_level, p_assets, p_view, p_frame);
 	std::erase_if(impacts_, [](const Placed &p) { return p.handle == kNoInstance; });
 	stats_.live = uint32_t(impacts_.size()) + (view_handle_ != kNoInstance ? 1u : 0u);
+}
+
+// SOURCE: notes R12-VS-triggers Rule 2 (slots 2 Locking and 3 Locked: a live request restarts its slot for 0.5 s,
+// spawned at the warning component only while a local player sits in the vehicle, stopped when the timer runs out).
+// INFERRED: of the two live requests the Locked one is chosen (its value is the larger). Settle: R12-VS-triggers
+// Rule 2d's request value for the lock states.
+// STAND-IN: the slot plays at the hull's origin, where Rule 2b places it at the warning component's transform.
+// Settle: the WarningSystemComponentData transform in the vehicle's component tree.
+void VehicleTriggerSounds::step_warnings(MixerCore &r_mixer, std::span<const host::PresentedVehicle> p_vehicles,
+		const host::LevelVehicles &p_level, const VehicleAudioAssets &p_assets, const VehicleTriggerView &p_view,
+		uint64_t p_frame) {
+	const std::optional<host::PresentedSeat> own = host::vehicle_seat_of(p_vehicles, p_view.own_slot);
+	const host::PresentedVehicle *vehicle = nullptr;
+	for (const host::PresentedVehicle &v : p_vehicles) {
+		vehicle = own && v.spawner == own->spawner ? &v : vehicle;
+	}
+	const uint32_t key =
+			vehicle != nullptr ? (uint32_t(vehicle->spawner) << 8) | vehicle->generation : uint32_t(UINT32_MAX);
+	const auto stop = [&](WarningSlot &r_slot) {
+		if (r_slot.handle != kNoInstance) {
+			stats_.push_failures += pool_.stop(r_mixer, r_slot.handle) ? 0 : 1;
+			r_slot.handle = kNoInstance;
+			++stats_.warnings_stopped;
+		}
+		r_slot.timer = 0.0f;
+	};
+	if (key != warning_vehicle_) {
+		for (WarningSlot &s : warnings_) {
+			stop(s);
+			s.request = 0.0f;
+		}
+		warning_vehicle_ = key;
+	}
+	stats_.warning_playing = 0;
+	if (vehicle == nullptr || vehicle->spawner >= p_level.spawners.size()) {
+		return;
+	}
+	const uint16_t kind = p_level.spawners[vehicle->spawner].kind;
+	if (kind >= p_assets.warning_programs.size()) {
+		return;
+	}
+	const float dt = std::isfinite(p_view.dt) ? std::max(p_view.dt, 0.0f) : 0.0f;
+	for (WarningSlot &s : warnings_) {
+		s.request -= dt;
+	}
+	if (vehicle->lock_warning == 1 || vehicle->lock_warning == 2) {
+		warnings_[vehicle->lock_warning - 1u].request = kWarningRequestSeconds;
+	}
+	const int chosen = warnings_[1].request > 0.0f ? 1 : (warnings_[0].request > 0.0f ? 0 : -1);
+	const sim::VehicleModel *model = p_level.kinds[kind].model.get();
+	EmitterState e;
+	const core::Transform rot = core::Transform::from_rotation_translation(vehicle->rotation, core::Vec3{});
+	e.position = model != nullptr ? core::vec::sub(vehicle->com_position, rot.transform_vector(model->center_of_mass))
+								  : vehicle->com_position;
+	e.forward = rot.forward;
+	e.velocity = vehicle->linear_velocity;
+	if (chosen >= 0) {
+		WarningSlot &s = warnings_[size_t(chosen)];
+		s.timer = kWarningSlotSeconds;
+		const uint16_t program = p_assets.warning_programs[kind][size_t(chosen)];
+		if (s.handle == kNoInstance && program != kNoVehicleProgram) {
+			s.handle = play(r_mixer, program, e, p_view.listener, 0, 0.0f, p_frame);
+			stats_.warnings_started[size_t(chosen)] += s.handle != kNoInstance ? 1u : 0u;
+		}
+	}
+	for (size_t i = 0; i < warnings_.size(); ++i) {
+		WarningSlot &s = warnings_[i];
+		if (s.handle == kNoInstance) {
+			continue;
+		}
+		stats_.push_failures += pool_.set_emitter(r_mixer, s.handle, e) ? 0 : 1;
+		s.timer -= dt;
+		if (s.timer <= 0.0f) {
+			stop(s);
+			continue;
+		}
+		stats_.warning_playing = uint8_t(i + 2u);
+	}
 }
 
 void VehicleTriggerSounds::on_cut(const MixerCutEvent &p_event) {
@@ -158,6 +237,12 @@ void VehicleTriggerSounds::on_cut(const MixerCutEvent &p_event) {
 		view_handle_ = kNoInstance;
 		++stats_.releases;
 	}
+	for (WarningSlot &s : warnings_) {
+		if (s.handle == p_event.handle && s.handle != kNoInstance) {
+			s.handle = kNoInstance;
+			++stats_.releases;
+		}
+	}
 }
 
 void VehicleTriggerSounds::stop_all(MixerCore &r_mixer) {
@@ -167,6 +252,11 @@ void VehicleTriggerSounds::stop_all(MixerCore &r_mixer) {
 	impacts_.clear();
 	health_.clear();
 	view_handle_ = kNoInstance;
+	for (WarningSlot &s : warnings_) {
+		stats_.push_failures += s.handle != kNoInstance && !pool_.stop(r_mixer, s.handle) ? 1 : 0;
+		s = WarningSlot{};
+	}
+	warning_vehicle_ = UINT32_MAX;
 }
 
 }

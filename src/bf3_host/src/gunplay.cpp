@@ -1344,6 +1344,10 @@ std::vector<sw::SweepHit> Gunplay::take_sweep_hits() {
 	return impl_->gadgets->take_sweep_hits();
 }
 
+std::vector<LockWarned> Gunplay::take_lock_warnings() {
+	return impl_->gadgets->take_lock_warnings();
+}
+
 std::span<const sw::BlastReachEvent> Gunplay::tick_spot_reach() const {
 	return impl_->tick_spot_reach;
 }

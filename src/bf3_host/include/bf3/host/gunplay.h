@@ -255,6 +255,7 @@ public:
 	uint64_t deployables_revision() const;
 	const GadgetStats &gadget_stats() const;
 	std::vector<sim::weapons::SweepHit> take_sweep_hits();
+	std::vector<LockWarned> take_lock_warnings();
 	std::span<const sim::weapons::BlastReachEvent> tick_spot_reach() const;
 	std::optional<sim::Vec3> squad_beacon(uint8_t p_slot, uint8_t p_team) const;
 	uint8_t team(uint8_t p_slot) const;

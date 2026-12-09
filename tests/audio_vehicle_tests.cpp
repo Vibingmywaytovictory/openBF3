@@ -3404,6 +3404,12 @@ TEST_SUITE("audio-vehicles-census") {
 					"on the local occupant's health drop (R12-VS-triggers Rule 1; its orientation a STAND-IN)" },
 			{ "CameraComponentSoundData.",
 					"on the alternate-view toggle (R12-VS-triggers Rule 4; the dispatch per zoom toggle INFERRED)" },
+			{ "WarningSystemComponentData.LockingWarnSoundEffect",
+					"while an enemy locking weapon's OnLockingWarning reaches the local occupant (R16-GD-lock B, "
+					"R12-VS-triggers Rule 2; the transport INFERRED)" },
+			{ "WarningSystemComponentData.LockedWarnSoundEffect",
+					"while an enemy locking weapon's OnLockedWarning reaches the local occupant (R16-GD-lock B, "
+					"R12-VS-triggers Rule 2; the transport INFERRED)" },
 		};
 		// SOURCE: notes R12-VS-triggers "Not found" and Checker (the open items each warning slot and the stance sound
 		// wait on).
@@ -3413,10 +3419,7 @@ TEST_SUITE("audio-vehicles-census") {
 			{ "WarningSystemComponentData.AimWarnSoundEffect", "R12-VS-triggers Rule 2: the Aim source not found" },
 			{ "WarningSystemComponentData.MissileWarnSoundEffect",
 					"R12-VS-triggers Rule 2: the slot spawn helper unconfirmed; no client missile state" },
-			{ "WarningSystemComponentData.LockingWarnSoundEffect",
-					"R12-VS-triggers Rule 2: the lock-state producer not found" },
-			{ "WarningSystemComponentData.LockedWarnSoundEffect",
-					"R12-VS-triggers Rule 2: the lock-state producer not found" },
+
 		};
 		const char *levels[] = { "MP_001", "MP_003", "MP_007", "MP_011", "MP_012", "MP_013", "MP_017", "MP_018",
 			"XP1_001", "XP1_002", "XP1_003", "XP1_004", "XP3_Desert", "XP3_Alborz", "XP3_Shield", "XP3_Valley",
@@ -3528,6 +3531,13 @@ TEST_SUITE("audio-vehicles-census") {
 						}
 						if (p_field.field == "VehicleSoundData.BulletImpact") {
 							return assets->bullet_impact_program[k] != ba::kNoVehicleProgram ? how : nullptr;
+						}
+						if (p_field.field.rfind("WarningSystemComponentData.", 0) == 0) {
+							const size_t slot =
+									p_field.field == "WarningSystemComponentData.LockedWarnSoundEffect" ? 1 : 0;
+							const uint16_t p = assets->warning_programs[k][slot];
+							return p != ba::kNoVehicleProgram && assets->programs[p]->name == p_field.patch ? how
+																											: nullptr;
 						}
 						const bool alternate = p_field.field == "CameraComponentSoundData.SwitchToAlternateViewSound";
 						for (const ba::VehicleViewSounds &v : assets->view_sounds[k]) {
@@ -3790,6 +3800,62 @@ TEST_SUITE("audio-vehicles-triggers") {
 				"audio.vehicles.triggers: M1A2 full health %.0f HP; %llu BulletImpact sounds, the last for %.1f HP\n",
 				double(full), (unsigned long long)rig.triggers->stats().bullet_impacts,
 				double(rig.triggers->stats().last_impact_hp));
+		check_unchanged(*f);
+	}
+
+	TEST_CASE(
+			"R12-VS-triggers Rule 2 and R16-GD-lock B: an enemy lock on the M1A2 plays warning_missile_tracking while "
+			"its Locking requests arrive, warning_missile_locked once it locks, both end within 1 s of the last "
+			"request; the same lock with the player outside plays nothing") {
+		VehicleFixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
+		const std::optional<uint16_t> kind = kind_of(*f->level, "vehicles/m1a2/m1abrams");
+		REQUIRE(kind.has_value());
+		const std::optional<uint16_t> spawner = spawner_of(*f->level, *kind);
+		REQUIRE(spawner.has_value());
+		REQUIRE(*kind < f->assets.warning_programs.size());
+		const std::array<uint16_t, 2> programs = f->assets.warning_programs[*kind];
+		REQUIRE(programs[0] != ba::kNoVehicleProgram);
+		REQUIRE(programs[1] != ba::kNoVehicleProgram);
+		CHECK(f->assets.programs[programs[0]]->name.find("warning_missile_tracking") != std::string::npos);
+		CHECK(f->assets.programs[programs[1]]->name.find("warning_missile_locked") != std::string::npos);
+		TriggerRig rig(*f);
+		host::PresentedVehicle v = parked(*f->level, *spawner);
+		v.occupants[0] = 7;
+		const float dt = float(kFrames) / float(ba::kMixRate);
+		ba::VehicleTriggerView inside = trigger_view(v, 7);
+		inside.dt = dt;
+		ba::VehicleTriggerView outside = trigger_view(v, 9);
+		outside.dt = dt;
+		const auto frames = [&](uint8_t p_warning, float p_seconds, const ba::VehicleTriggerView &p_view) {
+			v.lock_warning = p_warning;
+			for (float t = 0.0f; t < p_seconds; t += dt) {
+				rig.frame(*f, v, p_view);
+			}
+		};
+		frames(1, 1.0f, outside);
+		CHECK(rig.triggers->stats().warnings_started[0] == 0);
+		frames(0, 1.5f, outside);
+		frames(1, 1.0f, inside);
+		CHECK(rig.triggers->stats().warnings_started[0] >= 1);
+		CHECK(rig.triggers->stats().warnings_started[1] == 0);
+		CHECK(rig.triggers->stats().warning_playing == 2);
+		frames(2, 1.0f, inside);
+		CHECK(rig.triggers->stats().warnings_started[1] >= 1);
+		CHECK(rig.triggers->stats().warning_playing == 3);
+		frames(0, 0.4f, inside);
+		CHECK(rig.triggers->stats().warning_playing == 3);
+		frames(0, 0.7f, inside);
+		CHECK(rig.triggers->stats().warning_playing == 0);
+		const std::vector<std::string> requests = rig.requests();
+		REQUIRE_FALSE(requests.empty());
+		CHECK(requests.front() == f->assets.programs[programs[0]]->name);
+		CHECK(requests.back() == f->assets.programs[programs[1]]->name);
+		std::printf("audio.vehicles.triggers: lock warnings: %llu tracking and %llu locked starts, %zu requests\n",
+				(unsigned long long)rig.triggers->stats().warnings_started[0],
+				(unsigned long long)rig.triggers->stats().warnings_started[1], requests.size());
 		check_unchanged(*f);
 	}
 

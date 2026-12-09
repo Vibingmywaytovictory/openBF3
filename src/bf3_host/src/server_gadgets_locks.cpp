@@ -90,6 +90,7 @@ bool ServerGadgets::aim_lock(uint8_t p_slot, uint8_t p_team, uint16_t p_def, uin
 		lock_defs_[p_slot] = p_def;
 	}
 	const bool was = state.locked();
+	const sw::WeaponLockState before = state;
 	sw::LockAim aim;
 	aim.origin = p_eye;
 	aim.forward = p_forward;
@@ -102,6 +103,17 @@ bool ServerGadgets::aim_lock(uint8_t p_slot, uint8_t p_team, uint16_t p_def, uin
 	stats_.lock_candidates += s.candidates;
 	stats_.lock_rays += s.rays;
 	stats_.locks_gained += !was && state.locked() ? 1u : 0u;
+	const sw::LockingSimDef &locking = table_->def(p_def, p_variant).locking;
+	// SOURCE: notes R16-GD-lock B checker (the warning hook runs in the homing tracking update, IsHoming weapons only,
+	// and its events carry the weapon's player).
+	if (locking.homing && lock_warnings_.size() < kMaxLockWarnings) {
+		std::array<sw::LockWarningEvent, 2> events{};
+		const size_t n = sw::lock_warnings(locking, before, state, events);
+		for (size_t i = 0; i < n; ++i) {
+			lock_warnings_.push_back(LockWarned{ events[i], p_slot });
+			++stats_.lock_warnings[size_t(events[i].kind)];
+		}
+	}
 	return state.locked();
 }
 

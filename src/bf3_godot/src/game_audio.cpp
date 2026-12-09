@@ -509,6 +509,7 @@ void Bf3GameAudio::step(const GameFrame &p_frame, std::span<const fx::ImpactSoun
 			trigger_view.own_slot = p_frame.own_slot;
 			trigger_view.own_camera = p_frame.own_vehicle_camera;
 			trigger_view.own_alternate_view = p_frame.own_vehicle_alternate_view;
+			trigger_view.dt = float(p_frame.dt);
 			m.vehicle_triggers->step(
 					*m.mixer, presented, *m.level_vehicles, *m.vehicle_assets, trigger_view, m.clock->earliest_frame());
 		}

@@ -1009,6 +1009,7 @@ struct VehicleWire {
 	uint8_t condition = 0;
 	bool burning = false;
 	bool exploded = false;
+	uint8_t lock_warning = 0;
 
 	bool operator==(const VehicleWire &) const = default;
 };

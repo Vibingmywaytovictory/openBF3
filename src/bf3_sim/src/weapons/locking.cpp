@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <optional>
 
 namespace bf3::sim::weapons {
 
@@ -181,6 +182,65 @@ void step_lock(const LockingControllerSimDef &p_def, LockState &r_state, const L
 	} else {
 		r_state.locked = false;
 	}
+}
+
+// SOURCE: notes R16-GD-lock B checker (controller state 0 idle, 1 locking, 2 locked).
+uint8_t lock_code(const LockState &p_state) {
+	return p_state.target == kNoLockTarget ? 0 : (p_state.locked ? 2 : 1);
+}
+
+namespace {
+
+std::optional<LockWarningEvent> warning_of(const LockState &p_before, const LockState &p_after) {
+	const uint8_t now = lock_code(p_after), was = lock_code(p_before);
+	// INFERRED: a controller that dropped its target warns the target it held before (Lost events need one).
+	// Settle: notes R16-GD-lock B (which target the hook names when the controller has none).
+	const uint32_t target = p_after.target != kNoLockTarget ? p_after.target : p_before.target;
+	if (target == kNoLockTarget) {
+		return std::nullopt;
+	}
+	if (now == 1) {
+		return LockWarningEvent{ target, LockWarning::Locking };
+	}
+	if (now == 2) {
+		return LockWarningEvent{ target, LockWarning::Locked };
+	}
+	if (was == 1) {
+		return LockWarningEvent{ target, LockWarning::LockingLost };
+	}
+	if (was == 2) {
+		return LockWarningEvent{ target, LockWarning::LockedLost };
+	}
+	return std::nullopt;
+}
+
+}
+
+// SOURCE: notes R16-GD-lock B checker (each update, per controller on a WarnLock-class target: 1 Locking, 2 Locked,
+// 1 or 2 to 0 the Lost events; primary skipped idle beside an active secondary, secondary on a shared target).
+size_t lock_warnings(const LockingSimDef &p_def, const WeaponLockState &p_before, const WeaponLockState &p_after,
+		std::span<LockWarningEvent, 2> r_out) {
+	if (!p_def.present || !p_def.warn_vehicles) {
+		return 0;
+	}
+	size_t n = 0;
+	const bool primary_idle = lock_code(p_after.primary) == 0;
+	const bool secondary_active = lock_code(p_after.secondary) != 0;
+	const bool primary_skipped =
+			primary_idle && secondary_active && p_before.primary.target == p_after.secondary.target;
+	const bool secondary_skipped =
+			p_after.primary.target != kNoLockTarget && p_after.primary.target == p_after.secondary.target;
+	if (!primary_skipped) {
+		if (const std::optional<LockWarningEvent> e = warning_of(p_before.primary, p_after.primary)) {
+			r_out[n++] = *e;
+		}
+	}
+	if (!secondary_skipped) {
+		if (const std::optional<LockWarningEvent> e = warning_of(p_before.secondary, p_after.secondary)) {
+			r_out[n++] = *e;
+		}
+	}
+	return n;
 }
 
 // INFERRED: the weapon is locked when its LockingController or its SecondaryLockingController is.

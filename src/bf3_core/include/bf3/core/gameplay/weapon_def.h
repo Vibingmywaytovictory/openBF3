@@ -249,6 +249,7 @@ struct LockingWeapon {
 	bool is_homing = false;
 	bool laser_painter = false;
 	float time_object_is_painted = 0;
+	std::string warn_lock;
 	LockingController primary;
 	LockingController secondary;
 };

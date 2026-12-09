@@ -419,6 +419,7 @@ void io_def(IO &io, WeaponDef &d) {
 	io.v(d.locking.is_homing);
 	io.v(d.locking.laser_painter);
 	io.v(d.locking.time_object_is_painted);
+	io.v(d.locking.warn_lock);
 	io_locking_controller(io, d.locking.primary);
 	io_locking_controller(io, d.locking.secondary);
 }
