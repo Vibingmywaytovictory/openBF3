@@ -36,7 +36,7 @@ bf3_sim      -> Jolt, Recast, Detour (hidden behind *_internal.h; no engine type
   |  bf3_sim_harness           gate code over bf3_sim (logic harness, vehicle courses and replays, shooting range,
   |                            weapon checks and W4 tables, nav input check, vault spots); tests, tools and the checks link it
   |  bf3_present               presentation PODs: PresentEvent and its ring, PresentClock, presented soldiers and
-  |    ^                       weapons, effect seeds
+  |    ^                       weapons, effect seeds, hit records and the hit-reaction inputs (`hit_reactions.cpp`)
   |    |
   |  bf3_fx bf3_audio          effects compiler and particle simulator; mixer core, DSP, patches, routing
   |                            (both link only bf3_present and bf3_core; bf3_host links bf3_present too)

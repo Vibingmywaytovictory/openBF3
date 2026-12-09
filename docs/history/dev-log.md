@@ -4106,3 +4106,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Weapons data: the soldier capsules carry their AnimationHitReactionType number and the projectiles their HitReactionWeaponType, both read from the install as enum values (weapon blob format 10, converter 11); core.gameplay.weapons checks Metro's against notes R16-SM-hitreact and R16-RQ-impacttype.
 * Net: protocol 25 carries each hit's damage kind, its capsule's hit-reaction bone, its projectile's impact type and the unit damage direction; the client packs them into the Hit event as a present::HitRecord.
 * Audio: the own-hit BulletImpact sound starts only for bullet hits, at the hit point, facing the bullet's travel (notes R16-WH-shake B); blasts start none.
+* Soldiers: the hit-reaction inputs (notes R16-SM-hitreact A as its checker corrects it) are filled every frame for the own soldier and the presented others from the Hit events; no animation graph reads them yet.

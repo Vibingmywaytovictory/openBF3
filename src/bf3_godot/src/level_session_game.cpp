@@ -1191,6 +1191,12 @@ void step_game_parts(Node3D &r_parent, GameState &r_game, const host::Presentati
 				vo.event_tags.data(), std::min<size_t>(vo.event_tag_count, vo.event_tags.size()));
 		mf.own_steps_animated = vo.loco_tagged;
 	}
+	{
+		std::array<host::PresentedSoldier, bf3::net::kMaxSlots + 1> everyone{};
+		r_game.hit_reactions.begin_frame();
+		r_game.hit_reactions.on_events(
+				mf.events, std::span<const host::PresentedSoldier>(everyone.data(), soldiers_with_own(mf, everyone)));
+	}
 
 	Camera3D *active = p_camera;
 	if (Viewport *vp = r_parent.get_viewport()) {

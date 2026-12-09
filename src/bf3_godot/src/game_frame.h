@@ -62,4 +62,22 @@ struct GameFrame {
 	const sim::CollisionWorld *world = nullptr;
 };
 
+inline size_t soldiers_with_own(const GameFrame &p_frame, std::span<host::PresentedSoldier> r_out) {
+	size_t n = 0;
+	for (const host::PresentedSoldier &s : p_frame.others) {
+		if (n < r_out.size()) {
+			r_out[n++] = s;
+		}
+	}
+	if (p_frame.frame != nullptr && p_frame.frame->valid && p_frame.own_slot != 0xFF && n < r_out.size()) {
+		const sim::SoldierState &o = p_frame.frame->own_curr;
+		host::PresentedSoldier &s = r_out[n++];
+		s.slot = p_frame.own_slot;
+		s.position = o.position;
+		s.velocity = o.velocity;
+		s.yaw = sim::yaw_radians(o.yaw);
+		s.pose = o.pose;
+	}
+	return n;
+}
 }

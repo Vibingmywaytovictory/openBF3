@@ -38,6 +38,7 @@
 #include "bf3/host/hud_feed.h"
 #include "bf3/host/loadout.h"
 #include "bf3/host/presentation_weapon.h"
+#include "bf3/present/hit_reactions.h"
 #include "bf3/render/viewmodel_set.h"
 #include "bf3/sim/collision_world.h"
 
@@ -166,6 +167,7 @@ struct GameState {
 	std::vector<bf3::core::gameplay::WeaponAiming> def_aiming;
 	double vm_release_end_seen = -1;
 	float shake_factor = 0.0f;
+	bf3::present::HitReactions hit_reactions;
 	bool slot_selectable(const bf3::net::WeaponSlotWire &p_slot) const;
 	void want_catalog_weapons(std::span<const uint16_t> p_defs);
 	std::unique_ptr<bf3::sim::CollisionWorld> world;
