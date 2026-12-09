@@ -4126,3 +4126,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Ragdolls: the level bodies in the ragdoll world keep Jolt's default friction, now tagged STAND-IN; a body that slides far after its hand-over rests on it.
 * Ragdolls: the crowd's hand-over comment cites R5-DT2 B1 as its checker corrected it (the pose is followed while the weight is 0; the velocities go in once when it first rises).
 * Weapons: the soldier, weapon and aiming readers take SupportedShootingCommonData, BreathControlData, MeleeEntityCommonData, AimSteadiness, the zoom levels' sway multipliers, AltDeployId and MeleeWeaponData's two flags (weapon blob format 11, converter 12).
+* Weapons: a switch between two weapons sharing an AltDeployId (a rifle and its underslung launcher) takes the new weapon's AltDeployTime; the crowd's WeaponStates[0] stand-in is narrowed to the C4.

@@ -574,13 +574,20 @@ void step_soldier_weapons(const WeaponTable &p_table, SoldierWeaponsState &r_sta
 			if (valid(to)) {
 				WeaponSlotState &from = r_state.slots[r_state.active];
 				const uint8_t trigger = uint8_t(from.flags & slot_flags::kTriggerDown);
+				int32_t from_alt_id = -1;
 				if (valid(from)) {
-					leave_slot(io, r_state.active, from, p_table.def(from.def, from.variant), io.t0);
+					const WeaponSimDef &from_def = p_table.def(from.def, from.variant);
+					from_alt_id = from_def.alt_deploy_id;
+					leave_slot(io, r_state.active, from, from_def, io.t0);
 				}
 				r_state.active = io.in.select_slot;
 				to.phase = WeaponPhase::Deploying;
 				to.phase_start = io.t0;
-				to.phase_end = io.t0 + p_table.def(to.def, to.variant).deploy_time;
+				const WeaponSimDef &to_def = p_table.def(to.def, to.variant);
+				// INFERRED: R16-WH-underslung C2's passed id (AltDeployTime when it is not -1 and equals the weapon's
+				// own) is the previous weapon's AltDeployId. Settle: R16-WH-underslung C2.
+				const bool alt = from_alt_id != -1 && from_alt_id == to_def.alt_deploy_id;
+				to.phase_end = io.t0 + (alt ? to_def.alt_deploy_time : to_def.deploy_time);
 				to.burst_left = 0;
 				to.flags = uint8_t((to.flags & ~(slot_flags::kTriggerDown | slot_flags::kPressPending | slot_flags::kReleasePending)) | trigger);
 				timed(io, io.t0, weapon_events::kDeployStarted, r_state.active);

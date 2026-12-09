@@ -66,7 +66,8 @@ core::Result<uint32_t> weapon_ant_ref(const core::EbxInstance &p_data, const std
 }
 
 std::string mesh_3p(const core::EbxLibrary &p_library, const core::EbxInstance &p_data) {
-	// STAND-IN: the 3p mesh, reload clip and AntRef come from WeaponStates[0] only. Settle: weapon state switching built.
+	// STAND-IN: WeaponStates[0] gives the 3p mesh, reload clip and AntRef; only the C4 has a second state (notes
+	// R16-WH-underslung A, an underslung launcher is its own weapon). Settle: the C4's EIAZoom state switch built.
 	const std::optional<core::EbxValue> state = p_data.get_path("WeaponStates[0]");
 	if (!state) {
 		return {};

@@ -170,6 +170,8 @@ struct WeaponSimDef {
 	bool hold_off_reload_until_fire_release = false;
 
 	SimTime deploy_time = 0;
+	SimTime alt_deploy_time = 0;
+	int32_t alt_deploy_id = -1;
 	SimTime zoom_blocked_after_deploy = 0;
 
 	std::array<std::array<SwayState, 2>, 3> sway{};

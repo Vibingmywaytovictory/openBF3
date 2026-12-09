@@ -316,6 +316,61 @@ TEST_SUITE("weapons") {
 	}
 }
 
+TEST_SUITE("weapons") {
+	TEST_CASE("sim.weapons: the M16A4 and its underslung M320 share an AltDeployId, so a switch between them takes "
+			  "AltDeployTime") {
+		WeaponsInstall *w = weapons_install();
+		if (w == nullptr) {
+			return;
+		}
+		std::vector<core::gameplay::WeaponDef> defs;
+		for (const char *v : { "weapons/m16a4/u_m16a4", "weapons/m16a4/u_m16a4_m320_he", "weapons/knife/u_knife",
+					 "weapons/m16a4/u_m16a4_m26_slug" }) {
+			const core::Result<core::gameplay::WeaponDef> d = w->weapons.catalog->resolve(v);
+			REQUIRE_MESSAGE(d.ok(), (d.ok() ? std::string() : d.error().message));
+			defs.push_back(*d);
+		}
+		CHECK(defs[0].alt_deploy_id == 1);
+		CHECK(defs[1].alt_deploy_id == 1);
+		CHECK(defs[2].alt_deploy_id == -1);
+		CHECK(defs[3].alt_deploy_id == 1);
+		CHECK(defs[0].deploy_time == 0.67f);
+		CHECK(defs[0].alt_deploy_time == 0.5f);
+		CHECK(defs[1].deploy_time == 0.55f);
+		CHECK(defs[1].alt_deploy_time == 0.55f);
+		CHECK(defs[3].alt_deploy_time == 2.0f);
+		CHECK(defs[1].fire.magazine_capacity == 1);
+		CHECK(defs[1].fire.number_of_magazines == 4);
+		const core::Result<std::shared_ptr<const WeaponTable>> table =
+				make_weapon_table(defs, w->weapons.materials, install_table_options(w->weapons, Mechanics{}, false));
+		REQUIRE(table.ok());
+		SoldierWeaponsState st;
+		const std::vector<uint16_t> loadout{ 0, 1, 2 };
+		REQUIRE(spawn_soldier_weapons(st, **table, loadout, 0, 0).ok());
+		WeaponContext ctx;
+		WeaponTickOutput out;
+		const auto deploy_seconds = [&](uint8_t p_slot) {
+			for (int i = 0; i < 120; ++i) {
+				Command c;
+				c.tick = st.tick + 1;
+				c.buttons = with_weapon_input(0, WeaponInput{});
+				step_soldier_weapons(**table, st, c, ctx, 1, out);
+			}
+			Command c;
+			c.tick = st.tick + 1;
+			c.buttons = with_weapon_input(0, WeaponInput{ .select_slot = p_slot });
+			step_soldier_weapons(**table, st, c, ctx, 1, out);
+			REQUIRE(st.active == p_slot);
+			return double(st.current().phase_end - st.current().phase_start) / double(kTimeUnitsPerSecond);
+		};
+		CHECK(deploy_seconds(1) == doctest::Approx(0.55));
+		CHECK(deploy_seconds(0) == doctest::Approx(0.5));
+		CHECK(deploy_seconds(2) == doctest::Approx(defs[2].deploy_time));
+		CHECK(deploy_seconds(0) == doctest::Approx(0.67));
+		check_install_unchanged(*w);
+	}
+}
+
 TEST_SUITE("weapons-fuzz") {
 	TEST_CASE("sim.weapons.fuzz: mutated synthetic blobs (no data)") {
 		const auto materials = std::make_shared<const SurfaceMaterialTable>();
