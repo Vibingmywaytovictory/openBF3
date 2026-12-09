@@ -408,4 +408,67 @@ TEST_SUITE("weapons-range") {
 		CHECK(blasted);
 		check_install_unchanged(*w);
 	}
+
+	TEST_CASE(
+			"sim.weapons.range: R-A4 TV4, each penetrated panel's own hit carries the bullet's scale from before that "
+			"panel's DamagePenetrationMultiplier") {
+		WeaponsInstall *w = weapons_install();
+		if (w == nullptr) {
+			return;
+		}
+		const std::shared_ptr<const WeaponTable> t = range_table(*w);
+		const SurfaceMaterialTable &mt = *w->weapons.materials;
+		const uint8_t bullet = t->defs[id(kM16A3)].projectile.property;
+		std::optional<uint32_t> panel;
+		float factor = 1.0f;
+		for (uint32_t i = 0; i < uint32_t(mt.grid_pair_count()) && !panel; ++i) {
+			const SurfacePair p = mt.static_pair(i);
+			const core::gameplay::DamageRelation rel = mt.relation(bullet, p.property);
+			if (p.resolved && p.penetrable && rel.present && !(rel.has_penetration && rel.never_penetrate) &&
+					rel.penetration_multiplier != 1.0f) {
+				panel = i;
+				factor = rel.penetration_multiplier;
+			}
+		}
+		REQUIRE(panel.has_value());
+		const float eye = w->weapons.stand_eye_height;
+		const std::vector<float> walls{ 5.0f, 8.0f };
+		const std::vector<StaticTriangle> tris = range_wall_triangles(walls, eye, 3'500.0f, 150.0f, 20.0f, *panel);
+		core::Result<std::shared_ptr<const StaticWorldShapes>> shapes =
+				build_static_world(std::span<const StaticTriangle>(tris));
+		REQUIRE_MESSAGE(shapes.ok(), (shapes.ok() ? std::string() : shapes.error().message));
+		core::Result<std::unique_ptr<CollisionWorld>> world = CollisionWorld::create(*shapes);
+		REQUIRE_MESSAGE(world.ok(), (world.ok() ? std::string() : world.error().message));
+		RangeLane lane;
+		lane.feet = { 0, 0, 0 };
+		lane.eye = { 0, eye, 0 };
+		lane.yaw = 0;
+		lane.length = 500.0f;
+		RangeScenario s;
+		s.weapon = id(kM16A3);
+		s.targets = { { 20.0f, Pose::Stand, HitZone::Chest } };
+		s.script = FireScript::Tap;
+		s.ticks = 30;
+		s.exact_aim = true;
+		const RangeResult r = range(*t, **world, *w, lane, s);
+		REQUIRE_FALSE(r.shots.empty());
+		std::vector<ImpactEvent> passed;
+		for (const ImpactEvent &e : r.impacts) {
+			if (e.kind == ImpactKind::Static && e.penetrated && e.shot_index == r.shots[0].shot_index) {
+				passed.push_back(e);
+			}
+		}
+		std::printf("TV4 M16A3 through two panels of pair %u (multiplier %.3f): %zu penetrated hits", *panel,
+				double(factor), passed.size());
+		for (const ImpactEvent &e : passed) {
+			std::printf(", z %.2f scale %.4f", double(e.position[2]), double(e.penetration));
+		}
+		std::printf("\n");
+		REQUIRE(passed.size() == 2);
+		CHECK(passed[0].penetration == 1.0f);
+		CHECK(passed[1].penetration == factor);
+		REQUIRE_FALSE(r.damage.empty());
+		CHECK(r.damage[0].penetration == factor * factor);
+		check_install_unchanged(*w);
+	}
 }

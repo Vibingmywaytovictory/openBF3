@@ -4076,3 +4076,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Trees: host.trees.game drives a tank into an MP_007 tree through a GameServer's vehicle contacts before and after in-place round restarts, and breaks a beech with a tank shell's direct hit.
 * Trees: godot.trees_break shells an open-ground stand (7 breaks with the shot beech) and frames its stumps and beech 1373's felled crown instead of the inside of a rock.
 * Godot: the trees report lists each broken tree's part with its state, place, distance from its base and tilt.
+* Sim: a penetrated surface's own impact carries the bullet's damage scale from before that surface's DamagePenetrationMultiplier (notes R-A4 rule 3, TV4); sim.weapons.range fires an M16A3 through two penetrable panels.

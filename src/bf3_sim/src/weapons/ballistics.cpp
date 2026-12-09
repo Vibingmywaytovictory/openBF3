@@ -307,12 +307,13 @@ SegResult test_segment(Env &r_env, Projectile &r_p, const ProjectileSimDef &p_d,
 			} else {
 				++r_env.out.penetrations;
 				++r_p.passes;
-				r_p.damage_scale *= factor;
 				const SimTime t = p_t0 + SimTime(std::llround(f * double(p_t1 - p_t0)));
 				ImpactEvent e = impact_of(r_p, ImpactKind::Static, t, add(p_a, scale(seg, f)), h.normal, r_p.velocity);
 				describe_static(r_env, r_p, h, e);
 				e.penetrated = true;
 				r_env.out.impacts.push_back(e);
+				// SOURCE: notes R-A4 3 and TV4: a hit uses the running scale, and its multiplier scales the next hit.
+				r_p.damage_scale *= factor;
 			}
 			base = std::min(1.0, f + kRecastSkip / seg_len);
 			if (base >= 1.0) {
