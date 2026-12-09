@@ -92,6 +92,15 @@ struct DetonationEvent {
 	bool timeout = false;
 };
 
+struct BlastReachEvent {
+	uint32_t player_slot = 0;
+	uint32_t shot_index = 0;
+	uint16_t def = kNoWeapon;
+	uint8_t variant = 0;
+	bool dud = false;
+	uint32_t target = 0;
+};
+
 struct BallisticsLimits {
 	size_t max_projectiles = 8192;
 	uint8_t max_recasts = 8;
@@ -105,6 +114,7 @@ struct ProjectileStepOutput {
 	std::vector<ImpactEvent> impacts;
 	std::vector<DamageEvent> damage;
 	std::vector<DetonationEvent> detonations;
+	std::vector<BlastReachEvent> spot_reach;
 	size_t removed = 0;
 	size_t budget_used = 0;
 	bool budget_exhausted = false;
@@ -117,6 +127,7 @@ struct ProjectileStepOutput {
 		impacts.clear();
 		damage.clear();
 		detonations.clear();
+		spot_reach.clear();
 		removed = 0;
 		budget_used = 0;
 		budget_exhausted = false;

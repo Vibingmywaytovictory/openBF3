@@ -523,6 +523,7 @@ struct Gunplay::Impl {
 				core::gameplay::kDeathRandomMask;
 	}
 	std::vector<sw::DetonationEvent> tick_detonations;
+	std::vector<sw::BlastReachEvent> tick_spot_reach;
 	std::vector<uint8_t> pending_fall_deaths;
 	std::vector<sw::ShotEvent> interval_shots;
 	GunplayStats stats;
@@ -1091,9 +1092,11 @@ void Gunplay::apply_rules(uint32_t p_tick, std::span<sim::SoldierState> p_states
 	m.tick_damage = m.step_out.damage;
 	m.tick_deaths.clear();
 	m.tick_detonations = m.step_out.detonations;
+	m.tick_spot_reach = m.step_out.spot_reach;
 	if (m.step_tick != p_tick) {
 		m.tick_damage.clear();
 		m.tick_detonations.clear();
+		m.tick_spot_reach.clear();
 	}
 	std::sort(m.tick_damage.begin(), m.tick_damage.end(), [](const sw::DamageEvent &a, const sw::DamageEvent &b) {
 		if (a.time != b.time) {
@@ -1337,8 +1340,8 @@ std::vector<sw::SweepHit> Gunplay::take_sweep_hits() {
 	return impl_->gadgets->take_sweep_hits();
 }
 
-std::span<const sw::DetonationEvent> Gunplay::tick_detonations() const {
-	return impl_->tick_detonations;
+std::span<const sw::BlastReachEvent> Gunplay::tick_spot_reach() const {
+	return impl_->tick_spot_reach;
 }
 
 std::optional<sim::Vec3> Gunplay::squad_beacon(uint8_t p_slot, uint8_t p_team) const {

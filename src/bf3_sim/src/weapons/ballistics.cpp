@@ -377,6 +377,12 @@ void blast(Env &r_env, const Projectile &p_p, const ExplosionSimDef &p_x, bool p
 				capsule = c.capsule;
 			}
 		}
+		// INFERRED: the unspot rule's affected list (notes R16-GD-smoke B3) is the targets this blast gathers.
+		// Settle: notes R16-GD-smoke B5 (unconfirmed).
+		if ((p_x.unspots || p_x.spots) && best <= double(p_x.gather_radius())) {
+			r_env.out.spot_reach.push_back(
+					BlastReachEvent{ p_p.player_slot, p_p.shot_index, p_p.def, p_p.variant, p_dud, t.id });
+		}
 		const double base = blast_damage(p_x, best, mech.blast_falloff);
 		if (!(base > 0) || (t.spawn_protected && mech.spawn_protection_blocks)) {
 			continue;

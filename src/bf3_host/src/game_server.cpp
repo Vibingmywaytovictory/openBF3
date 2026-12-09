@@ -692,12 +692,8 @@ struct GameServer::Impl {
 		for (const sim::weapons::SweepHit &h : combat.gunplay()->take_sweep_hits()) {
 			spotting.radar(h.target, h.owner, alive_mask);
 		}
-		std::vector<SpotSubject> subjects;
-		std::vector<BotEye> eyes;
-		spot_subjects(g->level().soldier, subjects, eyes);
-		blast_spotting(*g, subjects);
-		spotting.step_bots(
-				double(tick) * double(sim::kTickSeconds), sim::kTickSeconds, eyes, subjects, world.get(), alive_mask);
+		blast_spotting(*g);
+		step_bot_spotters(g->level().soldier);
 		for (const auto &[slot, request] : spotting.take_queued_orders()) {
 			order(slot, request);
 		}
@@ -716,46 +712,51 @@ struct GameServer::Impl {
 		}
 	}
 
-	void blast_spotting(const Gunplay &p_gunplay, std::span<const SpotSubject> p_subjects) {
+	uint8_t spot_team(size_t p_slot) const {
+		return uint8_t(std::clamp(
+				match.on() ? int(match.rules()->team_of(uint8_t(p_slot))) : slots[p_slot].team, 0, int(net::kMaxTeam)));
+	}
+
+	void blast_spotting(const Gunplay &p_gunplay) {
 		const sim::weapons::WeaponTable &table = p_gunplay.table();
-		for (const sim::weapons::DetonationEvent &d : p_gunplay.tick_detonations()) {
-			if (d.def >= table.defs.size() || d.player_slot >= slots.size()) {
+		for (const sim::weapons::BlastReachEvent &r : p_gunplay.tick_spot_reach()) {
+			if (r.def >= table.defs.size() || r.player_slot >= slots.size() || r.target >= slots.size()) {
 				continue;
 			}
-			const sim::weapons::ProjectileSimDef &p = table.def(d.def, d.variant).projectile;
-			const sim::weapons::ExplosionSimDef &x = d.dud ? p.dud : p.explosion;
+			const sim::weapons::ProjectileSimDef &p = table.def(r.def, r.variant).projectile;
+			const sim::weapons::ExplosionSimDef &x = r.dud ? p.dud : p.explosion;
 			SpotBlast b;
-			b.position = d.position;
-			b.radius = x.gather_radius();
-			b.shooter = uint8_t(d.player_slot);
-			b.team = uint8_t(std::clamp(match.on() ? int(match.rules()->team_of(b.shooter)) : slots[b.shooter].team, 0,
-					int(net::kMaxTeam)));
+			b.shooter = uint8_t(r.player_slot);
+			b.team = spot_team(r.player_slot);
 			b.spotting = sim::spotting::ExplosionSpotting{ x.unspots, x.spots, x.unspottable_time };
-			spotting.blast(b, p_subjects, alive_mask);
+			const SpotReached reached{ uint8_t(r.target), spot_team(r.target) };
+			spotting.blast(b, std::span<const SpotReached>(&reached, 1), alive_mask);
 		}
 	}
 
-	void spot_subjects(const core::gameplay::SoldierDef &p_soldier, std::vector<SpotSubject> &r_subjects,
-			std::vector<BotEye> &r_eyes) {
+	void step_bot_spotters(const core::gameplay::SoldierDef &p_soldier) {
+		std::vector<SpotSubject> subjects;
+		std::vector<BotEye> eyes;
 		for (size_t i = 0; i < slots.size(); ++i) {
 			if (alive_mask[i] == 0) {
 				continue;
 			}
 			const sim::SoldierState &st = soldiers[i].state;
-			const uint8_t team = uint8_t(std::clamp(
-					match.on() ? int(match.rules()->team_of(uint8_t(i))) : slots[i].team, 0, int(net::kMaxTeam)));
+			const uint8_t team = spot_team(i);
 			const float eye = motor.eye_height(st);
 			SpotSubject s;
 			s.slot = uint8_t(i);
 			s.team = team;
 			if (place_spot_body(s, p_soldier, st.pose, st.position)) {
-				r_subjects.push_back(s);
+				subjects.push_back(s);
 			}
 			if (slots[i].bot) {
-				r_eyes.push_back(BotEye{ uint8_t(i), team, { st.position[0], st.position[1] + eye, st.position[2] },
+				eyes.push_back(BotEye{ uint8_t(i), team, { st.position[0], st.position[1] + eye, st.position[2] },
 						sim::weapons::aim_direction(st.yaw, st.pitch, {}) });
 			}
 		}
+		spotting.step_bots(
+				double(tick) * double(sim::kTickSeconds), sim::kTickSeconds, eyes, subjects, world.get(), alive_mask);
 	}
 
 	void send_spotting(sim::Tick p_tick) {

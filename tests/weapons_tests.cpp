@@ -1522,6 +1522,45 @@ TEST_SUITE("weapons-unit") {
 		}
 	}
 
+	TEST_CASE("sim.weapons.unit: an unspotting blast lists every target its gather reaches, a damageless smoke round "
+			  "included, for the unspot rule (notes R16-GD-smoke B3); a blast without spot data lists none") {
+		const std::shared_ptr<const WeaponTable> t = synthetic_table();
+		const std::unique_ptr<CollisionWorld> w = wall_world({ 200.0f });
+		const StaticTargets targets(
+				{ capsule_target(1, { 3.0f, 1.3f, 0.0f }, { 3.0f, 1.9f, 0.0f }, 0.2f, HitZone::Chest),
+						capsule_target(2, { 8.1f, 1.3f, 0.0f }, { 8.1f, 1.9f, 0.0f }, 0.2f, HitZone::Chest),
+						capsule_target(3, { 8.5f, 1.3f, 0.0f }, { 8.5f, 1.9f, 0.0f }, 0.2f, HitZone::Chest) });
+		ExplosionSimDef smoke;
+		smoke.present = true;
+		smoke.radius = 7.0f;
+		smoke.shockwave_radius = 8.0f;
+		smoke.unspots = true;
+		smoke.unspottable_time = 10.0f;
+		DetonationEvent d;
+		d.position = { 0.0f, 1.6f, 0.0f };
+		d.normal = { 0.0f, 1.0f, 0.0f };
+		d.player_slot = 5;
+		d.shot_index = 11;
+		d.def = id_of(*t, kRpg);
+		core::gameplay::WorkBudget budget;
+		ProjectileStepOutput out;
+		explode(*t, smoke, *w, targets, d, budget, out);
+		CHECK(out.damage.empty());
+		REQUIRE(out.spot_reach.size() == 2);
+		CHECK(out.spot_reach[0].target == 1);
+		CHECK(out.spot_reach[1].target == 2);
+		CHECK(out.spot_reach[0].player_slot == 5);
+		CHECK(out.spot_reach[0].shot_index == 11);
+		CHECK(out.spot_reach[0].def == d.def);
+		CHECK_FALSE(out.spot_reach[0].dud);
+
+		ExplosionSimDef plain = smoke;
+		plain.unspots = false;
+		out.clear();
+		explode(*t, plain, *w, targets, d, budget, out);
+		CHECK(out.spot_reach.empty());
+	}
+
 	TEST_CASE("sim.weapons.unit: a bullet first stepped nine ticks late hits where one stepped every tick hits") {
 		const std::shared_ptr<const WeaponTable> t = synthetic_table();
 		const std::unique_ptr<CollisionWorld> w = wall_world({ 60.0f });
