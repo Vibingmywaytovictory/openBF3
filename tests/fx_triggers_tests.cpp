@@ -1070,6 +1070,23 @@ TEST_CASE("detonations: the def's effect, the default, duds, the scorch decal") 
 	CHECK(t.stats().detonations == 2);
 }
 
+TEST_CASE("detonations: a detonation presented 0.2 s after its time starts its effect from the beginning, so a burst "
+		  "emitter shorter than the delay (fx_40mm_smoke's 0.1 s) still spawns; its decal keeps the age") {
+	std::unique_ptr<Syn> s = make_syn();
+	FxWorld world;
+	FxTriggerConfig cfg;
+	cfg.match_seed = kMatch;
+	FxTriggers t(world, *s->library, s->fire, cfg);
+	const int64_t u = sw::kTimeUnitsPerSecond;
+	hk::PresentEvent d = ev(hk::PresentKind::Detonation, 2, 9, 1, { 5, 0.1f, 5 }, { 0, 1, 0 }, u);
+	t.on_events(std::span<const hk::PresentEvent>(&d, 1), clock_at(u + u / 5), kNear);
+	const auto st = starts_of(t, kFrag);
+	REQUIRE(st.size() == 1);
+	CHECK(st[0]->start_age == 0.0f);
+	REQUIRE(t.decals().size() == 1);
+	CHECK(t.decals()[0].start_age == doctest::Approx(0.2f));
+}
+
 TEST_CASE("timelines: pending until the clock passes, start ages, invalid clocks, Immediate, the pending bound") {
 	std::unique_ptr<Syn> s = make_syn();
 	FxWorld world;

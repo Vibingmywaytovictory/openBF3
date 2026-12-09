@@ -1319,7 +1319,10 @@ struct FxTriggers::Impl {
 		bool culled = false;
 		if (!name.empty()) {
 			if (const std::shared_ptr<const EffectDef> def = get(name)) {
-				const EffectHandle h = start(def, p_e, TriggerPurpose::Detonation, 0, seed, effect_frame(pos, n, { 0, 0, 1 }), {}, p_age, false, &culled);
+				// STAND-IN: a detonation's effect starts from its beginning when presented; at the event's age a burst
+				// shorter than that age spawns nothing. Settle: a note on effects a late joiner sees.
+				const EffectHandle h = start(def, p_e, TriggerPurpose::Detonation, 0, seed,
+						effect_frame(pos, n, { 0, 0, 1 }), {}, 0.0f, false, &culled);
 				if (h.valid()) {
 					++stats.detonations;
 				}
