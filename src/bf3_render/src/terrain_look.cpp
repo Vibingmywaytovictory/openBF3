@@ -386,8 +386,8 @@ core::Result<std::string> terrain_shader_code(
 			return core::make_error("terrain combination reads input v" + std::to_string(input));
 		}
 	}
-	core::Result<std::string> head =
-			terrain_shader_head(p_translation, p_material, "terrain", "blend_mix, depth_draw_opaque, cull_back");
+	core::Result<std::string> head = terrain_shader_head(p_translation, p_material, "terrain",
+			"blend_mix, depth_draw_opaque, cull_back, " + std::string(kLightPassRenderMode));
 	if (!head) {
 		return head.error();
 	}

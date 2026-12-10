@@ -268,7 +268,7 @@ core::Result<std::string> terrain_decal_shader_code(
 		}
 	}
 	core::Result<std::string> head = terrain_shader_head(p_translation, p_material, "terrain decal",
-			"blend_mix, depth_draw_never, cull_disabled, skip_vertex_transform");
+			"blend_mix, depth_draw_never, cull_disabled, skip_vertex_transform, " + std::string(kLightPassRenderMode));
 	if (!head) {
 		return head.error();
 	}

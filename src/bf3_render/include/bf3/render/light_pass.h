@@ -27,6 +27,9 @@ inline constexpr std::string_view kHemisphereBottomGlobal = "bf3_hemisphere_bott
 inline constexpr std::string_view kHemisphereDirectionGlobal = "bf3_hemisphere_direction";
 inline constexpr std::string_view kOutdoorLightProgram =
 		"Dx11/DeferredOutdoorLight_shadow=0,trans=0,shadowQuality=0,transShadow=0,cloud=0,skyVis=0,msaa=1,gbLayout=0";
+// SOURCE: notes R17-EN-skyvis L3, checker-confirmed: the light pass's envmap term takes no factor from the ambient E.
+// WHY: Godot otherwise scales a surface's reflection by its ambient light's luminance, zero under a zero IRRADIANCE.
+inline constexpr std::string_view kLightPassRenderMode = "specular_occlusion_disabled";
 
 struct LightPassLobe {
 	float power_scale = 0.0f;

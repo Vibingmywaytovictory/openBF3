@@ -848,6 +848,7 @@ struct LevelCensus {
 	std::vector<std::string> sky_kept;
 	std::vector<std::string> blended_kept;
 	std::map<std::string, bool> envmap_srgb;
+	std::vector<std::string> occluded;
 };
 
 LevelCensus level_census(const std::shared_ptr<bf3::core::Install> &p_install, const char *p_level) {
@@ -914,6 +915,9 @@ LevelCensus level_census(const std::shared_ptr<bf3::core::Install> &p_install, c
 		// WHY: only a transparent surface shader draws in the forward pass, which writes no target 3.
 		if (uses_light_pass(code)) {
 			++out.lit;
+			if (code.find(kLightPassRenderMode) == std::string::npos) {
+				out.occluded.push_back(to_lower_ascii(mat.slot.shader));
+			}
 			if (replaces_sky_ambient(code)) {
 				++out.target3;
 			} else if (mat.blend && mat.look && mat.look->shader_transparent) {
@@ -1332,6 +1336,10 @@ TEST_SUITE("render-programs") {
 			// SOURCE: notes R17-EN-forward-programs F1-F7: a lit transparent shader draws its own forward program.
 			for (const std::string &kept : c.blended_kept) {
 				FAIL_CHECK(kCensusLevels[i], " lights ", kept, " as Godot does");
+			}
+			// SOURCE: notes R17-EN-skyvis L3: the envmap term takes no factor from the ambient.
+			for (const std::string &name : c.occluded) {
+				FAIL_CHECK(kCensusLevels[i], " draws ", name, " with Godot's specular occlusion");
 			}
 			std::printf("render.programs %s: %zu drawn materials, %zu through their programs (%zu forward), %zu plain, "
 						"%zu draw a mask as "

@@ -467,6 +467,8 @@ void check_terrain_decals(const char *p_level, const char *p_mode, const DecalCo
 	}
 	size_t surface_codes = 0, surface_lit = 0, surface_target3 = 0;
 	for (const render::TerrainMaterial &m : terrain->look->materials) {
+		// SOURCE: notes R17-EN-skyvis L3: no lit terrain, road or decal draw scales its reflection by its ambient.
+		CHECK((!render::uses_light_pass(m.code) || m.code.find(render::kLightPassRenderMode) != std::string::npos));
 		if (m.code.find("vec3 decal_colour = o1.xyz / decal_cover;") == std::string::npos) {
 			continue;
 		}

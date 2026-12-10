@@ -4204,3 +4204,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Tests: render.programs checks MP_007's SkyVisibilityExponent, CustomEnvmapScale, CustomEnvmapAmbient, SkyEnvmap8BitTexScale, SkyEnvmapShadowScale and its custom envmap as notes R17-EN-skyvis reads them.
 * Tests: godot.look_programs.subway draws MP_Subway with both Enlighten databases' light maps (one 1024 x 2048 atlas) at four views facing table entries of each, 42 s alone.
 * Godot: binding the custom envmap refreshes only the envmap constant, not the whole look frame, and the bridge clears the global on teardown; render.programs checks the envmap is a cube.
+* Render: every lit level, plain-look, terrain, road and decal program sets specular_occlusion_disabled, so Godot no longer scales reflections by the ambient's luminance, which a zero IRRADIANCE had made zero on every target 3 surface (notes R17-EN-skyvis L3); render.programs and render.terrain_decals check it.

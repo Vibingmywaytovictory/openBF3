@@ -2165,9 +2165,11 @@ private:
 	std::string header() const {
 		std::string code = "shader_type spatial;\nrender_mode ";
 		if (request_.target == ProgramTarget::Deferred) {
-			code += "blend_mix, depth_draw_opaque, diffuse_burley, specular_schlick_ggx";
+			code += "blend_mix, depth_draw_opaque, diffuse_burley, specular_schlick_ggx, " +
+					std::string(kLightPassRenderMode);
 		} else if (request_.target == ProgramTarget::DeferredDecal) {
-			code += "blend_mix, depth_draw_never, diffuse_burley, specular_schlick_ggx";
+			code += "blend_mix, depth_draw_never, diffuse_burley, specular_schlick_ggx, " +
+					std::string(kLightPassRenderMode);
 			code += request_.view_pull > 0.0f ? ", skip_vertex_transform" : "";
 		} else {
 			code += request_.blend == ProgramBlend::Add				? "blend_add"

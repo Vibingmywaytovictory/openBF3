@@ -37,7 +37,8 @@ std::string look_shader_code(
 	const bool target3 = p_surface_light || p_object_probe;
 	std::string code = "shader_type spatial;\n";
 	code += std::string("render_mode blend_mix, ") + (p_alpha_mode == 2 ? "depth_draw_never" : "depth_draw_opaque") +
-			", diffuse_burley, specular_schlick_ggx, " + (p_double_sided ? "cull_disabled" : "cull_back") + ";\n";
+			", diffuse_burley, specular_schlick_ggx, " + std::string(kLightPassRenderMode) + ", " +
+			(p_double_sided ? "cull_disabled" : "cull_back") + ";\n";
 	if (p_viewmodel) {
 		code += viewmodel_projection_uniforms();
 	}
