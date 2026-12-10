@@ -587,6 +587,9 @@ struct GameServer::Impl {
 				return;
 			}
 			uint8_t property = 0;
+			float factor = 1.0f;
+			const bool passes = sim::weapons::passes_static_surface(
+					table->materials.get(), table->defs[def].projectile, hit.tag.material, factor);
 			if (table->materials != nullptr) {
 				property = table->materials->static_pair(hit.tag.material).property;
 				const core::gameplay::DamageRelation rel =
@@ -594,8 +597,9 @@ struct GameServer::Impl {
 				const float off = std::hypot(hit.position[0] - aim[0], hit.position[2] - aim[2]);
 				material = std::to_string(property) + " multiplier " + std::to_string(rel.protection_multiplier) +
 						" threshold " + std::to_string(rel.protection_threshold) +
-						(rel.present ? "" : " (no relation)") + " at " + std::to_string(off) +
-						" m from the stem, body " + (hit.object == own ? "the tree's" : "not the tree's");
+						(rel.present ? "" : " (no relation)") + (passes ? ", the round passes" : ", the round stops") +
+						" at " + std::to_string(off) + " m from the stem, body " +
+						(hit.object == own ? "the tree's" : "not the tree's");
 			}
 			for (uint32_t k = 0; k < std::max<uint32_t>(p_request.ticks, 1); ++k) {
 				sim::weapons::ImpactEvent i;
@@ -606,6 +610,7 @@ struct GameServer::Impl {
 				i.player_slot = uint32_t(p_slot);
 				i.distance = 8.0f;
 				i.physics_property = property;
+				i.penetrated = passes;
 				i.object = hit.object;
 				i.shot_index = kDevTreeShotBase + dev_tree_rounds++;
 				out.impacts.push_back(i);

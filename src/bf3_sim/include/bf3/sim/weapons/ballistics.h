@@ -105,6 +105,9 @@ struct BlastReachEvent {
 	float unspottable_time = 0;
 };
 
+bool passes_static_surface(const SurfaceMaterialTable *p_materials, const ProjectileSimDef &p_projectile,
+		uint32_t p_material, float &r_factor);
+
 struct BallisticsLimits {
 	size_t max_projectiles = 8192;
 	uint8_t max_recasts = 8;

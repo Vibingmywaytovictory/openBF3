@@ -337,9 +337,9 @@ TEST_SUITE("net-procs-godot-connect") {
 }
 
 TEST_SUITE("net-procs-trees") {
-	TEST_CASE("a Godot --connect client's dev M416 rounds and MBT shell break an MP_007 beech and a stand on a "
-			  "dedicated server over the socket: the 4th round on the tree's own body breaks it, the shell breaks the "
-			  "stand, and the client holds every break and part poses") {
+	TEST_CASE("a Godot --connect client's dev M416 rounds pass an MP_007 beech's trunk and its MBT shells break the "
+			  "beech and a stand on a dedicated server over the socket: no round on the tree's own body breaks it, the "
+			  "shells do, later rounds find no body, and the client holds every break and part poses") {
 		ProcDriver driver(driver_config_from_env());
 		const std::optional<Server> server =
 				start_server(driver, 0, 900, { "--level=MP_007", "--mode=ConquestLarge0", "--dev" });
@@ -348,7 +348,9 @@ TEST_SUITE("net-procs-trees") {
 		}
 		// SOURCE: notes R15-VG-break-vectors BV1 and BV2: the lone MP_007 beech and the stand godot.trees_break breaks.
 		bf3::core::Result<size_t> client = driver.start(godot_client(driver, server->port,
-				{ "--quit-after=12", "--tree-hits=shots@-35.31,142.25,847.82|shell@-40.6,141.5,758.08" }));
+				{ "--quit-after=12",
+						"--tree-hits=shots@-35.31,142.25,847.82|shell@-35.31,142.25,847.82|shots@-35.31,142.25,847.82|"
+						"shell@-40.6,141.5,758.08" }));
 		REQUIRE_MESSAGE(client.ok(), (client.ok() ? std::string() : client.error().message));
 		std::string line;
 		CHECK_MESSAGE(
@@ -363,18 +365,20 @@ TEST_SUITE("net-procs-trees") {
 		CHECK_MESSAGE(client_end.code == 0, out);
 		CHECK(client_end.stragglers == 0);
 		const std::vector<std::string> rounds = lines_with(out, "tree hit: ");
-		REQUIRE_MESSAGE(rounds.size() == 7u, out);
+		REQUIRE_MESSAGE(rounds.size() == 14u, out);
+		// SOURCE: notes R17-VG-impact I3 and its checker: a round through the penetrable trunk makes no tree impact.
 		for (size_t k = 0; k < 6; ++k) {
-			CHECK_MESSAGE((k > 3 || contains(rounds[k], "body the tree's")), rounds[k]);
-			CHECK_MESSAGE(contains(rounds[k],
-								  k == 3 ? "tree hit: 1 breaks"
-										  : k < 3 ? "tree hit: 0 breaks"
-												  : "tree hit: "),
-					rounds[k]);
+			CHECK_MESSAGE(contains(rounds[k], "tree hit: 0 breaks"), rounds[k]);
+			CHECK_MESSAGE(contains(rounds[k], ", the round passes at "), rounds[k]);
+			CHECK_MESSAGE(contains(rounds[k], "body the tree's"), rounds[k]);
+		}
+		CHECK_MESSAGE(contains(rounds[6], "tree hit: 3 breaks, hit material -"), rounds[6]);
+		for (size_t k = 7; k < 13; ++k) {
+			CHECK_MESSAGE(!contains(rounds[k], "body the tree's"), rounds[k]);
 		}
 		// INFERRED: the shell breaks the six breakable trees within its 15 m gather radius, as in godot.trees_break.
 		// Settle: the explosion's tree query (notes R15-VG-break-vectors Not found).
-		CHECK_MESSAGE(contains(rounds[6], "tree hit: 6 breaks"), rounds[6]);
+		CHECK_MESSAGE(contains(rounds[13], "tree hit: 6 breaks"), rounds[13]);
 		const std::vector<std::string> held = lines_with(out, "[tree hits] the client holds ");
 		REQUIRE_MESSAGE(!held.empty(), out);
 		unsigned breaks = 0;
@@ -382,7 +386,7 @@ TEST_SUITE("net-procs-trees") {
 		const size_t at = held.back().find("holds ");
 		CHECK(std::sscanf(held.back().c_str() + at,
 					  "holds %u breaks, %*u rips, %*u splits, %*u uproots and %llu part poses", &breaks, &poses) == 2);
-		CHECK_MESSAGE(breaks == 7u, held.back());
+		CHECK_MESSAGE(breaks == 9u, held.back());
 		CHECK_MESSAGE(poses > 0u, held.back());
 		CHECK(contains(out, "[level] install unchanged: yes"));
 		MESSAGE(line);

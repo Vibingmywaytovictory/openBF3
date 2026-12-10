@@ -14,6 +14,24 @@
 
 namespace bf3::sim::weapons {
 
+// SOURCE: notes R-A4 4 (the penetrable bit, NeverPenetrate's veto, later hits x DamagePenetrationMultiplier).
+bool passes_static_surface(const SurfaceMaterialTable *p_materials, const ProjectileSimDef &p_projectile,
+		uint32_t p_material, float &r_factor) {
+	if (p_materials == nullptr || p_projectile.never_penetrate_any) {
+		return false;
+	}
+	const SurfacePair pair = p_materials->static_pair(p_material);
+	if (!pair.resolved || !pair.penetrable) {
+		return false;
+	}
+	const core::gameplay::DamageRelation rel = p_materials->relation(p_projectile.property, pair.property);
+	if (rel.has_penetration && rel.never_penetrate) {
+		return false;
+	}
+	r_factor = rel.present ? rel.penetration_multiplier : 1.0f;
+	return true;
+}
+
 namespace {
 
 using core::gameplay::WorkBudget;
@@ -185,22 +203,8 @@ void describe_static(const Env &p_env, const Projectile &p_p, const StaticHit &p
 	}
 }
 
-// SOURCE: notes R-A4 4 (the penetrable bit, NeverPenetrate's veto, later hits x DamagePenetrationMultiplier).
 bool passes_surface(const Env &p_env, const ProjectileSimDef &p_d, const StaticHit &p_h, float &r_factor) {
-	const SurfaceMaterialTable *m = p_env.materials();
-	if (m == nullptr || p_d.never_penetrate_any) {
-		return false;
-	}
-	const SurfacePair pair = m->static_pair(p_h.tag.material);
-	if (!pair.resolved || !pair.penetrable) {
-		return false;
-	}
-	const core::gameplay::DamageRelation rel = m->relation(p_d.property, pair.property);
-	if (rel.has_penetration && rel.never_penetrate) {
-		return false;
-	}
-	r_factor = rel.present ? rel.penetration_multiplier : 1.0f;
-	return true;
+	return passes_static_surface(p_env.materials(), p_d, p_h.tag.material, r_factor);
 }
 
 bool first_target(Env &r_env, const Projectile &p_p, const Vec3 &p_a, const Vec3 &p_b, SimTime p_t0, SimTime p_t1, TargetHit &r_hit) {

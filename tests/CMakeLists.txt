@@ -521,12 +521,14 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
         ARGS -DSETTLE=2 -DMIN_POSED=1 -DMIN_STEPS=1 "-DWIND=91.485 at 2.00" -DTURN_FREES=1
         "-DVIEWS=linden_a@-52.6,148,100,0,-12|linden_b@-52.6,148,100,0,-12|linden_c@-52.6,148,100,0,-12|away@-52.6,148,100,180,-12|back@-52.6,148,100,0,-12")
     set_tests_properties(godot.trees_wind PROPERTIES RUN_SERIAL TRUE)
-    # SOURCE: notes R15-VG-break-vectors BV1 and BV2: an M416 burst on a lone MP_007 beech and an MBT shell on a stand.
-    # INFERRED: the shell breaks the six breakable trees within its 15 m gather radius, so 7 breaks in all.
+    # SOURCE: notes R15-VG-break-vectors BV1 and BV2: an M416 burst on a lone MP_007 beech, MBT shells beside it and on
+    # a stand.
+    # INFERRED: each shell breaks every breakable tree within its 15 m gather radius, so 9 breaks in all.
     # Settle: the explosion's tree query (notes R15-VG-break-vectors Not found).
     openbf3_godot_row(godot.trees_break godot_trees_break.cmake WINDOW TIMEOUT 400
-        ARGS -DLEVEL=MP_007 -DMODE=ConquestLarge0 -DSETTLE=8 -DBREAKS=7 -DROUNDS=4 -DAFTER=2 -DBREAK_ROUND=3 -DMIN_TILT=45
-        "-DHITS=shots@-35.31,142.25,847.82|shell@-40.6,141.5,758.08"
+        ARGS -DLEVEL=MP_007 -DMODE=ConquestLarge0 -DSETTLE=8 -DBREAKS=9 -DROUNDS=6 -DAFTER=6 -DSHELL_BREAKS=3|6
+        -DMIN_TILT=45
+        "-DHITS=shots@-35.31,142.25,847.82|shell@-35.31,142.25,847.82|shots@-35.31,142.25,847.82|shell@-40.6,141.5,758.08"
         "-DVIEWS=shot@-35.31,143.6,835.82,0,-6|shelled@-46,144.5,748,0,-8|shelled_above@-48,162,760,0,-89|pieces@-60,145,790,180,-15|piece_1373@-66.6,144,772,180,-28")
     set_tests_properties(godot.trees_break PROPERTIES RUN_SERIAL TRUE)
     openbf3_godot_row(godot.surface_decals godot_surface_decals.cmake WINDOW TIMEOUT 900

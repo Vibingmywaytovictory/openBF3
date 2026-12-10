@@ -4254,3 +4254,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Render: target 3's rounding cites R17-VG-leafdata L1 (no rounding but the multiplier's ceil; the 8-bit store is the GPU's); leaf-cv's precedence and the stencil mask's consumer stay open (R17-VG-leafdata Not found).
 * Tests: host.trees.game breaks a beech by a real MBT shell laid from the cannon's muzzle onto the ground before it, R15-VG-break-vectors BV2's explosion (M 375, impulse 4000 toward the tree).
 * Tests: host.trees.replicate checks a stepping linden's TreeFallEffect against node 3's place (0.036 m), not only the rest-frame fallback.
+* Trees: the dev tree-hit path asks the ballistics' penetration rule (`passes_static_surface`, R-A4 4), so an M416 round passes MP_007's penetrable beech trunk as in real gunplay (R17-VG-impact I3); the rows break the beech with a dev MBT shell instead.

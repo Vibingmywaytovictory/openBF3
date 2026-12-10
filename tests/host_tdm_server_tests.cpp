@@ -11208,9 +11208,9 @@ std::optional<TankLane> tank_lane(const sim::CollisionWorld &p_world, const gp::
 }
 
 TEST_SUITE("host-trees-server") {
-	TEST_CASE("host.trees.server: on MP_007 a scripted peer's dev M416 burst breaks a beech on its own body with the "
-			  "4th round, the break reaches the peer, the server's rays then pass where the trunk stood and the "
-			  "peer's world holds the stump") {
+	TEST_CASE("host.trees.server: on MP_007 a scripted peer's dev M416 rounds pass a beech's penetrable trunk on its "
+			  "own body without a break, a dev MBT shell beside its base breaks it, the break reaches the peer, the "
+			  "server's rays then pass where the trunk stood and the peer's world holds the stump") {
 		tdm::TdmLevel *level = tdm::load_conquest_level_once();
 		if (level == nullptr) {
 			return;
@@ -11235,6 +11235,8 @@ TEST_SUITE("host-trees-server") {
 			}
 		}
 		REQUIRE(rifle != UINT32_MAX);
+		const std::optional<uint16_t> cannon = tank_cannon(*level->shared->vehicles);
+		REQUIRE(cannon);
 
 		uint8_t own = uint8_t(peer.slot());
 		host::ClientEvents events(own);
@@ -11258,13 +11260,14 @@ TEST_SUITE("host-trees-server") {
 				}
 			}
 		};
-		for (int round = 0; round < 6; ++round) {
+		// WHY: six rounds, then the shell 2 m beside the tree's base (yaw 0), then one more round on the broken tree.
+		for (int round = 0; round < 8; ++round) {
 			net::DebugRequest q;
 			q.kind = net::DebugKind::TreeHit;
 			q.id = m->next_debug++;
-			q.position = trees.trees[*target].transform.trans;
-			q.index = rifle;
-			q.yaw = 1;
+			q.position = add(trees.trees[*target].transform.trans, round == 6 ? 2.0f : 0.0f, 0.0f, 0.0f);
+			q.index = round == 6 ? uint32_t(gl.defs.size()) + *cannon : rifle;
+			q.yaw = round == 6 ? 0 : 1;
 			q.ticks = 1;
 			peer.debug(q);
 			m->tick();
@@ -11275,18 +11278,21 @@ TEST_SUITE("host-trees-server") {
 		for (const std::string &r : reports) {
 			std::printf("host.trees.server: tree %zu (object %u): %s\n", *target, object, r.c_str());
 		}
-		REQUIRE(reports.size() >= 5);
-		for (int k = 0; k < 4; ++k) {
+		REQUIRE(reports.size() == 8);
+		// SOURCE: notes R17-VG-impact I3 and its checker: a round through the penetrable trunk makes no tree impact.
+		for (int k = 0; k < 6; ++k) {
 			CHECK_MESSAGE(reports[size_t(k)].find("body the tree's") != std::string::npos, reports[size_t(k)]);
-			CHECK_MESSAGE(
-					reports[size_t(k)].find(k < 3 ? "tree hit: 0 breaks" : "tree hit: 1 breaks") != std::string::npos,
-					reports[size_t(k)]);
+			CHECK_MESSAGE(reports[size_t(k)].find("tree hit: 0 breaks") != std::string::npos, reports[size_t(k)]);
+			CHECK_MESSAGE(reports[size_t(k)].find(", the round passes at ") != std::string::npos, reports[size_t(k)]);
 		}
-		CHECK_MESSAGE(reports[4].find("body the tree's") == std::string::npos, reports[4]);
-		REQUIRE(!client.tree_breaks().empty());
-		CHECK(client.tree_breaks()[0].object == object);
-		CHECK(client.tree_breaks()[0].node == 3);
-		CHECK(client.tree_breaks()[0].kind == net::TreeBreakKind::Break);
+		CHECK_MESSAGE(reports[6].find("hit material -") != std::string::npos, reports[6]);
+		CHECK_MESSAGE(reports[7].find("body the tree's") == std::string::npos, reports[7]);
+		const std::span<const net::TreeBreakWire> held = client.tree_breaks();
+		const auto broken = std::find_if(
+				held.begin(), held.end(), [&](const net::TreeBreakWire &p_w) { return p_w.object == object; });
+		REQUIRE(broken != held.end());
+		CHECK(broken->node == 3);
+		CHECK(broken->kind == net::TreeBreakKind::Break);
 
 		core::Result<std::unique_ptr<sim::CollisionWorld>> mirror =
 				sim::CollisionWorld::create(level->shared->static_world);
@@ -11295,8 +11301,8 @@ TEST_SUITE("host-trees-server") {
 		collision.configure(level->shared->trees, level->shared->static_world.get());
 		CHECK(own_body_beside(**mirror, stem_at(trees, *target, 5), object));
 		collision.attach(mirror->get(), nullptr);
-		collision.apply(client.tree_breaks());
-		CHECK(collision.stumps() == 1);
+		collision.apply(held);
+		CHECK(collision.stumps() == held.size());
 		CHECK_FALSE(own_body_beside(**mirror, stem_at(trees, *target, 5), object));
 		CHECK(own_body_beside(**mirror, stem_at(trees, *target, 2), object));
 		tdm::check_install_unchanged(*level);
