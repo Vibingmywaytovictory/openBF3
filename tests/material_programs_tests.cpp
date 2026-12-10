@@ -1552,6 +1552,15 @@ TEST_SUITE("render-programs") {
 		REQUIRE(env.ok());
 		const LookFrame frame = look_frame_of(env->base);
 		namespace vec = bf3::core::vec;
+		// SOURCE: notes R17-EN-skyvis data fields: ve_mp_007_day02's SkyVisibilityExponent 0.2, CustomEnvmapScale 1.0,
+		// CustomEnvmapAmbient 0.0, SkyEnvmap8BitTexScale 0.25, SkyEnvmapShadowScale 0.2 and its custom envmap.
+		CHECK(frame.sky_visibility_exponent == doctest::Approx(0.2f));
+		CHECK(frame.custom_envmap_scale == doctest::Approx(1.0f));
+		CHECK(frame.custom_envmap_ambient == doctest::Approx(0.0f));
+		CHECK(frame.sky_envmap_8bit_scale == doctest::Approx(0.25f));
+		CHECK(frame.sky_envmap_shadow_scale == doctest::Approx(0.2f));
+		CHECK(env->base.custom_envmap == "levels/testrange_lighting/sky/env_02_256_d");
+		CHECK(plan->custom_envmap.texture >= 0);
 		// SOURCE: notes R12-VG-leaf TV1 and TV3 with R5-VG1 Rule 7 (MP_007, red, per unit albedo, shadow 1, probe term
 		// omitted): direct 3.746 and 0, hemisphere 0.209 and 0.0624 along H, translucency keyColor 4.1 x 0.05 x T.
 		const LookVec3 toward_sun_card{ 0.70710678f, 0.0f, -0.70710678f }, away_card{ -0.70710678f, 0.0f, 0.70710678f };
