@@ -11595,11 +11595,12 @@ float wrap_angle(float p_a) {
 }
 
 TEST_SUITE("host-trees-game") {
-	// SOURCE: notes R15-VG-break-vectors BV1: an M416 round within 8 m takes trunc(25 m_mat) off node 3's 100 hit
-	// points, and the 4th breaks it with impulse min(4000, 400 x 0.375) = 150.
-	TEST_CASE("host.trees.game: on MP_007 a peer's soldier fires single M416 rounds from 6 m into a beech through the "
-			  "server's gunplay: rounds 1 to 3 damage node 3, the 4th breaks it with impulse 150 and the peer takes "
-			  "the break") {
+	// SOURCE: notes R17-VG-impact I3 and its checker, R-A4 rule 4: a round that passes the penetrable trunk makes no
+	// tree impact, so BV1's burst never reaches the damaging path on MP_007's beech.
+	TEST_CASE(
+			"host.trees.game: on MP_007 a peer's soldier fires six single M416 rounds from 6 m into a beech through "
+			"the server's gunplay: its trunk's material is penetrable, so each round passes without a tree impact and "
+			"the beech stands") {
 		tdm::TdmLevel *level = tdm::load_conquest_level_once();
 		if (level == nullptr) {
 			return;
@@ -11696,8 +11697,8 @@ TEST_SUITE("host-trees-game") {
 		};
 		m->ticks(90);
 		TreeWatch seen;
-		int broke_on = 0;
-		for (int round = 1; round <= 6 && broke_on == 0; ++round) {
+		CHECK(trunk.penetrable);
+		for (int round = 1; round <= 6; ++round) {
 			const host::GameServerStats before = m->server.stats();
 			fire = true;
 			m->tick();
@@ -11714,19 +11715,14 @@ TEST_SUITE("host-trees-game") {
 					(unsigned long long)(after.trees.damaging_hits - before.trees.damaging_hits),
 					(unsigned long long)(after.trees.breaks - before.trees.breaks));
 			CHECK(after.gunplay.shots == before.gunplay.shots + 1u);
-			CHECK(after.trees.damaging_hits == before.trees.damaging_hits + 1u);
-			if (after.trees.breaks > before.trees.breaks) {
-				broke_on = round;
-			}
+			CHECK(after.trees.bullet_hits > before.trees.bullet_hits);
+			CHECK(after.trees.damaging_hits == before.trees.damaging_hits);
 		}
-		CHECK(broke_on == 4);
-		const std::optional<net::TreeBreakWire> broke = seen.of(object, net::TreeBreakKind::Break);
-		REQUIRE(broke);
-		CHECK(broke->node == 3);
-		CHECK(length3(broke->impulse) == doctest::Approx(150.0f).epsilon(1e-4));
-		CHECK(m->server.stats().trees.breaks == 1u);
+		CHECK(!seen.of(object, net::TreeBreakKind::Break));
+		CHECK(m->server.stats().trees.breaks == 0u);
 
-		// WHY: a round whose tick ends inside the trunk meets its other surfaces in the next tick's output.
+		// SOURCE: notes R17-VG-impact I3 and its checker: a round that passes a penetrable surface of the tree credits
+		// nothing; the surface that stops it credits the tree once.
 		host::ServerTrees split;
 		REQUIRE(split.configure(level->shared->trees, level->shared->static_world, 1).ok());
 		sim::weapons::ImpactEvent entry;
@@ -11740,26 +11736,25 @@ TEST_SUITE("host-trees-game") {
 		entry.object = object;
 		entry.player_slot = slot;
 		entry.shot_index = 7;
-		sim::weapons::ProjectileStepOutput first_tick, next_tick;
-		first_tick.impacts = { entry, entry };
-		next_tick.impacts = { entry };
-		split.take(first_tick, table);
+		sim::weapons::ProjectileStepOutput passed, stopped;
+		passed.impacts = { entry, entry };
+		passed.impacts[0].penetrated = true;
+		passed.impacts[1].penetrated = true;
+		stopped.impacts = { entry };
+		split.take(passed, table);
 		split.step(1);
-		split.take(next_tick, table);
+		CHECK(split.stats().damaging_hits == 0u);
+		split.take(stopped, table);
 		split.step(2);
 		CHECK(split.stats().damaging_hits == 1u);
-		next_tick.impacts[0].shot_index = 8;
-		split.take(next_tick, table);
-		CHECK(split.stats().damaging_hits == 2u);
 		tdm::check_install_unchanged(*level);
 	}
 
-	// SOURCE: notes R15-VG-break-vectors BV2 and R13-VG-nodes N1 and N4: an MBT shell's direct hit (M 75) breaks node 3
-	// with impulse 4000, as does a hull meeting a tree above multiplier x m x s x 0.0005 = 2.
+	// SOURCE: notes R13-VG-nodes N1 and N4: a hull meeting a tree above multiplier x m x s x 0.0005 = 2 breaks it.
 	TEST_CASE("host.trees.game: on MP_007, after an in-place round restart rebuilds the vehicle world, a peer drives a "
 			  "tank into a tree, whose collision through the server's vehicle contacts breaks it while the tank drives "
 			  "on; after a second restart the tank drives through the broken trunk's place; another tank's shell "
-			  "breaks a beech by its direct hit") {
+			  "passes through a beech's trunk") {
 		tdm::TdmLevel *level = tdm::load_conquest_level_once();
 		if (level == nullptr) {
 			return;
@@ -12037,11 +12032,10 @@ TEST_SUITE("host-trees-game") {
 				(unsigned long long)(after.trees.explosion_hits - before.trees.explosion_hits),
 				(unsigned long long)(after.trees.damaging_hits - before.trees.damaging_hits),
 				(unsigned long long)(after.trees.breaks - before.trees.breaks), shelled_break ? "broken" : "standing");
+		// SOURCE: notes R17-VG-impact I3: the shell passes the penetrable trunk, so its direct hit makes no impact.
 		CHECK(after.vehicle_shots == before.vehicle_shots + 1u);
-		CHECK(after.trees.damaging_hits == before.trees.damaging_hits + 1u);
-		REQUIRE(shelled_break);
-		CHECK(shelled_break->node == 3);
-		CHECK(length3(shelled_break->impulse) == doctest::Approx(4000.0f).epsilon(1e-4));
+		CHECK(after.trees.damaging_hits == before.trees.damaging_hits);
+		CHECK(!shelled_break);
 		CHECK(after.trees.part_failures == 0u);
 		tdm::check_install_unchanged(*level);
 	}

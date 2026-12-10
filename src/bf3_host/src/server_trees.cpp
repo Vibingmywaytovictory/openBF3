@@ -33,7 +33,6 @@ core::Status ServerTrees::configure(std::shared_ptr<const gp::LevelTrees> p_tree
 	entries_.clear();
 	wires_.clear();
 	movers_.clear();
-	credited_.clear();
 	next_part_ = 0;
 	viewers_.assign(p_slots, Viewer{});
 	parts_.reset();
@@ -151,23 +150,10 @@ void ServerTrees::take(const sw::ProjectileStepOutput &p_out, const sw::WeaponTa
 	if (!on()) {
 		return;
 	}
-	// INFERRED: a round through several surfaces of one tree hits it once, as notes R15-VG-break-vectors BV1 counts,
-	// in the tick it first meets the tree and the next two. Settle: which bullet hits reach the damaging path (R13 N1).
 	for (const sw::ImpactEvent &i : p_out.impacts) {
-		if (i.kind != sw::ImpactKind::Static) {
-			continue;
+		if (i.kind == sw::ImpactKind::Static) {
+			impact(i, p_table);
 		}
-		const auto same = [&](const Credit &p_c) {
-			return p_c.table == &p_table && p_c.player == i.player_slot && p_c.shot == i.shot_index &&
-					p_c.pellet == i.pellet && p_c.object == i.object;
-		};
-		if (i.object != sim::kNoStaticObject) {
-			if (std::any_of(credited_.begin(), credited_.end(), same)) {
-				continue;
-			}
-			credited_.push_back(Credit{ &p_table, i.player_slot, i.shot_index, i.pellet, i.object, last_step_ });
-		}
-		impact(i, p_table);
 	}
 	for (const sw::DetonationEvent &d : p_out.detonations) {
 		detonation(d, p_table);
@@ -201,6 +187,11 @@ void ServerTrees::impact(const sw::ImpactEvent &p_impact, const sw::WeaponTable 
 		return;
 	}
 	++stats_.bullet_hits;
+	// SOURCE: notes R17-VG-impact I3 and its checker: a bullet passing a penetrable surface makes no tree impact, and
+	// one stopped by a surface it cannot pass credits the tree once, so no bullet hits a tree twice.
+	if (p_impact.penetrated) {
+		return;
+	}
 	float damage = float(sw::falloff_damage(d, double(p_impact.distance))) * p_impact.penetration;
 	if (p_table.materials != nullptr) {
 		const gp::DamageRelation rel = p_table.materials->relation(d.property, p_impact.physics_property);
@@ -544,7 +535,6 @@ void ServerTrees::step(sim::Tick p_tick) {
 		return;
 	}
 	last_step_ = p_tick;
-	std::erase_if(credited_, [&](const Credit &p_c) { return p_c.tick + 2 < p_tick; });
 	if (!parts_->step(sim::kTickSeconds).ok()) {
 		++stats_.part_failures;
 	}
