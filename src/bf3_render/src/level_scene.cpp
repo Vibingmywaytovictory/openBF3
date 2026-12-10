@@ -1169,6 +1169,19 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 				plan.sky_envmaps.push_back(
 						SceneSkyEnvmap{ name, int32_t(builder.texture(name, TextureRole::Data)), header.is_srgb() });
 			}
+			const auto look_texture = [&](const std::string &p_name, TextureRole p_role) {
+				const bool known = std::any_of(plan.look_textures.begin(), plan.look_textures.end(),
+						[&](const std::pair<std::string, int32_t> &p_t) { return p_t.first == p_name; });
+				if (!p_name.empty() && !known) {
+					plan.look_textures.emplace_back(p_name, int32_t(builder.texture(p_name, p_role)));
+				}
+			};
+			const auto state_textures = [&](const LookEnvState &p_state) {
+				look_texture(p_state.cloud_shadow.texture, TextureRole::Data);
+			};
+			for (const LookEnvState *s : states) {
+				state_textures(*s);
+			}
 		} else {
 			plan.failures.emplace_back("look environment", env.error().message);
 		}

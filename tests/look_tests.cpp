@@ -946,6 +946,34 @@ TEST_SUITE("render-look-unit") {
 		CHECK(look_ao(look_frame(env, { 10.0f, 0, 0 })).on);
 	}
 
+	TEST_CASE("render.look.unit: cloud shadows run on the blended flag and texture and shape the texel") {
+		// SOURCE: notes R17-VE-sky-clouds TV5: MP_007 (coverage 0.198, exponent 3) and Metro subway_02 (0.757, 1.5).
+		CHECK(near(look_cloud_factor(0.5f, 0.198f, 3.0f), 0.340f, 1e-3f));
+		CHECK(near(look_cloud_factor(0.0f, 0.198f, 3.0f), 0.00776f, 1e-4f));
+		CHECK(look_cloud_factor(0.802f, 0.198f, 3.0f) == 1.0f);
+		CHECK(look_cloud_factor(0.95f, 0.198f, 3.0f) == 1.0f);
+		CHECK(near(look_cloud_factor(0.1f, 0.757f, 1.5f), 0.793f, 1e-3f));
+		LookFrame f;
+		f.sun_direction = { 0.0f, -1.0f, 0.0f };
+		f.cloud_shadow.enable = true;
+		f.cloud_shadow.texture = "textures/sky/cloudprojection";
+		f.cloud_shadow.size = 1200.0f;
+		f.cloud_shadow.speed = { 6.0f, 6.0f };
+		f.cloud_shadow.coverage = 0.198f;
+		f.cloud_shadow.exponent = 3.0f;
+		const LookCloudPass on = look_cloud_pass(f);
+		CHECK(on.on);
+		CHECK(near(on.scroll[2], 1.0f / 1200.0f));
+		CHECK(near(on.scroll[0], 6.0f));
+		CHECK(near(on.shape[0], 0.198f));
+		CHECK(near(on.light[1], 1.0f));
+		f.cloud_shadow.texture.clear();
+		CHECK(!look_cloud_pass(f).on);
+		f.cloud_shadow.texture = "textures/sky/cloudprojection";
+		f.cloud_shadow.enable = false;
+		CHECK(!look_cloud_pass(f).on);
+	}
+
 	TEST_CASE("render.look.unit: look_grade") {
 		LookEnvState identity;
 		const LookVec3 c{ 0.2f, 0.5f, 0.9f };
@@ -1221,6 +1249,17 @@ TEST_SUITE("render-look") {
 		CHECK(near(inside.dynamic_ao.hbao_contrast, 0.3f));
 		CHECK(near(inside.dynamic_ao.hbao_power, 5.0f));
 		CHECK(near(look_ao(inside).footprint, 0.05f));
+		// SOURCE: notes R17-VE-sky-clouds TV6 and its checker: park_01's cloud shadows (cloudprojection, 0.4, 10,
+		// 200 m) are off inside city_01 and in its band, which take its CloudShadowEnable false and its empty texture.
+		const LookCloudPass park_cloud = look_cloud_pass(park);
+		CHECK(park_cloud.on);
+		CHECK(park_cloud.texture == "textures/sky/cloudprojection");
+		CHECK(near(park_cloud.shape[0], 0.4f));
+		CHECK(near(park_cloud.shape[1], 10.0f));
+		CHECK(near(park_cloud.scroll[2], 1.0f / 200.0f));
+		CHECK(!look_cloud_pass(inside).on);
+		CHECK(!look_cloud_pass(edge).on);
+		CHECK(inside.cloud_shadow.texture.empty());
 		CHECK(near(edge.max_exposure, 5.6f));
 		CHECK(near(park.max_exposure, 5.0f));
 		CHECK(near(park.min_exposure, 0.1f));
@@ -1230,6 +1269,15 @@ TEST_SUITE("render-look") {
 		const LookFrame station = look_frame(*env, subway_02->volume.centre());
 		std::printf("render.look Metro subway_02 centre weight %.3f, sun x %.3f\n",
 				double(look_area_weight(*subway_02, subway_02->volume.centre())), double(station.sun_energy));
+		// SOURCE: notes R17-VE-sky-clouds TV6: inside subway_02 cloud shadows are on again (0.757, 1.5, 500 m) with
+		// the sun at (0, 0, 0).
+		REQUIRE(look_area_weight(*subway_02, subway_02->volume.centre()) == 1.0f);
+		const LookCloudPass station_cloud = look_cloud_pass(station);
+		CHECK(station_cloud.on);
+		CHECK(near(station_cloud.shape[0], 0.757f));
+		CHECK(near(station_cloud.shape[1], 1.5f));
+		CHECK(near(station_cloud.scroll[2], 1.0f / 500.0f));
+		CHECK(station.sun_energy == 0.0f);
 		const std::optional<size_t> showroom =
 				look_logic_index(*env, "levels/frontend/lighting/visualenvironment_frontendcustomize");
 		REQUIRE(showroom.has_value());

@@ -202,10 +202,14 @@ core::Result<LightPassLobe> measure_light_pass(const dxbc::Program &p_program) {
 }
 
 std::string light_pass_head() {
-	return "varying float bf3_smoothness;\nvarying float bf3_specular;\nglobal uniform float " +
+	return "varying float bf3_smoothness;\nvarying float bf3_specular;\nvarying float bf3_cloud;\nglobal uniform "
+		   "float " +
 			std::string(kSunSpecularScaleGlobal) + ";\nglobal uniform vec3 " + std::string(kHemisphereTopGlobal) +
 			";\nglobal uniform vec3 " + std::string(kHemisphereBottomGlobal) + ";\nglobal uniform vec3 " +
-			std::string(kHemisphereDirectionGlobal) + ";\n";
+			std::string(kHemisphereDirectionGlobal) + ";\nglobal uniform sampler2D " +
+			std::string(kCloudTextureGlobal) + ";\nglobal uniform vec4 " + std::string(kCloudScrollGlobal) +
+			";\nglobal uniform vec2 " + std::string(kCloudShapeGlobal) + ";\nglobal uniform vec3 " +
+			std::string(kCloudLightGlobal) + ";\n";
 }
 
 // STAND-IN: Godot's sky reflection stands for the light pass's envmap term, at ROUGHNESS 1 - smoothness and SPECULAR
@@ -232,14 +236,15 @@ std::string light_pass_code() {
 			double(kSpecularNormScale));
 	return "void light() {\n"
 		   "\tfloat n_dot_l = clamp(dot(NORMAL, LIGHT), 0.0, 1.0);\n"
-		   "\tDIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * (n_dot_l / PI);\n" +
+		   "\tfloat cloud = LIGHT_IS_DIRECTIONAL ? bf3_cloud : 1.0;\n"
+		   "\tDIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * cloud * (n_dot_l / PI);\n" +
 			std::string(lobe) +
 			"\tfloat n_dot_h = clamp(dot(NORMAL, normalize(LIGHT + VIEW)), 0.0, 1.0);\n"
 			"\tfloat scale = LIGHT_IS_DIRECTIONAL ? " +
 			std::string(kSunSpecularScaleGlobal) +
 			" : SPECULAR_AMOUNT * 0.5;\n"
-			"\tSPECULAR_LIGHT += LIGHT_COLOR * ATTENUATION * (n_dot_l * pow(n_dot_h, power) * norm * bf3_specular * "
-			"scale / PI);\n"
+			"\tSPECULAR_LIGHT += LIGHT_COLOR * ATTENUATION * cloud * (n_dot_l * pow(n_dot_h, power) * norm * "
+			"bf3_specular * scale / PI);\n"
 			"}\n";
 }
 std::string light_pass_translucency_head() {
@@ -303,6 +308,20 @@ std::string light_pass_hemisphere() {
 			std::string(kHemisphereTopGlobal) +
 			", 0.5 + 0.5 * dot(normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz), " +
 			std::string(kHemisphereDirectionGlobal) + "));\n";
+}
+
+// SOURCE: notes R17-VE-sky-clouds S4 and its checker: uv = (P.x + L.x H, P.z + L.z H) x S + O, H the world height,
+// L toward the sun, s = saturate(tex(uv).x + C)^E multiplied into the sun's shadow factor.
+// INFERRED: the world-anchored form of O (CloudShadowSpeed x TIME) and S = 1 / CloudShadowSize, repeat addressing.
+// Settle: the CPU writer of g_cloudOffsetAndScale (R17-VE-sky-clouds S4, not traced).
+std::string light_pass_cloud() {
+	const std::string scroll(kCloudScrollGlobal), light(kCloudLightGlobal), shape(kCloudShapeGlobal);
+	return "\tvec3 bf3_cloud_world = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;\n\tvec2 bf3_cloud_uv = "
+		   "(bf3_cloud_world.xz + " +
+			light + ".xz * bf3_cloud_world.y + " + scroll + ".xy * TIME) * " + scroll + ".z;\n\tbf3_cloud = " + scroll +
+			".w > 0.5 ? pow(clamp(textureGrad(" + std::string(kCloudTextureGlobal) +
+			", fract(bf3_cloud_uv), dFdx(bf3_cloud_uv), dFdy(bf3_cloud_uv)).x + " + shape + ".x, 0.0, 1.0), " + shape +
+			".y) : 1.0;\n";
 }
 
 bool unshaded(std::string_view p_code) {

@@ -1554,7 +1554,8 @@ public:
 		out_.code = header() + head + common_uniforms() + *vertex + "void fragment() {\n" +
 				(face_blind() ? std::string(kFaceBlindNormal) : std::string()) +
 				(request_.page_hidden ? terrain_page_hidden() : std::string()) + locals + body + tail() +
-				(lit() ? light_pass_hemisphere() : std::string()) + "}\n" + (lit() ? light_pass_code() : std::string());
+				(lit() ? light_pass_hemisphere() + light_pass_cloud() : std::string()) + "}\n" +
+				(lit() ? light_pass_code() : std::string());
 		out_.gloss = gloss_;
 		out_.translucent = translucent_;
 		out_.probe = probe_;

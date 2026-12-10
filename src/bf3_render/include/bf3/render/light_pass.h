@@ -25,6 +25,10 @@ inline constexpr std::array<std::string_view, 3> kShProbeGlobals{ "bf3_sh_probe_
 inline constexpr std::string_view kHemisphereTopGlobal = "bf3_hemisphere_top";
 inline constexpr std::string_view kHemisphereBottomGlobal = "bf3_hemisphere_bottom";
 inline constexpr std::string_view kHemisphereDirectionGlobal = "bf3_hemisphere_direction";
+inline constexpr std::string_view kCloudTextureGlobal = "bf3_cloud_texture";
+inline constexpr std::string_view kCloudScrollGlobal = "bf3_cloud_scroll";
+inline constexpr std::string_view kCloudShapeGlobal = "bf3_cloud_shape";
+inline constexpr std::string_view kCloudLightGlobal = "bf3_cloud_light";
 inline constexpr std::string_view kOutdoorLightProgram =
 		"Dx11/DeferredOutdoorLight_shadow=0,trans=0,shadowQuality=0,transShadow=0,cloud=0,skyVis=0,msaa=1,gbLayout=0";
 // SOURCE: notes R17-EN-skyvis L3, checker-confirmed: the light pass's envmap term takes no factor from the ambient E.
@@ -58,6 +62,8 @@ std::string light_pass_probe();
 std::string light_pass_probe_sky(std::string_view p_target0_alpha);
 
 std::string light_pass_hemisphere();
+
+std::string light_pass_cloud();
 
 bool uses_light_pass(std::string_view p_code);
 

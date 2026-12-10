@@ -57,7 +57,7 @@ public:
 private:
 	void apply(const bf3::render::LookFrame &p_frame, bool p_force);
 	void apply_shadows(const bf3::render::LookFrame &p_frame, const godot::Camera3D *p_camera);
-
+	godot::RID look_texture(const std::string &p_name) const;
 	std::shared_ptr<const bf3::render::LevelScenePlan> plan_;
 	godot::DirectionalLight3D *sun_ = nullptr;
 	godot::WorldEnvironment *world_ = nullptr;
@@ -72,7 +72,9 @@ private:
 	std::array<bool, 3> sky_bound_{};
 	bool custom_envmap_bound_ = false;
 	bool envmap_dirty_ = false;
-	std::optional<bf3::render::LookFrame> applied_;
+	const LevelUpload *upload_ = nullptr;
+	godot::RID cloud_texture_;
+	bf3::render::LookVec3 cloud_light_{};	std::optional<bf3::render::LookFrame> applied_;
 	std::optional<bf3::render::LookFrame> sent_;
 	std::optional<std::string> sky_envmap_;
 	godot::Ref<godot::Cubemap> unset_envmap_;

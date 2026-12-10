@@ -189,7 +189,7 @@ struct LevelScenePlan {
 	int32_t sky_panorama = -1, sky_panorama_alpha = -1, sky_gradient = -1;
 	std::vector<SceneSkyEnvmap> sky_envmaps;
 	SceneTerrainTexture custom_envmap;
-	SceneLightPlan lights;
+	std::vector<std::pair<std::string, int32_t>> look_textures;	SceneLightPlan lights;
 };
 
 core::Result<LevelScenePlan> plan_level_scene(const core::EbxResolver &p_resolver, const core::level::World &p_world,

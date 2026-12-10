@@ -88,6 +88,16 @@ std::optional<LookVec3> vec3(const EbxInstance &p_c, std::string_view p_field) {
 	return out && finite(*out) ? out : std::nullopt;
 }
 
+std::optional<std::array<float, 2>> vec2(const EbxInstance &p_c, std::string_view p_field) {
+	const std::optional<EbxValue> v = p_c.get(p_field);
+	const std::optional<EbxValue> x = v ? v->get("x") : std::nullopt, y = v ? v->get("y") : std::nullopt;
+	const std::optional<float> fx = x ? x->as_f32() : std::nullopt, fy = y ? y->as_f32() : std::nullopt;
+	if (!fx || !fy || !std::isfinite(*fx) || !std::isfinite(*fy)) {
+		return std::nullopt;
+	}
+	return std::array<float, 2>{ *fx, *fy };
+}
+
 std::optional<LookCubic> cubic(const EbxInstance &p_c, std::string_view p_field) {
 	const std::optional<EbxValue> v = p_c.get(p_field);
 	if (!v) {
@@ -174,7 +184,13 @@ bool read_component(const EbxResolver &p_db, const EbxInstance &p_c, const std::
 		r_state.translucency_ambient = number(p_c, "TranslucencyAmbient").value_or(r_state.translucency_ambient);
 		r_state.sun_shadow_height_scale = number(p_c, "SunShadowHeightScale").value_or(r_state.sun_shadow_height_scale);
 		r_state.sky_envmap_shadow_scale = number(p_c, "SkyEnvmapShadowScale").value_or(r_state.sky_envmap_shadow_scale);
-	} else if (p_c.is_a("EnlightenComponentData")) {
+		LookCloudShadow &cloud = r_state.cloud_shadow;
+		cloud.enable = flag(p_c, "CloudShadowEnable", cloud.enable);
+		cloud.texture = texture_name(p_db, p_c, "CloudShadowTexture");
+		cloud.speed = vec2(p_c, "CloudShadowSpeed").value_or(cloud.speed);
+		cloud.size = number(p_c, "CloudShadowSize").value_or(cloud.size);
+		cloud.coverage = number(p_c, "CloudShadowCoverage").value_or(cloud.coverage);
+		cloud.exponent = number(p_c, "CloudShadowExponent").value_or(cloud.exponent);	} else if (p_c.is_a("EnlightenComponentData")) {
 		if (r_state.enlighten || !flag(p_c, "SkyBoxEnable", true)) {
 			return false;
 		}
@@ -449,7 +465,18 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 		r_state.translucency_ambient = lerp1(r_state.translucency_ambient, p_a.translucency_ambient, p_w);
 		r_state.sun_shadow_height_scale = lerp1(r_state.sun_shadow_height_scale, p_a.sun_shadow_height_scale, p_w);
 		r_state.sky_envmap_shadow_scale = lerp1(r_state.sky_envmap_shadow_scale, p_a.sky_envmap_shadow_scale, p_w);
-	}
+		// SOURCE: notes R17-VE-blend R4 c and its checker: every visible OutdoorLight writes its cloud-shadow texture,
+		// none included, and its CloudShadowEnable.
+		LookCloudShadow &cloud = r_state.cloud_shadow;
+		const LookCloudShadow &other = p_a.cloud_shadow;
+		if (take) {
+			cloud.enable = other.enable;
+			cloud.texture = other.texture;
+		}
+		cloud.speed = { lerp1(cloud.speed[0], other.speed[0], p_w), lerp1(cloud.speed[1], other.speed[1], p_w) };
+		cloud.size = lerp1(cloud.size, other.size, p_w);
+		cloud.coverage = lerp1(cloud.coverage, other.coverage, p_w);
+		cloud.exponent = lerp1(cloud.exponent, other.exponent, p_w);	}
 	// SOURCE: notes R12-VG-wind W2 and its checker: each wind blends its direction in plain degrees and its strength
 	// by the environment's weight.
 	if (p_a.wind) {
@@ -1071,6 +1098,31 @@ LookAo look_ao(const LookFrame &p_frame) {
 	return out;
 }
 
+// SOURCE: notes R17-VE-sky-clouds S4 and its checker: the cloud variant runs iff WorldRenderSettings.CloudShadowEnable,
+// the blended CloudShadowEnable and a cloud-shadow texture; coverage and exponent shape the texel.
+// INFERRED: WorldRenderSettings.CloudShadowEnable is true, no bundle holding an instance. Settle: its constructor read.
+// INFERRED: scale 1 / CloudShadowSize per metre, a world-anchored scroll of CloudShadowSpeed m/s on the renderer clock.
+// Settle: the CPU writer of g_cloudOffsetAndScale (R17-VE-sky-clouds S4, not traced).
+LookCloudPass look_cloud_pass(const LookFrame &p_frame) {
+	LookCloudPass out;
+	const LookCloudShadow &c = p_frame.cloud_shadow;
+	out.on = c.enable && !c.texture.empty() && std::isfinite(c.size) && c.size > 0.0f && std::isfinite(c.coverage) &&
+			std::isfinite(c.exponent);
+	if (!out.on) {
+		return out;
+	}
+	out.texture = c.texture;
+	out.scroll = { c.speed[0], c.speed[1], 1.0f / c.size, 1.0f };
+	out.shape = { c.coverage, c.exponent };
+	out.light = scaled(p_frame.sun_direction, -1.0f);
+	return out;
+}
+
+// SOURCE: notes R17-VE-sky-clouds S4 and its checker: s = saturate(texel + CloudShadowCoverage)^CloudShadowExponent.
+float look_cloud_factor(float p_texel, float p_coverage, float p_exponent) {
+	return std::pow(std::clamp(p_texel + p_coverage, 0.0f, 1.0f), p_exponent);
+}
+
 LookFrame look_frame_of(const LookEnvState &p_s) {
 	LookFrame f;
 	const auto toward = [](float p_rotation_x, float p_rotation_y) {
@@ -1173,6 +1225,7 @@ LookFrame look_frame_of(const LookEnvState &p_s) {
 	f.wind_strength = p_s.wind_strength;
 	f.character_lighting = p_s.character_lighting;
 	f.dynamic_ao = p_s.dynamic_ao;
+	f.cloud_shadow = p_s.cloud_shadow;
 	return f;
 }
 

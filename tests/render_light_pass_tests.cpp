@@ -214,6 +214,37 @@ TEST_SUITE("render-light-pass") {
 		CHECK(sky_vis > 0);
 		CHECK(hemisphere > 0);
 
+		// SOURCE: notes R17-VE-sky-clouds S4 and its checker: the cloud = 1 variants read g_cloudOffsetAndScale and
+		// g_cloudCoverageAndExponent, the cloud = 0 ones neither.
+		size_t cloud_on = 0, cloud_off = 0;
+		for (const render::DatabaseProgram &p : db->programs) {
+			if (p.name.find("/DeferredOutdoorLight_") == std::string::npos) {
+				continue;
+			}
+			const bool on = p.name.find("cloud=1") != std::string::npos;
+			if (!on && p.name.find("cloud=0") == std::string::npos) {
+				continue;
+			}
+			core::Result<render::dxbc::Program> program = render::dxbc::parse(p.bytes);
+			REQUIRE_MESSAGE(program.ok(), p.name);
+			if (program->kind != render::dxbc::kPixelProgram) {
+				continue;
+			}
+			const int reads = int(reads_global(*program, "g_cloudOffsetAndScale")) +
+					int(reads_global(*program, "g_cloudCoverageAndExponent"));
+			CHECK_MESSAGE(reads == (on ? 2 : 0), p.name);
+			(on ? cloud_on : cloud_off) += 1;
+		}
+		std::printf("render.light_pass: %zu cloud = 1 outdoor light pixel programs read both cloud constants, %zu "
+					"cloud = 0 ones neither\n",
+				cloud_on, cloud_off);
+		CHECK(cloud_on > 0);
+		CHECK(cloud_off > 0);
+		const std::string code = render::light_pass_code();
+		CHECK(code.find("LIGHT_IS_DIRECTIONAL ? bf3_cloud : 1.0") != std::string::npos);
+		CHECK(render::light_pass_head().find("varying float bf3_cloud;") != std::string::npos);
+		CHECK(render::light_pass_cloud().find("bf3_cloud = ") != std::string::npos);
+
 		core::Result<render::dxbc::Program> page_a =
 				db->program("Dx11/TerrainEncodeSurface_A", render::dxbc::kPixelProgram);
 		core::Result<render::dxbc::Program> page_b =

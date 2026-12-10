@@ -46,6 +46,13 @@ struct LookDynamicAo {
 	float ssao_radius = 1.0f;
 };
 
+struct LookCloudShadow {
+	bool enable = false;
+	std::string texture;
+	std::array<float, 2> speed{};
+	float size = 0.0f, coverage = 0.0f, exponent = 1.0f;
+};
+
 enum class LookTonemap : uint8_t {
 	Filmic,
 	FilmicNeutral,
@@ -67,7 +74,7 @@ struct LookEnvState {
 	float sun_specular_scale = 1.0f;
 	float translucency_ambient = 0.0f;
 	float sun_shadow_height_scale = 1.0f;
-
+	LookCloudShadow cloud_shadow;
 	LookVec3 sky_color{ 0.06f, 0.1f, 0.15f }, ground_color{ 0.1f, 0.1f, 0.1f };
 	float enlighten_sun_scale = 1.0f;
 	LookVec3 skybox_sun{}, skybox_back{};
@@ -202,6 +209,7 @@ struct LookFrame {
 	float wind_direction = 0.0f, wind_strength = 0.0f;
 	CharacterLighting character_lighting;
 	LookDynamicAo dynamic_ao;
+	LookCloudShadow cloud_shadow;
 };
 
 float look_area_weight(const LookArea &p_area, const LookVec3 &p_position);
@@ -244,6 +252,17 @@ struct LookAo {
 };
 
 LookAo look_ao(const LookFrame &p_frame);
+
+struct LookCloudPass {
+	bool on = false;
+	std::string texture;
+	std::array<float, 4> scroll{};
+	std::array<float, 2> shape{};
+	LookVec3 light{};
+};
+
+LookCloudPass look_cloud_pass(const LookFrame &p_frame);
+float look_cloud_factor(float p_texel, float p_coverage, float p_exponent);
 float look_view_distance(const LookFrame &p_frame, float p_unset);
 
 float look_lobe_weight(const LookSkyLobe &p_lobe, const LookVec3 &p_direction);

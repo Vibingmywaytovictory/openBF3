@@ -103,7 +103,7 @@ void fragment() {
 	if (target3) {
 		code += surface_light_fragment(kSurfaceLightNormal, p_surface_light, kLookLightMapVariant, p_object_probe);
 	}
-	code += light_pass_hemisphere() + "}\n" + light_pass_code();
+	code += light_pass_hemisphere() + light_pass_cloud() + "}\n" + light_pass_code();
 	return code;
 }
 

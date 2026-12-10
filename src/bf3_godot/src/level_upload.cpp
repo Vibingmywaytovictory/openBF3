@@ -22,6 +22,7 @@
 #include <godot_cpp/variant/transform3d.hpp>
 #include <godot_cpp/variant/typed_array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
+#include <godot_cpp/variant/vector2.hpp>
 #include <godot_cpp/variant/vector4.hpp>
 
 #include <algorithm>
@@ -196,7 +197,14 @@ void register_light_pass_globals() {
 		}
 		rs->global_shader_parameter_add(to_godot(std::string(render::kSkyEnvmapSrgbWeightGlobal)),
 				RenderingServer::GLOBAL_VAR_TYPE_FLOAT, 0.0f);
-		register_surface_light_globals();
+		rs->global_shader_parameter_add(
+				to_godot(std::string(render::kCloudTextureGlobal)), RenderingServer::GLOBAL_VAR_TYPE_SAMPLER2D, RID());
+		rs->global_shader_parameter_add(
+				to_godot(std::string(render::kCloudScrollGlobal)), RenderingServer::GLOBAL_VAR_TYPE_VEC4, Vector4());
+		rs->global_shader_parameter_add(
+				to_godot(std::string(render::kCloudShapeGlobal)), RenderingServer::GLOBAL_VAR_TYPE_VEC2, Vector2());
+		rs->global_shader_parameter_add(
+				to_godot(std::string(render::kCloudLightGlobal)), RenderingServer::GLOBAL_VAR_TYPE_VEC3, Vector3());		register_surface_light_globals();
 	}
 }
 

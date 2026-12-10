@@ -322,7 +322,7 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 		return;
 	}
 	const Vector3 camera = p_camera != nullptr ? p_camera->get_global_position() : Vector3();
-	const int32_t indices[3] = { plan_->sky_panorama, plan_->sky_panorama_alpha, plan_->sky_gradient };
+	upload_ = &p_upload;	const int32_t indices[3] = { plan_->sky_panorama, plan_->sky_panorama_alpha, plan_->sky_gradient };
 	const char *names[3] = { "panorama", "panorama_alpha", "gradient" };
 	const char *flags[3] = { "has_panorama", "has_alpha", "has_gradient" };
 	for (size_t i = 0; i < 3; ++i) {
@@ -576,6 +576,33 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 		s.bloom = p_f.bloom;
 	}
 
+	const render::LookCloudPass cloud = render::look_cloud_pass(p_f);
+	const RID cloud_texture = cloud.on && !debug_off("cloud") ? look_texture(cloud.texture) : RID();
+	if (first || cloud_texture != cloud_texture_ || (cloud_texture.is_valid() && moved3(cloud_light_, cloud.light)) ||
+			moved(s.cloud_shadow.size, p_f.cloud_shadow.size) ||
+			moved(s.cloud_shadow.coverage, p_f.cloud_shadow.coverage) ||
+			moved(s.cloud_shadow.exponent, p_f.cloud_shadow.exponent) ||
+			moved(s.cloud_shadow.speed[0], p_f.cloud_shadow.speed[0]) ||
+			moved(s.cloud_shadow.speed[1], p_f.cloud_shadow.speed[1])) {
+		RenderingServer *rs = RenderingServer::get_singleton();
+		const bool on = cloud_texture.is_valid();
+		rs->global_shader_parameter_set(to_godot(std::string(render::kCloudTextureGlobal)), cloud_texture);
+		rs->global_shader_parameter_set(to_godot(std::string(render::kCloudScrollGlobal)),
+				Vector4(cloud.scroll[0], cloud.scroll[1], cloud.scroll[2], on ? 1.0f : 0.0f));
+		rs->global_shader_parameter_set(
+				to_godot(std::string(render::kCloudShapeGlobal)), Vector2(cloud.shape[0], cloud.shape[1]));
+		rs->global_shader_parameter_set(to_godot(std::string(render::kCloudLightGlobal)), vector3(cloud.light));
+		if (first || on != cloud_texture_.is_valid()) {
+			UtilityFunctions::print(
+					to_godot(core::fmt("[look] cloud shadows %s: %s size %.1f coverage %.3f exponent %.3f",
+							on ? "on" : "off", cloud.texture.c_str(), double(p_f.cloud_shadow.size),
+							double(cloud.shape[0]), double(cloud.shape[1]))));
+		}
+		cloud_texture_ = cloud_texture;
+		cloud_light_ = cloud.light;
+		s.cloud_shadow = p_f.cloud_shadow;
+	}
+
 	const render::LookAo ao = render::look_ao(p_f);
 	if (first || !same_ao(render::look_ao(s), ao)) {
 		ao_effect_->set_ao(debug_off("ao") ? render::LookAo{} : ao);
@@ -597,6 +624,18 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 		s.lut = p_f.lut;
 	}
 	applied_ = p_f;
+}
+
+RID LookBridge::look_texture(const std::string &p_name) const {
+	if (plan_ == nullptr || upload_ == nullptr) {
+		return RID();
+	}
+	for (const auto &[name, index] : plan_->look_textures) {
+		if (name == p_name && index >= 0) {
+			return upload_->texture_rid(uint32_t(index));
+		}
+	}
+	return RID();
 }
 
 void LookBridge::cut() {
