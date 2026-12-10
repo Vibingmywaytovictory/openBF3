@@ -60,7 +60,8 @@ constexpr float kGlowLuminanceCap = 256.0f;
 // to a cap of half-angle Size radians. Settle: a note on the Enlighten sky box lobes.
 // STAND-IN: the smoothstep blends (0..0.7 up, 0..0.5 down) between the ambient bands. Settle: a note on the sky box.
 // SOURCE: notes R17-VE-sky-clouds S3 and its checker: the sun phase is added to the gradient, then layers 0 and 1 lerp
-// over it by alpha, lit by exp(I p^P) - 1 toward the sun plus their ambient; none of it is in the radiance pass.
+// over it by alpha, lit by exp(I p^P) - 1 toward the sun plus their ambient.
+// WHY: the disc and layers are left out of the radiance pass, as the ambient comes from the sky box lobes instead.
 // INFERRED: rotate by Rotation + WindDirection, scale by TileFactor / Altitude, scroll Speed x seconds along u, alpha
 // in the first channel. Settle: the transform's product order and the layer program's channel (R17-VE-sky-clouds S2).
 const char *kSkyShader = R"(shader_type sky;

@@ -1295,6 +1295,7 @@ LookAo look_ao(const LookFrame &p_frame) {
 LookCloudPass look_cloud_pass(const LookFrame &p_frame) {
 	LookCloudPass out;
 	const LookCloudShadow &c = p_frame.cloud_shadow;
+	// WHY: a zero or negative CloudShadowSize has no 1 / size scale to project the texture with.
 	out.on = c.enable && !c.texture.empty() && std::isfinite(c.size) && c.size > 0.0f && std::isfinite(c.coverage) &&
 			std::isfinite(c.exponent);
 	if (!out.on) {
@@ -1323,6 +1324,7 @@ LookSkyPass look_sky_pass(const LookFrame &p_frame) {
 	out.sun_size = c.sun_size;
 	out.sun_axis = scaled(p_frame.sun_direction, -1.0f);
 	for (const LookCloudLayer &layer : c.layers) {
+		// WHY: the layer is placed on a shell Altitude above the earth's radius, which needs a positive Altitude.
 		if (!layer.texture.empty() && layer.alpha_mul != 0.0f && layer.altitude > 0.0f) {
 			out.slots[out.layers++] = layer;
 		}

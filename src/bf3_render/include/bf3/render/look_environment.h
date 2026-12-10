@@ -68,6 +68,8 @@ struct LookShaderParam {
 	std::array<float, 4> value{};
 };
 
+// STAND-IN: the cloud-shadow and sky-cloud defaults below stand where an OutdoorLight or Sky component lacks a field.
+// Settle: the engine's default OutdoorLight and Sky blocks read (notes R17-VE-blend R6 lists neither).
 struct LookCloudShadow {
 	bool enable = false;
 	std::string texture;
