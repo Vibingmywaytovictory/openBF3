@@ -4210,3 +4210,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Tests: godot.sky_visibility draws MP_Subway's tunnel with the sky-visibility term on, on again and off and requires the term to change the shot more than a rerun (6.06 against 0.066 mean change, 87 s alone).
 * Render: a probe-lit surface's sky visibility takes the O row of the same probe as its R, G and B rows (notes R17-EN-skyvis W2).
 * Render: the envmap constants' fallback defaults in LookEnvState, LookFrame and EnvmapParams are tagged STAND-IN.
+* Docs: architecture names edge_light_map.cpp; the subway look row's view placement is a WHY, not a census SOURCE.

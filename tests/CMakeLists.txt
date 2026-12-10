@@ -503,8 +503,8 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
         "-DVIEWS=booth@76,133.8,139.4,-90,-3|truck@90.1,133.8,151.2,-132,-2|booth_far@82,134.5,140.5,-90,-4"
         -DMIN_MATERIALS=7 -DMIN_INSTANCES=301)
     set_tests_properties(godot.look_programs.glass PROPERTIES RUN_SERIAL TRUE)
-    # SOURCE: notes R17-EN-lm-census: MP_Subway ships two Enlighten databases; the views face instance-table entries of
-    # mp_subway_enlighten_3 (first two) and mp_subway_enlighten_2.
+    # SOURCE: notes R17-EN-lm-census: MP_Subway ships two Enlighten databases.
+    # WHY: the city views face instance-table entries of mp_subway_enlighten_3, the tunnel views mp_subway_enlighten_2's.
     openbf3_godot_row(godot.look_programs.subway godot_look_programs.cmake WINDOW TIMEOUT 400
         ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DMAGENTA_LIMIT=0.0005 -DLEVEL=MP_Subway
         "-DVIEWS=city_a@-188,63,-592,0,-10|city_b@-122.5,61,-530,0,-10|tunnel_a@-149,67,-322,0,-10|tunnel_b@-132,62,-167,0,-10"
