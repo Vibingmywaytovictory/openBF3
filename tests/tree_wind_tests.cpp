@@ -1863,6 +1863,23 @@ TEST_SUITE("render-trees") {
 			CHECK(mesh.lod.lods > 1);
 		}
 		CHECK(beeches > 0);
+		// SOURCE: notes R15-VG-cull checker: a beech of 21 nodes takes 176 + 304 x 21 = 6560 bytes, so 159 fit in
+		// SimulationMemKbClient's 1024 KB and the 160th starts the eviction.
+		size_t beech_trees = 0;
+		for (const render::SceneInstancePlan &inst : plan->instances) {
+			if (inst.tree == render::kNoSceneTree ||
+					census->meshes[plan->meshes[inst.mesh].census_mesh].name.find("treebeech_m_02_cluster") ==
+							std::string::npos) {
+				continue;
+			}
+			++beech_trees;
+			const size_t nodes = plan->trees.rigs[plan->trees.trees[inst.tree].rig]->bones();
+			const size_t bytes = render::kTreeSimulationHeader + render::kTreeSimulationPerNode * nodes;
+			CHECK(nodes == 21);
+			CHECK(bytes == 6560);
+			CHECK(size_t(render::VegetationSystemSettings{}.simulation_mem_kb_client) * 1024 / bytes == 159);
+		}
+		CHECK(beech_trees > 0);
 		for (const render::SceneInstancePlan &inst : plan->instances) {
 			if (inst.tree != render::kNoSceneTree) {
 				CHECK(inst.screen_culled);
