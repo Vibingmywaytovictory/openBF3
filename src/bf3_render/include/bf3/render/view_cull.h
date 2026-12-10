@@ -18,7 +18,6 @@ struct TreePlane {
 
 struct TreeView {
 	std::array<TreePlane, 6> planes{};
-	core::Vec3 sweep{};
 	bool shadow = false;
 };
 

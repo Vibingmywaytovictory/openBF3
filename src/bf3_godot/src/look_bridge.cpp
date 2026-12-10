@@ -8,6 +8,7 @@
 #include "bf3/render/light_pass.h"
 #include "bf3/render/light_probe.h"
 
+#include <godot_cpp/classes/camera3d.hpp>
 #include <godot_cpp/classes/camera_attributes_practical.hpp>
 #include <godot_cpp/classes/compositor.hpp>
 #include <godot_cpp/classes/cubemap.hpp>
@@ -20,6 +21,7 @@
 #include <godot_cpp/classes/shader.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
 #include <godot_cpp/classes/sky.hpp>
+#include <godot_cpp/classes/viewport.hpp>
 #include <godot_cpp/classes/world_environment.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/typed_array.hpp>
@@ -42,9 +44,12 @@ namespace {
 // STAND-IN: Godot's Filmic curve at white 4 for both TonemapMethods (Filmic, FilmicNeutral), as no curve is in the
 // data. Settle: a note on BF3's tonemap curves.
 constexpr float kFilmicWhite = 4.0f;
-// STAND-IN: the sun's shadow reach where no environment gives a SunShadowmapViewDistance above 0. Settle: a note on
-// the engine's default shadow view distance.
-constexpr float kSunShadowDistance = 250.0f;
+// STAND-IN: Godot has no three-split mode, so its first of four splits is 1 % of BF3's first cascade and the other
+// three are BF3's. Settle: a three-split directional shadow in Godot or the cascades drawn by openBF3.
+constexpr float kGodotFirstSplitShare = 0.01f;
+// STAND-IN: the active camera's CameraData.ShadowViewDistanceScale is not fed, so every view takes the soldier's 1.0
+// (notes R17-VG-cascades: 1.5 on jet and helicopter cameras). Settle: the vehicle cameras' CameraData read.
+constexpr float kCameraShadowScale = 1.0f;
 
 // INFERRED: the radiance pass adds SkyBoxSunLightColor and SkyBoxBackLightColor lobes falling linearly in the cosine
 // to a cap of half-angle Size radians. Settle: a note on the Enlighten sky box lobes.
@@ -144,8 +149,27 @@ void set_probe(const render::GlobalProbe &p_probe) {
 }
 }
 
-float sun_shadow_distance(const render::LookFrame &p_f) {
-	return p_f.sun_shadow_distance > 0.0f ? p_f.sun_shadow_distance : kSunShadowDistance;
+render::ViewCamera view_camera(const Camera3D &p_camera) {
+	render::ViewCamera out;
+	const Transform3D at = p_camera.get_global_transform();
+	const Vector3 right = at.basis.get_column(0).normalized();
+	const Vector3 up = at.basis.get_column(1).normalized();
+	const Vector3 forward = -at.basis.get_column(2).normalized();
+	out.position = { float(at.origin.x), float(at.origin.y), float(at.origin.z) };
+	out.right = { float(right.x), float(right.y), float(right.z) };
+	out.up = { float(up.x), float(up.y), float(up.z) };
+	out.forward = { float(forward.x), float(forward.y), float(forward.z) };
+	// STAND-IN: a camera without a sized viewport takes 16:9. Settle: the caller's window aspect passed in.
+	const Viewport *viewport = p_camera.get_viewport();
+	const Vector2 size = viewport != nullptr ? viewport->get_visible_rect().size : Vector2(16.0f, 9.0f);
+	out.aspect = size.y > 0.0f ? float(size.x / size.y) : 16.0f / 9.0f;
+	const float fov = float(p_camera.get_fov()) * bf3::core::kDegToRadF;
+	out.fov_y = p_camera.get_keep_aspect_mode() == Camera3D::KEEP_WIDTH
+			? 2.0f * std::atan(std::tan(0.5f * fov) / std::max(out.aspect, 1e-3f))
+			: fov;
+	out.near_plane = float(p_camera.get_near());
+	out.far_plane = float(p_camera.get_far());
+	return out;
 }
 
 LookBridge::LookBridge() = default;
@@ -175,8 +199,12 @@ void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelSceneP
 	set_probe(plan_->probe);
 	sun_ = memnew(DirectionalLight3D);
 	sun_->set_name("Sun");
-	sun_->set_shadow(true);
-	sun_->set_param(Light3D::PARAM_SHADOW_MAX_DISTANCE, kSunShadowDistance);
+	sun_->set_shadow(false);
+	sun_->set_shadow_mode(DirectionalLight3D::SHADOW_PARALLEL_4_SPLITS);
+	// SOURCE: notes R17-VG-cascades C7: one ShadowmapResolution square map per cascade.
+	// INFERRED: DxShadowmap16BitEnable means 16-bit depth, from its name. Settle: notes R17-VG-cascades C7.
+	RenderingServer::get_singleton()->directional_shadow_atlas_set_size(
+			int32_t(2 * shadow_settings_.resolution), shadow_settings_.sixteen_bit);
 	p_parent->add_child(sun_);
 
 	Ref<Shader> shader;
@@ -251,10 +279,11 @@ void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelSceneP
 	apply(render::look_frame_of(env.base), true);
 }
 
-void LookBridge::update(const LevelUpload &p_upload, const Vector3 &p_camera) {
+void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 	if (plan_ == nullptr) {
 		return;
 	}
+	const Vector3 camera = p_camera != nullptr ? p_camera->get_global_position() : Vector3();
 	const int32_t indices[3] = { plan_->sky_panorama, plan_->sky_panorama_alpha, plan_->sky_gradient };
 	const char *names[3] = { "panorama", "panorama_alpha", "gradient" };
 	const char *flags[3] = { "has_panorama", "has_alpha", "has_gradient" };
@@ -269,8 +298,7 @@ void LookBridge::update(const LevelUpload &p_upload, const Vector3 &p_camera) {
 			sky_bound_[i] = true;
 		}
 	}
-	apply(render::look_frame(
-				  plan_->look_environment, { float(p_camera.x), float(p_camera.y), float(p_camera.z) }, logic_),
+	apply(render::look_frame(plan_->look_environment, { float(camera.x), float(camera.y), float(camera.z) }, logic_),
 			false);
 	const std::string envmap = applied_ ? applied_->static_envmap : std::string();
 	if (!sky_envmap_ || *sky_envmap_ != envmap) {
@@ -291,6 +319,7 @@ void LookBridge::update(const LevelUpload &p_upload, const Vector3 &p_camera) {
 			sky_envmap_ = envmap;
 		}
 	}
+	apply_shadows(*applied_, p_camera);
 	if (cut_pending_) {
 		cut_pending_ = false;
 		sky_full_ = true;
@@ -391,11 +420,6 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 					to_godot(core::fmt("[look] transparent fade %.1f %.1f %.2f", double(p_f.transparent_fade[0]),
 							double(p_f.transparent_fade[1]), double(p_f.transparent_fade[2]))));
 		}
-	}
-
-	if (first || s.sun_shadow_distance != p_f.sun_shadow_distance) {
-		sun_->set_param(Light3D::PARAM_SHADOW_MAX_DISTANCE, sun_shadow_distance(p_f));
-		s.sun_shadow_distance = p_f.sun_shadow_distance;
 	}
 
 	if (first || moved3(s.ambient_up, p_f.ambient_up) || moved3(s.ambient_horizon, p_f.ambient_horizon) ||
@@ -509,6 +533,39 @@ void LookBridge::set_logic_environment(std::string_view p_name, float p_weight) 
 	logic_.push_back(render::LookLogicWeight{ *index, weight });
 }
 
+void LookBridge::apply_shadows(const render::LookFrame &p_frame, const Camera3D *p_camera) {
+	const render::ViewCamera view = p_camera != nullptr ? view_camera(*p_camera) : render::ViewCamera{};
+	const float distance = render::sun_shadow_distance(
+			shadow_settings_, p_frame.sun_shadow_distance, view.near_plane, view.far_plane, kCameraShadowScale);
+	const render::LookVec3 &c = p_frame.sun_color;
+	const bool on = p_camera != nullptr &&
+			render::sun_cascades_built(shadow_settings_, p_frame.outdoor_light,
+					{ c[0] * p_frame.sun_energy, c[1] * p_frame.sun_energy, c[2] * p_frame.sun_energy }, distance);
+	const render::LookVec3 &d = p_frame.sun_direction;
+	const bf3::core::Vec3 direction =
+			render::sun_shadow_direction({ d[0], d[1], d[2] }, p_frame.sun_shadow_height_scale);
+	cascades_ =
+			on ? render::sun_cascades(shadow_settings_, view, distance, direction) : std::vector<render::SunCascade>();
+	const std::vector<float> splits = render::sun_cascade_splits(shadow_settings_, view.near_plane, distance);
+	if (shadows_sent_ && on == shadows_on_ && distance == shadow_distance_ && splits == shadow_splits_) {
+		return;
+	}
+	shadows_sent_ = true;
+	shadows_on_ = on;
+	shadow_distance_ = distance;
+	shadow_splits_ = splits;
+	sun_->set_shadow(on);
+	if (!on || splits.size() != 4) {
+		return;
+	}
+	const float range = std::max(distance - view.near_plane, 1e-3f);
+	const float first = kGodotFirstSplitShare * (splits[1] - view.near_plane);
+	sun_->set_param(Light3D::PARAM_SHADOW_MAX_DISTANCE, distance);
+	sun_->set_param(Light3D::PARAM_SHADOW_SPLIT_1_OFFSET, first / range);
+	sun_->set_param(Light3D::PARAM_SHADOW_SPLIT_2_OFFSET, (splits[1] - view.near_plane) / range);
+	sun_->set_param(Light3D::PARAM_SHADOW_SPLIT_3_OFFSET, (splits[2] - view.near_plane) / range);
+}
+
 float LookBridge::view_distance(float p_unset) const {
 	return applied_ ? render::look_view_distance(*applied_, p_unset) : p_unset;
 }
@@ -531,15 +588,21 @@ std::string LookBridge::describe() const {
 	} else if (!failure.empty()) {
 		measured_text = "; exposure effect failed: " + failure;
 	}
-	char line[1024];
+	std::string cascades =
+			shadows_on_ ? "in " + std::to_string(shadow_splits_.size() - 1) + " cascades split at" : "off";
+	for (size_t i = 1; shadows_on_ && i + 1 < shadow_splits_.size(); ++i) {
+		cascades += core::fmt(" %.2f", double(shadow_splits_[i]));
+	}
+	char line[1200];
 	std::snprintf(line, sizeof(line),
-			"look L1: sun (%.3f %.3f %.3f) x %.2f; sun shadows to %.0f m; ambient up (%.3f %.3f %.3f) down (%.3f %.3f "
+			"look L1: sun (%.3f %.3f %.3f) x %.2f; sun shadows to %.0f m %s; ambient up (%.3f %.3f %.3f) down (%.3f "
+			"%.3f "
 			"%.3f); sky box sun lobe "
 			"(%.3f %.3f %.3f) size %.3f, "
 			"back lobe (%.3f %.3f %.3f) size %.3f; sky x%.2f (textures %d%d%d); fog %s %.0f..%.0f m "
 			"density %.3f curve %.2f; middle grey %.3f exposure %.2f (%.2f..%.2f) over %.2f s, tonemap %s; bloom %.3f; "
 			"lut %d",
-			f.sun_color[0], f.sun_color[1], f.sun_color[2], f.sun_energy, double(sun_shadow_distance(f)),
+			f.sun_color[0], f.sun_color[1], f.sun_color[2], f.sun_energy, double(shadow_distance_), cascades.c_str(),
 			f.ambient_up[0], f.ambient_up[1], f.ambient_up[2], f.ambient_down[0], f.ambient_down[1], f.ambient_down[2],
 			f.sun_lobe.color[0], f.sun_lobe.color[1], f.sun_lobe.color[2], f.sun_lobe.size, f.back_lobe.color[0],
 			f.back_lobe.color[1], f.back_lobe.color[2], f.back_lobe.size, f.sky_brightness, int(sky_bound_[0]),

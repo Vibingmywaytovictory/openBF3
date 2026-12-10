@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bf3/render/level_scene.h"
+#include "bf3/render/view_cull.h"
 
 #include <godot_cpp/classes/ref.hpp>
 #include <godot_cpp/variant/rid.hpp>
@@ -14,6 +15,7 @@
 #include <vector>
 
 namespace godot {
+class Camera3D;
 class CameraAttributesPractical;
 class Compositor;
 class Cubemap;
@@ -43,7 +45,8 @@ public:
 	const std::shared_ptr<const bf3::render::LevelScenePlan> &plan() const { return plan_; }
 	const std::optional<bf3::render::LookFrame> &frame() const { return applied_; }
 
-	void update(const LevelUpload &p_upload, const godot::Vector3 &p_camera);
+	void update(const LevelUpload &p_upload, const godot::Camera3D *p_camera);
+	const std::vector<bf3::render::SunCascade> &sun_cascades() const { return cascades_; }
 	void cut();
 	void set_logic_environment(std::string_view p_name, float p_weight);
 	float view_distance(float p_unset) const;
@@ -52,6 +55,7 @@ public:
 
 private:
 	void apply(const bf3::render::LookFrame &p_frame, bool p_force);
+	void apply_shadows(const bf3::render::LookFrame &p_frame, const godot::Camera3D *p_camera);
 
 	std::shared_ptr<const bf3::render::LevelScenePlan> plan_;
 	godot::DirectionalLight3D *sun_ = nullptr;
@@ -71,8 +75,13 @@ private:
 	std::vector<bf3::render::LookLogicWeight> logic_;
 	bool cut_pending_ = false;
 	bool sky_full_ = false;
+	bf3::render::WorldShadowSettings shadow_settings_;
+	std::vector<bf3::render::SunCascade> cascades_;
+	std::vector<float> shadow_splits_;
+	float shadow_distance_ = 0.0f;
+	bool shadows_on_ = false;
+	bool shadows_sent_ = false;
 };
 
-float sun_shadow_distance(const bf3::render::LookFrame &p_f);
-
+bf3::render::ViewCamera view_camera(const godot::Camera3D &p_camera);
 }

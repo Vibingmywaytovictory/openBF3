@@ -35,7 +35,8 @@ public:
 	TreeBridge &operator=(const TreeBridge &) = delete;
 
 	void update(const LevelUpload &p_upload, const std::shared_ptr<const bf3::render::LevelScenePlan> &p_plan,
-			const bf3::render::LookFrame *p_look, const godot::Camera3D *p_camera, double p_delta,
+			const bf3::render::LookFrame *p_look, std::span<const bf3::render::SunCascade> p_cascades,
+			const godot::Camera3D *p_camera, double p_delta,
 			std::span<const bf3::render::TreeInfluence> p_sources = {});
 	void add_one_frame_sources(std::span<const bf3::render::TreeInfluence> p_sources);
 	void take_breaks(const bf3::host::PresentationFrame *p_frame);
@@ -48,7 +49,7 @@ public:
 	std::string describe() const;
 
 private:
-	void set_views(const bf3::render::LookFrame *p_look, const godot::Camera3D *p_camera);
+	void set_views(std::span<const bf3::render::SunCascade> p_cascades, const godot::Camera3D *p_camera);
 	void set_cull_boxes(const LevelUpload &p_upload);
 	bool place_bones(const LevelUpload &p_upload, size_t p_tree);
 	void drop_bones(const LevelUpload &p_upload, size_t p_tree);

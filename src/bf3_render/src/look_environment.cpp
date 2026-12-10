@@ -139,6 +139,7 @@ bool read_component(const EbxResolver &p_db, const EbxInstance &p_c, const std::
 		r_state.sky_light_angle_factor = number(p_c, "SkyLightAngleFactor").value_or(r_state.sky_light_angle_factor);
 		r_state.sun_specular_scale = number(p_c, "SunSpecularScale").value_or(r_state.sun_specular_scale);
 		r_state.translucency_ambient = number(p_c, "TranslucencyAmbient").value_or(r_state.translucency_ambient);
+		r_state.sun_shadow_height_scale = number(p_c, "SunShadowHeightScale").value_or(r_state.sun_shadow_height_scale);
 	} else if (p_c.is_a("EnlightenComponentData")) {
 		if (r_state.enlighten || !flag(p_c, "SkyBoxEnable", true)) {
 			return false;
@@ -405,6 +406,7 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 		r_state.sky_light_angle_factor = lerp1(r_state.sky_light_angle_factor, p_a.sky_light_angle_factor, p_w);
 		r_state.sun_specular_scale = lerp1(r_state.sun_specular_scale, p_a.sun_specular_scale, p_w);
 		r_state.translucency_ambient = lerp1(r_state.translucency_ambient, p_a.translucency_ambient, p_w);
+		r_state.sun_shadow_height_scale = lerp1(r_state.sun_shadow_height_scale, p_a.sun_shadow_height_scale, p_w);
 	}
 	// SOURCE: notes R12-VG-wind W2 and its checker: each wind blends its direction in plain degrees and its strength
 	// by the environment's weight.
@@ -1023,6 +1025,8 @@ LookFrame look_frame_of(const LookEnvState &p_s) {
 		f.sun_energy = 0.0f;
 	}
 	f.sun_specular_scale = p_s.sun_specular_scale;
+	f.outdoor_light = p_s.light;
+	f.sun_shadow_height_scale = p_s.sun_shadow_height_scale;
 	// SOURCE: notes R5-VG1 3, 5 and 7: the translucency add's multiplier is keyColor x TranslucencyAmbient, keyColor
 	// = max(0, SunColor) per channel.
 	const LookVec3 key{ std::max(0.0f, p_s.sun_color[0]), std::max(0.0f, p_s.sun_color[1]),

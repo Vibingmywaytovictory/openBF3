@@ -13,7 +13,6 @@
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/variant/aabb.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
-#include <godot_cpp/variant/plane.hpp>
 #include <godot_cpp/variant/typed_array.hpp>
 
 #include <algorithm>
@@ -32,16 +31,8 @@ using bf3::core::rank_above;
 using Clock = std::chrono::steady_clock;
 // WHY: the last 65536 step frames, about 16 minutes at the 0.015 s step, bound what a long session keeps.
 constexpr size_t kTimedStepFrames = 65536;
-// STAND-IN: the sun's shadow views hold casters up to ShadowmapExtrusionLength's 150 m code default toward the sun.
-// Settle: how the sun cascades' frusta are fitted (notes R15-VG-cull Not found).
-constexpr float kSunCasterReach = 150.0f;
-
 float micros(Clock::time_point p_from, Clock::time_point p_to) {
 	return std::chrono::duration<float, std::micro>(p_to - p_from).count();
-}
-
-render::TreePlane tree_plane(const Plane &p_plane) {
-	return render::TreePlane{ { p_plane.normal.x, p_plane.normal.y, p_plane.normal.z }, float(p_plane.d) };
 }
 
 }
@@ -173,34 +164,12 @@ void TreeBridge::upload_bones() {
 	layers_per_step_[size_t(step_frames_ % kTimedStepFrames)] = float(sent);
 }
 
-void TreeBridge::set_views(const render::LookFrame *p_look, const Camera3D *p_camera) {
-	const TypedArray<Plane> planes = p_camera != nullptr ? p_camera->get_frustum() : TypedArray<Plane>();
-	if (planes.size() != 6) {
+void TreeBridge::set_views(std::span<const render::SunCascade> p_cascades, const Camera3D *p_camera) {
+	if (p_camera == nullptr) {
 		forest_->set_views(std::nullopt);
 		return;
 	}
-	render::TreeView main;
-	for (int64_t i = 0; i < 6; ++i) {
-		main.planes[size_t(i)] = tree_plane(planes[i]);
-	}
-	std::vector<render::TreeView> views{ main };
-	const Vector3 light = p_look != nullptr
-			? Vector3(p_look->sun_direction[0], p_look->sun_direction[1], p_look->sun_direction[2])
-			: Vector3();
-	// SOURCE: notes R15-VG-cull K12: the sun slices are built only when the sun direction is non-zero.
-	// INFERRED: K12's second sun value above 0.2 is read as a lit sun. Settle: that value's meaning (K12, inferred).
-	if (light.length_squared() > 1e-8f && p_look->sun_energy > 0.0f) {
-		// INFERRED: the sun cascades cover the main view out to the sun's shadow distance, as the drawn shadows do.
-		// Settle: how the sun cascades' frusta are fitted (notes R15-VG-cull Not found).
-		render::TreeView sun = main;
-		const Transform3D at = p_camera->get_global_transform();
-		const Vector3 forward = -at.basis.get_column(2).normalized();
-		sun.planes[1] = tree_plane(Plane(forward, at.origin + forward * sun_shadow_distance(*p_look)));
-		const Vector3 sweep = light.normalized() * kSunCasterReach;
-		sun.sweep = { sweep.x, sweep.y, sweep.z };
-		views.push_back(sun);
-	}
-	forest_->set_views(std::move(views));
+	forest_->set_views(render::cull_views(view_camera(*p_camera), p_cascades));
 }
 
 // INFERRED: the box over the mesh's rest bone vertices stands in for the local box a tree registers with.
@@ -232,8 +201,8 @@ void TreeBridge::set_cull_boxes(const LevelUpload &p_upload) {
 }
 
 void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const render::LevelScenePlan> &p_plan,
-		const render::LookFrame *p_look, const Camera3D *p_camera, double p_delta,
-		std::span<const render::TreeInfluence> p_sources) {
+		const render::LookFrame *p_look, std::span<const render::SunCascade> p_cascades, const Camera3D *p_camera,
+		double p_delta, std::span<const render::TreeInfluence> p_sources) {
 	if (p_plan != plan_) {
 		free_all();
 		plan_ = p_plan;
@@ -292,7 +261,7 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 	fed_ = level.value_or(render::LevelWind{});
 	const Clock::time_point began = Clock::now();
 	set_cull_boxes(p_upload);
-	set_views(p_look, p_camera);
+	set_views(p_cascades, p_camera);
 	for (size_t l = 0; l < layers_.size(); ++l) {
 		layer_data_[l] = reinterpret_cast<float *>(layers_[l].ptrw());
 	}

@@ -556,14 +556,9 @@ void TreeForest::set_cull_box(size_t p_tree, const Vec3 &p_low, const Vec3 &p_hi
 
 // SOURCE: notes R15-VG-cull R3 a and K2: a sphere is out of a view when its radius is below its signed distance to
 // any one of the view's six planes.
-// STAND-IN: a view with a sweep holds the sphere moved anywhere along the sweep. Settle: how the sun cascades' frusta
-// are fitted (notes R15-VG-cull Not found).
 bool tree_view_sees(const TreeView &p_view, const Vec3 &p_centre, float p_radius) {
-	const Vec3 swept = vec::add(p_centre, p_view.sweep);
 	for (const TreePlane &plane : p_view.planes) {
-		const float from = vec::dot(plane.normal, p_centre) - plane.distance;
-		const float to = vec::dot(plane.normal, swept) - plane.distance;
-		if (std::min(from, to) > p_radius) {
+		if (vec::dot(plane.normal, p_centre) - plane.distance > p_radius) {
 			return false;
 		}
 	}

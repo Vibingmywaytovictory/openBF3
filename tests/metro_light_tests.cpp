@@ -5,6 +5,7 @@
 #include "bf3/core/level/world.h"
 #include "bf3/render/level_scene.h"
 #include "bf3/render/look_environment.h"
+#include "bf3/render/view_cull.h"
 #include "test_support.h"
 
 #include <array>
@@ -305,7 +306,9 @@ TEST_SUITE("render-metro-light") {
 		check_install_unchanged(*m);
 	}
 
-	TEST_CASE("render.metro_light: the sun's shadows reach the area's SunShadowmapViewDistance") {
+	// SOURCE: notes R17-VG-cascades C3 and TV4: an environment's SunShadowmapViewDistance only raises the 100 m
+	// ShadowmapViewDistance.
+	TEST_CASE("render.metro_light: the sun's shadows reach max(the area's SunShadowmapViewDistance, 100 m)") {
 		bf3::test::Mounted *m = bf3::test::shared_mount_or_skip();
 		if (m == nullptr) {
 			return;
@@ -328,13 +331,19 @@ TEST_SUITE("render-metro-light") {
 		};
 		for (const Camera &c : cameras) {
 			const LookFrame f = look_frame(plan.look_environment, c.at);
-			std::printf("render.metro_light sun shadows %s: %.1f m\n", c.name, f.sun_shadow_distance);
+			const float drawn = sun_shadow_distance(WorldShadowSettings{}, f.sun_shadow_distance, 0.05f, 5000.0f, 1.0f);
+			std::printf("render.metro_light sun shadows %s: the area's %.1f m, drawn to %.1f m\n", c.name,
+					f.sun_shadow_distance, drawn);
 			CHECK_MESSAGE(std::fabs(f.sun_shadow_distance - c.distance) < 1e-3f, c.name);
+			CHECK_MESSAGE(drawn == 100.0f, c.name);
 		}
 		const LookFrame canals_frame = look_frame(canals_plan.look_environment, { 0.0f, 0.0f, 0.0f });
 		std::printf("render.metro_light sun shadows MP_017: %.1f m (its SunShadowmapViewDistance is -1)\n",
 				canals_frame.sun_shadow_distance);
 		CHECK(canals_frame.sun_shadow_distance == 0.0f);
+		CHECK(sun_shadow_distance(WorldShadowSettings{}, canals_frame.sun_shadow_distance, 0.05f, 5000.0f, 1.0f) ==
+				100.0f);
+		CHECK(canals_frame.outdoor_light);
 		check_install_unchanged(*m);
 	}
 

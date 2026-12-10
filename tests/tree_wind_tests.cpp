@@ -14,6 +14,7 @@
 #include "bf3/render/shader_database.h"
 #include "bf3/render/tree_skin.h"
 #include "bf3/render/tree_wind.h"
+#include "bf3/render/view_cull.h"
 #include "client_events.h"
 #include "client_match.h"
 #include "server_trees.h"
@@ -435,14 +436,12 @@ TEST_SUITE("render-trees-unit") {
 
 	// SOURCE: notes R15-VG-cull R3 a, R4, TV3 and TV4 with its checker (K2, K11, K20, K21).
 	TEST_CASE("render.trees.unit: a tree no view sees is not stamped, steps 10 more counts, holds its pose and resumes "
-			  "unreset when seen again, and a shadow view's sweep keeps a caster seen") {
+			  "unreset when seen again, and a sun cascade keeps a caster behind the camera seen") {
 		render::TreeView probe;
 		probe.planes.fill(render::TreePlane{ Vec3{ 0.0f, -1.0f, 0.0f }, 1000.0f });
 		probe.planes[0] = render::TreePlane{ Vec3{ 1.0f, 0.0f, 0.0f }, 0.0f };
 		CHECK(render::tree_view_sees(probe, Vec3{ 2.0f, 0.0f, 0.0f }, 2.0f));
 		CHECK_FALSE(render::tree_view_sees(probe, Vec3{ 2.0f, 0.0f, 0.0f }, 1.9f));
-		probe.sweep = Vec3{ -3.0f, 0.0f, 0.0f };
-		CHECK(render::tree_view_sees(probe, Vec3{ 2.0f, 0.0f, 0.0f }, 0.5f));
 
 		const render::TreeWind wind = render::tree_wind({}, render::LevelWind{ 91.485f, 2.0f });
 		core::level::LevelTransform behind, ahead;
@@ -482,15 +481,20 @@ TEST_SUITE("render-trees-unit") {
 		CHECK(forest.moved(0));
 		CHECK(forest.sim(0)->positions() != held);
 
-		render::TreeView sun = view_along_x(1.0f);
-		sun.sweep = Vec3{ 150.0f, 0.0f, 0.0f };
+		render::ViewCamera camera;
+		camera.forward = Vec3{ 1.0f, 0.0f, 0.0f };
+		camera.right = Vec3{ 0.0f, 0.0f, -1.0f };
+		const render::WorldShadowSettings shadows;
+		const std::vector<render::SunCascade> toward =
+				render::sun_cascades(shadows, camera, 100.0f, vec::normalize(Vec3{ 1.0f, -0.1f, 0.0f }));
 		render::TreeForest lit({ chain_rig() }, { render::TreePlacement{ 0, behind } });
-		lit.set_views(std::vector<render::TreeView>{ view_along_x(1.0f), sun });
+		lit.set_views(render::cull_views(camera, toward));
 		lit.frame(0.1f, Vec3{}, wind);
 		CHECK(lit.sim(0) != nullptr);
-		sun.sweep = Vec3{ -150.0f, 0.0f, 0.0f };
+		const std::vector<render::SunCascade> away =
+				render::sun_cascades(shadows, camera, 100.0f, vec::normalize(Vec3{ -1.0f, -0.1f, 0.0f }));
 		render::TreeForest unlit({ chain_rig() }, { render::TreePlacement{ 0, behind } });
-		unlit.set_views(std::vector<render::TreeView>{ view_along_x(1.0f), sun });
+		unlit.set_views(render::cull_views(camera, away));
 		unlit.frame(0.1f, Vec3{}, wind);
 		CHECK(unlit.sim(0) == nullptr);
 		CHECK(unlit.in_range() == 1);
