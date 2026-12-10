@@ -507,6 +507,34 @@ TEST_SUITE("render-trees-unit") {
 		CHECK(unlit.in_range() == 1);
 	}
 
+	// SOURCE: notes R17-VG-screencull Q2 to Q4 and notes R15-VG-cull R3 c: a small tree wholly on screen leaves every
+	// view, and one crossing the screen edge keeps only its shadow views.
+	TEST_CASE(
+			"render.trees.unit: a tree under its screen minimum is not stamped on screen, and at the screen edge only "
+			"a sun cascade holds it") {
+		const render::TreeWind wind = render::tree_wind({}, render::LevelWind{ 91.485f, 2.0f });
+		const render::ViewCamera camera;
+		core::level::LevelTransform ahead, edge;
+		ahead.trans = Vec3{ 0.0f, 0.0f, 60.0f };
+		edge.trans = Vec3{ std::tan(0.5f * camera.fov_y) * camera.aspect * 60.0f, 0.0f, 60.0f };
+		const std::vector<render::SunCascade> sun = render::sun_cascades(
+				render::WorldShadowSettings{}, camera, 100.0f, vec::normalize(Vec3{ 0.3f, -1.0f, 0.2f }));
+		const auto set_up = [&](const core::level::LevelTransform &p_at, std::vector<render::TreeView> p_views,
+									float p_minimum) {
+			render::TreeForest forest({ chain_rig() }, { render::TreePlacement{ 0, p_at } });
+			forest.set_views(std::move(p_views));
+			forest.set_screen(camera);
+			forest.set_screen_box(0, Vec3{ -0.1f, -0.1f, -0.1f }, Vec3{ 0.1f, 0.1f, 0.1f }, p_minimum);
+			forest.frame(0.1f, Vec3{}, wind);
+			return forest.sim(0) != nullptr;
+		};
+		CHECK(set_up(ahead, { render::main_view(camera) }, 0.0f));
+		CHECK_FALSE(set_up(ahead, { render::main_view(camera) }, 0.03f));
+		CHECK_FALSE(set_up(ahead, render::cull_views(camera, sun), 0.03f));
+		CHECK(set_up(edge, render::cull_views(camera, sun), 0.03f));
+		CHECK_FALSE(set_up(edge, { render::main_view(camera) }, 0.03f));
+	}
+
 	// SOURCE: notes R15-VG-cull R6 1, TV7 and its checker (K19 and the 176 + 304 x nodes bytes).
 	TEST_CASE("render.trees.unit: over SimulationMemKbClient the tree with the oldest stamp is freed first, and a tree "
 			  "stamped this count never is") {
@@ -1795,6 +1823,22 @@ TEST_SUITE("render-trees") {
 				[](const render::SceneInstancePlan &p_i) { return !p_i.casts_sun_shadow; }));
 		std::printf("render.trees MP_007 casters: %zu of %zu trees and %zu of %zu instances cast no sun shadow\n",
 				shy_trees, plan->trees.trees.size(), shy_instances, plan->instances.size());
+		// SOURCE: notes R17-VG-lod and R17-VG-casters checkers (bf3dump): lodgroups/vegetation_large_80mshadow is
+		// 20/40/70/110/170 m, ShadowDistance 80 m and CullScreenArea 0.03.
+		size_t beeches = 0;
+		for (const render::SceneMeshPlan &mesh : plan->meshes) {
+			if (mesh.census_mesh >= census->meshes.size() ||
+					census->meshes[mesh.census_mesh].name.find("treebeech_m_02_cluster") == std::string::npos) {
+				continue;
+			}
+			++beeches;
+			CHECK(mesh.lod.distances == std::array<float, 5>{ 20.0f, 40.0f, 70.0f, 110.0f, 170.0f });
+			CHECK(mesh.lod.shadow_distance == 80.0f);
+			CHECK(mesh.lod.cull_screen_area == doctest::Approx(0.03f));
+			CHECK(mesh.lod.cull_scale == 1.0f);
+			CHECK(mesh.lod.lods > 1);
+		}
+		CHECK(beeches > 0);
 		// SOURCE: notes R17-VG-casters data: 3 of MP_007's 716 bushes and 4 of its 977 trees have CastSunShadowEnable
 		// false.
 		CHECK(shy_trees == 7);

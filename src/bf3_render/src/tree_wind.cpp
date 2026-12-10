@@ -429,6 +429,7 @@ TreeForest::TreeForest(std::vector<std::shared_ptr<const TreeRig>> p_rigs, std::
 	// INFERRED: until a caller gives a tree's mesh box, its cull sphere is its rest nodes' box. Settle: the local box
 	// the registration reads (notes R15-VG-cull R1) traced to its mesh field.
 	cull_ = bounds_;
+	screen_.resize(trees_.size());
 	drives_.resize(trees_.size());
 	uprooted_.assign(trees_.size(), 0);
 }
@@ -565,19 +566,44 @@ bool tree_view_sees(const TreeView &p_view, const Vec3 &p_centre, float p_radius
 	return true;
 }
 
+void TreeForest::set_screen_box(size_t p_tree, const Vec3 &p_low, const Vec3 &p_high, float p_minimum) {
+	screen_[p_tree] = ScreenBox{ p_low, p_high, p_minimum, true };
+}
+
 // SOURCE: notes R15-VG-cull R3 b, R4 and K11: a tree in any view reaches the callback, a shadow view only taking
 // a tree whose caster bit is set.
-// STAND-IN: no screen-size or depth-buffer test, as no CullScreenArea is read and no occluder gathered. Settle: the
-// tree meshes' MeshLodGroup.CullScreenArea / MeshAsset.CullScale read and the occluder gather built.
+// SOURCE: notes R17-VG-screencull Q2 to Q4: a tree small on screen keeps only its shadow views, and none when wholly
+// on screen.
+// STAND-IN: no depth-buffer occlusion or receiver test, as no occluder is gathered. Settle: the occluder gather built
+// (notes R15-VG-cull R3 d and e).
 bool TreeForest::seen(size_t p_tree) const {
 	if (!views_) {
 		return true;
 	}
 	const Bounds &sphere = cull_[p_tree];
 	const bool caster = trees_[p_tree].casts_sun_shadow;
-	return std::any_of(views_->begin(), views_->end(), [&](const TreeView &p_v) {
-		return (caster || !p_v.shadow) && tree_view_sees(p_v, sphere.centre, sphere.half_diagonal);
-	});
+	bool main = false, shadow = false;
+	for (const TreeView &v : *views_) {
+		if ((v.shadow && !caster) || (v.shadow ? shadow : main)) {
+			continue;
+		}
+		(v.shadow ? shadow : main) = tree_view_sees(v, sphere.centre, sphere.half_diagonal);
+	}
+	const ScreenBox &box = screen_[p_tree];
+	if ((!main && !shadow) || !screen_camera_ || !box.set) {
+		return main || shadow;
+	}
+	const ScreenMeasure measure = screen_measure(
+			*screen_camera_, trees_[p_tree].transform, box.low, box.high, sphere.centre, sphere.half_diagonal);
+	switch (screen_cull(measure, screen_scale_, box.minimum, false)) {
+		case ScreenCull::Drop:
+			return false;
+		case ScreenCull::ShadowsOnly:
+			return shadow;
+		case ScreenCull::Keep:
+			break;
+	}
+	return true;
 }
 
 // INFERRED: broken is R13-VG-nodes N1's live-break-parts bit, set by a stem break, kept through a rip and cleared by an

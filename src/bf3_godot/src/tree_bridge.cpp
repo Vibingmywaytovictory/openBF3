@@ -167,9 +167,12 @@ void TreeBridge::upload_bones() {
 void TreeBridge::set_views(std::span<const render::SunCascade> p_cascades, const Camera3D *p_camera) {
 	if (p_camera == nullptr) {
 		forest_->set_views(std::nullopt);
+		forest_->set_screen(std::nullopt);
 		return;
 	}
-	forest_->set_views(render::cull_views(view_camera(*p_camera), p_cascades));
+	const render::ViewCamera camera = view_camera(*p_camera);
+	forest_->set_views(render::cull_views(camera, p_cascades));
+	forest_->set_screen(camera, render::WorldShadowSettings{}.cull_screen_area_scale);
 }
 
 // INFERRED: the box over the mesh's rest bone vertices stands in for the local box a tree registers with.
@@ -196,6 +199,8 @@ void TreeBridge::set_cull_boxes(const LevelUpload &p_upload) {
 			}
 		}
 		forest_->set_cull_box(t, low, high);
+		forest_->set_screen_box(t, rest->first, rest->second,
+				render::screen_cull_minimum(plan_->meshes[plan_->instances[index].mesh].lod));
 	}
 	unboxed_.resize(kept);
 }

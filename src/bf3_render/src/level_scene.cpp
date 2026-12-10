@@ -988,6 +988,7 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 		mesh.instances = shown[v];
 		mesh.asset = m.asset.guid();
 		mesh.local_box = m.local_box;
+		mesh.lod = read_mesh_lod(p_resolver, m.asset, uint32_t(m.lods.size()));
 		if (const std::optional<core::EbxValue> type = m.asset.get("EnlightenType")) {
 			mesh.enlighten_type = EnlightenType(std::min<uint32_t>(type->as_u32().value_or(0), 2));
 		}

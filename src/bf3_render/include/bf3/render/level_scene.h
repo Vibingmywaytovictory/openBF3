@@ -126,6 +126,7 @@ struct SceneMeshPlan {
 	core::Guid asset;
 	std::optional<std::array<core::Vec3, 2>> local_box;
 	EnlightenType enlighten_type = EnlightenType::Dynamic;
+	MeshLod lod;
 };
 
 inline constexpr uint32_t kNoSceneDrivers = 0xFFFFFFFFu;
