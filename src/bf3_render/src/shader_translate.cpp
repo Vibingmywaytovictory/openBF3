@@ -2265,7 +2265,8 @@ private:
 	// STAND-IN: roughness 0.6 where a program's lanes do not slice. Settle: every G-buffer program's lanes translated.
 	std::string common_uniforms() const {
 		if (request_.target == ProgramTarget::DeferredDecal) {
-			return light_pass_head() + (terrain_decal_target3() ? surface_light_head() : std::string());
+			return light_pass_head() +
+					(terrain_decal_target3() || request_.decal_surface_light ? surface_light_head() : std::string());
 		}
 		if (request_.target != ProgramTarget::Deferred) {
 			return std::string();
@@ -2283,7 +2284,8 @@ uniform float roughness_value = 0.6;
 
 	core::Result<std::string> vertex_stage() {
 		std::string declarations, body;
-		if (full_surface() || page_surface()) {
+		if (full_surface() || page_surface() ||
+				(request_.target == ProgramTarget::DeferredDecal && request_.decal_surface_light)) {
 			body += surface_light_vertex();
 		}
 		if (clip_) {
@@ -2364,12 +2366,22 @@ uniform float roughness_value = 0.6;
 			if (terrain_decal_target3()) {
 				code += "\tvec3 bf3_decal_terrain_n = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz;\n";
 			}
-			if (outputs_used_.count(kGbufferNormal) != 0) {
+			// SOURCE: notes R17-MT-decals and its checker: a decal writes targets 0 and 1 only, so target 3 stays its
+			// surface's, lit at that surface's normal (notes R15-EN-surfaces S5).
+			// INFERRED: the received triangle's vertex normal stands for the surface's mapped normal under the decal.
+			// Settle: the decal pass drawn against retail over a normal-mapped wall.
+			if (request_.decal_surface_light) {
+				code += "\tvec3 bf3_decal_surface_n = NORMAL;\n";
+			}
+			if (outputs_used_.count(kGbufferNormal) != 0 && request_.decal_writes_normal) {
 				code += "\tNORMAL = normalize((VIEW_MATRIX * vec4(o0.xyz / max(o0.w, 0.0001) * 2.0 - 1.0, "
 						"0.0)).xyz);\n";
 			}
 			if (terrain_decal_target3()) {
 				code += terrain_light_fragment("bf3_decal_terrain_n");
+			}
+			if (request_.decal_surface_light) {
+				code += surface_light_fragment("bf3_decal_surface_n", true, "");
 			}
 			return code;
 		}

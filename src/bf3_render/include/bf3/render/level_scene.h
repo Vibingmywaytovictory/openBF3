@@ -13,6 +13,7 @@
 #include "bf3/render/material_lookup.h"
 #include "bf3/render/mesh_cache.h"
 #include "bf3/render/object_probe.h"
+#include "bf3/render/placed_decals.h"
 #include "bf3/render/roads.h"
 #include "bf3/render/surface_decals.h"
 #include "bf3/render/surface_light.h"
@@ -191,8 +192,9 @@ struct LevelScenePlan {
 	SceneTerrainTexture custom_envmap;
 	std::vector<std::pair<std::string, int32_t>> look_textures;
 	std::vector<ScreenEffectProgram> screen_effects;
-	SceneLightPlan lights;};
-
+	PlacedDecalPlan placed_decals;
+	SceneLightPlan lights;
+};
 core::Result<LevelScenePlan> plan_level_scene(const core::EbxResolver &p_resolver, const core::level::World &p_world,
 		const core::level::MeshCensus &p_census, const ScenePlanOptions &p_options = {});
 core::Result<LevelScenePlan> plan_level_scene(const core::level::LoadedLevel &p_level, const core::level::World &p_world,

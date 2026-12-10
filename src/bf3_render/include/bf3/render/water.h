@@ -56,6 +56,9 @@ struct SolutionBinding {
 	int32_t render_priority = 0;
 	float view_pull = 0.0f;
 	bool decal_on_terrain = false;
+	bool decal_writes_normal = true;
+	bool decal_surface_light = false;
+	bool shader_defaults = false;
 };
 
 core::Result<TerrainMaterial> terrain_solution_material(const SceneWaterShader &p_shader,

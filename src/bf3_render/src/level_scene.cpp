@@ -1224,6 +1224,10 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 			for (const LookEffectEnvironment &e : plan.look_environment.effects) {
 				screen_effect(e.state);
 			}
+			plan_placed_decals(
+					p_resolver, p_world, *p_options.mount, resolver->shaders(), base,
+					[&](const std::string &p_name) { return int32_t(builder.texture(p_name, TextureRole::Data)); },
+					plan);
 		} else {
 			plan.failures.emplace_back("look environment", env.error().message);
 		}

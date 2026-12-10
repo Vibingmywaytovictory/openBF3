@@ -28,6 +28,11 @@ target_sources(bf3_render PRIVATE
 )
 
 target_sources(bf3_render PRIVATE
+    src/placed_decals.cpp
+    include/bf3/render/placed_decals.h
+)
+
+target_sources(bf3_render PRIVATE
     src/level_scene.cpp
     src/level_scene_internal.h
     src/scene_lanes.cpp

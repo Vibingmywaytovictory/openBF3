@@ -858,7 +858,8 @@ struct LevelCensus {
 	std::vector<std::string> blended_kept;
 	std::map<std::string, bool> envmap_srgb;
 	std::vector<std::string> occluded;
-};
+	PlacedDecalStats decals;
+	std::vector<std::pair<std::string, std::string>> decal_refusals;};
 
 LevelCensus level_census(const std::shared_ptr<bf3::core::Install> &p_install, const char *p_level) {
 	using namespace bf3::core;
@@ -905,6 +906,8 @@ LevelCensus level_census(const std::shared_ptr<bf3::core::Install> &p_install, c
 			return out;
 		}
 	}
+	out.decals = plan->placed_decals.stats;
+	out.decal_refusals = plan->placed_decals.refused;
 	std::vector<bool> used(plan->materials.size(), false);
 	for (const SceneMeshPlan &m : plan->meshes) {
 		for (uint32_t s : m.surface_materials) {
@@ -1427,6 +1430,18 @@ TEST_SUITE("render-programs") {
 			// SOURCE: notes R17-EN-skyvis L3: the envmap term takes no factor from the ambient.
 			for (const std::string &name : c.occluded) {
 				FAIL_CHECK(kCensusLevels[i], " draws ", name, " with Godot's specular occlusion");
+			}
+			const PlacedDecalStats &d = c.decals;
+			std::printf("render.programs %s placed decals: %zu, %zu without a mesh hit, %zu disabled; %zu of %zu "
+						"shader and priority pairs drawn, %zu decals refused\n",
+					kCensusLevels[i], d.placed, d.without_hit, d.disabled, d.drawn_shaders, d.shaders,
+					d.refused_decals);
+			for (const auto &[shader, why] : c.decal_refusals) {
+				// SOURCE: notes R17-MT-decals D7 and its checker: DecalLerpNormalMultiplyDiffuse multiplies the albedo
+				// target, which a forward draw over the lit surface cannot.
+				CHECK_MESSAGE(why.find("blend mode 6") != std::string::npos, shader, ": ", why);
+				std::printf("render.programs %s placed decal refused %s: %s\n", kCensusLevels[i], shader.c_str(),
+						why.c_str());
 			}
 			const auto ceiling = std::find_if(std::begin(kGenericCeiling), std::end(kGenericCeiling),
 					[&](const auto &p_c) { return std::string_view(p_c.first) == kCensusLevels[i]; });

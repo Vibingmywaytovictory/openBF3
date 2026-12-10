@@ -465,6 +465,10 @@ void LevelUpload::begin(std::shared_ptr<const render::LevelScenePlan> p_plan, co
 	for (size_t i = 0; i < plan.instances.size(); ++i) {
 		instance_visible_[i] = plan.instances[i].visible_at_start ? 1 : 0;
 	}
+	placed_decals_on_ = ("," + user_arg_value("look-off") + ",").find(",placed_decals,") == std::string::npos;
+	if (placed_decals_on_) {
+		placed_decals_.begin(plan);
+	}
 	for (size_t i = 0; i < plan.instances.size(); ++i) {
 		if (plan.instances[i].mesh < plan.meshes.size()) {
 			instances_by_mesh_[plan.instances[i].mesh].push_back(uint32_t(i));
@@ -564,6 +568,9 @@ void LevelUpload::mesh(render::PreparedSceneMesh &&p_mesh, uint64_t p_bytes) {
 	item.kind = Kind::Mesh;
 	item.index = p_mesh.mesh;
 	item.bytes = p_bytes;
+	if (placed_decals_on_ && plan_ != nullptr) {
+		placed_decals_.collect(*plan_, p_mesh);
+	}
 	item.mesh = std::make_unique<render::PreparedSceneMesh>(std::move(p_mesh));
 	push(std::move(item));
 }
@@ -969,7 +976,6 @@ void LevelUpload::create_terrain_look(const Done &p_done) {
 			("," + user_arg_value("look-off") + ",").find(",surface_decal_lift,") != std::string::npos;
 	std::vector<RID> materials;
 	for (const render::TerrainMaterial &m : look.materials) {
-		const RID shader = rs->shader_create();
 		const bool lifted = surface_decal_lift &&
 				std::find(p_done.surface_decal_materials.begin(), p_done.surface_decal_materials.end(),
 						uint32_t(materials.size())) != p_done.surface_decal_materials.end();
@@ -985,42 +991,7 @@ void LevelUpload::create_terrain_look(const Done &p_done) {
 				code.insert(fragment, std::string(kVertex) + lift + "}\n");
 			}
 		}
-		rs->shader_set_code(shader, to_godot(code));
-		{
-			std::lock_guard lock(stats_mutex_);
-			stats_.terrain_materials += render::unshaded(code) ? 0 : 1;
-			stats_.terrain_lit += render::uses_light_pass(code) ? 1 : 0;
-		}
-		const RID material = rs->material_create();
-		rs->material_set_shader(material, shader);
-		rs->material_set_render_priority(material, m.render_priority);
-		terrain_look_rids_.push_back(material);
-		terrain_look_rids_.push_back(shader);
-		PackedVector4Array constants;
-		for (const std::array<float, 4> &c : m.constants) {
-			constants.push_back(Vector4(c[0], c[1], c[2], c[3]));
-		}
-		if (!m.constants.empty()) {
-			rs->material_set_param(material, StringName(("cb" + std::to_string(m.constant_slot)).c_str()), constants);
-		}
-		for (const auto &[name, value] : m.uniforms) {
-			rs->material_set_param(material, StringName(name.c_str()), Vector4(value[0], value[1], value[2], value[3]));
-		}
-		for (const render::TerrainTextureBinding &b : m.textures) {
-			const std::string param = "t" + std::to_string(b.slot);
-			if (b.image >= 0) {
-				if (size_t(b.image) < p_done.images.size()) {
-					rs->material_set_param(material, StringName(param.c_str()), p_done.images[size_t(b.image)]);
-				}
-			} else if (size_t(b.texture) < textures_.size()) {
-				if (textures_[size_t(b.texture)].is_valid()) {
-					rs->material_set_param(material, StringName(param.c_str()), textures_[size_t(b.texture)]);
-				} else {
-					terrain_texture_users_[size_t(b.texture)].emplace_back(material, param);
-				}
-			}
-		}
-		materials.push_back(material);
+		materials.push_back(terrain_material_rid(m, p_done.images, code));
 	}
 	for (size_t s = 0; s < p_done.surface_materials.size(); ++s) {
 		if (p_done.surface_materials[s] < materials.size()) {
@@ -1039,6 +1010,49 @@ void LevelUpload::create_terrain_look(const Done &p_done) {
 	}
 	std::lock_guard lock(stats_mutex_);
 	stats_.terrain_layer_materials += materials.size();
+}
+
+RID LevelUpload::terrain_material_rid(
+		const render::TerrainMaterial &p_material, const std::vector<RID> &p_images, const std::string &p_code) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const RID shader = rs->shader_create();
+	rs->shader_set_code(shader, to_godot(p_code));
+	{
+		std::lock_guard lock(stats_mutex_);
+		stats_.terrain_materials += render::unshaded(p_code) ? 0 : 1;
+		stats_.terrain_lit += render::uses_light_pass(p_code) ? 1 : 0;
+	}
+	const RID material = rs->material_create();
+	rs->material_set_shader(material, shader);
+	rs->material_set_render_priority(material, p_material.render_priority);
+	terrain_look_rids_.push_back(material);
+	terrain_look_rids_.push_back(shader);
+	PackedVector4Array constants;
+	for (const std::array<float, 4> &c : p_material.constants) {
+		constants.push_back(Vector4(c[0], c[1], c[2], c[3]));
+	}
+	if (!p_material.constants.empty()) {
+		rs->material_set_param(
+				material, StringName(("cb" + std::to_string(p_material.constant_slot)).c_str()), constants);
+	}
+	for (const auto &[name, value] : p_material.uniforms) {
+		rs->material_set_param(material, StringName(name.c_str()), Vector4(value[0], value[1], value[2], value[3]));
+	}
+	for (const render::TerrainTextureBinding &b : p_material.textures) {
+		const std::string param = "t" + std::to_string(b.slot);
+		if (b.image >= 0) {
+			if (size_t(b.image) < p_images.size()) {
+				rs->material_set_param(material, StringName(param.c_str()), p_images[size_t(b.image)]);
+			}
+		} else if (size_t(b.texture) < textures_.size()) {
+			if (textures_[size_t(b.texture)].is_valid()) {
+				rs->material_set_param(material, StringName(param.c_str()), textures_[size_t(b.texture)]);
+			} else {
+				terrain_texture_users_[size_t(b.texture)].emplace_back(material, param);
+			}
+		}
+	}
+	return material;
 }
 
 void LevelUpload::add_world_bounds(const std::optional<AABB> &p_bounds, const Transform3D &p_transform) {
@@ -1061,6 +1075,11 @@ void LevelUpload::create_instances(double p_deadline_us) {
 		add_world_bounds(terrain_bounds_[t], instance_transform(plan.terrains[t].transform));
 		instances_.push_back(inst);
 		++made;
+	}
+	if (placed_decals_on_) {
+		placed_decals_.create(plan, scenario_, instance_visible_, [&](const render::TerrainMaterial &p_material) {
+			return terrain_material_rid(p_material, {}, p_material.code);
+		});
 	}
 	while (!pending_instances_.empty() && double(now_us()) < p_deadline_us) {
 		auto &[mesh, next] = pending_instances_.front();
@@ -1336,8 +1355,9 @@ ScatterDrawStats LevelUpload::scatter_stats() const {
 }
 
 bool LevelUpload::finished() const {
-	if (plan_ == nullptr || !lanes_done() || !materials_ready_.load(std::memory_order_acquire) || in_flight_.load(std::memory_order_acquire) != 0 ||
-			!pending_instances_.empty() || !pending_terrains_.empty() || !task_ids_.empty()) {
+	if (plan_ == nullptr || !lanes_done() || !materials_ready_.load(std::memory_order_acquire) ||
+			in_flight_.load(std::memory_order_acquire) != 0 || !pending_instances_.empty() ||
+			!pending_terrains_.empty() || !task_ids_.empty() || placed_decals_.pending()) {
 		return false;
 	}
 	{
@@ -1383,6 +1403,7 @@ void LevelUpload::free_all() {
 		std::lock_guard lock(queue_mutex_);
 		scatters_.clear();
 	}
+	placed_decals_.free_all();
 	std::vector<Done> done;
 	{
 		std::lock_guard lock(done_mutex_);
@@ -1428,11 +1449,11 @@ void LevelUpload::set_instance_visible(uint32_t p_instance, bool p_visible) {
 		return;
 	}
 	instance_visible_[p_instance] = p_visible ? 1 : 0;
+	placed_decals_.set_instance_visible(p_instance, p_visible);
 	show_instance(p_instance);
 }
 
-void LevelUpload::show_instance(uint32_t p_instance) {
-	if (plan_instances_[p_instance].is_valid()) {
+void LevelUpload::show_instance(uint32_t p_instance) {	if (plan_instances_[p_instance].is_valid()) {
 		RenderingServer::get_singleton()->instance_set_visible(
 				plan_instances_[p_instance], instance_visible_[p_instance] != 0 && instance_drawn_[p_instance] != 0);
 	}

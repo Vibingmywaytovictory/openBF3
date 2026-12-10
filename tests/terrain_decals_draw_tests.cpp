@@ -6,6 +6,7 @@
 #include "bf3/core/util/text.h"
 #include "bf3/render/level_scene.h"
 #include "bf3/render/light_pass.h"
+#include "bf3/render/placed_decals.h"
 #include "bf3/render/roads.h"
 #include "bf3/render/surface_light.h"
 #include "bf3/render/terrain_page.h"
@@ -495,6 +496,30 @@ void check_terrain_decals(const char *p_level, const char *p_mode, const DecalCo
 	CHECK(without_shader_under_water == p_data.shaderless_under_water);
 }
 
+render::PreparedMesh decal_floor(float p_normal_y) {
+	render::PreparedMesh mesh;
+	render::PreparedSurface s;
+	s.positions = { -5.0f, 0.0f, -5.0f, 5.0f, 0.0f, -5.0f, 5.0f, 0.0f, 5.0f, -5.0f, 0.0f, 5.0f };
+	s.normals = { 0.0f, p_normal_y, 0.0f, 0.0f, p_normal_y, 0.0f, 0.0f, p_normal_y, 0.0f, 0.0f, p_normal_y, 0.0f };
+	s.uv_radiosity = { 0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f };
+	s.indices = { 0, 2, 1, 0, 3, 2 };
+	mesh.surfaces.push_back(std::move(s));
+	return mesh;
+}
+
+double decal_area(const render::PreparedSurface &p_s) {
+	double area = 0.0;
+	for (size_t t = 0; t + 2 < p_s.indices.size(); t += 3) {
+		const float *a = &p_s.positions[size_t(p_s.indices[t]) * 3];
+		const float *b = &p_s.positions[size_t(p_s.indices[t + 1]) * 3];
+		const float *c = &p_s.positions[size_t(p_s.indices[t + 2]) * 3];
+		const double ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+		const double vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+		const double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+		area += 0.5 * std::sqrt(nx * nx + ny * ny + nz * nz);
+	}
+	return area;
+}
 }
 
 TEST_SUITE("terrain-decals-draw-unit") {
@@ -617,6 +642,69 @@ TEST_SUITE("terrain-decals-draw-unit") {
 		translation.outputs = 1;
 		CHECK_FALSE(render::terrain_decal_shader_code(translation, material).ok());
 	}
+	TEST_CASE("placed decals: a decal box cuts a floor to its footprint and spreads its atlas tile across it") {
+		level::LevelTransform crossing;
+		crossing.right = { 2.432f, 0.0f, 0.0f };
+		crossing.up = { 0.0f, 0.35f, 0.0f };
+		crossing.forward = { 0.0f, 0.0f, 0.25f };
+		// SOURCE: notes R17-MT-decals TV1: the Metro crossing's sphere radius.
+		CHECK(render::decal_radius(crossing) == doctest::Approx(2.470).epsilon(0.001));
+
+		render::PlacedDecal d;
+		d.transform.right = { 2.0f, 0.0f, 0.0f };
+		d.transform.up = { 0.0f, 0.5f, 0.0f };
+		d.transform.forward = { 0.0f, 0.0f, 1.0f };
+		d.transform.trans = { 1.0f, 0.2f, 0.0f };
+		d.tile = render::DecalAtlasTile{ 0.5f, 0.0f, 2.0f, 1.0f, false, false };
+		const std::vector<bool> receives{ true };
+		render::PreparedSurface out;
+		const render::DecalClipStats stats =
+				render::clip_decal(d, decal_floor(1.0f), level::LevelTransform::identity(), receives, out);
+		CHECK(stats.triangles_in == 2);
+		CHECK(stats.back_facing == 0);
+		CHECK(decal_area(out) == doctest::Approx(8.0).epsilon(1e-4));
+		REQUIRE(out.uv0.size() == out.vertex_count() * 2);
+		REQUIRE(out.uv_radiosity.size() == out.vertex_count() * 2);
+		REQUIRE(out.tangents.size() == out.vertex_count() * 4);
+		for (size_t v = 0; v < out.vertex_count(); ++v) {
+			CHECK(out.positions[v * 3] >= -1.0f - 1e-4f);
+			CHECK(out.positions[v * 3] <= 3.0f + 1e-4f);
+			CHECK(out.positions[v * 3 + 2] >= -1.0f - 1e-4f);
+			CHECK(out.positions[v * 3 + 2] <= 1.0f + 1e-4f);
+			CHECK(out.uv0[v * 2] >= 0.25f - 1e-4f);
+			CHECK(out.uv0[v * 2] <= 0.75f + 1e-4f);
+			CHECK(out.uv0[v * 2 + 1] >= -1e-4f);
+			CHECK(out.uv0[v * 2 + 1] <= 1.0f + 1e-4f);
+			CHECK(out.normals[v * 3 + 1] == doctest::Approx(1.0f));
+			CHECK(out.tangents[v * 4] == doctest::Approx(1.0f));
+			const float rx = (out.positions[v * 3] + 5.0f) / 10.0f;
+			CHECK(out.uv_radiosity[v * 2] == doctest::Approx(rx).epsilon(1e-4));
+		}
+
+		render::PreparedSurface back;
+		const render::DecalClipStats back_stats =
+				render::clip_decal(d, decal_floor(-1.0f), level::LevelTransform::identity(), receives, back);
+		CHECK(back.indices.empty());
+		CHECK(back_stats.back_facing == 2);
+
+		render::PreparedSurface above;
+		d.transform.trans = { 1.0f, 0.6f, 0.0f };
+		render::clip_decal(d, decal_floor(1.0f), level::LevelTransform::identity(), receives, above);
+		CHECK(above.indices.empty());
+
+		render::PreparedSurface skipped;
+		d.transform.trans = { 1.0f, 0.2f, 0.0f };
+		render::clip_decal(d, decal_floor(1.0f), level::LevelTransform::identity(), { false }, skipped);
+		CHECK(skipped.indices.empty());
+
+		render::PreparedSurface flipped;
+		d.tile.flip_x = true;
+		render::clip_decal(d, decal_floor(1.0f), level::LevelTransform::identity(), receives, flipped);
+		REQUIRE(flipped.vertex_count() == out.vertex_count());
+		for (size_t v = 0; v < out.vertex_count(); ++v) {
+			CHECK(flipped.uv0[v * 2] == doctest::Approx(1.0f - out.uv0[v * 2]));
+		}
+	}
 }
 
 TEST_SUITE("terrain-decals-draw") {
@@ -634,5 +722,81 @@ TEST_SUITE("terrain-decals-draw") {
 		check_terrain_decals("MP_018", "ConquestLarge0",
 				DecalCounts{
 						260, 0, 503, 7, {}, "levels/mp_018/terrain/shaders/mp018_road_01_2d", { 7 }, 121, 556, 1 });
+	}
+	TEST_CASE(
+			"placed decals: MP_Subway's DecalEntityData project onto the meshes their spheres meet, through their own "
+			"programs") {
+		test::Mounted *m = test::shared_mount_or_skip();
+		if (m == nullptr) {
+			return;
+		}
+		Result<std::unique_ptr<level::LoadedLevel>> loaded =
+				level::load_level(m->install, "MP_Subway", "ConquestLarge0");
+		REQUIRE_MESSAGE(loaded.ok(), (loaded.ok() ? std::string() : loaded.error().message));
+		const level::LoadedLevel &lvl = **loaded;
+		Result<std::unique_ptr<level::World>> world = level::World::traverse(lvl);
+		REQUIRE(world.ok());
+		Result<level::MeshCensus> census = level::mesh_census(lvl, **world);
+		REQUIRE(census.ok());
+		Result<render::LevelScenePlan> plan = render::plan_level_scene(lvl, **world, *census);
+		REQUIRE_MESSAGE(plan.ok(), (plan.ok() ? std::string() : plan.error().message));
+		size_t data = 0;
+		for (const level::PlacedObject &o : (*world)->objects) {
+			data += o.entity.is_a("DecalEntityData") ? 1 : 0;
+		}
+		const render::PlacedDecalPlan &p = plan->placed_decals;
+		std::printf("placed decals MP_Subway: %zu of %zu DecalEntityData planned, %zu projected, %zu disabled, %zu "
+					"without a mesh hit, %zu hits; %zu shader and priority pairs, %zu drawn, %zu refused decals\n",
+				p.decals.size(), data, p.stats.projected, p.stats.disabled, p.stats.without_hit, p.stats.hits,
+				p.stats.shaders, p.stats.drawn_shaders, p.stats.refused_decals);
+		for (const auto &[shader, why] : p.refused) {
+			std::printf("placed decals MP_Subway refused %s: %s\n", shader.c_str(), why.c_str());
+		}
+		CHECK(data > 0);
+		CHECK(p.decals.size() == data);
+		CHECK(p.stats.projected == data);
+		CHECK(p.stats.drawn_shaders > 0);
+		CHECK(p.materials.size() == p.stats.drawn_shaders);
+		for (const render::TerrainMaterial &mat : p.materials) {
+			CHECK(mat.code.find("ALBEDO = decal_colour * decal_colour;") != std::string::npos);
+			CHECK(render::replaces_sky_ambient(mat.code));
+		}
+		// SOURCE: notes R17-MT-decals TV1: the crossing decal of layer35_decals_03.
+		const render::PlacedDecal *crossing = nullptr;
+		for (const render::PlacedDecal &d : p.decals) {
+			const Vec3 &t = d.transform.trans;
+			if (std::fabs(t[0] + 197.95f) < 0.05f && std::fabs(t[1] - 64.27f) < 0.05f &&
+					std::fabs(t[2] + 504.82f) < 0.05f) {
+				crossing = &d;
+			}
+		}
+		REQUIRE(crossing != nullptr);
+		CHECK(render::decal_radius(crossing->transform) == doctest::Approx(2.470).epsilon(0.001));
+		CHECK(crossing->shader.find("roaddecals_01_masked") != std::string::npos);
+		REQUIRE(crossing->material >= 0);
+		CHECK_FALSE(crossing->instances.empty());
+		size_t triangles = 0;
+		for (const uint32_t i : crossing->instances) {
+			const render::SceneInstancePlan &inst = plan->instances[i];
+			Result<render::CachedMesh> cached =
+					render::load_scene_request(nullptr, lvl.mount(), *plan, plan->meshes[inst.mesh].request);
+			REQUIRE_MESSAGE(cached.ok(), (cached.ok() ? std::string() : cached.error().message));
+			Result<render::PreparedSceneMesh> mesh =
+					render::prepare_scene_mesh(nullptr, lvl.mount(), *plan, inst.mesh, cached->mesh);
+			REQUIRE_MESSAGE(mesh.ok(), (mesh.ok() ? std::string() : mesh.error().message));
+			render::PreparedSurface out;
+			render::clip_decal(
+					*crossing, mesh->lod0, inst.transform, render::decal_receivers(*plan, inst.mesh, mesh->lod0), out);
+			triangles += out.indices.size() / 3;
+			for (size_t v = 0; v < out.vertex_count(); ++v) {
+				const std::array<float, 2> lo = render::decal_atlas_uv(crossing->tile, 0.0f, 0.0f);
+				const std::array<float, 2> hi = render::decal_atlas_uv(crossing->tile, 1.0f, 1.0f);
+				CHECK(out.uv0[v * 2] >= std::min(lo[0], hi[0]) - 1e-4f);
+				CHECK(out.uv0[v * 2] <= std::max(lo[0], hi[0]) + 1e-4f);
+			}
+		}
+		std::printf("placed decals MP_Subway crossing: %zu instances hit, %zu triangles\n", crossing->instances.size(),
+				triangles);
+		CHECK(triangles > 0);
 	}
 }

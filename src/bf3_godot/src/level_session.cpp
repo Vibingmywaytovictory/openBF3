@@ -1026,6 +1026,7 @@ void Bf3LevelSession::try_done() {
 	}
 	if (scene_ && upload_.begun() && upload_.finished() && timings_.upload_us == 0) {
 		timings_.upload_us = now_us();
+		UtilityFunctions::print(to_godot("[level] " + upload_.placed_decals().describe()));
 		if (upload_.world_bounds()) {
 			// INFERRED: with no environment ViewDistance, the far plane is the diagonal of the placed instances' and
 			// terrain's boxes, and an area blends from it. Settle: a note on the engine's default view distance.

@@ -4,6 +4,7 @@
 #include "bf3/host/level_load.h"
 #include "bf3/render/level_scene.h"
 #include "bf3/render/tree_skin.h"
+#include "placed_decal_draw.h"
 #include "terrain_detail.h"
 #include "terrain_page.h"
 #include "terrain_scatter.h"
@@ -153,6 +154,7 @@ public:
 	}
 	godot::RID texture_rid(uint32_t p_texture) const;
 	ScatterDrawStats scatter_stats() const;
+	const PlacedDecalDraw &placed_decals() const { return placed_decals_; }
 
 private:
 	enum class Kind : uint8_t { Mesh, Texture, Terrain };
@@ -184,6 +186,8 @@ private:
 	void apply_done(double p_deadline_us);
 	void create_instances(double p_deadline_us);
 	void create_terrain_look(const Done &p_done);
+	godot::RID terrain_material_rid(const bf3::render::TerrainMaterial &p_material,
+			const std::vector<godot::RID> &p_images, const std::string &p_code);
 	void update_scatter();
 	void update_detail();
 	void update_pages();
@@ -252,6 +256,9 @@ private:
 	std::vector<uint8_t> instance_cast_;
 	size_t meshes_done_ = 0;
 	size_t textures_done_ = 0;
+
+	PlacedDecalDraw placed_decals_;
+	bool placed_decals_on_ = true;
 
 	mutable std::mutex stats_mutex_;
 	UploadStats stats_;

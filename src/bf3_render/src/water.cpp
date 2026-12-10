@@ -21,6 +21,19 @@ constexpr std::string_view kHeightScale = "heightmapWorldSizeY";
 constexpr std::string_view kHeightUv = "worldToHeightfieldUvTransform";
 constexpr std::string_view kHeightPixel = "heightfieldPixelSizeAndAspect";
 
+// SOURCE: notes R17-MT-decals D1 and its checker: a placed decal carries no material, so its program's constants keep
+// the values its solution stores.
+const ShaderValue *solution_default(const ShaderSolution &p_solution, const std::string &p_name) {
+	if (p_solution.pixel_constants == nullptr) {
+		return nullptr;
+	}
+	for (const ShaderValue &v : p_solution.pixel_constants->values) {
+		if (core::iequals_ascii(v.name, p_name)) {
+			return &v;
+		}
+	}
+	return nullptr;
+}
 }
 
 core::Result<TerrainMaterial> terrain_solution_material(const SceneWaterShader &p_shader,
@@ -76,6 +89,8 @@ core::Result<TerrainMaterial> terrain_solution_material(const SceneWaterShader &
 	request.blend = p_binding.blend;
 	request.view_pull = p_binding.view_pull;
 	request.decal_on_terrain = p_binding.decal_on_terrain;
+	request.decal_writes_normal = p_binding.decal_writes_normal;
+	request.decal_surface_light = p_binding.decal_surface_light;
 	request.double_sided = (p_solution.flags & 1u) != 0;
 	request.srgb = [&](uint32_t p_reg) {
 		const auto b = std::find_if(
@@ -127,6 +142,9 @@ core::Result<TerrainMaterial> terrain_solution_material(const SceneWaterShader &
 				value[lane] = p_height_uv[l.component & 3u];
 			} else if (l.value == kHeightPixel) {
 				value[lane] = p_binding.height_pixel[l.component & 3u];
+			} else if (const ShaderValue *given =
+							   p_binding.shader_defaults ? solution_default(p_solution, l.value) : nullptr) {
+				value[lane] = given->value[l.component & 3u];
 			} else {
 				return core::make_error("unknown constant " + l.value);
 			}
