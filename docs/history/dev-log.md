@@ -4157,3 +4157,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Render: transparent-list programs declare the object's instance rows (R, G, B, light-map uv and offset, then O) in the deferred materials' order, so a light-mapped instance's forward and deferred materials read the same rows (render.programs).
 * Render, Godot: drivable vehicles' blended slots draw their own forward program with the vehicle's probe slot, the static envmap and the base environment's engine constants; vehicle_drive counts 320/5 materials through programs/looks (IFV 550/5, commander 322/5) and no surface keeps Godot's lighting.
 * Tests: godot.look_programs.glass looks at the booth and truck windows (yaw +90 looks along +x, so the views turn to -90 and -132).
+* Render: only the program-drawing callers (level, vehicles) drop a glass slot's glass look when its forward program attaches; the 1p weapons and effect meshes, which draw no programs, keep it.

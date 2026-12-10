@@ -1319,7 +1319,8 @@ LookMaterial LookResolver::resolve(
 			!contains_any(shader_name, kCharacterBackdropWords)) {
 		attach_program(out, *shader, p_slot, p_programs, p_light_mapped);
 	}
-	if (out.graph) {
+	// WHY: the 1p weapons and effect meshes do not draw programs, so their glass keeps the glass look.
+	if (out.graph && p_programs == LookPrograms::Deferred) {
 		out.glass = false;
 	}
 	if (glass_named && !out.glass && !out.graph) {
