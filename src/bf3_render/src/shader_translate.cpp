@@ -2009,9 +2009,21 @@ private:
 				r_head += std::string(p_line) + "\n";
 			}
 		};
+		// WHY: Godot indexes an instance's uniforms by declaration order, so every program declares the object rows in
+		// surface_light_head's order, and the O row after them.
+		const auto declare_rows = [&]() {
+			for (std::string_view row : { kObjectProbeInstance[0], kObjectProbeInstance[1], kObjectProbeInstance[2],
+						 kLightMapUvInstance, kLightMapOffsetInstance }) {
+				declare("instance uniform vec4 " + std::string(row) + ";");
+			}
+			// WHY: an object without a probe record draws the None variant, zero radiance at visibility 1 (notes
+			// R17-EN-forward-programs F3), which these rows give the probe variant.
+			declare("instance uniform vec4 " + std::string(kObjectProbeVisibilityInstance) +
+					" = vec4(0.0, 0.0, 0.0, 1.0);");
+		};
 		if (p_name == "lightMapUvTransform" || p_name == "lightMapUvTranslation") {
 			const std::string instance(p_name == "lightMapUvTransform" ? kLightMapUvInstance : kLightMapOffsetInstance);
-			declare("instance uniform vec4 " + instance + ";");
+			declare_rows();
 			return p_name == "lightMapUvTransform" || p_component < 2 ? instance + "." + kLanes[p_component]
 																	  : std::string("0.0");
 		}
@@ -2031,10 +2043,7 @@ private:
 			if (p_name != name) {
 				continue;
 			}
-			// WHY: an object without a probe record draws the None variant, zero radiance at visibility 1 (notes
-			// R17-EN-forward-programs F3), which these rows give the probe variant.
-			declare("instance uniform vec4 " + std::string(instance) +
-					(instance == kObjectProbeVisibilityInstance ? " = vec4(0.0, 0.0, 0.0, 1.0);" : ";"));
+			declare_rows();
 			return std::string(instance) + "." + kLanes[p_component];
 		}
 		return std::nullopt;

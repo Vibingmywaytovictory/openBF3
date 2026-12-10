@@ -1065,6 +1065,17 @@ TEST_SUITE("render-programs") {
 				CHECK_MESSAGE(code.find(needle) != std::string::npos, w.name, " lacks ", needle);
 			}
 			CHECK_MESSAGE(code.find("ALBEDO = ") != std::string::npos, w.name);
+			// WHY: Godot indexes instance uniforms by declaration order; the deferred materials of the same instance
+			// declare R, G, B, the light-map uv and offset rows in this order.
+			size_t last = 0;
+			for (const char *row : { "instance uniform vec4 bf3_object_probe_r;",
+						 "instance uniform vec4 bf3_object_probe_g;", "instance uniform vec4 bf3_object_probe_b;",
+						 "instance uniform vec4 bf3_light_map_uv;", "instance uniform vec4 bf3_light_map_offset;",
+						 "instance uniform vec4 bf3_object_probe_o" }) {
+				const size_t at = code.find(row);
+				CHECK_MESSAGE((at != std::string::npos && at >= last), w.name, " declares ", row, " out of order");
+				last = at == std::string::npos ? last : at;
+			}
 			REQUIRE_MESSAGE(program.cubes.size() == 1, w.name);
 			const auto cube = std::find(program.textures.begin(), program.textures.end(), program.cubes.front());
 			REQUIRE(cube != program.textures.end());
