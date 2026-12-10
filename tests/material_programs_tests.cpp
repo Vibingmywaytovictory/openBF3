@@ -19,12 +19,14 @@
 #include "bf3/render/mesh_cache.h"
 #include "bf3/render/shader_database.h"
 #include "bf3/render/shader_translate.h"
+#include "bf3/render/surface_light.h"
 #include "bf3/render/texture_prep.h"
 #include "bf3/render/water.h"
 #include "dxbc_test_support.h"
 #include "test_support.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -354,6 +356,15 @@ TEST_SUITE("render-programs-unit") {
 		}
 	}
 
+	TEST_CASE("render.programs.unit: R17-EN-forward-programs F7: Lerp and LerpPremultiplied solutions blend "
+			  "premultiplied, Additive adds and Multiply multiplies") {
+		CHECK(solution_program_blend(0) == ProgramBlend::Premultiplied);
+		CHECK(solution_program_blend(1) == ProgramBlend::Add);
+		CHECK(solution_program_blend(2) == ProgramBlend::Multiply);
+		CHECK(solution_program_blend(3) == ProgramBlend::Premultiplied);
+		CHECK(solution_program_blend(4) == ProgramBlend::Mix);
+	}
+
 	TEST_CASE("render.programs.unit: a program reading what it cannot map is refused with the reason") {
 		const std::vector<uint8_t> ps_blob = layer_pixel_program(), vs_blob = layer_vertex_program();
 		bf3::core::Result<dxbc::Program> ps = dxbc::parse(ps_blob);
@@ -508,7 +519,9 @@ TEST_SUITE("render-programs-unit") {
 						"1.0), vec4((PROJECTION_MATRIX * VIEW_MATRIX)[0][3], (PROJECTION_MATRIX * VIEW_MATRIX)[1][3], "
 						"(PROJECTION_MATRIX * VIEW_MATRIX)[2][3], (PROJECTION_MATRIX * VIEW_MATRIX)[3][3])));") !=
 				std::string::npos);
-		CHECK(code.find("vec4 cb0_21 = vec4(0.0, 1.0, 0.0, 0.0);") != std::string::npos);
+		CHECK(code.find("global uniform vec3 bf3_transparent_fade;") != std::string::npos);
+		CHECK(code.find("vec4 cb0_21 = vec4(bf3_transparent_fade.x, bf3_transparent_fade.y, bf3_transparent_fade.z, "
+						"0.0);") != std::string::npos);
 		CHECK(code.find("vec4 v1 = vec4(0.0, 0.0, 0.0, vso1.w);") != std::string::npos);
 		for (std::string_view name : kEngineGlobals) {
 			CHECK_MESSAGE(look_engine_global(LookEnvState{}, name).has_value(), name);
@@ -532,9 +545,20 @@ TEST_SUITE("render-programs-unit") {
 		CHECK((*to_sun)[1] == doctest::Approx(0.0f));
 		CHECK((*to_sun)[2] == doctest::Approx(0.0f).epsilon(1e-6));
 		CHECK(look_engine_global(state, "outdoorLightKeySpecularColorAndHemisphereVisibility") ==
-				std::array<float, 4>{ 2.0f, 4.0f, 6.0f, 1.0f });
+				std::array<float, 4>{ 1.0f, 2.0f, 3.0f, 1.0f });
 		CHECK(look_engine_global(state, "outdoorLightSkyEnvmap8BitTexInvScale") ==
 				std::array<float, 4>{ 4.0f, 0.0f, 0.0f, 0.0f });
+		// SOURCE: notes R17-EN-forward-params P3 and checker C3: a transparent-list draw reads the light pass's
+		// hemisphere globals.
+		request.transparent_list = true;
+		bf3::core::Result<TranslatedProgram> listed = translate_program(request);
+		REQUIRE_MESSAGE(listed.ok(), (listed.ok() ? std::string() : listed.error().message));
+		CHECK(listed->constants.empty());
+		CHECK(listed->code.find("global uniform vec3 bf3_hemisphere_direction;") != std::string::npos);
+		CHECK(listed->code.find("vec4 cb0_1 = vec4(0.0, bf3_hemisphere_direction.y, 0.0, 0.0);") != std::string::npos);
+		CHECK(listed->code.find("fog_disabled") != std::string::npos);
+		CHECK(code.find("fog_disabled") == std::string::npos);
+		request.transparent_list = false;
 		const std::vector<uint8_t> other_blob = hemisphere_pixel_program(0);
 		bf3::core::Result<dxbc::Program> other = dxbc::parse(other_blob);
 		REQUIRE(other.ok());
@@ -697,13 +721,15 @@ constexpr std::pair<const char *, std::string_view> kDrawnThroughPrograms[] = {
 	{ "XP5_001", "levels/xp5_001/meshscatteringtypes/shaders/xp5_001_moorlandgrass01_" },
 	{ "XP1_002", "levels/sp_tank/props/backdrop_wires_main" },
 };
-constexpr std::string_view kHiddenLedger[] = {
-	"levels/mp_018/terrain/mp018_wave",
-	"levels/xp1_002/objects/xp1_002_wave",
-	"levels/xp5_001/objects/hover_jetflame",
-	"objects/busstopbig_01/busstopbig_crackedglass",
-	"xp2/objects/cellarpoolarea_01/shaders/poolwater_1",
-	"xp2/objects/wallsquares_01/ss_wallsquares_02",
+
+// WHY: these keep Godot's lighting: XP1_004 and XP2_Office name no StaticEnvmapTexture to stand for the sky envmap,
+// the rest read a texture their slots do not bind or branch, which the translator refuses.
+constexpr std::string_view kBlendedKeptLedger[] = {
+	"texture  is not a cube texture",
+	"texture t4 (texture_Texture7) is not a material texture",
+	"texture t5 (texture_EnvMapTofARGB8888) is not a material texture",
+	"texture t8 (texture_Texture7) is not a material texture",
+	"instruction endif",
 };
 
 std::string ledger_name(const std::string &p_entry) {
@@ -723,6 +749,7 @@ struct LevelCensus {
 	GlobalProbe probe;
 	size_t lit = 0, target3 = 0, blended_lit = 0;
 	std::vector<std::string> sky_kept;
+	std::vector<std::string> blended_kept;
 };
 
 LevelCensus level_census(const std::shared_ptr<bf3::core::Install> &p_install, const char *p_level) {
@@ -772,6 +799,7 @@ LevelCensus level_census(const std::shared_ptr<bf3::core::Install> &p_install, c
 				++out.target3;
 			} else if (mat.blend && mat.look && mat.look->shader_transparent) {
 				++out.blended_lit;
+				out.blended_kept.push_back(to_lower_ascii(mat.slot.shader) + ": " + mat.look->graph_refusal);
 			} else {
 				out.sky_kept.push_back(to_lower_ascii(mat.slot.shader));
 			}
@@ -889,9 +917,209 @@ TEST_SUITE("render-programs") {
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 	}
 
-	TEST_CASE("render.programs: no level draws a material's mask as its colour or hides a mask graph outside the "
-			  "ledger of "
-			  "programs the translator refuses") {
+	TEST_CASE("render.programs: R17-EN-forward-params TV4: MP_007's transparent fade is its fog's TransparencyFade "
+			  "vector, and a level with the fog off fades nothing") {
+		bf3::core::InstallReader reader;
+		if (!reader.locate({})) {
+			bf3::test::skip_install_case(reader.describe().c_str());
+			return;
+		}
+		bf3::core::Result<std::shared_ptr<bf3::core::Install>> install = bf3::core::Install::open(reader);
+		REQUIRE(install.ok());
+		bf3::core::Result<std::unique_ptr<bf3::core::level::LoadedLevel>> level =
+				bf3::core::level::load_level(*install, "MP_007", "ConquestLarge0");
+		REQUIRE_MESSAGE(level.ok(), (level.ok() ? std::string() : level.error().message));
+		bf3::core::Result<std::unique_ptr<bf3::core::level::World>> world = bf3::core::level::World::traverse(**level);
+		REQUIRE(world.ok());
+		bf3::core::Result<LookEnvironment> env = read_look_environment((*level)->db(), **world);
+		REQUIRE(env.ok());
+		CHECK(env->base.fog_enable);
+		const LookVec3 fade = look_frame_of(env->base).transparent_fade;
+		CHECK(fade == LookVec3{ 100.0f, 5000.0f, 1.0f });
+		const auto faded = [&](float p_w) {
+			return 1.0f - std::min(std::max((p_w - fade[0]) / (fade[1] - fade[0]), 0.0f), fade[2]);
+		};
+		// SOURCE: notes R17-EN-forward-params TV4: w 50 -> 1.0, 600 -> 0.898, 2550 -> 0.5, 5000 -> 0.
+		CHECK(faded(50.0f) == doctest::Approx(1.0f));
+		CHECK(faded(600.0f) == doctest::Approx(0.898f).epsilon(1e-3));
+		CHECK(faded(2550.0f) == doctest::Approx(0.5f));
+		CHECK(faded(5000.0f) == doctest::Approx(0.0f));
+		LookEnvState off = env->base;
+		off.fog_enable = false;
+		CHECK(look_frame_of(off).transparent_fade == kTransparentFadeOff);
+		CHECK(look_frame_of(LookEnvState{}).transparent_fade == kTransparentFadeOff);
+	}
+
+	TEST_CASE("render.programs: R17-EN-forward-vectors: MP_007's booth window and delivery-truck window draw their "
+			  "LightProbe forward programs, unlit and unfogged, with the slot record, outdoor block and sky envmap") {
+		bf3::core::InstallReader reader;
+		if (!reader.locate({})) {
+			bf3::test::skip_install_case(reader.describe().c_str());
+			return;
+		}
+		bf3::core::Result<std::shared_ptr<bf3::core::Install>> install = bf3::core::Install::open(reader);
+		REQUIRE(install.ok());
+		bf3::core::Result<std::unique_ptr<bf3::core::level::LoadedLevel>> level =
+				bf3::core::level::load_level(*install, "MP_007", "ConquestLarge0");
+		REQUIRE_MESSAGE(level.ok(), (level.ok() ? std::string() : level.error().message));
+		bf3::core::Result<std::unique_ptr<bf3::core::level::World>> world = bf3::core::level::World::traverse(**level);
+		REQUIRE(world.ok());
+		bf3::core::Result<bf3::core::level::MeshCensus> census = bf3::core::level::mesh_census(**level, **world);
+		REQUIRE(census.ok());
+		bf3::core::Result<LevelScenePlan> plan = plan_level_scene(**level, **world, *census);
+		REQUIRE_MESSAGE(plan.ok(), (plan.ok() ? std::string() : plan.error().message));
+		REQUIRE(plan->probe_field.on);
+		const LookEnvState &base = plan->look_environment.base;
+		REQUIRE(!base.static_envmap.empty());
+
+		// SOURCE: notes R17-EN-forward-params TV1 and checker C3: Enlighten is on at MP_007, so the forward block's
+		// top and bottom colours are zero.
+		CHECK(plan->probe.sky_visibility_pass);
+		const LightPassHemisphere hemisphere = light_pass_hemisphere_of(look_frame_of(base), true);
+		CHECK(hemisphere.top == LookVec3{});
+		CHECK(hemisphere.bottom == LookVec3{});
+
+		// SOURCE: notes R17-EN-forward-vectors V1, V2 and checker C2 to C4: the placements, slot positions, slot
+		// records, mapped normals, E, O . (n, 1), Fresnel and the truck's opacity.
+		struct Window {
+			const char *name;
+			const char *mesh;
+			const char *shader;
+			bf3::core::Vec3 at;
+			bf3::core::Vec3 slot;
+			std::array<std::array<float, 4>, 4> rows;
+			bf3::core::Vec3 n;
+			std::array<float, 3> e;
+			float vis;
+			float fresnel;
+			float sky_weight;
+		};
+		const Window windows[] = {
+			{ "V1 booth window", "props/streetprops/securitybooth_01/securitybooth_01_mesh",
+					"shaders/presets/glasspreset", { 68.651f, 132.002f, 139.219f }, { 68.333f, 133.435f, 139.219f },
+					{ { { 0.011368f, 0.044159f, 0.006331f, 0.180893f }, { 0.003972f, 0.039698f, 0.032020f, 0.192111f },
+							{ -0.001376f, 0.076009f, 0.056896f, 0.153380f },
+							{ -0.023857f, 0.412515f, 0.003878f, 0.490192f } } },
+					{ 1.0f, -0.003f, 0.0039f }, { 0.19215f, 0.19609f, 0.15200f }, 0.46512f, 0.36264f, 0.16867f },
+			{ "V2 truck window", "props/vehicles/deliverytruck/deliverytruck_mesh",
+					"vehicles/shaders/vehiclepreset_glass", { 84.953f, 132.002f, 147.898f },
+					{ 84.957f, 133.266f, 147.894f },
+					{ { { 0.010548f, 0.040089f, 0.008752f, 0.178528f }, { 0.003270f, 0.036059f, 0.032197f, 0.190236f },
+							{ -0.000870f, 0.072960f, 0.054595f, 0.153934f },
+							{ -0.052750f, 0.413378f, 0.015542f, 0.480997f } } },
+					{ 0.7256f, 0.2035f, 0.6574f }, { 0.20009f, 0.22111f, 0.20404f }, 0.53705f, 0.05948f, 0.03195f },
+		};
+		for (const Window &w : windows) {
+			const SceneInstancePlan *found = nullptr;
+			for (const SceneInstancePlan &inst : plan->instances) {
+				const bf3::core::Vec3 &t = inst.transform.trans;
+				if (inst.mesh < plan->meshes.size() &&
+						bf3::core::iequals_ascii(plan->requests[plan->meshes[inst.mesh].request].res, w.mesh) &&
+						std::fabs(t.x - w.at.x) < 1e-2f && std::fabs(t.y - w.at.y) < 1e-2f &&
+						std::fabs(t.z - w.at.z) < 1e-2f) {
+					found = &inst;
+				}
+			}
+			REQUIRE_MESSAGE(found != nullptr, w.name);
+			const SceneMeshPlan &mesh = plan->meshes[found->mesh];
+			CHECK_MESSAGE(mesh.enlighten_type == EnlightenType::Dynamic, w.name);
+			const bf3::core::Vec3 slot = instance_probe_position(*plan, *found);
+			CHECK_MESSAGE(std::fabs(slot.x - w.slot.x) < 2e-3f, w.name);
+			CHECK_MESSAGE(std::fabs(slot.y - w.slot.y) < 2e-3f, w.name);
+			CHECK_MESSAGE(std::fabs(slot.z - w.slot.z) < 2e-3f, w.name);
+			const ObjectSurfaceLight light = instance_surface_light(*plan, *found);
+			REQUIRE_MESSAGE(light.probe, w.name);
+			for (size_t r = 0; r < 4; ++r) {
+				for (size_t c = 0; c < 4; ++c) {
+					CHECK_MESSAGE(std::fabs(light.rows[r][c] - w.rows[r][c]) <= 2e-6f, w.name, " row ", r, " lane ", c);
+				}
+			}
+			const auto dot4 = [&](size_t p_row) {
+				const auto &row = light.rows[p_row];
+				return row[0] * w.n.x + row[1] * w.n.y + row[2] * w.n.z + row[3];
+			};
+			for (size_t c = 0; c < 3; ++c) {
+				CHECK_MESSAGE(std::fabs(std::max(0.0f, dot4(c)) - w.e[c]) <= 2e-5f, w.name, " E lane ", c);
+			}
+			const float vis = dot4(3);
+			CHECK_MESSAGE(std::fabs(vis - w.vis) <= 2e-5f, w.name, " O . (n, 1)");
+
+			const SceneMaterialPlan *glass = nullptr;
+			for (uint32_t m : mesh.surface_materials) {
+				if (m < plan->materials.size() && bf3::core::iequals_ascii(plan->materials[m].slot.shader, w.shader)) {
+					glass = &plan->materials[m];
+				}
+			}
+			REQUIRE_MESSAGE(glass != nullptr, w.name);
+			REQUIRE_MESSAGE(glass->look.has_value(), w.name);
+			REQUIRE_MESSAGE(glass->program >= 0, w.name, " keeps the stand-in look: ", glass->look->graph_refusal);
+			const TranslatedProgram &program = plan->programs[size_t(glass->program)]->translated;
+			const std::string &code = program.code;
+			for (const char *needle :
+					{ "blend_premul_alpha", "unshaded", "fog_disabled", "instance uniform vec4 bf3_object_probe_r;",
+							"instance uniform vec4 bf3_object_probe_g;", "instance uniform vec4 bf3_object_probe_b;",
+							"instance uniform vec4 bf3_object_probe_o = vec4(0.0, 0.0, 0.0, 1.0);",
+							"global uniform vec3 bf3_hemisphere_top;", "global uniform vec3 bf3_hemisphere_bottom;",
+							"global uniform vec3 bf3_hemisphere_direction;",
+							"global uniform vec3 bf3_transparent_fade;", "ALPHA = o0.a;" }) {
+				CHECK_MESSAGE(code.find(needle) != std::string::npos, w.name, " lacks ", needle);
+			}
+			CHECK_MESSAGE(code.find("ALBEDO = ") != std::string::npos, w.name);
+			REQUIRE_MESSAGE(program.cubes.size() == 1, w.name);
+			const auto cube = std::find(program.textures.begin(), program.textures.end(), program.cubes.front());
+			REQUIRE(cube != program.textures.end());
+			const size_t cube_at = size_t(cube - program.textures.begin());
+			REQUIRE(cube_at < glass->look->graph_textures.size());
+			CHECK_MESSAGE(
+					glass->look->graph_textures[cube_at] == bf3::core::to_lower_ascii(base.static_envmap), w.name);
+
+			std::map<std::string, std::array<float, 4>> constants;
+			float hemisphere_visibility = 0.0f, inv_scale = 0.0f;
+			for (size_t c = 0; c < program.constants.size() && c < glass->look->graph_constants.size(); ++c) {
+				for (size_t lane = 0; lane < 4; ++lane) {
+					const ProgramConstantLane &l = program.constants[c].lanes[lane];
+					const float v = glass->look->graph_constants[c][lane];
+					if (l.value == "outdoorLightKeySpecularColorAndHemisphereVisibility" && l.component == 3) {
+						hemisphere_visibility = v;
+					} else if (l.value == "outdoorLightSkyEnvmap8BitTexInvScale" && l.component == 0) {
+						inv_scale = v;
+					} else if (!l.value.empty() && !l.engine) {
+						constants[l.value][l.component] = v;
+					}
+				}
+			}
+			// SOURCE: notes R17-EN-forward-params P3, P4 and checker C4, C6: hemisphere visibility 1.0, and the inverse
+			// scale that turns the bound cube into sky radiance.
+			CHECK_MESSAGE(hemisphere_visibility == 1.0f, w.name);
+			CHECK_MESSAGE(inv_scale == doctest::Approx(base.static_envmap_scale), w.name);
+			const float sky_weight = vis * hemisphere_visibility * w.fresnel;
+			CHECK_MESSAGE(std::fabs(sky_weight - w.sky_weight) <= 2e-5f, w.name, " weight on the sky radiance");
+			std::printf("render.programs %s: %s through its program, slot (%.3f, %.3f, %.3f), E (%.5f, %.5f, %.5f), "
+						"O . (n, 1) %.5f, sky weight %.5f, envmap %s x %.3f\n",
+					w.name, w.shader, double(slot.x), double(slot.y), double(slot.z), double(std::max(0.0f, dot4(0))),
+					double(std::max(0.0f, dot4(1))), double(std::max(0.0f, dot4(2))), double(vis), double(sky_weight),
+					base.static_envmap.c_str(), double(inv_scale));
+			if (std::string_view(w.shader) == "vehicles/shaders/vehiclepreset_glass") {
+				// SOURCE: notes R17-EN-forward-vectors V2 and checker C1: the truck's authored MinOpacity 0.25 and
+				// MaxOpacity 0.5 over the shader's ColorTint and OpacityMultiplier.
+				CHECK(constants["MinOpacity"][0] == doctest::Approx(0.25f));
+				CHECK(constants["MaxOpacity"][0] == doctest::Approx(0.5f));
+				CHECK(constants["OpacityMultiplier"][0] == doctest::Approx(1.0f));
+				CHECK(constants["ColorTint"][0] == doctest::Approx(0.079f));
+				CHECK(constants["ColorTint"][1] == doctest::Approx(0.093f));
+				CHECK(constants["ColorTint"][2] == doctest::Approx(0.117f));
+				const float n_dot_v = 0.9814f;
+				const float a = std::clamp((constants["MinOpacity"][0] +
+												   (constants["MaxOpacity"][0] - constants["MinOpacity"][0]) *
+														   std::min(std::sqrt(1.001f - n_dot_v), 1.0f)) *
+								constants["OpacityMultiplier"][0],
+						0.0f, 1.0f);
+				CHECK(a == doctest::Approx(0.2850f).epsilon(1e-3));
+			}
+		}
+	}
+
+	TEST_CASE("render.programs: no level draws a material's mask as its colour or hides a mask graph") {
 		bf3::core::InstallReader reader;
 		if (!reader.locate({})) {
 			bf3::test::skip_install_case(reader.describe().c_str());
@@ -906,7 +1134,8 @@ TEST_SUITE("render-programs") {
 				kLevels, [&](size_t i) { results[i] = level_census(*install, kCensusLevels[i]); }, kCensusLanes);
 		size_t drawn = 0, programs = 0, plain = 0, forward = 0, mask_colours = 0, unclassified = 0, hidden = 0;
 		std::map<std::string, size_t> reasons;
-		std::set<std::string> seen_mask, seen_hidden;
+		std::map<std::string, size_t> blended_reasons;
+		std::set<std::string> seen_mask;
 		for (size_t i = 0; i < kLevels; ++i) {
 			const LevelCensus &c = results[i];
 			REQUIRE_MESSAGE(c.error.empty(), kCensusLevels[i], ": ", c.error);
@@ -923,8 +1152,7 @@ TEST_SUITE("render-programs") {
 				++reasons[r.substr(r.find(": ") + 2)];
 			}
 			for (const std::string &h : c.hidden) {
-				seen_hidden.insert(ledger_name(h));
-				CHECK_MESSAGE(in_ledger(kHiddenLedger, ledger_name(h)), kCensusLevels[i], " hides ", h);
+				FAIL_CHECK(kCensusLevels[i], " hides ", h);
 			}
 			const GlobalProbe &probe = c.probe;
 			const ProbeDatabase *chosen = probe.chosen >= 0 && size_t(probe.chosen) < probe.databases.size()
@@ -955,6 +1183,12 @@ TEST_SUITE("render-programs") {
 			for (const std::string &kept : c.sky_kept) {
 				FAIL_CHECK(kCensusLevels[i], " draws ", kept, " with Godot's sky ambient");
 			}
+			for (const std::string &kept : c.blended_kept) {
+				const std::string why = kept.substr(kept.find(": ") + 2);
+				CHECK_MESSAGE(in_ledger(kBlendedKeptLedger, why), kCensusLevels[i], " lights ", kept, " as Godot does");
+				++blended_reasons[why];
+				std::printf("render.programs %s blended keeps Godot's light: %s\n", kCensusLevels[i], kept.c_str());
+			}
 			std::printf("render.programs %s: %zu drawn materials, %zu through their programs (%zu forward), %zu plain, "
 						"%zu draw a mask as "
 						"colour, %zu refused unclassified, %zu hidden\n",
@@ -968,12 +1202,12 @@ TEST_SUITE("render-programs") {
 		for (const auto &[why, n] : reasons) {
 			std::printf("render.programs mask colour %zu: %s\n", n, why.c_str());
 		}
+		for (const auto &[why, n] : blended_reasons) {
+			std::printf("render.programs blended with Godot's light %zu: %s\n", n, why.c_str());
+		}
 		for (std::string_view name : kMaskColourLedger) {
 			CHECK_MESSAGE(seen_mask.count(std::string(name)) == 1, name,
 					" is in the mask colour ledger but no longer draws its mask as colour");
-		}
-		for (std::string_view name : kHiddenLedger) {
-			CHECK_MESSAGE(seen_hidden.count(std::string(name)) == 1, name, " is in the hidden ledger but is drawn");
 		}
 		for (const auto &[level, shader] : kDrawnThroughPrograms) {
 			const size_t at =
@@ -1654,7 +1888,7 @@ TEST_SUITE("render-programs") {
 		const std::span<const SurfaceShader> all_shaders = resolver->shaders().all();
 		const size_t light_map_shaders = size_t(std::count_if(all_shaders.begin(), all_shaders.end(),
 				[](const SurfaceShader &p_s) { return has_light_map_variant(p_s); }));
-		size_t mapped_draws = 0, unmapped_draws = 0;
+		size_t mapped_draws = 0, unmapped_draws = 0, forward_mapped = 0, forward_probe = 0;
 		for (const SceneInstancePlan &inst : plan->instances) {
 			if (inst.light_map < 0) {
 				continue;
@@ -1663,17 +1897,32 @@ TEST_SUITE("render-programs") {
 				if (m >= plan->materials.size() || plan->materials[m].program < 0) {
 					continue;
 				}
-				const bool mapped = plan->programs[size_t(plan->materials[m].program)]->translated.code.find(
-											surface_light_map_branch()) != std::string::npos;
+				const SceneMaterialPlan &mat = plan->materials[m];
+				const std::string &code = plan->programs[size_t(mat.program)]->translated.code;
+				// SOURCE: notes R17-EN-forward-programs F1: a light-mapped blended draw takes its shader's LightMap
+				// variant where the shader has one, else its LightProbe one.
+				if (mat.look && mat.look->shader_transparent) {
+					const SurfaceShader *shader =
+							resolver->shaders().by_name(bf3::core::to_lower_ascii(mat.slot.shader));
+					const bool variant = shader != nullptr && has_light_map_variant(*shader);
+					const bool mapped = code.find("global uniform sampler2D " + std::string(kLightMapLumaGlobal)) !=
+							std::string::npos;
+					CHECK_MESSAGE(mapped == variant, mat.slot.shader);
+					++(mapped ? forward_mapped : forward_probe);
+					continue;
+				}
+				const bool mapped = code.find(surface_light_map_branch()) != std::string::npos;
 				++(mapped ? mapped_draws : unmapped_draws);
 			}
 		}
 		std::printf("render.programs MP_007 light-map shaders: %zu of %zu; light-mapped instances' draws: %zu with the "
-					"light map, %zu without\n",
-				light_map_shaders, all_shaders.size(), mapped_draws, unmapped_draws);
+					"light map, %zu without; blended: %zu through their LightMap variant, %zu through their "
+					"LightProbe one\n",
+				light_map_shaders, all_shaders.size(), mapped_draws, unmapped_draws, forward_mapped, forward_probe);
 		CHECK(light_map_shaders == 52);
 		CHECK(mapped_draws > 0);
 		CHECK(unmapped_draws == 0);
+		CHECK(forward_mapped > 0);
 		// SOURCE: notes R15-EN-surfaces S1: an entry matches only a placement with the same 1 cm / 0.01 key.
 		// INFERRED: BF3 misses MP_007's 8 entries no placement matches too. Settle: BF3's composed placements compared.
 		std::vector<size_t> entry_uses(maps.instances.size(), 0);

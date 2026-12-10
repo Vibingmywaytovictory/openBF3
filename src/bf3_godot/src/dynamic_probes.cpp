@@ -163,6 +163,9 @@ void DynamicProbes::update(const Camera3D *p_camera) {
 			rs->instance_geometry_set_shader_parameter(b.instance,
 					to_godot(std::string(render::kObjectProbeInstance[c])), Vector4(r[0], r[1], r[2], r[3]));
 		}
+		const core::res::Vec4 &o = b.rows[render::kObjectProbeInstance.size()];
+		rs->instance_geometry_set_shader_parameter(b.instance,
+				to_godot(std::string(render::kObjectProbeVisibilityInstance)), Vector4(o[0], o[1], o[2], o[3]));
 		++stats_.pushed;
 	}
 	stats_.pushed_total += stats_.pushed;

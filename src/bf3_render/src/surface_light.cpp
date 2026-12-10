@@ -121,7 +121,8 @@ core::Result<LightMapSet> read_light_maps(
 core::Result<LightMapImages> load_light_map_images(const core::LevelMount &p_mount, const LightMapSet &p_set) {
 	LightMapImages out;
 	const std::pair<const std::string *, LightMapImage *> images[] = { { &p_set.chroma, &out.chroma },
-		{ &p_set.luma, &out.luma }, { &p_set.direction, &out.direction } };
+		{ &p_set.luma, &out.luma }, { &p_set.direction, &out.direction },
+		{ &p_set.sky_visibility, &out.sky_visibility } };
 	for (const auto &[name, image] : images) {
 		core::Result<LightMapImage> loaded = load_image(p_mount, *name);
 		if (!loaded) {

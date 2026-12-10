@@ -339,6 +339,17 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 		}
 	}
 
+	if (first || moved3(s.transparent_fade, p_f.transparent_fade)) {
+		RenderingServer::get_singleton()->global_shader_parameter_set(
+				to_godot(std::string(render::kTransparentFadeGlobal)), vector3(p_f.transparent_fade));
+		s.transparent_fade = p_f.transparent_fade;
+		if (first) {
+			UtilityFunctions::print(
+					to_godot(core::fmt("[look] transparent fade %.1f %.1f %.2f", double(p_f.transparent_fade[0]),
+							double(p_f.transparent_fade[1]), double(p_f.transparent_fade[2]))));
+		}
+	}
+
 	if (first || s.sun_shadow_distance != p_f.sun_shadow_distance) {
 		sun_->set_param(Light3D::PARAM_SHADOW_MAX_DISTANCE, sun_shadow_distance(p_f));
 		s.sun_shadow_distance = p_f.sun_shadow_distance;

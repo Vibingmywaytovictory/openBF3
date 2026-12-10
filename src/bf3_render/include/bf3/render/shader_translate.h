@@ -55,6 +55,8 @@ enum class ProgramBlend : uint8_t {
 	Premultiplied,
 };
 
+ProgramBlend solution_program_blend(uint8_t p_blend_mode);
+
 struct ProgramConstantLane {
 	std::string value;
 	uint8_t component = 0;
@@ -67,6 +69,9 @@ inline constexpr std::string_view kFaceBlindNormal = "\tNORMAL = FRONT_FACING ? 
 
 inline constexpr std::array<std::string_view, 3> kEngineGlobals{ "outdoorLightHemisphereDir", "outdoorLightTopColor",
 	"outdoorLightBottomColor" };
+inline constexpr std::array<std::string_view, 4> kTransparentListGlobals{ "outdoorLightDir", "outdoorLightKeyColor",
+	"outdoorLightKeySpecularColorAndHemisphereVisibility", "outdoorLightSkyEnvmap8BitTexInvScale" };
+inline constexpr std::string_view kTransparentFadeGlobal = "bf3_transparent_fade";
 
 struct ProgramConstant {
 	std::string uniform;
@@ -105,6 +110,7 @@ struct ProgramRequest {
 	ProgramAnalysis *analysis = nullptr;
 	std::span<const std::string_view> engine_globals = kEngineGlobals;
 	bool page_hidden = false;
+	bool transparent_list = false;
 };
 
 struct TranslatedProgram {

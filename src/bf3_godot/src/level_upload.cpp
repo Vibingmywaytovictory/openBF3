@@ -183,6 +183,9 @@ void register_light_pass_globals() {
 		}
 		rs->global_shader_parameter_add(to_godot(std::string(render::kTreeBonesGlobal)),
 				RenderingServer::GLOBAL_VAR_TYPE_SAMPLER2DARRAY, RID());
+		const render::LookVec3 &fade = render::kTransparentFadeOff;
+		rs->global_shader_parameter_add(to_godot(std::string(render::kTransparentFadeGlobal)),
+				RenderingServer::GLOBAL_VAR_TYPE_VEC3, Vector3(fade[0], fade[1], fade[2]));
 		register_surface_light_globals();
 	}
 }

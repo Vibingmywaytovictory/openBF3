@@ -38,6 +38,7 @@ inline constexpr uint8_t kLookUvProjected = 3;
 // STAND-IN: glass draws at 30 % opacity under a 0.25 grey tint. Settle: the glass shaders' programs translated.
 inline constexpr float kLookGlassOpacity = 0.3f;
 inline constexpr float kLookGlassTint = 0.25f;
+inline constexpr std::string_view kSkyEnvmapBinding = "texture_outdoorLightSkyEnvmap";
 
 struct LookTexture {
 	std::string name;
@@ -143,11 +144,14 @@ public:
 	LookResolver(ShaderLookup p_shaders, std::map<std::string, HeaderInfo> p_headers, std::vector<std::string> p_texture_names = {});
 	~LookResolver();
 
-	LookMaterial resolve(
-			const MaterialSlot &p_slot, std::string_view p_mesh, LookPrograms p_programs = LookPrograms::Masks);
+	LookMaterial resolve(const MaterialSlot &p_slot, std::string_view p_mesh,
+			LookPrograms p_programs = LookPrograms::Masks, bool p_light_mapped = false);
 
 	const ShaderLookup &shaders() const { return shaders_; }
 	const std::vector<std::pair<std::string, std::string>> &failures() const { return failures_; }
+	// STAND-IN: the base environment's StaticEnvmapTexture stands for the runtime sky envmap the forward draws bind.
+	// Settle: the sky cubemap pass built (notes R17-EN-forward-params P5, checker C12).
+	void set_sky_envmap(std::string_view p_texture);
 	LookStats stats() const { return stats_; }
 
 	struct GraphInfo;
@@ -160,12 +164,12 @@ private:
 	const std::vector<std::string> &folder(const std::string &p_folder);
 	const GraphInfo &graph_info(const SurfaceShader &p_shader);
 	const FolderIndex &folder_index(const std::string &p_folder);
-	ProgramInfo &program_info(const SurfaceShader &p_shader);
+	ProgramInfo &program_info(const SurfaceShader &p_shader, bool p_light_mapped);
 	bool writes_gbuffer(const SurfaceShader &p_shader);
 	core::Result<TranslatedProgram> translate(
 			const ProgramInfo &p_info, uint64_t p_srgb, ProgramAnalysis *r_analysis = nullptr);
 	void attach_program(LookMaterial &r_out, const SurfaceShader &p_shader, const MaterialSlot &p_slot,
-			bool p_hidden_mask, LookPrograms p_programs = LookPrograms::Masks);
+			LookPrograms p_programs = LookPrograms::Masks, bool p_light_mapped = false);
 
 	const core::LevelMount *mount_ = nullptr;
 	ShaderLookup shaders_;
@@ -175,9 +179,10 @@ private:
 	bool folders_built_ = false;
 	std::map<const SurfaceShader *, std::unique_ptr<GraphInfo>> graphs_;
 	std::map<std::string, std::unique_ptr<FolderIndex>> folder_indices_;
-	std::map<const SurfaceShader *, std::unique_ptr<ProgramInfo>> programs_;
+	std::map<std::pair<const SurfaceShader *, bool>, std::unique_ptr<ProgramInfo>> programs_;
 	std::map<const SurfaceShader *, bool> gbuffer_writers_;
 	std::vector<std::pair<std::string, std::string>> failures_;
+	std::string sky_envmap_;
 	LookStats stats_;
 };
 

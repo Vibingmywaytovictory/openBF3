@@ -4,6 +4,9 @@ include(${CMAKE_CURRENT_LIST_DIR}/godot_common.cmake)
 if(NOT DEFINED LEVEL)
     set(LEVEL MP_007)
 endif()
+if(NOT DEFINED MODE)
+    set(MODE TeamDeathMatchC0)
+endif()
 if(NOT DEFINED VIEWS)
     set(VIEWS "river_e@-108,134,114,90,-20|river_n@-120,134,102,0,-20|river_w@-134,134,114,-90,-20|river_s@-120,134,126,180,-20")
 endif()
@@ -24,7 +27,7 @@ endforeach()
 list(LENGTH views view_count)
 string(REPLACE ";" "\\;" views_arg "${views}")
 godot_run(SKIP_WITHOUT_INSTALL TIMEOUT 300 REMOVE_ON_SKIP "${cache}"
-    ARGS --path "${PROJECT_DIR}" --resolution 1280x720 res://scenes/metro_tdm.tscn -- --level=${LEVEL} --mode=TeamDeathMatchC0
+    ARGS --path "${PROJECT_DIR}" --resolution 1280x720 res://scenes/metro_tdm.tscn -- --level=${LEVEL} --mode=${MODE}
         --bots=0 --deploy-screen=0 --shot-settle=3 "--shots=${views_arg}" --quit-after=1 "--bf3-cache=${cache}" ${look_args})
 file(REMOVE_RECURSE "${cache}")
 if(out MATCHES "SHADER ERROR" OR err MATCHES "SHADER ERROR")
@@ -54,6 +57,9 @@ message("${ROW}: ${target3} of ${lit} lit level materials take target 3 in place
 # whole ambient of an Enlighten-on light pass.
 if(NOT kept EQUAL 0)
     message(FATAL_ERROR "${ROW}: ${kept} lit level materials that write the G-buffer keep Godot's sky ambient")
+endif()
+if(DEFINED BLENDED AND NOT blended EQUAL BLENDED)
+    message(FATAL_ERROR "${ROW}: ${blended} blended level materials keep Godot's lighting, not ${BLENDED}")
 endif()
 if(DEFINED TRANSLUCENCY)
     string(REPLACE "|" " " want "${TRANSLUCENCY}")

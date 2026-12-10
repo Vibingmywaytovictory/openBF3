@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace bf3::core {
@@ -26,15 +27,23 @@ inline constexpr std::string_view kLightMapGlobal = "bf3_light_map";
 inline constexpr std::string_view kLightMapLumaGlobal = "bf3_light_map_luma";
 inline constexpr std::string_view kLightMapChromaGlobal = "bf3_light_map_chroma";
 inline constexpr std::string_view kLightMapDirectionGlobal = "bf3_light_map_direction";
+inline constexpr std::string_view kLightMapSkyVisibilityGlobal = "bf3_light_map_sky_visibility";
 inline constexpr std::string_view kTerrainTilesGlobal = "bf3_terrain_light_tiles";
 inline constexpr std::string_view kTerrainTileCountGlobal = "bf3_terrain_light_tile_count";
 inline constexpr std::array<std::string_view, 3> kObjectProbeInstance{ "bf3_object_probe_r", "bf3_object_probe_g",
 	"bf3_object_probe_b" };
+inline constexpr std::string_view kObjectProbeVisibilityInstance = "bf3_object_probe_o";
 inline constexpr std::string_view kLightMapUvInstance = "bf3_light_map_uv";
 inline constexpr std::string_view kLightMapOffsetInstance = "bf3_light_map_offset";
 inline constexpr uint32_t kTerrainTileTexels = 3;
 inline constexpr std::string_view kSurfaceLightNormal = "bf3_mapped_normal";
 inline constexpr std::string_view kLightMapLumaBinding = "texture_lightMapIrradianceLumaTexture";
+inline constexpr std::array<std::pair<std::string_view, std::string_view>, 4> kLightMapBindings{ {
+		{ kLightMapLumaBinding, kLightMapLumaGlobal },
+		{ "texture_lightMapIrradianceChromaTexture", kLightMapChromaGlobal },
+		{ "texture_lightMapDirectionTexture", kLightMapDirectionGlobal },
+		{ "texture_lightMapSkyVisibilityTexture", kLightMapSkyVisibilityGlobal },
+} };
 
 enum class EnlightenType : uint8_t {
 	Dynamic = 0,
@@ -58,7 +67,7 @@ struct LightMapImage {
 };
 
 struct LightMapImages {
-	LightMapImage chroma, luma, direction;
+	LightMapImage chroma, luma, direction, sky_visibility;
 };
 
 core::Result<LightMapSet> read_light_maps(

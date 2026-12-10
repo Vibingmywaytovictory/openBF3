@@ -467,7 +467,7 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
     # SOURCE: notes R14-EN-probe-vectors data fields: MP_007's H = (0.421, 0.778, -0.421); notes R15-EN-surfaces S10
     # and its checker C10, C11: Enlighten on, so the skyVis light pass with no top or bottom colour.
     openbf3_godot_row(godot.look_programs godot_look_programs.cmake WINDOW TIMEOUT 400
-        ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DMAGENTA_LIMIT=0.0005 -DMIN_MATERIALS=7 -DMIN_INSTANCES=301
+        ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DMAGENTA_LIMIT=0.0005 -DMIN_MATERIALS=7 -DMIN_INSTANCES=301 -DBLENDED=0
         "-DTRANSLUCENCY=0.205|0.200|0.189"
         "-DHEMISPHERE=top 0.000 0.000 0.000 bottom 0.000 0.000 0.000 direction 0.421 0.778 -0.421 (skyVis light pass)"
         "-DPROBE_FROM=levels/mp_007/lighting/mp_forest_static record 0 of levels/mp_007/lighting/enlightenprobeset0"
@@ -484,6 +484,13 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
         "-DVIEWS=water_e@-17.9,7,-12,30,-35|water_w@-17.9,7,-12,-30,-35|water_n@-17.9,7,-12,60,-35"
         -DMIN_MATERIALS=19 -DMIN_INSTANCES=131)
     set_tests_properties(godot.look_programs.palace PROPERTIES RUN_SERIAL TRUE)
+    # SOURCE: notes R17-EN-forward-vectors V1 and V2: the security booth's window and the delivery truck's side
+    # window, seen from the note's camera sides; notes R17-EN-forward-programs F3: no blended draw is lit by Godot.
+    openbf3_godot_row(godot.look_programs.glass godot_look_programs.cmake WINDOW TIMEOUT 400
+        ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DMAGENTA_LIMIT=0.0005 -DMODE=ConquestLarge0 -DBLENDED=0
+        "-DVIEWS=booth@76,133.8,139.4,90,-3|truck@90.1,133.8,151.2,132,-2|booth_far@82,134.5,140.5,90,-4"
+        -DMIN_MATERIALS=7 -DMIN_INSTANCES=301)
+    set_tests_properties(godot.look_programs.glass PROPERTIES RUN_SERIAL TRUE)
     # SOURCE: notes R12-VG-wind TV1: MP_007's WindComponentData, 91.485 degrees at strength 2.0.
     openbf3_godot_row(godot.trees_wind godot_trees_wind.cmake WINDOW TIMEOUT 400
         ARGS -DSETTLE=2 -DMIN_POSED=1 -DMIN_STEPS=1 "-DWIND=91.485 at 2.00" -DTURN_FREES=1
@@ -961,6 +968,7 @@ openbf3_cost(godot.look.exposure 1 40)
 openbf3_cost(godot.look_programs 1 27)
 openbf3_cost(godot.look_programs.mp018 1 35)
 openbf3_cost(godot.look_programs.palace 1 30)
+openbf3_cost(godot.look_programs.glass 1 27)
 openbf3_cost(godot.trees_wind 1 27)
 openbf3_cost(godot.sun_light 1 73)
 openbf3_cost(godot.sun_light.metro 1 21)

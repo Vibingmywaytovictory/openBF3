@@ -1279,7 +1279,7 @@ TEST_SUITE("render-level-gloss") {
 		Result<std::shared_ptr<Install>> install = Install::open(reader);
 		REQUIRE(install.ok());
 		const std::vector<GlossExpectation> expected = {
-			{ "MP_007", "TeamDeathMatchC0", 323, 306, 264,
+			{ "MP_007", "TeamDeathMatchC0", 324, 306, 264,
 					{ { "drawn as the character backdrop", 1 }, { engine_texture_residue(1, "Texture"), 4 },
 							{ engine_texture_residue(1, "diffuseAtlas"), 13 },
 							{ engine_texture_residue(10, "distanceFieldTexture"), 5 },
@@ -1288,8 +1288,8 @@ TEST_SUITE("render-level-gloss") {
 							{ engine_texture_residue(8, "distanceFieldTexture"), 4 },
 							{ engine_texture_residue(9, "distanceFieldTexture"), 10 } },
 					{ { "no shader in the database", 2 }, { "no solution writes the G-buffer", 2 },
-							{ "transparent shader, lit forward", 13 } } },
-			{ "MP_Subway", "TeamDeathMatchC0", 666, 619, 593,
+							{ "transparent shader, lit forward", 14 } } },
+			{ "MP_Subway", "TeamDeathMatchC0", 669, 619, 593,
 					{ { "drawn as the character backdrop", 1 },
 							{ "lanes refused: vertex input v2.x reads usage 4 lane 0", 1 },
 							{ engine_texture_residue(1, "Texture"), 6 },
@@ -1299,7 +1299,7 @@ TEST_SUITE("render-level-gloss") {
 							{ "no program: vertex input v5.x reads usage 0 lane 0", 1 },
 							{ "one colour texture, no lanes", 2 } },
 					{ { "no shader in the database", 9 }, { "no solution writes the G-buffer", 1 },
-							{ "transparent shader, lit forward", 37 } } },
+							{ "transparent shader, lit forward", 40 } } },
 		};
 		for (const GlossExpectation &e : expected) {
 			Result<std::unique_ptr<level::LoadedLevel>> loaded = level::load_level(*install, e.level, e.mode);

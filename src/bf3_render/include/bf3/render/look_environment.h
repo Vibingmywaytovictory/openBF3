@@ -71,6 +71,8 @@ struct LookEnvState {
 	bool fog_color_enable = false;
 	float fog_peak = 0.0f, fog_exponent = 1.0f, fog_fit_end = 1.0f;
 	float fog_tint = 0.0f;
+	bool fog_enable = false;
+	LookVec3 transparency_fade{};
 
 	float middle_gray = 0.18f, min_exposure = 1.0f, max_exposure = 1.0f, exposure_time = 0.5f;
 	LookTonemap tonemap_method = LookTonemap::FilmicNeutral;
@@ -139,6 +141,10 @@ struct LookSkyLobe {
 	float size = 0.0f;
 };
 
+// SOURCE: notes R17-EN-forward-params P6 and checker C10: the transparent fade is (0, 0.1, 0) when the fog component is
+// off, a fade of 1 everywhere.
+inline constexpr LookVec3 kTransparentFadeOff{ 0.0f, 0.1f, 0.0f };
+
 struct LookFrame {
 	LookVec3 sun_direction{ 0.0f, -1.0f, 0.0f };
 	LookVec3 sun_color{ 1.0f, 1.0f, 1.0f };
@@ -153,6 +159,7 @@ struct LookFrame {
 	bool fog = false;
 	float fog_begin = 0.0f, fog_end = 0.0f, fog_density = 0.0f, fog_curve = 1.0f;
 	LookVec3 fog_color{};
+	LookVec3 transparent_fade = kTransparentFadeOff;
 	float middle_gray = 0.18f, min_exposure = 1.0f, max_exposure = 1.0f, exposure_time = 0.5f;
 	float exposure = 1.0f;
 	LookTonemap tonemap = LookTonemap::FilmicNeutral;
@@ -190,4 +197,7 @@ float look_cubic(const LookCubic &p_c, float p_t);
 LookVec3 look_grade(const LookEnvState &p_state, const std::vector<uint8_t> &p_cube, const LookVec3 &p_display);
 
 std::optional<std::array<float, 4>> look_engine_global(const LookEnvState &p_state, std::string_view p_name);
+
+struct LookMaterial;
+std::vector<std::string> bind_look_engine_constants(LookMaterial &r_look, const LookEnvState &p_state);
 }

@@ -138,6 +138,7 @@ public:
 	std::map<uint32_t, TextureSampler> samplers;
 	std::set<uint32_t> clamped;
 	std::map<uint32_t, std::string> functions;
+	std::map<uint32_t, std::string> globals;
 
 	core::Result<std::string> operand(const Operand &p_op) {
 		std::string base;
@@ -235,8 +236,11 @@ public:
 			}
 			std::string tex = "t" + std::to_string(res.index[0]);
 			const auto function = functions.find(res.index[0]);
+			const auto global = globals.find(res.index[0]);
 			if (depth_register && res.index[0] == *depth_register) {
 				tex = "depth_tex";
+			} else if (global != globals.end()) {
+				tex = global->second;
 			} else if (function == functions.end()) {
 				textures.insert(res.index[0]);
 			}
@@ -710,9 +714,6 @@ constexpr uint32_t kWorldRows = 3;
 
 constexpr const char *kCameraViewProjection = "crViewProjMatrix";
 constexpr const char *kTransparentFade = "transparentStartAndEndAndClamp";
-// STAND-IN: transparentStartAndEndAndClamp, an engine value no data holds, is (0, 1, 0): no fade.
-// Settle: the engine's value.
-constexpr const char *kTransparentFadeOff[] = { "0.0", "1.0", "0.0" };
 
 std::string clip_w_lane(uint32_t p_lane) {
 	const auto row = [](uint32_t p_column) {
@@ -742,7 +743,8 @@ std::optional<std::string> attribute_lane(VertexInputLane p_lane) {
 		{ VertexUsage::Normal, "NORMAL", 3 }, { VertexUsage::Tangent, "TANGENT", 3 },
 		{ VertexUsage::Binormal, "BINORMAL", 3 }, { VertexUsage::Color0, "COLOR", 4 },
 		{ VertexUsage::TexCoord0, "UV", 2 }, { VertexUsage(uint8_t(VertexUsage::TexCoord0) + 1), "UV2", 2 },
-		{ VertexUsage(uint8_t(VertexUsage::TexCoord0) + 2), "CUSTOM0", 2 } };
+		{ VertexUsage(uint8_t(VertexUsage::TexCoord0) + 2), "CUSTOM0", 2 },
+		{ VertexUsage::RadiosityTexCoord, "CUSTOM1", 2 } };
 	if (p_lane.usage == uint8_t(VertexUsage::BinormalSign) && p_lane.lane == 0) {
 		return std::string("(dot(BINORMAL, cross(NORMAL, TANGENT)) < 0.0 ? -1.0 : 1.0)");
 	}
@@ -765,6 +767,8 @@ public:
 	}
 
 	bool empty() const { return wanted_.empty(); }
+
+	bool reads_fade() const { return fade_; }
 
 	std::string varyings() const {
 		std::string out;
@@ -1352,7 +1356,8 @@ private:
 					component < 16) {
 				lanes[c] = clip_w_lane(component - 12);
 			} else if (cb->name == kViewConstants && var->name == kTransparentFade && component < 3) {
-				lanes[c] = kTransparentFadeOff[component];
+				lanes[c] = std::string(kTransparentFadeGlobal) + "." + kLanes[component];
+				fade_ = true;
 			} else {
 				return refuse("vertex program reads " + cb->name + "." + var->name);
 			}
@@ -1373,6 +1378,7 @@ private:
 	std::vector<bool> removed_;
 	std::map<uint32_t, uint8_t> inputs_;
 	std::map<uint64_t, uint8_t> constants_;
+	mutable bool fade_ = false;
 };
 
 bool two_channel(uint32_t p_format) {
@@ -1423,6 +1429,15 @@ public:
 			if (b.type == uint32_t(dxbc::BindingType::Texture) && b.dimension == dxbc::kDimensionTextureCube) {
 				emitter_.cubes.insert(b.bind_point);
 			}
+			// SOURCE: notes R17-EN-forward-params "Per object": a light-mapped forward draw binds the light-map
+			// database's chroma, luma, direction and sky-visibility textures as the G-buffer draws do.
+			if (request_.transparent_list && b.type == uint32_t(dxbc::BindingType::Texture)) {
+				for (const auto &[binding, global] : kLightMapBindings) {
+					if (b.name == binding) {
+						emitter_.globals[b.bind_point] = std::string(global);
+					}
+				}
+			}
 		}
 	}
 
@@ -1459,6 +1474,12 @@ public:
 		}
 		if (depth_) {
 			head += "uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;\n";
+		}
+		std::set<std::string> globals;
+		for (const auto &[reg, global] : emitter_.globals) {
+			if (globals.insert(global).second) {
+				head += "global uniform sampler2D " + global + " : filter_linear, repeat_disable;\n";
+			}
 		}
 		std::string locals;
 		for (const auto &[reg, lanes] : inputs_) {
@@ -1807,6 +1828,9 @@ private:
 			emitter_.functions[reg] = terrain_page_function(atlas);
 			return;
 		}
+		if (emitter_.globals.count(reg) != 0) {
+			return;
+		}
 		if (std::find(request_.bound_textures.begin(), request_.bound_textures.end(), reg) ==
 				request_.bound_textures.end()) {
 			defer("texture t" + std::to_string(reg) + (b != nullptr ? " (" + b->name + ")" : std::string()) +
@@ -1937,6 +1961,12 @@ private:
 				uses_external = true;
 				continue;
 			}
+			if (request_.transparent_list && cb->name == kGlobals && component < 4) {
+				if (std::optional<std::string> lane = transparent_list_lane(var->name, component, r_head)) {
+					lanes[c] = std::move(*lane);
+					continue;
+				}
+			}
 			if (cb->name == kGlobals && component < 4 &&
 					std::find(request_.engine_globals.begin(), request_.engine_globals.end(), var->name) !=
 							request_.engine_globals.end()) {
@@ -1960,6 +1990,54 @@ private:
 		}
 		return "\tvec4 cb" + std::to_string(p_cb) + "_" + std::to_string(p_reg) + " = vec4(" + lanes[0] + ", " +
 				lanes[1] + ", " + lanes[2] + ", " + lanes[3] + ");\n";
+	}
+
+	// SOURCE: notes R17-EN-forward-params P3 and checker C3: the forward block's top and bottom are the light pass's,
+	// zeroed by the same Enlighten test.
+	// INFERRED: its hemisphere direction is the light pass's (R5-VG1 rule 4). Settle: notes R17-EN-forward-params C9.
+	// WHY: the light pass's globals differ only by SkyVisibilityEnvmapScalingEnable, which no data sets.
+	// SOURCE: notes R15-EN-vertex-sh V2: a non-instanced draw reads its object's probe record from draw constants.
+	std::optional<std::string> transparent_list_lane(
+			const std::string &p_name, uint8_t p_component, std::string &r_head) {
+		static constexpr std::array<std::pair<std::string_view, std::string_view>, 3> kHemisphere{ {
+				{ "outdoorLightHemisphereDir", kHemisphereDirectionGlobal },
+				{ "outdoorLightTopColor", kHemisphereTopGlobal },
+				{ "outdoorLightBottomColor", kHemisphereBottomGlobal },
+		} };
+		const auto declare = [&](std::string_view p_line) {
+			if (declared_.insert(std::string(p_line)).second) {
+				r_head += std::string(p_line) + "\n";
+			}
+		};
+		if (p_name == "lightMapUvTransform" || p_name == "lightMapUvTranslation") {
+			const std::string instance(p_name == "lightMapUvTransform" ? kLightMapUvInstance : kLightMapOffsetInstance);
+			declare("instance uniform vec4 " + instance + ";");
+			return p_name == "lightMapUvTransform" || p_component < 2 ? instance + "." + kLanes[p_component]
+																	  : std::string("0.0");
+		}
+		static constexpr std::array<std::pair<std::string_view, std::string_view>, 4> kProbe{ {
+				{ "lightProbeShR", kObjectProbeInstance[0] },
+				{ "lightProbeShG", kObjectProbeInstance[1] },
+				{ "lightProbeShB", kObjectProbeInstance[2] },
+				{ "lightProbeShO", kObjectProbeVisibilityInstance },
+		} };
+		for (const auto &[name, global] : kHemisphere) {
+			if (p_name == name) {
+				declare("global uniform vec3 " + std::string(global) + ";");
+				return p_component < 3 ? std::string(global) + "." + kLanes[p_component] : std::string("0.0");
+			}
+		}
+		for (const auto &[name, instance] : kProbe) {
+			if (p_name != name) {
+				continue;
+			}
+			// WHY: an object without a probe record draws the None variant, zero radiance at visibility 1 (notes
+			// R17-EN-forward-programs F3), which these rows give the probe variant.
+			declare("instance uniform vec4 " + std::string(instance) +
+					(instance == kObjectProbeVisibilityInstance ? " = vec4(0.0, 0.0, 0.0, 1.0);" : ";"));
+			return std::string(instance) + "." + kLanes[p_component];
+		}
+		return std::nullopt;
 	}
 
 	core::Result<std::string> view_constant(const std::string &p_name, uint8_t p_component) {
@@ -1995,6 +2073,9 @@ private:
 					: request_.blend == ProgramBlend::Premultiplied ? "blend_premul_alpha"
 																	: "blend_mix";
 			code += ", depth_draw_never, unshaded";
+			// INFERRED: with MultisampleCount 1 the fog is drawn before worldMainTransparent and no forward shader fogs
+			// (notes R17-EN-forward-programs C13, inferred-strong). Settle: the settings' MultisampleCount read.
+			code += request_.transparent_list ? ", fog_disabled" : "";
 		}
 		code += request_.double_sided ? ", cull_disabled;\n" : ", cull_back;\n";
 		return code;
@@ -2062,6 +2143,9 @@ uniform float roughness_value = 0.6;
 				return computed.error();
 			}
 			declarations += stage_->varyings();
+			if (stage_->reads_fade()) {
+				declarations += "global uniform vec3 " + std::string(kTransparentFadeGlobal) + ";\n";
+			}
 			body += *computed;
 		}
 		if (request_.target == ProgramTarget::DeferredDecal && request_.view_pull > 0.0f) {
@@ -2158,9 +2242,27 @@ uniform float roughness_value = 0.6;
 	std::string pending_;
 	std::optional<VertexOrigins> origins_;
 	std::optional<VertexStage> stage_;
+	std::set<std::string> declared_;
 	TranslatedProgram out_;
 };
 
+}
+
+// SOURCE: notes R17-EN-forward-programs F7 and checker C11: Lerp (0) and LerpPremultiplied (3) blend
+// ONE / INV_SRC_ALPHA, Additive (1) ONE / ONE and Multiply (2) DEST_COLOR / ZERO.
+// INFERRED: the decal modes 4 to 8 mix. Settle: those solutions' blend states read.
+ProgramBlend solution_program_blend(uint8_t p_blend_mode) {
+	switch (p_blend_mode) {
+		case 0:
+		case 3:
+			return ProgramBlend::Premultiplied;
+		case 1:
+			return ProgramBlend::Add;
+		case 2:
+			return ProgramBlend::Multiply;
+		default:
+			return ProgramBlend::Mix;
+	}
 }
 
 core::Result<PixelTranslation> translate_pixel_program(

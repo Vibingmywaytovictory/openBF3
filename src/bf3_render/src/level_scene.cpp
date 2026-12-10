@@ -356,23 +356,11 @@ std::string material_key(const MaterialSlot &p_slot) {
 
 void bind_engine_globals(LevelScenePlan &r_plan, const LookEnvState &p_state) {
 	for (SceneMaterialPlan &m : r_plan.materials) {
-		if (!m.look || !m.look->graph) {
+		if (!m.look) {
 			continue;
 		}
-		const std::vector<ProgramConstant> &constants = m.look->graph->translated.constants;
-		for (size_t c = 0; c < constants.size() && c < m.look->graph_constants.size(); ++c) {
-			for (size_t lane = 0; lane < 4; ++lane) {
-				const ProgramConstantLane &l = constants[c].lanes[lane];
-				if (!l.engine) {
-					continue;
-				}
-				const std::optional<std::array<float, 4>> value = look_engine_global(p_state, l.value);
-				if (!value) {
-					r_plan.failures.emplace_back(l.value, "engine constant without a value");
-					continue;
-				}
-				m.look->graph_constants[c][lane] = (*value)[l.component];
-			}
+		for (const std::string &name : bind_look_engine_constants(*m.look, p_state)) {
+			r_plan.failures.emplace_back(name, "engine constant without a value");
 		}
 	}
 }
@@ -427,8 +415,8 @@ struct PlanBuilder {
 	LookResolver *resolver = nullptr;
 	std::unordered_set<std::string> undrawn_keys;
 
-	uint32_t look_material(const MaterialSlot &p_slot, std::string_view p_mesh) {
-		LookMaterial look = resolver->resolve(p_slot, p_mesh, LookPrograms::Deferred);
+	uint32_t look_material(const MaterialSlot &p_slot, std::string_view p_mesh, bool p_light_mapped = false) {
+		LookMaterial look = resolver->resolve(p_slot, p_mesh, LookPrograms::Deferred, p_light_mapped);
 		if (!look.drawn) {
 			if (undrawn_keys.insert(material_key(p_slot)).second) {
 				plan.undrawn.push_back(SceneUndrawnMaterial{ p_slot, look.graph_refusal });
@@ -900,15 +888,37 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 	plan.look = p_options.look;
 	PlanBuilder builder{ plan, {}, {}, nullptr };
 	std::unique_ptr<LookResolver> resolver;
+	std::optional<core::Result<LookEnvironment>> look_environment;
 	if (p_options.look == SceneLook::L1) {
 		if (p_options.mount != nullptr) {
 			resolver = LookResolver::open(*p_options.mount);
+			look_environment.emplace(read_look_environment(p_resolver, p_world));
+			if (look_environment->ok()) {
+				resolver->set_sky_envmap((*look_environment)->base.static_envmap);
+			}
 			for (const auto &[item, error] : resolver->failures()) {
 				plan.failures.emplace_back(item, error);
 			}
 			builder.resolver = resolver.get();
 		} else {
 			plan.failures.emplace_back("look", "L1 materials need the level mount; M1 materials used");
+		}
+	}
+	if (p_options.mount != nullptr) {
+		if (core::Result<GlobalProbe> probe = read_global_probe(p_resolver, p_world, *p_options.mount)) {
+			plan.probe = std::move(*probe);
+		} else {
+			plan.failures.emplace_back("global light probe", probe.error().message);
+		}
+		if (core::Result<ProbeField> field = read_probe_field(plan.probe, *p_options.mount)) {
+			plan.probe_field = std::move(*field);
+		} else {
+			plan.failures.emplace_back("light probe sets", field.error().message);
+		}
+		if (core::Result<LightMapSet> maps = read_light_maps(p_resolver, *p_options.mount, plan.probe)) {
+			plan.light_maps = std::move(*maps);
+		} else {
+			plan.failures.emplace_back("light maps", maps.error().message);
 		}
 	}
 	plan.requests = scene_mesh_requests(p_census);
@@ -987,9 +997,12 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 		core::Result<MeshMaterials> materials = mesh_materials(p_resolver, m.asset, m.entry);
 		if (materials) {
 			mesh.surface_materials.reserve(materials->slots.size());
+			// STAND-IN: every instance of a Static mesh draws its blended slots' LightMap variant, the ones without a
+			// light-map entry too. Settle: per-instance variants for such instances.
+			const bool light_mapped = mesh.enlighten_type == EnlightenType::Static && plan.light_maps.on;
 			for (const MaterialSlot &slot : materials->slots) {
 				if (builder.resolver != nullptr) {
-					mesh.surface_materials.push_back(builder.look_material(slot, m.name));
+					mesh.surface_materials.push_back(builder.look_material(slot, m.name, light_mapped));
 				} else {
 					mesh.surface_materials.push_back(scene_internal::shader_flags(slot.shader).drawn ? builder.material(slot) : kSceneUndrawnMaterial);
 				}
@@ -1080,21 +1093,6 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 		plan.failures.emplace_back("level lights", lights.error().message);
 	}
 	if (p_options.mount != nullptr) {
-		if (core::Result<GlobalProbe> probe = read_global_probe(p_resolver, p_world, *p_options.mount)) {
-			plan.probe = std::move(*probe);
-		} else {
-			plan.failures.emplace_back("global light probe", probe.error().message);
-		}
-		if (core::Result<ProbeField> field = read_probe_field(plan.probe, *p_options.mount)) {
-			plan.probe_field = std::move(*field);
-		} else {
-			plan.failures.emplace_back("light probe sets", field.error().message);
-		}
-		if (core::Result<LightMapSet> maps = read_light_maps(p_resolver, *p_options.mount, plan.probe)) {
-			plan.light_maps = std::move(*maps);
-		} else {
-			plan.failures.emplace_back("light maps", maps.error().message);
-		}
 		// SOURCE: notes R15-EN-surfaces S1: only a mesh whose MeshAsset.EnlightenType is Static looks up a light map.
 		for (SceneInstancePlan &inst : plan.instances) {
 			if (inst.mesh < plan.meshes.size() && plan.meshes[inst.mesh].enlighten_type == EnlightenType::Static) {
@@ -1106,7 +1104,7 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 	}
 	if (resolver != nullptr) {
 		plan.look_stats = resolver->stats();
-		core::Result<LookEnvironment> env = read_look_environment(p_resolver, p_world);
+		core::Result<LookEnvironment> env = std::move(*look_environment);
 		if (env) {
 			plan.look_environment = std::move(*env);
 			decode_look_textures(*p_options.mount, plan.look_environment);

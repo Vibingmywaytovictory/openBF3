@@ -7,6 +7,7 @@
 #include "bf3/core/res/res_loader.h"
 #include "bf3/core/util/finite.h"
 #include "bf3/core/util/text.h"
+#include "bf3/render/look_materials.h"
 #include "bf3/render/texture_prep.h"
 
 #include <algorithm>
@@ -212,6 +213,9 @@ bool read_component(const EbxResolver &p_db, const EbxInstance &p_c, const std::
 		r_state.fog_color = vec3(p_c, "FogColor").value_or(LookVec3{});
 		r_state.fog_color_enable = flag(p_c, "FogColorEnable", false);
 		r_state.fog_color_curve = cubic(p_c, "FogColorCurve").value_or(LookCubic{});
+		r_state.fog_enable = flag(p_c, "Enable", true);
+		r_state.transparency_fade = { number(p_c, "TransparencyFadeStart").value_or(0.0f),
+			number(p_c, "TransparencyFadeEnd").value_or(0.0f), number(p_c, "TransparencyFadeClamp").value_or(0.0f) };
 		fog_fit(r_state.fog_curve, kFogFitReach / (*end - *start), r_state.fog_peak, r_state.fog_exponent, r_state.fog_fit_end);
 		// STAND-IN: FogColor's share of the fog colour is the peak of FogColorCurve over 0..1. Settle: BF3's fog shader read.
 		float tint = 0.0f;
@@ -467,8 +471,12 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 			r_state.fog_exponent = p_a.fog_exponent;
 			r_state.fog_fit_end = p_a.fog_fit_end;
 			r_state.fog_color = p_a.fog_color;
+			r_state.transparency_fade = p_a.transparency_fade;
 		}
 		r_state.fog = true;
+		// INFERRED: the blended fog's Enable is the heavier side's. Settle: how the blended state takes a flag.
+		r_state.fog_enable = take ? p_a.fog_enable : r_state.fog_enable;
+		r_state.transparency_fade = lerp3(r_state.transparency_fade, p_a.transparency_fade, p_w);
 		r_state.fog_start = lerp1(r_state.fog_start, p_a.fog_start, p_w);
 		r_state.fog_end = lerp1(r_state.fog_end, p_a.fog_end, p_w);
 		r_state.fog_multiplier = lerp1(r_state.fog_multiplier, p_a.fog_multiplier, p_w);
@@ -627,18 +635,48 @@ std::optional<std::array<float, 4>> look_engine_global(const LookEnvState &p_sta
 		const LookVec3 to_light = look_frame_of(p_state).sun_direction;
 		return std::array<float, 4>{ -to_light[0], -to_light[1], -to_light[2], 0.0f };
 	}
-	// INFERRED: SunColor x SunSpecularScale, and hemisphere visibility 1. Settle: the engine's own values.
-	if (p_name == "outdoorLightKeySpecularColorAndHemisphereVisibility") {
-		const float s = p_state.sun_specular_scale;
-		return std::array<float, 4>{ p_state.sun_color[0] * s, p_state.sun_color[1] * s, p_state.sun_color[2] * s,
-			1.0f };
+	// SOURCE: notes R17-EN-forward-params P3: the key colour is max(0, SunColor).
+	// INFERRED: its lane w is 0. Settle: the blended SunColor slot's fourth lane (notes R17-EN-forward-params C5).
+	if (p_name == "outdoorLightKeyColor") {
+		return std::array<float, 4>{ std::max(0.0f, p_state.sun_color[0]), std::max(0.0f, p_state.sun_color[1]),
+			std::max(0.0f, p_state.sun_color[2]), 0.0f };
 	}
-	// INFERRED: x is StaticEnvmapScale, as SkyEnvmap8BitTexScale scales the runtime sky cube, which is not drawn.
-	// Settle: the engine's own value.
+	// SOURCE: notes R17-EN-forward-params P3 and checker C4: the key colour max(0, SunColor) and hemisphere
+	// visibility 1.
+	if (p_name == "outdoorLightKeySpecularColorAndHemisphereVisibility") {
+		return std::array<float, 4>{ std::max(0.0f, p_state.sun_color[0]), std::max(0.0f, p_state.sun_color[1]),
+			std::max(0.0f, p_state.sun_color[2]), 1.0f };
+	}
+	// SOURCE: notes R17-EN-forward-params P4 and C12: x is 1 / SkyEnvmap8BitTexScale over a cube that stores
+	// StaticEnvmapTexture x StaticEnvmapScale x SkyEnvmap8BitTexScale where the static texture's alpha is 1.
+	// STAND-IN: the static texture stands for that cube, so x is StaticEnvmapScale. Settle: the sky cubemap pass built.
 	if (p_name == "outdoorLightSkyEnvmap8BitTexInvScale") {
 		return std::array<float, 4>{ p_state.static_envmap_scale, 0.0f, 0.0f, 0.0f };
 	}
 	return std::nullopt;
+}
+
+std::vector<std::string> bind_look_engine_constants(LookMaterial &r_look, const LookEnvState &p_state) {
+	std::vector<std::string> missing;
+	if (!r_look.graph) {
+		return missing;
+	}
+	const std::vector<ProgramConstant> &constants = r_look.graph->translated.constants;
+	for (size_t c = 0; c < constants.size() && c < r_look.graph_constants.size(); ++c) {
+		for (size_t lane = 0; lane < 4; ++lane) {
+			const ProgramConstantLane &l = constants[c].lanes[lane];
+			if (!l.engine) {
+				continue;
+			}
+			const std::optional<std::array<float, 4>> value = look_engine_global(p_state, l.value);
+			if (!value) {
+				missing.push_back(l.value);
+				continue;
+			}
+			r_look.graph_constants[c][lane] = (*value)[l.component & 3u];
+		}
+	}
+	return missing;
 }
 
 namespace {
@@ -1012,6 +1050,9 @@ LookFrame look_frame_of(const LookEnvState &p_s) {
 		const LookVec3 tint = tint_peak > 1e-6f ? scaled(p_s.fog_color, level / tint_peak) : f.horizon;
 		f.fog_color = lerp3(f.horizon, tint, p_s.fog_tint);
 	}
+	// SOURCE: notes R17-EN-forward-params P6 and checker C10: the fade vector is the blended fog's TransparencyFade
+	// Start, End and Clamp while its Enable is set.
+	f.transparent_fade = p_s.fog && p_s.fog_enable ? p_s.transparency_fade : kTransparentFadeOff;
 	f.middle_gray = p_s.middle_gray;
 	f.min_exposure = p_s.min_exposure;
 	f.max_exposure = p_s.max_exposure;

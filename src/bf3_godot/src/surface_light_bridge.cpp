@@ -54,8 +54,9 @@ void register_surface_light_globals() {
 	rs->global_shader_parameter_add(
 			global_name(render::kSurfaceLightGlobal), RenderingServer::GLOBAL_VAR_TYPE_FLOAT, 0.0f);
 	rs->global_shader_parameter_add(global_name(render::kLightMapGlobal), RenderingServer::GLOBAL_VAR_TYPE_FLOAT, 0.0f);
-	for (std::string_view name : { render::kLightMapLumaGlobal, render::kLightMapChromaGlobal,
-				 render::kLightMapDirectionGlobal, render::kTerrainTilesGlobal }) {
+	for (std::string_view name :
+			{ render::kLightMapLumaGlobal, render::kLightMapChromaGlobal, render::kLightMapDirectionGlobal,
+					render::kLightMapSkyVisibilityGlobal, render::kTerrainTilesGlobal }) {
 		rs->global_shader_parameter_add(global_name(name), RenderingServer::GLOBAL_VAR_TYPE_SAMPLER2D, RID());
 	}
 	rs->global_shader_parameter_add(
@@ -72,6 +73,9 @@ void set_instance_surface_light(
 			rs->instance_geometry_set_shader_parameter(
 					p_instance, global_name(render::kObjectProbeInstance[c]), Vector4(r[0], r[1], r[2], r[3]));
 		}
+		const core::res::Vec4 &o = light.rows[render::kObjectProbeInstance.size()];
+		rs->instance_geometry_set_shader_parameter(
+				p_instance, global_name(render::kObjectProbeVisibilityInstance), Vector4(o[0], o[1], o[2], o[3]));
 	}
 	if (light.light_map) {
 		rs->instance_geometry_set_shader_parameter(p_instance, global_name(render::kLightMapUvInstance),
@@ -92,6 +96,7 @@ void SurfaceLightBridge::build(const render::LevelScenePlan &p_plan, const rende
 		luma_ = texture_of(p_images->luma, true);
 		chroma_ = texture_of(p_images->chroma, false);
 		direction_ = texture_of(p_images->direction, false);
+		sky_visibility_ = texture_of(p_images->sky_visibility, true);
 		const std::vector<std::array<float, 4>> tiles = render::terrain_tile_texels(maps);
 		PackedByteArray bytes;
 		bytes.resize(int64_t(tiles.size() * 16));
@@ -101,7 +106,7 @@ void SurfaceLightBridge::build(const render::LevelScenePlan &p_plan, const rende
 					int32_t(render::kTerrainTileTexels), int32_t(maps.tiles.size()), false, Image::FORMAT_RGBAF, bytes);
 			tiles_ = image.is_valid() ? ImageTexture::create_from_image(image) : Ref<ImageTexture>();
 		}
-		light_maps = luma_.is_valid() && chroma_.is_valid() && direction_.is_valid();
+		light_maps = luma_.is_valid() && chroma_.is_valid() && direction_.is_valid() && sky_visibility_.is_valid();
 	}
 	rs->global_shader_parameter_set(global_name(render::kSurfaceLightGlobal), probes ? 1.0f : 0.0f);
 	rs->global_shader_parameter_set(global_name(render::kLightMapGlobal), light_maps ? 1.0f : 0.0f);
@@ -109,6 +114,7 @@ void SurfaceLightBridge::build(const render::LevelScenePlan &p_plan, const rende
 		rs->global_shader_parameter_set(global_name(render::kLightMapLumaGlobal), luma_->get_rid());
 		rs->global_shader_parameter_set(global_name(render::kLightMapChromaGlobal), chroma_->get_rid());
 		rs->global_shader_parameter_set(global_name(render::kLightMapDirectionGlobal), direction_->get_rid());
+		rs->global_shader_parameter_set(global_name(render::kLightMapSkyVisibilityGlobal), sky_visibility_->get_rid());
 	}
 	rs->global_shader_parameter_set(
 			global_name(render::kTerrainTilesGlobal), tiles_.is_valid() ? tiles_->get_rid() : RID());
@@ -135,8 +141,9 @@ void SurfaceLightBridge::clear() {
 		rs->global_shader_parameter_set(global_name(render::kSurfaceLightGlobal), 0.0f);
 		rs->global_shader_parameter_set(global_name(render::kLightMapGlobal), 0.0f);
 		rs->global_shader_parameter_set(global_name(render::kTerrainTileCountGlobal), 0);
-		for (std::string_view name : { render::kLightMapLumaGlobal, render::kLightMapChromaGlobal,
-					 render::kLightMapDirectionGlobal, render::kTerrainTilesGlobal }) {
+		for (std::string_view name :
+				{ render::kLightMapLumaGlobal, render::kLightMapChromaGlobal, render::kLightMapDirectionGlobal,
+						render::kLightMapSkyVisibilityGlobal, render::kTerrainTilesGlobal }) {
 			rs->global_shader_parameter_set(global_name(name), RID());
 		}
 	}
@@ -145,6 +152,7 @@ void SurfaceLightBridge::clear() {
 	luma_.unref();
 	chroma_.unref();
 	direction_.unref();
+	sky_visibility_.unref();
 	tiles_.unref();
 }
 
