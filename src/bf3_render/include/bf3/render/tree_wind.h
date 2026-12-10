@@ -5,6 +5,7 @@
 #include "bf3/core/math.h"
 #include "bf3/core/result.h"
 #include "bf3/core/worker_group.h"
+#include "bf3/render/view_cull.h"
 
 #include <array>
 #include <cstdint>
@@ -203,18 +204,6 @@ using core::gameplay::add_level_tree;
 using core::gameplay::level_trees;
 using core::gameplay::LevelTrees;
 using core::gameplay::TreePlacement;
-
-struct TreePlane {
-	core::Vec3 normal;
-	float distance = 0.0f;
-};
-
-struct TreeView {
-	std::array<TreePlane, 6> planes{};
-	core::Vec3 sweep{};
-};
-
-bool tree_view_sees(const TreeView &p_view, const core::Vec3 &p_centre, float p_radius);
 
 class TreeForest {
 public:
