@@ -181,10 +181,10 @@ bool moved_lobe(const render::LookSkyLobe &p_a, const render::LookSkyLobe &p_b) 
 	return moved3(p_a.axis, p_b.axis) || moved3(p_a.color, p_b.color) || moved(p_a.size, p_b.size);
 }
 
-Ref<ImageTexture> tint_texture(const render::LookVec3 &p_tint) {
+Ref<Image> tint_image(const render::LookVec3 &p_tint) {
 	Ref<Image> image = Image::create_empty(1, 1, false, Image::FORMAT_RGBF);
 	image->set_pixel(0, 0, Color(p_tint[0], p_tint[1], p_tint[2]));
-	return ImageTexture::create_from_image(image);
+	return image;
 }
 
 bool same_sky(const render::LookSkyPass &p_a, const render::LookSkyPass &p_b) {
@@ -646,7 +646,12 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 		for (size_t level = 0; level < glow.levels.size(); ++level) {
 			environment_->set_glow_level(int32_t(level), glow.levels[level]);
 		}
-		environment_->set_glow_map(tint_texture(glow.tint));
+		if (glow_map_.is_null()) {
+			glow_map_ = ImageTexture::create_from_image(tint_image(glow.tint));
+			environment_->set_glow_map(glow_map_);
+		} else {
+			glow_map_->update(tint_image(glow.tint));
+		}
 		if (first) {
 			UtilityFunctions::print(to_godot(core::fmt("[look] bloom %s at %.3f %.3f %.3f", glow.on ? "on" : "off",
 					double(p_f.bloom[0]), double(p_f.bloom[1]), double(p_f.bloom[2]))));
