@@ -770,6 +770,61 @@ TEST_SUITE("render-look-unit") {
 		CHECK(near(look_frame(env, { 0, 0, 0 }).sun_energy, 4.0f));
 	}
 
+	// SOURCE: notes R17-VE-blend R1, R3, R4 b-c and its checker: logic raises a placed environment's Visibility and
+	// excludes it by Disable; logic environments take Priority + 10,000,000 and blend in key order.
+	TEST_CASE("render.look.unit: logic drives placed environments and logic environments blend in key order") {
+		LookEnvironment env;
+		env.base.tonemap = true;
+		env.base.middle_gray = 0.2f;
+		LookArea plain;
+		plain.name = "levels/x/ve_plain";
+		plain.priority = 2000;
+		plain.everywhere = true;
+		plain.visibility = 0.0f;
+		plain.state.tonemap = true;
+		plain.state.middle_gray = 0.6f;
+		LookArea fog = plain;
+		fog.name = "levels/x/ve_fog";
+		fog.priority = 3000;
+		fog.logic = true;
+		env.areas = { plain, fog };
+		CHECK(near(look_frame(env, { 0, 0, 0 }).middle_gray, 0.2f));
+		const std::vector<size_t> driven = look_logic_areas(env, "Levels/X/VE_Fog");
+		REQUIRE(driven.size() == 1);
+		CHECK(driven[0] == 1);
+		CHECK(look_logic_areas(env, "levels/x/ve_plain").empty());
+		const LookAreaDrive half[] = { { 1, 0.5f, false } };
+		const LookAreaDrive excluded[] = { { 1, 1.0f, true } };
+		const LookAreaDrive not_logic[] = { { 0, 1.0f, false } };
+		const LookAreaDrive over[] = { { 1, 4.0f, false } };
+		const LookAreaDrive kept[] = { { 1, std::nullopt, false } };
+		CHECK(near(look_frame(env, { 0, 0, 0 }, {}, half).middle_gray, 0.4f));
+		CHECK(near(look_frame(env, { 0, 0, 0 }, {}, excluded).middle_gray, 0.2f));
+		CHECK(near(look_frame(env, { 0, 0, 0 }, {}, not_logic).middle_gray, 0.2f));
+		CHECK(near(look_frame(env, { 0, 0, 0 }, {}, over).middle_gray, 0.6f));
+		CHECK(near(look_frame(env, { 0, 0, 0 }, {}, kept).middle_gray, 0.2f));
+		env.areas[1].visibility = 1.0f;
+		CHECK(near(look_frame(env, { 0, 0, 0 }).middle_gray, 0.6f));
+		CHECK(near(look_frame(env, { 0, 0, 0 }, {}, excluded).middle_gray, 0.2f));
+		LookLogicEnvironment high;
+		high.name = "levels/x/ve_high";
+		high.priority = kLogicEnvironmentKey + 5;
+		high.state.correction = true;
+		high.state.lut = 3;
+		LookLogicEnvironment low;
+		low.name = "levels/x/ve_low";
+		low.priority = kLogicEnvironmentKey + 1;
+		low.state.correction = true;
+		low.state.lut = 7;
+		low.state.tonemap = true;
+		low.state.middle_gray = 1.0f;
+		env.logic = { high, low };
+		const LookLogicWeight both[] = { { 0, 1.0f }, { 1, 1.0f } };
+		const LookLogicWeight twice[] = { { 1, 0.5f }, { 1, 0.5f } };
+		CHECK(look_frame(env, { 0, 0, 0 }, both).lut == 3);
+		CHECK(near(look_frame(env, { 0, 0, 0 }, twice).middle_gray, 0.9f));
+	}
+
 	TEST_CASE("render.look.unit: the HDR exposure rule: Rec.601 luminance, key over luminance plus 0.001, clamp, "
 			  "adaptation") {
 		CHECK(near(exposure_luminance({ 1, 0, 0 }), 0.30f));
@@ -1530,6 +1585,45 @@ TEST_SUITE("render-look") {
 			const LookExposure x = look_exposure_of(f);
 			CHECK(near(x.adjust_time, e.adjust_time));
 		}
+		const SnapshotDiff diff = diff_snapshots(before, reader.snapshot());
+		std::printf("install.unchanged %s\n", diff.clean() ? "PASS" : diff.summary().c_str());
+		CHECK_MESSAGE(diff.clean(), diff.summary());
+	}
+
+	// SOURCE: notes R17-VE-blend R1, R3 and its checker: MP_017's ve_mp_017_indoor_fog has Visibility 0 in the data and
+	// a logic MathOp feeding it (bf3dump logic), so it stays a live area at 0 instead of being left out.
+	TEST_CASE("render.look: MP_017's logic-fed indoor fog stays a live area until logic raises its Visibility") {
+		InstallReader reader;
+		if (!reader.locate({})) {
+			bf3::test::skip_install_case(reader.describe().c_str());
+			return;
+		}
+		const InstallSnapshot before = reader.snapshot();
+		Result<std::shared_ptr<Install>> install = Install::open(reader);
+		REQUIRE(install.ok());
+		Result<std::unique_ptr<level::LoadedLevel>> loaded = level::load_level(*install, "MP_017", "TeamDeathMatch0");
+		REQUIRE(loaded.ok());
+		Result<std::unique_ptr<level::World>> world = level::World::traverse(**loaded);
+		REQUIRE(world.ok());
+		Result<LookEnvironment> env = read_look_environment((*loaded)->db(), **world);
+		REQUIRE(env.ok());
+		const std::vector<size_t> fog = look_logic_areas(*env, "levels/mp_017/lighting/ve_mp_017_indoor_fog");
+		REQUIRE(fog.size() == 1);
+		const LookArea &a = env->areas[fog[0]];
+		std::printf("render.look MP_017: indoor fog area %zu of %zu, logic %d, everywhere %d, visibility %.2f\n",
+				fog[0], env->areas.size(), int(a.logic), int(a.everywhere), double(a.visibility));
+		CHECK(a.logic);
+		CHECK(a.everywhere);
+		CHECK(a.visibility == 0.0f);
+		CHECK(a.state.fog);
+		const LookVec3 at{ 0.0f, 0.0f, 0.0f };
+		const LookAreaDrive raised[] = { { fog[0], 1.0f, false } };
+		const LookFrame off = look_frame(*env, at);
+		const LookFrame on = look_frame(*env, at, {}, raised);
+		std::printf("render.look MP_017: middle grey %.3f with the fog at 0, %.3f raised\n", double(off.middle_gray),
+				double(on.middle_gray));
+		CHECK(near(off.middle_gray, look_frame_of(env->base).middle_gray));
+		CHECK(near(on.middle_gray, look_frame_of(a.state).middle_gray));
 		const SnapshotDiff diff = diff_snapshots(before, reader.snapshot());
 		std::printf("install.unchanged %s\n", diff.clean() ? "PASS" : diff.summary().c_str());
 		CHECK_MESSAGE(diff.clean(), diff.summary());

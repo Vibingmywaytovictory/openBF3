@@ -79,7 +79,7 @@ float LogicFadeRamp::at(sim::Tick p_tick) const {
 
 const LogicEnvironmentState *LogicScreenEffectsFrame::environment(std::string_view p_visual_environment) const {
 	for (const LogicEnvironmentState &e : environments) {
-		if (e.enabled && e.visual_environment == p_visual_environment) {
+		if (e.enabled && !e.placed && e.visual_environment == p_visual_environment) {
 			return &e;
 		}
 	}
@@ -87,7 +87,19 @@ const LogicEnvironmentState *LogicScreenEffectsFrame::environment(std::string_vi
 }
 
 core::Result<LogicScreenEffects> LogicScreenEffects::bind(
-		const core::EbxResolver &p_db, const gp::LogicGraph &p_graph) {
+		const core::EbxResolver &p_db, const gp::LogicGraph &p_graph, const gp::LogicWorld *p_world) {
+	// WHY: a placed environment's entity lives in its blueprint's partition, not its scope's, so the world finds it.
+	const auto placed_instance = [&](uint32_t p_node) -> std::optional<core::EbxInstance> {
+		const gp::LogicNode &n = p_graph.nodes()[p_node];
+		if (p_world != nullptr) {
+			for (const gp::LogicObject &o : p_world->objects()) {
+				if (o.scope == n.scope && o.entity.guid() == n.guid) {
+					return o.entity;
+				}
+			}
+		}
+		return std::nullopt;
+	};
 	LogicScreenEffects out;
 	for (const uint32_t n : p_graph.nodes_of_type(gp::LogicTypeId::Fade)) {
 		const std::optional<core::EbxInstance> inst = logic_node_instance(p_db, p_graph, n);
@@ -114,13 +126,24 @@ core::Result<LogicScreenEffects> LogicScreenEffects::bind(
 		f.ticks = fade_ticks(seconds.value_or(0.0));
 		out.fades_[n] = f;
 	}
-	for (const uint32_t n : p_graph.nodes_of_type(gp::LogicTypeId::LogicVisualEnvironment)) {
-		const std::optional<core::EbxInstance> inst = logic_node_instance(p_db, p_graph, n);
+	const std::span<const uint32_t> logic = p_graph.nodes_of_type(gp::LogicTypeId::LogicVisualEnvironment);
+	const std::span<const uint32_t> placed = p_graph.nodes_of_type(gp::LogicTypeId::VisualEnvironment);
+	std::vector<uint32_t> nodes(logic.begin(), logic.end());
+	nodes.insert(nodes.end(), placed.begin(), placed.end());
+	for (const uint32_t n : nodes) {
+		const bool placed_node = p_graph.nodes()[n].type == gp::LogicTypeId::VisualEnvironment;
+		const std::optional<core::EbxInstance> inst =
+				placed_node ? placed_instance(n) : logic_node_instance(p_db, p_graph, n);
 		if (!inst) {
 			continue;
 		}
 		Environment env;
-		const std::optional<core::EbxInstance> blueprint = p_db.follow(inst->data(), "VisualEnvironment");
+		env.placed = placed_node;
+		// SOURCE: notes R17-VE-blend R1 and its checker: a placed environment exists from the start, not excluded; a
+		// logic one is created by its Enable event.
+		env.enabled = env.placed;
+		const std::optional<core::EbxInstance> blueprint =
+				env.placed ? std::optional<core::EbxInstance>(*inst) : p_db.follow(inst->data(), "VisualEnvironment");
 		const std::optional<std::string_view> name =
 				blueprint ? p_db.name_of(blueprint->partition().guid()) : std::nullopt;
 		env.visual_environment = std::string(name.value_or(""));
@@ -153,6 +176,8 @@ core::Result<LogicScreenEffects> LogicScreenEffects::bind(
 	}
 	out.stats_.fades = out.fades_.size();
 	out.stats_.environments = out.environments_.size();
+	out.stats_.placed_environments = size_t(std::count_if(out.environments_.begin(), out.environments_.end(),
+			[](const std::pair<const uint32_t, Environment> &p_e) { return p_e.second.placed; }));
 	return out;
 }
 
@@ -213,7 +238,7 @@ void LogicScreenEffects::reset() {
 	ui_ = LogicFadeRamp{};
 	sequence_starts_.clear();
 	for (auto &[node, env] : environments_) {
-		env.enabled = false;
+		env.enabled = env.placed;
 	}
 }
 
@@ -225,6 +250,7 @@ LogicScreenEffectsFrame LogicScreenEffects::frame(sim::Tick p_tick, const sim::l
 		LogicEnvironmentState s;
 		s.node = node;
 		s.visual_environment = env.visual_environment;
+		s.placed = env.placed;
 		s.enabled = env.enabled;
 		s.visibility = env.visibility;
 		if (const auto started = sequence_starts_.find(env.sequence); started != sequence_starts_.end()) {

@@ -176,7 +176,7 @@ core::Status UiFlowSession::bind(const core::level::LoadedLevel &p_level, const 
 		graph_entities_[n] = std::move(entity);
 		provider_(*name);
 	}
-	core::Result<LogicScreenEffects> effects = LogicScreenEffects::bind(db, *graph_);
+	core::Result<LogicScreenEffects> effects = LogicScreenEffects::bind(db, *graph_, &logic->world);
 	if (!effects) {
 		return core::error_at("ui flow session", effects.error());
 	}

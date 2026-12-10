@@ -3,6 +3,7 @@
 #include "bf3/core/ebx_db.h"
 #include "bf3/core/gameplay/eor_fading.h"
 #include "bf3/core/gameplay/logic_graph.h"
+#include "bf3/core/gameplay/logic_world.h"
 #include "bf3/core/result.h"
 #include "bf3/sim/logic/logic_runtime.h"
 #include "bf3/sim/sim_types.h"
@@ -35,6 +36,7 @@ enum class LogicVisibilitySource : uint8_t { Instance, Sequence, Runtime, Unreso
 struct LogicEnvironmentState {
 	uint32_t node = 0;
 	std::string visual_environment;
+	bool placed = false;
 	bool enabled = false;
 	float visibility = 0.0f;
 	LogicVisibilitySource source = LogicVisibilitySource::Instance;
@@ -51,6 +53,7 @@ struct LogicScreenEffectsStats {
 	size_t fades = 0;
 	size_t fade_times_from_properties = 0;
 	size_t environments = 0;
+	size_t placed_environments = 0;
 	size_t tracked_visibilities = 0;
 	size_t linked_visibilities = 0;
 	uint64_t fade_events = 0;
@@ -60,8 +63,8 @@ struct LogicScreenEffectsStats {
 
 class LogicScreenEffects {
 public:
-	static core::Result<LogicScreenEffects> bind(
-			const core::EbxResolver &p_db, const core::gameplay::LogicGraph &p_graph);
+	static core::Result<LogicScreenEffects> bind(const core::EbxResolver &p_db,
+			const core::gameplay::LogicGraph &p_graph, const core::gameplay::LogicWorld *p_world = nullptr);
 
 	std::vector<std::pair<uint32_t, int32_t>> watch_ports() const;
 	std::optional<uint32_t> event(uint32_t p_node, int32_t p_port, sim::Tick p_tick);
@@ -82,6 +85,7 @@ private:
 		std::vector<core::gameplay::EorFadingKey> track;
 		uint32_t linked = core::gameplay::kNoLogicIndex;
 		int32_t linked_port = 0;
+		bool placed = false;
 		bool enabled = false;
 	};
 

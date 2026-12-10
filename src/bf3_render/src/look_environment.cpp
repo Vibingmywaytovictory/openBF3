@@ -391,6 +391,7 @@ struct Ve {
 	bool override_visibility = false;
 	std::string name;
 	std::optional<EbxInstance> proximity;
+	bool logic = false;
 };
 
 std::optional<LookArea> area_shape(const World &p_world, uint32_t p_scope, const EbxInstance &p_proximity) {
@@ -914,6 +915,8 @@ void read_logic_environments(const EbxResolver &p_db, const World &p_world, Look
 		}
 		LookLogicEnvironment l;
 		l.name = name;
+		const std::optional<EbxValue> priority = ve->get("Priority");
+		l.priority = (priority ? priority->as_i64().value_or(0) : 0) + kLogicEnvironmentKey;
 		size_t seen = 0, read = 0;
 		for (const EbxInstance &c : p_db.follow_all(ve->data(), "Components")) {
 			if (++seen > kMaxComponents) {
@@ -957,8 +960,13 @@ core::Result<LookEnvironment> read_look_environment(const EbxResolver &p_db, con
 			if (!(c.target == ve.reference) && !(c.target == object.entity)) {
 				continue;
 			}
-			if (c.target == ve.reference && c.target_field == visibility_field && c.source.is_a("AreaProximityEntityData")) {
+			if (c.target_field != visibility_field) {
+				continue;
+			}
+			if (c.target == ve.reference && c.source.is_a("AreaProximityEntityData")) {
 				ve.proximity = c.source;
+			} else {
+				ve.logic = true;
 			}
 		}
 		for (const core::level::Connection &c : connections.event) {
@@ -968,6 +976,7 @@ core::Result<LookEnvironment> read_look_environment(const EbxResolver &p_db, con
 				env.keys.back().enable_events += c.target_field == enable_event ? 1u : 0u;
 			}
 		}
+		ve.logic = ve.logic || env.keys.back().disable_events > 0 || env.keys.back().enable_events > 0;
 		ves.push_back(std::move(ve));
 	}
 	if (ves.empty()) {
@@ -988,17 +997,18 @@ core::Result<LookEnvironment> read_look_environment(const EbxResolver &p_db, con
 		} else {
 			// SOURCE: notes R17-VE-blend R1, R2 and its checker: every placed environment blends at its Visibility
 			// clamped to [0, 1]; the blend never reads Enabled, so one that is off in the data blends like the rest.
-			// STAND-IN: a Visibility that logic feeds keeps its data value, as no logic drives it here. Settle: the logic
-			// runtime's property and Enable / Disable deliveries to environments (R17-VE-blend R1, R3).
 			const std::optional<EbxValue> v = ve.object->entity.get("Visibility");
 			const std::optional<float> f = v ? v->as_f32() : std::nullopt;
 			area.everywhere = true;
 			area.visibility = f && std::isfinite(*f) ? std::clamp(*f, 0.0f, 1.0f) : 1.0f;
-			if (!(area.visibility > kBlendSkip)) {
-				env.notes.push_back(ve.name + ": Visibility 0 in the data, left out until logic raises it");
+			if (!ve.logic && !(area.visibility > kBlendSkip)) {
+				env.notes.push_back(ve.name + ": Visibility 0 in the data and no logic feeds it, left out");
 				continue;
 			}
 		}
+		// SOURCE: notes R17-VE-blend R1, R3 and its checker: logic's Visibility properties and Enable / Disable events
+		// reach the environment at run time, so it stays a live area.
+		area.logic = ve.logic;
 		area.name = ve.name;
 		area.priority = ve.priority;
 		area.override_visibility = ve.override_visibility;
@@ -1019,7 +1029,7 @@ core::Result<LookEnvironment> read_look_environment(const EbxResolver &p_db, con
 		return blends_before(a.override_visibility, a.priority, b.override_visibility, b.priority);
 	});
 	size_t lead = 0;
-	for (; lead < placed.size() && placed[lead].everywhere; ++lead) {
+	for (; lead < placed.size() && placed[lead].everywhere && !placed[lead].logic; ++lead) {
 		blend_state(env.base, placed[lead].state, placed[lead].visibility);
 		env.base.source += (env.base.source.empty() ? "" : " ") + placed[lead].state.source;
 	}
@@ -1452,21 +1462,59 @@ float look_view_distance(const LookFrame &p_frame, float p_unset) {
 	return p_frame.view_share > 0.0f ? lerp1(p_unset, p_frame.view_distance, p_frame.view_share) : p_unset;
 }
 
-LookFrame look_frame(
-		const LookEnvironment &p_env, const LookVec3 &p_position, std::span<const LookLogicWeight> p_logic) {
-	LookEnvState s = p_env.base;
-	for (const LookArea &a : p_env.areas) {
-		const float w = look_area_weight(a, p_position);
-		if (w > kBlendSkip) {
-			blend_state(s, a.state, w);
+// SOURCE: notes R17-VE-blend R1, R4 b-c and its checker: logic environments join the placed ones in key order, an
+// excluded one is skipped, and each blends at its visibility clamped to [0, 1].
+LookFrame look_frame(const LookEnvironment &p_env, const LookVec3 &p_position, std::span<const LookLogicWeight> p_logic,
+		std::span<const LookAreaDrive> p_areas) {
+	struct Entry {
+		bool override_visibility = false;
+		int64_t key = 0;
+		const LookEnvState *state = nullptr;
+		float weight = 0.0f;
+	};
+	std::vector<Entry> entries;
+	entries.reserve(p_env.areas.size() + p_logic.size());
+	for (size_t i = 0; i < p_env.areas.size(); ++i) {
+		const LookArea &a = p_env.areas[i];
+		float w = look_area_weight(a, p_position);
+		for (const LookAreaDrive &d : p_areas) {
+			if (d.index != i || !a.logic) {
+				continue;
+			}
+			if (d.excluded) {
+				w = 0.0f;
+			} else if (d.visibility && a.everywhere && std::isfinite(*d.visibility)) {
+				w = std::clamp(*d.visibility, 0.0f, 1.0f);
+			}
 		}
+		entries.push_back(Entry{ a.override_visibility, a.priority, &a.state, w });
 	}
 	for (const LookLogicWeight &l : p_logic) {
-		if (l.index < p_env.logic.size() && l.weight > kBlendSkip) {
-			blend_state(s, p_env.logic[l.index].state, std::fmin(l.weight, 1.0f));
+		if (l.index < p_env.logic.size()) {
+			const float w = std::isfinite(l.weight) ? std::clamp(l.weight, 0.0f, 1.0f) : 0.0f;
+			entries.push_back(Entry{ false, p_env.logic[l.index].priority, &p_env.logic[l.index].state, w });
+		}
+	}
+	std::stable_sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) {
+		return blends_before(a.override_visibility, a.key, b.override_visibility, b.key);
+	});
+	LookEnvState s = p_env.base;
+	for (const Entry &e : entries) {
+		if (e.weight > kBlendSkip) {
+			blend_state(s, *e.state, e.weight);
 		}
 	}
 	return look_frame_of(s);
+}
+
+std::vector<size_t> look_logic_areas(const LookEnvironment &p_env, std::string_view p_name) {
+	std::vector<size_t> out;
+	for (size_t i = 0; i < p_env.areas.size(); ++i) {
+		if (p_env.areas[i].logic && core::iequals_ascii(p_env.areas[i].name, p_name)) {
+			out.push_back(i);
+		}
+	}
+	return out;
 }
 
 std::optional<size_t> look_logic_index(const LookEnvironment &p_env, std::string_view p_name) {

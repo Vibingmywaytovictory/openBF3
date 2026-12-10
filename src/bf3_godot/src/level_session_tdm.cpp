@@ -1638,11 +1638,24 @@ bool Bf3LevelSession::tdm_frame(uint64_t p_now_ns, [[maybe_unused]] double p_del
 			m.eor_flash->frame(this, r_game.layer, *eor_level->eor_fading, effects);
 		}
 		const std::optional<core::level::EorCamera> &eor = eor_level->eor_camera;
-		// STAND-IN: only the EOR camera's LogicVisualEnvironment reaches the look; the others the logic enables (out of
-		// bounds, the UI dimmer) are not blended. Settle: every enabled LogicVisualEnvironmentEntityData's weight.
-		if (eor && eor->environment) {
-			const host::LogicEnvironmentState *lve = effects.environment(eor->environment->visual_environment);
-			look_.set_logic_environment(eor->environment->visual_environment, lve != nullptr ? lve->visibility : 0.0f);
+		// SOURCE: notes R17-VE-blend R1, R3 and its checker: every logic environment the logic created blends at its
+		// visibility; a placed one takes logic's Visibility and its Enable / Disable events (excluded).
+		for (const host::LogicEnvironmentState &e : effects.environments) {
+			// WHY: EorFlash draws the end-of-round white flash from that environment's visibility already.
+			if (eor_level->eor_fading != nullptr && e.visual_environment == eor_level->eor_fading->visual_environment) {
+				continue;
+			}
+			if (!e.placed) {
+				// STAND-IN: a logic environment whose Visibility source the runtime cannot evaluate stays out of the
+				// blend. Settle: that source's output computed (LogicVisibilitySource::Unresolved).
+				const bool known = e.source != host::LogicVisibilitySource::Unresolved;
+				look_.set_logic_environment(e.node, e.visual_environment, e.enabled && known ? e.visibility : 0.0f);
+				continue;
+			}
+			const bool driven = e.source == host::LogicVisibilitySource::Sequence ||
+					e.source == host::LogicVisibilitySource::Runtime;
+			look_.set_area_drive(
+					e.visual_environment, driven ? std::optional<float>(e.visibility) : std::nullopt, !e.enabled);
 		}
 		if (plan_ != nullptr && upload_.begun()) {
 			if (m.eor_showroom == nullptr) {

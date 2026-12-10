@@ -686,6 +686,68 @@ TEST_SUITE("ui-flow-session") {
 		CHECK(s.errors().empty());
 	}
 
+	// SOURCE: notes R17-VE-blend R1, R3 and its checker: a placed environment's Visibility is read through the property
+	// system; MP_017's ve_mp_017_indoor_fog (Visibility 0 in the data) takes a MathOp of three AreaProximity outputs.
+	TEST_CASE(
+			"ui flow session: MP_017's placed indoor fog takes its Visibility from the logic's AreaProximity MathOp") {
+		Level *l = level_or_skip("MP_017", "TeamDeathMatch0");
+		if (l == nullptr) {
+			return;
+		}
+		core::Result<std::unique_ptr<UiFlowSession>> made = UiFlowSession::create(*l->level, UiFlowSessionOptions{});
+		REQUIRE_MESSAGE(made.ok(), (made.ok() ? std::string() : made.error().message));
+		UiFlowSession &s = **made;
+		ui_flow_tdm_pc_defaults(s, "TeamDeathMatch0");
+		Script sc{ s };
+		sc.state.phase = net::MatchPhase::InRound;
+		sc.state.joined = true;
+		const auto fog = [&]() -> std::optional<LogicEnvironmentState> {
+			for (const LogicEnvironmentState &e : s.screen_effects().environments) {
+				if (e.placed && e.visual_environment.ends_with("ve_mp_017_indoor_fog")) {
+					return e;
+				}
+			}
+			return std::nullopt;
+		};
+		REQUIRE(fog().has_value());
+		const core::gameplay::LogicGraph &graph = s.runtime().graph();
+		std::set<uint32_t> feeding;
+		for (const core::gameplay::LogicEdge &e : graph.property_edges()) {
+			if (e.target != fog()->node) {
+				continue;
+			}
+			for (const core::gameplay::LogicEdge &in : graph.property_edges()) {
+				if (in.target == e.source) {
+					feeding.insert(in.source);
+				}
+			}
+		}
+		REQUIRE(s.sound_areas() != nullptr);
+		std::optional<core::Vec3> inside;
+		for (const core::gameplay::AreaDef &a : s.sound_areas()->data().areas) {
+			if (feeding.count(a.node) != 0 && a.shape.distance(a.shape.centre()) == 0.0f) {
+				inside = a.shape.centre();
+			}
+		}
+		std::printf("ui.flow.session MP_017 indoor fog: node %u, %zu AreaProximity inputs, a centre inside one: %s\n",
+				fog()->node, feeding.size(), inside ? "yes" : "no");
+		REQUIRE(feeding.size() == 3);
+		REQUIRE(inside.has_value());
+		s.set_listener(core::vec::add(*inside, core::Vec3{ 0.0f, 2000.0f, 0.0f }));
+		sc.run_to(30);
+		REQUIRE(fog().has_value());
+		CHECK(fog()->enabled);
+		CHECK(fog()->source == LogicVisibilitySource::Runtime);
+		CHECK(fog()->visibility == 0.0f);
+		s.set_listener(*inside);
+		sc.run_to(60);
+		std::printf("ui.flow.session MP_017 indoor fog inside: visibility %.3f\n", double(fog()->visibility));
+		CHECK(fog()->source == LogicVisibilitySource::Runtime);
+		CHECK(fog()->visibility == 1.0f);
+		CHECK(s.screen_effects().environment(fog()->visual_environment) == nullptr);
+		CHECK(s.errors().empty());
+	}
+
 	TEST_CASE("ui flow session: mp_eor_fading's flash and fades follow the logic's Sequence, LVE and Fade events") {
 		Level *l = level_or_skip();
 		if (l == nullptr) {

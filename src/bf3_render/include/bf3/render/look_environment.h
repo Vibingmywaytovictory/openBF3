@@ -151,6 +151,7 @@ struct LookArea {
 	int64_t priority = 0;
 	bool override_visibility = false;
 	bool everywhere = false;
+	bool logic = false;
 	float visibility = 1.0f;
 	core::level::AreaVolume volume;
 	float fade = 0.0f;
@@ -159,12 +160,19 @@ struct LookArea {
 
 struct LookLogicEnvironment {
 	std::string name;
+	int64_t priority = 0;
 	LookEnvState state;
 };
 
 struct LookLogicWeight {
 	size_t index = 0;
 	float weight = 0.0f;
+};
+
+struct LookAreaDrive {
+	size_t index = 0;
+	std::optional<float> visibility;
+	bool excluded = false;
 };
 
 // SOURCE: notes R13-VG-nodes V1: a placed environment's blend key is its reference object's Priority and its leading
@@ -248,9 +256,13 @@ struct LookFrame {
 };
 
 float look_area_weight(const LookArea &p_area, const LookVec3 &p_position);
-LookFrame look_frame(
-		const LookEnvironment &p_env, const LookVec3 &p_position, std::span<const LookLogicWeight> p_logic = {});
+// SOURCE: notes R17-VE-blend R1: a logic environment's key is its Priority plus 10,000,000.
+inline constexpr int64_t kLogicEnvironmentKey = 10000000;
+
+LookFrame look_frame(const LookEnvironment &p_env, const LookVec3 &p_position,
+		std::span<const LookLogicWeight> p_logic = {}, std::span<const LookAreaDrive> p_areas = {});
 std::optional<size_t> look_logic_index(const LookEnvironment &p_env, std::string_view p_name);
+std::vector<size_t> look_logic_areas(const LookEnvironment &p_env, std::string_view p_name);
 LookFrame look_frame_of(const LookEnvState &p_state);
 LookVec3 look_hemisphere_direction(float p_sun_rotation_x, float p_sun_rotation_y, float p_sky_light_angle_factor);
 

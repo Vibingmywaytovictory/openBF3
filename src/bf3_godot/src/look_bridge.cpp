@@ -404,7 +404,9 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 			envmap_dirty_ = true;
 		}
 	}
-	apply(render::look_frame(plan_->look_environment, { float(camera.x), float(camera.y), float(camera.z) }, logic_),			false);
+	apply(render::look_frame(plan_->look_environment, { float(camera.x), float(camera.y), float(camera.z) }, logic_,
+				  area_drives_),
+			false);
 	const std::string envmap = applied_ ? applied_->static_envmap : std::string();
 	if (!sky_envmap_ || *sky_envmap_ != envmap) {
 		RID cube = unset_envmap_.is_valid() ? unset_envmap_->get_rid() : RID();
@@ -424,8 +426,7 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 			sky_envmap_ = envmap;
 		}
 	}
-	apply_shadows(*applied_, p_camera);
-	if (applied_) {
+	apply_shadows(*applied_, p_camera);	if (applied_) {
 		bind_sky_textures(applied_->sky_textures);
 	}
 	if (applied_) {
@@ -795,7 +796,7 @@ void LookBridge::cut() {
 	cut_pending_ = plan_ != nullptr;
 }
 
-void LookBridge::set_logic_environment(std::string_view p_name, float p_weight) {
+void LookBridge::set_logic_environment(uint32_t p_node, std::string_view p_name, float p_weight) {
 	if (plan_ == nullptr) {
 		return;
 	}
@@ -803,14 +804,35 @@ void LookBridge::set_logic_environment(std::string_view p_name, float p_weight) 
 	if (!index) {
 		return;
 	}
-	const float weight = std::isfinite(p_weight) ? std::clamp(p_weight, 0.0f, 1.0f) : 0.0f;
-	for (render::LookLogicWeight &w : logic_) {
-		if (w.index == *index) {
-			w.weight = weight;
-			return;
-		}
+	const auto shown = [](float p_w) { return std::isfinite(p_w) && p_w > 1e-6f; };
+	size_t at = 0;
+	while (at < logic_nodes_.size() && logic_nodes_[at] != p_node) {
+		++at;
 	}
-	logic_.push_back(render::LookLogicWeight{ *index, weight });
+	const bool was = at < logic_.size() && shown(logic_[at].weight);
+	if (at == logic_nodes_.size()) {
+		logic_nodes_.push_back(p_node);
+		logic_.push_back(render::LookLogicWeight{ *index, p_weight });
+	}
+	logic_[at].weight = p_weight;
+	if (was != shown(p_weight)) {
+		UtilityFunctions::print(to_godot(core::fmt("[look] logic environment %.*s (node %u) %s", int(p_name.size()),
+				p_name.data(), unsigned(p_node), shown(p_weight) ? "blends" : "left out")));
+	}
+}
+
+void LookBridge::set_area_drive(std::string_view p_name, std::optional<float> p_visibility, bool p_excluded) {
+	if (plan_ == nullptr) {
+		return;
+	}
+	for (const size_t index : render::look_logic_areas(plan_->look_environment, p_name)) {
+		const auto known = std::find_if(area_drives_.begin(), area_drives_.end(),
+				[&](const render::LookAreaDrive &p_d) { return p_d.index == index; });
+		render::LookAreaDrive &d = known != area_drives_.end() ? *known : area_drives_.emplace_back();
+		d.index = index;
+		d.visibility = p_visibility;
+		d.excluded = p_excluded;
+	}
 }
 
 void LookBridge::apply_shadows(const render::LookFrame &p_frame, const Camera3D *p_camera) {

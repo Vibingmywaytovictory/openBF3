@@ -52,7 +52,8 @@ public:
 	void update(const LevelUpload &p_upload, const godot::Camera3D *p_camera);
 	const std::vector<bf3::render::SunCascade> &sun_cascades() const { return cascades_; }
 	void cut();
-	void set_logic_environment(std::string_view p_name, float p_weight);
+	void set_logic_environment(uint32_t p_node, std::string_view p_name, float p_weight);
+	void set_area_drive(std::string_view p_name, std::optional<float> p_visibility, bool p_excluded);
 	float view_distance(float p_unset) const;
 	void hide_screen_pass(bool p_hidden) { screen_pass_.set_hidden(p_hidden); }
 
@@ -79,7 +80,8 @@ private:
 	std::array<bool, 3> sky_bound_{};
 	bool custom_envmap_bound_ = false;
 	bool envmap_dirty_ = false;
-	std::array<std::string, 3> sky_names_;	const LevelUpload *upload_ = nullptr;
+	std::array<std::string, 3> sky_names_;
+	const LevelUpload *upload_ = nullptr;
 	godot::RID cloud_texture_;
 	bf3::render::LookVec3 cloud_light_{};
 	bf3::render::LookSkyPass sky_pass_;
@@ -92,6 +94,8 @@ private:
 	std::optional<std::string> sky_envmap_;
 	godot::Ref<godot::Cubemap> unset_envmap_;
 	std::vector<bf3::render::LookLogicWeight> logic_;
+	std::vector<uint32_t> logic_nodes_;
+	std::vector<bf3::render::LookAreaDrive> area_drives_;
 	bool cut_pending_ = false;
 	bool sky_full_ = false;
 	bf3::render::WorldShadowSettings shadow_settings_;
