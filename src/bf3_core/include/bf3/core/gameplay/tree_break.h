@@ -29,6 +29,12 @@ inline constexpr float kTreeCollisionSpeedFloor = 0.1f;
 inline constexpr float kTreeCollisionMassFloor = 0.1f;
 inline constexpr float kTreeCollisionMassFallback = 600.0f;
 inline constexpr float kTreeClientCollisionCap = 4.0f;
+// SOURCE: notes R17-VG-impact I1 and its checker: the other body's direction counts above 0.001 m/s; a flagged body's
+// hit point drops 1 m and its M0 is quartered when the contact lies over 0.1 m below the hit body's origin.
+inline constexpr float kTreeCollisionDirectionFloor = 0.001f;
+inline constexpr float kTreeFlaggedDrop = 1.0f;
+inline constexpr float kTreeFlaggedQuarter = 0.25f;
+inline constexpr float kTreeFlaggedMargin = 0.1f;
 // SOURCE: notes R13-VG-nodes N4 and its checker: hit points lose trunc(50 M) without a damage value, and a break
 // pushes its part by min(4000, 400 M) along the impact.
 inline constexpr float kTreeHitPointsPerMagnitude = 50.0f;
@@ -88,6 +94,17 @@ struct TreeImpact {
 	std::optional<float> damage;
 	bool collision = false;
 };
+
+struct TreeContact {
+	Vec3 point;
+	Vec3 velocity;
+	float relative_speed = 0.0f;
+	float mass = 0.0f;
+	bool flagged = false;
+	float reference_y = 0.0f;
+};
+
+std::optional<TreeImpact> tree_collision_impact(const TreeContact &p_contact, float p_multiplier, bool p_client);
 
 std::optional<TreeImpact> tree_explosion_impact(
 		const Vec3 &p_centre, const Vec3 &p_tree_position, float p_shockwave_impulse);

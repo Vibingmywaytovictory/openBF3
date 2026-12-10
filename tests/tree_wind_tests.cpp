@@ -1114,6 +1114,51 @@ TEST_SUITE("render-trees-unit") {
 		REQUIRE(gp::tree_breakable_nodes(*rig).empty());
 	}
 
+	// SOURCE: notes R17-VG-impact IV1 to IV3 and its checker: a 2000 kg body at 8 m/s on a stump whose origin lies at
+	// Y - 0.1495; a flagged body's hit point drops 1 m and its M0 is quartered when the contact lies 0.1 m below that.
+	TEST_CASE("render.trees.unit: R17-VG-impact's collision rule: the speed gate, the flagged body's 1 m drop and "
+			  "quarter against the hit body's origin, the client cap after the quarter") {
+		namespace gp = core::gameplay;
+		const float y = 20.0f;
+		gp::TreeContact c;
+		c.point = Vec3{ 3.0f, y - 0.40f, 4.0f };
+		c.velocity = Vec3{ 8.0f, 0.0f, 0.0f };
+		c.relative_speed = 8.0f;
+		c.mass = 2000.0f;
+		c.reference_y = y - 0.1495f;
+		const std::optional<gp::TreeImpact> server = gp::tree_collision_impact(c, 1.0f, false);
+		const std::optional<gp::TreeImpact> client = gp::tree_collision_impact(c, 1.0f, true);
+		REQUIRE(server);
+		REQUIRE(client);
+		CHECK(server->magnitude == doctest::Approx(8.0f));
+		CHECK(client->magnitude == doctest::Approx(4.0f));
+		CHECK(server->point.y == doctest::Approx(y - 0.40f));
+		CHECK(server->collision);
+		CHECK(vec::length(vec::sub(server->direction, Vec3{ 1.0f, 0.0f, 0.0f })) < 1e-6f);
+		c.flagged = true;
+		const std::optional<gp::TreeImpact> low = gp::tree_collision_impact(c, 1.0f, false);
+		REQUIRE(low);
+		CHECK(low->magnitude == doctest::Approx(2.0f));
+		CHECK(gp::tree_collision_impact(c, 1.0f, true)->magnitude == doctest::Approx(2.0f));
+		CHECK(low->point.y == doctest::Approx(y - 1.40f));
+		c.point.y = y - 0.20f;
+		const std::optional<gp::TreeImpact> high = gp::tree_collision_impact(c, 1.0f, false);
+		REQUIRE(high);
+		CHECK(high->magnitude == doctest::Approx(8.0f));
+		CHECK(gp::tree_collision_impact(c, 1.0f, true)->magnitude == doctest::Approx(4.0f));
+		CHECK(high->point.y == doctest::Approx(y - 1.20f));
+		CHECK(gp::tree_collision_impact(c, 0.4f, false)->magnitude == doctest::Approx(3.2f));
+		c.relative_speed = 0.1f;
+		CHECK(!gp::tree_collision_impact(c, 1.0f, false));
+		c.relative_speed = 5.0f;
+		c.mass = 0.05f;
+		c.velocity = Vec3{ 0.0005f, 0.0f, 0.0f };
+		const std::optional<gp::TreeImpact> light = gp::tree_collision_impact(c, 1.0f, false);
+		REQUIRE(light);
+		CHECK(light->magnitude == doctest::Approx(1.5f));
+		CHECK(vec::length(light->direction) == 0.0f);
+	}
+
 	TEST_CASE("render.trees.unit: R15-VG-missile's record: 25 m at strength 4, a gusted kind-2 push that never caps, "
 			  "and a presented missile in flight feeds it") {
 		const render::TreeInfluence missile = render::missile_influence(Vec3{ 10.0f, 2.0f, 0.0f });

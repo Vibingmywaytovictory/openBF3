@@ -136,6 +136,29 @@ std::optional<float> tree_collision_magnitude(
 	return p_multiplier * (p_client ? std::min(kTreeClientCollisionCap, base) : base);
 }
 
+// SOURCE: notes R17-VG-impact I1 and its checker, in that order: the speed gate, m v 0.0005, the direction, a flagged
+// body's 1 m drop and quarter tested on the original contact, the client cap, then CollisionImpactMultiplier.
+std::optional<TreeImpact> tree_collision_impact(const TreeContact &p_contact, float p_multiplier, bool p_client) {
+	if (!(p_contact.relative_speed > kTreeCollisionSpeedFloor)) {
+		return std::nullopt;
+	}
+	const float mass = p_contact.mass <= kTreeCollisionMassFloor ? kTreeCollisionMassFallback : p_contact.mass;
+	float m0 = mass * p_contact.relative_speed * kTreeCollisionScale;
+	const float speed = vec::length(p_contact.velocity);
+	const Vec3 d = speed > kTreeCollisionDirectionFloor ? vec::scale(p_contact.velocity, 1.0f / speed) : Vec3{};
+	Vec3 point = p_contact.point;
+	if (p_contact.flagged) {
+		point.y -= kTreeFlaggedDrop;
+		if (p_contact.point.y + kTreeFlaggedMargin < p_contact.reference_y) {
+			m0 *= kTreeFlaggedQuarter;
+		}
+	}
+	if (p_client) {
+		m0 = std::min(m0, kTreeClientCollisionCap);
+	}
+	return TreeImpact{ point, d, p_multiplier * m0, std::nullopt, true };
+}
+
 // SOURCE: notes R13-VG-nodes N1 checker: an explosion hits along the centre-to-tree direction at the centre moved by
 // that distance, the tree's position.
 std::optional<TreeImpact> tree_explosion_impact(

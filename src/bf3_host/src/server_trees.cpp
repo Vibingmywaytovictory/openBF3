@@ -242,17 +242,19 @@ void ServerTrees::detonation(const sw::DetonationEvent &p_detonation, const sw::
 // along the other body's velocity, uncapped on the server, with the collision flag.
 // INFERRED: s and D are the vehicle's velocity at the contact point, the tree being static. Settle: the velocities
 // N1's relative speed reads.
-// STAND-IN: N1's 1 m lowering of the hit point and its quarter rule for bodies with the flagged property are not
-// applied. Settle: the flagged property and the tree part's reference height traced (notes R13-VG-nodes N1 checker).
+// STAND-IN: no vehicle carries the physics-entity flag of N1's 1 m drop and quarter rule. Settle: which entities
+// carry it (notes R17-VG-impact Not found).
+// INFERRED: an intact tree's body has its origin at the tree's base. Settle: notes R17-VG-impact Not found.
 std::optional<gp::TreeImpact> ServerTrees::collision_impact(
 		const sim::VehicleObjectContact &p_contact, size_t p_tree) const {
-	const float speed = vec::length(p_contact.velocity);
-	const std::optional<float> m = gp::tree_collision_magnitude(
-			damage_[p_tree]->data().collision_impact_multiplier, p_contact.mass, speed, false);
-	if (!m || !(speed > 0.0f)) {
-		return std::nullopt;
-	}
-	return gp::TreeImpact{ p_contact.point, vec::scale(p_contact.velocity, 1.0f / speed), *m, std::nullopt, true };
+	gp::TreeContact c;
+	c.point = p_contact.point;
+	c.velocity = p_contact.velocity;
+	c.relative_speed = vec::length(p_contact.velocity);
+	c.mass = p_contact.mass;
+	c.reference_y = p_contact.box != sim::kNoVehicleBox && stumps_[p_tree] ? stumps_[p_tree]->box.frame.trans.y
+																		   : trees_->trees[p_tree].transform.trans.y;
+	return gp::tree_collision_impact(c, damage_[p_tree]->data().collision_impact_multiplier, false);
 }
 
 // STAND-IN: a vehicle contact that breaks its tree or uproots its stump pushes nothing back, so the vehicle drives on

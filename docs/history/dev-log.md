@@ -4248,3 +4248,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Render: placed_decals.cpp takes its decal box inverse and point mapping from core::Transform::from_axes, inverse() and transform_point instead of its own copy.
 * Trees: a hinged stem break (ConstraintStemB1, node below 4) holds its falling box on R17-VG-hinge's joint in `sim::TreePartWorld` (ball socket at the pivot, twist held to +-0.1 rad, cone free), released by an uproot; the planes limit waits on its sign.
 * Trees: a bullet credits a tree only at the surface that stops it (R17-VG-impact I3); a round passing a penetrable trunk, as on MP_007's beeches, makes no tree impact, and the three-tick credit window is gone.
+* Trees: R17-VG-impact's collision rule (a flagged body's 1 m drop and quarter against the hit body's origin, before the client cap) is core's `tree_collision_impact`; no vehicle carries the flag, whose owners the notes did not find.
