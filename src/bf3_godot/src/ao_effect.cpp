@@ -1,12 +1,11 @@
 #include "ao_effect.h"
 
 #include "godot_util.h"
+#include "rd_compute.h"
 
 #include "bf3/core/util/format.h"
 
 #include <godot_cpp/classes/rd_sampler_state.hpp>
-#include <godot_cpp/classes/rd_shader_source.hpp>
-#include <godot_cpp/classes/rd_shader_spirv.hpp>
 #include <godot_cpp/classes/rd_texture_format.hpp>
 #include <godot_cpp/classes/rd_texture_view.hpp>
 #include <godot_cpp/classes/rd_uniform.hpp>
@@ -173,19 +172,6 @@ struct Params {
 };
 static_assert(sizeof(Params) == 64);
 
-Ref<RDUniform> uniform(
-		RenderingDevice::UniformType p_type, int32_t p_binding, const RID &p_first, const RID &p_second = RID()) {
-	Ref<RDUniform> u;
-	u.instantiate();
-	u->set_uniform_type(p_type);
-	u->set_binding(p_binding);
-	u->add_id(p_first);
-	if (p_second.is_valid()) {
-		u->add_id(p_second);
-	}
-	return u;
-}
-
 }
 
 Bf3AoEffect::Bf3AoEffect() {
@@ -223,31 +209,15 @@ std::string Bf3AoEffect::error() const {
 }
 
 bool Bf3AoEffect::create(RenderingDevice &r_rd) {
-	const auto compile = [&](const std::string &p_code, const char *p_name, RID &r_shader, RID &r_pipeline) {
-		Ref<RDShaderSource> source;
-		source.instantiate();
-		source->set_language(RenderingDevice::SHADER_LANGUAGE_GLSL);
-		source->set_stage_source(RenderingDevice::SHADER_STAGE_COMPUTE, to_godot(p_code));
-		const Ref<RDShaderSPIRV> spirv = r_rd.shader_compile_spirv_from_source(source);
-		if (spirv.is_null() || !spirv->get_stage_compile_error(RenderingDevice::SHADER_STAGE_COMPUTE).is_empty()) {
-			std::lock_guard lock(mutex_);
-			error_ = std::string(p_name) + ": " +
-					(spirv.is_null() ? std::string("no SPIR-V")
-									 : to_std(spirv->get_stage_compile_error(RenderingDevice::SHADER_STAGE_COMPUTE)));
-			return false;
-		}
-		r_shader = r_rd.shader_create_from_spirv(spirv, to_godot(p_name));
-		if (!r_shader.is_valid()) {
-			std::lock_guard lock(mutex_);
-			error_ = std::string(p_name) + ": shader_create_from_spirv failed";
-			return false;
-		}
-		r_pipeline = r_rd.compute_pipeline_create(r_shader);
-		return r_pipeline.is_valid();
-	};
 	rd_ = &r_rd;
-	if (!compile(std::string(kViewHead) + kAoMain, "ao", ao_shader_, ao_pipeline_) ||
-			!compile(std::string(kViewHead) + kApplyMain, "ao apply", apply_shader_, apply_pipeline_)) {
+	std::string failure = rd_compute_pipeline(r_rd, std::string(kViewHead) + kAoMain, "ao", ao_shader_, ao_pipeline_);
+	if (failure.empty()) {
+		failure = rd_compute_pipeline(
+				r_rd, std::string(kViewHead) + kApplyMain, "ao apply", apply_shader_, apply_pipeline_);
+	}
+	if (!failure.empty()) {
+		std::lock_guard lock(mutex_);
+		error_ = std::move(failure);
 		return false;
 	}
 	Ref<RDSamplerState> state;
@@ -353,12 +323,12 @@ void Bf3AoEffect::_render_callback(int32_t p_effect_callback_type, RenderData *p
 		const RID depth = buffers->get_depth_layer(view);
 		const RID color = buffers->get_color_layer(view);
 		TypedArray<RDUniform> ao_uniforms;
-		ao_uniforms.push_back(uniform(RenderingDevice::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, sampler_, depth));
-		ao_uniforms.push_back(uniform(RenderingDevice::UNIFORM_TYPE_IMAGE, 1, ao_texture_));
+		ao_uniforms.push_back(rd_uniform(RenderingDevice::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, sampler_, depth));
+		ao_uniforms.push_back(rd_uniform(RenderingDevice::UNIFORM_TYPE_IMAGE, 1, ao_texture_));
 		TypedArray<RDUniform> apply_uniforms;
-		apply_uniforms.push_back(uniform(RenderingDevice::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, sampler_, depth));
-		apply_uniforms.push_back(uniform(RenderingDevice::UNIFORM_TYPE_IMAGE, 1, ao_texture_));
-		apply_uniforms.push_back(uniform(RenderingDevice::UNIFORM_TYPE_IMAGE, 2, color));
+		apply_uniforms.push_back(rd_uniform(RenderingDevice::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, sampler_, depth));
+		apply_uniforms.push_back(rd_uniform(RenderingDevice::UNIFORM_TYPE_IMAGE, 1, ao_texture_));
+		apply_uniforms.push_back(rd_uniform(RenderingDevice::UNIFORM_TYPE_IMAGE, 2, color));
 		const int64_t list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, ao_pipeline_);
 		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_cache(ao_shader_, 0, ao_uniforms), 0);

@@ -1,9 +1,8 @@
 #include "exposure_effect.h"
 
 #include "godot_util.h"
+#include "rd_compute.h"
 
-#include <godot_cpp/classes/rd_shader_source.hpp>
-#include <godot_cpp/classes/rd_shader_spirv.hpp>
 #include <godot_cpp/classes/rd_uniform.hpp>
 #include <godot_cpp/classes/render_data.hpp>
 #include <godot_cpp/classes/render_scene_buffers_rd.hpp>
@@ -145,26 +144,17 @@ template <class T> PackedByteArray bytes_of(const T &p_value) {
 	return out;
 }
 
-Ref<RDUniform> uniform(RenderingDevice::UniformType p_type, int32_t p_binding, const RID &p_id) {
-	Ref<RDUniform> u;
-	u.instantiate();
-	u->set_uniform_type(p_type);
-	u->set_binding(p_binding);
-	u->add_id(p_id);
-	return u;
-}
-
 RID uniform_set(const RID &p_shader, const RID &p_image, const RID &p_buffer) {
 	TypedArray<RDUniform> uniforms;
-	uniforms.push_back(uniform(RenderingDevice::UNIFORM_TYPE_IMAGE, 0, p_image));
-	uniforms.push_back(uniform(RenderingDevice::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_buffer));
+	uniforms.push_back(rd_uniform(RenderingDevice::UNIFORM_TYPE_IMAGE, 0, p_image));
+	uniforms.push_back(rd_uniform(RenderingDevice::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_buffer));
 	return UniformSetCacheRD::get_cache(p_shader, 0, uniforms);
 }
 
 RID buffer_set(const RID &p_shader, const RID &p_first, const RID &p_second) {
 	TypedArray<RDUniform> uniforms;
-	uniforms.push_back(uniform(RenderingDevice::UNIFORM_TYPE_STORAGE_BUFFER, 0, p_first));
-	uniforms.push_back(uniform(RenderingDevice::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_second));
+	uniforms.push_back(rd_uniform(RenderingDevice::UNIFORM_TYPE_STORAGE_BUFFER, 0, p_first));
+	uniforms.push_back(rd_uniform(RenderingDevice::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_second));
 	return UniformSetCacheRD::get_cache(p_shader, 0, uniforms);
 }
 
@@ -216,33 +206,18 @@ std::string Bf3ExposureEffect::error() const {
 }
 
 bool Bf3ExposureEffect::create(RenderingDevice &r_rd) {
-	const auto compile = [&](const std::string &p_code, const char *p_name, RID &r_shader, RID &r_pipeline) {
-		Ref<RDShaderSource> source;
-		source.instantiate();
-		source->set_language(RenderingDevice::SHADER_LANGUAGE_GLSL);
-		source->set_stage_source(RenderingDevice::SHADER_STAGE_COMPUTE, to_godot(p_code));
-		const Ref<RDShaderSPIRV> spirv = r_rd.shader_compile_spirv_from_source(source);
-		if (spirv.is_null() || !spirv->get_stage_compile_error(RenderingDevice::SHADER_STAGE_COMPUTE).is_empty()) {
-			std::lock_guard lock(mutex_);
-			error_ = std::string(p_name) + ": " +
-					(spirv.is_null() ? std::string("no SPIR-V")
-									 : to_std(spirv->get_stage_compile_error(RenderingDevice::SHADER_STAGE_COMPUTE)));
-			return false;
-		}
-		r_shader = r_rd.shader_create_from_spirv(spirv, to_godot(p_name));
-		if (!r_shader.is_valid()) {
-			std::lock_guard lock(mutex_);
-			error_ = std::string(p_name) + ": shader_create_from_spirv failed";
-			return false;
-		}
-		r_pipeline = r_rd.compute_pipeline_create(r_shader);
-		return r_pipeline.is_valid();
-	};
 	rd_ = &r_rd;
-	if (!compile(kReduceShader, "exposure reduce", reduce_shader_, reduce_pipeline_) ||
-			!compile(std::string(kFinishHead) + render::exposure_step_glsl() + kFinishMain, "exposure finish",
-					finish_shader_, finish_pipeline_) ||
-			!compile(kApplyShader, "exposure apply", apply_shader_, apply_pipeline_)) {
+	std::string failure = rd_compute_pipeline(r_rd, kReduceShader, "exposure reduce", reduce_shader_, reduce_pipeline_);
+	if (failure.empty()) {
+		failure = rd_compute_pipeline(r_rd, std::string(kFinishHead) + render::exposure_step_glsl() + kFinishMain,
+				"exposure finish", finish_shader_, finish_pipeline_);
+	}
+	if (failure.empty()) {
+		failure = rd_compute_pipeline(r_rd, kApplyShader, "exposure apply", apply_shader_, apply_pipeline_);
+	}
+	if (!failure.empty()) {
+		std::lock_guard lock(mutex_);
+		error_ = std::move(failure);
 		return false;
 	}
 	const std::array<float, 4> initial{ 1.0f, 0.0f, 0.0f, 0.0f };
