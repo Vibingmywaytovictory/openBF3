@@ -1384,6 +1384,9 @@ LookFrame look_frame_of(const LookEnvState &p_s) {
 	f.sky_rotation = p_s.sky_rotation;
 	f.uv_min_y = p_s.uv_min_y;
 	f.uv_max_y = p_s.uv_max_y;
+	if (p_s.sky) {
+		f.sky_textures = { p_s.panorama, p_s.panorama_alpha, p_s.gradient };
+	}
 	f.horizon = scaled(p_s.horizon, p_s.sky_brightness);
 	f.custom_envmap_scale = p_s.custom_envmap_scale;
 	f.custom_envmap_ambient = p_s.custom_envmap_ambient;

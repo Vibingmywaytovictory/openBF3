@@ -1177,6 +1177,11 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 				}
 			};
 			const auto state_textures = [&](const LookEnvState &p_state) {
+				if (p_state.sky) {
+					look_texture(p_state.panorama, TextureRole::Color);
+					look_texture(p_state.panorama_alpha, TextureRole::Color);
+					look_texture(p_state.gradient, TextureRole::Color);
+				}
 				look_texture(p_state.cloud_shadow.texture, TextureRole::Data);
 				look_texture(p_state.sky_clouds.mask, TextureRole::Data);
 				look_texture(p_state.post.grain_texture, TextureRole::Data);

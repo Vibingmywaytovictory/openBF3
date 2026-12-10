@@ -394,20 +394,7 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 		return;
 	}
 	const Vector3 camera = p_camera != nullptr ? p_camera->get_global_position() : Vector3();
-	upload_ = &p_upload;	const int32_t indices[3] = { plan_->sky_panorama, plan_->sky_panorama_alpha, plan_->sky_gradient };
-	const char *names[3] = { "panorama", "panorama_alpha", "gradient" };
-	const char *flags[3] = { "has_panorama", "has_alpha", "has_gradient" };
-	for (size_t i = 0; i < 3; ++i) {
-		if (sky_bound_[i] || indices[i] < 0) {
-			continue;
-		}
-		const RID texture = p_upload.texture_rid(uint32_t(indices[i]));
-		if (texture.is_valid()) {
-			sky_material_->set_shader_parameter(names[i], texture);
-			sky_material_->set_shader_parameter(flags[i], true);
-			sky_bound_[i] = true;
-		}
-	}
+	upload_ = &p_upload;
 	if (!custom_envmap_bound_ && plan_->custom_envmap.texture >= 0) {
 		const RID texture = p_upload.texture_rid(uint32_t(plan_->custom_envmap.texture));
 		if (texture.is_valid()) {
@@ -417,8 +404,7 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 			envmap_dirty_ = true;
 		}
 	}
-	apply(render::look_frame(plan_->look_environment, { float(camera.x), float(camera.y), float(camera.z) }, logic_),
-			false);
+	apply(render::look_frame(plan_->look_environment, { float(camera.x), float(camera.y), float(camera.z) }, logic_),			false);
 	const std::string envmap = applied_ ? applied_->static_envmap : std::string();
 	if (!sky_envmap_ || *sky_envmap_ != envmap) {
 		RID cube = unset_envmap_.is_valid() ? unset_envmap_->get_rid() : RID();
@@ -439,6 +425,9 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 		}
 	}
 	apply_shadows(*applied_, p_camera);
+	if (applied_) {
+		bind_sky_textures(applied_->sky_textures);
+	}
 	if (applied_) {
 		const render::LookPost post = debug_off("post") ? render::LookPost{} : render::look_post(*applied_);
 		const RID grain = post.grain ? look_texture(post.grain_texture) : RID();
@@ -761,6 +750,35 @@ void LookBridge::apply_sky(const render::LookSkyPass &p_pass, bool p_first) {
 	sky_mask_ = mask;
 }
 
+// SOURCE: notes R17-VE-blend R4 c and its checker: the sky's textures are taken from the last visible environment
+// with a Sky component, so an area's own panorama, alpha and gradient replace the base's inside it.
+void LookBridge::bind_sky_textures(const std::array<std::string, 3> &p_names) {
+	static constexpr std::array<const char *, 3> kFlags{ "has_panorama", "has_alpha", "has_gradient" };
+	bool changed = false;
+	for (size_t i = 0; i < p_names.size(); ++i) {
+		if (sky_bound_[i] && sky_names_[i] == p_names[i]) {
+			continue;
+		}
+		const RID texture = p_names[i].empty() ? RID() : look_texture(p_names[i]);
+		if (!p_names[i].empty() && !texture.is_valid()) {
+			continue;
+		}
+		if (texture.is_valid()) {
+			sky_material_->set_shader_parameter(render::kSkyTextureSlots[i], texture);
+		}
+		sky_material_->set_shader_parameter(kFlags[i], texture.is_valid());
+		sky_names_[i] = p_names[i];
+		sky_bound_[i] = true;
+		changed = true;
+	}
+	if (changed) {
+		UtilityFunctions::print(to_godot(core::fmt("[look] sky textures: panorama %s, alpha %s, gradient %s",
+				sky_names_[0].empty() ? "none" : sky_names_[0].c_str(),
+				sky_names_[1].empty() ? "none" : sky_names_[1].c_str(),
+				sky_names_[2].empty() ? "none" : sky_names_[2].c_str())));
+	}
+}
+
 RID LookBridge::look_texture(const std::string &p_name) const {
 	if (plan_ == nullptr || upload_ == nullptr) {
 		return RID();
@@ -867,8 +885,9 @@ std::string LookBridge::describe() const {
 			f.sun_color[0], f.sun_color[1], f.sun_color[2], f.sun_energy, double(shadow_distance_), cascades.c_str(),
 			f.ambient_up[0], f.ambient_up[1], f.ambient_up[2], f.ambient_down[0], f.ambient_down[1], f.ambient_down[2],
 			f.sun_lobe.color[0], f.sun_lobe.color[1], f.sun_lobe.color[2], f.sun_lobe.size, f.back_lobe.color[0],
-			f.back_lobe.color[1], f.back_lobe.color[2], f.back_lobe.size, f.sky_brightness, int(sky_bound_[0]),
-			int(sky_bound_[1]), int(sky_bound_[2]), f.fog ? "on" : "off", f.fog_begin, f.fog_end, f.fog_density,
+			f.back_lobe.color[1], f.back_lobe.color[2], f.back_lobe.size, f.sky_brightness,
+			int(sky_bound_[0] && !sky_names_[0].empty()), int(sky_bound_[1] && !sky_names_[1].empty()),
+			int(sky_bound_[2] && !sky_names_[2].empty()), f.fog ? "on" : "off", f.fog_begin, f.fog_end, f.fog_density,
 			f.fog_curve, f.middle_gray, f.exposure, f.min_exposure, f.max_exposure, f.exposure_time,
 			render::look_tonemap_name(f.tonemap), render::look_glow(f).on ? "on" : "off", f.bloom[0], f.bloom[1],
 			f.bloom[2], f.lut);

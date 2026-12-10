@@ -548,7 +548,7 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
     openbf3_godot_row(godot.look_environment.metro godot_look_environment.cmake WINDOW TIMEOUT 400
         ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DLEVEL=MP_Subway -DMODE=TeamDeathMatchC0
         "-DVIEWS=street@-196.14,61.47,-568.25,-136.6,0|station@-167.76,66.2,-475.19,-150.8,0|sun@-40,110,-230,200,35"
-        "-DEXPECT=[look] dynamic AO on: radius 1.577|[look] bloom on at 0.002 0.046 0.068|[look] cloud shadows on: textures/sky/cloudprojection size 200.0 coverage 0.400 exponent 10.000|[look] sky sun disc on (size 0.0070), 0 cloud layer(s)|dynamic AO ran over")
+        "-DEXPECT=[look] dynamic AO on: radius 1.577|[look] bloom on at 0.002 0.046 0.068|[look] cloud shadows on: textures/sky/cloudprojection size 200.0 coverage 0.400 exponent 10.000|[look] sky sun disc on (size 0.0070), 0 cloud layer(s)|dynamic AO ran over|[look] sky textures: panorama levels/mp_subway/sky/sky_subway_02_d, alpha levels/mp_subway/sky/sky_subway_02_ma_d, gradient levels/mp_subway/sky/sky_subway_02_g_d")
     set_tests_properties(godot.look_environment.metro PROPERTIES RUN_SERIAL TRUE)
     # SOURCE: notes R17-VE-sky-clouds TV1 and TV5: MP_007's sun disc (0.007) and cloud shadows (1200 m, 0.198, 3).
     # WHY: the screen pass is checked on the sun view alone; tree sway and cloud shadows move most of ground and down.

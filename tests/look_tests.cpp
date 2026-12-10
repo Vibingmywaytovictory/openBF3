@@ -1535,6 +1535,47 @@ TEST_SUITE("render-look") {
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 	}
 
+	// SOURCE: notes R17-VE-blend R4 c and its checker: the Sky textures are taken from the last visible environment,
+	// and XP2_Office's base has none and its ve_office box brings XP1_003's (bf3dump looks).
+	TEST_CASE("render.look: XP2_Office's sky textures come from its ve_office box, planned and taken inside it") {
+		InstallReader reader;
+		if (!reader.locate({})) {
+			bf3::test::skip_install_case(reader.describe().c_str());
+			return;
+		}
+		const InstallSnapshot before = reader.snapshot();
+		Result<std::shared_ptr<Install>> install = Install::open(reader);
+		REQUIRE(install.ok());
+		Result<std::unique_ptr<level::LoadedLevel>> loaded =
+				level::load_level(*install, "XP2_Office", "TeamDeathMatchC0");
+		REQUIRE(loaded.ok());
+		Result<std::unique_ptr<level::World>> world = level::World::traverse(**loaded);
+		REQUIRE(world.ok());
+		Result<level::MeshCensus> census = level::mesh_census(**loaded, **world);
+		REQUIRE(census.ok());
+		Result<LevelScenePlan> plan = plan_level_scene(**loaded, **world, *census);
+		REQUIRE(plan.ok());
+		const std::array<std::string, 3> wanted{ "levels/xp1_003/lighting/sky_xp1_003_panorama_d",
+			"levels/xp1_003/lighting/sky_xp1_003_panorama_a", "levels/xp1_003/lighting/sky_xp1_003_gradient_d" };
+		const LookFrame inside = look_frame(plan->look_environment, { -6.369f, 52.021f, -19.472f });
+		const LookFrame outside = look_frame(plan->look_environment, { -150.0f, 260.0f, -800.0f });
+		std::printf("render.look XP2_Office: sky inside ve_office %s | %s | %s; outside %s | %s | %s\n",
+				inside.sky_textures[0].c_str(), inside.sky_textures[1].c_str(), inside.sky_textures[2].c_str(),
+				outside.sky_textures[0].c_str(), outside.sky_textures[1].c_str(), outside.sky_textures[2].c_str());
+		CHECK(plan->look_environment.base.panorama.empty());
+		for (size_t i = 0; i < wanted.size(); ++i) {
+			CHECK(inside.sky_textures[i] == wanted[i]);
+			CHECK(outside.sky_textures[i].empty());
+			const auto planned = std::find_if(plan->look_textures.begin(), plan->look_textures.end(),
+					[&](const std::pair<std::string, int32_t> &p_t) { return p_t.first == wanted[i]; });
+			REQUIRE(planned != plan->look_textures.end());
+			CHECK(planned->second >= 0);
+		}
+		const SnapshotDiff diff = diff_snapshots(before, reader.snapshot());
+		std::printf("install.unchanged %s\n", diff.clean() ? "PASS" : diff.summary().c_str());
+		CHECK_MESSAGE(diff.clean(), diff.summary());
+	}
+
 	TEST_CASE(
 			"render.look: MP_007's river water wash draws only through its program and no blend material draws a mask "
 			"as its colour") {

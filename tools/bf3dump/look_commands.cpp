@@ -318,11 +318,17 @@ int cmd_looks(const std::shared_ptr<Install> &p_install, const std::vector<std::
 			const bool box = a.volume.kind == bf3::core::level::AreaVolume::Kind::Box;
 			std::printf("  area %s priority %lld %s fade %.1f m: %s\n", a.name.c_str(), (long long)a.priority,
 					box ? "box" : "polygon", double(a.fade), a.state.source.c_str());
-			if (box) {
+			if (a.everywhere) {
+				std::printf("    everywhere at visibility %.2f\n", double(a.visibility));
+			} else if (box) {
 				std::printf("    box centre %s half %s\n", v3(a.volume.center).c_str(), v3(a.volume.half).c_str());
 			} else {
 				std::printf("    polygon %zu points, floor %.2f height %.2f\n", a.volume.outline.size(),
 						double(a.volume.floor), double(a.volume.height));
+			}
+			if (a.state.sky) {
+				std::printf("    sky panorama %s alpha %s gradient %s\n", a.state.panorama.c_str(),
+						a.state.panorama_alpha.c_str(), a.state.gradient.c_str());
 			}
 		}
 		for (size_t i = 0; i < env.luts.size(); ++i) {

@@ -26,6 +26,7 @@ using LookVec3 = core::Vec3;
 using LookCubic = std::array<float, 4>;
 
 inline constexpr size_t kMaxVisualEnvironments = 64;
+inline constexpr std::array<const char *, 3> kSkyTextureSlots{ "panorama", "panorama_alpha", "gradient" };
 inline constexpr uint32_t kGradeLutSide = 32;
 inline constexpr uint32_t kHorizonWidth = 256;
 // STAND-IN: the static exposure estimate's reference albedo and sunlit share of the view.
@@ -217,6 +218,7 @@ struct LookFrame {
 	LookVec3 ambient_up{}, ambient_horizon{}, ambient_down{};
 	LookSkyLobe sun_lobe, back_lobe;
 	float sky_brightness = 1.0f, sky_rotation = 0.0f, uv_min_y = 0.0f, uv_max_y = 1.0f;
+	std::array<std::string, 3> sky_textures;
 	LookVec3 horizon{};
 	// STAND-IN: unit scales, zero ambient and exponent 1 where a level has no SkyComponentData or OutdoorLight data.
 	// Settle: the engine defaults of those fields read.

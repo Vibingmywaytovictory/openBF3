@@ -63,6 +63,7 @@ private:
 	void apply_shadows(const bf3::render::LookFrame &p_frame, const godot::Camera3D *p_camera);
 	godot::RID look_texture(const std::string &p_name) const;
 	void apply_sky(const bf3::render::LookSkyPass &p_pass, bool p_first);
+	void bind_sky_textures(const std::array<std::string, 3> &p_names);
 	std::shared_ptr<const bf3::render::LevelScenePlan> plan_;
 	godot::DirectionalLight3D *sun_ = nullptr;
 	godot::WorldEnvironment *world_ = nullptr;
@@ -78,7 +79,7 @@ private:
 	std::array<bool, 3> sky_bound_{};
 	bool custom_envmap_bound_ = false;
 	bool envmap_dirty_ = false;
-	const LevelUpload *upload_ = nullptr;
+	std::array<std::string, 3> sky_names_;	const LevelUpload *upload_ = nullptr;
 	godot::RID cloud_texture_;
 	bf3::render::LookVec3 cloud_light_{};
 	bf3::render::LookSkyPass sky_pass_;
