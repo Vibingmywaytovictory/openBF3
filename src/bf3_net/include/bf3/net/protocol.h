@@ -27,7 +27,7 @@
 
 namespace bf3::net {
 
-inline constexpr uint16_t kProtocolVersion = 27;
+inline constexpr uint16_t kProtocolVersion = 28;
 inline constexpr uint8_t kChannelUnreliable = 0;
 inline constexpr uint8_t kChannelReliable = 1;
 inline constexpr uint8_t kChannelBulk = 2;
@@ -1039,6 +1039,7 @@ struct TreeBreakWire {
 	sim::Vec3 point{};
 	sim::Vec3 impulse{};
 	uint8_t joint = 0;
+	bool collision = false;
 
 	bool operator==(const TreeBreakWire &) const = default;
 };
@@ -1055,6 +1056,8 @@ struct TreePartWire {
 
 struct TreeStates {
 	sim::Tick server_tick = 0;
+	uint32_t epoch = 0;
+	bool initial = false;
 	uint32_t first_break = 0;
 	std::vector<TreeBreakWire> breaks;
 	std::vector<TreePartWire> parts;

@@ -18,6 +18,7 @@ struct ServerTreeStats {
 	uint64_t uproots = 0;
 	uint64_t part_failures = 0;
 	uint64_t messages = 0;
+	uint64_t restarts = 0;
 };
 
 }

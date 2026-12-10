@@ -47,6 +47,7 @@ public:
 	std::optional<core::gameplay::TreeBreak> hit(size_t p_tree, const core::gameplay::TreeImpact &p_impact);
 	void step(sim::Tick p_tick);
 	void reset(size_t p_slot);
+	void restart();
 	std::vector<TreeMessage> messages(size_t p_slot, sim::Tick p_tick);
 
 	std::optional<size_t> tree_of(uint32_t p_object) const;
@@ -80,6 +81,7 @@ private:
 	};
 	struct Viewer {
 		uint32_t sent = 0;
+		uint32_t epoch = 0;
 		bool posed = false;
 	};
 	struct Stump {
@@ -114,6 +116,7 @@ private:
 	std::vector<Viewer> viewers_;
 	std::vector<uint32_t> movers_;
 	uint32_t next_part_ = 0;
+	uint32_t epoch_ = 0;
 	sim::Tick last_step_ = 0;
 	ServerTreeStats stats_;
 };

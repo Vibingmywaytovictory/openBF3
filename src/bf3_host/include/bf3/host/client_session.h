@@ -330,6 +330,8 @@ struct PresentationFrame {
 	std::array<uint8_t, sim::weapons::kMaxWeaponSlots> own_variants{};
 	uint16_t deployable_count = 0;
 	std::array<net::DeployableWire, kMaxPresentedDeployables> deployables{};
+	uint32_t tree_epoch = 0;
+	uint32_t tree_break_replayed = 0;
 	uint32_t tree_break_total = 0;
 	std::array<net::TreeBreakWire, kMaxPresentedTreeBreaks> tree_breaks{};
 	uint64_t tree_part_total = 0;

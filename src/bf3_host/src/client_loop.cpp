@@ -253,7 +253,7 @@ void ClientLoop::iterate() {
 			hold(std::move(d), now);
 		}
 	}
-	trees.apply(match.tree_breaks());
+	trees.apply(match.tree_breaks(), match.tree_epoch());
 	link.send_requests(now);
 	send_load_report(now);
 	send_prepare_report(now);

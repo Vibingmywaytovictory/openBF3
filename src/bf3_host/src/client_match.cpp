@@ -166,16 +166,28 @@ void ClientMatch::combat(const net::CombatEvents &p_events, bool p_have_own, uin
 	}
 }
 
-// WHY: the break list only grows and arrives in order, so a message starting past the list's end is a lost one and a
-// message starting inside it repeats what is known.
+// WHY: the break list only grows within an epoch and arrives in order, so a message starting past the list's end is a
+// lost one and a message starting inside it repeats what is known; a later epoch starts the list again.
+// SOURCE: notes R17-VG-reset R3 and R4 with its checker: the breaks of a joiner's initial state are replayed.
 void ClientMatch::tree_states(const net::TreeStates &p_message) {
 	++tree_messages_;
+	if (p_message.epoch < tree_epoch_) {
+		return;
+	}
+	if (p_message.epoch > tree_epoch_) {
+		tree_epoch_ = p_message.epoch;
+		tree_breaks_.clear();
+		tree_replayed_ = 0;
+	}
 	if (p_message.first_break > tree_breaks_.size()) {
 		++bad_tree_messages_;
 		return;
 	}
 	for (size_t k = tree_breaks_.size() - p_message.first_break; k < p_message.breaks.size(); ++k) {
 		tree_breaks_.push_back(p_message.breaks[k]);
+	}
+	if (p_message.initial) {
+		tree_replayed_ = std::max(tree_replayed_, uint32_t(p_message.first_break + p_message.breaks.size()));
 	}
 	for (const net::TreePartWire &p : p_message.parts) {
 		tree_parts_[tree_part_total_ % kMaxPresentedTreeParts] = p;
@@ -261,6 +273,8 @@ void ClientMatch::publish(PresentationFrame &r_frame, bool p_have_own, uint32_t 
 	r_frame.squad_orders = orders_;
 	r_frame.deployable_count = uint16_t(std::min(deployables_.size(), r_frame.deployables.size()));
 	std::copy_n(deployables_.begin(), r_frame.deployable_count, r_frame.deployables.begin());
+	r_frame.tree_epoch = tree_epoch_;
+	r_frame.tree_break_replayed = tree_replayed_;
 	r_frame.tree_break_total = uint32_t(tree_breaks_.size());
 	for (size_t i = tree_breaks_.size() > kMaxPresentedTreeBreaks ? tree_breaks_.size() - kMaxPresentedTreeBreaks : 0;
 			i < tree_breaks_.size(); ++i) {

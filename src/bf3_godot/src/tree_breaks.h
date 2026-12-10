@@ -28,6 +28,7 @@ struct TreeBreakStats {
 	uint64_t poses = 0;
 	uint64_t unknown = 0;
 	uint64_t bends = 0;
+	uint64_t restores = 0;
 	float largest_tilt_degrees = 0.0f;
 };
 
@@ -58,6 +59,7 @@ private:
 	};
 
 	void apply(const bf3::net::TreeBreakWire &p_wire, bf3::render::TreeForest &r_forest);
+	void restore(bf3::render::TreeForest &r_forest);
 	Part *find(uint32_t p_object, uint32_t p_node);
 
 	const bf3::render::LevelTrees *trees_ = nullptr;
@@ -66,6 +68,7 @@ private:
 	std::vector<Part> parts_;
 	uint32_t breaks_taken_ = 0;
 	uint64_t poses_taken_ = 0;
+	uint32_t epoch_ = 0;
 	TreeBreakStats stats_;
 };
 

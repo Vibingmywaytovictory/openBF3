@@ -24,6 +24,8 @@ public:
 	void deployables(const net::Deployables &p_message);
 	void tree_states(const net::TreeStates &p_message);
 	std::span<const net::TreeBreakWire> tree_breaks() const { return tree_breaks_; }
+	uint32_t tree_epoch() const { return tree_epoch_; }
+	uint32_t tree_replayed() const { return tree_replayed_; }
 	void restrict(sim::Command &r_command);
 	bool unspawned(sim::Tick p_tick, bool p_have_own, sim::Tick p_life_spawn_tick);
 	void publish(PresentationFrame &r_frame, bool p_have_own, uint32_t p_own_life) const;
@@ -44,6 +46,8 @@ private:
 	SquadOrders orders_{};
 	std::vector<net::DeployableWire> deployables_;
 	std::vector<net::TreeBreakWire> tree_breaks_;
+	uint32_t tree_epoch_ = 0;
+	uint32_t tree_replayed_ = 0;
 	uint64_t tree_part_total_ = 0;
 	std::array<net::TreePartWire, kMaxPresentedTreeParts> tree_parts_{};
 	uint64_t tree_messages_ = 0;

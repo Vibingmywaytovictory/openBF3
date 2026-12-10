@@ -11753,7 +11753,7 @@ TEST_SUITE("host-trees-game") {
 	// SOURCE: notes R13-VG-nodes N1 and N4: a hull meeting a tree above multiplier x m x s x 0.0005 = 2 breaks it.
 	TEST_CASE("host.trees.game: on MP_007, after an in-place round restart rebuilds the vehicle world, a peer drives a "
 			  "tank into a tree, whose collision through the server's vehicle contacts breaks it while the tank drives "
-			  "on; after a second restart the tank drives through the broken trunk's place; another tank's shell "
+			  "on; after a second restart the tree stands whole and the tank breaks it again; another tank's shell "
 			  "passes through a beech's trunk") {
 		tdm::TdmLevel *level = tdm::load_conquest_level_once();
 		if (level == nullptr) {
@@ -11983,18 +11983,16 @@ TEST_SUITE("host-trees-game") {
 		CHECK(std::find(breakable.begin(), breakable.end(), uint32_t(rammed->node)) != breakable.end());
 		CHECK(past_first > 4.0f);
 
-		// STAND-IN: the tree broken in the last round is still broken, as GameServer::restart_round keeps breaks.
-		// Settle: as at GameServer::restart_round.
+		// INFERRED: a restart stands for BF3's, which re-creates the level's trees, so the tank breaks the tree again.
+		// Settle: notes R17-VG-reset Not found (a BF3 restart reloads the level or resets in place).
 		REQUIRE(restart());
 		REQUIRE(board());
 		const float through = ram(first);
 		const host::ServerTreeStats s2 = m->server.stats().trees;
-		std::printf("host.trees.game: after a second restart the vehicle drove %.1f m past the broken tree %zu's "
-					"trunk, %llu breaks\n",
+		std::printf("host.trees.game: after a second restart the vehicle drove %.1f m past tree %zu, %llu breaks\n",
 				double(through), first, (unsigned long long)(s2.breaks - s1.breaks));
 		CHECK(through > 4.0f);
-		CHECK(s2.breaks == s1.breaks);
-		CHECK(seen.count(first_object, net::TreeBreakKind::Break) == 1u);
+		CHECK(s2.breaks == s1.breaks + 1u);
 
 		REQUIRE(leave());
 		for (sim::Tick k = 0; k < kUseGap; ++k) {

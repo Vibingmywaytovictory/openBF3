@@ -21,7 +21,7 @@ class ClientTreeCollision {
 public:
 	void configure(std::shared_ptr<const core::gameplay::LevelTrees> p_trees, const sim::StaticWorldShapes *p_shapes);
 	void attach(sim::CollisionWorld *p_world, sim::VehicleWorld *p_vehicles);
-	void apply(std::span<const net::TreeBreakWire> p_breaks);
+	void apply(std::span<const net::TreeBreakWire> p_breaks, uint32_t p_epoch = 0);
 
 	const std::shared_ptr<sim::StaticDrops> &drops() const { return drops_; }
 	size_t applied() const { return applied_; }
@@ -40,6 +40,7 @@ private:
 	sim::CollisionWorld *world_ = nullptr;
 	sim::VehicleWorld *vehicles_ = nullptr;
 	size_t applied_ = 0;
+	uint32_t epoch_ = 0;
 };
 
 }

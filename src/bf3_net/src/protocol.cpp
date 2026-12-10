@@ -2269,11 +2269,13 @@ template <class A, MaybeConst<TreeBreakWire> W> void serialize(A &r_a, W &r_w) {
 	r_a.bits(r_w.node, 8);
 	r_a.bits(r_w.kind, 2);
 	r_a.bits(r_w.joint, 8);
+	r_a.bits(r_w.collision, 1);
 	vec3(r_a, r_w.point);
 	vec3(r_a, r_w.impulse);
 	r_a.check("tree break out of range", [&] {
 		return r_w.node != 0 && in_world(r_w.point) && in_world(r_w.impulse) &&
-				(r_w.kind == TreeBreakKind::Split) == (r_w.joint != 0);
+				(r_w.kind == TreeBreakKind::Split) == (r_w.joint != 0) &&
+				(!r_w.collision || r_w.kind == TreeBreakKind::Rip);
 	});
 }
 
@@ -2306,6 +2308,8 @@ const size_t kTreePartBits = count_bits([](auto &r_a) {
 
 template <class A, MaybeConst<TreeStates> M> void serialize(A &r_a, M &r_m) {
 	r_a.bits(r_m.server_tick, 32);
+	r_a.bits(r_m.epoch, 32);
+	r_a.bits(r_m.initial, 1);
 	r_a.bits(r_m.first_break, 32);
 	uint64_t breaks = r_m.breaks.size();
 	uint64_t parts = r_m.parts.size();

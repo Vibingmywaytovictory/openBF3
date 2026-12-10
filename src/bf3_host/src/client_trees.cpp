@@ -15,6 +15,7 @@ void ClientTreeCollision::configure(
 	tree_of_object_.clear();
 	drops_->clear();
 	applied_ = 0;
+	epoch_ = 0;
 	if (trees_ == nullptr) {
 		return;
 	}
@@ -60,7 +61,21 @@ void ClientTreeCollision::attach(sim::CollisionWorld *p_world, sim::VehicleWorld
 	}
 }
 
-void ClientTreeCollision::apply(std::span<const net::TreeBreakWire> p_breaks) {
+// INFERRED: a new tree epoch, a round restart, stands every tree whole again (notes R17-VG-reset R1). Settle: notes
+// R17-VG-reset Not found (a BF3 restart reloads or resets in place).
+void ClientTreeCollision::apply(std::span<const net::TreeBreakWire> p_breaks, uint32_t p_epoch) {
+	if (p_epoch != epoch_) {
+		epoch_ = p_epoch;
+		applied_ = 0;
+		drops_->clear();
+		for (size_t t = 0; t < damage_.size(); ++t) {
+			clear_stump(t);
+			if (damage_[t]) {
+				const gp::TreePlacement &placed = trees_->trees[t];
+				damage_[t].emplace(trees_->rigs[placed.rig], *trees_->breaks[placed.rig], placed.transform);
+			}
+		}
+	}
 	for (; applied_ < p_breaks.size(); ++applied_) {
 		const net::TreeBreakWire &w = p_breaks[applied_];
 		const auto it = tree_of_object_.find(w.object);

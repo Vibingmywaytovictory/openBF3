@@ -493,6 +493,24 @@ void TreeForest::uproot_tree(size_t p_tree) {
 	}
 }
 
+// INFERRED: a restored tree is whole, its simulation set up afresh, as only re-created trees are whole (notes
+// R17-VG-reset R1). Settle: notes R17-VG-reset Not found (a BF3 restart reloads or resets in place).
+void TreeForest::restore() {
+	for (size_t t = 0; t < trees_.size(); ++t) {
+		if (drives_[t].empty() && uprooted_[t] == 0) {
+			continue;
+		}
+		if (!drives_[t].empty()) {
+			cull_[t].half_diagonal -= 2.0f * bounds_[t].half_diagonal;
+		}
+		drives_[t].clear();
+		uprooted_[t] = 0;
+		if (states_[t].sim != nullptr) {
+			free_simulation(states_[t]);
+		}
+	}
+}
+
 void TreeForest::drive_tree(size_t p_tree, uint32_t p_node, const Transform &p_frame) {
 	if (p_tree >= trees_.size()) {
 		return;

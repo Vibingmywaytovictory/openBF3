@@ -506,8 +506,10 @@ void ServerTrees::rip(size_t p_entry, bool p_collision) {
 	++stats_.rips;
 	stats_.collision_rips += p_collision ? 1 : 0;
 	const gp::TreeDamage &tree = *damage_[e.tree];
-	wires_.push_back(net::TreeBreakWire{ uint32_t(trees_->objects[e.tree]), uint8_t(e.node), net::TreeBreakKind::Rip,
-			tree.placement().trans, sim::Vec3{} });
+	net::TreeBreakWire w{ uint32_t(trees_->objects[e.tree]), uint8_t(e.node), net::TreeBreakKind::Rip,
+		tree.placement().trans, sim::Vec3{} };
+	w.collision = p_collision;
+	wires_.push_back(w);
 }
 
 // SOURCE: notes R13-VG-nodes N5 and R15-VG-split S6: an uprooted tree loses its stump part and its collision.
@@ -571,6 +573,33 @@ void ServerTrees::reset(size_t p_slot) {
 	}
 }
 
+// INFERRED: a round restart stands every tree whole again, as BF3 repairs no live tree and only re-created trees are
+// whole (notes R17-VG-reset R1). Settle: notes R17-VG-reset Not found (a BF3 restart reloads or resets in place).
+void ServerTrees::restart() {
+	if (!on()) {
+		return;
+	}
+	for (const Entry &e : entries_) {
+		parts_->remove(e.part);
+	}
+	for (size_t t = 0; t < damage_.size(); ++t) {
+		clear_stump(t);
+		if (damage_[t]) {
+			const gp::TreePlacement &placed = trees_->trees[t];
+			damage_[t].emplace(trees_->rigs[placed.rig], *trees_->breaks[placed.rig], placed.transform);
+		}
+	}
+	drops_->clear();
+	entries_.clear();
+	wires_.clear();
+	for (Viewer &v : viewers_) {
+		v.sent = 0;
+		v.posed = false;
+	}
+	++epoch_;
+	++stats_.restarts;
+}
+
 std::optional<sim::TreePartPose> ServerTrees::part_pose(size_t p_entry) const {
 	if (!on() || p_entry >= entries_.size() || entries_[p_entry].ripped) {
 		return std::nullopt;
@@ -605,6 +634,8 @@ std::vector<TreeMessage> ServerTrees::messages(size_t p_slot, sim::Tick p_tick) 
 		return out;
 	}
 	Viewer &v = viewers_[p_slot];
+	// SOURCE: notes R17-VG-reset R3 with its checker: a viewer's first message is its initial state, which it replays.
+	const bool initial = !v.posed;
 	std::vector<net::TreePartWire> parts;
 	for (const Entry &e : entries_) {
 		if (!e.ripped && (e.moved || !v.posed)) {
@@ -613,9 +644,12 @@ std::vector<TreeMessage> ServerTrees::messages(size_t p_slot, sim::Tick p_tick) 
 	}
 	v.posed = true;
 	size_t part = 0;
-	while (v.sent < wires_.size() || part < parts.size()) {
+	// WHY: a viewer behind the tree epoch is sent one message even when nothing broke, so it stands its trees again.
+	while (v.sent < wires_.size() || part < parts.size() || v.epoch != epoch_) {
 		net::TreeStates m;
 		m.server_tick = p_tick;
+		m.epoch = epoch_;
+		m.initial = initial;
 		m.first_break = v.sent;
 		const size_t breaks = std::min(wires_.size() - v.sent, net::kMaxTreeBreaksPerMessage);
 		m.breaks.assign(wires_.begin() + v.sent, wires_.begin() + v.sent + breaks);
@@ -623,8 +657,9 @@ std::vector<TreeMessage> ServerTrees::messages(size_t p_slot, sim::Tick p_tick) 
 		const size_t count = std::min(parts.size() - part, net::kMaxTreePartsPerMessage);
 		m.parts.assign(parts.begin() + part, parts.begin() + part + count);
 		part += count;
-		const bool reliable = !m.breaks.empty() ||
+		const bool reliable = !m.breaks.empty() || v.epoch != epoch_ ||
 				std::any_of(m.parts.begin(), m.parts.end(), [](const net::TreePartWire &p_w) { return p_w.settled; });
+		v.epoch = epoch_;
 		out.push_back(TreeMessage{ net::encode_tree_states(m), reliable });
 		++stats_.messages;
 	}

@@ -2188,12 +2188,12 @@ void append_v2_samples(std::vector<std::pair<std::string, std::vector<uint8_t>>>
 
 TEST_SUITE("net-proto") {
 	TEST_CASE("proto v2: version, message types and the bounds") {
-		CHECK(net::kProtocolVersion == 27);
+		CHECK(net::kProtocolVersion == 28);
 		for (const uint8_t t : { uint8_t(3), uint8_t(4), uint8_t(23), uint8_t(24) }) {
 			CHECK(net::peek_type(std::span<const uint8_t>(&t, 1)).has_value());
 		}
-		CHECK(net::Hello{}.protocol == 27);
-		CHECK(net::MatchInfo{}.protocol == 27);
+		CHECK(net::Hello{}.protocol == 28);
+		CHECK(net::MatchInfo{}.protocol == 28);
 	}
 
 	TEST_CASE("proto v2: MatchInfo, Spawned, KitSelect and the new Debug kinds round trip; out-of-range values are refused") {
@@ -4245,13 +4245,16 @@ void append_v4_samples(std::vector<std::pair<std::string, std::vector<uint8_t>>>
 	r_out.emplace_back("FocusPointRequest", net::encode_focus_point_request({ 3 }));
 	net::TreeStates ts;
 	ts.server_tick = 9000;
+	ts.epoch = 2;
+	ts.initial = true;
 	ts.first_break = 2;
 	ts.breaks.push_back({ 1234, 3, net::TreeBreakKind::Break, { 10.0f, 20.0f, 30.0f }, { 4000.0f, 0.0f, 0.0f } });
 	ts.breaks.push_back({ 77, 7, net::TreeBreakKind::Rip, { -5.0f, 1.0f, 2.0f }, {} });
+	ts.breaks.back().collision = true;
 	ts.breaks.push_back({ 1234, 3, net::TreeBreakKind::Split, { 12.0f, 20.0f, 30.0f }, {}, 7 });
 	ts.breaks.push_back({ 1234, 1, net::TreeBreakKind::Uproot, { 10.0f, 19.0f, 30.0f }, {} });
 	ts.parts.push_back({ 1234, 3, true, { 11.0f, 20.5f, 30.0f }, { 0.0f, 0.0f, 0.70710677f, 0.70710677f } });
-	r_out.emplace_back("TreeStates (v25)", net::encode_tree_states(ts));
+	r_out.emplace_back("TreeStates (v27)", net::encode_tree_states(ts));
 }
 
 std::optional<std::string> decode_kick_v3(std::span<const uint8_t> p_bytes) {
@@ -4577,7 +4580,7 @@ TEST_SUITE("net-proto") {
 		const std::vector<uint8_t> bytes = net::encode_kick(kick);
 		const std::optional<std::string> v3 = decode_kick_v3(bytes);
 		REQUIRE(v3.has_value());
-		CHECK(*v3 == "protocol 3 (server 27)");
+		CHECK(*v3 == "protocol 3 (server 28)");
 		auto v4 = net::decode_kick(bytes);
 		REQUIRE(v4);
 		CHECK(v4->code == net::KickReason::Protocol);
@@ -5020,21 +5023,25 @@ TEST_SUITE("net-proto") {
 			{ "SpawnAnswer (v11)", 3, 0x4e7b94181d5e21b6ull, 0 },
 			{ "VehicleStates (v14)", 204, 0x1b1cac09e262c3daull, 0 },
 			{ "FocusPointRequest", 3, 0x600bbe1827622586ull, 0 },
-			{ "TreeStates (v25)", 166, 0xa62cf349e0fb1656ull, 0 },
+			{ "TreeStates (v27)", 170, 0x1393130ae1141589ull, 0 },
 		};
 		check_golden(samples, kPins);
 	}
 
-	TEST_CASE("proto v25: TreeStates round-trips its breaks, rips, splits, uproots and part poses; a node 0, a split "
-			  "without its joint or a joint off a split, a position out of the world, a rotation past unit and counts "
-			  "over the bounds are refused") {
+	TEST_CASE(
+			"proto v27: TreeStates round-trips its epoch, initial-state bit, breaks, rips with their collision bit, "
+			"splits, uproots and part poses; a node 0, a split without its joint or a joint off a split, a collision "
+			"bit off a rip, a position out of the world, a rotation past unit and counts over the bounds are refused") {
 		net::TreeStates m;
 		m.server_tick = 7;
+		m.epoch = 3;
+		m.initial = true;
 		m.first_break = 40;
 		for (uint32_t i = 0; i < net::kMaxTreeBreaksPerMessage; ++i) {
 			const net::TreeBreakKind kind = net::TreeBreakKind(i % 4);
 			m.breaks.push_back({ 100000 + i, uint8_t(1 + i % 30), kind, { float(i), 5.0f, -float(i) },
 					{ 150.0f, 0.0f, float(i) }, uint8_t(kind == net::TreeBreakKind::Split ? 2 + i % 30 : 0) });
+			m.breaks.back().collision = kind == net::TreeBreakKind::Rip && (i & 4) != 0;
 		}
 		for (uint32_t i = 0; i < net::kMaxTreePartsPerMessage; ++i) {
 			m.parts.push_back({ 200 + i, 3, (i & 1) != 0, { 1.0f, float(i), 2.0f }, { 0.0f, 0.6f, 0.0f, 0.8f } });
@@ -5044,6 +5051,8 @@ TEST_SUITE("net-proto") {
 		const auto d = net::decode_tree_states(bytes);
 		REQUIRE(d.ok());
 		CHECK(d->server_tick == 7u);
+		CHECK(d->epoch == 3u);
+		CHECK(d->initial);
 		CHECK(d->first_break == 40u);
 		CHECK(d->breaks == m.breaks);
 		CHECK(d->parts == m.parts);
@@ -5063,6 +5072,11 @@ TEST_SUITE("net-proto") {
 			r.breaks[0].joint = 7;
 		}));
 		CHECK(bad([](net::TreeStates &r) { r.parts[0].node = 0; }));
+		CHECK(bad([](net::TreeStates &r) { r.breaks[0].collision = true; }));
+		CHECK_FALSE(bad([](net::TreeStates &r) {
+			r.breaks[0].kind = net::TreeBreakKind::Rip;
+			r.breaks[0].collision = true;
+		}));
 		CHECK(bad([](net::TreeStates &r) { r.breaks[0].point[0] = 2e6f; }));
 		CHECK(bad([](net::TreeStates &r) { r.parts[0].position[1] = std::numeric_limits<float>::quiet_NaN(); }));
 		CHECK(bad([](net::TreeStates &r) { r.parts[0].rotation[3] = 1.5f; }));
@@ -5102,7 +5116,7 @@ TEST_SUITE("net-proto") {
 		CHECK(bad([](net::Deployables &r) { r.removed[0] = 0; }));
 		CHECK(bad([](net::Deployables &r) { r.removed.assign(net::kMaxDeployablesPerMessage + 1, 4); }));
 		CHECK(net::peek_type(net::encode_deployables(m)) == net::MessageType::Deployables);
-		CHECK(net::kProtocolVersion == 27);
+		CHECK(net::kProtocolVersion == 28);
 	}
 
 	TEST_CASE("proto v9: spot and order requests, spot states and order notices round-trip and refuse what is out of "
@@ -5167,7 +5181,7 @@ TEST_SUITE("net-proto") {
 		CHECK_FALSE(net::decode_order_notice(net::encode_order_notice({ cm::OrderType::Count, 1 })).ok());
 		CHECK(net::peek_type(net::encode_order_notice({ cm::OrderType::RequestAmmo, 1 })) ==
 				net::MessageType::OrderNotice);
-		CHECK(net::kProtocolVersion == 27);
+		CHECK(net::kProtocolVersion == 28);
 	}
 
 	TEST_CASE("proto v11: ConquestState carries tickets, bleed, every capture point, the own return tick and the "
@@ -5215,7 +5229,7 @@ TEST_SUITE("net-proto") {
 		CHECK_FALSE(net::spawn_choice_is_flag(uint8_t(net::kSpawnChoiceFlag + net::kMaxConquestPoints)));
 		CHECK_FALSE(net::spawn_choice_is_flag(net::kSpawnChoiceBeacon));
 		CHECK_FALSE(net::spawn_choice_is_flag(4));
-		CHECK(net::kProtocolVersion == 27);
+		CHECK(net::kProtocolVersion == 28);
 	}
 
 	TEST_CASE("proto: golden bytes of the encoders' clamp, cut and drop paths") {

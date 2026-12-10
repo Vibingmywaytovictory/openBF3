@@ -27,6 +27,7 @@ void TreeBreaks::reset(const render::LevelTrees *p_trees) {
 	parts_.clear();
 	breaks_taken_ = 0;
 	poses_taken_ = 0;
+	epoch_ = 0;
 	if (trees_ == nullptr) {
 		return;
 	}
@@ -115,7 +116,21 @@ void TreeBreaks::apply(const bf3::net::TreeBreakWire &p_wire, render::TreeForest
 	++stats_.breaks;
 }
 
+// INFERRED: a new tree epoch, a round restart, stands every tree whole again, as only re-created trees are whole
+// (notes R17-VG-reset R1). Settle: notes R17-VG-reset Not found (a BF3 restart reloads or resets in place).
+void TreeBreaks::restore(render::TreeForest &r_forest) {
+	r_forest.restore();
+	nodes_.clear();
+	parts_.clear();
+	breaks_taken_ = 0;
+	++stats_.restores;
+}
+
 void TreeBreaks::take(const bf3::host::PresentationFrame &p_frame, render::TreeForest &r_forest) {
+	if (p_frame.tree_epoch != epoch_) {
+		restore(r_forest);
+		epoch_ = p_frame.tree_epoch;
+	}
 	const uint32_t total = p_frame.tree_break_total;
 	const uint32_t oldest =
 			total > bf3::host::kMaxPresentedTreeBreaks ? total - uint32_t(bf3::host::kMaxPresentedTreeBreaks) : 0u;

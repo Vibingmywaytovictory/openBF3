@@ -227,6 +227,7 @@ public:
 	void rip_tree(size_t p_tree, uint32_t p_node);
 	void split_tree(size_t p_tree, uint32_t p_base, uint32_t p_joint);
 	void uproot_tree(size_t p_tree);
+	void restore();
 	void drive_tree(size_t p_tree, uint32_t p_node, const core::Transform &p_frame);
 	void bend_tree(size_t p_tree, float p_magnitude, const core::Vec3 &p_direction);
 	std::optional<size_t> tree_at(const core::Vec3 &p_point) const;
