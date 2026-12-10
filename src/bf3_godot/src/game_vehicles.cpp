@@ -9,6 +9,7 @@
 #include "bf3/host/level_load.h"
 #include "bf3/host/vehicle_hud_flow.h"
 #include "bf3/present/vehicle_wheels.h"
+#include "bf3/render/look_environment.h"
 #include "bf3/render/viewmodel_set.h"
 
 #include <godot_cpp/classes/mesh_instance3d.hpp>
@@ -21,6 +22,8 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <map>
+#include <optional>
 #include <set>
 #include <span>
 
@@ -134,8 +137,16 @@ core::Status GameVehicles::load(const GameLoadInputs &p_in) {
 			specs.push_back(render::VehicleMeshSpec{ w->blueprint, w->mesh, {} });
 		}
 	}
-	core::Result<std::unique_ptr<render::VehicleMeshSet>> set =
-			render::load_vehicle_meshes(p_in.db->level->db(), p_in.db->level->mount(), specs, p_in.cache);
+	std::optional<render::LookEnvState> look;
+	if (p_in.db->world != nullptr) {
+		core::Result<render::LookEnvironment> env =
+				render::read_look_environment(p_in.db->level->db(), *p_in.db->world);
+		if (env) {
+			look = std::move(env->base);
+		}
+	}
+	core::Result<std::unique_ptr<render::VehicleMeshSet>> set = render::load_vehicle_meshes(
+			p_in.db->level->db(), p_in.db->level->mount(), specs, p_in.cache, look ? &*look : nullptr);
 	if (!set) {
 		return set.error();
 	}
@@ -164,7 +175,21 @@ bool GameVehicles::build(Node3D *p_parent, std::string *r_error) {
 		textures[p_name] = tex;
 		return tex;
 	};
-	VehicleLooks vehicle_looks(find_texture);
+	std::map<std::string, Ref<Texture>> cubes;
+	const auto find_cube = [&](const std::string &p_name) -> Ref<Texture> {
+		const auto it = cubes.find(p_name);
+		if (it != cubes.end()) {
+			return it->second;
+		}
+		const render::PreparedTexture *t = set_->texture(p_name);
+		Ref<Texture> cube;
+		if (t != nullptr) {
+			cube = make_cubemap(*t);
+		}
+		cubes[p_name] = cube;
+		return cube;
+	};
+	VehicleLooks vehicle_looks(find_texture, find_cube);
 	const auto make_parts = [&](const render::VehicleMeshKind *mk, const std::vector<int8_t> &wheel_of,
 									const host::LevelVehicleKind *p_kind, std::vector<Part> &r_parts) {
 		for (size_t p = 0; p < mk->parts.size(); ++p) {
@@ -200,6 +225,7 @@ bool GameVehicles::build(Node3D *p_parent, std::string *r_error) {
 						++stats_.blended_surfaces;
 					} else {
 						++stats_.lit_surfaces;
+						stats_.forward_surfaces += look != nullptr && look->graph && look->shader_transparent ? 1u : 0u;
 						stats_.light_pass_surfaces += carries_light_pass(m) ? 1u : 0u;
 						stats_.object_probe_surfaces += takes_object_probe(m) ? 1u : 0u;
 					}

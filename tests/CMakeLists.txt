@@ -1566,28 +1566,28 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
     openbf3_godot_row(godot.gadgets_draw godot_gadgets_draw.cmake WINDOW TIMEOUT 120)
     openbf3_godot_row(godot.vault_run godot_vault_run.cmake WINDOW TIMEOUT 180)
     openbf3_godot_row(godot.vehicle_drive godot_vehicle_drive.cmake WINDOW TIMEOUT 180 ARGS -DZOOM=1
-        -DPROGRAM_MATERIALS=287 -DLOOK_MATERIALS=11)
+        -DPROGRAM_MATERIALS=320 -DLOOK_MATERIALS=5)
     openbf3_godot_row(godot.vehicle_drive.lag godot_vehicle_drive.cmake WINDOW TIMEOUT 180 ARGS -DNETSIM=lat=50
-        -DPROGRAM_MATERIALS=287 -DLOOK_MATERIALS=11)
+        -DPROGRAM_MATERIALS=320 -DLOOK_MATERIALS=5)
     openbf3_godot_row(godot.vehicle_drive.audio godot_vehicle_drive.cmake WINDOW TIMEOUT 180 ARGS -DAUDIO=1
-        -DPROGRAM_MATERIALS=287 -DLOOK_MATERIALS=11)
+        -DPROGRAM_MATERIALS=320 -DLOOK_MATERIALS=5)
     openbf3_godot_row(godot.vehicle_drive.audio_window godot_vehicle_drive.cmake WINDOW TIMEOUT 180 ARGS -DAUDIO=1
-        -DAUDIO_WINDOW=1 -DPROGRAM_MATERIALS=287 -DLOOK_MATERIALS=11)
+        -DAUDIO_WINDOW=1 -DPROGRAM_MATERIALS=320 -DLOOK_MATERIALS=5)
     openbf3_godot_row(godot.vehicle_drive.ifv godot_vehicle_drive.cmake WINDOW TIMEOUT 240 ARGS -DIFV=1
-        -DPROGRAM_MATERIALS=476 -DLOOK_MATERIALS=27)
+        -DPROGRAM_MATERIALS=550 -DLOOK_MATERIALS=5)
     openbf3_godot_row(godot.vehicle_drive.tank_audio godot_vehicle_drive.cmake WINDOW TIMEOUT 180 ARGS -DZOOM=1 -DAUDIO=1
-        -DPROGRAM_MATERIALS=287 -DLOOK_MATERIALS=11)
+        -DPROGRAM_MATERIALS=320 -DLOOK_MATERIALS=5)
     set_tests_properties(godot.vehicle_drive.tank_audio PROPERTIES RUN_SERIAL TRUE)
     openbf3_godot_row(godot.vehicle_drive.boost godot_vehicle_drive.cmake WINDOW TIMEOUT 180 ARGS -DZOOM=1 -DBOOST=1
-        -DPROGRAM_MATERIALS=287 -DLOOK_MATERIALS=11)
+        -DPROGRAM_MATERIALS=320 -DLOOK_MATERIALS=5)
     set_tests_properties(godot.vehicle_drive.boost PROPERTIES RUN_SERIAL TRUE)
     # WHY: it loads MP_007 in a window and plays the Growler row's whole ride (enter, drive, seats, exit, fire) in the
     # VDV buggy, so the drawn wheel roll is read on a second wheeled kind.
     openbf3_godot_row(godot.vehicle_drive.buggy godot_vehicle_drive.cmake WINDOW TIMEOUT 180 ARGS -DBUGGY=1
-        -DPROGRAM_MATERIALS=287 -DLOOK_MATERIALS=11)
+        -DPROGRAM_MATERIALS=320 -DLOOK_MATERIALS=5)
     set_tests_properties(godot.vehicle_drive.buggy PROPERTIES RUN_SERIAL TRUE)
     openbf3_godot_row(godot.vehicle_drive.commander godot_vehicle_drive.cmake WINDOW TIMEOUT 200 ARGS -DZOOM=1
-        -DCOMMANDER=1 -DPROGRAM_MATERIALS=289 -DLOOK_MATERIALS=11)
+        -DCOMMANDER=1 -DPROGRAM_MATERIALS=322 -DLOOK_MATERIALS=5)
     set_tests_properties(godot.vehicle_drive.commander PROPERTIES RUN_SERIAL TRUE)
     openbf3_cost(godot.vehicle_drive.commander 1 55)
     openbf3_cost(godot.vehicle_drive.buggy 1 35)

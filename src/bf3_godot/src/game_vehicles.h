@@ -63,6 +63,7 @@ struct GameVehiclesStats {
 	uint32_t light_pass_surfaces = 0;
 	uint32_t object_probe_surfaces = 0;
 	uint32_t blended_surfaces = 0;
+	uint32_t forward_surfaces = 0;
 };
 
 struct OwnVehicleSeat {

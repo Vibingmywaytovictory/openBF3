@@ -2,6 +2,7 @@
 
 #include "bf3/core/util/elapsed.h"
 #include "bf3/core/util/text.h"
+#include "bf3/render/look_environment.h"
 #include "bf3/render/mesh_cache.h"
 #include "bf3/render/slot_textures.h"
 
@@ -161,13 +162,16 @@ std::vector<int8_t> vehicle_wheel_parts(const VehicleMeshKind &p_kind, std::span
 }
 
 core::Result<std::unique_ptr<VehicleMeshSet>> load_vehicle_meshes(const core::EbxResolver &p_db,
-		const core::LevelMount &p_mount, std::span<const VehicleMeshSpec> p_specs, core::Cache *p_cache) {
+		const core::LevelMount &p_mount, std::span<const VehicleMeshSpec> p_specs, core::Cache *p_cache,
+		const LookEnvState *p_look) {
 	const auto start = std::chrono::steady_clock::now();
 	auto set = std::make_unique<VehicleMeshSet>();
 	const std::vector<std::string> databases = variation_database_names(p_mount);
 	std::unique_ptr<LookResolver> look = LookResolver::open(p_mount);
 	if (!look) {
 		set->notes.push_back("no level shader database: every vehicle slot is drawn opaque");
+	} else if (p_look != nullptr) {
+		look->set_sky_envmap(p_look->static_envmap);
 	}
 	for (const VehicleMeshSpec &spec : p_specs) {
 		const std::string what = "vehicle " + spec.blueprint;
@@ -218,6 +222,10 @@ core::Result<std::unique_ptr<VehicleMeshSet>> load_vehicle_meshes(const core::Eb
 			std::vector<LookMaterial> looks(materials->slots.size());
 			for (size_t i = 0; look && i < looks.size(); ++i) {
 				looks[i] = look->resolve(materials->slots[i], name, LookPrograms::Deferred);
+				for (const std::string &engine : p_look != nullptr ? bind_look_engine_constants(looks[i], *p_look)
+																   : std::vector<std::string>{}) {
+					set->notes.push_back(what + ": engine constant " + engine + " without a value");
+				}
 			}
 			kind.looks.push_back(std::move(looks));
 			kind.materials.push_back(std::move(*materials));

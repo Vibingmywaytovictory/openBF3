@@ -9,6 +9,7 @@
 #include "bf3/render/texture_prep.h"
 
 #include <godot_cpp/classes/array_mesh.hpp>
+#include <godot_cpp/classes/cubemap.hpp>
 #include <godot_cpp/classes/image_texture.hpp>
 #include <godot_cpp/classes/material.hpp>
 #include <godot_cpp/classes/skin.hpp>
@@ -31,6 +32,8 @@ godot::Quaternion to_godot(const bf3::anim::Quat &p_q);
 godot::Vector3 to_godot(const bf3::anim::Vec3 &p_v);
 
 godot::Ref<godot::ImageTexture> make_texture(const bf3::render::PreparedTexture &p_texture);
+
+godot::Ref<godot::Cubemap> make_cubemap(const bf3::render::PreparedTexture &p_texture);
 
 godot::Ref<godot::ArrayMesh> make_array_mesh(const bf3::render::PreparedMesh &p_mesh,
 		const std::function<godot::Ref<godot::Material>(const bf3::render::PreparedSurface &)> &p_material);

@@ -997,7 +997,7 @@ bool VehicleDriveRun::step(Bf3LevelSession &r_session, const VehicleDriveInputs 
 			const std::optional<GameVehicleView> view = p_in.vehicles->view(spawner_);
 			const Vector3 eye = p_in.camera != nullptr ? p_in.camera->get_global_position() : Vector3();
 			const float inside = view ? eye.distance_to(view->body.origin) : 1e9f;
-			const uint32_t glass = p_in.vehicles->stats().glass_surfaces;
+			const uint32_t glass = p_in.vehicles->stats().glass_surfaces + p_in.vehicles->stats().forward_surfaces;
 			row("first_person",
 					seat.has_value() && inside < 3.0f && (p_in.own_vm == nullptr || !p_in.own_vm->is_visible()) &&
 							glass > 0 && !mapper.weapons_allowed(),
@@ -1006,17 +1006,24 @@ bool VehicleDriveRun::step(Bf3LevelSession &r_session, const VehicleDriveInputs 
 							double(inside), p_in.own_vm != nullptr && p_in.own_vm->is_visible() ? "shown" : "hidden",
 							mapper.weapons_allowed() ? "live" : "off", unsigned(glass)));
 			const GameVehiclesStats looks = p_in.vehicles->stats();
-			row("light pass", looks.lit_surfaces > 0 && looks.light_pass_surfaces == looks.lit_surfaces,
-					fmt("%u of %u lit vehicle surfaces carry the light pass; %u blended surfaces "
-						"keep Godot's lighting",
-							looks.light_pass_surfaces, looks.lit_surfaces, looks.blended_surfaces));
+			// SOURCE: notes R17-EN-forward-programs F3 and F8: a blended surface's forward program carries no sun or
+			// local light, so it draws unlit through its own program instead of the light pass.
+			row("light pass",
+					looks.lit_surfaces > 0 && looks.blended_surfaces == 0 &&
+							looks.light_pass_surfaces + looks.forward_surfaces == looks.lit_surfaces,
+					fmt("%u of %u lit vehicle surfaces carry the light pass, %u draw their forward program; %u blended "
+						"surfaces keep Godot's lighting",
+							looks.light_pass_surfaces, looks.lit_surfaces, looks.forward_surfaces,
+							looks.blended_surfaces));
 			// WHY: see-through glass draws in the forward pass, which writes no target 3 (notes R15-EN-surfaces S10).
 			row("object probe",
-					looks.lit_surfaces > looks.glass_surfaces &&
-							looks.object_probe_surfaces + looks.glass_surfaces == looks.lit_surfaces,
-					fmt("%u of %u lit vehicle surfaces take the vehicle's probe in place of Godot's sky ambient, %u "
-						"see-through glass surfaces draw forward",
-							looks.object_probe_surfaces, looks.lit_surfaces, looks.glass_surfaces));
+					looks.lit_surfaces > looks.glass_surfaces + looks.forward_surfaces &&
+							looks.object_probe_surfaces + looks.glass_surfaces + looks.forward_surfaces ==
+									looks.lit_surfaces,
+					fmt("%u of %u lit vehicle surfaces take the vehicle's probe through target 3, %u see-through glass "
+						"surfaces and %u forward programs draw forward",
+							looks.object_probe_surfaces, looks.lit_surfaces, looks.glass_surfaces,
+							looks.forward_surfaces));
 			hud_row(p_in, seat->seat);
 			vehicle_screen_row(p_in, "growler_driver", "");
 			shoot(p_in, "vehicle_1p");

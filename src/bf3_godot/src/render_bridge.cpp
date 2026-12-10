@@ -15,6 +15,7 @@
 #include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <godot_cpp/variant/packed_vector3_array.hpp>
+#include <godot_cpp/variant/typed_array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include <algorithm>
@@ -123,6 +124,34 @@ Ref<ImageTexture> make_texture(const bf3::render::PreparedTexture &p_texture) {
 	}
 	ledger_texture("node", p_texture.name, p_texture.data.size());
 	return ImageTexture::create_from_image(image);
+}
+
+Ref<Cubemap> make_cubemap(const bf3::render::PreparedTexture &p_texture) {
+	if (p_texture.faces != bf3::render::kCubeFaces || p_texture.data.size() % p_texture.faces != 0) {
+		return Ref<Cubemap>();
+	}
+	const size_t face_bytes = p_texture.data.size() / p_texture.faces;
+	TypedArray<Image> images;
+	for (uint32_t f = 0; f < p_texture.faces; ++f) {
+		PackedByteArray bytes;
+		bytes.resize(int64_t(face_bytes));
+		std::memcpy(bytes.ptrw(), p_texture.data.data() + f * face_bytes, face_bytes);
+		const Ref<Image> image = Image::create_from_data(int32_t(p_texture.width), int32_t(p_texture.height),
+				p_texture.levels > 1, image_format(p_texture.format), bytes);
+		if (image.is_null() || image->is_empty()) {
+			UtilityFunctions::push_error(to_godot("[openbf3] cube texture " + p_texture.name + ": face " +
+					std::to_string(f) + " refused by Image::create_from_data"));
+			return Ref<Cubemap>();
+		}
+		images.push_back(image);
+	}
+	Ref<Cubemap> cube;
+	cube.instantiate();
+	if (cube->create_from_images(images) != OK) {
+		return Ref<Cubemap>();
+	}
+	ledger_texture("node", p_texture.name, p_texture.data.size());
+	return cube;
 }
 
 Ref<ArrayMesh> make_array_mesh(const bf3::render::PreparedMesh &p_mesh, const std::function<Ref<Material>(const PreparedSurface &)> &p_material) {

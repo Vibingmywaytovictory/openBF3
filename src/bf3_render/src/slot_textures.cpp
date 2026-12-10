@@ -55,7 +55,9 @@ std::vector<PreparedTexture> load_slot_textures(const core::LevelMount &p_mount,
 			errors[i] = tex.error().message;
 			return;
 		}
-		core::Result<PreparedTexture> p = prepare_texture(*tex, wanted[i].second);
+		core::Result<PreparedTexture> p = tex->texture.kind == core::res::TextureKind::Cube
+				? prepare_cube_texture(*tex, wanted[i].second)
+				: prepare_texture(*tex, wanted[i].second);
 		if (!p) {
 			errors[i] = p.error().message;
 			return;

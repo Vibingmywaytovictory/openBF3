@@ -18,8 +18,9 @@ namespace bf3::godot_side {
 class VehicleLooks {
 public:
 	using FindTexture = std::function<godot::Ref<godot::Texture2D>(const std::string &)>;
+	using FindCube = std::function<godot::Ref<godot::Texture>(const std::string &)>;
 
-	explicit VehicleLooks(FindTexture p_find);
+	explicit VehicleLooks(FindTexture p_find, FindCube p_find_cube = {});
 
 	godot::Ref<godot::Material> material(
 			const render::LookMaterial &p_look, const render::MaterialSlot &p_slot, bool p_has_tangents);
@@ -34,6 +35,7 @@ private:
 	godot::Ref<godot::Texture2D> zero_texture();
 
 	FindTexture find_;
+	FindCube find_cube_;
 	LookShaders look_shaders_;
 	std::map<const render::GraphProgram *, godot::Ref<godot::Shader>> program_shaders_;
 	godot::Ref<godot::Texture2D> zero_;

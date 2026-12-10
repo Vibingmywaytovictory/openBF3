@@ -16,7 +16,8 @@ using namespace godot;
 
 namespace bf3::godot_side {
 
-VehicleLooks::VehicleLooks(FindTexture p_find) : find_(std::move(p_find)) {}
+VehicleLooks::VehicleLooks(FindTexture p_find, FindCube p_find_cube) :
+		find_(std::move(p_find)), find_cube_(std::move(p_find_cube)) {}
 
 Ref<Shader> VehicleLooks::program_shader(const render::GraphProgram &p_program) {
 	Ref<Shader> &shader = program_shaders_[&p_program];
@@ -43,7 +44,7 @@ Ref<Material> VehicleLooks::slot_material(const render::MaterialSlot &p_slot, bo
 
 Ref<Material> VehicleLooks::material(
 		const render::LookMaterial &p_look, const render::MaterialSlot &p_slot, bool p_has_tangents) {
-	if (p_look.blend == render::LookBlend::Blend && !p_look.glass) {
+	if (p_look.blend == render::LookBlend::Blend && !p_look.glass && !p_look.graph) {
 		return Ref<Material>();
 	}
 	Ref<ShaderMaterial> m;
@@ -57,10 +58,18 @@ Ref<Material> VehicleLooks::material(
 		m->set_shader(program_shader(*p_look.graph));
 		for (size_t t = 0; t < program.textures.size() && t < p_look.graph_textures.size(); ++t) {
 			const std::string &name = p_look.graph_textures[t];
+			const godot::String uniform = to_godot("t" + std::to_string(program.textures[t]));
+			if (std::find(program.cubes.begin(), program.cubes.end(), program.textures[t]) != program.cubes.end()) {
+				if (!find_cube_) {
+					return Ref<Material>();
+				}
+				m->set_shader_parameter(uniform, find_cube_(name));
+				continue;
+			}
 			// INFERRED: an unset texture parameter reads zero (on MP_007 only HeatMap, weighted by FLIRData.w 0); the data
 			// does not say what the engine binds. Settle: a note on the default texture bound to an empty slot.
 			const Ref<Texture2D> texture = name.empty() ? zero_texture() : find_(name);
-			m->set_shader_parameter(to_godot("t" + std::to_string(program.textures[t])), texture);
+			m->set_shader_parameter(uniform, texture);
 		}
 		for (size_t c = 0; c < program.constants.size() && c < p_look.graph_constants.size(); ++c) {
 			const std::array<float, 4> &v = p_look.graph_constants[c];
