@@ -1413,7 +1413,7 @@ void LevelUpload::view(const render::ViewCamera &p_camera) {
 	const render::MeshSettings settings;
 	const float scale = render::WorldShadowSettings{}.cull_screen_area_scale;
 	const uint64_t began = now_us();
-	uint64_t switches = 0, dropped = 0, shadows_only = 0, cut = 0;
+	uint64_t switches = 0, dropped = 0, shadows_only = 0, cut = 0, empty_lod = 0;
 	for (uint32_t i = 0; i < plan_instances_.size(); ++i) {
 		const RID inst = plan_instances_[i];
 		if (!inst.is_valid() || instance_viewed_[i] == 0) {
@@ -1436,6 +1436,7 @@ void LevelUpload::view(const render::ViewCamera &p_camera) {
 			++switches;
 		}
 		const uint8_t drawn = v.drawn && (tree || base.is_valid()) ? 1 : 0;
+		empty_lod += v.drawn && !tree && !base.is_valid() ? 1 : 0;
 		if (drawn != instance_drawn_[i]) {
 			instance_drawn_[i] = drawn;
 			show_instance(i);
@@ -1457,6 +1458,7 @@ void LevelUpload::view(const render::ViewCamera &p_camera) {
 	stats_.screen_dropped = dropped;
 	stats_.screen_shadows_only = shadows_only;
 	stats_.shadow_cut = cut;
+	stats_.empty_lod = empty_lod;
 	stats_.view_us = double(now_us() - began);
 	stats_.view_us_max = std::max(stats_.view_us_max, stats_.view_us);
 }

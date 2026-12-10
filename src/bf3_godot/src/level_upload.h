@@ -69,6 +69,7 @@ struct UploadStats {
 	uint64_t screen_dropped = 0;
 	uint64_t screen_shadows_only = 0;
 	uint64_t shadow_cut = 0;
+	uint64_t empty_lod = 0;
 	double view_us = 0.0;
 	double view_us_max = 0.0;
 	uint64_t program_materials = 0;
