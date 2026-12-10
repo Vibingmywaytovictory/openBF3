@@ -4213,3 +4213,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Docs: architecture names edge_light_map.cpp; the subway look row's view placement is a WHY, not a census SOURCE.
 * Look: visual environments blend as notes R17-VE-blend reads them: from the manager's default blocks, in key order, every flag and texture taken from any visible environment, Enabled never read (Metro's city_01 applies inside its box and 1 m band).
 * Look: bloom runs from the data (BloomScale above 0, 0.05 with no Tonemap), per channel, over six equal levels with no bright pass; --look-bloom is gone.
+* Look: dynamic AO from the blended DynamicAO block (on by default) multiplies the opaque scene before the sky, a horizon-based compute kernel standing in for HBAO.

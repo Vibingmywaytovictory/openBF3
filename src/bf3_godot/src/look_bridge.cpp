@@ -1,5 +1,6 @@
 #include "look_bridge.h"
 
+#include "ao_effect.h"
 #include "exposure_effect.h"
 #include "godot_util.h"
 #include "level_upload.h"
@@ -133,6 +134,12 @@ Ref<ImageTexture> tint_texture(const render::LookVec3 &p_tint) {
 	return ImageTexture::create_from_image(image);
 }
 
+bool same_ao(const render::LookAo &p_a, const render::LookAo &p_b) {
+	return p_a.on == p_b.on && !moved(p_a.radius, p_b.radius) && !moved(p_a.attenuation, p_b.attenuation) &&
+			!moved(p_a.angle_bias, p_b.angle_bias) && !moved(p_a.power, p_b.power) &&
+			!moved(p_a.contrast, p_b.contrast) && !moved(p_a.footprint, p_b.footprint);
+}
+
 Vector3 vector3(const render::LookVec3 &p_v) {
 	return Vector3(p_v[0], p_v[1], p_v[2]);
 }
@@ -191,6 +198,10 @@ LookBridge::~LookBridge() {
 	}
 	if (RenderingServer *rs = RenderingServer::get_singleton(); rs != nullptr && custom_envmap_bound_) {
 		rs->global_shader_parameter_set(to_godot(std::string(render::kCustomEnvmapGlobal)), RID());
+		custom_envmap_bound_ = false;
+	}
+	if (ao_effect_.is_valid()) {
+		ao_effect_->release();
 	}
 }
 
@@ -295,8 +306,10 @@ void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelSceneP
 	attributes_->set_auto_exposure_enabled(false);
 	world_->set_camera_attributes(attributes_);
 	exposure_effect_.instantiate();
+	ao_effect_.instantiate();
 	compositor_.instantiate();
 	TypedArray<CompositorEffect> effects;
+	effects.push_back(ao_effect_);
 	effects.push_back(exposure_effect_);
 	compositor_->set_compositor_effects(effects);
 	world_->set_compositor(compositor_);
@@ -563,6 +576,18 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 		s.bloom = p_f.bloom;
 	}
 
+	const render::LookAo ao = render::look_ao(p_f);
+	if (first || !same_ao(render::look_ao(s), ao)) {
+		ao_effect_->set_ao(debug_off("ao") ? render::LookAo{} : ao);
+		s.dynamic_ao = p_f.dynamic_ao;
+		if (first) {
+			UtilityFunctions::print(to_godot(core::fmt("[look] dynamic AO %s: radius %.3f attenuation %.3f angle bias "
+													   "%.3f power %.3f contrast %.3f footprint %.3f",
+					ao.on ? "on" : "off", double(ao.radius), double(ao.attenuation), double(ao.angle_bias),
+					double(ao.power), double(ao.contrast), double(ao.footprint))));
+		}
+	}
+
 	if (first || p_f.lut != s.lut) {
 		const bool have = !debug_off("lut") && p_f.lut >= 0 && size_t(p_f.lut) < luts_.size() && luts_[size_t(p_f.lut)].is_valid();
 		environment_->set_adjustment_enabled(have);
@@ -673,7 +698,15 @@ std::string LookBridge::describe() const {
 			f.fog_curve, f.middle_gray, f.exposure, f.min_exposure, f.max_exposure, f.exposure_time,
 			render::look_tonemap_name(f.tonemap), render::look_glow(f).on ? "on" : "off", f.bloom[0], f.bloom[1],
 			f.bloom[2], f.lut);
-	return line + measured_text;
+	std::string ao_text = "; dynamic AO off";
+	if (ao_effect_.is_valid() && !ao_effect_->error().empty()) {
+		ao_text = "; dynamic AO failed: " + ao_effect_->error();
+	} else if (ao_effect_.is_valid() && ao_effect_->frames() > 0) {
+		ao_text = core::fmt("; dynamic AO ran over %llu frames", static_cast<unsigned long long>(ao_effect_->frames()));
+	} else if (ao_effect_.is_valid() && !ao_effect_->skipped().empty()) {
+		ao_text = "; dynamic AO skipped: " + ao_effect_->skipped();
+	}
+	return line + measured_text + ao_text;
 }
 
 }

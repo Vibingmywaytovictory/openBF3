@@ -1,5 +1,6 @@
 #include "bf3_localisation.h"
 
+#include "ao_effect.h"
 #include "audio_stream.h"
 #include "collision_overlay.h"
 #include "crowd_scene.h"
@@ -59,6 +60,7 @@ static void initialize_openbf3(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(bf3::godot_side::Bf3CollisionOverlay);
 
 	GDREGISTER_CLASS(bf3::godot_side::Bf3ExposureEffect);
+	GDREGISTER_CLASS(bf3::godot_side::Bf3AoEffect);
 	GDREGISTER_CLASS(bf3::godot_side::Bf3LevelSession);
 	GDREGISTER_CLASS(bf3::godot_side::Bf3MatchHost);
 

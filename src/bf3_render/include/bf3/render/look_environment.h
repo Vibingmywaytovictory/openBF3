@@ -33,6 +33,19 @@ inline constexpr uint32_t kHorizonWidth = 256;
 inline constexpr float kReferenceAlbedo = 0.3f;
 inline constexpr float kSunlitShare = 0.1f;
 
+// SOURCE: notes R17-VE-blend R6 and its checker: the manager's default DynamicAO block.
+struct LookDynamicAo {
+	bool enable = true;
+	float hbao_radius = 1.0f;
+	float hbao_attenuation = 0.7f;
+	float hbao_angle_bias = 0.0f;
+	float hbao_power = 1.0f;
+	float hbao_contrast = 1.4f;
+	float hbao_footprint = 0.1f;
+	float ssao_fade = 1.0f;
+	float ssao_radius = 1.0f;
+};
+
 enum class LookTonemap : uint8_t {
 	Filmic,
 	FilmicNeutral,
@@ -43,7 +56,8 @@ const char *look_tonemap_name(LookTonemap p_tonemap);
 // sky light angle, sky, ground and horizon colours, exposure). Settle: the engine's defaults for those components read.
 struct LookEnvState {
 	bool light = false, enlighten = false, sky = false, fog = false, tonemap = false, correction = false,
-		 camera = false, view = false, wind = false, character = false;
+		 camera = false, view = false, wind = false, character = false, ao = false;
+	LookDynamicAo dynamic_ao;
 
 	LookVec3 sun_color{ 1.0f, 1.0f, 1.0f };
 	float sun_rotation_x = 200.0f;
@@ -187,6 +201,7 @@ struct LookFrame {
 	bool wind = false;
 	float wind_direction = 0.0f, wind_strength = 0.0f;
 	CharacterLighting character_lighting;
+	LookDynamicAo dynamic_ao;
 };
 
 float look_area_weight(const LookArea &p_area, const LookVec3 &p_position);
@@ -214,6 +229,21 @@ struct LookGlow {
 };
 
 LookGlow look_glow(const LookFrame &p_frame);
+
+struct LookAo {
+	bool on = false;
+	float radius = 0.0f;
+	float attenuation = 0.0f;
+	float angle_bias = 0.0f;
+	float power = 1.0f;
+	float contrast = 1.0f;
+	float footprint = 0.0f;
+	uint32_t directions = 0;
+	uint32_t steps = 0;
+	uint32_t random_width = 0;
+};
+
+LookAo look_ao(const LookFrame &p_frame);
 float look_view_distance(const LookFrame &p_frame, float p_unset);
 
 float look_lobe_weight(const LookSkyLobe &p_lobe, const LookVec3 &p_direction);

@@ -919,6 +919,33 @@ TEST_SUITE("render-look-unit") {
 		CHECK(!look_glow(f).on);
 	}
 
+	TEST_CASE("render.look.unit: dynamic AO is on by default and takes the blended DynamicAO block") {
+		// SOURCE: notes R17-VE-blend R6 and TV5: with no DynamicAO component the default block is on, HBAO radius 1,
+		// attenuation 0.7, contrast 1.4; notes R17-VE-bloom-ao A2: footprint min(0.1, 0.05).
+		const LookAo none = look_ao(look_frame_of(LookEnvState{}));
+		CHECK(none.on);
+		CHECK(near(none.radius, 1.0f));
+		CHECK(near(none.attenuation, 0.7f));
+		CHECK(near(none.contrast, 1.4f));
+		CHECK(near(none.power, 1.0f));
+		CHECK(near(none.footprint, 0.05f));
+		CHECK(none.directions == 6);
+		CHECK(none.steps == 3);
+		LookEnvironment env;
+		LookArea off;
+		off.volume.kind = level::AreaVolume::Kind::Box;
+		off.volume.half = { 1.0f, 1.0f, 1.0f };
+		off.fade = 2.0f;
+		off.state.ao = true;
+		off.state.dynamic_ao.enable = false;
+		off.state.dynamic_ao.hbao_radius = 3.0f;
+		env.areas.push_back(off);
+		const LookFrame band = look_frame(env, { 2.0f, 0, 0 });
+		CHECK(!look_ao(band).on);
+		CHECK(near(band.dynamic_ao.hbao_radius, 2.0f));
+		CHECK(look_ao(look_frame(env, { 10.0f, 0, 0 })).on);
+	}
+
 	TEST_CASE("render.look.unit: look_grade") {
 		LookEnvState identity;
 		const LookVec3 c{ 0.2f, 0.5f, 0.9f };
@@ -1189,6 +1216,11 @@ TEST_SUITE("render-look") {
 		CHECK(near(band.bloom[1], 0.0520f));
 		CHECK(near(band.bloom[2], 0.0728f));
 		CHECK(look_glow(band).on);
+		CHECK(look_ao(inside).on);
+		CHECK(near(inside.dynamic_ao.hbao_radius, 1.577f));
+		CHECK(near(inside.dynamic_ao.hbao_contrast, 0.3f));
+		CHECK(near(inside.dynamic_ao.hbao_power, 5.0f));
+		CHECK(near(look_ao(inside).footprint, 0.05f));
 		CHECK(near(edge.max_exposure, 5.6f));
 		CHECK(near(park.max_exposure, 5.0f));
 		CHECK(near(park.min_exposure, 0.1f));
@@ -1258,6 +1290,10 @@ TEST_SUITE("render-look") {
 		CHECK(near(f.sun_lobe.axis[1], -f.sun_direction[1]));
 		CHECK(f.exposure > f.min_exposure);
 		CHECK(f.exposure < f.max_exposure);
+		// SOURCE: notes R17-VE-blend TV5: MP_003's dusk has no DynamicAO component, so AO runs on the defaults.
+		CHECK(!dusk.ao);
+		CHECK(look_ao(f).on);
+		CHECK(near(look_ao(f).contrast, 1.4f));
 		const SnapshotDiff diff = diff_snapshots(before, reader.snapshot());
 		std::printf("install.unchanged %s\n", diff.clean() ? "PASS" : diff.summary().c_str());
 		CHECK_MESSAGE(diff.clean(), diff.summary());

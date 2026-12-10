@@ -30,6 +30,7 @@ class WorldEnvironment;
 
 namespace bf3::godot_side {
 
+class Bf3AoEffect;
 class Bf3ExposureEffect;
 class LevelUpload;
 
@@ -66,6 +67,7 @@ private:
 	godot::Ref<godot::CameraAttributesPractical> attributes_;
 	godot::Ref<godot::Compositor> compositor_;
 	godot::Ref<Bf3ExposureEffect> exposure_effect_;
+	godot::Ref<Bf3AoEffect> ao_effect_;
 	std::vector<godot::Ref<godot::ImageTexture3D>> luts_;
 	std::array<bool, 3> sky_bound_{};
 	bool custom_envmap_bound_ = false;

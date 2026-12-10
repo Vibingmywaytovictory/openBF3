@@ -45,6 +45,12 @@ constexpr float kSunRotationYMax = 180.0f;
 // no bundle holds an instance of it.
 constexpr size_t kBloomPyramidLevels = 6;
 static_assert(kBloomPyramidLevels <= kLookGlowLevels);
+// SOURCE: notes R17-VE-bloom-ao A2 and its checker: GlobalPostProcessSettings' constructor values,
+// HbaoMaxFootprintRadius 0.05, HbaoDirCount 6, HbaoStepCount 3 and HbaoRandomTextureWidth 4.
+constexpr float kHbaoGlobalFootprint = 0.05f;
+constexpr uint32_t kHbaoDirections = 6;
+constexpr uint32_t kHbaoSteps = 3;
+constexpr uint32_t kHbaoRandomWidth = 4;
 
 using bf3::core::to_lower_ascii;
 
@@ -129,6 +135,25 @@ std::string texture_name(const EbxResolver &p_db, const EbxInstance &p_c, std::s
 }
 
 bool read_component(const EbxResolver &p_db, const EbxInstance &p_c, const std::string &p_source, LookEnvState &r_state) {
+	// SOURCE: notes R17-VE-blend R4 c and its checker: DynamicAO's Enable is a field of its block, taken like any flag.
+	if (p_c.is_a("DynamicAOComponentData")) {
+		if (r_state.ao) {
+			return false;
+		}
+		r_state.ao = true;
+		LookDynamicAo &a = r_state.dynamic_ao;
+		a.enable = flag(p_c, "Enable", a.enable);
+		a.hbao_radius = number(p_c, "HbaoRadius").value_or(a.hbao_radius);
+		a.hbao_attenuation = number(p_c, "HbaoAttenuation").value_or(a.hbao_attenuation);
+		a.hbao_angle_bias = number(p_c, "HbaoAngleBias").value_or(a.hbao_angle_bias);
+		a.hbao_power = number(p_c, "HbaoPowerExponent").value_or(a.hbao_power);
+		a.hbao_contrast = number(p_c, "HbaoContrast").value_or(a.hbao_contrast);
+		a.hbao_footprint = number(p_c, "HbaoMaxFootprintRadius").value_or(a.hbao_footprint);
+		a.ssao_fade = number(p_c, "SsaoFade").value_or(a.ssao_fade);
+		a.ssao_radius = number(p_c, "SsaoRadius").value_or(a.ssao_radius);
+		r_state.source += (r_state.source.empty() ? "" : " ") + std::string(p_c.type_name()) + "<" + p_source;
+		return true;
+	}
 	// INFERRED: a component with Enable false is dropped whole, with ColorCorrection's grading cube even where
 	// ColorGradingEnable is true. Settle: a retail frame of such a level.
 	if (!flag(p_c, "Enable", true)) {
@@ -450,6 +475,20 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 		l.top_light_dir_x = lerp1(l.top_light_dir_x, a.top_light_dir_x, p_w);
 		l.top_light_dir_y = lerp1(l.top_light_dir_y, a.top_light_dir_y, p_w);
 		r_state.character = true;
+	}
+	if (p_a.ao) {
+		r_state.ao = true;
+		LookDynamicAo &a = r_state.dynamic_ao;
+		const LookDynamicAo &b = p_a.dynamic_ao;
+		a.enable = take ? b.enable : a.enable;
+		a.hbao_radius = lerp1(a.hbao_radius, b.hbao_radius, p_w);
+		a.hbao_attenuation = lerp1(a.hbao_attenuation, b.hbao_attenuation, p_w);
+		a.hbao_angle_bias = lerp1(a.hbao_angle_bias, b.hbao_angle_bias, p_w);
+		a.hbao_power = lerp1(a.hbao_power, b.hbao_power, p_w);
+		a.hbao_contrast = lerp1(a.hbao_contrast, b.hbao_contrast, p_w);
+		a.hbao_footprint = lerp1(a.hbao_footprint, b.hbao_footprint, p_w);
+		a.ssao_fade = lerp1(a.ssao_fade, b.ssao_fade, p_w);
+		a.ssao_radius = lerp1(a.ssao_radius, b.ssao_radius, p_w);
 	}
 	if (p_a.enlighten) {
 		r_state.enlighten = true;
@@ -1006,6 +1045,32 @@ LookGlow look_glow(const LookFrame &p_frame) {
 	return out;
 }
 
+// SOURCE: notes R17-VE-bloom-ao A2 and its checker: radius, attenuation, angle bias, power and contrast come from the
+// blended DynamicAO block, the footprint is min(its HbaoMaxFootprintRadius, the global 0.05).
+// INFERRED: AO runs iff the blended Enable, GlobalPostProcessSettings.DynamicAOEnable (true) and method HBAO, with no
+// user option in openBF3. Settle: the writer of the frame's AO flag and method (R17-VE-bloom-ao A1, not found).
+LookAo look_ao(const LookFrame &p_frame) {
+	LookAo out;
+	const LookDynamicAo &a = p_frame.dynamic_ao;
+	const bool finite_block = std::isfinite(a.hbao_radius) && std::isfinite(a.hbao_attenuation) &&
+			std::isfinite(a.hbao_angle_bias) && std::isfinite(a.hbao_power) && std::isfinite(a.hbao_contrast) &&
+			std::isfinite(a.hbao_footprint);
+	out.on = a.enable && finite_block && a.hbao_radius > 0.0f;
+	if (!out.on) {
+		return out;
+	}
+	out.radius = a.hbao_radius;
+	out.attenuation = a.hbao_attenuation;
+	out.angle_bias = a.hbao_angle_bias;
+	out.power = a.hbao_power;
+	out.contrast = a.hbao_contrast;
+	out.footprint = std::fmin(a.hbao_footprint, kHbaoGlobalFootprint);
+	out.directions = kHbaoDirections;
+	out.steps = kHbaoSteps;
+	out.random_width = kHbaoRandomWidth;
+	return out;
+}
+
 LookFrame look_frame_of(const LookEnvState &p_s) {
 	LookFrame f;
 	const auto toward = [](float p_rotation_x, float p_rotation_y) {
@@ -1107,6 +1172,7 @@ LookFrame look_frame_of(const LookEnvState &p_s) {
 	f.wind_direction = p_s.wind_direction;
 	f.wind_strength = p_s.wind_strength;
 	f.character_lighting = p_s.character_lighting;
+	f.dynamic_ao = p_s.dynamic_ao;
 	return f;
 }
 

@@ -76,6 +76,8 @@ target_sources(bf3_godot PRIVATE
     src/terrain_page.h
     src/exposure_effect.cpp
     src/exposure_effect.h
+    src/ao_effect.cpp
+    src/ao_effect.h
     src/memory_report.cpp
     src/memory_report.h
     src/texture_ledger.cpp
