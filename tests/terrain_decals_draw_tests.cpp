@@ -662,15 +662,15 @@ TEST_SUITE("terrain-decals-draw-unit") {
 				render::clip_decal(d, decal_floor(1.0f), level::LevelTransform::identity(), receives, out);
 		CHECK(stats.triangles_in == 2);
 		CHECK(stats.back_facing == 0);
-		CHECK(decal_area(out) == doctest::Approx(8.0).epsilon(1e-4));
+		CHECK(decal_area(out) == doctest::Approx(2.0).epsilon(1e-4));
 		REQUIRE(out.uv0.size() == out.vertex_count() * 2);
 		REQUIRE(out.uv_radiosity.size() == out.vertex_count() * 2);
 		REQUIRE(out.tangents.size() == out.vertex_count() * 4);
 		for (size_t v = 0; v < out.vertex_count(); ++v) {
-			CHECK(out.positions[v * 3] >= -1.0f - 1e-4f);
-			CHECK(out.positions[v * 3] <= 3.0f + 1e-4f);
-			CHECK(out.positions[v * 3 + 2] >= -1.0f - 1e-4f);
-			CHECK(out.positions[v * 3 + 2] <= 1.0f + 1e-4f);
+			CHECK(out.positions[v * 3] >= 0.0f - 1e-4f);
+			CHECK(out.positions[v * 3] <= 2.0f + 1e-4f);
+			CHECK(out.positions[v * 3 + 2] >= -0.5f - 1e-4f);
+			CHECK(out.positions[v * 3 + 2] <= 0.5f + 1e-4f);
 			CHECK(out.uv0[v * 2] >= 0.25f - 1e-4f);
 			CHECK(out.uv0[v * 2] <= 0.75f + 1e-4f);
 			CHECK(out.uv0[v * 2 + 1] >= -1e-4f);
@@ -688,7 +688,7 @@ TEST_SUITE("terrain-decals-draw-unit") {
 		CHECK(back_stats.back_facing == 2);
 
 		render::PreparedSurface above;
-		d.transform.trans = { 1.0f, 0.6f, 0.0f };
+		d.transform.trans = { 1.0f, 0.3f, 0.0f };
 		render::clip_decal(d, decal_floor(1.0f), level::LevelTransform::identity(), receives, above);
 		CHECK(above.indices.empty());
 

@@ -58,7 +58,9 @@ struct DecalFrame {
 
 DecalFrame decal_frame(const LevelTransform &p_t) {
 	DecalFrame f;
-	const float s = p_t.scale;
+	// INFERRED: the basis rows are the box's full extents. Settle: notes R17-MT-decals D4 (box convention not read).
+	// WHY: Metro's decal_lines_01 segments abut their crossings only as full extents, as half extents they overlap.
+	const float s = 0.5f * p_t.scale;
 	f.right = { p_t.right[0] * s, p_t.right[1] * s, p_t.right[2] * s };
 	f.up = { p_t.up[0] * s, p_t.up[1] * s, p_t.up[2] * s };
 	f.forward = { p_t.forward[0] * s, p_t.forward[1] * s, p_t.forward[2] * s };
@@ -248,8 +250,8 @@ std::array<float, 2> decal_atlas_uv(const DecalAtlasTile &p_tile, float p_s, flo
 	return { (p_tile.index_x + s) / p_tile.count_x, (p_tile.index_y + t) / p_tile.count_y };
 }
 
-// INFERRED: the box is [-1, 1]^3 scaled by the basis (its corner lies on the D3 sphere), projected along up, with s
-// along right and t along forward. Settle: the decal clipping job's box read (notes R17-MT-decals D4, Not found).
+// INFERRED: the box is projected along up, with s along right and t along forward.
+// Settle: the decal clipping job's box read (notes R17-MT-decals D4, Not found).
 // INFERRED: a triangle facing away from the decal's up receives nothing. Settle: the clipping job's rejection read.
 DecalClipStats clip_decal(const PlacedDecal &p_decal, const PreparedMesh &p_mesh, const LevelTransform &p_instance,
 		const std::vector<bool> &p_surface_receives, PreparedSurface &r_out) {
