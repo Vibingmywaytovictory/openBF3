@@ -393,8 +393,9 @@ TEST_SUITE("render-sky-visibility-unit") {
 					  "bf3_sl_v", "bf3_target3(bf3_sl_e) * bf3_sl_w", "bf3_sl_n", "0.0")) != std::string::npos);
 		CHECK(surface_light_map_branch().find(std::string("bf3_sl_v = texture(") + std::string(kLightMapSkyGlobal)) !=
 				std::string::npos);
-		CHECK(surface.find(std::string(kObjectProbeSkyInstance) + " : " + std::string(kShProbeSkyGlobal) +
-					  ", bf3_sl_n1)") != std::string::npos);
+		// SOURCE: notes R17-EN-skyvis W2: the O row is the fourth row of the same probe record as the R, G and B rows.
+		CHECK(surface.find("bf3_sl_own ? " + std::string(kObjectProbeSkyInstance) + " : " +
+					  std::string(kShProbeSkyGlobal) + ", bf3_sl_n1)") != std::string::npos);
 		const std::string radiance = sky_visibility_radiance("v", "e", "n", "k");
 		CHECK(radiance.find("RADIANCE = vec4((e + " + std::string(kEnvmapParamsGlobal) + ".y) * ") !=
 				std::string::npos);

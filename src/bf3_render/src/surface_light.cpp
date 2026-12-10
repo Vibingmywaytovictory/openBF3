@@ -515,9 +515,8 @@ std::string surface_light_fragment(
 			"\tvec3 bf3_sl_e = max(vec3(dot(bf3_sl_own ? " +
 			r + " : bf3_sh_probe_r, bf3_sl_n1), dot(bf3_sl_own ? " + g +
 			" : bf3_sh_probe_g, bf3_sl_n1), dot(bf3_sl_own ? " + b +
-			" : bf3_sh_probe_b, bf3_sl_n1)), vec3(0.0));\n\tfloat bf3_sl_v = bf3_sl_w * dot(any(notEqual(" +
-			std::string(kObjectProbeSkyInstance) + ", vec4(0.0))) ? " + std::string(kObjectProbeSkyInstance) + " : " +
-			std::string(kShProbeSkyGlobal) + ", bf3_sl_n1);\n" +
+			" : bf3_sh_probe_b, bf3_sl_n1)), vec3(0.0));\n\tfloat bf3_sl_v = bf3_sl_w * dot(bf3_sl_own ? " +
+			std::string(kObjectProbeSkyInstance) + " : " + std::string(kShProbeSkyGlobal) + ", bf3_sl_n1);\n" +
 			(!p_light_map ? std::string()
 							: p_light_map_gate.empty() ? surface_light_map_branch()
 													   : "\tif (" + std::string(p_light_map_gate) + ") {\n" +
