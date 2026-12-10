@@ -172,8 +172,10 @@ core::Result<GlobalProbe> read_global_probe(
 			std::any_of(databases.begin(), databases.end(), [](const Database &p_d) { return p_d.partner >= 0; });
 	// SOURCE: notes R15-EN-surfaces S10, checker C10: the skyVis light pass runs when Enable is set, the mode is not 2
 	// and WorldRenderSettings.SkyVisibilityEnvmapScalingEnable holds (default true, no data instance).
-	// INFERRED: the packed permutation word maps to the variants in name order, inferred-strong in the note.
-	// Settle: the program enum table read.
+	// SOURCE: notes R17-EN-lm-variants V2 and V3, checker-confirmed: the program database keys each packed word to
+	// the variant of that name, so the skyVis bit picks the skyVis = 1 variants.
+	// INFERRED: the runtime finds variants through that key table (inferred-strong in V3).
+	// Settle: the key-table search read (notes R17-EN-lm-variants Not found).
 	out.sky_visibility_pass = out.runtime_enable && out.environment_enable && (mode0 || mode1);
 	if (!out.runtime_enable || !out.probe_enable || !out.environment_enable || (!mode0 && !mode1)) {
 		return out;
