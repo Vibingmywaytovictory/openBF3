@@ -511,6 +511,11 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
         -DMIN_MATERIALS=594 -DMIN_INSTANCES=10446
         "-DSURFACE_LIGHT=object probes on over 86 probe volumes, light maps on from levels/mp_subway/lighting/mp_subway_enlighten_2 + levels/mp_subway/lighting/mp_subway_enlighten_3 with 18 terrain tiles, 2364 mesh entries, 1024 x 2048")
     set_tests_properties(godot.look_programs.subway PROPERTIES RUN_SERIAL TRUE)
+    # WHY: the row draws the MP_Subway tunnel three times (sky visibility on, on again, off) to tell the change the
+    # term makes from a rerun's.
+    openbf3_godot_row(godot.sky_visibility godot_sky_visibility.cmake WINDOW TIMEOUT 600
+        ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DLEVEL=MP_Subway "-DVIEW=-149,67,-322,0,-10")
+    set_tests_properties(godot.sky_visibility PROPERTIES RUN_SERIAL TRUE)
     # SOURCE: notes R12-VG-wind TV1: MP_007's WindComponentData, 91.485 degrees at strength 2.0.
     openbf3_godot_row(godot.trees_wind godot_trees_wind.cmake WINDOW TIMEOUT 400
         ARGS -DSETTLE=2 -DMIN_POSED=1 -DMIN_STEPS=1 "-DWIND=91.485 at 2.00" -DTURN_FREES=1
@@ -990,6 +995,7 @@ openbf3_cost(godot.look_programs.mp018 1 35)
 openbf3_cost(godot.look_programs.palace 1 30)
 openbf3_cost(godot.look_programs.glass 1 27)
 openbf3_cost(godot.look_programs.subway 1 40)
+openbf3_cost(godot.sky_visibility 1 105)
 openbf3_cost(godot.trees_wind 1 27)
 openbf3_cost(godot.sun_light 1 73)
 openbf3_cost(godot.sun_light.metro 1 21)
