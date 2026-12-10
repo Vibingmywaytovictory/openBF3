@@ -108,6 +108,8 @@ target_sources(bf3_render PRIVATE
     src/object_probe.cpp
     include/bf3/render/probe_slots.h
     src/probe_slots.cpp
+    include/bf3/render/character_light.h
+    src/character_light.cpp
     include/bf3/render/surface_light.h
     src/surface_light.cpp
     include/bf3/render/look_shader.h

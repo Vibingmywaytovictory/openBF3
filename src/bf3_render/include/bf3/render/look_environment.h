@@ -4,6 +4,7 @@
 #include "bf3/core/level/area_volume.h"
 #include "bf3/core/math.h"
 #include "bf3/core/result.h"
+#include "bf3/render/character_light.h"
 
 #include <array>
 #include <cstdint>
@@ -42,7 +43,7 @@ const char *look_tonemap_name(LookTonemap p_tonemap);
 // sky light angle, sky, ground and horizon colours, exposure). Settle: the engine's defaults for those components read.
 struct LookEnvState {
 	bool light = false, enlighten = false, sky = false, fog = false, tonemap = false, correction = false,
-		 camera = false, view = false, wind = false;
+		 camera = false, view = false, wind = false, character = false;
 
 	LookVec3 sun_color{ 1.0f, 1.0f, 1.0f };
 	float sun_rotation_x = 200.0f;
@@ -82,6 +83,7 @@ struct LookEnvState {
 	float view_distance = 0.0f, view_share = 0.0f;
 	// SOURCE: notes R12-VG-wind W2 and its checker: the manager's default wind block is 0 degrees at strength 2.0.
 	float wind_direction = 0.0f, wind_strength = 2.0f;
+	CharacterLighting character_lighting;
 	std::string source;
 };
 
@@ -160,6 +162,7 @@ struct LookFrame {
 	float view_distance = 0.0f, view_share = 0.0f;
 	bool wind = false;
 	float wind_direction = 0.0f, wind_strength = 0.0f;
+	CharacterLighting character_lighting;
 };
 
 float look_area_weight(const LookArea &p_area, const LookVec3 &p_position);

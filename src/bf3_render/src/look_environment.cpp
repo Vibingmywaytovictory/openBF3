@@ -170,6 +170,24 @@ bool read_component(const EbxResolver &p_db, const EbxInstance &p_c, const std::
 			r_state.uv_min_y = 0.0f;
 			r_state.uv_max_y = 1.0f;
 		}
+	} else if (p_c.is_a("CharacterLightingComponentData")) {
+		if (r_state.character) {
+			return false;
+		}
+		r_state.character = true;
+		CharacterLighting &l = r_state.character_lighting;
+		l.character_light_enable = flag(p_c, "CharacterLightEnable", l.character_light_enable);
+		l.first_person_enable = flag(p_c, "FirstPersonEnable", l.first_person_enable);
+		const std::optional<EbxValue> mode = p_c.get("CharacterLightingMode");
+		const std::optional<std::string_view> mode_name = mode ? mode->enum_name() : std::nullopt;
+		l.mode = mode_name == "CharacterLightingMode_Blend" ? CharacterLightingMode::Blend : CharacterLightingMode::Add;
+		l.blend_factor = number(p_c, "BlendFactor").value_or(l.blend_factor);
+		l.top_light = vec3(p_c, "TopLight").value_or(l.top_light);
+		l.bottom_light = vec3(p_c, "BottomLight").value_or(l.bottom_light);
+		l.lock_to_camera_direction = flag(p_c, "LockToCameraDirection", l.lock_to_camera_direction);
+		l.camera_up_rotation = number(p_c, "CameraUpRotation").value_or(l.camera_up_rotation);
+		l.top_light_dir_x = number(p_c, "TopLightDirX").value_or(l.top_light_dir_x);
+		l.top_light_dir_y = number(p_c, "TopLightDirY").value_or(l.top_light_dir_y);
 	} else if (p_c.is_a("WindComponentData")) {
 		if (r_state.wind) {
 			return false;
@@ -390,6 +408,25 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 		r_state.wind = true;
 		r_state.wind_direction = lerp1(r_state.wind_direction, p_a.wind_direction, p_w);
 		r_state.wind_strength = lerp1(r_state.wind_strength, p_a.wind_strength, p_w);
+	}
+	// SOURCE: notes R17-EN-dynprobe-shading Data fields: CharacterLighting blends between environments like the others.
+	// INFERRED: its switches and mode switch at weight 0.5 as the other unblendable fields do. Settle: the blend read.
+	if (p_a.character) {
+		CharacterLighting &l = r_state.character_lighting;
+		const CharacterLighting &a = p_a.character_lighting;
+		if (take) {
+			l.character_light_enable = a.character_light_enable;
+			l.first_person_enable = a.first_person_enable;
+			l.mode = a.mode;
+			l.lock_to_camera_direction = a.lock_to_camera_direction;
+		}
+		l.blend_factor = lerp1(l.blend_factor, a.blend_factor, p_w);
+		l.top_light = lerp3(l.top_light, a.top_light, p_w);
+		l.bottom_light = lerp3(l.bottom_light, a.bottom_light, p_w);
+		l.camera_up_rotation = lerp1(l.camera_up_rotation, a.camera_up_rotation, p_w);
+		l.top_light_dir_x = lerp1(l.top_light_dir_x, a.top_light_dir_x, p_w);
+		l.top_light_dir_y = lerp1(l.top_light_dir_y, a.top_light_dir_y, p_w);
+		r_state.character = true;
 	}
 	if (p_a.enlighten) {
 		r_state.enlighten = true;
@@ -693,7 +730,7 @@ core::Result<LookEnvironment> read_look_environment(const EbxResolver &p_db, con
 
 	const char *kinds[] = { "OutdoorLightComponentData", "EnlightenComponentData", "SkyComponentData",
 		"FogComponentData", "TonemapComponentData", "ColorCorrectionComponentData", "CameraParamsComponentData",
-		"WindComponentData" };
+		"WindComponentData", "CharacterLightingComponentData" };
 	for (const char *kind : kinds) {
 		const Ve *best = nullptr;
 		std::optional<EbxInstance> best_component;
@@ -998,6 +1035,7 @@ LookFrame look_frame_of(const LookEnvState &p_s) {
 	f.wind = p_s.wind;
 	f.wind_direction = p_s.wind_direction;
 	f.wind_strength = p_s.wind_strength;
+	f.character_lighting = p_s.character_lighting;
 	return f;
 }
 
