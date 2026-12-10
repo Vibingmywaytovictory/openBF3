@@ -9,6 +9,7 @@
 #include "bf3/core/res/dx_texture.h"
 #include "bf3/core/res/res_loader.h"
 #include "bf3/core/thread_pool.h"
+#include "bf3/core/ui/hud_icons.h"
 #include "bf3/core/util/text.h"
 #include "bf3/render/dxbc.h"
 #include "bf3/render/level_scene.h"
@@ -1389,6 +1390,89 @@ TEST_SUITE("render-programs") {
 		}
 		std::printf("render.programs MP_007 LED signs: %zu materials draw their emissive program\n", signs);
 		CHECK(signs > 0);
+	}
+
+	TEST_CASE("render.programs: MP_007's destruction facades: the lookup's locked parts and the vertex damage the DA "
+			  "facades start with") {
+		bf3::test::Mounted *m = bf3::test::shared_mount_or_skip();
+		if (m == nullptr) {
+			return;
+		}
+		bf3::core::Result<std::unique_ptr<bf3::core::level::LoadedLevel>> level =
+				bf3::core::level::load_level(m->install, "MP_007", kCensusMode);
+		REQUIRE(level.ok());
+		bf3::core::Result<std::unique_ptr<bf3::core::level::World>> world = bf3::core::level::World::traverse(**level);
+		REQUIRE(world.ok());
+		bf3::core::Result<bf3::core::level::MeshCensus> census = bf3::core::level::mesh_census(**level, **world);
+		REQUIRE(census.ok());
+		bf3::core::Result<LevelScenePlan> plan = plan_level_scene(**level, **world, *census);
+		REQUIRE(plan.ok());
+		// SOURCE: notes R17-MT-programs Data fields: the literal lookup the destruction programs read per part.
+		bf3::core::Result<bf3::core::res::LoadedTexture> lookup =
+				bf3::core::res::load_texture((*level)->mount(), "systems/decalvolume/destructionmasklookup");
+		REQUIRE_MESSAGE(lookup.ok(), (lookup.ok() ? std::string() : lookup.error().message));
+		bf3::core::Result<bf3::core::ui::Rgba8Image> image =
+				bf3::core::ui::decode_rgba8_texture(lookup->texture, lookup->chunk.whole(), "destructionmasklookup");
+		REQUIRE_MESSAGE(image.ok(), (image.ok() ? std::string() : image.error().message));
+		// SOURCE: notes R17-MT-programs P1 and its checker: 32 rows, part k read at x = k / 256 + 0.002.
+		CHECK(image->height == 32);
+		size_t locked_columns = 0;
+		for (uint32_t x = 0; x < image->width; ++x) {
+			locked_columns += image->rgba[size_t(x) * 4 + 3] == 255 ? 1 : 0;
+		}
+		std::set<uint32_t> df_materials, da_materials;
+		for (uint32_t i = 0; i < plan->materials.size(); ++i) {
+			const SceneMaterialPlan &mat = plan->materials[i];
+			if (!mat.look || mat.program >= 0) {
+				continue;
+			}
+			if (mat.look->graph_refusal.find("texture_distanceFieldTexture") != std::string::npos) {
+				df_materials.insert(i);
+			} else if (mat.look->graph_refusal.find("texture_diffuseAtlas") != std::string::npos) {
+				da_materials.insert(i);
+			}
+		}
+		size_t da_vertices = 0, da_without_colour = 0, da_intact = 0;
+		uint8_t da_lowest = 255;
+		for (uint32_t mesh = 0; mesh < plan->meshes.size(); ++mesh) {
+			const SceneMeshPlan &mp = plan->meshes[mesh];
+			const bool wanted = std::any_of(mp.surface_materials.begin(), mp.surface_materials.end(),
+					[&](uint32_t p_m) { return df_materials.count(p_m) != 0 || da_materials.count(p_m) != 0; });
+			if (!wanted) {
+				continue;
+			}
+			bf3::core::Result<CachedMesh> cached = load_scene_request(nullptr, (*level)->mount(), *plan, mp.request);
+			REQUIRE(cached.ok());
+			bf3::core::Result<PreparedSceneMesh> prepared =
+					prepare_scene_mesh(nullptr, (*level)->mount(), *plan, mesh, cached->mesh);
+			REQUIRE(prepared.ok());
+			for (const PreparedSurface &surface : prepared->lod0.surfaces) {
+				const uint32_t material = surface.material_index < mp.surface_materials.size()
+						? mp.surface_materials[surface.material_index]
+						: kSceneUndrawnMaterial;
+				if (da_materials.count(material) != 0) {
+					if (surface.colors.size() != surface.vertex_count() * 4) {
+						da_without_colour += surface.vertex_count();
+						continue;
+					}
+					for (size_t v = 0; v < surface.vertex_count(); ++v) {
+						const uint8_t r = surface.colors[v * 4];
+						++da_vertices;
+						da_lowest = std::min(da_lowest, r);
+						da_intact += r >= 128 ? 1 : 0;
+					}
+				}
+			}
+		}
+		// WHY: the per-part index (SubMaterialIndex) is not read by openBF3's mesh reader, so only the lookup's own
+		// locked columns can be counted, not which of them MP_007's DF parts use.
+		std::printf("render.programs MP_007 destruction lookup %ux%u, %zu of its row 0 columns lock a part intact; DF "
+					"facades: %zu materials; DA facades: %zu materials, %zu vertices with Color0 (lowest x %u, %zu at "
+					"0.5 or more), %zu without\n",
+				image->width, image->height, locked_columns, df_materials.size(), da_materials.size(), da_vertices,
+				unsigned(da_lowest), da_intact, da_without_colour);
+		CHECK_FALSE(df_materials.empty());
+		CHECK(da_vertices > 0);
 	}
 
 	TEST_CASE("render.programs: no level draws a material's mask as its colour or hides a mask graph outside the "
