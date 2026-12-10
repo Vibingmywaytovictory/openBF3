@@ -488,7 +488,7 @@ std::string surface_light_map_branch() {
 // SOURCE: notes R17-EN-skyvis W1 to W3, checker-confirmed: target 2 .x is the sky-visibility map at the light-map
 // UV, else the probe's O . (n, 1), else 0; target 2 .z is 0, so the custom envmap's red channel.
 // INFERRED: a light-mapped instance's draw whose shader has no LightMap variant takes its probe instead.
-// Settle: such a draw read (notes R15-EN-surfaces checker C1 left it unexamined).
+// Settle: the engine's path for such a draw (notes R17-EN-lm-decals D4 Not found).
 // INFERRED: terrain-scatter meshes take the global probe (notes R15-EN-object-probe P9; its owner inferred in C13).
 // Settle: the meshes that terrain-module pass draws, named.
 // STAND-IN: effect meshes, with no slot, take the global probe. Settle: emitter slots for mesh particles (notes
@@ -523,6 +523,8 @@ std::string surface_light_fragment(
 			sky_visibility_radiance("bf3_sl_v", "bf3_target3(bf3_sl_e) * bf3_sl_w", "bf3_sl_n", "0.0");
 }
 
+// SOURCE: notes R17-EN-lm-decals D3 and TV3, checker-confirmed: a patch with no tile of the terrain's database, or a
+// level whose database has none, writes zero target 3, the whole ambient of the skyVis pass.
 std::string terrain_light_fragment(std::string_view p_world_normal) {
 	return "\tvec3 bf3_tl_p = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;\n"
 		   "\tvec3 bf3_tl_e = vec3(0.0);\n"
@@ -552,7 +554,8 @@ std::string terrain_light_fragment(std::string_view p_world_normal) {
 			"\tfloat bf3_tl_on = bf3_tl_hit ? " +
 			std::string(kLightMapGlobal) +
 			" : 0.0;\n\tEMISSION += ALBEDO * bf3_target3(bf3_tl_e) * bf3_tl_on;\n"
-			"\tIRRADIANCE = vec4(0.0, 0.0, 0.0, bf3_tl_on);\n";
+			"\tIRRADIANCE = vec4(0.0, 0.0, 0.0, max(bf3_tl_on, " +
+			std::string(kSkyVisibilityPassGlobal) + "));\n";
 }
 
 bool replaces_sky_ambient(std::string_view p_code) {

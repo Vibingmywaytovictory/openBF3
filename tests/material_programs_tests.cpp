@@ -2197,6 +2197,9 @@ TEST_SUITE("render-programs") {
 			if (p_token == "bf3_tl_on") {
 				return light_maps.on ? 1.0f : 0.0f;
 			}
+			if (p_token == "max(bf3_tl_on, " + std::string(kSkyVisibilityPassGlobal)) {
+				return light_maps.on || plan->probe.sky_visibility_pass ? 1.0f : 0.0f;
+			}
 			FAIL_CHECK("unknown ambient weight ", p_token);
 			return 0.0f;
 		};

@@ -402,6 +402,20 @@ TEST_SUITE("render-sky-visibility-unit") {
 	}
 }
 
+TEST_SUITE("render-terrain-light-unit") {
+	TEST_CASE("render.terrain_light.unit: a terrain pixel with no tile of the terrain's database writes zero target 3 "
+			  "in the skyVis pass, not Godot's sky ambient") {
+		// SOURCE: notes R17-EN-lm-decals D3 and TV3: no containing tile, or no tile at all (MP_011), gives
+		// enlightenEnable off, target 3 (0, 0, 0, 1/255), and in the skyVis pass no ambient.
+		const std::string code = terrain_light_fragment("n");
+		CHECK(code.find("bool bf3_tl_hit = false;") != std::string::npos);
+		CHECK(code.find("EMISSION += ALBEDO * bf3_target3(bf3_tl_e) * bf3_tl_on;") != std::string::npos);
+		CHECK(code.find("IRRADIANCE = vec4(0.0, 0.0, 0.0, max(bf3_tl_on, " + std::string(kSkyVisibilityPassGlobal) +
+					  "));") != std::string::npos);
+		CHECK(replaces_sky_ambient(code));
+	}
+}
+
 TEST_SUITE("render-light-maps") {
 	TEST_CASE("render.light_maps.census: every MP and XP level's Enlighten switches, databases, pairing, light-map "
 			  "textures, terrain tiles and instance tables match notes R17-EN-lm-census") {
