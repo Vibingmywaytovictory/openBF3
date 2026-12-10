@@ -1179,7 +1179,7 @@ set_tests_properties(fx.blood.install PROPERTIES SKIP_RETURN_CODE 77)
 openbf3_cost(fx.install.cells 1 8)
 
 if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.29)
-    openbf3_godot_row(godot.fx3_demo godot_fx3_demo.cmake WINDOW TIMEOUT 900)
+    openbf3_godot_row(godot.fx3_demo godot_fx3_demo.cmake WINDOW TIMEOUT 900 ARGS "-DPYTHON=${Python3_EXECUTABLE}")
     set_tests_properties(godot.fx3_demo PROPERTIES RUN_SERIAL TRUE)
     openbf3_cost(godot.fx3_demo 1 24)
 endif()

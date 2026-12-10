@@ -1758,7 +1758,7 @@ TEST_SUITE("render-programs") {
 		CHECK(leaf_program.code.find(light_pass_probe_head()) != std::string::npos);
 		CHECK(leaf_program.code.find(light_pass_probe()) != std::string::npos);
 		// SOURCE: notes R15-VG-gbuf3 F1 and F3: the leaf's probe term goes through target 3's 8-bit store.
-		CHECK(leaf_program.code.find("EMISSION += ALBEDO * bf3_target3(max(") != std::string::npos);
+		CHECK(leaf_program.code.find("IRRADIANCE = vec4(bf3_target3(max(") != std::string::npos);
 		// SOURCE: notes R14-EN-probe-vectors PV2 to PV5: E at up, down, +x and +z, the sun-facing card (PV3), the
 		// away-facing card (PV4), and a x E for the two cards with R13-VG-vectors' leaf albedo.
 		struct ProbeVector {
@@ -2183,7 +2183,7 @@ TEST_SUITE("render-programs") {
 		const std::string map_branch = surface_light_map_branch();
 		CHECK(map_branch.find(std::string(kLightMapGlobal) + " > 0.5") != std::string::npos);
 		CHECK(map_branch.find("bf3_sl_w = 1.0;") != std::string::npos);
-		CHECK(surface_light_fragment(kSurfaceLightNormal, true).find("bf3_target3(bf3_sl_e) * bf3_sl_w;") !=
+		CHECK(surface_light_fragment(kSurfaceLightNormal, true).find("bf3_target3(bf3_sl_e), bf3_sl_w);") !=
 				std::string::npos);
 		// SOURCE: notes R5-VG1 4 test vectors: MP_007's hemisphere direction H = (0.421, 0.778, -0.421), unnormalised.
 		for (size_t c = 0; c < 3; ++c) {
@@ -2192,7 +2192,7 @@ TEST_SUITE("render-programs") {
 			CHECK(frame.hemisphere_bottom[c] == env->base.outdoor_ground[c]);
 		}
 		CHECK(leaf_program.code.find(light_pass_hemisphere()) != std::string::npos);
-		CHECK(leaf_program.code.find("IRRADIANCE = vec4(0.0, 0.0, 0.0, 1.0);") != std::string::npos);
+		CHECK(leaf_program.code.find("vec3(0.0))), 1.0);") != std::string::npos);
 		// SOURCE: notes R15-EN-surfaces S10 and its checker C10: MP_007 has Enlighten on in mode 1, so its light pass
 		// is the skyVis variant, which takes no hemisphere.
 		CHECK(probe.sky_visibility_pass);
@@ -2218,7 +2218,7 @@ TEST_SUITE("render-programs") {
 			if (p_token == "bf3_tl_on") {
 				return light_maps.on ? 1.0f : 0.0f;
 			}
-			if (p_token == "max(bf3_tl_on, " + std::string(kSkyVisibilityPassGlobal)) {
+			if (p_token == "max(bf3_tl_on, " + std::string(kSkyVisibilityPassGlobal) + ")") {
 				return light_maps.on || plan->probe.sky_visibility_pass ? 1.0f : 0.0f;
 			}
 			FAIL_CHECK("unknown ambient weight ", p_token);
@@ -2226,20 +2226,24 @@ TEST_SUITE("render-programs") {
 		};
 		const auto ambient_of = [&](const std::string &p_code) {
 			ProgramAmbient a;
-			const std::string term = "EMISSION += ALBEDO * bf3_target3(";
+			// WHY: Godot mixes its sky ambient toward IRRADIANCE.rgb by IRRADIANCE.a, so the target 3 weight is the rgb
+			// factor times a and the sky keeps 1 - a.
+			const std::string term = "IRRADIANCE = vec4(bf3_target3(";
 			const size_t at = p_code.find(term);
 			if (at != std::string::npos) {
 				const std::string line = p_code.substr(at, p_code.find('\n', at) - at);
-				const size_t times = line.rfind(") * ");
-				a.target3 = times == std::string::npos || line.find(';', times) == std::string::npos
-						? 1.0f
-						: weight_of(line.substr(times + 4, line.find(';', times) - times - 4));
-			}
-			const std::string zero = "IRRADIANCE = vec4(0.0, 0.0, 0.0, ";
-			const size_t irradiance = p_code.find(zero);
-			if (irradiance != std::string::npos) {
-				const size_t from = irradiance + zero.size();
-				a.sky = 1.0f - weight_of(p_code.substr(from, p_code.find(')', from) - from));
+				size_t close = term.size();
+				for (int depth = 1; close < line.size() && depth > 0; ++close) {
+					depth += line[close] == '(' ? 1 : line[close] == ')' ? -1 : 0;
+				}
+				const size_t comma = line.find(", ", close);
+				const size_t end = line.rfind(");");
+				REQUIRE(comma != std::string::npos);
+				REQUIRE(end != std::string::npos);
+				const std::string factor = line.substr(close, comma - close);
+				const float alpha = weight_of(line.substr(comma + 2, end - comma - 2));
+				a.target3 = (factor.empty() ? 1.0f : weight_of(factor.substr(factor.find(" * ") + 3))) * alpha;
+				a.sky = 1.0f - alpha;
 			}
 			a.hemisphere = p_code.find(light_pass_hemisphere()) != std::string::npos;
 			return a;

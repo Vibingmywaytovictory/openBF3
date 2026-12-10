@@ -274,14 +274,14 @@ std::string light_pass_probe_head() {
 // channel through target 3's 8-bit round trip.
 // SOURCE: notes R15-VG-gbuf3 F4 and checker: n is the world normal, decoded and renormalised; openBF3's world is BF3's.
 // STAND-IN: n is the interpolated normal before NORMAL_MAP. Settle: the program's normal map applied first.
-// WHY: the probe is this surface's whole target 3 term, so IRRADIANCE zeroes Godot's sky ambient and leaves the sky
-// reflection alone.
+// WHY: the probe is this surface's whole target 3 term, so IRRADIANCE replaces Godot's sky ambient and leaves the sky
+// reflection alone; Godot multiplies it by the albedo after its decals.
 std::string light_pass_probe() {
 	return "\tvec4 bf3_probe_normal = vec4(normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz), 1.0);\n"
-		   "\tEMISSION += ALBEDO * bf3_target3(max(vec3(dot(" +
+		   "\tIRRADIANCE = vec4(bf3_target3(max(vec3(dot(" +
 			std::string(kShProbeGlobals[0]) + ", bf3_probe_normal), dot(" + std::string(kShProbeGlobals[1]) +
 			", bf3_probe_normal), dot(" + std::string(kShProbeGlobals[2]) +
-			", bf3_probe_normal)), vec3(0.0)));\n\tIRRADIANCE = vec4(0.0, 0.0, 0.0, 1.0);\n";
+			", bf3_probe_normal)), vec3(0.0))), 1.0);\n";
 }
 
 // SOURCE: notes R17-EN-skyvis W5, checker-confirmed: the fixup writes target 2 = (0, 4/255, target 0 .w, 4/255), so

@@ -6,6 +6,7 @@
 #include "bf3/core/thread_pool.h"
 #include "bf3/core/util/text.h"
 #include "bf3/render/edge_light_map.h"
+#include "bf3/render/light_pass.h"
 #include "bf3/render/light_probe.h"
 #include "bf3/render/sky_visibility.h"
 #include "bf3/render/surface_light.h"
@@ -409,10 +410,21 @@ TEST_SUITE("render-terrain-light-unit") {
 		// enlightenEnable off, target 3 (0, 0, 0, 1/255), and in the skyVis pass no ambient.
 		const std::string code = terrain_light_fragment("n");
 		CHECK(code.find("bool bf3_tl_hit = false;") != std::string::npos);
-		CHECK(code.find("EMISSION += ALBEDO * bf3_target3(bf3_tl_e) * bf3_tl_on;") != std::string::npos);
-		CHECK(code.find("IRRADIANCE = vec4(0.0, 0.0, 0.0, max(bf3_tl_on, " + std::string(kSkyVisibilityPassGlobal) +
-					  "));") != std::string::npos);
+		CHECK(code.find("IRRADIANCE = vec4(bf3_target3(bf3_tl_e) * bf3_tl_on, max(bf3_tl_on, " +
+					  std::string(kSkyVisibilityPassGlobal) + "));") != std::string::npos);
 		CHECK(replaces_sky_ambient(code));
+	}
+	TEST_CASE(
+			"render.terrain_light.unit: every target 3 term reaches Godot as IRRADIANCE, which takes the albedo after "
+			"decals, not as EMISSION of the surface's own albedo") {
+		// SOURCE: notes R17-EN-lm-decals D1 and TV1: a decal changes albedo, normal and gloss only, so a decal pixel's
+		// ambient is the decal's albedo x the target 3 of the surface under it.
+		for (const std::string &code : { surface_light_fragment(kSurfaceLightNormal, true), terrain_light_fragment("n"),
+					 light_pass_probe() }) {
+			CHECK(replaces_sky_ambient(code));
+			CHECK(code.find("EMISSION") == std::string::npos);
+			CHECK(code.find("IRRADIANCE = vec4(bf3_target3(") != std::string::npos);
+		}
 	}
 }
 

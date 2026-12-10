@@ -496,6 +496,10 @@ std::string surface_light_map_branch() {
 // STAND-IN: unflagged all-zero rows (a slot not yet sampled, outside the projectile family) take the global probe.
 // Settle: whether such a slot draws zero (notes R17-EN-dynprobe-update U7, its second case inferred).
 // WHY: the dynamic look has no light map, so its offset row's w flags rows that are the slot's record even when zero.
+// STAND-IN: other draws no object slot was sampled for (vehicle looks) take the level's global probe too.
+// Settle: per-object slots for the dynamic owners (notes R15-EN-object-probe checker C4 left them unconfirmed).
+// SOURCE: notes R17-EN-lm-decals D1 and TV1, checker-confirmed: a decal pixel keeps the target 3 under it.
+// WHY: Godot multiplies IRRADIANCE by the albedo after its decals, so a Decal's albedo meets this target 3.
 std::string surface_light_fragment(
 		std::string_view p_normal, bool p_light_map, std::string_view p_light_map_gate, bool p_record_flag) {
 	const std::string r(kObjectProbeInstance[0]), g(kObjectProbeInstance[1]), b(kObjectProbeInstance[2]);
@@ -518,8 +522,7 @@ std::string surface_light_fragment(
 							: p_light_map_gate.empty() ? surface_light_map_branch()
 													   : "\tif (" + std::string(p_light_map_gate) + ") {\n" +
 									surface_light_map_branch() + "\t}\n") +
-			"\tEMISSION += ALBEDO * bf3_target3(bf3_sl_e) * bf3_sl_w;\n\tIRRADIANCE = vec4(0.0, 0.0, 0.0, "
-			"bf3_sl_w);\n" +
+			"\tIRRADIANCE = vec4(bf3_target3(bf3_sl_e), bf3_sl_w);\n" +
 			sky_visibility_radiance("bf3_sl_v", "bf3_target3(bf3_sl_e) * bf3_sl_w", "bf3_sl_n", "0.0");
 }
 
@@ -553,13 +556,11 @@ std::string terrain_light_fragment(std::string_view p_world_normal) {
 			"\t}\n"
 			"\tfloat bf3_tl_on = bf3_tl_hit ? " +
 			std::string(kLightMapGlobal) +
-			" : 0.0;\n\tEMISSION += ALBEDO * bf3_target3(bf3_tl_e) * bf3_tl_on;\n"
-			"\tIRRADIANCE = vec4(0.0, 0.0, 0.0, max(bf3_tl_on, " +
+			" : 0.0;\n\tIRRADIANCE = vec4(bf3_target3(bf3_tl_e) * bf3_tl_on, max(bf3_tl_on, " +
 			std::string(kSkyVisibilityPassGlobal) + "));\n";
 }
 
 bool replaces_sky_ambient(std::string_view p_code) {
-	return p_code.find("EMISSION += ALBEDO * bf3_target3(") != std::string_view::npos &&
-			p_code.find("IRRADIANCE = vec4(0.0, 0.0, 0.0, ") != std::string_view::npos;
+	return p_code.find("IRRADIANCE = vec4(bf3_target3(") != std::string_view::npos;
 }
 }
