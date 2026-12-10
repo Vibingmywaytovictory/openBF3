@@ -61,6 +61,8 @@ void register_surface_light_globals() {
 	}
 	rs->global_shader_parameter_add(
 			global_name(render::kTerrainTileCountGlobal), RenderingServer::GLOBAL_VAR_TYPE_INT, 0);
+	rs->global_shader_parameter_add(
+			global_name(render::kTerrainLightClampGlobal), RenderingServer::GLOBAL_VAR_TYPE_VEC4, Vector4());
 }
 
 void set_instance_surface_light(
@@ -82,6 +84,8 @@ void set_instance_surface_light(
 				Vector4(light.uv_transform[0], light.uv_transform[1], light.uv_transform[2], light.uv_transform[3]));
 		rs->instance_geometry_set_shader_parameter(p_instance, global_name(render::kLightMapOffsetInstance),
 				Vector4(light.uv_translation[0], light.uv_translation[1], 1.0f, 0.0f));
+		rs->instance_geometry_set_shader_parameter(p_instance, global_name(render::kLightMapClampInstance),
+				Vector4(light.uv_clamp[0], light.uv_clamp[1], light.uv_clamp[2], light.uv_clamp[3]));
 	}
 }
 
@@ -102,8 +106,8 @@ void SurfaceLightBridge::build(const render::LevelScenePlan &p_plan, const rende
 		bytes.resize(int64_t(tiles.size() * 16));
 		if (!tiles.empty()) {
 			std::memcpy(bytes.ptrw(), tiles.data(), tiles.size() * 16);
-			const Ref<Image> image = Image::create_from_data(
-					int32_t(render::kTerrainTileTexels), int32_t(maps.tiles.size()), false, Image::FORMAT_RGBAF, bytes);
+			const Ref<Image> image = Image::create_from_data(int32_t(render::kTerrainTileTexels),
+					int32_t(tiles.size() / render::kTerrainTileTexels), false, Image::FORMAT_RGBAF, bytes);
 			tiles_ = image.is_valid() ? ImageTexture::create_from_image(image) : Ref<ImageTexture>();
 		}
 		light_maps = luma_.is_valid() && chroma_.is_valid() && direction_.is_valid() && sky_visibility_.is_valid();
@@ -118,13 +122,25 @@ void SurfaceLightBridge::build(const render::LevelScenePlan &p_plan, const rende
 	}
 	rs->global_shader_parameter_set(
 			global_name(render::kTerrainTilesGlobal), tiles_.is_valid() ? tiles_->get_rid() : RID());
-	rs->global_shader_parameter_set(global_name(render::kTerrainTileCountGlobal),
-			light_maps && tiles_.is_valid() ? int32_t(maps.tiles.size()) : 0);
+	const size_t terrain_tiles = maps.terrain >= 0 ? maps.databases[size_t(maps.terrain)].tiles.size() : 0;
+	rs->global_shader_parameter_set(
+			global_name(render::kTerrainTileCountGlobal), light_maps && tiles_.is_valid() ? int32_t(terrain_tiles) : 0);
+	const std::array<float, 4> clamp = render::terrain_light_clamp(maps);
+	rs->global_shader_parameter_set(
+			global_name(render::kTerrainLightClampGlobal), Vector4(clamp[0], clamp[1], clamp[2], clamp[3]));
+	std::string from;
+	size_t entries = 0;
+	for (const render::LightMapDatabase &d : maps.databases) {
+		if (d.textured()) {
+			from += (from.empty() ? "" : " + ") + d.database;
+			entries += d.instances.size();
+		}
+	}
 	line_ = core::fmt("[surface light] object probes %s over %zu probe volumes, light maps %s from %s with %zu terrain "
 					  "tiles, %zu mesh entries, %u x %u",
 			probes ? "on" : "off", p_plan.probe_field.volumes.size(), light_maps ? "on" : "off",
-			maps.database.empty() ? "-" : maps.database.c_str(), maps.tiles.size(), maps.instances.size(),
-			p_images != nullptr ? p_images->luma.width : 0u, p_images != nullptr ? p_images->luma.height : 0u);
+			from.empty() ? "-" : from.c_str(), terrain_tiles, entries, p_images != nullptr ? p_images->luma.width : 0u,
+			p_images != nullptr ? p_images->luma.height : 0u);
 	for (const std::string &note : maps.notes) {
 		line_ += " | " + note;
 	}

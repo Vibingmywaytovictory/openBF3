@@ -1105,9 +1105,7 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 		// SOURCE: notes R15-EN-surfaces S1: only a mesh whose MeshAsset.EnlightenType is Static looks up a light map.
 		for (SceneInstancePlan &inst : plan.instances) {
 			if (inst.mesh < plan.meshes.size() && plan.meshes[inst.mesh].enlighten_type == EnlightenType::Static) {
-				const std::optional<uint32_t> entry =
-						match_light_map(plan.light_maps, plan.meshes[inst.mesh].asset, inst.transform);
-				inst.light_map = entry ? int32_t(*entry) : -1;
+				inst.light_map = match_light_map(plan.light_maps, plan.meshes[inst.mesh].asset, inst.transform);
 			}
 		}
 	}

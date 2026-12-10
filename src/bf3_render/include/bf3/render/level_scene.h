@@ -138,7 +138,7 @@ struct SceneInstancePlan {
 	bool visible_at_start = true;
 	uint32_t drivers = kNoSceneDrivers;
 	uint32_t tree = kNoSceneTree;
-	int32_t light_map = -1;
+	std::optional<LightMapEntry> light_map;
 	bool casts_sun_shadow = true;
 	bool screen_culled = false;
 };

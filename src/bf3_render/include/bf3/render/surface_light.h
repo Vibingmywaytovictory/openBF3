@@ -4,6 +4,7 @@
 #include "bf3/core/ids.h"
 #include "bf3/core/level/level_transform.h"
 #include "bf3/core/math.h"
+#include "bf3/core/res/dx_texture.h"
 #include "bf3/core/res/enlighten.h"
 #include "bf3/core/result.h"
 #include "bf3/render/light_probe.h"
@@ -35,6 +36,8 @@ inline constexpr std::array<std::string_view, 3> kObjectProbeInstance{ "bf3_obje
 inline constexpr std::string_view kObjectProbeVisibilityInstance = "bf3_object_probe_o";
 inline constexpr std::string_view kLightMapUvInstance = "bf3_light_map_uv";
 inline constexpr std::string_view kLightMapOffsetInstance = "bf3_light_map_offset";
+inline constexpr std::string_view kLightMapClampInstance = "bf3_light_map_clamp";
+inline constexpr std::string_view kTerrainLightClampGlobal = "bf3_terrain_light_clamp";
 inline constexpr uint32_t kTerrainTileTexels = 3;
 inline constexpr std::string_view kSurfaceLightNormal = "bf3_mapped_normal";
 inline constexpr std::string_view kLightMapLumaBinding = "texture_lightMapIrradianceLumaTexture";
@@ -51,13 +54,50 @@ enum class EnlightenType : uint8_t {
 	Static = 2,
 };
 
-struct LightMapSet {
-	bool on = false;
+struct LightMapTexture {
+	std::string name;
+	core::res::TextureFormat format = core::res::TextureFormat::Dxt1;
+	uint32_t width = 0;
+	uint32_t height = 0;
+	uint32_t mips = 0;
+};
+
+struct LightMapDatabase {
 	std::string database;
-	std::string chroma, luma, direction, sky_visibility;
+	std::string partner;
+	LightMapTexture chroma, luma, direction, sky_visibility;
 	std::vector<core::res::EnlightenTerrainTile> tiles;
 	std::vector<core::res::EnlightenMeshInstance> instances;
+
+	bool textured() const;
+};
+
+struct LightMapAtlasRect {
+	uint32_t x = 0;
+	uint32_t y = 0;
+	uint32_t width = 0;
+	uint32_t height = 0;
+};
+
+struct LightMapAtlas {
+	uint32_t width = 0;
+	uint32_t height = 0;
+	std::vector<std::optional<LightMapAtlasRect>> rects;
+};
+
+struct LightMapSet {
+	bool on = false;
+	std::vector<LightMapDatabase> databases;
+	int32_t terrain = -1;
+	LightMapAtlas atlas;
 	std::vector<std::string> notes;
+};
+
+struct LightMapEntry {
+	uint32_t database = 0;
+	uint32_t entry = 0;
+
+	bool operator==(const LightMapEntry &) const = default;
 };
 
 struct LightMapImage {
@@ -73,15 +113,32 @@ struct LightMapImages {
 core::Result<LightMapSet> read_light_maps(
 		const core::EbxResolver &p_db, const core::LevelMount &p_mount, const GlobalProbe &p_global);
 
-core::Result<LightMapImages> load_light_map_images(const core::LevelMount &p_mount, const LightMapSet &p_set);
+core::Result<std::vector<LightMapImages>> load_light_map_images(
+		const core::LevelMount &p_mount, const LightMapSet &p_set);
 
-std::optional<uint32_t> match_light_map(
+std::optional<LightMapEntry> match_light_map(
 		const LightMapSet &p_set, const core::Guid &p_mesh, const core::level::LevelTransform &p_transform);
+
+core::Result<LightMapImages> load_light_map_atlas(const core::LevelMount &p_mount, const LightMapSet &p_set);
+
+const core::res::EnlightenMeshInstance *light_map_entry(const LightMapSet &p_set, const LightMapEntry &p_entry);
+
+LightMapAtlas plan_light_map_atlas(const std::vector<LightMapDatabase> &p_databases);
+
+std::array<float, 2> atlas_uv(const LightMapAtlasRect &p_rect, const LightMapAtlas &p_atlas, float p_u, float p_v);
+
+std::array<float, 4> atlas_clamp(const LightMapAtlasRect &p_rect, const LightMapAtlas &p_atlas);
+
+LightMapImage pack_light_map_atlas(const LightMapAtlas &p_atlas, const std::vector<LightMapImages> &p_images,
+		LightMapImage LightMapImages::*p_map);
 
 std::array<float, 4> sample_light_map(const LightMapImage &p_image, float p_u, float p_v);
 
+std::array<float, 4> sample_light_map_clamped(
+		const LightMapImage &p_image, float p_u, float p_v, const std::array<float, 4> &p_clamp);
+
 std::optional<std::array<float, 3>> terrain_light_map_irradiance(
-		const LightMapSet &p_set, const LightMapImages &p_images, float p_x, float p_z, float p_normal_y);
+		const LightMapSet &p_set, const std::vector<LightMapImages> &p_images, float p_x, float p_z, float p_normal_y);
 
 std::array<float, 2> light_map_uv(const core::res::EnlightenMeshInstance &p_entry, float p_u, float p_v);
 
@@ -91,6 +148,8 @@ std::array<float, 3> mesh_light_map_irradiance(
 std::array<float, 3> target3_round_trip(const std::array<float, 3> &p_e);
 
 std::vector<std::array<float, 4>> terrain_tile_texels(const LightMapSet &p_set);
+
+std::array<float, 4> terrain_light_clamp(const LightMapSet &p_set);
 
 struct LevelScenePlan;
 struct SceneInstancePlan;
@@ -104,6 +163,7 @@ struct ObjectSurfaceLight {
 	bool light_map = false;
 	core::res::Vec4 uv_transform{};
 	core::res::Vec2 uv_translation{};
+	std::array<float, 4> uv_clamp{};
 };
 
 core::Vec3 instance_probe_position(const LevelScenePlan &p_plan, const SceneInstancePlan &p_instance);

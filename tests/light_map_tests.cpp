@@ -1,0 +1,394 @@
+#include <doctest/doctest.h>
+
+#include "bf3/core/level/level.h"
+#include "bf3/core/level/world.h"
+#include "bf3/core/thread_pool.h"
+#include "bf3/core/util/text.h"
+#include "bf3/render/light_probe.h"
+#include "bf3/render/surface_light.h"
+#include "test_support.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+using namespace bf3;
+using namespace bf3::render;
+
+namespace {
+
+using core::res::TextureFormat;
+
+core::res::EnlightenMeshInstance table_entry(uint8_t p_guid, float p_x, float p_u0) {
+	core::res::EnlightenMeshInstance e;
+	e.mesh.bytes[0] = p_guid;
+	e.rows = { core::Vec3{ 1.0f, 0.0f, 0.0f }, core::Vec3{ 0.0f, 1.0f, 0.0f }, core::Vec3{ 0.0f, 0.0f, 1.0f },
+		core::Vec3{ p_x, 2.0f, -3.0f } };
+	e.uv_transform = { 0.5f, 0.0f, 0.0f, 0.25f };
+	e.uv_translation = { p_u0, 0.5f };
+	return e;
+}
+
+LightMapTexture texture(uint32_t p_width, uint32_t p_height) {
+	return LightMapTexture{ "t", TextureFormat::Argb8888, p_width, p_height, 1 };
+}
+
+LightMapDatabase database(std::string p_name, bool p_textured, uint32_t p_width, uint32_t p_height) {
+	LightMapDatabase d;
+	d.database = std::move(p_name);
+	if (p_textured) {
+		d.partner = d.database + "_static";
+		d.chroma = d.luma = d.direction = d.sky_visibility = texture(p_width, p_height);
+	}
+	return d;
+}
+
+core::level::LevelTransform placed_at(const core::res::EnlightenMeshInstance &p_entry) {
+	core::level::LevelTransform t;
+	t.right = p_entry.rows[0];
+	t.up = p_entry.rows[1];
+	t.forward = p_entry.rows[2];
+	t.trans = p_entry.rows[3];
+	return t;
+}
+
+LightMapImage pattern(uint32_t p_width, uint32_t p_height, uint32_t p_seed) {
+	LightMapImage image;
+	image.width = p_width;
+	image.height = p_height;
+	uint32_t s = p_seed;
+	for (size_t i = 0; i < size_t(p_width) * p_height; ++i) {
+		std::array<float, 4> t{};
+		for (float &c : t) {
+			s = s * 1664525u + 1013904223u;
+			c = float(s >> 8) / float(1u << 24);
+		}
+		image.texels.push_back(t);
+	}
+	return image;
+}
+
+struct CensusRow {
+	const char *level;
+	const char *database;
+	int64_t priority;
+	const char *partner;
+	uint32_t width, height;
+	bool argb_direction;
+	size_t tiles, entries, guids;
+	uint32_t probes;
+};
+
+// SOURCE: notes R17-EN-lm-census table, checker-confirmed: one row per Enlighten database of the 29 MP and XP levels.
+constexpr CensusRow kCensus[] = {
+	{ "MP_001", "enlighten_mp_001", 2000, "enlighten_static_mp001", 1024, 1024, false, 5, 1458, 141, 2707 },
+	{ "MP_003", "mp003_dusk_enlighten", 2000, "mp003_dusk_enlightenstatic", 1024, 1024, false, 18, 1255, 69, 1745 },
+	{ "MP_007", "enlighten", 2000, "mp_forest_static", 512, 1024, false, 28, 591, 39, 1952 },
+	{ "MP_011", "enlighten", 2000, "mp_011_static_enlighten", 2048, 1024, false, 0, 1972, 125, 5116 },
+	{ "MP_012", "enlighten", 2000, "mp12_enlightenstatic", 512, 1024, false, 28, 857, 66, 1453 },
+	{ "MP_013", "mp_013_enlighten", 2000, "mp_013_static", 2048, 512, false, 102, 1332, 65, 1986 },
+	{ "MP_017", "mp_017_enlighten", 3000, "mp17_static_enlighten", 1024, 1024, false, 43, 1445, 110, 3013 },
+	{ "MP_018", "enlighten", 2000, "mp18_staticenlighten", 1024, 1024, false, 40, 1183, 62, 3361 },
+	{ "MP_Subway", "mp_subway_enlighten_2", 1000, "mp_subway_static_2", 512, 1024, false, 18, 1034, 117, 2526 },
+	{ "MP_Subway", "mp_subway_enlighten_3", 500, "mp_subway_static_3", 1024, 1024, false, 0, 1330, 91, 827 },
+	{ "XP1_001", "enlighten_karkand", 2000, "enligthen_karkand_static", 1024, 1024, false, 13, 721, 68, 3749 },
+	{ "XP1_002", "oman_enlighten", 3000, "oman_static_enlighten", 512, 1024, false, 40, 513, 38, 1672 },
+	{ "XP1_003", "sharqi_enlighten", 2000, "sharqi_enlighten_static", 512, 1024, false, 25, 578, 54, 3177 },
+	{ "XP1_004", "enlighten_wake", 2000, "enlighten_wake_static", 512, 1024, false, 28, 593, 31, 669 },
+	{ "XP2_Factory", "enlighten_factory_dynamic", 2000, "factory_staticenlighten_2", 1024, 256, false, 0, 812, 99,
+			4899 },
+	{ "XP2_Office", "officeenlighten_05", 2000, "staticenlightenoffice_02", 512, 512, true, 0, 704, 109, 1333 },
+	{ "XP2_Palace", "ed_xp2_palace", 2000, "es_xp2_palace", 512, 512, true, 0, 1012, 219, 1598 },
+	{ "XP2_Skybar", "ed_xp2_skybar", 2000, "es_xp2_skybar", 1024, 256, true, 0, 1034, 69, 1710 },
+	{ "XP3_Alborz", "enlighten_dynamic", 2000, "enlighten_static", 512, 512, false, 28, 666, 10, 2546 },
+	{ "XP3_Desert", "bandar_enlighten", 2000, "bandar_enlighten_static", 512, 1024, false, 28, 933, 47, 2823 },
+	{ "XP3_Shield", "enlighten_dynamic", 2000, "enlighten_static", 1024, 512, false, 28, 629, 35, 3519 },
+	{ "XP3_Valley", "xp3_valley_enlighten", 2000, "xp3_valley_enlightenstatic", 1024, 512, false, 28, 867, 39, 1178 },
+	{ "XP4_FD", "xp4_finandist_enlighten", 2000, "xp4_finandist_enlightenstatic", 512, 2048, false, 31, 1369, 103,
+			5557 },
+	{ "XP4_Parl", "parliament_enlighten", 2000, "parliament_enlighten_static_01", 512, 2048, false, 26, 2210, 110,
+			4610 },
+	{ "XP4_Quake", "earthquake_enlighten", 2000, "earthquakeenlightenstatic", 512, 2048, false, 34, 2097, 116, 2498 },
+	{ "XP4_Rubble", "xp4_rubble_enlighten", 2000, "xp4_rubble_enlighten_static_1", 1024, 1024, false, 4, 1747, 138,
+			1525 },
+	{ "XP5_001", "xp5_001_enlighten", 2000, "xp5_001_staticenlighten", 1024, 1024, false, 27, 877, 42, 1404 },
+	{ "XP5_002", "xp5_002_enlighten_01", 2000, "xp5_002_enlighten_01_static", 256, 1024, false, 28, 222, 29, 2028 },
+	{ "XP5_003", "xp5_003_enlighten_01", 2000, "xp5_003_staticenlighten_01", 256, 1024, false, 100, 565, 33, 1117 },
+	{ "XP5_004", "xp5_004_enlighten_01", 2000, "xp5_004_enlighten_01_static", 256, 1024, false, 13, 756, 50, 2014 },
+};
+
+struct LevelCensus {
+	std::string level;
+	std::string error;
+	std::array<bool, 6> settings{};
+	GlobalProbe probe;
+	LightMapSet maps;
+	size_t shared_keys = 0;
+	std::vector<std::optional<LightMapEntry>> first_entries;
+};
+
+LevelCensus census_level(const std::shared_ptr<core::Install> &p_install, const std::string &p_level) {
+	LevelCensus out;
+	out.level = p_level;
+	core::Result<core::level::LevelInfo> info = core::level::level_info(*p_install, p_level);
+	if (!info || info->modes.empty()) {
+		out.error = "no level info or modes";
+		return out;
+	}
+	core::Result<std::unique_ptr<core::level::LoadedLevel>> level =
+			core::level::load_level(p_install, p_level, info->modes.front());
+	if (!level) {
+		out.error = level.error().message;
+		return out;
+	}
+	core::Result<std::unique_ptr<core::level::World>> world = core::level::World::traverse(**level);
+	if (!world) {
+		out.error = world.error().message;
+		return out;
+	}
+	const core::EbxPartition *settings = (*level)->db().partition_by_name(
+			"levels/" + core::to_lower_ascii(p_level) + "/" + core::to_lower_ascii(p_level) + "/settings_win32");
+	if (settings != nullptr) {
+		for (const core::EbxInstance &s : settings->instances_of("EnlightenRuntimeSettings")) {
+			const char *fields[] = { "Enable", "LightMapsEnable", "LightProbeEnable", "TerrainMapEnable",
+				"LightProbeJobsEnable", "ForceDynamic" };
+			for (size_t f = 0; f < 6; ++f) {
+				const std::optional<core::EbxValue> v = s.get(fields[f]);
+				out.settings[f] = (v ? v->as_bool() : std::nullopt).value_or(false);
+			}
+		}
+	}
+	core::Result<GlobalProbe> probe = read_global_probe((*level)->db(), **world, (*level)->mount());
+	if (!probe) {
+		out.error = probe.error().message;
+		return out;
+	}
+	out.probe = std::move(*probe);
+	core::Result<LightMapSet> maps = read_light_maps((*level)->db(), (*level)->mount(), out.probe);
+	if (!maps) {
+		out.error = maps.error().message;
+		return out;
+	}
+	out.maps = std::move(*maps);
+	using Key = std::pair<core::Guid, std::array<int64_t, 6>>;
+	std::set<Key> seen;
+	for (size_t d = 0; d < out.maps.databases.size(); ++d) {
+		std::set<Key> own;
+		for (const core::res::EnlightenMeshInstance &e : out.maps.databases[d].instances) {
+			const auto k = [](float p_v) { return int64_t(100.0f * p_v + 0.4999f); };
+			own.insert({ e.mesh,
+					{ k(e.rows[3].x), k(e.rows[3].y), k(e.rows[3].z), k(e.rows[0].x), k(e.rows[1].y),
+							k(e.rows[2].z) } });
+		}
+		for (const Key &k : own) {
+			out.shared_keys += seen.insert(k).second ? 0 : 1;
+		}
+		const std::vector<core::res::EnlightenMeshInstance> &instances = out.maps.databases[d].instances;
+		out.first_entries.push_back(instances.empty()
+						? std::nullopt
+						: match_light_map(out.maps, instances.front().mesh, placed_at(instances.front())));
+	}
+	return out;
+}
+
+}
+
+TEST_SUITE("render-light-maps-unit") {
+	TEST_CASE("render.light_maps.unit: a key takes the first database in list order that lists it, and an unpaired "
+			  "winner gives no light map") {
+		LightMapSet set;
+		set.databases.push_back(database("first", true, 512, 1024));
+		set.databases.push_back(database("second", true, 1024, 1024));
+		set.databases[0].instances = { table_entry(1, 10.0f, 0.1f) };
+		set.databases[1].instances = { table_entry(2, 20.0f, 0.2f), table_entry(1, 10.0f, 0.3f) };
+		set.atlas = plan_light_map_atlas(set.databases);
+		set.on = true;
+		// SOURCE: notes R17-EN-lm-multi M2 and TV1: the key listed only in the later database takes that database's
+		// entry; a key listed in both takes the first database's.
+		const std::optional<LightMapEntry> only_second =
+				match_light_map(set, set.databases[1].instances[0].mesh, placed_at(set.databases[1].instances[0]));
+		REQUIRE(only_second.has_value());
+		CHECK(*only_second == LightMapEntry{ 1, 0 });
+		const std::optional<LightMapEntry> both =
+				match_light_map(set, set.databases[0].instances[0].mesh, placed_at(set.databases[0].instances[0]));
+		REQUIRE(both.has_value());
+		CHECK(*both == LightMapEntry{ 0, 0 });
+		// SOURCE: notes R15-EN-surfaces S1: a placement 1 cm off the entry is another key.
+		core::level::LevelTransform moved = placed_at(set.databases[1].instances[0]);
+		moved.trans.x += 0.01f;
+		CHECK_FALSE(match_light_map(set, set.databases[1].instances[0].mesh, moved).has_value());
+		// SOURCE: notes R17-EN-lm-multi M4 and TV2: the first database lists the key but has no textures, so the
+		// draw takes its probe even though the second database has textures.
+		LightMapSet unpaired = set;
+		unpaired.databases[0] = database("first", false, 0, 0);
+		unpaired.databases[0].instances = set.databases[0].instances;
+		unpaired.atlas = plan_light_map_atlas(unpaired.databases);
+		CHECK_FALSE(match_light_map(
+				unpaired, unpaired.databases[0].instances[0].mesh, placed_at(unpaired.databases[0].instances[0]))
+						.has_value());
+		CHECK(match_light_map(unpaired, unpaired.databases[1].instances[0].mesh,
+					  placed_at(unpaired.databases[1].instances[0])) == LightMapEntry{ 1, 0 });
+		CHECK(unpaired.atlas.rects.size() == 2);
+		CHECK_FALSE(unpaired.atlas.rects[0].has_value());
+	}
+
+	TEST_CASE("render.light_maps.unit: an atlas fetch clamped to its database's edge texel centres equals a clamp "
+			  "sampler's fetch of that database's own map") {
+		std::vector<LightMapDatabase> databases{ database("a", true, 8, 16), database("b", true, 16, 16) };
+		const LightMapAtlas atlas = plan_light_map_atlas(databases);
+		CHECK(atlas.width == 16);
+		CHECK(atlas.height == 32);
+		REQUIRE(atlas.rects.size() == 2);
+		REQUIRE(atlas.rects[1].has_value());
+		CHECK(atlas.rects[1]->y == 16);
+		std::vector<LightMapImages> images(2);
+		images[0].luma = pattern(8, 16, 7);
+		images[1].luma = pattern(16, 16, 11);
+		const LightMapImage packed = pack_light_map_atlas(atlas, images, &LightMapImages::luma);
+		const float probes[] = { -0.3f, 0.0f, 0.01f, 0.031f, 0.5f, 0.77f, 0.99f, 1.0f, 1.4f };
+		float worst = 0.0f;
+		for (size_t d = 0; d < 2; ++d) {
+			const std::array<float, 4> clamp = atlas_clamp(*atlas.rects[d], atlas);
+			for (float u : probes) {
+				for (float v : probes) {
+					const std::array<float, 2> at = atlas_uv(*atlas.rects[d], atlas, u, v);
+					const std::array<float, 4> got = sample_light_map_clamped(packed, at[0], at[1], clamp);
+					const std::array<float, 4> want = sample_light_map(images[d].luma, u, v);
+					for (size_t c = 0; c < 4; ++c) {
+						worst = std::max(worst, std::fabs(got[c] - want[c]));
+					}
+				}
+			}
+		}
+		std::printf("render.light_maps.unit atlas against own-map clamp fetch: worst difference %.3g\n", double(worst));
+		CHECK(worst <= 2e-6f);
+	}
+
+	TEST_CASE("render.light_maps.unit: the terrain takes the first database with tiles and its four maps, in atlas "
+			  "space") {
+		LightMapSet set;
+		set.databases.push_back(database("no_tiles", true, 512, 512));
+		set.databases.push_back(database("tiled", true, 256, 512));
+		core::res::EnlightenTerrainTile tile;
+		tile.min = { -10.0f, 0.0f, -10.0f };
+		tile.max = { 10.0f, 5.0f, 10.0f };
+		tile.uv_transform = { 0.5f, 0.0f, 0.0f, 0.25f };
+		tile.uv_translation = { 0.25f, 0.5f };
+		set.databases[1].tiles = { tile };
+		set.atlas = plan_light_map_atlas(set.databases);
+		set.terrain = 1;
+		const std::vector<std::array<float, 4>> texels = terrain_tile_texels(set);
+		REQUIRE(texels.size() == kTerrainTileTexels);
+		const std::array<float, 2> want =
+				atlas_uv(*set.atlas.rects[1], set.atlas, 0.5f * 0.3f + 0.25f, 0.25f * 0.6f + 0.5f);
+		CHECK(texels[1][0] * 0.3f + texels[1][1] * 0.6f + texels[2][0] == doctest::Approx(want[0]));
+		CHECK(texels[1][2] * 0.3f + texels[1][3] * 0.6f + texels[2][1] == doctest::Approx(want[1]));
+		const std::array<float, 4> clamp = terrain_light_clamp(set);
+		CHECK(clamp[1] == doctest::Approx((512.0f + 0.5f) / 1024.0f));
+		CHECK(clamp[2] == doctest::Approx((256.0f - 0.5f) / 512.0f));
+	}
+}
+
+TEST_SUITE("render-light-maps") {
+	TEST_CASE("render.light_maps.census: every MP and XP level's Enlighten switches, databases, pairing, light-map "
+			  "textures, terrain tiles and instance tables match notes R17-EN-lm-census") {
+		test::Mounted *m = test::shared_mount_or_skip();
+		if (m == nullptr) {
+			return;
+		}
+		std::vector<std::string> levels;
+		for (const core::Level &l : m->install->levels()) {
+			if (l.id.starts_with("MP_") || l.id.starts_with("XP")) {
+				levels.push_back(l.id);
+			}
+		}
+		std::set<std::string> want_levels;
+		for (const CensusRow &row : kCensus) {
+			want_levels.insert(row.level);
+		}
+		CHECK(std::set<std::string>(levels.begin(), levels.end()) == want_levels);
+		// WHY: four lanes keep the levels' EBX in memory at once to a few gigabytes.
+		const std::vector<LevelCensus> census = core::parallel_map<LevelCensus>(
+				levels.size(), [&](size_t i) { return census_level(m->install, levels[i]); }, 4);
+		size_t databases = 0;
+		for (const LevelCensus &c : census) {
+			CAPTURE(c.level);
+			REQUIRE_MESSAGE(c.error.empty(), c.error);
+			// SOURCE: notes R17-EN-lm-census: Enable, LightMapsEnable, LightProbeEnable, TerrainMapEnable and
+			// LightProbeJobsEnable on and ForceDynamic off everywhere, and every level environment's Enlighten on.
+			CHECK(c.settings == std::array<bool, 6>{ true, true, true, true, true, false });
+			CHECK(c.probe.environment_enable);
+			CHECK(c.probe.sky_visibility_pass);
+			CHECK(c.probe.on);
+			CHECK(c.probe.chosen == 0);
+			CHECK(c.maps.on);
+			CHECK(c.shared_keys == 0);
+			std::vector<const CensusRow *> rows;
+			for (const CensusRow &row : kCensus) {
+				if (c.level == row.level) {
+					rows.push_back(&row);
+				}
+			}
+			REQUIRE(c.maps.databases.size() == rows.size());
+			REQUIRE(c.probe.databases.size() == rows.size());
+			int32_t terrain = -1;
+			for (size_t d = 0; d < rows.size(); ++d) {
+				const CensusRow &row = *rows[d];
+				const LightMapDatabase &db = c.maps.databases[d];
+				const ProbeDatabase &probe = c.probe.databases[d];
+				CAPTURE(row.database);
+				std::set<std::string> guids;
+				for (const core::res::EnlightenMeshInstance &e : db.instances) {
+					guids.insert(e.mesh.to_string());
+				}
+				std::printf("render.light_maps.census %s %s (%lld) -> %s: %u x %u, direction %d, %zu tiles, %zu / %zu "
+							"entries, %u probes\n",
+						c.level.c_str(), db.database.c_str(), static_cast<long long>(probe.priority),
+						db.partner.c_str(), db.luma.width, db.luma.height, int(db.direction.format), db.tiles.size(),
+						db.instances.size(), guids.size(), probe.probe_count);
+				CHECK(db.database.starts_with("levels/"));
+				CHECK(db.database.ends_with(std::string("/lighting/") + row.database));
+				CHECK(db.partner == db.database.substr(0, db.database.rfind('/') + 1) + row.partner);
+				CHECK(probe.priority == row.priority);
+				CHECK(probe.probe_count == row.probes);
+				CHECK_FALSE(probe.dynamic);
+				CHECK(db.textured());
+				CHECK(db.tiles.size() == row.tiles);
+				CHECK(db.instances.size() == row.entries);
+				CHECK(guids.size() == row.guids);
+				const std::pair<const LightMapTexture *, TextureFormat> maps[] = {
+					{ &db.chroma, TextureFormat::Argb8888 }, { &db.luma, TextureFormat::L16 },
+					{ &db.direction, row.argb_direction ? TextureFormat::Argb8888 : TextureFormat::Dxt5 },
+					{ &db.sky_visibility, TextureFormat::Dxt5A }
+				};
+				for (const auto &[texture, format] : maps) {
+					CAPTURE(texture->name);
+					CHECK(texture->format == format);
+					CHECK(texture->width == row.width);
+					CHECK(texture->height == row.height);
+					CHECK(texture->mips == 1);
+				}
+				if (terrain < 0 && row.tiles > 0) {
+					terrain = int32_t(d);
+				}
+				REQUIRE(d < c.first_entries.size());
+				CHECK(c.first_entries[d] == std::optional<LightMapEntry>(LightMapEntry{ uint32_t(d), 0 }));
+				REQUIRE(c.maps.atlas.rects[d].has_value());
+				CHECK(c.maps.atlas.rects[d]->width == row.width);
+				CHECK(c.maps.atlas.rects[d]->height == row.height);
+				++databases;
+			}
+			// SOURCE: notes R17-EN-lm-census C2 and R17-EN-lm-multi M5: the first database with tiles lights the
+			// terrain; five levels have none.
+			CHECK(c.maps.terrain == terrain);
+		}
+		CHECK(databases == std::size(kCensus));
+	}
+}

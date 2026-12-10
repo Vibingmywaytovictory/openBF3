@@ -1841,23 +1841,29 @@ TEST_SUITE("render-programs") {
 				CHECK_MESSAGE(std::fabs(got[c] - decoded[c]) <= 1e-5f, "GV target 3 channel ", c);
 			}
 		}
-		const LightMapSet &maps = plan->light_maps;
+		const LightMapSet &light_maps = plan->light_maps;
+		REQUIRE(light_maps.databases.size() == 1);
+		const LightMapDatabase &maps = light_maps.databases.front();
 		std::printf("render.programs MP_007 light maps %s from %s: %zu tiles, %zu mesh entries, %s, %s, %s; %zu of %zu "
 					"instances light-mapped\n",
-				maps.on ? "on" : "off", maps.database.c_str(), maps.tiles.size(), maps.instances.size(),
-				maps.luma.c_str(), maps.chroma.c_str(), maps.direction.c_str(),
+				light_maps.on ? "on" : "off", maps.database.c_str(), maps.tiles.size(), maps.instances.size(),
+				maps.luma.name.c_str(), maps.chroma.name.c_str(), maps.direction.name.c_str(),
 				size_t(std::count_if(plan->instances.begin(), plan->instances.end(),
-						[](const SceneInstancePlan &p_i) { return p_i.light_map >= 0; })),
+						[](const SceneInstancePlan &p_i) { return p_i.light_map.has_value(); })),
 				plan->instances.size());
-		for (const std::string &note : maps.notes) {
+		for (const std::string &note : light_maps.notes) {
 			std::printf("render.programs MP_007 light maps note: %s\n", note.c_str());
 		}
-		REQUIRE(maps.on);
+		REQUIRE(light_maps.on);
+		CHECK(light_maps.terrain == 0);
 		CHECK(maps.database == "levels/mp_007/lighting/enlighten");
-		CHECK(maps.luma == "levels/mp_007/lighting/mp_forest_static_irradiancelumatexture");
-		CHECK(maps.sky_visibility == "levels/mp_007/lighting/enlighten_skyvisibilitytexture");
-		bf3::core::Result<LightMapImages> images = load_light_map_images((*level)->mount(), maps);
-		REQUIRE_MESSAGE(images.ok(), (images.ok() ? std::string() : images.error().message));
+		CHECK(maps.luma.name == "levels/mp_007/lighting/mp_forest_static_irradiancelumatexture");
+		CHECK(maps.sky_visibility.name == "levels/mp_007/lighting/enlighten_skyvisibilitytexture");
+		bf3::core::Result<std::vector<LightMapImages>> all_images =
+				load_light_map_images((*level)->mount(), light_maps);
+		REQUIRE_MESSAGE(all_images.ok(), (all_images.ok() ? std::string() : all_images.error().message));
+		REQUIRE(all_images->size() == 1);
+		const LightMapImages *images = &all_images->front();
 		CHECK(images->luma.width == 512);
 		CHECK(images->luma.height == 1024);
 		// SOURCE: notes R15-EN-vectors V1: the terrain at (89.3, 413.5), tile 14, E (0.19607, 0.20426, 0.21246) facing
@@ -1869,7 +1875,8 @@ TEST_SUITE("render-programs") {
 			{ 89.3f, 413.5f, 0.70710678f, { 0.16735f, 0.17435f, 0.18134f } },
 			{ -100.0f, 700.0f, 1.0f, { 0.19096f, 0.19468f, 0.19865f } } };
 		for (const auto &t : terrain) {
-			const std::optional<std::array<float, 3>> e = terrain_light_map_irradiance(maps, *images, t.x, t.z, t.n_y);
+			const std::optional<std::array<float, 3>> e =
+					terrain_light_map_irradiance(light_maps, *all_images, t.x, t.z, t.n_y);
 			REQUIRE(e.has_value());
 			std::printf("render.programs MP_007 terrain light map at (%.1f, %.1f) n_y %.4f: E (%.5f, %.5f, %.5f)\n",
 					double(t.x), double(t.z), double(t.n_y), double((*e)[0]), double((*e)[1]), double((*e)[2]));
@@ -1897,7 +1904,7 @@ TEST_SUITE("render-programs") {
 				continue;
 			}
 			++rock_placed;
-			rock_matched += inst.light_map >= 0 ? 1 : 0;
+			rock_matched += inst.light_map ? 1 : 0;
 			CHECK(plan->meshes[inst.mesh].enlighten_type == EnlightenType::Static);
 		}
 		std::printf("render.programs MP_007 rock wall: %zu placed, %zu light-mapped\n", rock_placed, rock_matched);
@@ -2030,7 +2037,7 @@ TEST_SUITE("render-programs") {
 				[](const SurfaceShader &p_s) { return has_light_map_variant(p_s); }));
 		size_t mapped_draws = 0, unmapped_draws = 0, forward_mapped = 0, forward_probe = 0;
 		for (const SceneInstancePlan &inst : plan->instances) {
-			if (inst.light_map < 0) {
+			if (!inst.light_map) {
 				continue;
 			}
 			for (uint32_t m : plan->meshes[inst.mesh].surface_materials) {
@@ -2067,8 +2074,8 @@ TEST_SUITE("render-programs") {
 		// INFERRED: BF3 misses MP_007's 8 entries no placement matches too. Settle: BF3's composed placements compared.
 		std::vector<size_t> entry_uses(maps.instances.size(), 0);
 		for (const SceneInstancePlan &inst : plan->instances) {
-			if (inst.light_map >= 0) {
-				++entry_uses[size_t(inst.light_map)];
+			if (inst.light_map) {
+				++entry_uses[inst.light_map->entry];
 			}
 		}
 		size_t unmatched_entries = 0;
@@ -2181,7 +2188,7 @@ TEST_SUITE("render-programs") {
 				return field.on ? 1.0f : 0.0f;
 			}
 			if (p_token == "bf3_tl_on") {
-				return maps.on ? 1.0f : 0.0f;
+				return light_maps.on ? 1.0f : 0.0f;
 			}
 			FAIL_CHECK("unknown ambient weight ", p_token);
 			return 0.0f;
@@ -2221,7 +2228,8 @@ TEST_SUITE("render-programs") {
 		const std::string terrain_code =
 				terrain_light_fragment("(MODEL_MATRIX * vec4(terrain_normal, 0.0)).xyz") + light_pass_hemisphere();
 		const auto terrain_e = [&](float p_n_y) {
-			return terrain_light_map_irradiance(maps, *images, 89.3f, 413.5f, p_n_y).value_or(std::array<float, 3>{});
+			return terrain_light_map_irradiance(light_maps, *all_images, 89.3f, 413.5f, p_n_y)
+					.value_or(std::array<float, 3>{});
 		};
 		const std::array<float, 3> grey{ 0.2f, 0.2f, 0.2f };
 		const LookVec3 rock_n{ 0.7532f, -0.4466f, -0.4829f }, slope{ 0.70710678f, 0.70710678f, 0.0f };

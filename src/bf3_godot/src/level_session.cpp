@@ -576,7 +576,7 @@ bf3::core::Status Bf3LevelSession::start_scene(
 	std::shared_ptr<const render::LightMapImages> light_maps;
 	if (plan->light_maps.on && plan->look == render::SceneLook::L1) {
 		bf3::core::Result<render::LightMapImages> images =
-				render::load_light_map_images(p_db.level->mount(), plan->light_maps);
+				render::load_light_map_atlas(p_db.level->mount(), plan->light_maps);
 		if (images) {
 			light_maps = std::make_shared<const render::LightMapImages>(std::move(*images));
 		} else {

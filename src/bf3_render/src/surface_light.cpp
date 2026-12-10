@@ -69,6 +69,10 @@ std::array<float, 4> texel(const LightMapImage &p_image, int64_t p_x, int64_t p_
 
 }
 
+bool LightMapDatabase::textured() const {
+	return !chroma.name.empty() && !luma.name.empty() && !direction.name.empty() && !sky_visibility.name.empty();
+}
+
 core::Result<LightMapSet> read_light_maps(
 		const core::EbxResolver &p_db, const core::LevelMount &p_mount, const GlobalProbe &p_global) {
 	LightMapSet out;
@@ -78,64 +82,103 @@ core::Result<LightMapSet> read_light_maps(
 		out.notes.push_back("Enlighten or its light maps are off");
 		return out;
 	}
-	const auto texture_name = [&](const EbxInstance &p_owner, std::string_view p_field) {
-		const std::optional<EbxInstance> t = p_db.follow(p_owner.data(), p_field);
-		const std::optional<std::string_view> name = t ? p_db.name_of(t->partition().guid()) : std::nullopt;
-		return name ? core::to_lower_ascii(*name) : std::string();
+	const auto texture = [&](const EbxInstance &p_owner, std::string_view p_field) {
+		LightMapTexture t;
+		const std::optional<EbxInstance> asset = p_db.follow(p_owner.data(), p_field);
+		const std::optional<std::string_view> name = asset ? p_db.name_of(asset->partition().guid()) : std::nullopt;
+		if (!name) {
+			return t;
+		}
+		core::Result<core::res::RawRes> res = core::res::read_raw_res(p_mount, core::to_lower_ascii(*name));
+		core::res::DxTexture header;
+		if (!res || !core::res::DxTexture::parse(res->bytes(), header).ok()) {
+			return t;
+		}
+		t.name = core::to_lower_ascii(*name);
+		t.format = header.format;
+		t.width = header.width;
+		t.height = header.height;
+		t.mips = header.mip_count;
+		return t;
 	};
+	// SOURCE: notes R17-EN-lm-multi M1 and M2, checker-confirmed: every registered database in list order, each
+	// with its own instance table; a paired one takes its partner's three maps and its own sky-visibility map.
 	for (const ProbeDatabase &d : p_global.databases) {
-		if (d.partner.empty()) {
-			continue;
-		}
-		if (!out.database.empty()) {
-			// STAND-IN: the light maps of the first paired database only. Settle: a level with several drawn.
-			out.notes.push_back(d.database + " is a further paired database; its light maps are not drawn");
-			continue;
-		}
-		const core::EbxPartition *data = p_db.partition_by_name(d.partner);
-		const core::EbxPartition *asset = p_db.partition_by_name(d.database);
-		if (data == nullptr || asset == nullptr) {
-			out.notes.push_back(d.database + ": no StaticEnlightenData or EnlightenDataAsset partition");
-			continue;
-		}
-		out.chroma = texture_name(data->primary(), "StaticIrradianceChromaTexture");
-		out.luma = texture_name(data->primary(), "StaticIrradianceLumaTexture");
-		out.direction = texture_name(data->primary(), "StaticDirectionTexture");
-		out.sky_visibility = texture_name(asset->primary(), "SkyVisibilityTexture");
-		if (out.chroma.empty() || out.luma.empty() || out.direction.empty() || out.sky_visibility.empty()) {
-			out.notes.push_back(d.database + " lacks one of its four light-map textures");
-			continue;
-		}
+		LightMapDatabase m;
+		m.database = d.database;
+		m.partner = d.partner;
 		core::Result<core::res::EnlightenDatabase> database = core::res::load_enlighten_database(p_mount, d.database);
 		if (!database) {
 			return database.error();
 		}
-		out.database = d.database;
-		out.tiles = std::move(database->terrain_tiles);
-		out.instances = std::move(database->mesh_instances);
-		out.on = true;
+		m.tiles = std::move(database->terrain_tiles);
+		m.instances = std::move(database->mesh_instances);
+		const core::EbxPartition *data = d.partner.empty() ? nullptr : p_db.partition_by_name(d.partner);
+		const core::EbxPartition *asset = p_db.partition_by_name(d.database);
+		if (data != nullptr && asset != nullptr) {
+			m.chroma = texture(data->primary(), "StaticIrradianceChromaTexture");
+			m.luma = texture(data->primary(), "StaticIrradianceLumaTexture");
+			m.direction = texture(data->primary(), "StaticDirectionTexture");
+			m.sky_visibility = texture(asset->primary(), "SkyVisibilityTexture");
+		}
+		if (!m.textured()) {
+			out.notes.push_back(d.database + " has no four light-map textures; what it lists takes its probe");
+		}
+		out.databases.push_back(std::move(m));
+	}
+	// SOURCE: notes R17-EN-lm-multi M5, checker-confirmed: the terrain takes the first database in list order with
+	// a terrain tile and all four textures.
+	for (size_t i = 0; i < out.databases.size() && out.terrain < 0; ++i) {
+		if (!out.databases[i].tiles.empty() && out.databases[i].textured()) {
+			out.terrain = int32_t(i);
+		}
+	}
+	out.atlas = plan_light_map_atlas(out.databases);
+	out.on = std::any_of(
+			out.databases.begin(), out.databases.end(), [](const LightMapDatabase &p_d) { return p_d.textured(); });
+	return out;
+}
+
+core::Result<std::vector<LightMapImages>> load_light_map_images(
+		const core::LevelMount &p_mount, const LightMapSet &p_set) {
+	std::vector<LightMapImages> out(p_set.databases.size());
+	for (size_t d = 0; d < p_set.databases.size(); ++d) {
+		const LightMapDatabase &database = p_set.databases[d];
+		if (!database.textured()) {
+			continue;
+		}
+		const std::pair<const LightMapTexture *, LightMapImage *> images[] = { { &database.chroma, &out[d].chroma },
+			{ &database.luma, &out[d].luma }, { &database.direction, &out[d].direction },
+			{ &database.sky_visibility, &out[d].sky_visibility } };
+		for (const auto &[texture, image] : images) {
+			core::Result<LightMapImage> loaded = load_image(p_mount, texture->name);
+			if (!loaded) {
+				return loaded.error();
+			}
+			*image = std::move(*loaded);
+		}
 	}
 	return out;
 }
 
-core::Result<LightMapImages> load_light_map_images(const core::LevelMount &p_mount, const LightMapSet &p_set) {
-	LightMapImages out;
-	const std::pair<const std::string *, LightMapImage *> images[] = { { &p_set.chroma, &out.chroma },
-		{ &p_set.luma, &out.luma }, { &p_set.direction, &out.direction },
-		{ &p_set.sky_visibility, &out.sky_visibility } };
-	for (const auto &[name, image] : images) {
-		core::Result<LightMapImage> loaded = load_image(p_mount, *name);
-		if (!loaded) {
-			return loaded.error();
-		}
-		*image = std::move(*loaded);
+core::Result<LightMapImages> load_light_map_atlas(const core::LevelMount &p_mount, const LightMapSet &p_set) {
+	core::Result<std::vector<LightMapImages>> images = load_light_map_images(p_mount, p_set);
+	if (!images) {
+		return images.error();
 	}
+	LightMapImages out;
+	out.chroma = pack_light_map_atlas(p_set.atlas, *images, &LightMapImages::chroma);
+	out.luma = pack_light_map_atlas(p_set.atlas, *images, &LightMapImages::luma);
+	out.direction = pack_light_map_atlas(p_set.atlas, *images, &LightMapImages::direction);
+	out.sky_visibility = pack_light_map_atlas(p_set.atlas, *images, &LightMapImages::sky_visibility);
 	return out;
 }
 
 // SOURCE: notes R15-EN-surfaces S1 and checker C3: the same mesh asset GUID, translation and the diagonal of rotation
-// x scale equal after the 1 cm / 0.01 rounding; the first hit in table order.
-std::optional<uint32_t> match_light_map(
+// x scale equal after the 1 cm / 0.01 rounding.
+// SOURCE: notes R17-EN-lm-multi M2 and M4, checker-confirmed: the first database in list order whose table holds the
+// key wins; a winner without its four textures gives no light map, with no fall-through to a later database.
+std::optional<LightMapEntry> match_light_map(
 		const LightMapSet &p_set, const core::Guid &p_mesh, const core::level::LevelTransform &p_transform) {
 	if (!p_set.on) {
 		return std::nullopt;
@@ -143,22 +186,80 @@ std::optional<uint32_t> match_light_map(
 	const float s = p_transform.scale;
 	const std::array<int64_t, 6> want{ key(p_transform.trans.x), key(p_transform.trans.y), key(p_transform.trans.z),
 		key(p_transform.right.x * s), key(p_transform.up.y * s), key(p_transform.forward.z * s) };
-	for (uint32_t i = 0; i < p_set.instances.size(); ++i) {
-		const EnlightenMeshInstance &e = p_set.instances[i];
-		if (e.mesh != p_mesh) {
-			continue;
-		}
-		const std::array<int64_t, 6> have{ key(e.rows[3].x), key(e.rows[3].y), key(e.rows[3].z), key(e.rows[0].x),
-			key(e.rows[1].y), key(e.rows[2].z) };
-		if (have == want) {
-			return i;
+	for (uint32_t d = 0; d < p_set.databases.size(); ++d) {
+		const LightMapDatabase &database = p_set.databases[d];
+		for (uint32_t i = 0; i < database.instances.size(); ++i) {
+			const EnlightenMeshInstance &e = database.instances[i];
+			if (e.mesh != p_mesh) {
+				continue;
+			}
+			const std::array<int64_t, 6> have{ key(e.rows[3].x), key(e.rows[3].y), key(e.rows[3].z), key(e.rows[0].x),
+				key(e.rows[1].y), key(e.rows[2].z) };
+			if (have == want) {
+				return database.textured() ? std::optional<LightMapEntry>(LightMapEntry{ d, i }) : std::nullopt;
+			}
 		}
 	}
 	return std::nullopt;
 }
 
-// INFERRED: the light maps are sampled bilinearly with clamped edges, as notes R15-EN-vectors compute them.
-// Settle: the light-map sampler state read (notes R15-EN-surfaces Not found).
+const EnlightenMeshInstance *light_map_entry(const LightMapSet &p_set, const LightMapEntry &p_entry) {
+	if (p_entry.database >= p_set.databases.size() ||
+			p_entry.entry >= p_set.databases[p_entry.database].instances.size()) {
+		return nullptr;
+	}
+	return &p_set.databases[p_entry.database].instances[p_entry.entry];
+}
+
+// WHY: Godot binds one texture per light map, so the databases' maps stack in one atlas; clamping a fetch to its
+// database's edge texel centres gives what a clamp sampler gives at that texture's own edge.
+LightMapAtlas plan_light_map_atlas(const std::vector<LightMapDatabase> &p_databases) {
+	LightMapAtlas out;
+	for (const LightMapDatabase &d : p_databases) {
+		if (!d.textured() || d.luma.width == 0 || d.luma.height == 0) {
+			out.rects.emplace_back();
+			continue;
+		}
+		out.rects.push_back(LightMapAtlasRect{ 0, out.height, d.luma.width, d.luma.height });
+		out.width = std::max(out.width, d.luma.width);
+		out.height += d.luma.height;
+	}
+	return out;
+}
+
+std::array<float, 2> atlas_uv(const LightMapAtlasRect &p_rect, const LightMapAtlas &p_atlas, float p_u, float p_v) {
+	return { (float(p_rect.x) + p_u * float(p_rect.width)) / float(p_atlas.width),
+		(float(p_rect.y) + p_v * float(p_rect.height)) / float(p_atlas.height) };
+}
+
+std::array<float, 4> atlas_clamp(const LightMapAtlasRect &p_rect, const LightMapAtlas &p_atlas) {
+	return { (float(p_rect.x) + 0.5f) / float(p_atlas.width), (float(p_rect.y) + 0.5f) / float(p_atlas.height),
+		(float(p_rect.x + p_rect.width) - 0.5f) / float(p_atlas.width),
+		(float(p_rect.y + p_rect.height) - 0.5f) / float(p_atlas.height) };
+}
+
+LightMapImage pack_light_map_atlas(const LightMapAtlas &p_atlas, const std::vector<LightMapImages> &p_images,
+		LightMapImage LightMapImages::*p_map) {
+	LightMapImage out;
+	out.width = p_atlas.width;
+	out.height = p_atlas.height;
+	out.texels.assign(size_t(out.width) * out.height, std::array<float, 4>{});
+	for (size_t d = 0; d < p_atlas.rects.size() && d < p_images.size(); ++d) {
+		const LightMapImage &image = p_images[d].*p_map;
+		if (!p_atlas.rects[d] || image.width != p_atlas.rects[d]->width || image.height != p_atlas.rects[d]->height) {
+			continue;
+		}
+		const LightMapAtlasRect &r = *p_atlas.rects[d];
+		for (uint32_t y = 0; y < r.height; ++y) {
+			std::copy_n(image.texels.begin() + ptrdiff_t(size_t(y) * r.width), r.width,
+					out.texels.begin() + ptrdiff_t(size_t(r.y + y) * out.width + r.x));
+		}
+	}
+	return out;
+}
+
+// SOURCE: notes R17-EN-lm-decals D5, checker-confirmed: the mesh light-map sampler is MIN_MAG_MIP_LINEAR with CLAMP
+// on U, V and W over one mip, so a fetch is bilinear with the edge texels repeated.
 std::array<float, 4> sample_light_map(const LightMapImage &p_image, float p_u, float p_v) {
 	if (p_image.texels.empty()) {
 		return {};
@@ -177,13 +278,24 @@ std::array<float, 4> sample_light_map(const LightMapImage &p_image, float p_u, f
 	return out;
 }
 
+std::array<float, 4> sample_light_map_clamped(
+		const LightMapImage &p_image, float p_u, float p_v, const std::array<float, 4> &p_clamp) {
+	return sample_light_map(p_image, std::clamp(p_u, p_clamp[0], p_clamp[2]), std::clamp(p_v, p_clamp[1], p_clamp[3]));
+}
+
 // SOURCE: notes R15-EN-surfaces S6 and checker C6: the first tile whose x and z ranges hold the point, its UV from the
 // tile-relative a, b through UvTransform and UvTranslation, E = 16 luma w (0.5 + 0.5 n_y).
 // INFERRED: the pixel's own position picks the tile, where the engine takes the patch's box centre (notes
-// R15-EN-vectors C1 assumes the same tile). Settle: openBF3's terrain patches aligned to the tiles.
+// R17-EN-lm-decals D3). Settle: whether a shipped terrain patch straddles two tiles (D3 left it unchecked).
+// INFERRED: the terrain's light maps take the meshes' linear clamp sampler.
+// Settle: the terrain solution's sampler slot 1 (notes R17-EN-lm-decals D5 Not found).
 std::optional<std::array<float, 3>> terrain_light_map_irradiance(
-		const LightMapSet &p_set, const LightMapImages &p_images, float p_x, float p_z, float p_normal_y) {
-	for (const EnlightenTerrainTile &t : p_set.tiles) {
+		const LightMapSet &p_set, const std::vector<LightMapImages> &p_images, float p_x, float p_z, float p_normal_y) {
+	if (p_set.terrain < 0 || size_t(p_set.terrain) >= p_images.size()) {
+		return std::nullopt;
+	}
+	const LightMapImages &images = p_images[size_t(p_set.terrain)];
+	for (const EnlightenTerrainTile &t : p_set.databases[size_t(p_set.terrain)].tiles) {
 		if (p_x < t.min.x || p_x > t.max.x || p_z < t.min.z || p_z > t.max.z) {
 			continue;
 		}
@@ -191,8 +303,8 @@ std::optional<std::array<float, 3>> terrain_light_map_irradiance(
 		const float b = (p_z - t.min.z) / (t.max.z - t.min.z);
 		const float u = t.uv_transform[0] * a + t.uv_transform[1] * b + t.uv_translation[0];
 		const float v = t.uv_transform[2] * a + t.uv_transform[3] * b + t.uv_translation[1];
-		const float luma = sample_light_map(p_images.luma, u, v)[0];
-		const std::array<float, 3> w = weights(sample_light_map(p_images.chroma, u, v));
+		const float luma = sample_light_map(images.luma, u, v)[0];
+		const std::array<float, 3> w = weights(sample_light_map(images.chroma, u, v));
 		const float facing = 0.5f + 0.5f * p_normal_y;
 		return std::array<float, 3>{ kLumaScale * luma * w[0] * facing, kLumaScale * luma * w[1] * facing,
 			kLumaScale * luma * w[2] * facing };
@@ -277,24 +389,48 @@ ObjectSurfaceLight instance_surface_light(const LevelScenePlan &p_plan, const Sc
 				? nearest_authored_probe(p_plan.probe_field, at)
 				: sample_probe_field(p_plan.probe_field, at).rows;
 	}
-	if (p_instance.light_map >= 0 && size_t(p_instance.light_map) < p_plan.light_maps.instances.size()) {
-		const EnlightenMeshInstance &e = p_plan.light_maps.instances[size_t(p_instance.light_map)];
+	const LightMapSet &maps = p_plan.light_maps;
+	const EnlightenMeshInstance *e = p_instance.light_map ? light_map_entry(maps, *p_instance.light_map) : nullptr;
+	if (e != nullptr && p_instance.light_map->database < maps.atlas.rects.size() &&
+			maps.atlas.rects[p_instance.light_map->database]) {
+		const LightMapAtlasRect &r = *maps.atlas.rects[p_instance.light_map->database];
+		const float su = float(r.width) / float(maps.atlas.width), sv = float(r.height) / float(maps.atlas.height);
+		const std::array<float, 2> origin = atlas_uv(r, maps.atlas, 0.0f, 0.0f);
 		out.light_map = true;
-		out.uv_transform = e.uv_transform;
-		out.uv_translation = e.uv_translation;
+		out.uv_transform = { su * e->uv_transform[0], su * e->uv_transform[1], sv * e->uv_transform[2],
+			sv * e->uv_transform[3] };
+		out.uv_translation = { su * e->uv_translation[0] + origin[0], sv * e->uv_translation[1] + origin[1] };
+		out.uv_clamp = atlas_clamp(r, maps.atlas);
 	}
 	return out;
 }
 
 std::vector<std::array<float, 4>> terrain_tile_texels(const LightMapSet &p_set) {
 	std::vector<std::array<float, 4>> out;
-	out.reserve(p_set.tiles.size() * kTerrainTileTexels);
-	for (const EnlightenTerrainTile &t : p_set.tiles) {
+	if (p_set.terrain < 0 || size_t(p_set.terrain) >= p_set.atlas.rects.size() ||
+			!p_set.atlas.rects[size_t(p_set.terrain)]) {
+		return out;
+	}
+	const LightMapAtlasRect &r = *p_set.atlas.rects[size_t(p_set.terrain)];
+	const float su = float(r.width) / float(p_set.atlas.width), sv = float(r.height) / float(p_set.atlas.height);
+	const std::array<float, 2> origin = atlas_uv(r, p_set.atlas, 0.0f, 0.0f);
+	const std::vector<EnlightenTerrainTile> &tiles = p_set.databases[size_t(p_set.terrain)].tiles;
+	out.reserve(tiles.size() * kTerrainTileTexels);
+	for (const EnlightenTerrainTile &t : tiles) {
 		out.push_back({ t.min.x, t.min.z, t.max.x, t.max.z });
-		out.push_back(t.uv_transform);
-		out.push_back({ t.uv_translation[0], t.uv_translation[1], 0.0f, 0.0f });
+		out.push_back(
+				{ su * t.uv_transform[0], su * t.uv_transform[1], sv * t.uv_transform[2], sv * t.uv_transform[3] });
+		out.push_back({ su * t.uv_translation[0] + origin[0], sv * t.uv_translation[1] + origin[1], 0.0f, 0.0f });
 	}
 	return out;
+}
+
+std::array<float, 4> terrain_light_clamp(const LightMapSet &p_set) {
+	if (p_set.terrain < 0 || size_t(p_set.terrain) >= p_set.atlas.rects.size() ||
+			!p_set.atlas.rects[size_t(p_set.terrain)]) {
+		return {};
+	}
+	return atlas_clamp(*p_set.atlas.rects[size_t(p_set.terrain)], p_set.atlas);
 }
 
 std::string surface_light_head() {
@@ -304,10 +440,11 @@ std::string surface_light_head() {
 			std::string(kLightMapChromaGlobal) + " : filter_linear, repeat_disable;\nglobal uniform sampler2D " +
 			std::string(kLightMapDirectionGlobal) + " : filter_linear, repeat_disable;\nglobal uniform sampler2D " +
 			std::string(kTerrainTilesGlobal) + " : filter_nearest, repeat_disable;\nglobal uniform int " +
-			std::string(kTerrainTileCountGlobal) + ";\ninstance uniform vec4 " + std::string(kObjectProbeInstance[0]) +
-			";\ninstance uniform vec4 " + std::string(kObjectProbeInstance[1]) + ";\ninstance uniform vec4 " +
-			std::string(kObjectProbeInstance[2]) + ";\ninstance uniform vec4 " + std::string(kLightMapUvInstance) +
-			";\ninstance uniform vec4 " + std::string(kLightMapOffsetInstance) +
+			std::string(kTerrainTileCountGlobal) + ";\nglobal uniform vec4 " + std::string(kTerrainLightClampGlobal) +
+			";\ninstance uniform vec4 " + std::string(kObjectProbeInstance[0]) + ";\ninstance uniform vec4 " +
+			std::string(kObjectProbeInstance[1]) + ";\ninstance uniform vec4 " + std::string(kObjectProbeInstance[2]) +
+			";\ninstance uniform vec4 " + std::string(kLightMapUvInstance) + ";\ninstance uniform vec4 " +
+			std::string(kLightMapOffsetInstance) + ";\ninstance uniform vec4 " + std::string(kLightMapClampInstance) +
 			";\nvarying vec2 bf3_radiosity_uv;\n"
 			"vec3 bf3_light_map_e(vec2 uv, float facing) {\n"
 			"\tfloat luma = texture(" +
@@ -326,10 +463,11 @@ std::string surface_light_vertex() {
 std::string surface_light_map_branch() {
 	return "\tif (" + std::string(kLightMapOffsetInstance) + ".z > 0.5 && " + std::string(kLightMapGlobal) +
 			" > 0.5) {\n"
-			"\t\tvec2 bf3_sl_uv = vec2(dot(" +
+			"\t\tvec2 bf3_sl_uv = clamp(vec2(dot(" +
 			std::string(kLightMapUvInstance) + ".xy, bf3_radiosity_uv), dot(" + std::string(kLightMapUvInstance) +
-			".zw, bf3_radiosity_uv)) + " + std::string(kLightMapOffsetInstance) +
-			".xy;\n"
+			".zw, bf3_radiosity_uv)) + " + std::string(kLightMapOffsetInstance) + ".xy, " +
+			std::string(kLightMapClampInstance) + ".xy, " + std::string(kLightMapClampInstance) +
+			".zw);\n"
 			"\t\tvec4 bf3_sl_d = texture(" +
 			std::string(kLightMapDirectionGlobal) +
 			", bf3_sl_uv);\n"
@@ -390,7 +528,10 @@ std::string terrain_light_fragment(std::string_view p_world_normal) {
 			std::string(kTerrainTilesGlobal) +
 			", ivec2(2, i), 0).xy;\n"
 			"\t\tvec2 ab = (bf3_tl_p.xz - box.xy) / (box.zw - box.xy);\n"
-			"\t\tbf3_tl_e = bf3_light_map_e(vec2(dot(t.xy, ab), dot(t.zw, ab)) + o, 0.5 + 0.5 * normalize(" +
+			"\t\tvec2 bf3_tl_uv = clamp(vec2(dot(t.xy, ab), dot(t.zw, ab)) + o, " +
+			std::string(kTerrainLightClampGlobal) + ".xy, " + std::string(kTerrainLightClampGlobal) +
+			".zw);\n"
+			"\t\tbf3_tl_e = bf3_light_map_e(bf3_tl_uv, 0.5 + 0.5 * normalize(" +
 			std::string(p_world_normal) +
 			").y);\n"
 			"\t\tbf3_tl_hit = true;\n"
