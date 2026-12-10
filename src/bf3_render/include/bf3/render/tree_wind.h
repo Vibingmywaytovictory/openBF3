@@ -327,4 +327,5 @@ private:
 	std::unique_ptr<core::WorkerGroup> lanes_;
 };
 
+size_t tree_slots_without_pose(std::span<const int32_t> p_first_bone, const TreeForest &p_forest);
 }

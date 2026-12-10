@@ -656,6 +656,15 @@ void TreeForest::take_influences(std::span<const TreeInfluence> p_sources) {
 	}
 }
 
+// SOURCE: notes R15-VG-cull R8 and K22: only a set-up tree whose pre-simulation has run draws its own bones.
+size_t tree_slots_without_pose(std::span<const int32_t> p_first_bone, const TreeForest &p_forest) {
+	size_t held = 0;
+	for (size_t t = 0; t < p_first_bone.size() && t < p_forest.trees(); ++t) {
+		held += p_first_bone[t] >= 0 && (p_forest.sim(t) == nullptr || !p_forest.posed(t)) ? 1 : 0;
+	}
+	return held;
+}
+
 size_t TreeForest::active() const {
 	return size_t(std::count_if(states_.begin(), states_.end(),
 			[this](const State &p_s) { return p_s.sim != nullptr && count_ <= p_s.stamp + kTreeIdleCounts; }));

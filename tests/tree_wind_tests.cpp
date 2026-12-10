@@ -535,6 +535,30 @@ TEST_SUITE("render-trees-unit") {
 		CHECK_FALSE(set_up(edge, { render::main_view(camera) }, 0.03f));
 	}
 
+	// SOURCE: notes R15-VG-cull R7 and K18: a tree out of every view past 20 counts is freed and draws unskinned, so
+	// a bone slot it still holds is one a freed tree kept.
+	TEST_CASE("render.trees.unit: a bone slot held by a tree whose simulation was freed is counted, and none while "
+			  "every holder is posed") {
+		const render::TreeWind wind = render::tree_wind({}, render::LevelWind{ 91.485f, 2.0f });
+		core::level::LevelTransform behind, ahead;
+		behind.trans = Vec3{ -40.0f, 0.0f, 0.0f };
+		ahead.trans = Vec3{ 40.0f, 0.0f, 0.0f };
+		render::TreeForest forest(
+				{ chain_rig() }, { render::TreePlacement{ 0, behind }, render::TreePlacement{ 0, ahead } });
+		forest.set_views(std::vector<render::TreeView>{ view_along_x(-1.0f) });
+		forest.frame(0.1f, Vec3{}, wind);
+		REQUIRE(forest.posed(0));
+		const std::vector<int32_t> held{ 0, -1 };
+		CHECK(render::tree_slots_without_pose(held, forest) == 0);
+		forest.set_views(std::vector<render::TreeView>{ view_along_x(1.0f) });
+		for (int u = 0; u < 40; ++u) {
+			forest.frame(render::kTreeStep, Vec3{}, wind);
+		}
+		REQUIRE(forest.sim(0) == nullptr);
+		CHECK(render::tree_slots_without_pose(held, forest) == 1);
+		CHECK(render::tree_slots_without_pose(std::vector<int32_t>{ -1, -1 }, forest) == 0);
+	}
+
 	// SOURCE: notes R15-VG-cull R6 1, TV7 and its checker (K19 and the 176 + 304 x nodes bytes).
 	TEST_CASE("render.trees.unit: over SimulationMemKbClient the tree with the oldest stamp is freed first, and a tree "
 			  "stamped this count never is") {

@@ -389,7 +389,8 @@ std::string TreeBridge::describe() const {
 			"%.0f p99 of %zu layers of %zu bytes, %llu layers sent; "
 			"local influences: %llu sources fed (%llu explosions), %llu records taken, %llu steps pushed, %s; "
 			"%llu update counts, %llu released, %llu evicted, %zu simulation bytes, %llu trees without a bone slot; "
-			"%zu trees in range at the last frame; %zu bone slots in use, %llu given back; breaks: %llu taken, %llu "
+			"%zu trees in range at the last frame; %zu bone slots in use, %zu held by trees without a posed "
+			"simulation, %llu given back; breaks: %llu taken, %llu "
 			"ripped, %llu part poses, %llu unknown, %llu impact bends, largest part tilt %.1f degrees",
 			forest_ != nullptr ? forest_->trees() : size_t(0), forest_ != nullptr ? forest_->active() : size_t(0),
 			skeletons, (unsigned long long)(forest_ != nullptr ? forest_->steps() : 0), (unsigned long long)posed_,
@@ -405,10 +406,12 @@ std::string TreeBridge::describe() const {
 			(unsigned long long)(forest_ != nullptr ? forest_->released() : 0),
 			(unsigned long long)(forest_ != nullptr ? forest_->evicted() : 0),
 			forest_ != nullptr ? forest_->simulation_bytes() : size_t(0), (unsigned long long)no_room_,
-			forest_ != nullptr ? forest_->in_range() : size_t(0), slots_.taken(), (unsigned long long)slots_given_back_,
-			(unsigned long long)breaks_.stats().breaks, (unsigned long long)breaks_.stats().rips,
-			(unsigned long long)breaks_.stats().poses, (unsigned long long)breaks_.stats().unknown,
-			(unsigned long long)breaks_.stats().bends, double(breaks_.stats().largest_tilt_degrees));
+			forest_ != nullptr ? forest_->in_range() : size_t(0), slots_.taken(),
+			forest_ != nullptr ? render::tree_slots_without_pose(first_bone_, *forest_) : size_t(0),
+			(unsigned long long)slots_given_back_, (unsigned long long)breaks_.stats().breaks,
+			(unsigned long long)breaks_.stats().rips, (unsigned long long)breaks_.stats().poses,
+			(unsigned long long)breaks_.stats().unknown, (unsigned long long)breaks_.stats().bends,
+			double(breaks_.stats().largest_tilt_degrees));
 	return std::string(line) + "\n" + breaks_.describe_parts();
 }
 
