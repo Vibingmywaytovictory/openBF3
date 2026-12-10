@@ -532,8 +532,10 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
     openbf3_godot_row(godot.surface_decals godot_surface_decals.cmake WINDOW TIMEOUT 900
         ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DMAX_HIDDEN=0.05)
     set_tests_properties(godot.surface_decals PROPERTIES RUN_SERIAL TRUE)
+    # WHY: cloud shadows scroll with the clock and the two runs capture at different times, so they are off in its
+    # comparison of the same camera with the sun ahead and behind.
     openbf3_godot_row(godot.sun_light godot_sun_light.cmake WINDOW TIMEOUT 400
-        ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DLEVEL=MP_007 -DMODE=TeamDeathMatchC0 -DGLOSS=264 -DGBUFFER=306
+        ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DLEVEL=MP_007 -DMODE=TeamDeathMatchC0 -DGLOSS=264 -DGBUFFER=306 -DLOOK_OFF=cloud
         "-DVIEWS=patch_toward@-126.35,145.0,786.35,135,-24|patch_away@-113.65,145.0,773.65,-45,-24|patch_side_a@-126.35,145.0,773.65,45,-24|patch_side_b@-113.65,145.0,786.35,-135,-24|first_toward@-66.35,148.0,706.35,135,-24|first_away@-53.65,148.0,693.65,-45,-24"
         -DPATCH_POINT=-120,141.0,780 -DTURN_POINT=-60,144,700 -DPATCH_EXPOSURE=0.5 -DPATCH_HALF=32)
     set_tests_properties(godot.sun_light PROPERTIES RUN_SERIAL TRUE)

@@ -12,6 +12,10 @@ foreach(view IN LISTS view_list)
     list(APPEND views "${shots}/${shot}")
 endforeach()
 list(LENGTH views view_count)
+set(look_args "")
+if(DEFINED LOOK_OFF)
+    set(look_args "--look-off=${LOOK_OFF}")
+endif()
 string(REPLACE ";" "\\;" views_arg "${views}")
 if(DEFINED PATCH_POINT)
     set(points "${PATCH_POINT};${TURN_POINT}")
@@ -21,13 +25,13 @@ if(DEFINED PATCH_POINT)
     godot_run(SKIP_WITHOUT_INSTALL TIMEOUT 300 REMOVE_ON_SKIP "${cache}"
         ARGS --path "${PROJECT_DIR}" --resolution 1280x720 res://scenes/metro_tdm.tscn -- --level=${LEVEL} --mode=${MODE}
             --bots=0 --deploy-screen=0 --preround=0 --min-players=1 --no-hud --shot-settle=4 "--shots=${turned_views_arg}"
-            "--look-exposure=${PATCH_EXPOSURE}" "--shot-points=${points_arg}" --look-sun-turned --quit-after=1
+            "--look-exposure=${PATCH_EXPOSURE}" "--shot-points=${points_arg}" --look-sun-turned ${look_args} --quit-after=1
             "--bf3-cache=${cache}")
     set(turned_out "${out}")
     godot_run(SKIP_WITHOUT_INSTALL TIMEOUT 300 REMOVE_ON_SKIP "${cache}"
         ARGS --path "${PROJECT_DIR}" --resolution 1280x720 res://scenes/metro_tdm.tscn -- --level=${LEVEL} --mode=${MODE}
             --bots=0 --deploy-screen=0 --preround=0 --min-players=1 --no-hud --shot-settle=4 "--shots=${views_arg}"
-            "--look-exposure=${PATCH_EXPOSURE}" "--shot-points=${points_arg}" --quit-after=1 "--bf3-cache=${cache}")
+            "--look-exposure=${PATCH_EXPOSURE}" "--shot-points=${points_arg}" ${look_args} --quit-after=1 "--bf3-cache=${cache}")
 else()
     godot_run(SKIP_WITHOUT_INSTALL TIMEOUT 300 REMOVE_ON_SKIP "${cache}"
         ARGS --path "${PROJECT_DIR}" --resolution 1280x720 res://scenes/metro_tdm.tscn -- --level=${LEVEL} --mode=${MODE}

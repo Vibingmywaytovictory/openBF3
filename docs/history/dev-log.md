@@ -4215,3 +4215,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Look: bloom runs from the data (BloomScale above 0, 0.05 with no Tonemap), per channel, over six equal levels with no bright pass; --look-bloom is gone.
 * Look: dynamic AO from the blended DynamicAO block (on by default) multiplies the opaque scene before the sky, a horizon-based compute kernel standing in for HBAO.
 * Look: cloud shadows: the blended OutdoorLight cloud flag and texture switch the light pass's cloud factor, saturate(texel + coverage)^exponent on the sun's diffuse and specular, the texture projected along the sun.
+* Tests: godot.sun_light compares the same camera with the sun ahead and behind with the cloud shadows off, as they scroll between its two runs.
