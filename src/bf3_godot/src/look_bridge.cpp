@@ -181,6 +181,9 @@ LookBridge::~LookBridge() {
 	if (exposure_effect_.is_valid()) {
 		exposure_effect_->release();
 	}
+	if (RenderingServer *rs = RenderingServer::get_singleton(); rs != nullptr && custom_envmap_bound_) {
+		rs->global_shader_parameter_set(to_godot(std::string(render::kCustomEnvmapGlobal)), RID());
+	}
 }
 
 void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelScenePlan> p_plan) {
@@ -311,7 +314,7 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 			RenderingServer::get_singleton()->global_shader_parameter_set(
 					to_godot(std::string(render::kCustomEnvmapGlobal)), texture);
 			custom_envmap_bound_ = true;
-			sent_.reset();
+			envmap_dirty_ = true;
 		}
 	}
 	apply(render::look_frame(plan_->look_environment, { float(camera.x), float(camera.y), float(camera.z) }, logic_),
@@ -393,7 +396,7 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 		}
 	}
 
-	if (first || moved(s.custom_envmap_scale, p_f.custom_envmap_scale) ||
+	if (first || envmap_dirty_ || moved(s.custom_envmap_scale, p_f.custom_envmap_scale) ||
 			moved(s.custom_envmap_ambient, p_f.custom_envmap_ambient) ||
 			moved(s.sky_visibility_exponent, p_f.sky_visibility_exponent) ||
 			moved(s.sky_envmap_shadow_scale, p_f.sky_envmap_shadow_scale)) {
@@ -409,6 +412,7 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 		s.custom_envmap_ambient = p_f.custom_envmap_ambient;
 		s.sky_visibility_exponent = p_f.sky_visibility_exponent;
 		s.sky_envmap_shadow_scale = p_f.sky_envmap_shadow_scale;
+		envmap_dirty_ = false;
 		if (first) {
 			UtilityFunctions::print(to_godot(
 					core::fmt("[look] %s set to %.3f %.3f %.3f %.3f", std::string(render::kEnvmapParamsGlobal).c_str(),

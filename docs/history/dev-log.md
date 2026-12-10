@@ -4203,3 +4203,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Render: a terrain pixel no tile of the terrain's database holds, and every terrain pixel of the five levels without tiles, writes zero target 3 in the skyVis pass instead of falling back to Godot's sky ambient (notes R17-EN-lm-decals D3, TV3); render.terrain_light.unit checks it.
 * Tests: render.programs checks MP_007's SkyVisibilityExponent, CustomEnvmapScale, CustomEnvmapAmbient, SkyEnvmap8BitTexScale, SkyEnvmapShadowScale and its custom envmap as notes R17-EN-skyvis reads them.
 * Tests: godot.look_programs.subway draws MP_Subway with both Enlighten databases' light maps (one 1024 x 2048 atlas) at four views facing table entries of each, 42 s alone.
+* Godot: binding the custom envmap refreshes only the envmap constant, not the whole look frame, and the bridge clears the global on teardown; render.programs checks the envmap is a cube.

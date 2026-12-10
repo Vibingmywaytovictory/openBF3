@@ -1561,6 +1561,10 @@ TEST_SUITE("render-programs") {
 		CHECK(frame.sky_envmap_shadow_scale == doctest::Approx(0.2f));
 		CHECK(env->base.custom_envmap == "levels/testrange_lighting/sky/env_02_256_d");
 		CHECK(plan->custom_envmap.texture >= 0);
+		bf3::core::Result<bf3::core::res::LoadedTexture> custom =
+				bf3::core::res::load_texture((*level)->mount(), env->base.custom_envmap);
+		REQUIRE(custom.ok());
+		CHECK(custom->texture.kind == bf3::core::res::TextureKind::Cube);
 		// SOURCE: notes R12-VG-leaf TV1 and TV3 with R5-VG1 Rule 7 (MP_007, red, per unit albedo, shadow 1, probe term
 		// omitted): direct 3.746 and 0, hemisphere 0.209 and 0.0624 along H, translucency keyColor 4.1 x 0.05 x T.
 		const LookVec3 toward_sun_card{ 0.70710678f, 0.0f, -0.70710678f }, away_card{ -0.70710678f, 0.0f, 0.70710678f };
