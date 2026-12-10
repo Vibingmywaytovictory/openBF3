@@ -2968,6 +2968,11 @@ TEST_SUITE("host-trees") {
 		};
 		server.step(++tick);
 		serve(*early, 0);
+		// WHY: the early client's linden is set up and stepping, so its effect frame comes from the live simulation.
+		for (int k = 0; k < 10; ++k) {
+			early->forest->frame(1.0f / 60.0f, at, render::tree_wind({}, std::nullopt));
+		}
+		REQUIRE(early->forest->sim(*linden) != nullptr);
 		const TreeRig &linden_rig = *trees->rigs[trees->trees[*linden].rig];
 		const Vec3 high = trees->trees[*linden].transform.transform_point(vec::add(linden_rig.rest[3].trans,
 				vec::scale(vec::sub(linden_rig.rest[6].trans, linden_rig.rest[3].trans), 0.4f)));
@@ -2979,7 +2984,10 @@ TEST_SUITE("host-trees") {
 		REQUIRE(early->breaks.effects().size() == 1);
 		CHECK(early->breaks.effects()[0].blueprint == linden_fx.tree_fall);
 		CHECK(early->breaks.effects()[0].tree == *linden);
-		CHECK(vec::length(vec::sub(early->breaks.effects()[0].transform.trans, node3)) < 1e-3f);
+		const float off = vec::length(vec::sub(early->breaks.effects()[0].transform.trans, node3));
+		std::printf("host.trees.replicate: the live linden's TreeFallEffect lies %.3f m from node 3's rest place\n",
+				double(off));
+		CHECK(off < 0.3f);
 		CHECK(joiner->breaks.stats().breaks == 1);
 		CHECK(joiner->breaks.effects().empty());
 

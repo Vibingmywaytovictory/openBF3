@@ -4253,3 +4253,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Trees: clients queue the tree effects R17-VG-effects reads (TreeFall or StemRip at a live break, StemRip at a split, a collision rip and an uproot, GroundImpact, the splashes, BulletImpact and the own vehicle's CollisionEffect; none for a joiner's replayed breaks) and the game spawns them with EmitterParameter1 = 1.
 * Render: target 3's rounding cites R17-VG-leafdata L1 (no rounding but the multiplier's ceil; the 8-bit store is the GPU's); leaf-cv's precedence and the stencil mask's consumer stay open (R17-VG-leafdata Not found).
 * Tests: host.trees.game breaks a beech by a real MBT shell laid from the cannon's muzzle onto the ground before it, R15-VG-break-vectors BV2's explosion (M 375, impulse 4000 toward the tree).
+* Tests: host.trees.replicate checks a stepping linden's TreeFallEffect against node 3's place (0.036 m), not only the rest-frame fallback.
