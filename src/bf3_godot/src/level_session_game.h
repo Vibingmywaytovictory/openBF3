@@ -268,6 +268,7 @@ struct GameState {
 	bool firefight_pairs = false;
 
 	bool fx_off = false;
+	bool tree_effect_failure_told = false;
 	std::shared_ptr<FxTraces> traces;
 
 	bool camera_valid = false;

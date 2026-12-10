@@ -18,6 +18,8 @@ namespace gp = bf3::core::gameplay;
 
 // WHY: the hits wait a second of play so the listen server has the client's slot and its trees set up.
 constexpr double kTreeHitsDelay = 1.0;
+// WHY: a hit tied to a view goes out a second before that view's shot, so the shot shows the hit's effects young.
+constexpr double kTreeHitsViewLead = 1.0;
 constexpr double kTreeHitsTellEvery = 1.0;
 constexpr uint32_t kTreeHitsShots = 6;
 
@@ -31,9 +33,13 @@ TreeHitsRun::TreeHitsRun(const std::string &p_spec) {
 		Hit h;
 		const std::string kind = at == std::string::npos ? std::string() : item.substr(0, at);
 		h.shell = kind == "shell";
-		if ((kind != "shell" && kind != "shots") ||
+		const size_t view = item.find('>');
+		if (view != std::string::npos) {
+			h.view = item.substr(view + 1);
+		}
+		if ((kind != "shell" && kind != "shots") || (view != std::string::npos && h.view.empty()) ||
 				std::sscanf(item.c_str() + at + 1, "%f,%f,%f", &h.at[0], &h.at[1], &h.at[2]) != 3) {
-			error_ = "--tree-hits: '" + item + "' is not shell@x,y,z or shots@x,y,z";
+			error_ = "--tree-hits: '" + item + "' is not shell@x,y,z or shots@x,y,z, with an optional >view";
 			return;
 		}
 		hits_.push_back(h);
@@ -43,12 +49,13 @@ TreeHitsRun::TreeHitsRun(const std::string &p_spec) {
 // WHY: the shell is the level's vehicle weapon with the strongest ShockwaveImpulse and the shots are the M416's,
 // the two R15-VG-break-vectors names.
 void TreeHitsRun::step(host::ClientSession *p_client, const host::PresentationFrame &p_frame,
-		std::span<const gp::WeaponDef> p_defs, std::span<const gp::WeaponDef> p_vehicle_defs, double p_delta) {
+		std::span<const gp::WeaponDef> p_defs, std::span<const gp::WeaponDef> p_vehicle_defs, double p_delta,
+		const ViewClock &p_seconds_to_view) {
 	if (p_client == nullptr) {
 		return;
 	}
 	net::DebugReport report;
-	while (sent_ && p_client->take_debug_report(report)) {
+	while (next_hit_ > 0 && p_client->take_debug_report(report)) {
 		godot::UtilityFunctions::print(to_godot("[tree hits] " + report.text));
 	}
 	if (sent_) {
@@ -80,7 +87,6 @@ void TreeHitsRun::step(host::ClientSession *p_client, const host::PresentationFr
 	if (waited_ < kTreeHitsDelay) {
 		return;
 	}
-	sent_ = true;
 	uint32_t shell = UINT32_MAX;
 	for (size_t i = 0; i < p_vehicle_defs.size(); ++i) {
 		const gp::Explosion &x = p_vehicle_defs[i].projectile.explosion;
@@ -96,8 +102,14 @@ void TreeHitsRun::step(host::ClientSession *p_client, const host::PresentationFr
 			rifle = uint32_t(i);
 		}
 	}
-	uint32_t id = 900;
-	for (const Hit &h : hits_) {
+	for (; next_hit_ < hits_.size(); ++next_hit_) {
+		const Hit &h = hits_[next_hit_];
+		if (!h.view.empty()) {
+			const std::optional<double> left = p_seconds_to_view ? p_seconds_to_view(h.view) : std::nullopt;
+			if (!left || *left > kTreeHitsViewLead) {
+				return;
+			}
+		}
 		if ((h.shell && shell == UINT32_MAX) || (!h.shell && rifle == UINT32_MAX)) {
 			godot::UtilityFunctions::print(to_godot(std::string("[tree hits] no ") + (h.shell ? "shell" : "M416")));
 			continue;
@@ -105,15 +117,16 @@ void TreeHitsRun::step(host::ClientSession *p_client, const host::PresentationFr
 		for (uint32_t round = 0; round < (h.shell ? 1u : kTreeHitsShots); ++round) {
 			net::DebugRequest q;
 			q.kind = net::DebugKind::TreeHit;
-			q.id = ++id;
+			q.id = ++next_id_;
 			q.position = h.at;
 			q.index = h.shell ? uint32_t(p_defs.size()) + shell : rifle;
 			q.yaw = h.shell ? 0 : 1;
 			q.ticks = 1;
 			p_client->send_debug(q);
 		}
-		godot::UtilityFunctions::print(to_godot(std::string("[tree hits] sent ") + (h.shell ? "shell" : "shots")));
+		godot::UtilityFunctions::print(to_godot(std::string("[tree hits] sent ") + (h.shell ? "shell" : "shots") +
+				(h.view.empty() ? std::string() : " before the view " + h.view)));
 	}
+	sent_ = true;
 }
-
 }

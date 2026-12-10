@@ -587,6 +587,20 @@ bool ShotRunner::parse_points(
 	return true;
 }
 
+std::optional<double> ShotRunner::seconds_to_view(std::string_view p_name, uint64_t p_now_ns) const {
+	const size_t fixed = spawn_.size() + teleport_.size();
+	if (state_ != 1 || next_ < fixed || next_ - fixed >= free_.size()) {
+		return std::nullopt;
+	}
+	const std::string &path = free_[next_ - fixed].path;
+	const size_t slash = path.find_last_of("/\\");
+	const std::string stem = path.substr(slash == std::string::npos ? 0 : slash + 1);
+	if (stem != std::string(p_name) + ".png") {
+		return std::nullopt;
+	}
+	return settle_s_ - seconds_between(state_ns_, p_now_ns);
+}
+
 bool ShotRunner::frame(uint64_t p_now_ns) {
 	const size_t total = spawn_.size() + teleport_.size() + free_.size();
 	if (next_ >= total) {

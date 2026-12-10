@@ -618,8 +618,14 @@ struct GameServer::Impl {
 		}
 		const size_t before = trees.breaks().size();
 		trees.take(out, *table);
+		size_t hinged = 0;
+		for (size_t b = before; b < trees.breaks().size(); ++b) {
+			const std::optional<size_t> t = trees.tree_of(trees.breaks()[b].object);
+			hinged += t && trees.hinged(*t) ? 1u : 0u;
+		}
 		dev.report(uint32_t(p_slot), p_request.id, true,
-				"tree hit: " + std::to_string(trees.breaks().size() - before) + " breaks, hit material " + material);
+				"tree hit: " + std::to_string(trees.breaks().size() - before) + " breaks, hit material " + material +
+						(p_request.yaw == 0 ? ", " + std::to_string(hinged) + " hinged" : std::string()));
 	}
 
 	void step_trees(sim::Tick p_tick) {

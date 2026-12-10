@@ -63,6 +63,32 @@ void TreeBreaks::spawn(size_t p_tree, std::string gp::TreeEffects::*p_effect, co
 	++stats_.effects;
 }
 
+void TreeBreaks::started(const TreeEffect &p_effect, bool p_ok) {
+	if (!p_ok) {
+		++stats_.effects_failed;
+		return;
+	}
+	++stats_.effects_started;
+	const auto it = started_by_name_.find(p_effect.blueprint);
+	if (it == started_by_name_.end()) {
+		started_by_name_.emplace(std::string(p_effect.blueprint), 1u);
+	} else {
+		++it->second;
+	}
+}
+
+std::string TreeBreaks::describe_effects() const {
+	char head[160];
+	std::snprintf(head, sizeof(head), "[tree effects] %llu queued, %llu started, %llu failed",
+			(unsigned long long)stats_.effects, (unsigned long long)stats_.effects_started,
+			(unsigned long long)stats_.effects_failed);
+	std::string out = head;
+	for (const auto &[name, count] : started_by_name_) {
+		out += "; " + name + " x" + std::to_string(count);
+	}
+	return out;
+}
+
 // SOURCE: notes R17-VG-effects transforms and its checker: the tree's placement transform, its rows carrying the
 // instance scale.
 Transform TreeBreaks::placement(size_t p_tree) const {

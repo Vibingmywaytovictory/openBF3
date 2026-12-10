@@ -15,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace bf3::godot_side {
@@ -87,6 +88,7 @@ public:
 	void set_post_off(bool p_on) { post_off_ = p_on; }
 	size_t saved() const { return saved_; }
 	size_t failed() const { return failed_; }
+	std::optional<double> seconds_to_view(std::string_view p_name, uint64_t p_now_ns) const;
 	const std::vector<std::string> &lines() const { return lines_; }
 
 private:

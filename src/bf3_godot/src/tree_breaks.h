@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -33,6 +34,8 @@ struct TreeBreakStats {
 	uint64_t restores = 0;
 	uint64_t collisions = 0;
 	uint64_t effects = 0;
+	uint64_t effects_started = 0;
+	uint64_t effects_failed = 0;
 	float largest_tilt_degrees = 0.0f;
 };
 
@@ -58,6 +61,8 @@ public:
 	std::string describe_parts() const;
 	std::span<const TreeEffect> effects() const { return effects_; }
 	void clear_effects() { effects_.clear(); }
+	void started(const TreeEffect &p_effect, bool p_ok);
+	std::string describe_effects() const;
 
 private:
 	struct Part {
@@ -88,6 +93,7 @@ private:
 	std::vector<Part> parts_;
 	std::vector<uint8_t> uprooted_;
 	std::vector<TreeEffect> effects_;
+	std::map<std::string, uint64_t, std::less<>> started_by_name_;
 	uint32_t breaks_taken_ = 0;
 	uint64_t poses_taken_ = 0;
 	uint64_t contacts_taken_ = 0;

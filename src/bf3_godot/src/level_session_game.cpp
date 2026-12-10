@@ -21,6 +21,10 @@
 #include "viewmodel.h"
 #include "viewmodel_muzzle.h"
 
+#if OPENBF3_BUILD_CHECKS
+#include "m1_check.h"
+#endif
+
 #include "bf3/core/gameplay/soldier_camera.h"
 #include "bf3/core/install.h"
 #include "bf3/core/util/elapsed.h"
@@ -1828,7 +1832,9 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 					hit_level->vehicles != nullptr
 							? std::span<const bf3::core::gameplay::WeaponDef>(hit_level->vehicles->weapons)
 							: std::span<const bf3::core::gameplay::WeaponDef>(),
-					p_delta);
+					p_delta, [&](std::string_view p_view) {
+						return shots_ != nullptr ? shots_->seconds_to_view(p_view, p_now_ns) : std::nullopt;
+					});
 		}
 	}
 	if (g.crosshair_walk != nullptr && g.native_hud != nullptr && !g.finished) {
@@ -2243,10 +2249,19 @@ void Bf3LevelSession::game_tree_effects() {
 		return;
 	}
 	bf3::fx::EmitterParams params;
+	// STAND-IN: the fx simulator reads no emitter parameter, so EmitterParameter1 changes nothing yet (MP_007's
+	// treefall_m emitters use none, bf3dump). Settle: the fx evaluators that take EmitterParameter1.
 	params.param1 = 1.0f;
 	const std::span<const TreeEffect> queued = trees_.effects();
 	for (auto it = queued.rbegin(); it != queued.rend(); ++it) {
-		(void)g.fx->start_effect(it->blueprint, it->transform, 0.0f, params);
+		const bf3::core::Result<bf3::fx::EffectHandle> started =
+				g.fx->start_effect(it->blueprint, it->transform, 0.0f, params);
+		trees_.effect_started(*it, started.ok());
+		if (!started.ok() && !g.tree_effect_failure_told) {
+			g.tree_effect_failure_told = true;
+			UtilityFunctions::print(to_godot(
+					"[trees] effect " + std::string(it->blueprint) + " did not start: " + started.error().message));
+		}
 	}
 }
 }

@@ -46,6 +46,7 @@ public:
 	const TreeBreaks &breaks() const { return breaks_; }
 	std::span<const TreeEffect> effects() const { return breaks_.effects(); }
 	void clear_effects() { breaks_.clear_effects(); }
+	void effect_started(const TreeEffect &p_effect, bool p_ok) { breaks_.started(p_effect, p_ok); }
 	void free_all();
 
 	std::string describe() const;
