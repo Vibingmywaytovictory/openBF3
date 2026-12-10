@@ -58,6 +58,7 @@ private:
 	size_t showroom_ = 0;
 
 	std::vector<bf3::render::SceneLight> plan_;
+	std::vector<uint8_t> start_visible_;
 	bf3::render::SceneLightStats stats_;
 	std::vector<Light> lights_;
 	std::vector<uint32_t> shown_;

@@ -32,6 +32,10 @@ void LevelLights::build(const render::SceneLightPlan &p_plan, const RID &p_scena
 	free_all();
 	RenderingServer *rs = RenderingServer::get_singleton();
 	plan_ = p_plan.lights;
+	start_visible_.clear();
+	for (const render::SceneLight &l : plan_) {
+		start_visible_.push_back(l.visible ? 1 : 0);
+	}
 	stats_ = p_plan.stats;
 	budget_ = level_light_budget(int64_t(ProjectSettings::get_singleton()->get_setting_with_override(
 			"rendering/limits/cluster_builder/max_clustered_elements")));
@@ -131,6 +135,10 @@ void LevelLights::logic(const bf3::core::gameplay::LogicGraph &p_graph, const bf
 	if (p_feed.generation() != logic_generation_) {
 		logic_generation_ = p_feed.generation();
 		logic_cursor_ = 0;
+		for (size_t i = 0; i < plan_.size() && i < start_visible_.size(); ++i) {
+			plan_[i].visible = start_visible_[i] != 0;
+		}
+		selected_ = false;
 	}
 	for (const bf3::host::LogicEffectEvent &e : p_feed.since(logic_cursor_)) {
 		for (size_t i = 0; i < lights_.size(); ++i) {
