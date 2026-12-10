@@ -16,6 +16,7 @@
 namespace godot {
 class CameraAttributesPractical;
 class Compositor;
+class Cubemap;
 class DirectionalLight3D;
 class Environment;
 class ImageTexture3D;
@@ -65,6 +66,8 @@ private:
 	std::array<bool, 3> sky_bound_{};
 	std::optional<bf3::render::LookFrame> applied_;
 	std::optional<bf3::render::LookFrame> sent_;
+	std::optional<std::string> sky_envmap_;
+	godot::Ref<godot::Cubemap> unset_envmap_;
 	std::vector<bf3::render::LookLogicWeight> logic_;
 	bool cut_pending_ = false;
 	bool sky_full_ = false;

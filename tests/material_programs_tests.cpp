@@ -6,6 +6,7 @@
 #include "bf3/core/level/census.h"
 #include "bf3/core/level/level.h"
 #include "bf3/core/level/world.h"
+#include "bf3/core/res/dx_texture.h"
 #include "bf3/core/res/res_loader.h"
 #include "bf3/core/thread_pool.h"
 #include "bf3/core/util/text.h"
@@ -103,8 +104,8 @@ std::vector<uint8_t> world_pixel_program(uint32_t p_target = 1, uint32_t p_mask 
 									ins(75, { dst(kOutput, p_target, p_mask), src(kTemp, 0) }) }) } });
 }
 
-std::vector<uint8_t> cube_pixel_program() {
-	return container({ { "RDEF", rdef({ { "texture_Texture4", 2, 1, dxbc::kDimensionTextureCube } }, nullptr, {}) },
+std::vector<uint8_t> cube_pixel_program(const std::string &p_name = "texture_Texture4") {
+	return container({ { "RDEF", rdef({ { p_name.c_str(), 2, 1, dxbc::kDimensionTextureCube } }, nullptr, {}) },
 			{ "ISGN", signature({ { "SV_Position", 0, 1, 0, 0xF }, { "TEXCOORD", 0, 0, 1, 0xF } }) },
 			{ "OSGN", signature({ { "SV_Target", 0, 0, 0, 0xF } }) },
 			{ "SHDR",
@@ -566,6 +567,53 @@ TEST_SUITE("render-programs-unit") {
 		bf3::core::Result<TranslatedProgram> refused = translate_program(request);
 		REQUIRE(!refused.ok());
 		CHECK(refused.error().message == "$Globals.outdoorLightDir");
+		// SOURCE: notes R17-EN-forward-params "Short answer" and checker C1, C2: the outdoor block is the view's, the
+		// same for every forward draw.
+		request.transparent_list = true;
+		request.engine_globals = {};
+		bf3::core::Result<TranslatedProgram> block = translate_program(request);
+		REQUIRE_MESSAGE(block.ok(), (block.ok() ? std::string() : block.error().message));
+		CHECK(block->constants.empty());
+		CHECK(block->code.find("global uniform vec4 bf3_outdoor_light_dir;") != std::string::npos);
+		CHECK(block->code.find("vec4 cb0_0 = vec4(0.0, bf3_outdoor_light_dir.y, 0.0, 0.0);") != std::string::npos);
+	}
+
+	TEST_CASE("render.programs.unit: a transparent-list draw samples the view's sky envmap, through its sRGB view by "
+			  "the bound texture's flag when the solution asks for sRGB views") {
+		const std::vector<uint8_t> ps_blob = cube_pixel_program(std::string(kSkyEnvmapBinding)),
+								   vs_blob = world_vertex_program();
+		bf3::core::Result<dxbc::Program> ps = dxbc::parse(ps_blob);
+		bf3::core::Result<dxbc::Program> vs = dxbc::parse(vs_blob);
+		REQUIRE(ps.ok());
+		REQUIRE(vs.ok());
+		const std::vector<uint32_t> formats = { 10 };
+		const std::vector<VertexInputLanes> lanes = { { { { 1, 0 }, { 1, 1 }, { 1, 2 }, { 9, 0 } } } };
+		ProgramRequest request;
+		request.pixel = &*ps;
+		request.vertex = &*vs;
+		request.vertex_formats = formats;
+		request.vertex_lanes = lanes;
+		request.target = ProgramTarget::Forward;
+		request.transparent_list = true;
+		bf3::core::Result<TranslatedProgram> raw = translate_program(request);
+		REQUIRE_MESSAGE(raw.ok(), (raw.ok() ? std::string() : raw.error().message));
+		CHECK(raw->textures.empty());
+		CHECK(raw->cubes.empty());
+		CHECK(raw->code.find("global uniform samplerCube bf3_sky_envmap : filter_linear_mipmap;") != std::string::npos);
+		CHECK(raw->code.find("r0.xyzw = (texture(bf3_sky_envmap, (r1.xyzx).xyz).xyzw).xyzw;") != std::string::npos);
+		CHECK(raw->code.find("bf3_sky_envmap_srgb") == std::string::npos);
+		request.sky_envmap_srgb_views = true;
+		bf3::core::Result<TranslatedProgram> views = translate_program(request);
+		REQUIRE_MESSAGE(views.ok(), (views.ok() ? std::string() : views.error().message));
+		CHECK(views->code.find("global uniform samplerCube bf3_sky_envmap_srgb_view : source_color, "
+							   "filter_linear_mipmap;") != std::string::npos);
+		CHECK(views->code.find("global uniform float bf3_sky_envmap_srgb;") != std::string::npos);
+		CHECK(views->code.find("r0.xyzw = (mix(texture(bf3_sky_envmap, (r1.xyzx).xyz).xyzw, "
+							   "texture(bf3_sky_envmap_srgb_view, (r1.xyzx).xyz).xyzw, bf3_sky_envmap_srgb)).xyzw;") !=
+				std::string::npos);
+		request.transparent_list = false;
+		bf3::core::Result<TranslatedProgram> material = translate_program(request);
+		REQUIRE(!material.ok());
 	}
 
 	TEST_CASE("render.programs.unit: instance vectors are the world rows, and a part's shown branch is the vertex "
@@ -722,10 +770,9 @@ constexpr std::pair<const char *, std::string_view> kDrawnThroughPrograms[] = {
 	{ "XP1_002", "levels/sp_tank/props/backdrop_wires_main" },
 };
 
-// WHY: these keep Godot's lighting: XP1_004 and XP2_Office name no StaticEnvmapTexture to stand for the sky envmap,
-// the rest read a texture their slots do not bind or branch, which the translator refuses.
+// WHY: these keep Godot's lighting: they read a texture their slots do not bind or branch, which the translator
+// refuses.
 constexpr std::string_view kBlendedKeptLedger[] = {
-	"texture  is not a cube texture",
 	"texture t4 (texture_Texture7) is not a material texture",
 	"texture t5 (texture_EnvMapTofARGB8888) is not a material texture",
 	"texture t8 (texture_Texture7) is not a material texture",
@@ -750,6 +797,7 @@ struct LevelCensus {
 	size_t lit = 0, target3 = 0, blended_lit = 0;
 	std::vector<std::string> sky_kept;
 	std::vector<std::string> blended_kept;
+	std::map<std::string, bool> envmap_srgb;
 };
 
 LevelCensus level_census(const std::shared_ptr<bf3::core::Install> &p_install, const char *p_level) {
@@ -776,6 +824,27 @@ LevelCensus level_census(const std::shared_ptr<bf3::core::Install> &p_install, c
 		return out;
 	}
 	out.probe = plan->probe;
+	std::vector<const LookEnvState *> states{ &plan->look_environment.base };
+	for (const LookArea &a : plan->look_environment.areas) {
+		states.push_back(&a.state);
+	}
+	for (const LookLogicEnvironment &l : plan->look_environment.logic) {
+		states.push_back(&l.state);
+	}
+	for (const LookEnvState *s : states) {
+		if (s->static_envmap.empty() || out.envmap_srgb.count(s->static_envmap) != 0) {
+			continue;
+		}
+		Result<res::RawRes> raw = res::read_raw_res((*loaded)->mount(), s->static_envmap);
+		res::DxTexture texture;
+		if (raw && raw->res_type == res::kResTypeDxTexture && res::DxTexture::parse(raw->bytes(), texture).ok() &&
+				texture.kind == res::TextureKind::Cube) {
+			out.envmap_srgb[s->static_envmap] = texture.is_srgb();
+		} else {
+			out.error = s->static_envmap + " is not a cube texture";
+			return out;
+		}
+	}
 	std::vector<bool> used(plan->materials.size(), false);
 	for (const SceneMeshPlan &m : plan->meshes) {
 		for (uint32_t s : m.surface_materials) {
@@ -1076,26 +1145,39 @@ TEST_SUITE("render-programs") {
 				CHECK_MESSAGE((at != std::string::npos && at >= last), w.name, " declares ", row, " out of order");
 				last = at == std::string::npos ? last : at;
 			}
-			REQUIRE_MESSAGE(program.cubes.size() == 1, w.name);
-			const auto cube = std::find(program.textures.begin(), program.textures.end(), program.cubes.front());
-			REQUIRE(cube != program.textures.end());
-			const size_t cube_at = size_t(cube - program.textures.begin());
-			REQUIRE(cube_at < glass->look->graph_textures.size());
-			CHECK_MESSAGE(
-					glass->look->graph_textures[cube_at] == bf3::core::to_lower_ascii(base.static_envmap), w.name);
+			// SOURCE: notes R17-EN-forward-params "Short answer" and P5: the view's outdoor block and sky envmap, bound
+			// to every forward draw of the view.
+			CHECK_MESSAGE(program.cubes.empty(), w.name);
+			for (const char *needle : { "global uniform samplerCube bf3_sky_envmap : filter_linear_mipmap;",
+						 "global uniform vec4 bf3_outdoor_key_specular;",
+						 "global uniform vec4 bf3_outdoor_envmap_inv_scale;" }) {
+				CHECK_MESSAGE(code.find(needle) != std::string::npos, w.name, " lacks ", needle);
+			}
+			const LookFrame frame = look_frame_of(base);
+			CHECK(frame.static_envmap == bf3::core::to_lower_ascii(base.static_envmap));
+			const auto planned = std::find_if(plan->sky_envmaps.begin(), plan->sky_envmaps.end(),
+					[&](const SceneSkyEnvmap &p_e) { return p_e.name == frame.static_envmap; });
+			REQUIRE(planned != plan->sky_envmaps.end());
+			REQUIRE(planned->texture >= 0);
+			CHECK(planned->srgb);
+			const auto block = [&](std::string_view p_name) {
+				for (size_t i = 0; i < kOutdoorBlockGlobals.size(); ++i) {
+					if (kOutdoorBlockGlobals[i].first == p_name) {
+						return frame.outdoor_block[i];
+					}
+				}
+				return std::array<float, 4>{};
+			};
+			const float hemisphere_visibility = block("outdoorLightKeySpecularColorAndHemisphereVisibility")[3];
+			const float inv_scale = block("outdoorLightSkyEnvmap8BitTexInvScale")[0];
 
 			std::map<std::string, std::array<float, 4>> constants;
-			float hemisphere_visibility = 0.0f, inv_scale = 0.0f;
 			for (size_t c = 0; c < program.constants.size() && c < glass->look->graph_constants.size(); ++c) {
 				for (size_t lane = 0; lane < 4; ++lane) {
 					const ProgramConstantLane &l = program.constants[c].lanes[lane];
-					const float v = glass->look->graph_constants[c][lane];
-					if (l.value == "outdoorLightKeySpecularColorAndHemisphereVisibility" && l.component == 3) {
-						hemisphere_visibility = v;
-					} else if (l.value == "outdoorLightSkyEnvmap8BitTexInvScale" && l.component == 0) {
-						inv_scale = v;
-					} else if (!l.value.empty() && !l.engine) {
-						constants[l.value][l.component] = v;
+					CHECK_MESSAGE(!l.engine, w.name, " reads ", l.value, " per material");
+					if (!l.value.empty() && !l.engine) {
+						constants[l.value][l.component] = glass->look->graph_constants[c][lane];
 					}
 				}
 			}
@@ -1164,6 +1246,10 @@ TEST_SUITE("render-programs") {
 			}
 			for (const std::string &h : c.hidden) {
 				FAIL_CHECK(kCensusLevels[i], " hides ", h);
+			}
+			for (const auto &[name, srgb] : c.envmap_srgb) {
+				std::printf(
+						"render.programs %s sky envmap %s %s\n", kCensusLevels[i], name.c_str(), srgb ? "sRGB" : "raw");
 			}
 			const GlobalProbe &probe = c.probe;
 			const ProbeDatabase *chosen = probe.chosen >= 0 && size_t(probe.chosen) < probe.databases.size()

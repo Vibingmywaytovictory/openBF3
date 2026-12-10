@@ -139,6 +139,7 @@ public:
 	std::set<uint32_t> clamped;
 	std::map<uint32_t, std::string> functions;
 	std::map<uint32_t, std::string> globals;
+	std::map<uint32_t, std::pair<std::string, std::string>> srgb_globals;
 
 	core::Result<std::string> operand(const Operand &p_op) {
 		std::string base;
@@ -265,6 +266,19 @@ public:
 			} else if (p_ins.is(Op::SampleD) && need(5)) {
 				value = "textureGrad(" + tex + ", (" + src[0] + at + ", (" + src[3] + at + ", (" + src[4] + at + ")" +
 						swizzle;
+			}
+			// WHY: one global cube serves every environment, sRGB or not, so the program reads both views and
+			// weighs them by the bound texture's sRGB flag.
+			const auto view = srgb_globals.find(res.index[0]);
+			if (view != srgb_globals.end() && !value.empty()) {
+				const std::string raw = "(" + tex + ", ";
+				std::string decoded = value;
+				const size_t at_raw = decoded.find(raw);
+				if (at_raw == std::string::npos) {
+					return refuse("sRGB view of " + dxbc::format_instruction(p_ins));
+				}
+				decoded.replace(at_raw, raw.size(), "(" + view->second.first + ", ");
+				value = "mix(" + value + ", " + decoded + ", " + view->second.second + ")";
 			}
 		} else if (p_ins.is(Op::Ieq) && need(2)) {
 			const Operand &a = p_ins.operands[1], &b = p_ins.operands[2];
@@ -1438,6 +1452,16 @@ public:
 					}
 				}
 			}
+			// SOURCE: notes R17-EN-forward-params P5 and checker C7: the forward draws of a view bind the renderer's
+			// sky envmap, one texture for the view.
+			if (request_.transparent_list && b.type == uint32_t(dxbc::BindingType::Texture) &&
+					b.dimension == dxbc::kDimensionTextureCube && b.name == kSkyEnvmapBinding) {
+				emitter_.globals[b.bind_point] = std::string(kSkyEnvmapGlobal);
+				if (request_.sky_envmap_srgb_views) {
+					emitter_.srgb_globals[b.bind_point] = { std::string(kSkyEnvmapSrgbGlobal),
+						std::string(kSkyEnvmapSrgbWeightGlobal) };
+				}
+			}
 		}
 	}
 
@@ -1477,8 +1501,19 @@ public:
 		}
 		std::set<std::string> globals;
 		for (const auto &[reg, global] : emitter_.globals) {
-			if (globals.insert(global).second) {
+			if (!globals.insert(global).second) {
+				continue;
+			}
+			if (emitter_.cubes.count(reg) == 0) {
 				head += "global uniform sampler2D " + global + " : filter_linear, repeat_disable;\n";
+				continue;
+			}
+			head += "global uniform samplerCube " + global + " : filter_linear_mipmap;\n";
+			const auto view = emitter_.srgb_globals.find(reg);
+			if (view != emitter_.srgb_globals.end()) {
+				head += "global uniform samplerCube " + view->second.first +
+						" : source_color, filter_linear_mipmap;\n" + "global uniform float " + view->second.second +
+						";\n";
 			}
 		}
 		std::string locals;
@@ -2037,6 +2072,12 @@ private:
 			if (p_name == name) {
 				declare("global uniform vec3 " + std::string(global) + ";");
 				return p_component < 3 ? std::string(global) + "." + kLanes[p_component] : std::string("0.0");
+			}
+		}
+		for (const auto &[name, global] : kOutdoorBlockGlobals) {
+			if (p_name == name) {
+				declare("global uniform vec4 " + std::string(global) + ";");
+				return std::string(global) + "." + kLanes[p_component];
 			}
 		}
 		for (const auto &[name, instance] : kProbe) {

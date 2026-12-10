@@ -618,21 +618,24 @@ LookVec3 look_grade(const LookEnvState &p_state, const std::vector<uint8_t> &p_c
 	return out;
 }
 
-std::optional<std::array<float, 4>> look_engine_global(const LookEnvState &p_state, std::string_view p_name) {
+namespace {
+
+std::optional<std::array<float, 4>> engine_global_of(
+		const LookFrame &p_frame, const LookEnvState &p_state, std::string_view p_name) {
 	if (p_name == "outdoorLightHemisphereDir") {
-		const LookVec3 h = look_frame_of(p_state).hemisphere_direction;
+		const LookVec3 h = p_frame.hemisphere_direction;
 		return std::array<float, 4>{ h[0], h[1], h[2], 0.0f };
 	}
 	if (p_name == "outdoorLightTopColor") {
-		const LookVec3 top = look_frame_of(p_state).hemisphere_top;
+		const LookVec3 top = p_frame.hemisphere_top;
 		return std::array<float, 4>{ top[0], top[1], top[2], 0.0f };
 	}
 	if (p_name == "outdoorLightBottomColor") {
-		const LookVec3 bottom = look_frame_of(p_state).hemisphere_bottom;
+		const LookVec3 bottom = p_frame.hemisphere_bottom;
 		return std::array<float, 4>{ bottom[0], bottom[1], bottom[2], 0.0f };
 	}
 	if (p_name == "outdoorLightDir") {
-		const LookVec3 to_light = look_frame_of(p_state).sun_direction;
+		const LookVec3 to_light = p_frame.sun_direction;
 		return std::array<float, 4>{ -to_light[0], -to_light[1], -to_light[2], 0.0f };
 	}
 	// SOURCE: notes R17-EN-forward-params P3: the key colour is max(0, SunColor).
@@ -654,6 +657,12 @@ std::optional<std::array<float, 4>> look_engine_global(const LookEnvState &p_sta
 		return std::array<float, 4>{ p_state.static_envmap_scale, 0.0f, 0.0f, 0.0f };
 	}
 	return std::nullopt;
+}
+
+}
+
+std::optional<std::array<float, 4>> look_engine_global(const LookEnvState &p_state, std::string_view p_name) {
+	return engine_global_of(look_frame_of(p_state), p_state, p_name);
 }
 
 std::vector<std::string> bind_look_engine_constants(LookMaterial &r_look, const LookEnvState &p_state) {
@@ -1053,6 +1062,13 @@ LookFrame look_frame_of(const LookEnvState &p_s) {
 	// SOURCE: notes R17-EN-forward-params P6 and checker C10: the fade vector is the blended fog's TransparencyFade
 	// Start, End and Clamp while its Enable is set.
 	f.transparent_fade = p_s.fog && p_s.fog_enable ? p_s.transparency_fade : kTransparentFadeOff;
+	static_assert(std::tuple_size_v<decltype(f.outdoor_block)> == kOutdoorBlockGlobals.size());
+	for (size_t i = 0; i < kOutdoorBlockGlobals.size(); ++i) {
+		f.outdoor_block[i] = engine_global_of(f, p_s, kOutdoorBlockGlobals[i].first).value_or(std::array<float, 4>{});
+	}
+	// STAND-IN: the blended StaticEnvmapTexture stands for the sky envmap, which composites it with the sky's radiance.
+	// Settle: the sky cubemap pass built (notes R17-EN-forward-params P5, checker C12).
+	f.static_envmap = core::to_lower_ascii(p_s.static_envmap);
 	f.middle_gray = p_s.middle_gray;
 	f.min_exposure = p_s.min_exposure;
 	f.max_exposure = p_s.max_exposure;

@@ -186,6 +186,16 @@ void register_light_pass_globals() {
 		const render::LookVec3 &fade = render::kTransparentFadeOff;
 		rs->global_shader_parameter_add(to_godot(std::string(render::kTransparentFadeGlobal)),
 				RenderingServer::GLOBAL_VAR_TYPE_VEC3, Vector3(fade[0], fade[1], fade[2]));
+		for (const auto &[name, global] : render::kOutdoorBlockGlobals) {
+			rs->global_shader_parameter_add(
+					to_godot(std::string(global)), RenderingServer::GLOBAL_VAR_TYPE_VEC4, Vector4());
+		}
+		for (std::string_view cube : { render::kSkyEnvmapGlobal, render::kSkyEnvmapSrgbGlobal }) {
+			rs->global_shader_parameter_add(
+					to_godot(std::string(cube)), RenderingServer::GLOBAL_VAR_TYPE_SAMPLERCUBE, RID());
+		}
+		rs->global_shader_parameter_add(to_godot(std::string(render::kSkyEnvmapSrgbWeightGlobal)),
+				RenderingServer::GLOBAL_VAR_TYPE_FLOAT, 0.0f);
 		register_surface_light_globals();
 	}
 }

@@ -170,8 +170,6 @@ core::Result<std::unique_ptr<VehicleMeshSet>> load_vehicle_meshes(const core::Eb
 	std::unique_ptr<LookResolver> look = LookResolver::open(p_mount);
 	if (!look) {
 		set->notes.push_back("no level shader database: every vehicle slot is drawn opaque");
-	} else if (p_look != nullptr) {
-		look->set_sky_envmap(p_look->static_envmap);
 	}
 	for (const VehicleMeshSpec &spec : p_specs) {
 		const std::string what = "vehicle " + spec.blueprint;

@@ -160,6 +160,8 @@ struct LookFrame {
 	float fog_begin = 0.0f, fog_end = 0.0f, fog_density = 0.0f, fog_curve = 1.0f;
 	LookVec3 fog_color{};
 	LookVec3 transparent_fade = kTransparentFadeOff;
+	std::array<std::array<float, 4>, 4> outdoor_block{};
+	std::string static_envmap;
 	float middle_gray = 0.18f, min_exposure = 1.0f, max_exposure = 1.0f, exposure_time = 0.5f;
 	float exposure = 1.0f;
 	LookTonemap tonemap = LookTonemap::FilmicNeutral;

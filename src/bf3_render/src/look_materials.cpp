@@ -769,10 +769,6 @@ int forward_solution_rank(const ShaderSolution &p_solution, bool p_light_mapped)
 
 }
 
-void LookResolver::set_sky_envmap(std::string_view p_texture) {
-	sky_envmap_ = to_lower_ascii(std::string(p_texture));
-}
-
 LookResolver::ProgramInfo &LookResolver::program_info(const SurfaceShader &p_shader, bool p_light_mapped) {
 	const std::pair<const SurfaceShader *, bool> key{ &p_shader,
 		p_light_mapped && is_transparent(p_shader.surface_type) };
@@ -891,11 +887,6 @@ LookResolver::ProgramInfo &LookResolver::program_info(const SurfaceShader &p_sha
 			info->defaults = s.pixel_constants->values;
 		}
 		for (const dxbc::Binding &b : info->pixel.bindings) {
-			if (b.type == uint32_t(dxbc::BindingType::Texture) && b.name == kSkyEnvmapBinding &&
-					info->target == ProgramTarget::Forward) {
-				info->bindings[b.bind_point] = ProgramBinding{ std::string(kSkyEnvmapBinding), std::string() };
-				continue;
-			}
 			if (b.type != uint32_t(dxbc::BindingType::Texture) || info->bindings.count(b.bind_point) != 0 ||
 					b.name.rfind(kTexturePrefix, 0) != 0 || terrain_page_atlas(b.name) >= 0) {
 				continue;
@@ -951,8 +942,11 @@ core::Result<TranslatedProgram> LookResolver::translate(
 	request.blend = solution_program_blend(p_info.solution->blend_mode);
 	request.transparent_list = p_info.target == ProgramTarget::Forward;
 	if (request.transparent_list) {
-		request.engine_globals = kTransparentListGlobals;
+		request.engine_globals = {};
 	}
+	// SOURCE: notes R13-VG-leaf-srgb S1 and S2: an sRGB texture is sampled through its sRGB view when the solution's
+	// flags ask for sRGB views and TextureGammaCorrectionEnable is on.
+	request.sky_envmap_srgb_views = kTextureGammaCorrectionEnable && (p_info.solution->flags & kSolutionSrgbViews) != 0;
 	request.double_sided = (p_info.solution->flags & kSolutionCullNone) != 0;
 	request.light_map_variant = p_info.light_map_variant;
 	// SOURCE: notes R15-VG-stencil S1 and S2, checker-confirmed: the Simple geometry pass alone writes stencil 1, and
@@ -1019,9 +1013,7 @@ void LookResolver::attach_program(LookMaterial &r_out, const SurfaceShader &p_sh
 	for (size_t i = 0; i < info.used.size(); ++i) {
 		const ProgramBinding &b = info.bindings.at(info.used[i]);
 		parameters.push_back(b.parameter.empty() ? b.name : b.parameter);
-		const std::string name = b.name == kSkyEnvmapBinding ? sky_envmap_
-				: b.parameter.empty()						 ? b.name
-															 : to_lower_ascii(p_slot.texture(b.parameter));
+		const std::string name = b.parameter.empty() ? b.name : to_lower_ascii(p_slot.texture(b.parameter));
 		const bool cube = std::find(info.cubes.begin(), info.cubes.end(), info.used[i]) != info.cubes.end();
 		// INFERRED: a texture parameter the slot leaves unset binds zero. Settle: such a slot drawn against retail.
 		if (deferred && name.empty() && !b.parameter.empty() && !cube) {

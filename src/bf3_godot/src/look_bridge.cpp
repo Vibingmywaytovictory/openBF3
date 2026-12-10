@@ -10,6 +10,7 @@
 
 #include <godot_cpp/classes/camera_attributes_practical.hpp>
 #include <godot_cpp/classes/compositor.hpp>
+#include <godot_cpp/classes/cubemap.hpp>
 #include <godot_cpp/classes/directional_light3d.hpp>
 #include <godot_cpp/classes/environment.hpp>
 #include <godot_cpp/classes/image.hpp>
@@ -157,6 +158,20 @@ LookBridge::~LookBridge() {
 void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelScenePlan> p_plan) {
 	register_light_pass_globals();
 	plan_ = std::move(p_plan);
+	sky_envmap_.reset();
+	// STAND-IN: a black cube where no environment names a StaticEnvmapTexture; the engine's default texture is
+	// not known. Settle: notes R17-EN-forward-params "Not found", the default sky envmap texture.
+	if (unset_envmap_.is_null()) {
+		PackedByteArray black;
+		black.resize(4);
+		black.fill(0);
+		TypedArray<Image> faces;
+		for (uint32_t f = 0; f < render::kCubeFaces; ++f) {
+			faces.push_back(Image::create_from_data(1, 1, false, Image::FORMAT_RGBA8, black));
+		}
+		unset_envmap_.instantiate();
+		unset_envmap_->create_from_images(faces);
+	}
 	set_probe(plan_->probe);
 	sun_ = memnew(DirectionalLight3D);
 	sun_->set_name("Sun");
@@ -257,6 +272,25 @@ void LookBridge::update(const LevelUpload &p_upload, const Vector3 &p_camera) {
 	apply(render::look_frame(
 				  plan_->look_environment, { float(p_camera.x), float(p_camera.y), float(p_camera.z) }, logic_),
 			false);
+	const std::string envmap = applied_ ? applied_->static_envmap : std::string();
+	if (!sky_envmap_ || *sky_envmap_ != envmap) {
+		RID cube = unset_envmap_.is_valid() ? unset_envmap_->get_rid() : RID();
+		bool srgb = false;
+		for (const render::SceneSkyEnvmap &e : plan_->sky_envmaps) {
+			if (e.name == envmap && e.texture >= 0) {
+				cube = p_upload.texture_rid(uint32_t(e.texture));
+				srgb = e.srgb;
+			}
+		}
+		if (cube.is_valid()) {
+			RenderingServer *rs = RenderingServer::get_singleton();
+			rs->global_shader_parameter_set(to_godot(std::string(render::kSkyEnvmapGlobal)), cube);
+			rs->global_shader_parameter_set(to_godot(std::string(render::kSkyEnvmapSrgbGlobal)), cube);
+			rs->global_shader_parameter_set(
+					to_godot(std::string(render::kSkyEnvmapSrgbWeightGlobal)), srgb ? 1.0f : 0.0f);
+			sky_envmap_ = envmap;
+		}
+	}
 	if (cut_pending_) {
 		cut_pending_ = false;
 		sky_full_ = true;
@@ -337,6 +371,15 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 					double(hemisphere.direction[0]), double(hemisphere.direction[1]), double(hemisphere.direction[2]),
 					sky_visibility_pass ? "skyVis" : "hemisphere")));
 		}
+	}
+
+	if (first || s.outdoor_block != p_f.outdoor_block) {
+		for (size_t i = 0; i < render::kOutdoorBlockGlobals.size(); ++i) {
+			const std::array<float, 4> &v = p_f.outdoor_block[i];
+			RenderingServer::get_singleton()->global_shader_parameter_set(
+					to_godot(std::string(render::kOutdoorBlockGlobals[i].second)), Vector4(v[0], v[1], v[2], v[3]));
+		}
+		s.outdoor_block = p_f.outdoor_block;
 	}
 
 	if (first || moved3(s.transparent_fade, p_f.transparent_fade)) {

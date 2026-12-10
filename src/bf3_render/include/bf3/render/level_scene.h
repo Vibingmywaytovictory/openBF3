@@ -155,6 +155,12 @@ struct SceneEnvironment {
 	core::Vec3 fog_color{ 0.6f, 0.65f, 0.7f };
 };
 
+struct SceneSkyEnvmap {
+	std::string name;
+	int32_t texture = -1;
+	bool srgb = false;
+};
+
 struct LevelScenePlan {
 	std::vector<SceneMeshRequest> requests;
 	std::vector<SceneMeshPlan> meshes;
@@ -178,6 +184,7 @@ struct LevelScenePlan {
 	LightMapSet light_maps;
 	LevelTrees trees;
 	int32_t sky_panorama = -1, sky_panorama_alpha = -1, sky_gradient = -1;
+	std::vector<SceneSkyEnvmap> sky_envmaps;
 	SceneLightPlan lights;
 };
 

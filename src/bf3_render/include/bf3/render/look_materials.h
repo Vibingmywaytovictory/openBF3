@@ -38,7 +38,6 @@ inline constexpr uint8_t kLookUvProjected = 3;
 // STAND-IN: glass draws at 30 % opacity under a 0.25 grey tint. Settle: the glass shaders' programs translated.
 inline constexpr float kLookGlassOpacity = 0.3f;
 inline constexpr float kLookGlassTint = 0.25f;
-inline constexpr std::string_view kSkyEnvmapBinding = "texture_outdoorLightSkyEnvmap";
 
 struct LookTexture {
 	std::string name;
@@ -149,9 +148,6 @@ public:
 
 	const ShaderLookup &shaders() const { return shaders_; }
 	const std::vector<std::pair<std::string, std::string>> &failures() const { return failures_; }
-	// STAND-IN: the base environment's StaticEnvmapTexture stands for the runtime sky envmap the forward draws bind.
-	// Settle: the sky cubemap pass built (notes R17-EN-forward-params P5, checker C12).
-	void set_sky_envmap(std::string_view p_texture);
 	LookStats stats() const { return stats_; }
 
 	struct GraphInfo;
@@ -182,7 +178,6 @@ private:
 	std::map<std::pair<const SurfaceShader *, bool>, std::unique_ptr<ProgramInfo>> programs_;
 	std::map<const SurfaceShader *, bool> gbuffer_writers_;
 	std::vector<std::pair<std::string, std::string>> failures_;
-	std::string sky_envmap_;
 	LookStats stats_;
 };
 

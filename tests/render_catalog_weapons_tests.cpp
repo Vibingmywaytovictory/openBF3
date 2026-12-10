@@ -1869,7 +1869,7 @@ TEST_SUITE("render-vehicle-meshes") {
 				REQUIRE(mk->looks[m].size() == mk->materials[m].slots.size());
 				for (size_t i = 0; i < mk->looks[m].size(); ++i) {
 					const render::LookMaterial &look = mk->looks[m][i];
-					glass += look.glass ? 1u : 0u;
+					glass += look.glass || (look.graph && look.shader_transparent) ? 1u : 0u;
 					blended += look.blend == render::LookBlend::Blend ? 1u : 0u;
 					std::printf("vehicle meshes: %s mesh %zu slot %zu shader %s: blend %d glass %d double sided %d "
 								"drawn %d\n",
@@ -1878,7 +1878,7 @@ TEST_SUITE("render-vehicle-meshes") {
 				}
 			}
 			if (k.blueprint == "vehicles/growleritv/growleritv") {
-				CHECK_MESSAGE(glass > 0, "the Growler's windscreen slots resolve to glass");
+				CHECK_MESSAGE(glass > 0, "the Growler's windscreen slots resolve to glass or their forward program");
 				CHECK(blended >= glass);
 			}
 		}

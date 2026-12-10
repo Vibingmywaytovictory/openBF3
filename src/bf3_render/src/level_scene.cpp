@@ -893,9 +893,6 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 		if (p_options.mount != nullptr) {
 			resolver = LookResolver::open(*p_options.mount);
 			look_environment.emplace(read_look_environment(p_resolver, p_world));
-			if (look_environment->ok()) {
-				resolver->set_sky_envmap((*look_environment)->base.static_envmap);
-			}
 			for (const auto &[item, error] : resolver->failures()) {
 				plan.failures.emplace_back(item, error);
 			}
@@ -1128,6 +1125,31 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 				plan.sky_panorama = sky_texture(base.panorama);
 				plan.sky_panorama_alpha = sky_texture(base.panorama_alpha);
 				plan.sky_gradient = sky_texture(base.gradient);
+			}
+			std::vector<const LookEnvState *> states{ &base };
+			for (const LookArea &a : plan.look_environment.areas) {
+				states.push_back(&a.state);
+			}
+			for (const LookLogicEnvironment &l : plan.look_environment.logic) {
+				states.push_back(&l.state);
+			}
+			for (const LookEnvState *s : states) {
+				const std::string name = to_lower_ascii(s->static_envmap);
+				if (name.empty() ||
+						std::any_of(plan.sky_envmaps.begin(), plan.sky_envmaps.end(),
+								[&](const SceneSkyEnvmap &p_e) { return p_e.name == name; })) {
+					continue;
+				}
+				core::Result<core::res::RawRes> raw = core::res::read_raw_res(*p_options.mount, name);
+				core::res::DxTexture header;
+				if (!raw || raw->res_type != core::res::kResTypeDxTexture ||
+						!core::res::DxTexture::parse(raw->bytes(), header).ok() ||
+						header.kind != core::res::TextureKind::Cube) {
+					plan.failures.emplace_back("sky envmap " + name, "not a cube texture");
+					continue;
+				}
+				plan.sky_envmaps.push_back(
+						SceneSkyEnvmap{ name, int32_t(builder.texture(name, TextureRole::Data)), header.is_srgb() });
 			}
 		} else {
 			plan.failures.emplace_back("look environment", env.error().message);

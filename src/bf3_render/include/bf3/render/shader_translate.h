@@ -69,9 +69,19 @@ inline constexpr std::string_view kFaceBlindNormal = "\tNORMAL = FRONT_FACING ? 
 
 inline constexpr std::array<std::string_view, 3> kEngineGlobals{ "outdoorLightHemisphereDir", "outdoorLightTopColor",
 	"outdoorLightBottomColor" };
-inline constexpr std::array<std::string_view, 4> kTransparentListGlobals{ "outdoorLightDir", "outdoorLightKeyColor",
-	"outdoorLightKeySpecularColorAndHemisphereVisibility", "outdoorLightSkyEnvmap8BitTexInvScale" };
+// SOURCE: notes R17-EN-forward-params "Short answer" and checker C1, C2: the renderer fills one outdoor block per view
+// from the blended visual environment and binds it to every forward draw of that view.
+inline constexpr std::array<std::pair<std::string_view, std::string_view>, 4> kOutdoorBlockGlobals{ {
+		{ "outdoorLightDir", "bf3_outdoor_light_dir" },
+		{ "outdoorLightKeyColor", "bf3_outdoor_key_color" },
+		{ "outdoorLightKeySpecularColorAndHemisphereVisibility", "bf3_outdoor_key_specular" },
+		{ "outdoorLightSkyEnvmap8BitTexInvScale", "bf3_outdoor_envmap_inv_scale" },
+} };
 inline constexpr std::string_view kTransparentFadeGlobal = "bf3_transparent_fade";
+inline constexpr std::string_view kSkyEnvmapBinding = "texture_outdoorLightSkyEnvmap";
+inline constexpr std::string_view kSkyEnvmapGlobal = "bf3_sky_envmap";
+inline constexpr std::string_view kSkyEnvmapSrgbGlobal = "bf3_sky_envmap_srgb_view";
+inline constexpr std::string_view kSkyEnvmapSrgbWeightGlobal = "bf3_sky_envmap_srgb";
 
 struct ProgramConstant {
 	std::string uniform;
@@ -111,6 +121,7 @@ struct ProgramRequest {
 	std::span<const std::string_view> engine_globals = kEngineGlobals;
 	bool page_hidden = false;
 	bool transparent_list = false;
+	bool sky_envmap_srgb_views = false;
 };
 
 struct TranslatedProgram {
