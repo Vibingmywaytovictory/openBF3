@@ -114,6 +114,8 @@ target_sources(bf3_render PRIVATE
     src/surface_light.cpp
     include/bf3/render/sky_visibility.h
     src/sky_visibility.cpp
+    include/bf3/render/edge_light_map.h
+    src/edge_light_map.cpp
     include/bf3/render/look_shader.h
     src/look_shader.cpp
     include/bf3/render/shader_translate.h

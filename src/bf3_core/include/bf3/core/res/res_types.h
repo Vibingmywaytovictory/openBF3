@@ -60,4 +60,5 @@ uint32_t hash_quick(std::string_view p_text);
 
 float half_to_f32(uint16_t p_bits);
 
+float round_to_half(float p_value);
 }

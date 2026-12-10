@@ -2,6 +2,7 @@
 #include "bf3/core/res/res_types.h"
 #include "res_reader.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -102,6 +103,21 @@ float half_to_f32(uint16_t p_bits) {
 		default:
 			return sign * (1.0f + mantissa / 1024.0f) * std::ldexp(1.0f, exponent - 15);
 	}
+}
+
+// SOURCE: IEEE 754 binary16: 11 significant bits, subnormal step 2^-24, largest finite 65504, ties to even.
+float round_to_half(float p_value) {
+	const float a = std::fabs(p_value);
+	if (!std::isfinite(p_value) || a == 0.0f) {
+		return p_value;
+	}
+	if (a >= 65520.0f) {
+		return std::copysign(std::numeric_limits<float>::infinity(), p_value);
+	}
+	int exponent = 0;
+	std::frexp(a, &exponent);
+	const float step = std::ldexp(1.0f, std::max(exponent - 11, -24));
+	return std::copysign(std::nearbyint(a / step) * step, p_value);
 }
 
 namespace detail {

@@ -2,8 +2,10 @@
 
 #include "bf3/core/level/level.h"
 #include "bf3/core/level/world.h"
+#include "bf3/core/res/res_types.h"
 #include "bf3/core/thread_pool.h"
 #include "bf3/core/util/text.h"
+#include "bf3/render/edge_light_map.h"
 #include "bf3/render/light_probe.h"
 #include "bf3/render/sky_visibility.h"
 #include "bf3/render/surface_light.h"
@@ -294,6 +296,49 @@ TEST_SUITE("render-light-maps-unit") {
 		const std::array<float, 4> clamp = terrain_light_clamp(set);
 		CHECK(clamp[1] == doctest::Approx((512.0f + 0.5f) / 1024.0f));
 		CHECK(clamp[2] == doctest::Approx((256.0f - 0.5f) / 512.0f));
+	}
+}
+
+TEST_SUITE("render-edge-light-map-unit") {
+	TEST_CASE("render.edge_light_map.unit: a facade edge decoration's two light-map UVs and blended irradiance follow "
+			  "notes R17-EN-lm-multi TV3") {
+		// SOURCE: notes R17-EN-lm-multi TV3: MP_007 storeroom_01's table entry and its LightMapUvs[0].
+		core::res::EnlightenMeshInstance building;
+		building.uv_transform = { 0.058594f, 0.0f, 0.0f, 0.035156f };
+		building.uv_translation = { 0.890625f, 0.0f };
+		const EdgeLightMapUvs uvs = edge_light_map_uvs(building, { 0.290065f, 0.518132f, 0.776597f, 0.472040f });
+		CHECK(uvs.first[0] == doctest::Approx(0.90771f).epsilon(1e-5));
+		CHECK(uvs.first[1] == doctest::Approx(0.01822f).epsilon(3e-4));
+		CHECK(uvs.second[0] == doctest::Approx(0.93604f).epsilon(1e-5));
+		CHECK(uvs.second[1] == doctest::Approx(0.01660f).epsilon(3e-4));
+		for (float c : { uvs.first[0], uvs.first[1], uvs.second[0], uvs.second[1] }) {
+			CHECK(core::res::round_to_half(c) == c);
+		}
+		// SOURCE: IEEE 754 binary16: ties to even, the subnormal step and the largest finite value.
+		CHECK(core::res::round_to_half(1.0f + 1.0f / 2048.0f) == 1.0f);
+		CHECK(core::res::round_to_half(1.0f + 3.0f / 2048.0f) == 1.0f + 2.0f / 1024.0f);
+		CHECK(core::res::round_to_half(3.0e-8f) == std::ldexp(1.0f, -24));
+		CHECK(core::res::round_to_half(65504.0f) == 65504.0f);
+		// SOURCE: notes R17-EN-lm-multi TV3: the samples' decode and the blend at w = 1, 0.5 and 0.
+		const std::array<float, 3> first = edge_irradiance(0.058437f, { 0.33278f, 0.31820f, 0.0f, 0.0f });
+		const std::array<float, 3> second = edge_irradiance(0.015860f, { 0.32941f, 0.33333f, 0.0f, 0.0f });
+		const std::array<float, 3> want_first{ 0.29751f, 0.32633f, 0.31115f },
+				want_second{ 0.08459f, 0.08558f, 0.08359f }, want_half{ 0.19105f, 0.20595f, 0.19737f };
+		const std::array<float, 3> half = edge_blend(first, second, 0.5f);
+		for (size_t c = 0; c < 3; ++c) {
+			CHECK(first[c] == doctest::Approx(want_first[c]).epsilon(1e-4));
+			CHECK(second[c] == doctest::Approx(want_second[c]).epsilon(1e-4));
+			CHECK(half[c] == doctest::Approx(want_half[c]).epsilon(1e-4));
+			CHECK(edge_blend(first, second, 1.0f)[c] == first[c]);
+			CHECK(edge_blend(first, second, 0.0f)[c] == second[c]);
+		}
+		// SOURCE: notes R17-EN-lm-multi TV3: target 3 rgb (0.8621, 0.9456, 0.9016) at 11 / 255 decodes to I_0.
+		const std::array<float, 3> stored = target3_round_trip(first);
+		for (size_t c = 0; c < 3; ++c) {
+			CHECK(stored[c] ==
+					doctest::Approx(std::array<float, 3>{ 0.8621f, 0.9456f, 0.9016f }[c] * 11.0f / 255.0f * 8.0f)
+							.epsilon(3e-3));
+		}
 	}
 }
 
