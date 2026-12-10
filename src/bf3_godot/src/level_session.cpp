@@ -756,14 +756,16 @@ std::string Bf3LevelSession::look_summary() const {
 			bf3::core::fmt("; shadow casters %llu of %zu instances double-sided, %llu cast none",
 					(unsigned long long)casters, instances, (unsigned long long)upload_.stats().non_casters) +
 			bf3::core::fmt(
-					"; LODs: %llu lower LOD meshes of %llu vertices, %llu switches; this frame %llu instances "
-					"not drawn and %llu drawn only into shadows as small on screen, %llu past their shadow distance, "
+					"; LODs: %llu lower LOD meshes of %llu vertices, %llu switches, %llu by trees; this frame %llu "
+					"instances not drawn and %llu drawn only into shadows as small on screen, %llu past their shadow "
+					"distance, "
 					"%llu at an LOD with no mesh; "
 					"view pass %.0f us, largest %.0f us",
 					(unsigned long long)stats.lod_meshes, (unsigned long long)stats.lod_vertices,
-					(unsigned long long)stats.lod_switches, (unsigned long long)stats.screen_dropped,
-					(unsigned long long)stats.screen_shadows_only, (unsigned long long)stats.shadow_cut,
-					(unsigned long long)stats.empty_lod, stats.view_us, stats.view_us_max);
+					(unsigned long long)stats.lod_switches, (unsigned long long)stats.tree_lod_switches,
+					(unsigned long long)stats.screen_dropped, (unsigned long long)stats.screen_shadows_only,
+					(unsigned long long)stats.shadow_cut, (unsigned long long)stats.empty_lod, stats.view_us,
+					stats.view_us_max);
 }
 
 std::string Bf3LevelSession::cache_summary() const {

@@ -731,6 +731,11 @@ void LevelUpload::run_task() {
 						if (!surface.is_empty()) {
 							lod_surfaces.push_back(surface);
 							local.lod_vertices += s.vertex_count();
+							// WHY: a tree's bounds hold every LOD it may draw, as each LOD skins to the same tree
+							// bones.
+							if (item.index < tree_meshes_.size() && tree_meshes_[item.index] != 0) {
+								render::add_tree_bone_boxes(s, done.bone_boxes);
+							}
 						}
 					}
 					if (!lod_surfaces.is_empty()) {
@@ -1066,7 +1071,7 @@ void LevelUpload::create_instances(double p_deadline_us) {
 				const render::SceneInstancePlan &placed = plan.instances[list[next]];
 				instance_cull_[list[next]] =
 						render::instance_cull(placed.transform, low, high, casts, placed.screen_culled);
-				const bool lods = placed.tree == render::kNoSceneTree && lod_meshes_[mesh].size() > 1;
+				const bool lods = lod_meshes_[mesh].size() > 1;
 				const bool cut = casts && shape.lod.shadow_distance > 0.0f;
 				const bool small = placed.screen_culled && render::screen_cull_minimum(shape.lod) > 0.0f;
 				instance_viewed_[list[next]] = lods || cut || small ? 1 : 0;
@@ -1413,7 +1418,7 @@ void LevelUpload::view(const render::ViewCamera &p_camera) {
 	const render::MeshSettings settings;
 	const float scale = render::WorldShadowSettings{}.cull_screen_area_scale;
 	const uint64_t began = now_us();
-	uint64_t switches = 0, dropped = 0, shadows_only = 0, cut = 0, empty_lod = 0;
+	uint64_t switches = 0, tree_switches = 0, dropped = 0, shadows_only = 0, cut = 0, empty_lod = 0;
 	for (uint32_t i = 0; i < plan_instances_.size(); ++i) {
 		const RID inst = plan_instances_[i];
 		if (!inst.is_valid() || instance_viewed_[i] == 0) {
@@ -1425,18 +1430,17 @@ void LevelUpload::view(const render::ViewCamera &p_camera) {
 		// INFERRED: a static model group's member picks its LOD by its own sphere, as a standalone mesh does.
 		// Settle: how the group renderer picks its instances' LODs (notes R17-VG-screencull Not found).
 		const std::vector<RID> &lods = lod_meshes_[placed.mesh];
-		// STAND-IN: a tree keeps its first drawn LOD, as no other LOD's skin is checked against the tree bones.
-		// Settle: the tree meshes' lower LODs skinned to the tree bones and checked.
-		const bool tree = placed.tree != render::kNoSceneTree;
-		const uint32_t lod = tree ? instance_lod_[i] : v.lod;
-		const RID base = lod < lods.size() ? lods[lod] : RID();
-		if (lod != instance_lod_[i] && base.is_valid()) {
+		// SOURCE: notes R17-VG-lod L6 and R15-VG-cull R8: a tree takes its LOD by the same routine, and each LOD's
+		// sections skin through their own bone index lists to the tree's nodes.
+		const RID base = v.lod < lods.size() ? lods[v.lod] : RID();
+		if (v.lod != instance_lod_[i] && base.is_valid()) {
 			rs->instance_set_base(inst, base);
-			instance_lod_[i] = lod;
+			instance_lod_[i] = v.lod;
 			++switches;
+			tree_switches += placed.tree != render::kNoSceneTree ? 1 : 0;
 		}
-		const uint8_t drawn = v.drawn && (tree || base.is_valid()) ? 1 : 0;
-		empty_lod += v.drawn && !tree && !base.is_valid() ? 1 : 0;
+		const uint8_t drawn = v.drawn && base.is_valid() ? 1 : 0;
+		empty_lod += v.drawn && !base.is_valid() ? 1 : 0;
 		if (drawn != instance_drawn_[i]) {
 			instance_drawn_[i] = drawn;
 			show_instance(i);
@@ -1455,6 +1459,7 @@ void LevelUpload::view(const render::ViewCamera &p_camera) {
 	}
 	std::lock_guard lock(stats_mutex_);
 	stats_.lod_switches += switches;
+	stats_.tree_lod_switches += tree_switches;
 	stats_.screen_dropped = dropped;
 	stats_.screen_shadows_only = shadows_only;
 	stats_.shadow_cut = cut;

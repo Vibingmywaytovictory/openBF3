@@ -1888,18 +1888,24 @@ TEST_SUITE("render-trees") {
 		// SOURCE: notes R17-VG-casters data: 3 of MP_007's 716 bushes and 4 of its 977 trees have CastSunShadowEnable
 		// false.
 		CHECK(shy_trees == 7);
-		size_t skinned_vertices = 0, posed_outside = 0;
+		size_t skinned_vertices = 0, posed_outside = 0, lower_lods = 0, lower_vertices = 0, boneless = 0;
+		size_t outside_lod0_boxes = 0;
 		for (size_t k = 0; k < requests.size(); ++k) {
 			core::Result<render::CachedMesh> mesh =
 					render::load_scene_request(nullptr, (*loaded)->mount(), *plan, requests[k]);
 			REQUIRE_MESSAGE(mesh.ok(), (mesh.ok() ? std::string() : mesh.error().message));
 			REQUIRE(!mesh->mesh.meshes.empty());
-			const render::PreparedMesh &lod0 = mesh->mesh.meshes.front();
-			CHECK(lod0.skinned);
 			const size_t bones = plan->trees.rigs[rig_of_request[k]]->bones();
-			std::vector<render::TreeBoneBox> boxes;
-			for (const render::PreparedSurface &s : lod0.surfaces) {
-				render::add_tree_bone_boxes(s, boxes);
+			// SOURCE: notes R15-VG-cull R8 and R17-VG-lod L6: every LOD of a tree draws its sections through their bone
+			// index lists into the tree's one skin array, so every LOD's bones are the tree's nodes.
+			std::vector<render::TreeBoneBox> boxes, lod0_boxes;
+			for (size_t l = 0; l < mesh->mesh.meshes.size(); ++l) {
+				for (const render::PreparedSurface &s : mesh->mesh.meshes[l].surfaces) {
+					render::add_tree_bone_boxes(s, boxes);
+					if (l == 0) {
+						render::add_tree_bone_boxes(s, lod0_boxes);
+					}
+				}
 			}
 			CHECK(boxes.size() <= bones);
 			render::TreeSim sim(plan->trees.rigs[rig_of_request[k]]);
@@ -1908,40 +1914,56 @@ TEST_SUITE("render-trees") {
 			}
 			const std::vector<core::Transform> poses = sim.bone_offsets();
 			const std::optional<std::pair<Vec3, Vec3>> posed = render::tree_posed_bounds(boxes, poses);
+			const std::optional<std::pair<Vec3, Vec3>> posed_lod0 = render::tree_posed_bounds(lod0_boxes, poses);
 			REQUIRE(posed.has_value());
-			for (const render::PreparedSurface &s : lod0.surfaces) {
-				for (size_t v = 0; v < s.vertex_count(); ++v) {
-					const Vec3 p{ s.positions[v * 3], s.positions[v * 3 + 1], s.positions[v * 3 + 2] };
-					Vec3 skinned{};
-					for (size_t l = 0; l < 4; ++l) {
-						const size_t b = size_t(s.bones[v * 4 + l]);
-						skinned = vec::add(skinned,
-								vec::scale(b < poses.size() ? poses[b].transform_point(p) : p, s.weights[v * 4 + l]));
+			REQUIRE(posed_lod0.has_value());
+			for (size_t l = 0; l < mesh->mesh.meshes.size(); ++l) {
+				const render::PreparedMesh &lod = mesh->mesh.meshes[l];
+				CHECK(lod.skinned);
+				lower_lods += l > 0 ? 1 : 0;
+				for (const render::PreparedSurface &s : lod.surfaces) {
+					if (s.bones.size() != s.vertex_count() * 4) {
+						++boneless;
+						continue;
 					}
-					for (size_t i = 0; i < 3; ++i) {
-						const float slack = 1e-3f * std::max(1.0f, std::fabs(skinned[i]));
-						posed_outside +=
-								skinned[i] < posed->first[i] - slack || skinned[i] > posed->second[i] + slack ? 1 : 0;
+					for (size_t v = 0; v < s.vertex_count(); ++v) {
+						const Vec3 p{ s.positions[v * 3], s.positions[v * 3 + 1], s.positions[v * 3 + 2] };
+						Vec3 skinned{};
+						float sum = 0.0f;
+						for (size_t q = 0; q < 4; ++q) {
+							const size_t b = size_t(s.bones[v * 4 + q]);
+							CHECK(b < bones);
+							sum += s.weights[v * 4 + q];
+							skinned = vec::add(skinned,
+									vec::scale(
+											b < poses.size() ? poses[b].transform_point(p) : p, s.weights[v * 4 + q]));
+						}
+						CHECK(sum == doctest::Approx(1.0f).epsilon(1e-4));
+						for (size_t i = 0; i < 3; ++i) {
+							const float slack = 1e-3f * std::max(1.0f, std::fabs(skinned[i]));
+							posed_outside +=
+									skinned[i] < posed->first[i] - slack || skinned[i] > posed->second[i] + slack ? 1
+																												  : 0;
+							outside_lod0_boxes += skinned[i] < posed_lod0->first[i] - slack ||
+											skinned[i] > posed_lod0->second[i] + slack
+									? 1
+									: 0;
+						}
 					}
+					skinned_vertices += l == 0 ? s.vertex_count() : 0;
+					lower_vertices += l > 0 ? s.vertex_count() : 0;
 				}
-			}
-			for (const render::PreparedSurface &s : lod0.surfaces) {
-				REQUIRE(s.bones.size() == s.vertex_count() * 4);
-				for (size_t v = 0; v < s.vertex_count(); ++v) {
-					float sum = 0.0f;
-					for (size_t l = 0; l < 4; ++l) {
-						CHECK(size_t(s.bones[v * 4 + l]) < bones);
-						sum += s.weights[v * 4 + l];
-					}
-					CHECK(sum == doctest::Approx(1.0f).epsilon(1e-4));
-				}
-				skinned_vertices += s.vertex_count();
 			}
 		}
 		std::printf("render.trees MP_007 plan: %zu tree instances of %zu rigs through %zu meshes, %zu skinned lod 0 "
-					"vertices, %zu skinned vertex coordinates outside their posed bone boxes\n",
-				tree_instances, plan->trees.rigs.size(), requests.size(), skinned_vertices, posed_outside);
+					"vertices, %zu lower LODs of %zu skinned vertices, %zu surfaces without bones; %zu skinned vertex "
+					"coordinates outside their posed bone boxes over every LOD, %zu outside LOD 0's alone\n",
+				tree_instances, plan->trees.rigs.size(), requests.size(), skinned_vertices, lower_lods, lower_vertices,
+				boneless, posed_outside, outside_lod0_boxes);
 		CHECK(skinned_vertices > 0);
+		CHECK(lower_lods > 0);
+		CHECK(lower_vertices > 0);
+		CHECK(boneless == 0);
 		CHECK(posed_outside == 0);
 		size_t tree_programs = 0, skin_refused = 0;
 		std::set<int32_t> seen_programs;

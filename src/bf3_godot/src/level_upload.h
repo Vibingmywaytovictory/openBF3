@@ -66,6 +66,7 @@ struct UploadStats {
 	uint64_t lod_meshes = 0;
 	uint64_t lod_vertices = 0;
 	uint64_t lod_switches = 0;
+	uint64_t tree_lod_switches = 0;
 	uint64_t screen_dropped = 0;
 	uint64_t screen_shadows_only = 0;
 	uint64_t shadow_cut = 0;
