@@ -368,6 +368,14 @@ bool read_component(const EbxResolver &p_db, const EbxInstance &p_c, const std::
 			r_state.view_distance = *view;
 			r_state.view_share = 1.0f;
 		}
+	} else if (p_c.is_a("ShaderParamsComponentData")) {
+		const std::optional<EbxValue> name = p_c.get("ParameterName");
+		const std::optional<std::string_view> text = name ? name->as_str() : std::nullopt;
+		const std::optional<LookCubic> value = cubic(p_c, "Value");
+		if (!text || text->empty() || !value) {
+			return false;
+		}
+		r_state.shader_params.push_back(LookShaderParam{ std::string(*text), *value });
 	} else if (p_c.is_a("ColorCorrectionComponentData")) {
 		if (r_state.correction) {
 			return false;
@@ -582,6 +590,19 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 		post.grain_texture_scale = { lerp1(post.grain_texture_scale[0], other_post.grain_texture_scale[0], p_w),
 			lerp1(post.grain_texture_scale[1], other_post.grain_texture_scale[1], p_w) };
 		post.grain_color = lerp3(post.grain_color, other_post.grain_color, p_w);
+	}
+	// SOURCE: notes R17-VE-blend R4 c, R17-VE-post P9 and their checkers: the first visible environment that names a
+	// parameter inserts its value as it is, later ones lerp it by their weight, and a new name past 16 is dropped.
+	for (const LookShaderParam &param : p_a.shader_params) {
+		const auto known = std::find_if(r_state.shader_params.begin(), r_state.shader_params.end(),
+				[&](const LookShaderParam &p_p) { return p_p.name == param.name; });
+		if (known != r_state.shader_params.end()) {
+			for (size_t k = 0; k < 4; ++k) {
+				known->value[k] = lerp1(known->value[k], param.value[k], p_w);
+			}
+		} else if (take && r_state.shader_params.size() < kMaxShaderParams) {
+			r_state.shader_params.push_back(param);
+		}
 	}
 	if (p_a.dof) {
 		r_state.dof = true;
@@ -890,6 +911,34 @@ std::vector<std::string> bind_look_engine_constants(LookMaterial &r_look, const 
 		}
 	}
 	return missing;
+}
+
+std::optional<std::array<float, 4>> look_shader_param(const LookEnvState &p_state, std::string_view p_name) {
+	for (const LookShaderParam &param : p_state.shader_params) {
+		if (core::iequals_ascii(param.name, p_name)) {
+			return param.value;
+		}
+	}
+	return std::nullopt;
+}
+
+std::vector<std::string> look_shader_param_names(const LookEnvironment &p_env) {
+	std::vector<std::string> out;
+	const auto add = [&](const LookEnvState &p_state) {
+		for (const LookShaderParam &param : p_state.shader_params) {
+			if (std::find(out.begin(), out.end(), param.name) == out.end()) {
+				out.push_back(param.name);
+			}
+		}
+	};
+	add(p_env.base);
+	for (const LookArea &a : p_env.areas) {
+		add(a.state);
+	}
+	for (const LookLogicEnvironment &l : p_env.logic) {
+		add(l.state);
+	}
+	return out;
 }
 
 namespace {
@@ -1464,8 +1513,8 @@ float look_view_distance(const LookFrame &p_frame, float p_unset) {
 
 // SOURCE: notes R17-VE-blend R1, R4 b-c and its checker: logic environments join the placed ones in key order, an
 // excluded one is skipped, and each blends at its visibility clamped to [0, 1].
-LookFrame look_frame(const LookEnvironment &p_env, const LookVec3 &p_position, std::span<const LookLogicWeight> p_logic,
-		std::span<const LookAreaDrive> p_areas) {
+LookEnvState look_state(const LookEnvironment &p_env, const LookVec3 &p_position,
+		std::span<const LookLogicWeight> p_logic, std::span<const LookAreaDrive> p_areas) {
 	struct Entry {
 		bool override_visibility = false;
 		int64_t key = 0;
@@ -1504,7 +1553,12 @@ LookFrame look_frame(const LookEnvironment &p_env, const LookVec3 &p_position, s
 			blend_state(s, *e.state, e.weight);
 		}
 	}
-	return look_frame_of(s);
+	return s;
+}
+
+LookFrame look_frame(const LookEnvironment &p_env, const LookVec3 &p_position, std::span<const LookLogicWeight> p_logic,
+		std::span<const LookAreaDrive> p_areas) {
+	return look_frame_of(look_state(p_env, p_position, p_logic, p_areas));
 }
 
 std::vector<size_t> look_logic_areas(const LookEnvironment &p_env, std::string_view p_name) {

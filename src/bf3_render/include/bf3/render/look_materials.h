@@ -2,6 +2,7 @@
 
 #include "bf3/core/res/dx_texture.h"
 #include "bf3/core/result.h"
+#include "bf3/render/look_environment.h"
 #include "bf3/render/material_lookup.h"
 #include "bf3/render/shader_database.h"
 #include "bf3/render/shader_translate.h"
@@ -149,6 +150,7 @@ public:
 	const ShaderLookup &shaders() const { return shaders_; }
 	const std::vector<std::pair<std::string, std::string>> &failures() const { return failures_; }
 	void set_viewmodel_projection(bool p_viewmodel) { viewmodel_ = p_viewmodel; }
+	void set_shader_params(std::vector<LookShaderParam> p_params);
 	LookStats stats() const { return stats_; }
 
 	struct GraphInfo;
@@ -170,6 +172,7 @@ private:
 
 	const core::LevelMount *mount_ = nullptr;
 	ShaderLookup shaders_;
+	std::vector<LookShaderParam> shader_params_;
 	std::map<std::string, std::optional<HeaderInfo>> headers_;
 	std::vector<std::string> texture_names_;
 	std::map<std::string, std::vector<std::string>> folders_;

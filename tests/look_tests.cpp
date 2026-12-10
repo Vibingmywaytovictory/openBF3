@@ -825,6 +825,56 @@ TEST_SUITE("render-look-unit") {
 		CHECK(near(look_frame(env, { 0, 0, 0 }, twice).middle_gray, 0.9f));
 	}
 
+	// SOURCE: notes R17-VE-post TV4 and R17-VE-blend R4 c with their checkers: a ShaderParams name is inserted as it is
+	// by the first visible environment, lerped by later ones, and at most 16 names are kept.
+	TEST_CASE("render.look.unit: ShaderParams blend by name") {
+		LookEnvironment env;
+		LookArea a;
+		a.name = "levels/x/ve_a";
+		a.priority = 1000;
+		a.everywhere = true;
+		a.logic = true;
+		a.state.shader_params.push_back(LookShaderParam{ "RimLightColor", { 2.0f, 2.0f, 2.0f, 2.0f } });
+		LookArea b = a;
+		b.name = "levels/x/ve_b";
+		b.priority = 2000;
+		b.visibility = 0.25f;
+		b.state.shader_params = { LookShaderParam{ "RimLightColor", { 0.0f, 0.0f, 0.0f, 0.0f } } };
+		env.areas = { a, b };
+		const LookEnvState both = look_state(env, { 0, 0, 0 });
+		const std::optional<std::array<float, 4>> blended = look_shader_param(both, "RimLightColor");
+		REQUIRE(blended.has_value());
+		for (float v : *blended) {
+			CHECK(near(v, 1.5f));
+		}
+		const LookAreaDrive a_off[] = { { 0, 0.0f, false } };
+		const std::optional<std::array<float, 4>> only_b =
+				look_shader_param(look_state(env, { 0, 0, 0 }, {}, a_off), "RimLightColor");
+		REQUIRE(only_b.has_value());
+		for (float v : *only_b) {
+			CHECK(v == 0.0f);
+		}
+		LookEnvironment many;
+		LookArea full;
+		full.name = "levels/x/ve_full";
+		full.everywhere = true;
+		for (size_t i = 0; i < kMaxShaderParams; ++i) {
+			full.state.shader_params.push_back(LookShaderParam{ "P" + std::to_string(i), { float(i), 0, 0, 0 } });
+		}
+		LookArea extra = full;
+		extra.name = "levels/x/ve_extra";
+		extra.priority = 1;
+		extra.state.shader_params = { LookShaderParam{ "P3", { 9.0f, 0, 0, 0 } },
+			LookShaderParam{ "Q", { 1, 1, 1, 1 } } };
+		many.areas = { full, extra };
+		const LookEnvState capped = look_state(many, { 0, 0, 0 });
+		CHECK(capped.shader_params.size() == kMaxShaderParams);
+		CHECK(near((*look_shader_param(capped, "P3"))[0], 9.0f));
+		CHECK(!look_shader_param(capped, "Q").has_value());
+		const std::vector<std::string> names = look_shader_param_names(many);
+		CHECK(names.size() == kMaxShaderParams + 1);
+	}
+
 	TEST_CASE("render.look.unit: the HDR exposure rule: Rec.601 luminance, key over luminance plus 0.001, clamp, "
 			  "adaptation") {
 		CHECK(near(exposure_luminance({ 1, 0, 0 }), 0.30f));
@@ -1585,6 +1635,96 @@ TEST_SUITE("render-look") {
 			const LookExposure x = look_exposure_of(f);
 			CHECK(near(x.adjust_time, e.adjust_time));
 		}
+		const SnapshotDiff diff = diff_snapshots(before, reader.snapshot());
+		std::printf("install.unchanged %s\n", diff.clean() ? "PASS" : diff.summary().c_str());
+		CHECK_MESSAGE(diff.clean(), diff.summary());
+	}
+
+	// SOURCE: notes R17-VE-post P9 and bf3dump types ShaderParamsComponentData: XP4_FD names four RimLight parameters,
+	// 186 of its pixel programs declare them as external constants, and none a placed material draws reads one.
+	TEST_CASE("render.look: XP4_FD's ShaderParams, the programs that declare them and the drawn ones that read them") {
+		InstallReader reader;
+		if (!reader.locate({})) {
+			bf3::test::skip_install_case(reader.describe().c_str());
+			return;
+		}
+		const InstallSnapshot before = reader.snapshot();
+		Result<std::shared_ptr<Install>> install = Install::open(reader);
+		REQUIRE(install.ok());
+		Result<std::unique_ptr<level::LoadedLevel>> loaded = level::load_level(*install, "XP4_FD", "TeamDeathMatchC0");
+		REQUIRE(loaded.ok());
+		Result<std::unique_ptr<level::World>> world = level::World::traverse(**loaded);
+		REQUIRE(world.ok());
+		Result<level::MeshCensus> census = level::mesh_census(**loaded, **world);
+		REQUIRE(census.ok());
+		Result<LevelScenePlan> plan = plan_level_scene(**loaded, **world, *census);
+		REQUIRE(plan.ok());
+		const LookEnvState &base = plan->look_environment.base;
+		const std::vector<std::string> names = look_shader_param_names(plan->look_environment);
+		std::string listed;
+		for (const std::string &n : names) {
+			listed += " " + n;
+		}
+		std::printf("render.look XP4_FD: ShaderParams%s\n", listed.c_str());
+		CHECK(names.size() == 4);
+		const std::optional<std::array<float, 4>> colour = look_shader_param(base, "RimLightColor");
+		REQUIRE(colour.has_value());
+		CHECK(*colour == std::array<float, 4>{ 2.0f, 2.0f, 2.0f, 2.0f });
+		const std::optional<std::array<float, 4>> direction = look_shader_param(base, "RimLightDirection");
+		REQUIRE(direction.has_value());
+		CHECK(*direction == std::array<float, 4>{ 0.0f, -2.0f, -0.5f, 0.0f });
+		size_t lanes = 0, filled = 0, given = 0;
+		for (const SceneMaterialPlan &m : plan->materials) {
+			if (!m.look || !m.look->graph) {
+				continue;
+			}
+			const std::vector<ProgramConstant> &constants = m.look->graph->translated.constants;
+			for (size_t c = 0; c < constants.size() && c < m.look->graph_constants.size(); ++c) {
+				for (size_t lane = 0; lane < 4; ++lane) {
+					const ProgramConstantLane &l = constants[c].lanes[lane];
+					const std::optional<std::array<float, 4>> param =
+							l.engine ? std::nullopt : look_shader_param(base, l.value);
+					if (!param) {
+						continue;
+					}
+					++lanes;
+					if (m.slot.vector(l.value) != nullptr) {
+						++given;
+						continue;
+					}
+					filled += m.look->graph_constants[c][lane] == (*param)[l.component] ? 1 : 0;
+				}
+			}
+		}
+		std::unique_ptr<LookResolver> resolver = LookResolver::open((*loaded)->mount());
+		REQUIRE(resolver != nullptr);
+		size_t programs = 0, declaring = 0;
+		for (const SurfaceShader &shader : resolver->shaders().all()) {
+			for (const ShaderSolution &sol : shader.solutions) {
+				Result<dxbc::Program> p = sol.pixel_program ? dxbc::parse(*sol.pixel_program)
+															: Result<dxbc::Program>(make_error("no pixel program"));
+				if (!p) {
+					continue;
+				}
+				++programs;
+				bool declares = false;
+				for (const dxbc::ConstantBuffer &cb : p->constant_buffers) {
+					for (const dxbc::Variable &v : cb.variables) {
+						declares = declares || std::any_of(names.begin(), names.end(), [&](const std::string &n) {
+							return iequals_ascii(v.name, "external_" + n);
+						});
+					}
+				}
+				declaring += declares ? 1 : 0;
+			}
+		}
+		std::printf(
+				"render.look XP4_FD: %zu of %zu pixel programs declare an external ShaderParams constant; %zu drawn "
+				"program lanes read one, %zu given by their material, %zu filled from the blend\n",
+				declaring, programs, lanes, given, filled);
+		CHECK(declaring == 186);
+		CHECK(lanes == 0);
+		CHECK(filled == lanes - given);
 		const SnapshotDiff diff = diff_snapshots(before, reader.snapshot());
 		std::printf("install.unchanged %s\n", diff.clean() ? "PASS" : diff.summary().c_str());
 		CHECK_MESSAGE(diff.clean(), diff.summary());

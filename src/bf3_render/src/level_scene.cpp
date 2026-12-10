@@ -895,6 +895,9 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 				plan.failures.emplace_back(item, error);
 			}
 			builder.resolver = resolver.get();
+			if (*look_environment) {
+				resolver->set_shader_params((*look_environment)->base.shader_params);
+			}
 		} else {
 			plan.failures.emplace_back("look", "L1 materials need the level mount; M1 materials used");
 		}
@@ -1111,8 +1114,7 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 	}
 	if (resolver != nullptr) {
 		plan.look_stats = resolver->stats();
-		core::Result<LookEnvironment> env = std::move(*look_environment);
-		if (env) {
+		core::Result<LookEnvironment> env = std::move(*look_environment);		if (env) {
 			plan.look_environment = std::move(*env);
 			decode_look_textures(*p_options.mount, plan.look_environment);
 			const LookEnvState &base = plan.look_environment.base;

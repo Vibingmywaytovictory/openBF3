@@ -60,6 +60,14 @@ struct LookPostBlocks {
 	float dof_blur_add = 0.0f;
 };
 
+// SOURCE: notes R17-VE-blend R4 c, R17-VE-post P9 and their checkers: at most 16 ShaderParams names are blended.
+inline constexpr size_t kMaxShaderParams = 16;
+
+struct LookShaderParam {
+	std::string name;
+	std::array<float, 4> value{};
+};
+
 struct LookCloudShadow {
 	bool enable = false;
 	std::string texture;
@@ -92,8 +100,9 @@ const char *look_tonemap_name(LookTonemap p_tonemap);
 struct LookEnvState {
 	bool light = false, enlighten = false, sky = false, fog = false, tonemap = false, correction = false,
 			camera = false, view = false, wind = false, character = false, ao = false, vignette = false, grain = false, dof = false;
-	LookPostBlocks post;	LookDynamicAo dynamic_ao;
-
+	LookPostBlocks post;
+	LookDynamicAo dynamic_ao;
+	std::vector<LookShaderParam> shader_params;
 	LookVec3 sun_color{ 1.0f, 1.0f, 1.0f };
 	float sun_rotation_x = 200.0f;
 	float sun_rotation_y = 35.0f;
@@ -259,6 +268,8 @@ float look_area_weight(const LookArea &p_area, const LookVec3 &p_position);
 // SOURCE: notes R17-VE-blend R1: a logic environment's key is its Priority plus 10,000,000.
 inline constexpr int64_t kLogicEnvironmentKey = 10000000;
 
+LookEnvState look_state(const LookEnvironment &p_env, const LookVec3 &p_position,
+		std::span<const LookLogicWeight> p_logic = {}, std::span<const LookAreaDrive> p_areas = {});
 LookFrame look_frame(const LookEnvironment &p_env, const LookVec3 &p_position,
 		std::span<const LookLogicWeight> p_logic = {}, std::span<const LookAreaDrive> p_areas = {});
 std::optional<size_t> look_logic_index(const LookEnvironment &p_env, std::string_view p_name);
@@ -361,4 +372,6 @@ std::optional<std::array<float, 4>> look_engine_global(const LookEnvState &p_sta
 
 struct LookMaterial;
 std::vector<std::string> bind_look_engine_constants(LookMaterial &r_look, const LookEnvState &p_state);
+std::optional<std::array<float, 4>> look_shader_param(const LookEnvState &p_state, std::string_view p_name);
+std::vector<std::string> look_shader_param_names(const LookEnvironment &p_env);
 }

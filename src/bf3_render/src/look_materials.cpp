@@ -932,6 +932,10 @@ LookResolver::ProgramInfo &LookResolver::program_info(const SurfaceShader &p_sha
 	return finish();
 }
 
+void LookResolver::set_shader_params(std::vector<LookShaderParam> p_params) {
+	shader_params_ = std::move(p_params);
+}
+
 core::Result<TranslatedProgram> LookResolver::translate(
 		const ProgramInfo &p_info, uint64_t p_srgb, ProgramAnalysis *r_analysis) {
 	std::vector<uint32_t> registers;
@@ -1086,13 +1090,19 @@ void LookResolver::attach_program(LookMaterial &r_out, const SurfaceShader &p_sh
 				continue;
 			}
 			const std::array<float, 4> *given = p_slot.vector(l.value);
+			// INFERRED: a ShaderParams entry (notes R17-VE-post P9) fills the external constant of its name over the
+			// shader's default, below a material's value. Settle: the order of those sources (P9's scope not traced).
+			const auto param = std::find_if(shader_params_.begin(), shader_params_.end(),
+					[&](const LookShaderParam &p_p) { return core::iequals_ascii(p_p.name, l.value); });
 			const auto fallback = std::find_if(info.defaults.begin(), info.defaults.end(),
 					[&](const ShaderValue &p_v) { return core::iequals_ascii(p_v.name, l.value); });
-			if (given == nullptr && fallback == info.defaults.end()) {
+			if (given == nullptr && param == shader_params_.end() && fallback == info.defaults.end()) {
 				r_out.graph_refusal = "constant " + l.value + " has no value";
 				return;
 			}
-			v[lane] = given != nullptr ? (*given)[l.component] : fallback->value[l.component];
+			v[lane] = given != nullptr				? (*given)[l.component]
+					: param != shader_params_.end() ? param->value[l.component]
+													: fallback->value[l.component];
 		}
 		constants.push_back(v);
 	}
