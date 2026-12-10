@@ -36,6 +36,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <numbers>
 
 namespace bf3::godot_side {
 
@@ -58,6 +59,10 @@ constexpr float kGlowLuminanceCap = 256.0f;
 // INFERRED: the radiance pass adds SkyBoxSunLightColor and SkyBoxBackLightColor lobes falling linearly in the cosine
 // to a cap of half-angle Size radians. Settle: a note on the Enlighten sky box lobes.
 // STAND-IN: the smoothstep blends (0..0.7 up, 0..0.5 down) between the ambient bands. Settle: a note on the sky box.
+// SOURCE: notes R17-VE-sky-clouds S3 and its checker: the sun phase is added to the gradient, then layers 0 and 1 lerp
+// over it by alpha, lit by exp(I p^P) - 1 toward the sun plus their ambient; none of it is in the radiance pass.
+// INFERRED: rotate by Rotation + WindDirection, scale by TileFactor / Altitude, scroll Speed x seconds along u, alpha
+// in the first channel. Settle: the transform's product order and the layer program's channel (R17-VE-sky-clouds S2).
 const char *kSkyShader = R"(shader_type sky;
 uniform sampler2D panorama : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D panorama_alpha : filter_linear_mipmap, repeat_enable;
@@ -79,6 +84,39 @@ uniform float sun_lobe_size = 0.0;
 uniform vec3 back_lobe_axis = vec3(0.0, 1.0, 0.0);
 uniform vec3 back_lobe_color = vec3(0.0);
 uniform float back_lobe_size = 0.0;
+uniform bool has_sun = false;
+uniform vec3 sun_axis = vec3(0.0, 1.0, 0.0);
+uniform vec3 sun_color = vec3(0.0);
+uniform float sun_size = 0.0;
+uniform int cloud_layers = 0;
+uniform sampler2D cloud0 : filter_linear_mipmap, repeat_enable;
+uniform sampler2D cloud1 : filter_linear_mipmap, repeat_enable;
+uniform sampler2D cloud_mask : filter_linear_mipmap, repeat_enable;
+uniform bool has_mask = false;
+uniform vec4 cloud_shape0 = vec4(0.0);
+uniform vec4 cloud_shape1 = vec4(0.0);
+uniform vec4 cloud_move0 = vec4(0.0);
+uniform vec4 cloud_move1 = vec4(0.0);
+uniform vec4 cloud_tint0 = vec4(1.0, 1.0, 1.0, 0.0);
+uniform vec4 cloud_tint1 = vec4(1.0, 1.0, 1.0, 0.0);
+uniform vec3 cloud_sun_color = vec3(0.0);
+uniform float cloud_clock = 0.0;
+float sun_phase(float c) {
+	float g = 1.0 - sun_size;
+	float top = max(0.0, 1.0 - g * g);
+	return min(1.0, top * top / (12.5663706 * pow(clamp(1.0 + g * g - 2.0 * g * c, 0.0, 1.0), 1.5)));
+}
+vec4 cloud_layer(sampler2D tex, vec3 d, vec4 shape, vec4 move, vec4 tint, float c, float mask) {
+	float up = d.y;
+	float r = 6371000.0;
+	float t = sqrt(r * r * up * up + (r + shape.x) * (r + shape.x) - r * r) - r * up;
+	vec2 hit = t * d.xz * move.z;
+	vec2 uv = vec2(move.x * hit.x - move.y * hit.y, move.y * hit.x + move.x * hit.y) + vec2(move.w * cloud_clock, 0.0);
+	float a = clamp(texture(tex, uv).r * shape.y, 0.0, 1.0) * mask;
+	float p = clamp(0.5 * c + 0.5, 0.0, 1.0);
+	float light = exp(shape.z * pow(p, shape.w)) - 1.0;
+	return vec4((light * cloud_sun_color + tint.w) * tint.rgb, a);
+}
 float lobe(vec3 d, vec3 axis, float size) {
 	float edge = cos(size);
 	return size > 0.0 ? clamp((dot(d, axis) - edge) / max(1.0 - edge, 0.0001), 0.0, 1.0) : 0.0;
@@ -97,6 +135,20 @@ void sky() {
 			vec3 p = textureLod(panorama, uv, 0.0).rgb * brightness;
 			float a = has_alpha ? textureLod(panorama_alpha, uv, 0.0).r : 1.0;
 			c = mix(c, p, a);
+		}
+		float to_sun = dot(sun_axis, d);
+		if (has_sun) {
+			c += sun_phase(to_sun) * sun_color;
+		}
+		if (cloud_layers > 0 && d.y > 0.0) {
+			vec2 muv = vec2(fract(rotation - atan(d.x, d.z) / TAU), v);
+			float mask = has_mask ? textureLod(cloud_mask, muv, 0.0).r : 1.0;
+			vec4 l0 = cloud_layer(cloud0, d, cloud_shape0, cloud_move0, cloud_tint0, to_sun, mask);
+			c = mix(c, l0.rgb, l0.a);
+			if (cloud_layers > 1) {
+				vec4 l1 = cloud_layer(cloud1, d, cloud_shape1, cloud_move1, cloud_tint1, to_sun, mask);
+				c = mix(c, l1.rgb, l1.a);
+			}
 		}
 		COLOR = c;
 	}
@@ -132,6 +184,25 @@ Ref<ImageTexture> tint_texture(const render::LookVec3 &p_tint) {
 	Ref<Image> image = Image::create_empty(1, 1, false, Image::FORMAT_RGBF);
 	image->set_pixel(0, 0, Color(p_tint[0], p_tint[1], p_tint[2]));
 	return ImageTexture::create_from_image(image);
+}
+
+bool same_sky(const render::LookSkyPass &p_a, const render::LookSkyPass &p_b) {
+	if (p_a.sun != p_b.sun || p_a.layers != p_b.layers || p_a.mask != p_b.mask ||
+			moved3(p_a.sun_color, p_b.sun_color) || moved(p_a.sun_size, p_b.sun_size) ||
+			moved3(p_a.sun_axis, p_b.sun_axis) || moved3(p_a.cloud_sun_color, p_b.cloud_sun_color) ||
+			moved(p_a.wind_direction, p_b.wind_direction)) {
+		return false;
+	}
+	for (size_t k = 0; k < p_a.slots.size(); ++k) {
+		const render::LookCloudLayer &a = p_a.slots[k], &b = p_b.slots[k];
+		if (a.texture != b.texture || moved(a.alpha_mul, b.alpha_mul) || moved(a.altitude, b.altitude) ||
+				moved(a.tile, b.tile) || moved(a.rotation, b.rotation) || moved(a.speed, b.speed) ||
+				moved(a.sun_intensity, b.sun_intensity) || moved(a.sun_power, b.sun_power) ||
+				moved(a.ambient, b.ambient) || moved3(a.color, b.color)) {
+			return false;
+		}
+	}
+	return true;
 }
 
 bool same_ao(const render::LookAo &p_a, const render::LookAo &p_b) {
@@ -367,7 +438,11 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 		}
 	}
 	apply_shadows(*applied_, p_camera);
-	if (cut_pending_) {
+	// WHY: the clock moves only skies with a cloud layer, as a changed sky parameter refreshes Godot's radiance.
+	if (sky_layers_ > 0) {
+		sky_material_->set_shader_parameter(
+				"cloud_clock", std::chrono::duration<float>(std::chrono::steady_clock::now() - sky_epoch_).count());
+	}	if (cut_pending_) {
 		cut_pending_ = false;
 		sky_full_ = true;
 		sky_->set_process_mode(Sky::PROCESS_MODE_QUALITY);
@@ -576,6 +651,8 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 		s.bloom = p_f.bloom;
 	}
 
+	apply_sky(render::look_sky_pass(p_f), first);
+
 	const render::LookCloudPass cloud = render::look_cloud_pass(p_f);
 	const RID cloud_texture = cloud.on && !debug_off("cloud") ? look_texture(cloud.texture) : RID();
 	if (first || cloud_texture != cloud_texture_ || (cloud_texture.is_valid() && moved3(cloud_light_, cloud.light)) ||
@@ -624,6 +701,52 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 		s.lut = p_f.lut;
 	}
 	applied_ = p_f;
+}
+
+void LookBridge::apply_sky(const render::LookSkyPass &p_pass, bool p_first) {
+	const bool clouds_on = !debug_off("sky-clouds");
+	const RID cloud0 = clouds_on && p_pass.layers > 0 ? look_texture(p_pass.slots[0].texture) : RID();
+	const RID cloud1 = clouds_on && p_pass.layers > 1 ? look_texture(p_pass.slots[1].texture) : RID();
+	const RID mask = cloud0.is_valid() && !p_pass.mask.empty() ? look_texture(p_pass.mask) : RID();
+	const int32_t layers = cloud0.is_valid() ? (cloud1.is_valid() ? 2 : 1) : 0;
+	const bool sun = p_pass.sun && !debug_off("sun-disc");
+	if (!p_first && sky_layers_ == layers && sky_sun_ == sun && sky_mask_ == mask && same_sky(sky_pass_, p_pass)) {
+		return;
+	}
+	sky_material_->set_shader_parameter("has_sun", sun);
+	sky_material_->set_shader_parameter("sun_axis", vector3(p_pass.sun_axis));
+	sky_material_->set_shader_parameter("sun_color", color3(p_pass.sun_color));
+	sky_material_->set_shader_parameter("sun_size", p_pass.sun_size);
+	sky_material_->set_shader_parameter("cloud_layers", layers);
+	sky_material_->set_shader_parameter("cloud_sun_color", color3(p_pass.cloud_sun_color));
+	sky_material_->set_shader_parameter("has_mask", mask.is_valid());
+	if (mask.is_valid()) {
+		sky_material_->set_shader_parameter("cloud_mask", mask);
+	}
+	const RID textures[2] = { cloud0, cloud1 };
+	for (size_t k = 0; k < 2; ++k) {
+		const render::LookCloudLayer &l = p_pass.slots[k];
+		const std::string slot = std::to_string(k);
+		if (textures[k].is_valid()) {
+			sky_material_->set_shader_parameter(to_godot("cloud" + slot), textures[k]);
+		}
+		const float angle = (l.rotation + p_pass.wind_direction) * std::numbers::pi_v<float> / 180.0f;
+		const float scale = l.altitude > 0.0f ? l.tile / l.altitude : 0.0f;
+		sky_material_->set_shader_parameter(
+				to_godot("cloud_shape" + slot), Vector4(l.altitude, l.alpha_mul, l.sun_intensity, l.sun_power));
+		sky_material_->set_shader_parameter(
+				to_godot("cloud_move" + slot), Vector4(std::cos(angle), std::sin(angle), scale, l.speed));
+		sky_material_->set_shader_parameter(
+				to_godot("cloud_tint" + slot), Vector4(l.color[0], l.color[1], l.color[2], l.ambient));
+	}
+	if (p_first || sky_layers_ != layers || sky_sun_ != sun) {
+		UtilityFunctions::print(to_godot(core::fmt("[look] sky sun disc %s (size %.4f), %d cloud layer(s)%s",
+				sun ? "on" : "off", double(p_pass.sun_size), int(layers), mask.is_valid() ? " under the mask" : "")));
+	}
+	sky_pass_ = p_pass;
+	sky_layers_ = layers;
+	sky_sun_ = sun;
+	sky_mask_ = mask;
 }
 
 RID LookBridge::look_texture(const std::string &p_name) const {

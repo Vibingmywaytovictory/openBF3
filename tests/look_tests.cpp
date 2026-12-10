@@ -974,6 +974,54 @@ TEST_SUITE("render-look-unit") {
 		CHECK(!look_cloud_pass(f).on);
 	}
 
+	TEST_CASE("render.look.unit: the sky's sun disc and cloud layers") {
+		// SOURCE: notes R17-VE-sky-clouds TV1 and its checker: SunSize 0.007 clips to 1 out to 1.376 degrees, falls
+		// to 0.1 at 3.06 and 0.01 at 6.64 degrees, and floors at (1 - g^2)^2 / (4 pi) past about 60 degrees.
+		const auto at = [](float p_degrees) { return std::cos(p_degrees * 3.14159265f / 180.0f); };
+		CHECK(look_sun_phase(0.007f, at(0.0f)) == 1.0f);
+		CHECK(look_sun_phase(0.007f, at(1.3f)) == 1.0f);
+		CHECK(near(look_sun_phase(0.007f, at(3.06f)), 0.1f, 2e-3f));
+		CHECK(near(look_sun_phase(0.007f, at(6.64f)), 0.01f, 2e-4f));
+		CHECK(near(look_sun_phase(0.007f, at(90.0f)), 1.5e-5f, 1e-6f));
+		// SOURCE: notes R17-VE-sky-clouds TV3: SunLightIntensity 4, SunLightPower 8.
+		CHECK(near(look_cloud_light(4.0f, 8.0f, 1.0f), 53.60f, 0.01f));
+		CHECK(near(look_cloud_light(4.0f, 8.0f, 0.5f), 0.4925f, 1e-3f));
+		CHECK(near(look_cloud_light(4.0f, 8.0f, 0.0f), 0.0157f, 1e-3f));
+		CHECK(look_cloud_light(4.0f, 8.0f, -1.0f) == 0.0f);
+		CHECK(near(look_cloud_light(4.0f, 50.0f, 0.5f), 0.0f, 1e-4f));
+		// SOURCE: notes R17-VE-sky-clouds TV4: Altitude 10,000 m; at u = 0.1 the formula gives 93,253.6 m (the note's
+		// 93,256 sums rounded terms).
+		CHECK(near(look_cloud_shell(10000.0f, 1.0f), 10000.0f, 0.5f));
+		CHECK(near(look_cloud_shell(10000.0f, 0.1f), 93253.6f, 1.0f));
+		CHECK(near(look_cloud_shell(10000.0f, 0.0f), 357099.0f, 2.0f));
+
+		LookFrame f;
+		f.sun_key = { 4.0f, 3.0f, 2.0f };
+		f.sky_clouds.sun_size = 0.007f;
+		f.sky_clouds.sun_scale = 2.0f;
+		f.sky_clouds.layers[1].texture = "two";
+		f.sky_clouds.layers[1].alpha_mul = 0.5f;
+		f.sky_clouds.layers[1].altitude = 10000.0f;
+		f.sky_clouds.layers[1].ambient = 0.2f;
+		f.sky_clouds.layers[0].texture = "one";
+		f.sky_clouds.layers[0].alpha_mul = 0.0f;
+		f.sky_clouds.layers[0].altitude = 10000.0f;
+		const LookSkyPass lone = look_sky_pass(f);
+		CHECK(lone.sun);
+		CHECK(near(lone.sun_color[0], 8.0f));
+		CHECK(near(lone.sun_color[2], 4.0f));
+		CHECK(lone.layers == 1);
+		CHECK(lone.slots[0].texture == "two");
+		CHECK(near(lone.slots[0].ambient, 0.2f));
+		f.sky_clouds.layers[0].alpha_mul = 1.0f;
+		const LookSkyPass both = look_sky_pass(f);
+		CHECK(both.layers == 2);
+		CHECK(both.slots[0].texture == "one");
+		CHECK(both.slots[1].texture == "two");
+		f.sky_clouds.sun_scale = 0.0f;
+		CHECK(!look_sky_pass(f).sun);
+	}
+
 	TEST_CASE("render.look.unit: look_grade") {
 		LookEnvState identity;
 		const LookVec3 c{ 0.2f, 0.5f, 0.9f };
@@ -1260,6 +1308,12 @@ TEST_SUITE("render-look") {
 		CHECK(!look_cloud_pass(inside).on);
 		CHECK(!look_cloud_pass(edge).on);
 		CHECK(inside.cloud_shadow.texture.empty());
+		// SOURCE: notes R17-VE-sky-clouds TV1: Metro's sun disc is SunSize 0.007 at SunScale 1; no layer is drawn
+		// (layer 1 at AlphaMul 0, layer 2 without a texture).
+		const LookSkyPass park_sky = look_sky_pass(park);
+		CHECK(park_sky.sun);
+		CHECK(near(park_sky.sun_size, 0.007f));
+		CHECK(park_sky.layers == 0);
 		CHECK(near(edge.max_exposure, 5.6f));
 		CHECK(near(park.max_exposure, 5.0f));
 		CHECK(near(park.min_exposure, 0.1f));
@@ -1338,6 +1392,25 @@ TEST_SUITE("render-look") {
 		CHECK(near(f.sun_lobe.axis[1], -f.sun_direction[1]));
 		CHECK(f.exposure > f.min_exposure);
 		CHECK(f.exposure < f.max_exposure);
+		const LookSkyPass sky = look_sky_pass(f);
+		std::printf("render.look MP_003: sun disc %d size %.4f, %u cloud layers (%s x %.3f, %s x %.3f), mask %s\n",
+				int(sky.sun), double(sky.sun_size), sky.layers, sky.slots[0].texture.c_str(),
+				double(sky.slots[0].alpha_mul), sky.slots[1].texture.c_str(), double(sky.slots[1].alpha_mul),
+				sky.mask.c_str());
+		for (const std::string &name : { sky.slots[0].texture, sky.slots[1].texture, sky.mask }) {
+			Result<res::LoadedTexture> t = res::load_texture((*loaded)->mount(), name);
+			REQUIRE_MESSAGE(t.ok(), name);
+			std::printf("render.look MP_003: %s format %d, sRGB %d, %ux%u\n", name.c_str(), int(t->texture.format),
+					int(t->texture.is_srgb()), t->texture.width, t->texture.height);
+		}
+		CHECK(sky.sun);
+		CHECK(near(sky.sun_size, 0.001f));
+		CHECK(sky.layers == 2);
+		CHECK(sky.slots[0].texture == "levels/mp_003/sky/sky_07_starlayer_mp003_d");
+		CHECK(near(sky.slots[0].alpha_mul, 0.314f));
+		CHECK(sky.slots[1].texture == "levels/mp_003/sky/sky_01_cloudlayer_mp003_d");
+		CHECK(near(sky.slots[1].alpha_mul, 0.418f));
+		CHECK(sky.mask == "levels/mp_003/sky/sky_01_mp03_cloudlayermask_a");
 		// SOURCE: notes R17-VE-blend TV5: MP_003's dusk has no DynamicAO component, so AO runs on the defaults.
 		CHECK(!dusk.ao);
 		CHECK(look_ao(f).on);

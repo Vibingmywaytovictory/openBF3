@@ -53,6 +53,20 @@ struct LookCloudShadow {
 	float size = 0.0f, coverage = 0.0f, exponent = 1.0f;
 };
 
+struct LookCloudLayer {
+	std::string texture;
+	float alpha_mul = 0.0f, altitude = 0.0f, tile = 0.0f, rotation = 0.0f, speed = 0.0f;
+	float sun_intensity = 0.0f, sun_power = 1.0f, ambient = 0.0f;
+	LookVec3 color{ 1.0f, 1.0f, 1.0f };
+};
+
+struct LookSkyClouds {
+	float sun_size = 0.0f, sun_scale = 0.0f;
+	LookVec3 sun_color{};
+	std::string mask;
+	std::array<LookCloudLayer, 2> layers;
+};
+
 enum class LookTonemap : uint8_t {
 	Filmic,
 	FilmicNeutral,
@@ -89,6 +103,7 @@ struct LookEnvState {
 	float custom_envmap_scale = 1.0f, custom_envmap_ambient = 0.0f, sky_visibility_exponent = 1.0f;
 	float sky_envmap_8bit_scale = 1.0f, sky_envmap_shadow_scale = 1.0f;
 	float sky_brightness = 1.0f, sky_rotation = 0.0f, uv_min_y = 0.0f, uv_max_y = 1.0f;
+	LookSkyClouds sky_clouds;
 	LookVec3 horizon{ 0.5f, 0.55f, 0.6f };
 	bool horizon_decoded = false;
 
@@ -210,6 +225,8 @@ struct LookFrame {
 	CharacterLighting character_lighting;
 	LookDynamicAo dynamic_ao;
 	LookCloudShadow cloud_shadow;
+	LookSkyClouds sky_clouds;
+	LookVec3 sun_key{};
 };
 
 float look_area_weight(const LookArea &p_area, const LookVec3 &p_position);
@@ -263,6 +280,25 @@ struct LookCloudPass {
 
 LookCloudPass look_cloud_pass(const LookFrame &p_frame);
 float look_cloud_factor(float p_texel, float p_coverage, float p_exponent);
+
+inline constexpr float kSkyEarthRadius = 6371000.0f;
+
+struct LookSkyPass {
+	bool sun = false;
+	LookVec3 sun_color{};
+	float sun_size = 0.0f;
+	LookVec3 sun_axis{ 0.0f, 1.0f, 0.0f };
+	uint32_t layers = 0;
+	std::array<LookCloudLayer, 2> slots;
+	LookVec3 cloud_sun_color{};
+	std::string mask;
+	float wind_direction = 0.0f;
+};
+
+LookSkyPass look_sky_pass(const LookFrame &p_frame);
+float look_sun_phase(float p_sun_size, float p_cos);
+float look_cloud_shell(float p_altitude, float p_up);
+float look_cloud_light(float p_intensity, float p_power, float p_cos);
 float look_view_distance(const LookFrame &p_frame, float p_unset);
 
 float look_lobe_weight(const LookSkyLobe &p_lobe, const LookVec3 &p_direction);

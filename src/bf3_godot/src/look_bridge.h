@@ -8,6 +8,7 @@
 #include <godot_cpp/variant/vector3.hpp>
 
 #include <array>
+#include <chrono>
 #include <memory>
 #include <optional>
 #include <string>
@@ -58,6 +59,7 @@ private:
 	void apply(const bf3::render::LookFrame &p_frame, bool p_force);
 	void apply_shadows(const bf3::render::LookFrame &p_frame, const godot::Camera3D *p_camera);
 	godot::RID look_texture(const std::string &p_name) const;
+	void apply_sky(const bf3::render::LookSkyPass &p_pass, bool p_first);
 	std::shared_ptr<const bf3::render::LevelScenePlan> plan_;
 	godot::DirectionalLight3D *sun_ = nullptr;
 	godot::WorldEnvironment *world_ = nullptr;
@@ -74,7 +76,13 @@ private:
 	bool envmap_dirty_ = false;
 	const LevelUpload *upload_ = nullptr;
 	godot::RID cloud_texture_;
-	bf3::render::LookVec3 cloud_light_{};	std::optional<bf3::render::LookFrame> applied_;
+	bf3::render::LookVec3 cloud_light_{};
+	bf3::render::LookSkyPass sky_pass_;
+	int32_t sky_layers_ = -1;
+	bool sky_sun_ = false;
+	godot::RID sky_mask_;
+	std::chrono::steady_clock::time_point sky_epoch_ = std::chrono::steady_clock::now();
+	std::optional<bf3::render::LookFrame> applied_;
 	std::optional<bf3::render::LookFrame> sent_;
 	std::optional<std::string> sky_envmap_;
 	godot::Ref<godot::Cubemap> unset_envmap_;

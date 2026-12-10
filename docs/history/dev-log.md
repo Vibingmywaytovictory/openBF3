@@ -4216,3 +4216,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Look: dynamic AO from the blended DynamicAO block (on by default) multiplies the opaque scene before the sky, a horizon-based compute kernel standing in for HBAO.
 * Look: cloud shadows: the blended OutdoorLight cloud flag and texture switch the light pass's cloud factor, saturate(texel + coverage)^exponent on the sun's diffuse and specular, the texture projected along the sun.
 * Tests: godot.sun_light compares the same camera with the sun ahead and behind with the cloud shadows off, as they scroll between its two runs.
+* Look: the sky draws BF3's sun disc (SunSize, SunScale) and up to two cloud layers on the 6,371 km shell, lit toward the sun and masked, outside the radiance pass.

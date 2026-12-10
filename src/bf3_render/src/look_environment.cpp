@@ -41,8 +41,8 @@ constexpr float kLobeMinWidth = 1e-4f;
 constexpr float kBlendSkip = 1e-6f;
 // SOURCE: notes R17-VE-blend R4 d and its checker: the blended SunRotationY is clamped to [0, 180] degrees.
 constexpr float kSunRotationYMax = 180.0f;
-// SOURCE: notes R17-VE-bloom-ao and its checker: GlobalPostProcessSettings.BloomPyramidLevelCount's constructor value, as
-// no bundle holds an instance of it.
+// SOURCE: notes R17-VE-bloom-ao and its checker: the constructor value of GlobalPostProcessSettings'
+// BloomPyramidLevelCount, as no bundle holds an instance of it.
 constexpr size_t kBloomPyramidLevels = 6;
 static_assert(kBloomPyramidLevels <= kLookGlowLevels);
 // SOURCE: notes R17-VE-bloom-ao A2 and its checker: GlobalPostProcessSettings' constructor values,
@@ -222,6 +222,25 @@ bool read_component(const EbxResolver &p_db, const EbxInstance &p_c, const std::
 		r_state.sky_envmap_8bit_scale = number(p_c, "SkyEnvmap8BitTexScale").value_or(r_state.sky_envmap_8bit_scale);
 		r_state.sky_brightness = number(p_c, "BrightnessScale").value_or(1.0f);
 		r_state.sky_rotation = number(p_c, "PanoramicRotation").value_or(0.0f);
+		LookSkyClouds &clouds = r_state.sky_clouds;
+		clouds.sun_size = number(p_c, "SunSize").value_or(clouds.sun_size);
+		clouds.sun_scale = number(p_c, "SunScale").value_or(clouds.sun_scale);
+		clouds.sun_color = vec3(p_c, "CloudLayerSunColor").value_or(clouds.sun_color);
+		clouds.mask = texture_name(p_db, p_c, "CloudLayerMaskTexture");
+		for (size_t k = 0; k < clouds.layers.size(); ++k) {
+			const std::string field = "CloudLayer" + std::to_string(k + 1);
+			LookCloudLayer &layer = clouds.layers[k];
+			layer.texture = texture_name(p_db, p_c, field + "Texture");
+			layer.alpha_mul = number(p_c, field + "AlphaMul").value_or(layer.alpha_mul);
+			layer.altitude = number(p_c, field + "Altitude").value_or(layer.altitude);
+			layer.tile = number(p_c, field + "TileFactor").value_or(layer.tile);
+			layer.rotation = number(p_c, field + "Rotation").value_or(layer.rotation);
+			layer.speed = number(p_c, field + "Speed").value_or(layer.speed);
+			layer.sun_intensity = number(p_c, field + "SunLightIntensity").value_or(layer.sun_intensity);
+			layer.sun_power = number(p_c, field + "SunLightPower").value_or(layer.sun_power);
+			layer.ambient = number(p_c, field + "AmbientLightIntensity").value_or(layer.ambient);
+			layer.color = vec3(p_c, field + "Color").value_or(layer.color);
+		}
 		r_state.uv_min_y = number(p_c, "PanoramicUVMinY").value_or(0.0f);
 		r_state.uv_max_y = number(p_c, "PanoramicUVMaxY").value_or(1.0f);
 		if (!(r_state.uv_max_y > r_state.uv_min_y + 1e-3f)) {
@@ -545,7 +564,26 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 		r_state.custom_envmap_ambient = lerp1(r_state.custom_envmap_ambient, p_a.custom_envmap_ambient, p_w);
 		r_state.sky_visibility_exponent = lerp1(r_state.sky_visibility_exponent, p_a.sky_visibility_exponent, p_w);
 		r_state.sky_envmap_8bit_scale = lerp1(r_state.sky_envmap_8bit_scale, p_a.sky_envmap_8bit_scale, p_w);
-		r_state.sky_brightness = lerp1(r_state.sky_brightness, p_a.sky_brightness, p_w);
+		LookSkyClouds &clouds = r_state.sky_clouds;
+		const LookSkyClouds &other = p_a.sky_clouds;
+		clouds.sun_size = lerp1(clouds.sun_size, other.sun_size, p_w);
+		clouds.sun_scale = lerp1(clouds.sun_scale, other.sun_scale, p_w);
+		clouds.sun_color = lerp3(clouds.sun_color, other.sun_color, p_w);
+		clouds.mask = take ? other.mask : clouds.mask;
+		for (size_t k = 0; k < clouds.layers.size(); ++k) {
+			LookCloudLayer &a = clouds.layers[k];
+			const LookCloudLayer &b = other.layers[k];
+			a.texture = take ? b.texture : a.texture;
+			a.alpha_mul = lerp1(a.alpha_mul, b.alpha_mul, p_w);
+			a.altitude = lerp1(a.altitude, b.altitude, p_w);
+			a.tile = lerp1(a.tile, b.tile, p_w);
+			a.rotation = lerp1(a.rotation, b.rotation, p_w);
+			a.speed = lerp1(a.speed, b.speed, p_w);
+			a.sun_intensity = lerp1(a.sun_intensity, b.sun_intensity, p_w);
+			a.sun_power = lerp1(a.sun_power, b.sun_power, p_w);
+			a.ambient = lerp1(a.ambient, b.ambient, p_w);
+			a.color = lerp3(a.color, b.color, p_w);
+		}		r_state.sky_brightness = lerp1(r_state.sky_brightness, p_a.sky_brightness, p_w);
 		r_state.static_envmap_scale = lerp1(r_state.static_envmap_scale, p_a.static_envmap_scale, p_w);
 		r_state.horizon = lerp3(r_state.horizon, p_a.horizon, p_w);
 	}
@@ -1123,6 +1161,50 @@ float look_cloud_factor(float p_texel, float p_coverage, float p_exponent) {
 	return std::pow(std::clamp(p_texel + p_coverage, 0.0f, 1.0f), p_exponent);
 }
 
+// SOURCE: notes R17-VE-sky-clouds S1, S2 and its checker: a sun disc iff SunSize and SunScale != 0, max(0, SunColor x
+// SunScale); layer k iff its texture is set and AlphaMul != 0, a lone layer 2 in slot 0 with its own values.
+LookSkyPass look_sky_pass(const LookFrame &p_frame) {
+	LookSkyPass out;
+	const LookSkyClouds &c = p_frame.sky_clouds;
+	out.sun = c.sun_size != 0.0f && c.sun_scale != 0.0f && std::isfinite(c.sun_size) && std::isfinite(c.sun_scale);
+	out.sun_color = { std::max(0.0f, p_frame.sun_key[0] * c.sun_scale),
+		std::max(0.0f, p_frame.sun_key[1] * c.sun_scale), std::max(0.0f, p_frame.sun_key[2] * c.sun_scale) };
+	out.sun_size = c.sun_size;
+	out.sun_axis = scaled(p_frame.sun_direction, -1.0f);
+	for (const LookCloudLayer &layer : c.layers) {
+		if (!layer.texture.empty() && layer.alpha_mul != 0.0f && layer.altitude > 0.0f) {
+			out.slots[out.layers++] = layer;
+		}
+	}
+	out.cloud_sun_color = c.sun_color;
+	out.mask = c.mask;
+	out.wind_direction = p_frame.wind_direction;
+	return out;
+}
+
+// SOURCE: notes R17-VE-sky-clouds S3 b and its checker: g = 1 - SunSize, phase = min(1, (1 - g^2)^2 / (4 pi
+// saturate(1 + g^2 - 2 g c)^1.5)), c the cosine to the sun.
+float look_sun_phase(float p_sun_size, float p_cos) {
+	const float g = 1.0f - p_sun_size;
+	const float base = std::clamp(1.0f + g * g - 2.0f * g * p_cos, 0.0f, 1.0f);
+	const float top = std::max(0.0f, 1.0f - g * g);
+	const float below = 4.0f * kPi * std::pow(base, 1.5f);
+	return below > 0.0f ? std::min(1.0f, top * top / below) : 1.0f;
+}
+
+// SOURCE: notes R17-VE-sky-clouds S3 c and its checker: the shell at Altitude above a 6,371,000 m sphere, the viewer
+// on its surface: t = sqrt(R^2 u^2 + (R + h)^2 - R^2) - R u, u the view's up component.
+float look_cloud_shell(float p_altitude, float p_up) {
+	const double r = kSkyEarthRadius, h = p_altitude, u = p_up;
+	return float(std::sqrt(r * r * u * u + (r + h) * (r + h) - r * r) - r * u);
+}
+
+// SOURCE: notes R17-VE-sky-clouds S3 c and its checker: p = saturate(0.5 c + 0.5), L = exp(I p^P) - 1.
+float look_cloud_light(float p_intensity, float p_power, float p_cos) {
+	const float p = std::clamp(0.5f * p_cos + 0.5f, 0.0f, 1.0f);
+	return std::exp(p_intensity * std::pow(p, p_power)) - 1.0f;
+}
+
 LookFrame look_frame_of(const LookEnvState &p_s) {
 	LookFrame f;
 	const auto toward = [](float p_rotation_x, float p_rotation_y) {
@@ -1226,6 +1308,8 @@ LookFrame look_frame_of(const LookEnvState &p_s) {
 	f.character_lighting = p_s.character_lighting;
 	f.dynamic_ao = p_s.dynamic_ao;
 	f.cloud_shadow = p_s.cloud_shadow;
+	f.sky_clouds = p_s.sky_clouds;
+	f.sun_key = key;
 	return f;
 }
 
