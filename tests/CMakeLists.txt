@@ -488,7 +488,7 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
     # window, seen from the note's camera sides; notes R17-EN-forward-programs F3: no blended draw is lit by Godot.
     openbf3_godot_row(godot.look_programs.glass godot_look_programs.cmake WINDOW TIMEOUT 400
         ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DMAGENTA_LIMIT=0.0005 -DMODE=ConquestLarge0 -DBLENDED=0
-        "-DVIEWS=booth@76,133.8,139.4,90,-3|truck@90.1,133.8,151.2,132,-2|booth_far@82,134.5,140.5,90,-4"
+        "-DVIEWS=booth@76,133.8,139.4,-90,-3|truck@90.1,133.8,151.2,-132,-2|booth_far@82,134.5,140.5,-90,-4"
         -DMIN_MATERIALS=7 -DMIN_INSTANCES=301)
     set_tests_properties(godot.look_programs.glass PROPERTIES RUN_SERIAL TRUE)
     # SOURCE: notes R12-VG-wind TV1: MP_007's WindComponentData, 91.485 degrees at strength 2.0.
