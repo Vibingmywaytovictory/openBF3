@@ -46,6 +46,19 @@ struct LookDynamicAo {
 	float ssao_radius = 1.0f;
 };
 
+// SOURCE: notes R17-VE-blend R6 and its checker: the manager's default Vignette, FilmGrain and Dof blocks.
+struct LookPostBlocks {
+	bool vignette = false;
+	std::array<float, 2> vignette_scale{ 2.0f, 2.0f };
+	float vignette_exponent = 1.0f, vignette_opacity = 0.0f;
+	LookVec3 vignette_color{};
+	bool grain = false, grain_random = true, grain_linear = false;
+	std::string grain_texture;
+	std::array<float, 2> grain_texture_scale{ 1.0f, 1.0f };
+	LookVec3 grain_color{ 0.1f, 0.1f, 0.1f };
+	float dof_blur_add = 0.0f;
+};
+
 struct LookCloudShadow {
 	bool enable = false;
 	std::string texture;
@@ -77,8 +90,8 @@ const char *look_tonemap_name(LookTonemap p_tonemap);
 // sky light angle, sky, ground and horizon colours, exposure). Settle: the engine's defaults for those components read.
 struct LookEnvState {
 	bool light = false, enlighten = false, sky = false, fog = false, tonemap = false, correction = false,
-		 camera = false, view = false, wind = false, character = false, ao = false;
-	LookDynamicAo dynamic_ao;
+			camera = false, view = false, wind = false, character = false, ao = false, vignette = false, grain = false, dof = false;
+	LookPostBlocks post;	LookDynamicAo dynamic_ao;
 
 	LookVec3 sun_color{ 1.0f, 1.0f, 1.0f };
 	float sun_rotation_x = 200.0f;
@@ -172,6 +185,7 @@ struct LookEnvironment {
 	std::vector<LookArea> areas;
 	std::vector<LookLogicEnvironment> logic;
 	std::vector<std::vector<uint8_t>> luts;
+	std::vector<std::pair<std::string, std::array<uint32_t, 2>>> texture_sizes;
 	std::vector<std::string> notes;
 };
 
@@ -179,6 +193,7 @@ bool blends_before(bool p_a_override, int64_t p_a_priority, bool p_b_override, i
 core::Result<LookEnvironment> read_look_environment(const core::EbxResolver &p_db, const core::level::World &p_world);
 
 void decode_look_textures(const core::LevelMount &p_mount, LookEnvironment &r_env);
+std::optional<std::array<uint32_t, 2>> look_texture_size(const LookEnvironment &p_env, std::string_view p_name);
 
 struct LookSkyLobe {
 	LookVec3 axis{ 0.0f, 1.0f, 0.0f };
@@ -227,6 +242,7 @@ struct LookFrame {
 	LookCloudShadow cloud_shadow;
 	LookSkyClouds sky_clouds;
 	LookVec3 sun_key{};
+	LookPostBlocks post;
 };
 
 float look_area_weight(const LookArea &p_area, const LookVec3 &p_position);
@@ -280,6 +296,24 @@ struct LookCloudPass {
 
 LookCloudPass look_cloud_pass(const LookFrame &p_frame);
 float look_cloud_factor(float p_texel, float p_coverage, float p_exponent);
+
+// INFERRED: the global film grain texture, named in notes R17-VE-post P2 and present in Globals. Settle: the
+// renderer's load of it (R17-VE-bloom-ao checker, inferred-strong).
+inline constexpr std::string_view kGlobalFilmGrainTexture = "systems/postprocess/filmgrainnoise";
+
+struct LookPost {
+	bool vignette = false;
+	std::array<float, 3> vignette_params{};
+	std::array<float, 4> vignette_color{};
+	bool grain = false;
+	std::string grain_texture;
+	std::array<float, 2> grain_texture_scale{ 1.0f, 1.0f };
+	LookVec3 grain_color{};
+	bool grain_random = false, grain_linear = false;
+};
+
+LookPost look_post(const LookFrame &p_frame);
+LookVec3 look_vignette(const LookPost &p_post, float p_u, float p_v);
 
 inline constexpr float kSkyEarthRadius = 6371000.0f;
 

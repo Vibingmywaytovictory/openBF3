@@ -48,6 +48,8 @@ static_assert(kBloomPyramidLevels <= kLookGlowLevels);
 // SOURCE: notes R17-VE-bloom-ao A2 and its checker: GlobalPostProcessSettings' constructor values,
 // HbaoMaxFootprintRadius 0.05, HbaoDirCount 6, HbaoStepCount 3 and HbaoRandomTextureWidth 4.
 constexpr float kHbaoGlobalFootprint = 0.05f;
+// SOURCE: notes R17-VE-post P2 checker: GlobalPostProcessSettings.FilmGrainColorScale's constructor value, per channel.
+constexpr float kGlobalGrainColor = 0.005f;
 constexpr uint32_t kHbaoDirections = 6;
 constexpr uint32_t kHbaoSteps = 3;
 constexpr uint32_t kHbaoRandomWidth = 4;
@@ -145,6 +147,41 @@ std::string texture_name(const EbxResolver &p_db, const EbxInstance &p_c, std::s
 }
 
 bool read_component(const EbxResolver &p_db, const EbxInstance &p_c, const std::string &p_source, LookEnvState &r_state) {
+	// SOURCE: notes R17-VE-blend R4 c and its checker: the Enable of Vignette, FilmGrain and Dof is a field of the
+	// block.
+	if (p_c.is_a("VignetteComponentData") || p_c.is_a("FilmGrainComponentData") || p_c.is_a("DofComponentData")) {
+		LookPostBlocks &post = r_state.post;
+		if (p_c.is_a("VignetteComponentData")) {
+			if (r_state.vignette) {
+				return false;
+			}
+			r_state.vignette = true;
+			post.vignette = flag(p_c, "Enable", post.vignette);
+			post.vignette_scale = vec2(p_c, "Scale").value_or(post.vignette_scale);
+			post.vignette_exponent = number(p_c, "Exponent").value_or(post.vignette_exponent);
+			post.vignette_opacity = number(p_c, "Opacity").value_or(post.vignette_opacity);
+			post.vignette_color = vec3(p_c, "Color").value_or(post.vignette_color);
+		} else if (p_c.is_a("FilmGrainComponentData")) {
+			if (r_state.grain) {
+				return false;
+			}
+			r_state.grain = true;
+			post.grain = flag(p_c, "Enable", post.grain);
+			post.grain_texture = texture_name(p_db, p_c, "Texture");
+			post.grain_texture_scale = vec2(p_c, "TextureScale").value_or(post.grain_texture_scale);
+			post.grain_color = vec3(p_c, "ColorScale").value_or(post.grain_color);
+			post.grain_random = flag(p_c, "RandomEnable", post.grain_random);
+			post.grain_linear = flag(p_c, "LinearFilteringEnable", post.grain_linear);
+		} else {
+			if (r_state.dof) {
+				return false;
+			}
+			r_state.dof = true;
+			post.dof_blur_add = number(p_c, "BlurAdd").value_or(post.dof_blur_add);
+		}
+		r_state.source += (r_state.source.empty() ? "" : " ") + std::string(p_c.type_name()) + "<" + p_source;
+		return true;
+	}
 	// SOURCE: notes R17-VE-blend R4 c and its checker: DynamicAO's Enable is a field of its block, taken like any flag.
 	if (p_c.is_a("DynamicAOComponentData")) {
 		if (r_state.ao) {
@@ -521,6 +558,33 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 		l.top_light_dir_x = lerp1(l.top_light_dir_x, a.top_light_dir_x, p_w);
 		l.top_light_dir_y = lerp1(l.top_light_dir_y, a.top_light_dir_y, p_w);
 		r_state.character = true;
+	}
+	LookPostBlocks &post = r_state.post;
+	const LookPostBlocks &other_post = p_a.post;
+	if (p_a.vignette) {
+		r_state.vignette = true;
+		post.vignette = take ? other_post.vignette : post.vignette;
+		post.vignette_scale = { lerp1(post.vignette_scale[0], other_post.vignette_scale[0], p_w),
+			lerp1(post.vignette_scale[1], other_post.vignette_scale[1], p_w) };
+		post.vignette_exponent = lerp1(post.vignette_exponent, other_post.vignette_exponent, p_w);
+		post.vignette_opacity = lerp1(post.vignette_opacity, other_post.vignette_opacity, p_w);
+		post.vignette_color = lerp3(post.vignette_color, other_post.vignette_color, p_w);
+	}
+	if (p_a.grain) {
+		r_state.grain = true;
+		if (take) {
+			post.grain = other_post.grain;
+			post.grain_texture = other_post.grain_texture;
+			post.grain_random = other_post.grain_random;
+			post.grain_linear = other_post.grain_linear;
+		}
+		post.grain_texture_scale = { lerp1(post.grain_texture_scale[0], other_post.grain_texture_scale[0], p_w),
+			lerp1(post.grain_texture_scale[1], other_post.grain_texture_scale[1], p_w) };
+		post.grain_color = lerp3(post.grain_color, other_post.grain_color, p_w);
+	}
+	if (p_a.dof) {
+		r_state.dof = true;
+		post.dof_blur_add = lerp1(post.dof_blur_add, other_post.dof_blur_add, p_w);
 	}
 	if (p_a.ao) {
 		r_state.ao = true;
@@ -1028,6 +1092,34 @@ void decode_look_textures(const core::LevelMount &p_mount, LookEnvironment &r_en
 	for (LookLogicEnvironment &l : r_env.logic) {
 		decode(l.state);
 	}
+	const auto grain_size = [&](const std::string &p_name) {
+		if (p_name.empty() || look_texture_size(r_env, p_name)) {
+			return;
+		}
+		core::Result<core::res::LoadedTexture> t = core::res::load_texture(p_mount, p_name);
+		if (!t) {
+			r_env.notes.push_back("film grain " + p_name + ": " + t.error().message);
+			return;
+		}
+		r_env.texture_sizes.emplace_back(p_name, std::array<uint32_t, 2>{ t->texture.width, t->texture.height });
+	};
+	grain_size(std::string(kGlobalFilmGrainTexture));
+	grain_size(r_env.base.post.grain_texture);
+	for (const LookArea &a : r_env.areas) {
+		grain_size(a.state.post.grain_texture);
+	}
+	for (const LookLogicEnvironment &l : r_env.logic) {
+		grain_size(l.state.post.grain_texture);
+	}
+}
+
+std::optional<std::array<uint32_t, 2>> look_texture_size(const LookEnvironment &p_env, std::string_view p_name) {
+	for (const auto &[name, size] : p_env.texture_sizes) {
+		if (name == p_name) {
+			return size;
+		}
+	}
+	return std::nullopt;
 }
 
 // SOURCE: notes R17-VE-blend R5 and its checker: an area weighs max(0, 1 - d / ProximityDistance), d the camera's
@@ -1205,6 +1297,45 @@ float look_cloud_light(float p_intensity, float p_power, float p_cos) {
 	return std::exp(p_intensity * std::pow(p, p_power)) - 1.0f;
 }
 
+// SOURCE: notes R17-VE-post P1 and the R17-VE-bloom-ao checker: with the blended Vignette Enable set, vignetteParams =
+// (Scale.x, Scale.y, Exponent) and vignetteColor = (Color, Opacity); ForceVignette* are -1, no override.
+// SOURCE: notes R17-VE-post P2 checker: grain from the VE FilmGrain block when its Enable is set, else from
+// GlobalPostProcessSettings (FilmGrainEnable true, TextureScale (1, 1), ColorScale 0.005, RandomEnable false).
+// INFERRED: the colour scale's (1 - b) takes b = saturate(Dof BlurAdd). Settle: the name mapping (P2 checker).
+LookPost look_post(const LookFrame &p_frame) {
+	LookPost out;
+	const LookPostBlocks &b = p_frame.post;
+	out.vignette = b.vignette;
+	out.vignette_params = { b.vignette_scale[0], b.vignette_scale[1], b.vignette_exponent };
+	out.vignette_color = { b.vignette_color[0], b.vignette_color[1], b.vignette_color[2], b.vignette_opacity };
+	const float keep = 1.0f - std::clamp(b.dof_blur_add, 0.0f, 1.0f);
+	if (b.grain) {
+		out.grain_texture = b.grain_texture;
+		out.grain_texture_scale = b.grain_texture_scale;
+		out.grain_color = scaled(b.grain_color, keep);
+		out.grain_random = b.grain_random;
+		out.grain_linear = b.grain_linear;
+	} else {
+		out.grain_texture = std::string(kGlobalFilmGrainTexture);
+		out.grain_texture_scale = { 1.0f, 1.0f };
+		out.grain_color = scaled(LookVec3{ kGlobalGrainColor, kGlobalGrainColor, kGlobalGrainColor }, keep);
+	}
+	out.grain = !out.grain_texture.empty();
+	return out;
+}
+
+// SOURCE: notes R17-VE-post P1 and its checker: r = (uv - 0.5) x params.xy, w = (r . r)^params.z x color.w,
+// m = 1 + w (color.rgb - 1), w not clamped.
+LookVec3 look_vignette(const LookPost &p_post, float p_u, float p_v) {
+	if (!p_post.vignette) {
+		return { 1.0f, 1.0f, 1.0f };
+	}
+	const float x = (p_u - 0.5f) * p_post.vignette_params[0], y = (p_v - 0.5f) * p_post.vignette_params[1];
+	const float w = std::pow(x * x + y * y, p_post.vignette_params[2]) * p_post.vignette_color[3];
+	return { 1.0f + w * (p_post.vignette_color[0] - 1.0f), 1.0f + w * (p_post.vignette_color[1] - 1.0f),
+		1.0f + w * (p_post.vignette_color[2] - 1.0f) };
+}
+
 LookFrame look_frame_of(const LookEnvState &p_s) {
 	LookFrame f;
 	const auto toward = [](float p_rotation_x, float p_rotation_y) {
@@ -1310,6 +1441,7 @@ LookFrame look_frame_of(const LookEnvState &p_s) {
 	f.cloud_shadow = p_s.cloud_shadow;
 	f.sky_clouds = p_s.sky_clouds;
 	f.sun_key = key;
+	f.post = p_s.post;
 	return f;
 }
 

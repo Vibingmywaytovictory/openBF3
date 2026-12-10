@@ -1,5 +1,7 @@
 #pragma once
 
+#include "look_screen_pass.h"
+
 #include "bf3/render/level_scene.h"
 #include "bf3/render/view_cull.h"
 
@@ -70,6 +72,7 @@ private:
 	godot::Ref<godot::Compositor> compositor_;
 	godot::Ref<Bf3ExposureEffect> exposure_effect_;
 	godot::Ref<Bf3AoEffect> ao_effect_;
+	LookScreenPass screen_pass_;
 	std::vector<godot::Ref<godot::ImageTexture3D>> luts_;
 	std::array<bool, 3> sky_bound_{};
 	bool custom_envmap_bound_ = false;

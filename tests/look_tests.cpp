@@ -1022,6 +1022,49 @@ TEST_SUITE("render-look-unit") {
 		CHECK(!look_sky_pass(f).sun);
 	}
 
+	TEST_CASE("render.look.unit: the vignette and film grain of the blended blocks") {
+		// SOURCE: notes R17-VE-post TV1-TV3 and its checker: Metro park_01, MP_007 and an unclamped corner.
+		LookFrame f;
+		f.post.vignette = true;
+		f.post.vignette_scale = { 2.0f, 2.0f };
+		f.post.vignette_exponent = 1.5f;
+		f.post.vignette_opacity = 0.292f;
+		f.post.vignette_color = { 0.0f, 0.004f, 0.021f };
+		const LookPost park = look_post(f);
+		const LookVec3 corner = look_vignette(park, 0.0f, 0.0f);
+		CHECK(near(corner[0], 0.174f, 1e-3f));
+		CHECK(near(corner[1], 0.177f, 1e-3f));
+		CHECK(near(corner[2], 0.191f, 1e-3f));
+		CHECK(near(look_vignette(park, 0.25f, 0.25f)[0], 0.897f, 1e-3f));
+		CHECK(near(look_vignette(park, 0.5f, 0.5f)[0], 1.0f));
+		f.post.vignette_scale = { 1.2f, 1.2f };
+		f.post.vignette_opacity = 0.8f;
+		f.post.vignette_color = {};
+		CHECK(near(look_vignette(look_post(f), 0.0f, 0.0f)[0], 0.511f, 1e-3f));
+		CHECK(near(look_vignette(look_post(f), 0.5f, 0.0f)[0], 0.827f, 1e-3f));
+		f.post.vignette_scale = { 2.0f, 2.0f };
+		CHECK(near(look_vignette(look_post(f), 0.0f, 0.0f)[0], -1.26f, 1e-2f));
+		f.post.vignette = false;
+		CHECK(look_vignette(look_post(f), 0.0f, 0.0f)[0] == 1.0f);
+
+		// SOURCE: notes R17-VE-post P2 checker: no enabled FilmGrain block runs the global grain at 0.005, not random.
+		const LookPost global = look_post(LookFrame{});
+		CHECK(global.grain);
+		CHECK(global.grain_texture == "systems/postprocess/filmgrainnoise");
+		CHECK(near(global.grain_color[1], 0.005f));
+		CHECK(!global.grain_random);
+		CHECK(near(global.grain_texture_scale[0], 1.0f));
+		LookFrame own;
+		own.post.grain = true;
+		own.post.grain_texture = "fx/grain";
+		own.post.grain_color = { 0.1f, 0.2f, 0.3f };
+		own.post.dof_blur_add = 0.5f;
+		const LookPost mine = look_post(own);
+		CHECK(mine.grain_texture == "fx/grain");
+		CHECK(near(mine.grain_color[2], 0.15f));
+		CHECK(mine.grain_random);
+	}
+
 	TEST_CASE("render.look.unit: look_grade") {
 		LookEnvState identity;
 		const LookVec3 c{ 0.2f, 0.5f, 0.9f };
@@ -1314,6 +1357,16 @@ TEST_SUITE("render-look") {
 		CHECK(park_sky.sun);
 		CHECK(near(park_sky.sun_size, 0.007f));
 		CHECK(park_sky.layers == 0);
+		// SOURCE: notes R17-VE-post TV1: park_01's vignette corner is (0.174, 0.177, 0.191); the grain is the global
+		// one.
+		const LookPost park_post = look_post(park);
+		CHECK(park_post.vignette);
+		CHECK(near(look_vignette(park_post, 0.0f, 0.0f)[2], 0.191f, 1e-3f));
+		CHECK(park_post.grain_texture == "systems/postprocess/filmgrainnoise");
+		const std::optional<std::array<uint32_t, 2>> grain = look_texture_size(*env, park_post.grain_texture);
+		REQUIRE(grain.has_value());
+		std::printf("render.look Metro: global film grain %ux%u\n", (*grain)[0], (*grain)[1]);
+		CHECK((*grain)[0] > 0);
 		CHECK(near(edge.max_exposure, 5.6f));
 		CHECK(near(park.max_exposure, 5.0f));
 		CHECK(near(park.min_exposure, 0.1f));

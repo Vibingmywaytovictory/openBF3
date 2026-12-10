@@ -385,6 +385,7 @@ void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelSceneP
 	compositor_->set_compositor_effects(effects);
 	world_->set_compositor(compositor_);
 	p_parent->add_child(world_);
+	screen_pass_.build(p_parent);
 	apply(render::look_frame_of(env.base), true);
 }
 
@@ -438,6 +439,13 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 		}
 	}
 	apply_shadows(*applied_, p_camera);
+	if (applied_) {
+		const render::LookPost post = debug_off("post") ? render::LookPost{} : render::look_post(*applied_);
+		const RID grain = post.grain ? look_texture(post.grain_texture) : RID();
+		screen_pass_.apply(post, grain,
+				render::look_texture_size(plan_->look_environment, post.grain_texture)
+						.value_or(std::array<uint32_t, 2>{}));
+	}
 	// WHY: the clock moves only skies with a cloud layer, as a changed sky parameter refreshes Godot's radiance.
 	if (sky_layers_ > 0) {
 		sky_material_->set_shader_parameter(

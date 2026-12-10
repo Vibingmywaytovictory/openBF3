@@ -4217,3 +4217,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Look: cloud shadows: the blended OutdoorLight cloud flag and texture switch the light pass's cloud factor, saturate(texel + coverage)^exponent on the sun's diffuse and specular, the texture projected along the sun.
 * Tests: godot.sun_light compares the same camera with the sun ahead and behind with the cloud shadows off, as they scroll between its two runs.
 * Look: the sky draws BF3's sun disc (SunSize, SunScale) and up to two cloud layers on the 6,371 km shell, lit toward the sun and masked, outside the radiance pass.
+* Look: the blended Vignette and the film grain (the VE block, else the global grain at 0.005) are drawn over the tonemapped frame under the HUD.

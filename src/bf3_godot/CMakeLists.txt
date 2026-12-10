@@ -78,6 +78,8 @@ target_sources(bf3_godot PRIVATE
     src/exposure_effect.h
     src/ao_effect.cpp
     src/ao_effect.h
+    src/look_screen_pass.cpp
+    src/look_screen_pass.h
     src/memory_report.cpp
     src/memory_report.h
     src/texture_ledger.cpp
