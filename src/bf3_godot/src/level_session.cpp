@@ -384,6 +384,7 @@ void Bf3LevelSession::_ready() {
 		shots_->set_points(std::move(shot_points));
 		shots_->set_luma(has_user_arg("shot-luma"));
 		shots_->set_detail(has_user_arg("shot-detail"));
+		shots_->set_post_off(has_user_arg("shot-post-off"));
 
 		const double settle = std::clamp(std::atof(user_arg_value("shot-settle").c_str()), 0.0, 60.0);
 		const long measure = std::clamp(std::atol(user_arg_value("shot-measure").c_str()), 0L, 100000L);
@@ -391,7 +392,7 @@ void Bf3LevelSession::_ready() {
 	}
 #else
 	for (const char *shot_arg :
-			{ "shots", "shot-spawns", "shot-teleports", "shot-points", "shot-luma", "shot-detail" }) {
+			{ "shots", "shot-spawns", "shot-teleports", "shot-points", "shot-luma", "shot-detail", "shot-post-off" }) {
 		has_check_arg(shot_arg);
 	}
 #endif

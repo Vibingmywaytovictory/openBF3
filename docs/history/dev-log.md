@@ -4220,3 +4220,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Look: the blended Vignette and the film grain (the VE block, else the global grain at 0.005) are drawn over the tonemapped frame under the HUD.
 * Tests: godot.look_environment.metro, .mp007 and .mp003 (window) read the look's AO, bloom, cloud-shadow and sky lines on Metro, MP_007 and MP_003 and keep their captures.
 * Godot: the exposure and dynamic AO effects compile and bind through one shared RenderingDevice helper (rd_compute.cpp) instead of two copies.
+* Look: the vignette and grain screen pass hides through its canvas item (the layer never hid it); godot.look_environment.* capture each view with, without and again with it and check the still pixels of every corner and the centre against the printed vignette.

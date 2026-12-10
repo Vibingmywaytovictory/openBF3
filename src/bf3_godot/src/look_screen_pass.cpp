@@ -3,6 +3,8 @@
 #include "godot_util.h"
 #include "ui_stage.h"
 
+#include "bf3/core/util/format.h"
+
 #include <godot_cpp/classes/canvas_layer.hpp>
 #include <godot_cpp/classes/node.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
@@ -111,7 +113,10 @@ void LookScreenPass::apply(
 	}
 	sent_ = values;
 	grain_ = p_grain;
-	layer_->set_visible(p_post.vignette || grain);
+	grain_size_ = grain ? p_grain_size : std::array<uint32_t, 2>{};
+	shown_ = p_post.vignette || grain;
+	// WHY: a CanvasLayer's visibility reaches its child nodes, not a canvas item made on its canvas through the server.
+	rs->canvas_item_set_visible(item_, shown_ && !hidden_);
 	material_->set_shader_parameter("vignette_on", p_post.vignette);
 	material_->set_shader_parameter("vignette_params",
 			Vector3(p_post.vignette_params[0], p_post.vignette_params[1], p_post.vignette_params[2]));
@@ -129,4 +134,30 @@ void LookScreenPass::apply(
 			"grain_color", Vector3(p_post.grain_color[0], p_post.grain_color[1], p_post.grain_color[2]));
 }
 
+void LookScreenPass::set_hidden(bool p_hidden) {
+	hidden_ = p_hidden;
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (rs != nullptr && item_.is_valid()) {
+		rs->canvas_item_set_visible(item_, shown_ && !hidden_);
+	}
+}
+
+std::string LookScreenPass::describe() const {
+	if (!sent_) {
+		return "screen pass not applied";
+	}
+	const std::array<float, 17> &v = *sent_;
+	std::string out = v[0] > 0.5f
+			? core::fmt("screen pass vignette on: scale %.4f %.4f exponent %.4f colour %.4f %.4f "
+						"%.4f opacity %.4f",
+					  double(v[1]), double(v[2]), double(v[3]), double(v[4]), double(v[5]), double(v[6]), double(v[7]))
+			: std::string("screen pass vignette off");
+	if (v[8] > 0.5f) {
+		out += core::fmt(", grain on: %ux%u texture, colour scale %.4f %.4f %.4f", grain_size_[0], grain_size_[1],
+				double(v[14]), double(v[15]), double(v[16]));
+	} else {
+		out += ", grain off";
+	}
+	return out + (hidden_ ? " (hidden)" : "");
+}
 }

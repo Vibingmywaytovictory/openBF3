@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <optional>
 #include <random>
+#include <string>
 
 namespace godot {
 class CanvasLayer;
@@ -32,6 +33,8 @@ public:
 	void build(godot::Node *p_parent);
 	void apply(const bf3::render::LookPost &p_post, const godot::RID &p_grain,
 			const std::array<uint32_t, 2> &p_grain_size);
+	void set_hidden(bool p_hidden);
+	std::string describe() const;
 
 private:
 	godot::Node *parent_ = nullptr;
@@ -41,6 +44,9 @@ private:
 	godot::Vector2 covered_;
 	std::optional<std::array<float, 17>> sent_;
 	godot::RID grain_;
+	std::array<uint32_t, 2> grain_size_{};
+	bool shown_ = false;
+	bool hidden_ = false;
 	// STAND-IN: a fixed-seed mt19937 for the grain's per-frame random offset and flips. Settle: the engine's random
 	// source for them (notes R17-VE-post P2 checker, not traced).
 	std::mt19937 random_{ 0x5eed };

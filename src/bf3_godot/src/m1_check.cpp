@@ -770,6 +770,32 @@ bool ShotRunner::frame(uint64_t p_now_ns) {
 		state_ns_ = p_now_ns;
 		return false;
 	}
+	if (state_ == 2 || state_ == 3) {
+		if (frames_ < kHiddenFrames) {
+			return false;
+		}
+		const bool hidden = state_ == 2;
+		const std::string path =
+				shot.path.substr(0, shot.path.rfind('.')) + (hidden ? ".post_off.png" : ".post_again.png");
+		if (session_.save_screenshot(path)) {
+			++saved_;
+			lines_.push_back(path +
+					(hidden ? ": the same view with the look's screen pass hidden"
+							: ": the same view with the screen pass shown again"));
+		} else {
+			++failed_;
+			lines_.push_back("screenshot failed: " + path);
+		}
+		UtilityFunctions::print(to_godot("[m1] shot " + lines_.back()));
+		UtilityFunctions::print(to_godot("[m1] shot " + session_.look_summary()));
+		session_.hide_look_screen(false);
+		if (hidden) {
+			state_ = 3;
+			frames_ = 0;
+			return false;
+		}
+		return finish_free(total);
+	}
 	if (frames_ < 30 || seconds_between(state_ns_, p_now_ns) < settle_s_) {
 		last_ns_ = p_now_ns;
 		return false;
@@ -852,9 +878,20 @@ bool ShotRunner::frame(uint64_t p_now_ns) {
 		UtilityFunctions::print(to_godot(fmt("[m1] shot detail %s: lower half gradient %.2f / 255, chroma spread %.2f",
 				shot.path.c_str(), d.gradient, d.chroma)));
 	}
+	if (post_off_) {
+		session_.hide_look_screen(true);
+		state_ = 2;
+		frames_ = 0;
+		return false;
+	}
+	return finish_free(total);
+}
+
+bool ShotRunner::finish_free(size_t p_total) {
+	InputMapper &mapper = session_.mapper();
 	++next_;
 	state_ = 0;
-	if (next_ >= total) {
+	if (next_ >= p_total) {
 		mapper.set_free_camera(false);
 		session_.cameras().set_free(false);
 		if (measure_frames_ > 0 && total_frames_ > 0) {
@@ -875,7 +912,7 @@ bool ShotRunner::frame(uint64_t p_now_ns) {
 							double(rank_above(run_cpu_samples_, 0.99)), run_cpu_samples_.size(), median_views_)));
 		}
 	}
-	return next_ >= total;
+	return next_ >= p_total;
 }
 
 M1Check::M1Check(Bf3LevelSession &p_session, uint32_t p_courses, const std::string &p_phase) :

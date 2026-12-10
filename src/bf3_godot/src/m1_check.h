@@ -84,11 +84,13 @@ public:
 	}
 	void set_luma(bool p_on) { luma_ = p_on; }
 	void set_detail(bool p_on) { detail_ = p_on; }
+	void set_post_off(bool p_on) { post_off_ = p_on; }
 	size_t saved() const { return saved_; }
 	size_t failed() const { return failed_; }
 	const std::vector<std::string> &lines() const { return lines_; }
 
 private:
+	bool finish_free(size_t p_total);
 	void hide_viewmodels();
 	void show_viewmodels();
 
@@ -122,6 +124,7 @@ private:
 
 	bool luma_ = false;
 	bool detail_ = false;
+	bool post_off_ = false;
 	godot::PackedByteArray shown_;
 	int32_t shown_width_ = 0, shown_height_ = 0;
 	std::vector<uint64_t> hidden_viewmodels_;

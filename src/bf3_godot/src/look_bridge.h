@@ -54,6 +54,7 @@ public:
 	void cut();
 	void set_logic_environment(std::string_view p_name, float p_weight);
 	float view_distance(float p_unset) const;
+	void hide_screen_pass(bool p_hidden) { screen_pass_.set_hidden(p_hidden); }
 
 	std::string describe() const;
 

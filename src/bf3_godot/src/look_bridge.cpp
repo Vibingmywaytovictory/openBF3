@@ -880,7 +880,7 @@ std::string LookBridge::describe() const {
 	} else if (ao_effect_.is_valid() && !ao_effect_->skipped().empty()) {
 		ao_text = "; dynamic AO skipped: " + ao_effect_->skipped();
 	}
-	return line + measured_text + ao_text;
+	return line + measured_text + ao_text + "; " + screen_pass_.describe();
 }
 
 }
