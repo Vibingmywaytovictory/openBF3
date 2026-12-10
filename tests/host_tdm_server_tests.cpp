@@ -44,6 +44,7 @@
 #include "bf3/sim/nav_query.h"
 #include "bf3/sim/soldier_motor.h"
 #include "bf3/sim/vehicles/land_rules.h"
+#include "bf3/sim/vehicles/vehicle_armament.h"
 #include "bf3/sim/vehicles/vehicle_input.h"
 #include "bf3/sim/weapons/damage.h"
 #include "bf3/sim/weapons/weapon_input.h"
@@ -11750,11 +11751,12 @@ TEST_SUITE("host-trees-game") {
 		tdm::check_install_unchanged(*level);
 	}
 
-	// SOURCE: notes R13-VG-nodes N1 and N4: a hull meeting a tree above multiplier x m x s x 0.0005 = 2 breaks it.
+	// SOURCE: notes R15-VG-break-vectors BV2 and R13-VG-nodes N1 and N4: an MBT shell's explosion (M 375) breaks node
+	// 3 with impulse 4000, as does a hull meeting a tree above multiplier x m x s x 0.0005 = 2.
 	TEST_CASE("host.trees.game: on MP_007, after an in-place round restart rebuilds the vehicle world, a peer drives a "
 			  "tank into a tree, whose collision through the server's vehicle contacts breaks it while the tank drives "
 			  "on; after a second restart the tree stands whole and the tank breaks it again; another tank's shell "
-			  "passes through a beech's trunk") {
+			  "passes through a beech's trunk, and its shell on the ground before another beech breaks that one") {
 		tdm::TdmLevel *level = tdm::load_conquest_level_once();
 		if (level == nullptr) {
 			return;
@@ -12035,6 +12037,95 @@ TEST_SUITE("host-trees-game") {
 		CHECK(after.trees.damaging_hits == before.trees.damaging_hits);
 		CHECK(!shelled_break);
 		CHECK(after.trees.part_failures == 0u);
+
+		// SOURCE: notes R15-VG-break-vectors BV2 and R13-VG-nodes N1: a shell stopped by the ground within its
+		// explosion's reach of a beech breaks node 3 by the explosion's M 375, impulse 4000 from the blast to the tree.
+		// WHY: the shell leaves the muzzle along the barrel, read back from the replicated turret angles; the target is
+		// a beech whose first impassable surface on that line lies within 10 m of it, so the explosion reaches it.
+		const sim::weapons::SurfaceMaterialTable *materials = m->server.gunplay()->table().materials.get();
+		REQUIRE(materials != nullptr);
+		const host::LevelVehicleKind &tank_kind = lv.kinds[lv.spawners[spawner].kind];
+		REQUIRE(tank_kind.armament != nullptr);
+		const auto cannon_at = std::find(tank_kind.weapon_defs.begin(), tank_kind.weapon_defs.end(), *cannon);
+		REQUIRE(cannon_at != tank_kind.weapon_defs.end());
+		const size_t barrel = size_t(cannon_at - tank_kind.weapon_defs.begin());
+		const auto muzzle_line = [&] {
+			sim::vehicles::ArmamentState state;
+			const net::VehicleWire *w = watch.of(spawner);
+			for (size_t k = 0; w != nullptr && k < w->turret_count && k < state.bodies.size(); ++k) {
+				state.bodies[k].angle = w->turret_angles[k];
+			}
+			const sim::VehicleBodyState b = m->server.vehicle_state(spawner)->body;
+			const core::Transform frame = sim::vehicles::weapon_world(
+					*tank_kind.armament, state, sim::vehicles::hull_transform(b.rotation, b.origin), barrel);
+			return std::pair{ frame.transform_point(tank_kind.armament->weapons[barrel].spawn_offset),
+				core::vec::normalize(frame.forward) };
+		};
+		const auto stops_near = [&](const sim::Vec3 &p_from, const sim::Vec3 &p_along, const sim::Vec3 &p_base) {
+			sim::StaticHit h;
+			return m->world->ray(p_from, p_along, sim::query_mask::kProjectile, &h) &&
+					!materials->static_pair(h.tag.material).penetrable && horizontal(h.position, p_base) < 10.0f;
+		};
+		std::optional<std::pair<size_t, sim::Vec3>> blasted;
+		size_t tries = 0;
+		for (const auto &[r, t] : beeches_near(hull)) {
+			const sim::Vec3 base = trees.trees[t].transform.trans;
+			if (blasted || tries == 6 || t == shelled ||
+					seen.of(uint32_t(trees.objects[t]), net::TreeBreakKind::Break)) {
+				continue;
+			}
+			const sim::Vec3 muzzle = muzzle_line().first;
+			const float bx = base[0] - muzzle[0], bz = base[2] - muzzle[2];
+			const float reach = std::sqrt(bx * bx + bz * bz);
+			const sim::Vec3 near =
+					ground_at(*m->world, base[0] - 4.0f * bx / reach, base[2] - 4.0f * bz / reach, base[1] + 3.0f);
+			const sim::Vec3 ray{ 2.0f * (near[0] - muzzle[0]), 2.0f * (near[1] - muzzle[1]),
+				2.0f * (near[2] - muzzle[2]) };
+			if (!stops_near(muzzle, ray, base)) {
+				continue;
+			}
+			++tries;
+			for (int lay = 0; lay < 2; ++lay) {
+				const sim::Vec3 from = muzzle_line().first;
+				const float gx = near[0] - from[0], gy = near[1] - from[1], gz = near[2] - from[2];
+				aim_yaw = sim::quantize_yaw(std::atan2(gx, gz));
+				aim_pitch = sim::quantize_pitch(std::atan2(gy, std::sqrt(gx * gx + gz * gz)));
+				for (int k = 0; k < 150; ++k) {
+					step();
+				}
+			}
+			const auto [from, along] = muzzle_line();
+			if (stops_near(from, core::vec::scale(along, 2.0f * reach), base)) {
+				blasted = std::pair{ t, near };
+			}
+		}
+		REQUIRE(blasted);
+		const uint32_t blasted_object = uint32_t(trees.objects[blasted->first]);
+		const host::GameServerStats armed = m->server.stats();
+		fire = true;
+		for (int k = 0; k < 4; ++k) {
+			step();
+		}
+		fire = false;
+		for (int k = 0; k < 120; ++k) {
+			step();
+		}
+		const host::GameServerStats blown = m->server.stats();
+		const std::optional<net::TreeBreakWire> blast_break = seen.of(blasted_object, net::TreeBreakKind::Break);
+		std::printf("host.trees.game: a shell aimed at the ground before beech %zu (object %u, %.1f m off): %llu "
+					"shots, %llu explosion hits, %llu breaks, the beech %s\n",
+				blasted->first, blasted_object, double(horizontal(gun, blasted->second)),
+				(unsigned long long)(blown.vehicle_shots - armed.vehicle_shots),
+				(unsigned long long)(blown.trees.explosion_hits - armed.trees.explosion_hits),
+				(unsigned long long)(blown.trees.breaks - armed.trees.breaks), blast_break ? "broken" : "standing");
+		CHECK(blown.vehicle_shots == armed.vehicle_shots + 1u);
+		CHECK(blown.trees.explosion_hits > armed.trees.explosion_hits);
+		REQUIRE(blast_break);
+		CHECK(blast_break->node == 3);
+		CHECK(length3(blast_break->impulse) == doctest::Approx(4000.0f).epsilon(1e-4));
+		const sim::Vec3 away{ trees.trees[blasted->first].transform.trans[0] - blasted->second[0], 0.0f,
+			trees.trees[blasted->first].transform.trans[2] - blasted->second[2] };
+		CHECK((blast_break->impulse[0] * away[0] + blast_break->impulse[2] * away[2]) > 0.0f);
 		tdm::check_install_unchanged(*level);
 	}
 }
