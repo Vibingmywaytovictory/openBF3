@@ -2096,6 +2096,53 @@ TEST_SUITE("render-programs") {
 		}
 		CHECK(unmatched_entries == 8);
 		CHECK(nearest_unmatched >= 0.005f);
+		// WHY: a light-mapped instance draws whichever LOD its distance picks (notes R17-VG-lod L4), and a surface
+		// whose program reads the light map reads it through that LOD's RadiosityTexCoord.
+		const std::string light_map_branch = surface_light_map_branch();
+		std::set<uint32_t> mapped_meshes;
+		for (const SceneInstancePlan &inst : plan->instances) {
+			if (inst.light_map >= 0 && inst.mesh < plan->meshes.size()) {
+				mapped_meshes.insert(inst.mesh);
+			}
+		}
+		size_t lower_lods = 0, lower_reads = 0, lower_without = 0, first_reads = 0, first_without = 0;
+		for (const uint32_t m : mapped_meshes) {
+			bf3::core::Result<CachedMesh> cached =
+					load_scene_request(nullptr, (*level)->mount(), *plan, plan->meshes[m].request);
+			REQUIRE_MESSAGE(cached.ok(), (cached.ok() ? std::string() : cached.error().message));
+			bf3::core::Result<PreparedSceneMesh> prepared =
+					prepare_scene_mesh(nullptr, (*level)->mount(), *plan, m, cached->mesh);
+			REQUIRE_MESSAGE(prepared.ok(), (prepared.ok() ? std::string() : prepared.error().message));
+			const std::vector<uint32_t> &slots = plan->meshes[m].surface_materials;
+			const auto reads_map = [&](const PreparedSurface &p_s) {
+				const uint32_t mat = p_s.material_index < slots.size() ? slots[p_s.material_index] : UINT32_MAX;
+				return mat < plan->materials.size() && plan->materials[mat].program >= 0 &&
+						plan->programs[size_t(plan->materials[mat].program)]->translated.code.find(light_map_branch) !=
+						std::string::npos;
+			};
+			const auto carries_uv = [](const PreparedSurface &p_s) {
+				return p_s.vertex_count() > 0 && p_s.uv_radiosity.size() == p_s.vertex_count() * 2;
+			};
+			for (const PreparedSurface &s : prepared->lod0.surfaces) {
+				first_reads += reads_map(s) ? 1 : 0;
+				first_without += reads_map(s) && !carries_uv(s) ? 1 : 0;
+			}
+			for (const auto &[index, lod] : prepared->lods) {
+				++lower_lods;
+				for (const PreparedSurface &s : lod.surfaces) {
+					lower_reads += reads_map(s) ? 1 : 0;
+					lower_without += reads_map(s) && !carries_uv(s) ? 1 : 0;
+				}
+			}
+		}
+		std::printf(
+				"render.programs MP_007 light-mapped meshes: %zu; first drawn LODs: %zu surfaces read the light map, "
+				"%zu of them without RadiosityTexCoord; %zu lower LODs: %zu surfaces read it, %zu without\n",
+				mapped_meshes.size(), first_reads, first_without, lower_lods, lower_reads, lower_without);
+		CHECK(lower_lods > 0);
+		CHECK(lower_reads > 0);
+		CHECK(first_without == 0);
+		CHECK(lower_without == 0);
 		// SOURCE: notes R15-EN-surfaces S2: the light maps' own gates (Enable, mode, LightMapsEnable, the textures)
 		// decide a light-mapped draw, not LightProbeEnable.
 		const std::string map_branch = surface_light_map_branch();

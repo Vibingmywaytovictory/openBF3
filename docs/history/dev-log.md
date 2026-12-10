@@ -4170,3 +4170,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Render: godot.trees_wind's slot gate counts the bone slots held by trees whose simulation is freed or unposed (tree_slots_without_pose, a failing case in render.trees.unit) instead of comparing two counts that move together.
 * Tests: render.trees holds MP_007's beech to the notes' 176 + 304 x 21 = 6560 simulation bytes, 159 to SimulationMemKbClient's 1024 KB, the eviction rule R15-VG-cull K19 reads.
 * Tests: godot.trees_wind requires the per-frame LOD pass on MP_007 (556 lower LOD meshes, 5309 switches, 0 instances at an LOD with no mesh, pass 751 us), and the line counts instances whose picked LOD has no mesh.
+* Tests: render.programs requires every lower LOD of MP_007's 47 light-mapped meshes to carry RadiosityTexCoord on each surface whose program reads the light map (79 lower LODs, 128 such surfaces, 0 without), so a distance LOD swap keeps the light map.
