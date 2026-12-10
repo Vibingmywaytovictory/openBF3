@@ -412,12 +412,12 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 		s.custom_envmap_ambient = p_f.custom_envmap_ambient;
 		s.sky_visibility_exponent = p_f.sky_visibility_exponent;
 		s.sky_envmap_shadow_scale = p_f.sky_envmap_shadow_scale;
-		envmap_dirty_ = false;
-		if (first) {
-			UtilityFunctions::print(to_godot(
-					core::fmt("[look] %s set to %.3f %.3f %.3f %.3f", std::string(render::kEnvmapParamsGlobal).c_str(),
-							double(g[0]), double(g[1]), double(g[2]), double(g[3]))));
+		if (first || envmap_dirty_) {
+			UtilityFunctions::print(to_godot(core::fmt("[look] %s set to %.3f %.3f %.3f %.3f (custom envmap %s)",
+					std::string(render::kEnvmapParamsGlobal).c_str(), double(g[0]), double(g[1]), double(g[2]),
+					double(g[3]), custom_envmap_bound_ ? "bound" : "not bound")));
 		}
+		envmap_dirty_ = false;
 	}
 
 	const bool sky_visibility_pass = plan_ != nullptr && plan_->probe.sky_visibility_pass;
