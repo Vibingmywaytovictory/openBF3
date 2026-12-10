@@ -80,9 +80,10 @@ struct LookEnvState {
 	bool fog_enable = false;
 	LookVec3 transparency_fade{};
 
-	float middle_gray = 0.18f, min_exposure = 1.0f, max_exposure = 1.0f, exposure_time = 0.5f;
+	// SOURCE: notes R17-VE-blend R6 and its checker: the manager's default Tonemap block.
+	float middle_gray = 0.25f, min_exposure = 0.3f, max_exposure = 3.0f, exposure_time = 2.0f;
 	LookTonemap tonemap_method = LookTonemap::FilmicNeutral;
-	LookVec3 bloom{};
+	LookVec3 bloom{ 0.05f, 0.05f, 0.05f };
 
 	LookVec3 brightness{ 1.0f, 1.0f, 1.0f }, contrast{ 1.0f, 1.0f, 1.0f }, saturation{ 1.0f, 1.0f, 1.0f };
 	std::string grade_cube;
@@ -99,6 +100,8 @@ struct LookArea {
 	std::string name;
 	int64_t priority = 0;
 	bool override_visibility = false;
+	bool everywhere = false;
+	float visibility = 1.0f;
 	core::level::AreaVolume volume;
 	float fade = 0.0f;
 	LookEnvState state;

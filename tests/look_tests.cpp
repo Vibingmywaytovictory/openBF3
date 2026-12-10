@@ -811,7 +811,7 @@ TEST_SUITE("render-look-unit") {
 		CHECK(glsl.find("/*") == std::string::npos);
 	}
 
-	TEST_CASE("render.look.unit: the tonemap method blends as a switch and reaches the frame") {
+	TEST_CASE("render.look.unit: the tonemap method is taken from any visible environment and reaches the frame") {
 		LookEnvironment env;
 		env.base.tonemap = true;
 		env.base.tonemap_method = LookTonemap::FilmicNeutral;
@@ -830,13 +830,65 @@ TEST_SUITE("render-look-unit") {
 		const LookFrame outside = look_frame(env, { 10, 0, 0 });
 		CHECK(outside.tonemap == LookTonemap::FilmicNeutral);
 		CHECK(near(outside.exposure_time, 0.8f));
-		CHECK(look_frame(env, { 2.5f, 0, 0 }).tonemap == LookTonemap::FilmicNeutral);
+		CHECK(look_frame(env, { 2.5f, 0, 0 }).tonemap == LookTonemap::Filmic);
+		CHECK(look_frame(env, { 2.99f, 0, 0 }).tonemap == LookTonemap::Filmic);
+		CHECK(look_frame(env, { 3.0f, 0, 0 }).tonemap == LookTonemap::FilmicNeutral);
 		CHECK(look_frame(env, { 1.5f, 0, 0 }).tonemap == LookTonemap::Filmic);
 		const LookExposure e = look_exposure_of(inside);
 		CHECK(near(e.adjust_time, 0.4f));
 		CHECK(near(e.middle_gray, inside.middle_gray));
 		CHECK(std::string(look_tonemap_name(LookTonemap::Filmic)) == "Filmic");
 		CHECK(std::string(look_tonemap_name(LookTonemap::FilmicNeutral)) == "FilmicNeutral");
+	}
+
+	TEST_CASE("render.look.unit: environments blend from the manager defaults in key order, everywhere ones at their "
+			  "visibility") {
+		// SOURCE: notes R17-VE-blend R6 and its checker: the default Tonemap block.
+		const LookFrame none = look_frame(LookEnvironment{}, { 0, 0, 0 });
+		CHECK(near(none.middle_gray, 0.25f));
+		CHECK(near(none.min_exposure, 0.3f));
+		CHECK(near(none.max_exposure, 3.0f));
+		CHECK(near(none.exposure_time, 2.0f));
+		CHECK(none.tonemap == LookTonemap::FilmicNeutral);
+		CHECK(near(none.bloom, 0.05f));
+
+		LookEnvironment env;
+		env.base.tonemap = true;
+		env.base.max_exposure = 5.0f;
+		LookArea box;
+		box.priority = 100;
+		box.volume.kind = level::AreaVolume::Kind::Box;
+		box.volume.half = { 1.0f, 1.0f, 1.0f };
+		box.fade = 1.0f;
+		box.state.tonemap = true;
+		box.state.max_exposure = 7.0f;
+		box.state.tonemap_method = LookTonemap::Filmic;
+		LookArea late;
+		late.priority = 200;
+		late.everywhere = true;
+		late.visibility = 0.5f;
+		late.state.tonemap = true;
+		late.state.max_exposure = 9.0f;
+		late.state.tonemap_method = LookTonemap::FilmicNeutral;
+		env.areas = { box, late };
+		CHECK(look_area_weight(late, { 1000, 0, 0 }) == 0.5f);
+		const LookFrame inside = look_frame(env, { 0, 0, 0 });
+		CHECK(near(inside.max_exposure, 8.0f));
+		CHECK(inside.tonemap == LookTonemap::FilmicNeutral);
+		const LookFrame outside = look_frame(env, { 10, 0, 0 });
+		CHECK(near(outside.max_exposure, 7.0f));
+		env.areas[1].visibility = 1e-7f;
+		CHECK(look_frame(env, { 0, 0, 0 }).tonemap == LookTonemap::Filmic);
+
+		// SOURCE: notes R17-VE-blend R4 d: the blended SunRotationY is clamped to [0, 180] degrees.
+		LookEnvState high;
+		high.light = true;
+		high.sun_rotation_x = 0.0f;
+		high.sun_rotation_y = 200.0f;
+		LookEnvState top = high;
+		top.sun_rotation_y = 180.0f;
+		CHECK(near(look_frame_of(high).sun_direction[1], look_frame_of(top).sun_direction[1]));
+		CHECK(near(look_frame_of(high).sun_direction[2], look_frame_of(top).sun_direction[2]));
 	}
 
 	TEST_CASE("render.look.unit: look_grade") {
@@ -1062,6 +1114,55 @@ TEST_SUITE("render-look") {
 			CHECK(a.state.view == (city || subway));
 			CHECK(a.state.view_distance == (city ? 2900.0f : subway ? 275.0f : 0.0f));
 		}
+		// SOURCE: notes R17-VE-blend TV1-TV4 and its checker: city_01 (Enabled false) blends inside its box at w = 1
+		// and at 1 - d / 1.0 m outside it, every flag and texture taken from the last visible environment.
+		const LookArea *city = nullptr;
+		const LookArea *subway_02 = nullptr;
+		for (const LookArea &a : env->areas) {
+			city = a.name == "levels/mp_subway/lighting/ve_mp_subway_city_01" ? &a : city;
+			subway_02 = a.name == "levels/mp_subway/lighting/ve_mp_subway_subway_02" ? &a : subway_02;
+		}
+		REQUIRE(city != nullptr);
+		REQUIRE(subway_02 != nullptr);
+		REQUIRE(city->volume.kind == bf3::core::level::AreaVolume::Kind::Box);
+		CHECK(city->fade == 1.0f);
+		const auto beside_city = [&](float p_d) {
+			const Vec3 &c = city->volume.center;
+			const Vec3 &x = city->volume.axes[0];
+			const float reach = city->volume.half[0] + p_d;
+			return Vec3{ c[0] + x[0] * reach, c[1] + x[1] * reach, c[2] + x[2] * reach };
+		};
+		for (const float d : { 0.0f, 0.4f, 0.7f, 1.0f }) {
+			for (const LookArea &a : env->areas) {
+				std::printf("render.look Metro %.1f m beside city_01: %s weight %.3f\n", double(d), a.name.c_str(),
+						double(look_area_weight(a, beside_city(d))));
+			}
+		}
+		const LookFrame inside = look_frame(*env, city->volume.center);
+		const LookFrame band = look_frame(*env, beside_city(0.4f));
+		const LookFrame edge = look_frame(*env, beside_city(0.7f));
+		const LookFrame park = look_frame(*env, beside_city(1.5f));
+		std::printf("render.look Metro city_01: inside exposure %.3f..%.3f lut %d; 0.4 m %.3f..%.3f lut %d; 0.7 m "
+					"%.3f..%.3f lut %d; park %.3f..%.3f lut %d\n",
+				double(inside.min_exposure), double(inside.max_exposure), inside.lut, double(band.min_exposure),
+				double(band.max_exposure), band.lut, double(edge.min_exposure), double(edge.max_exposure), edge.lut,
+				double(park.min_exposure), double(park.max_exposure), park.lut);
+		CHECK(near(inside.min_exposure, 1.0f));
+		CHECK(near(inside.max_exposure, 7.0f));
+		CHECK(near(inside.middle_gray, 0.3f));
+		CHECK(near(inside.sun_energy, 6.0f));
+		CHECK(near(band.max_exposure, 6.2f));
+		CHECK(near(band.min_exposure, 0.64f));
+		CHECK(near(band.sun_energy, 5.2f));
+		CHECK(near(edge.max_exposure, 5.6f));
+		CHECK(near(park.max_exposure, 5.0f));
+		CHECK(near(park.min_exposure, 0.1f));
+		CHECK(inside.lut != park.lut);
+		CHECK(band.lut == inside.lut);
+		CHECK(edge.lut == inside.lut);
+		const LookFrame station = look_frame(*env, subway_02->volume.centre());
+		std::printf("render.look Metro subway_02 centre weight %.3f, sun x %.3f\n",
+				double(look_area_weight(*subway_02, subway_02->volume.centre())), double(station.sun_energy));
 		const std::optional<size_t> showroom =
 				look_logic_index(*env, "levels/frontend/lighting/visualenvironment_frontendcustomize");
 		REQUIRE(showroom.has_value());

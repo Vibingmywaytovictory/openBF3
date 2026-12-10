@@ -4211,3 +4211,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Render: a probe-lit surface's sky visibility takes the O row of the same probe as its R, G and B rows (notes R17-EN-skyvis W2).
 * Render: the envmap constants' fallback defaults in LookEnvState, LookFrame and EnvmapParams are tagged STAND-IN.
 * Docs: architecture names edge_light_map.cpp; the subway look row's view placement is a WHY, not a census SOURCE.
+* Look: visual environments blend as notes R17-VE-blend reads them: from the manager's default blocks, in key order, every flag and texture taken from any visible environment, Enabled never read (Metro's city_01 applies inside its box and 1 m band).

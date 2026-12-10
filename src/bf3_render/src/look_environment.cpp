@@ -37,6 +37,10 @@ constexpr float kFogFitReach = 1500.0f;
 // STAND-IN: the sky's horizon colour is the mean of the panorama's bottom 15 % of rows. Settle: a retail horizon.
 constexpr float kHorizonRows = 0.15f;
 constexpr float kLobeMinWidth = 1e-4f;
+// SOURCE: notes R17-VE-blend R4 c and its checker: an environment at visibility 1e-6 or less is skipped.
+constexpr float kBlendSkip = 1e-6f;
+// SOURCE: notes R17-VE-blend R4 d and its checker: the blended SunRotationY is clamped to [0, 180] degrees.
+constexpr float kSunRotationYMax = 180.0f;
 
 using bf3::core::to_lower_ascii;
 
@@ -238,12 +242,14 @@ bool read_component(const EbxResolver &p_db, const EbxInstance &p_c, const std::
 			return false;
 		}
 		r_state.tonemap = true;
-		r_state.middle_gray = std::clamp(number(p_c, "MiddleGray").value_or(0.18f), 0.001f, 10.0f);
-		r_state.min_exposure = std::clamp(number(p_c, "MinExposure").value_or(1.0f), 0.001f, 1000.0f);
-		r_state.max_exposure = std::clamp(number(p_c, "MaxExposure").value_or(1.0f), r_state.min_exposure, 1000.0f);
-		r_state.exposure_time = std::clamp(number(p_c, "ExposureAdjustTime").value_or(0.5f), 0.01f, 60.0f);
+		r_state.middle_gray = std::clamp(number(p_c, "MiddleGray").value_or(r_state.middle_gray), 0.001f, 10.0f);
+		r_state.min_exposure = std::clamp(number(p_c, "MinExposure").value_or(r_state.min_exposure), 0.001f, 1000.0f);
+		r_state.max_exposure =
+				std::clamp(number(p_c, "MaxExposure").value_or(r_state.max_exposure), r_state.min_exposure, 1000.0f);
+		r_state.exposure_time =
+				std::clamp(number(p_c, "ExposureAdjustTime").value_or(r_state.exposure_time), 0.01f, 60.0f);
 		r_state.tonemap_method = tonemap_of(p_c).value_or(r_state.tonemap_method);
-		r_state.bloom = vec3(p_c, "BloomScale").value_or(LookVec3{});
+		r_state.bloom = vec3(p_c, "BloomScale").value_or(r_state.bloom);
 	} else if (p_c.is_a("CameraParamsComponentData")) {
 		const float distance = number(p_c, "SunShadowmapViewDistance").value_or(0.0f);
 		const std::optional<float> view = number(p_c, "ViewDistance");
@@ -284,7 +290,6 @@ struct Ve {
 	bool override_visibility = false;
 	std::string name;
 	std::optional<EbxInstance> proximity;
-	bool switched = false;
 };
 
 std::optional<LookArea> area_shape(const World &p_world, uint32_t p_scope, const EbxInstance &p_proximity) {
@@ -399,10 +404,10 @@ std::vector<uint8_t> grade_cube_of(const core::LevelMount &p_mount, const std::s
 	return out;
 }
 
-// STAND-IN: what cannot be blended (textures, tonemap method, grading LUT) switches at weight 0.5.
-// Settle: a retail crossing of an area edge.
+// SOURCE: notes R17-VE-blend R4 c and its checker: floats and vectors lerp by the weight; integers, enums, flags and
+// textures are taken from every environment that blends, so the last visible one in blend order wins.
 void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
-	const bool take = p_w >= 0.5f;
+	const bool take = p_w > kBlendSkip;
 	if (p_a.light) {
 		r_state.light = true;
 		r_state.sun_color = lerp3(r_state.sun_color, p_a.sun_color, p_w);
@@ -500,6 +505,11 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 		r_state.fog_fit_end = lerp1(r_state.fog_fit_end, p_a.fog_fit_end, p_w);
 		r_state.fog_color = lerp3(r_state.fog_color, p_a.fog_color, p_w);
 		r_state.fog_tint = lerp1(r_state.fog_tint, p_a.fog_tint, p_w);
+		if (take) {
+			r_state.fog_color_enable = p_a.fog_color_enable;
+			r_state.fog_curve = p_a.fog_curve;
+			r_state.fog_color_curve = p_a.fog_color_curve;
+		}
 	}
 	if (p_a.tonemap) {
 		r_state.tonemap = true;
@@ -512,9 +522,15 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 		}
 		r_state.bloom = lerp3(r_state.bloom, p_a.bloom, p_w);
 	}
+	// STAND-IN: Brightness, Contrast and Saturation are baked into the taken grading cube's LUT instead of lerping.
+	// Settle: a LUT built per blended frame.
 	if (p_a.correction && take) {
 		r_state.correction = true;
 		r_state.lut = p_a.lut;
+		r_state.brightness = p_a.brightness;
+		r_state.contrast = p_a.contrast;
+		r_state.saturation = p_a.saturation;
+		r_state.grade_cube = p_a.grade_cube;
 	}
 	if (p_a.camera) {
 		r_state.sun_shadow_distance = r_state.camera ? lerp1(r_state.sun_shadow_distance, p_a.sun_shadow_distance, p_w)
@@ -771,13 +787,10 @@ core::Result<LookEnvironment> read_look_environment(const EbxResolver &p_db, con
 			}
 			if (c.target == ve.reference && c.target_field == visibility_field && c.source.is_a("AreaProximityEntityData")) {
 				ve.proximity = c.source;
-			} else {
-				ve.switched = true;
 			}
 		}
 		for (const core::level::Connection &c : connections.event) {
 			if (c.target == ve.reference || c.target == object.entity) {
-				ve.switched = true;
 				++env.keys.back().events;
 				env.keys.back().disable_events += c.target_field == disable_event ? 1u : 0u;
 				env.keys.back().enable_events += c.target_field == enable_event ? 1u : 0u;
@@ -790,110 +803,57 @@ core::Result<LookEnvironment> read_look_environment(const EbxResolver &p_db, con
 		return env;
 	}
 
-	const char *kinds[] = { "OutdoorLightComponentData", "EnlightenComponentData", "SkyComponentData",
-		"FogComponentData", "TonemapComponentData", "ColorCorrectionComponentData", "CameraParamsComponentData",
-		"WindComponentData", "CharacterLightingComponentData" };
-	for (const char *kind : kinds) {
-		const Ve *best = nullptr;
-		std::optional<EbxInstance> best_component;
-		for (const Ve &ve : ves) {
-			if (ve.proximity) {
-				continue;
-			}
-			// INFERRED: an environment whose Visibility is 0 or less is left out, and Enabled false does not keep one out.
-			// Settle: retail frames of the levels whose environments say Enabled false.
-			if (const std::optional<EbxValue> v = ve.object->entity.get("Visibility"); v && v->as_f32() && *v->as_f32() <= 0.0f) {
-				continue;
-			}
-			std::optional<EbxInstance> found;
-			size_t seen = 0;
-			for (const EbxInstance &c : p_db.follow_all(ve.object->entity.data(), "Components")) {
-				if (++seen > kMaxComponents) {
-					break;
-				}
-				if (c.is_a(kind) && flag(c, "Enable", true)) {
-					found = c;
-					break;
-				}
-			}
-			if (!found) {
-				continue;
-			}
-			// INFERRED: when every environment that holds a component is switched by logic, the base takes it from the
-			// lowest-priority switched one. Settle: a note on logic-switched environments at the start of a round.
-			bool better = best == nullptr;
-			if (!better) {
-				if (best->switched != ve.switched) {
-					better = !ve.switched;
-				} else {
-					better = ve.switched ? ve.priority < best->priority
-										 : blends_before(best->override_visibility, best->priority,
-												   ve.override_visibility, ve.priority);
-				}
-			}
-			if (better) {
-				best = &ve;
-				best_component = found;
-			}
-		}
-		if (best != nullptr && best_component) {
-			LookEnvState probe;
-			if (read_component(p_db, *best_component, best->name, probe)) {
-				blend_state(env.base, probe, 1.0f);
-				env.base.source += (env.base.source.empty() ? "" : " ") + probe.source;
-				if (probe.correction) {
-					env.base.brightness = probe.brightness;
-					env.base.contrast = probe.contrast;
-					env.base.saturation = probe.saturation;
-					env.base.grade_cube = probe.grade_cube;
-				}
-				if (probe.sky) {
-					env.base.static_envmap = probe.static_envmap;
-					env.base.panorama = probe.panorama;
-					env.base.panorama_alpha = probe.panorama_alpha;
-					env.base.gradient = probe.gradient;
-					env.base.sky_rotation = probe.sky_rotation;
-					env.base.uv_min_y = probe.uv_min_y;
-					env.base.uv_max_y = probe.uv_max_y;
-				}
-				if (probe.fog) {
-					env.base.fog_color_enable = probe.fog_color_enable;
-					env.base.fog_curve = probe.fog_curve;
-					env.base.fog_color_curve = probe.fog_color_curve;
-				}
-				env.from_data = true;
-			}
-		}
-	}
-
+	std::vector<LookArea> placed;
 	for (const Ve &ve : ves) {
-		if (!ve.proximity) {
-			continue;
+		LookArea area;
+		if (ve.proximity) {
+			std::optional<LookArea> shaped = area_shape(p_world, ve.object->scope, *ve.proximity);
+			if (!shaped) {
+				env.notes.push_back(ve.name + ": area without a polygon or box shape, ignored");
+				continue;
+			}
+			area = std::move(*shaped);
+		} else {
+			// SOURCE: notes R17-VE-blend R1, R2 and its checker: every placed environment blends at its Visibility
+			// clamped to [0, 1]; the blend never reads Enabled, so one that is off in the data blends like the rest.
+			// STAND-IN: a Visibility that logic feeds keeps its data value, as no logic drives it here. Settle: the logic
+			// runtime's property and Enable / Disable deliveries to environments (R17-VE-blend R1, R3).
+			const std::optional<EbxValue> v = ve.object->entity.get("Visibility");
+			const std::optional<float> f = v ? v->as_f32() : std::nullopt;
+			area.everywhere = true;
+			area.visibility = f && std::isfinite(*f) ? std::clamp(*f, 0.0f, 1.0f) : 1.0f;
+			if (!(area.visibility > kBlendSkip)) {
+				env.notes.push_back(ve.name + ": Visibility 0 in the data, left out until logic raises it");
+				continue;
+			}
 		}
-		std::optional<LookArea> area = area_shape(p_world, ve.object->scope, *ve.proximity);
-		if (!area) {
-			env.notes.push_back(ve.name + ": area without a polygon or box shape, ignored");
-			continue;
-		}
-		area->name = ve.name;
-		area->priority = ve.priority;
-		area->override_visibility = ve.override_visibility;
+		area.name = ve.name;
+		area.priority = ve.priority;
+		area.override_visibility = ve.override_visibility;
 		size_t seen = 0, read = 0;
 		for (const EbxInstance &c : p_db.follow_all(ve.object->entity.data(), "Components")) {
 			if (++seen > kMaxComponents) {
 				break;
 			}
-			read += read_component(p_db, c, ve.name, area->state) ? 1 : 0;
+			read += read_component(p_db, c, ve.name, area.state) ? 1 : 0;
 		}
 		if (read == 0) {
-			env.notes.push_back(ve.name + ": area with no component the look reads, ignored");
+			env.notes.push_back(ve.name + ": no component the look reads, ignored");
 			continue;
 		}
-		env.areas.push_back(std::move(*area));
+		placed.push_back(std::move(area));
 	}
-	std::stable_sort(env.areas.begin(), env.areas.end(), [](const LookArea &a, const LookArea &b) {
+	std::stable_sort(placed.begin(), placed.end(), [](const LookArea &a, const LookArea &b) {
 		return blends_before(a.override_visibility, a.priority, b.override_visibility, b.priority);
 	});
+	size_t lead = 0;
+	for (; lead < placed.size() && placed[lead].everywhere; ++lead) {
+		blend_state(env.base, placed[lead].state, placed[lead].visibility);
+		env.base.source += (env.base.source.empty() ? "" : " ") + placed[lead].state.source;
+	}
+	env.from_data = !placed.empty();
+	env.areas.assign(
+			std::make_move_iterator(placed.begin() + std::ptrdiff_t(lead)), std::make_move_iterator(placed.end()));
 	return env;
 }
 
@@ -962,9 +922,12 @@ void decode_look_textures(const core::LevelMount &p_mount, LookEnvironment &r_en
 	}
 }
 
-// INFERRED: an area weighs 1 inside its shape, falling linearly to 0 at ProximityDistance outside it.
-// Settle: a retail crossing of an area edge.
+// SOURCE: notes R17-VE-blend R5 and its checker: an area weighs max(0, 1 - d / ProximityDistance), d the camera's
+// distance to its box or polygon, 0 inside.
 float look_area_weight(const LookArea &p_area, const LookVec3 &p_position) {
+	if (p_area.everywhere) {
+		return p_area.visibility;
+	}
 	return core::level::area_fade(
 			core::level::AreaFadeCurve::LinearAmplitude, p_area.volume.distance(p_position), p_area.fade);
 }
@@ -1020,8 +983,9 @@ LookFrame look_frame_of(const LookEnvState &p_s) {
 		const float az = p_rotation_x * kPi / 180.0f, el = p_rotation_y * kPi / 180.0f;
 		return LookVec3{ std::sin(az) * std::cos(el), std::sin(el), std::cos(az) * std::cos(el) };
 	};
-	const float el = p_s.sun_rotation_y * kPi / 180.0f;
-	const LookVec3 to_sun = toward(p_s.sun_rotation_x, p_s.sun_rotation_y);
+	const float rotation_y = std::clamp(p_s.sun_rotation_y, 0.0f, kSunRotationYMax);
+	const float el = rotation_y * kPi / 180.0f;
+	const LookVec3 to_sun = toward(p_s.sun_rotation_x, rotation_y);
 	f.sun_direction = { -to_sun[0], -to_sun[1], -to_sun[2] };
 	if (p_s.enlighten) {
 		f.sun_lobe = { to_sun, p_s.skybox_sun, p_s.skybox_sun_size };
@@ -1049,8 +1013,7 @@ LookFrame look_frame_of(const LookEnvState &p_s) {
 	// WorldRenderSettings.OutdoorSkyLightEnable is on by default and no level data overrides it.
 	f.hemisphere_top = p_s.light ? p_s.outdoor_sky : LookVec3{};
 	f.hemisphere_bottom = p_s.light ? p_s.outdoor_ground : LookVec3{};
-	f.hemisphere_direction =
-			look_hemisphere_direction(p_s.sun_rotation_x, p_s.sun_rotation_y, p_s.sky_light_angle_factor);
+	f.hemisphere_direction = look_hemisphere_direction(p_s.sun_rotation_x, rotation_y, p_s.sky_light_angle_factor);
 	// STAND-IN: the ambient is an unoccluded hemisphere, the sky box's (else OutdoorLight's, then counted twice in the
 	// hemisphere light pass) sky and ground colours, mean at the horizon. Settle: Enlighten's data decoded.
 	const LookVec3 sky = p_s.enlighten && max3(p_s.sky_color) > 1e-6f ? p_s.sky_color : p_s.outdoor_sky;
@@ -1127,12 +1090,12 @@ LookFrame look_frame(
 	LookEnvState s = p_env.base;
 	for (const LookArea &a : p_env.areas) {
 		const float w = look_area_weight(a, p_position);
-		if (w > 0.0f) {
+		if (w > kBlendSkip) {
 			blend_state(s, a.state, w);
 		}
 	}
 	for (const LookLogicWeight &l : p_logic) {
-		if (l.index < p_env.logic.size() && l.weight > 0.0f) {
+		if (l.index < p_env.logic.size() && l.weight > kBlendSkip) {
 			blend_state(s, p_env.logic[l.index].state, std::fmin(l.weight, 1.0f));
 		}
 	}
