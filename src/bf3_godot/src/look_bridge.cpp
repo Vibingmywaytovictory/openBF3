@@ -656,6 +656,10 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 			environment_->set_glow_level(int32_t(level), glow.levels[level]);
 		}
 		environment_->set_glow_map(tint_texture(glow.tint));
+		if (first) {
+			UtilityFunctions::print(to_godot(core::fmt("[look] bloom %s at %.3f %.3f %.3f", glow.on ? "on" : "off",
+					double(p_f.bloom[0]), double(p_f.bloom[1]), double(p_f.bloom[2]))));
+		}
 		s.bloom = p_f.bloom;
 	}
 
@@ -747,7 +751,7 @@ void LookBridge::apply_sky(const render::LookSkyPass &p_pass, bool p_first) {
 		sky_material_->set_shader_parameter(
 				to_godot("cloud_tint" + slot), Vector4(l.color[0], l.color[1], l.color[2], l.ambient));
 	}
-	if (p_first || sky_layers_ != layers || sky_sun_ != sun) {
+	if (p_first || sky_layers_ != layers || sky_sun_ != sun || sky_mask_ != mask) {
 		UtilityFunctions::print(to_godot(core::fmt("[look] sky sun disc %s (size %.4f), %d cloud layer(s)%s",
 				sun ? "on" : "off", double(p_pass.sun_size), int(layers), mask.is_valid() ? " under the mask" : "")));
 	}

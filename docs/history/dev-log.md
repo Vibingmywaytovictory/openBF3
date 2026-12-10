@@ -4218,3 +4218,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Tests: godot.sun_light compares the same camera with the sun ahead and behind with the cloud shadows off, as they scroll between its two runs.
 * Look: the sky draws BF3's sun disc (SunSize, SunScale) and up to two cloud layers on the 6,371 km shell, lit toward the sun and masked, outside the radiance pass.
 * Look: the blended Vignette and the film grain (the VE block, else the global grain at 0.005) are drawn over the tonemapped frame under the HUD.
+* Tests: godot.look_environment.metro, .mp007 and .mp003 (window) read the look's AO, bloom, cloud-shadow and sky lines on Metro, MP_007 and MP_003 and keep their captures.
