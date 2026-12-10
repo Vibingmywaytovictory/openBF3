@@ -2677,4 +2677,95 @@ TEST_SUITE("host-trees") {
 		const core::SnapshotDiff diff = core::diff_snapshots(m.before, m.reader.snapshot());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 	}
+
+	// SOURCE: notes R17-VG-hinge H1 to H3 and its checker: a treelinden_l_01 broken at node 3 (ConstraintStemB1, below
+	// node 4) holds its falling box on a ball socket at (0, -h - 0.15 s, 0) in the box, with twist held to 0.1 rad.
+	TEST_CASE("host.trees.replicate: a treelinden_l_01 broken at node 3 swings about R17-VG-hinge's ball socket, its "
+			  "twist held to 0.1 rad, takes no second stem break and lets go when uprooted") {
+		namespace gp = core::gameplay;
+		test::Mounted m;
+		if (!test::open_or_skip(m)) {
+			return;
+		}
+		const BeechLevel level = load_mp007_trees(m);
+		auto trees = std::make_shared<const render::LevelTrees>(level.trees);
+		std::optional<size_t> linden;
+		for (size_t t = 0; t < trees->trees.size() && !linden; ++t) {
+			const core::level::PlacedObject &o = level.world->objects[trees->objects[t]];
+			const std::string name =
+					core::to_lower_ascii(level.loaded->db().name_of(o.entity.partition().guid()).value_or(""));
+			if (name.substr(name.rfind('/') + 1) == "treelinden_l_01") {
+				linden = t;
+			}
+		}
+		REQUIRE(linden);
+		const gp::TreePlacement &placed = trees->trees[*linden];
+		const TreeRig &rig = *trees->rigs[placed.rig];
+		const gp::TreeBreakData &data = *trees->breaks[placed.rig];
+		REQUIRE(data.constraint_stem_b1);
+		const Vec3 at = placed.transform.trans;
+		std::vector<sim::StaticTriangle> floor;
+		sim_world_test::add_floor(floor, at.x - 60.0f, at.z - 60.0f, at.x + 60.0f, at.z + 60.0f, at.y - 0.6f);
+		core::Result<std::shared_ptr<const sim::StaticWorldShapes>> shapes = sim::build_static_world(floor);
+		REQUIRE(shapes.ok());
+		host::ServerTrees server;
+		REQUIRE(server.configure(trees, *shapes, 1).ok());
+		// WHY: the hit lies 0.4 of the way from node 3 to node 6, nearer node 3, the short-base node it breaks.
+		const Vec3 high = placed.transform.transform_point(
+				vec::add(rig.rest[3].trans, vec::scale(vec::sub(rig.rest[6].trans, rig.rest[3].trans), 0.4f)));
+		const std::optional<gp::TreeBreak> broke =
+				server.hit(*linden, gp::TreeImpact{ high, Vec3{ 1.0f, 0.0f, 0.0f }, 10.0f, 10000.0f, true });
+		REQUIRE(broke);
+		REQUIRE(broke->node == 3);
+		const gp::TreeBreakParts parts =
+				gp::tree_break_parts(rig, data, placed.transform, 3, server.damage(*linden)->nodes());
+		REQUIRE(parts.hinge);
+		const float s = placed.transform.axis_scales().x;
+		const Vec3 local{ 0.0f, -parts.falling.half_extents.y - gp::kTreeHingePartBase * s, 0.0f };
+		const Vec3 pivot = parts.falling.frame.transform_point(local);
+		const std::optional<sim::TreePartPose> first = server.node_pose(*linden, 3);
+		REQUIRE(first);
+		const std::array<float, 4> q0 = first->rotation;
+		float peak = 0.0f, drift = 0.0f, twist = 0.0f, tilt = 0.0f;
+		for (sim::Tick tick = 1; tick <= 600; ++tick) {
+			server.step(tick);
+			const std::optional<sim::TreePartPose> p = server.node_pose(*linden, 3);
+			REQUIRE(p);
+			const core::Transform pose = core::Transform::from_rotation_translation(p->rotation, p->position);
+			const float off = vec::length(vec::sub(pose.transform_point(local), pivot));
+			peak = std::max(peak, off);
+			drift = tick > 540 ? std::max(drift, off) : drift;
+			const std::array<float, 4> &q = p->rotation;
+			const float ry = q[3] * -q0[1] + q[1] * q0[3] + q[2] * -q0[0] - q[0] * -q0[2];
+			const float rw = q[3] * q0[3] + q[0] * q0[0] + q[1] * q0[1] + q[2] * q0[2];
+			float angle = 2.0f * std::atan2(ry, rw);
+			angle = angle > 3.14159265f ? angle - 6.2831853f : angle < -3.14159265f ? angle + 6.2831853f : angle;
+			twist = std::max(twist, std::fabs(angle));
+			tilt = std::acos(std::clamp(vec::normalize(pose.up).y, -1.0f, 1.0f)) / core::kDegToRadF;
+		}
+		std::printf("host.trees.replicate: treelinden_l_01 %zu (scale %.2f) broken at node 3, box half length %.2f: "
+					"the pivot moved at most %.3f m, %.4f m in the last 2 s, the twist reached %.3f rad, the piece "
+					"tilts %.0f "
+					"degrees\n",
+				*linden, double(s), double(parts.falling.half_extents.y), double(peak), double(drift), double(twist),
+				double(tilt));
+		CHECK(peak < 0.1f);
+		CHECK(drift < 0.01f);
+		CHECK(twist <= 0.11f);
+		CHECK(tilt > 30.0f);
+		CHECK_FALSE(server.hit(*linden, gp::TreeImpact{ high, Vec3{ 1.0f, 0.0f, 0.0f }, 10.0f, 10000.0f, true }));
+		// SOURCE: notes R17-VG-hinge H6 and its checker: uprooting releases the hinge.
+		CHECK(server.hinged(*linden));
+		sim::VehicleObjectContact root;
+		root.box = uint32_t(*linden);
+		root.point = vec::add(at, Vec3{ 0.0f, 0.3f, 0.0f });
+		root.velocity = Vec3{ 0.0f, 0.0f, 3.0f };
+		root.mass = 60000.0f;
+		REQUIRE(server.stump(*linden));
+		server.collide(std::span<const sim::VehicleObjectContact>(&root, 1));
+		CHECK(!server.stump(*linden));
+		CHECK(!server.hinged(*linden));
+		const core::SnapshotDiff diff = core::diff_snapshots(m.before, m.reader.snapshot());
+		CHECK_MESSAGE(diff.clean(), diff.summary());
+	}
 }

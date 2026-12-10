@@ -4246,3 +4246,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Tests: logic.effects' light case checks that all 62 of Caspian's placed lights bind to client logic nodes.
 * FX: the clip-scale, emitter-cull and ZOcclusionLookup stand-ins name what settles them in notes R17-FX-quads (Q4, Q6, Q3).
 * Render: placed_decals.cpp takes its decal box inverse and point mapping from core::Transform::from_axes, inverse() and transform_point instead of its own copy.
+* Trees: a hinged stem break (ConstraintStemB1, node below 4) holds its falling box on R17-VG-hinge's joint in `sim::TreePartWorld` (ball socket at the pivot, twist held to +-0.1 rad, cone free), released by an uproot; the planes limit waits on its sign.

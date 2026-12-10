@@ -62,6 +62,7 @@ public:
 	std::optional<sim::TreePartPose> node_pose(size_t p_tree, uint32_t p_node) const;
 	const std::shared_ptr<sim::StaticDrops> &drops() const { return drops_; }
 	bool stump(size_t p_tree) const;
+	bool hinged(size_t p_tree) const;
 	bool moving() const;
 	const ServerTreeStats &stats() const { return stats_; }
 
@@ -75,6 +76,7 @@ private:
 		bool ripped = false;
 		bool settled = false;
 		bool moved = false;
+		bool hinged = false;
 	};
 	struct Viewer {
 		uint32_t sent = 0;

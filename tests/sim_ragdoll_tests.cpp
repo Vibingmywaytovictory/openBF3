@@ -253,4 +253,74 @@ TEST_SUITE("sim-tree-parts") {
 		world.remove_mover(7);
 		CHECK(!world.set_mover(8, nullptr, mover).ok());
 	}
+
+	// SOURCE: notes R17-VG-hinge H2 to H4 and its checker: a ball socket at the box's lower end, twist held to +-0.1
+	// rad about the world's up, the cone free, released only on demand.
+	TEST_CASE(
+			"sim.tree_parts: R17-VG-hinge's joint holds a pushed box on its pivot with its twist held, and a released "
+			"box falls free") {
+		std::vector<StaticTriangle> ground;
+		add_floor(ground, -200.0f, -200.0f, 200.0f, 200.0f, 0.0f);
+		core::Result<std::shared_ptr<const StaticWorldShapes>> shapes = build_static_world(ground);
+		REQUIRE(shapes.ok());
+		core::Result<std::unique_ptr<TreePartWorld>> made = TreePartWorld::create(*shapes);
+		REQUIRE(made.ok());
+		TreePartWorld &world = **made;
+		TreePartSpec box;
+		box.frame.trans = Vec3{ 0.0f, 1.0f + 3.0f, 0.0f };
+		box.half_extents = Vec3{ 0.1f, 3.0f, 0.1f };
+		box.mass = 400.0f;
+		box.centre_of_mass = Vec3{ 0.0f, -0.7f * 3.0f, 0.0f };
+		box.max_angular_velocity = 4.0f / 3.0f;
+		box.linear_damping = 0.05f;
+		box.angular_damping = 0.85f;
+		box.simulated = true;
+		REQUIRE(world.add(1, box).ok());
+		TreePartHinge hinge;
+		hinge.pivot = Vec3{ 0.0f, 0.85f, 0.0f };
+		hinge.twist_min = -0.1f;
+		hinge.twist_max = 0.1f;
+		hinge.cone_max = 3.14f;
+		REQUIRE(world.hinge(1, hinge).ok());
+		CHECK(!world.hinge(1, hinge).ok());
+		CHECK(!world.hinge(9, hinge).ok());
+		CHECK(world.hinged(1));
+		world.push(1, Vec3{ 4000.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 6.0f, 0.3f });
+		const Vec3 local{ 0.0f, -3.15f, 0.0f };
+		float peak = 0.0f, drift = 0.0f, twist = 0.0f, tilt = 0.0f;
+		for (int k = 0; k < 600; ++k) {
+			REQUIRE(world.step(1.0f / 60.0f).ok());
+			const std::optional<TreePartPose> p = world.pose(1);
+			REQUIRE(p);
+			const core::Transform t = core::Transform::from_rotation_translation(p->rotation, p->position);
+			const float off = core::vec::length(core::vec::sub(t.transform_point(local), hinge.pivot));
+			peak = std::max(peak, off);
+			drift = k >= 480 ? std::max(drift, off) : drift;
+			const float angle = 2.0f * std::atan2(p->rotation[1], p->rotation[3]);
+			twist = std::max(twist, std::fabs(angle));
+			tilt = std::acos(std::clamp(t.up.y, -1.0f, 1.0f)) * 57.29578f;
+		}
+		std::printf("sim.tree_parts: the hinged box tilted %.0f degrees, its pivot moved at most %.4f m, %.4f m in the "
+					"last 2 s, its twist reached %.3f rad\n",
+				double(tilt), double(peak), double(drift), double(twist));
+		CHECK(peak < 0.1f);
+		CHECK(drift < 0.01f);
+		CHECK(twist <= 0.11f);
+		CHECK(tilt > 60.0f);
+		world.release(1);
+		CHECK(!world.hinged(1));
+		world.push(1, Vec3{ 0.0f, 8000.0f, 0.0f }, world.pose(1)->position);
+		for (int k = 0; k < 30; ++k) {
+			REQUIRE(world.step(1.0f / 60.0f).ok());
+		}
+		const core::Transform freed =
+				core::Transform::from_rotation_translation(world.pose(1)->rotation, world.pose(1)->position);
+		CHECK(core::vec::length(core::vec::sub(freed.transform_point(local), hinge.pivot)) > 0.5f);
+		REQUIRE(world.add(2, box).ok());
+		REQUIRE(world.hinge(2, hinge).ok());
+		world.remove(2);
+		CHECK(!world.hinged(2));
+		CHECK(!world.has(2));
+		REQUIRE(world.step(1.0f / 60.0f).ok());
+	}
 }

@@ -362,6 +362,26 @@ TreeBreakParts tree_break_parts(const TreeRig &p_rig, const TreeBreakData &p_dat
 	return out;
 }
 
+// SOURCE: notes R17-VG-hinge H2 and H3 and its checker: the joint holds the falling box at (0, -h - 0.15 s, 0); its
+// twist axis is the world's up, its plane axis the world's +X, its planes limits rad(FallDirectionStart/End).
+std::optional<TreeHinge> tree_break_hinge(
+		const TreeBreakParts &p_parts, const TreeBreakData &p_data, const level::LevelTransform &p_placement) {
+	if (!p_parts.hinge) {
+		return std::nullopt;
+	}
+	const float s = placed_scale(p_placement);
+	TreeHinge out;
+	out.pivot = p_parts.falling.frame.transform_point(
+			Vec3{ 0.0f, -p_parts.falling.half_extents.y - kTreeHingePartBase * s, 0.0f });
+	out.twist_min = -0.5f * kTreeHingeTwistRange;
+	out.twist_max = 0.5f * kTreeHingeTwistRange;
+	out.cone_max = kTreeHingeConeMax;
+	// SOURCE: notes R17-VG-hinge checker: degrees become radians through a double pi / 180.
+	out.planes_min = float(double(p_data.fall_direction_start) * kDegToRad);
+	out.planes_max = float(double(p_data.fall_direction_end) * kDegToRad);
+	return out;
+}
+
 // SOURCE: notes R15-VG-split S4d: the lower piece from the old base to the tip of the joint's bone, the upper from the
 // joint to the top stem bone's tip, each 200 with spin and stem damping, no centre-of-mass shift and no hinge.
 TreeSplitParts tree_split_parts(const TreeRig &p_rig, const TreeBreakData &p_data,

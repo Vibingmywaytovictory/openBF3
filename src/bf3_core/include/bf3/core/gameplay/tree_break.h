@@ -54,6 +54,10 @@ inline constexpr float kTreePartAngularLow = 0.7f;
 inline constexpr float kTreePartAngularHigh = 3.0f;
 inline constexpr float kTreePartMassShift = 0.4f;
 inline constexpr float kTreeHingePartMassShift = 0.7f;
+// SOURCE: notes R17-VG-hinge H3 and its checker: the ragdoll constraint's twist range 0.2 rad, held to +-0.1, and its
+// cone maximum 3.14 rad.
+inline constexpr float kTreeHingeTwistRange = 0.2f;
+inline constexpr float kTreeHingeConeMax = 3.14f;
 // SOURCE: notes R13-VG-nodes N6 checker: a collision splits or rips a falling piece only above M 3, and a rip needs
 // a body of 0.01 or more and fewer than 5 stem positions above the piece.
 inline constexpr float kTreeSplitMagnitude = 3.0f;
@@ -158,6 +162,20 @@ bool tree_break_hinged(
 
 TreeBreakParts tree_break_parts(const TreeRig &p_rig, const TreeBreakData &p_data,
 		const level::LevelTransform &p_placement, uint32_t p_node, std::span<const uint8_t> p_nodes);
+
+struct TreeHinge {
+	Vec3 pivot;
+	Vec3 twist_axis{ 0.0f, 1.0f, 0.0f };
+	Vec3 plane_axis{ 1.0f, 0.0f, 0.0f };
+	float twist_min = 0.0f;
+	float twist_max = 0.0f;
+	float cone_max = 0.0f;
+	float planes_min = 0.0f;
+	float planes_max = 0.0f;
+};
+
+std::optional<TreeHinge> tree_break_hinge(
+		const TreeBreakParts &p_parts, const TreeBreakData &p_data, const level::LevelTransform &p_placement);
 
 struct TreeSplitParts {
 	TreeBreakParts lower;

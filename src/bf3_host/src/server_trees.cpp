@@ -386,6 +386,11 @@ bool ServerTrees::stump(size_t p_tree) const {
 	return p_tree < stumps_.size() && stumps_[p_tree].has_value();
 }
 
+bool ServerTrees::hinged(size_t p_tree) const {
+	return std::any_of(entries_.begin(), entries_.end(),
+			[&](const Entry &p_e) { return p_e.tree == p_tree && p_e.hinged && parts_->hinged(p_e.part); });
+}
+
 // SOURCE: notes R15-VG-split S1b, S1d to S1f: a break drops the tree's own body, rebuilds the never-simulated stump and
 // adds the falling box, which takes the break impulse at the hit point.
 std::optional<gp::TreeBreak> ServerTrees::hit(size_t p_tree, const gp::TreeImpact &p_impact) {
@@ -405,13 +410,25 @@ std::optional<gp::TreeBreak> ServerTrees::hit(size_t p_tree, const gp::TreeImpac
 	clear_stump(p_tree);
 	place_stump(p_tree, parts.stump);
 	const uint32_t id = next_part_++;
-	// STAND-IN: a hinged break's falling box has no hinge constraint and falls freely. Settle: the constraint's type,
-	// axis and its 3.14, 0.2 and fall-direction angles (notes R15-VG-split S1g).
 	if (!parts_->add(id, spec(parts.falling)).ok()) {
 		++stats_.part_failures;
 	}
+	// SOURCE: notes R17-VG-hinge H1 and its checker: the hinge is made after the falling part and before the impulse.
+	bool hinged = false;
+	if (const std::optional<gp::TreeHinge> h = gp::tree_break_hinge(parts, tree.data(), tree.placement())) {
+		sim::TreePartHinge joint;
+		joint.pivot = h->pivot;
+		joint.twist_axis = h->twist_axis;
+		joint.plane_axis = h->plane_axis;
+		joint.twist_min = h->twist_min;
+		joint.twist_max = h->twist_max;
+		joint.cone_max = h->cone_max;
+		hinged = parts_->hinge(id, joint).ok();
+		stats_.part_failures += hinged ? 0 : 1;
+	}
 	parts_->push(id, b->impulse, b->point);
 	entries_.push_back(Entry{ p_tree, b->node, id, parts });
+	entries_.back().hinged = hinged;
 	wires_.push_back(net::TreeBreakWire{ object, uint8_t(b->node), net::TreeBreakKind::Break, b->point, b->impulse });
 	return b;
 }
@@ -491,6 +508,7 @@ void ServerTrees::split(size_t p_entry, uint32_t p_joint, const sim::Vec3 &p_poi
 void ServerTrees::rip(size_t p_entry, bool p_collision) {
 	Entry &e = entries_[p_entry];
 	e.ripped = true;
+	e.hinged = false;
 	parts_->remove(e.part);
 	++stats_.rips;
 	stats_.collision_rips += p_collision ? 1 : 0;
@@ -505,6 +523,13 @@ void ServerTrees::rip(size_t p_entry, bool p_collision) {
 void ServerTrees::uproot(size_t p_tree, const sim::Vec3 &p_point) {
 	if (!damage_[p_tree]->uproot()) {
 		return;
+	}
+	// SOURCE: notes R17-VG-hinge H6 and its checker: uprooting releases the hinge.
+	for (Entry &e : entries_) {
+		if (e.tree == p_tree && e.hinged) {
+			parts_->release(e.part);
+			e.hinged = false;
+		}
 	}
 	clear_stump(p_tree);
 	++stats_.uproots;

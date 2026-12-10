@@ -32,6 +32,15 @@ struct TreePartSpec {
 	bool simulated = false;
 };
 
+struct TreePartHinge {
+	Vec3 pivot{};
+	Vec3 twist_axis{ 0.0f, 1.0f, 0.0f };
+	Vec3 plane_axis{ 1.0f, 0.0f, 0.0f };
+	float twist_min = 0.0f;
+	float twist_max = 0.0f;
+	float cone_max = 0.0f;
+};
+
 struct TreePartPose {
 	Vec3 position{};
 	std::array<float, 4> rotation{ 0.0f, 0.0f, 0.0f, 1.0f };
@@ -74,6 +83,9 @@ public:
 
 	core::Status add(uint32_t p_id, const TreePartSpec &p_spec);
 	void push(uint32_t p_id, const Vec3 &p_impulse, const Vec3 &p_point);
+	core::Status hinge(uint32_t p_id, const TreePartHinge &p_hinge);
+	void release(uint32_t p_id);
+	bool hinged(uint32_t p_id) const;
 	bool has(uint32_t p_id) const;
 	void remove(uint32_t p_id);
 	size_t count() const;

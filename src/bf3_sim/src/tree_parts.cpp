@@ -13,6 +13,7 @@
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
+#include <Jolt/Physics/Constraints/SixDOFConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
 #include <algorithm>
@@ -134,6 +135,7 @@ struct TreePartWorld::Impl {
 	std::unique_ptr<JPH::JobSystemSingleThreaded> jobs;
 	std::unique_ptr<JPH::PhysicsSystem> system;
 	std::unordered_map<uint32_t, JPH::BodyID> parts;
+	std::unordered_map<uint32_t, JPH::Ref<JPH::Constraint>> hinges;
 	std::map<uint32_t, JPH::BodyID> movers;
 	std::map<const VehicleModel *, JPH::RefConst<JPH::Shape>> mover_shapes;
 	std::shared_ptr<const StaticDrops> drops;
@@ -147,6 +149,10 @@ TreePartWorld::~TreePartWorld() {
 	if (impl_ == nullptr || impl_->system == nullptr) {
 		return;
 	}
+	for (const auto &[id, hinge] : impl_->hinges) {
+		impl_->system->RemoveConstraint(hinge.GetPtr());
+	}
+	impl_->hinges.clear();
 	JPH::BodyInterface &bi = impl_->system->GetBodyInterfaceNoLock();
 	for (const auto &[id, body] : impl_->parts) {
 		bi.RemoveBody(body);
@@ -277,14 +283,70 @@ void TreePartWorld::push(uint32_t p_id, const Vec3 &p_impulse, const Vec3 &p_poi
 	}
 }
 
+// SOURCE: notes R17-VG-hinge H2 to H4 and its checker: a ragdoll constraint between the world and the part, a ball
+// socket at the pivot with the twist and cone limits about axes fixed in the world when it is made, no friction.
+// STAND-IN: the planes limit (FallDirectionStart/End about the plane axis) is not applied. Settle: the sign of
+// Havok's planes angle, which side of the world's Y-Z plane it keeps (notes R17-VG-hinge Not found).
+// STAND-IN: Jolt's position correction stands in for the limits' tau 0.8, and the 0.9 inertia stabilisation is not
+// run. Settle: the stabilisation's formula (notes R17-VG-hinge Not found).
+core::Status TreePartWorld::hinge(uint32_t p_id, const TreePartHinge &p_hinge) {
+	Impl &w = *impl_;
+	const auto it = w.parts.find(p_id);
+	if (it == w.parts.end() || w.hinges.contains(p_id)) {
+		return core::make_error("tree part world: part " + std::to_string(p_id) + " cannot take a hinge");
+	}
+	JPH::SixDOFConstraintSettings c;
+	c.mSpace = JPH::EConstraintSpace::WorldSpace;
+	c.mPosition1 = c.mPosition2 = JPH::RVec3(to_jolt(p_hinge.pivot));
+	c.mAxisX1 = c.mAxisX2 = to_jolt(p_hinge.twist_axis).Normalized();
+	c.mAxisY1 = c.mAxisY2 = to_jolt(p_hinge.plane_axis).Normalized();
+	for (const JPH::SixDOFConstraintSettings::EAxis axis : { JPH::SixDOFConstraintSettings::TranslationX,
+				 JPH::SixDOFConstraintSettings::TranslationY, JPH::SixDOFConstraintSettings::TranslationZ }) {
+		c.MakeFixedAxis(axis);
+	}
+	c.SetLimitedAxis(JPH::SixDOFConstraintSettings::RotationX, p_hinge.twist_min, p_hinge.twist_max);
+	c.SetLimitedAxis(JPH::SixDOFConstraintSettings::RotationY, -p_hinge.cone_max, p_hinge.cone_max);
+	c.SetLimitedAxis(JPH::SixDOFConstraintSettings::RotationZ, -p_hinge.cone_max, p_hinge.cone_max);
+	JPH::BodyLockWrite lock(w.system->GetBodyLockInterfaceNoLock(), it->second);
+	if (!lock.Succeeded()) {
+		return core::make_error("tree part world: part " + std::to_string(p_id) + " is not locked");
+	}
+	JPH::Ref<JPH::Constraint> made = c.Create(JPH::Body::sFixedToWorld, lock.GetBody());
+	w.system->AddConstraint(made.GetPtr());
+	w.hinges.emplace(p_id, made);
+	return core::Status::success();
+}
+
+void TreePartWorld::release(uint32_t p_id) {
+	const auto it = impl_->hinges.find(p_id);
+	if (it == impl_->hinges.end()) {
+		return;
+	}
+	impl_->system->RemoveConstraint(it->second.GetPtr());
+	impl_->hinges.erase(it);
+	if (const auto part = impl_->parts.find(p_id); part != impl_->parts.end()) {
+		impl_->system->GetBodyInterfaceNoLock().ActivateBody(part->second);
+	}
+}
+
+bool TreePartWorld::hinged(uint32_t p_id) const {
+	return impl_->hinges.contains(p_id);
+}
+
 bool TreePartWorld::has(uint32_t p_id) const {
 	return impl_->parts.contains(p_id);
 }
 
+// INFERRED: a removed part's hinge goes with it, as the rip removes the body but not the joint object. Settle: notes
+// R17-VG-hinge (Havok dropping a constraint whose body left the world).
 void TreePartWorld::remove(uint32_t p_id) {
 	const auto it = impl_->parts.find(p_id);
 	if (it == impl_->parts.end()) {
 		return;
+	}
+	if (const auto hinge = impl_->hinges.find(p_id); hinge != impl_->hinges.end()) {
+		impl_->system->RemoveConstraint(hinge->second.GetPtr());
+		impl_->hinges.erase(hinge);
 	}
 	JPH::BodyInterface &bi = impl_->system->GetBodyInterfaceNoLock();
 	bi.RemoveBody(it->second);
