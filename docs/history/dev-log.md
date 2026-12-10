@@ -4255,3 +4255,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Tests: host.trees.game breaks a beech by a real MBT shell laid from the cannon's muzzle onto the ground before it, R15-VG-break-vectors BV2's explosion (M 375, impulse 4000 toward the tree).
 * Tests: host.trees.replicate checks a stepping linden's TreeFallEffect against node 3's place (0.036 m), not only the rest-frame fallback.
 * Trees: the dev tree-hit path asks the ballistics' penetration rule (`passes_static_surface`, R-A4 4), so an M416 round passes MP_007's penetrable beech trunk as in real gunplay (R17-VG-impact I3); the rows break the beech with a dev MBT shell instead.
+* Tests: host.trees.server drives the driver's client of an M1A2 into a beech through the real prediction: its published tree contacts carry the beech at speed, each from a first-time step, none from the replays after a correction.

@@ -9,6 +9,7 @@
 #include "tdm_bot_shared.h"
 #include "tdm_fixture.h"
 #include "vehicles/bot_crew.h"
+#include "vehicles/client_vehicle_prediction.h"
 #include "vehicles/client_vehicles.h"
 #include "vehicles/server_vehicles.h"
 #include "vehicles/vehicle_gunnery.h"
@@ -11508,6 +11509,130 @@ TEST_SUITE("host-trees-server") {
 		CHECK(uproots() == 1);
 		CHECK_FALSE(server.stump(tall->tree));
 		tdm::check_install_unchanged(*level);
+	}
+
+	// SOURCE: notes R17-VG-effects E1 and its checker: a client tree's CollisionEffect comes from physics contacts.
+	TEST_CASE("host.trees.server: the driver's client of an M1A2 driven into an MP_007 beech publishes its predicted "
+			  "hull's contacts with the tree, from each tick it steps for the first time; the replays after a "
+			  "correction publish none") {
+		tdm::TdmLevel *level = tdm::load_conquest_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		const std::shared_ptr<const gp::LevelTrees> &trees = level->shared->trees;
+		const host::LevelVehicles &lv = *level->shared->vehicles;
+		std::optional<uint16_t> spawner;
+		for (size_t s = 0; s < lv.spawners.size() && s < sim::kMaxVehicleSlots && !spawner; ++s) {
+			if (core::to_lower_ascii(lv.kinds[lv.spawners[s].kind].blueprint).find("m1a2") != std::string::npos) {
+				spawner = uint16_t(s);
+			}
+		}
+		REQUIRE(spawner);
+		const host::LevelVehicleKind &kind = lv.kinds[lv.spawners[*spawner].kind];
+		core::Result<std::unique_ptr<sim::CollisionWorld>> made =
+				sim::CollisionWorld::create(level->shared->static_world);
+		REQUIRE(made.ok());
+		const std::optional<TankLane> lane = tank_lane(**made, *trees);
+		REQUIRE(lane);
+		const uint32_t object = uint32_t(trees->objects[lane->tree]);
+		sim::VehicleWorldOptions o;
+		o.max_vehicles = uint32_t(std::min<size_t>(lv.spawners.size(), sim::kMaxVehicleSlots));
+		o.tuning = lv.tuning;
+		core::Result<std::unique_ptr<sim::VehicleWorld>> vw = sim::VehicleWorld::create(level->shared->static_world, o);
+		REQUIRE(vw.ok());
+		sim::VehicleWorld &server = **vw;
+		const sim::VehicleSlot slot(*spawner);
+		sim::StaticHit ground;
+		REQUIRE((*made)->ground_below(add(lane->start, 0.0f, 4.0f, 0.0f), 8.0f, sim::query_mask::kCollision, &ground));
+		const float yaw = std::atan2(lane->along[0], lane->along[2]);
+		sim::VehiclePlacement at;
+		at.position = add(ground.position, 0.0f, 0.3f, 0.0f);
+		at.rotation = { 0.0f, std::sin(0.5f * yaw), 0.0f, std::cos(0.5f * yaw) };
+		REQUIRE(server.add_vehicle(slot, kind.model, at).ok());
+
+		host::ClientVehiclePrediction prediction;
+		REQUIRE(prediction.init(*level->shared).ok());
+		host::ClientVehicles seen;
+		auto frame = std::make_unique<host::PresentationFrame>();
+		constexpr uint8_t kOwnSlot = 3;
+		constexpr sim::Tick kEntry = 60, kLag = 6, kEnd = kEntry + 600;
+		std::map<sim::Tick, sim::Command> sent;
+		std::map<sim::Tick, sim::VehicleState> states;
+		const host::CommandAt command_at = [&](sim::Tick p_tick) -> const sim::Command * {
+			const auto c = sent.find(p_tick);
+			return c != sent.end() ? &c->second : nullptr;
+		};
+		uint64_t published = 0, from_replays = 0, step_mismatches = 0, on_tree = 0, shoves = 0;
+		float fastest = 0.0f;
+		for (sim::Tick c = 1; c <= kEnd; ++c) {
+			sim::Command cmd;
+			cmd.tick = c;
+			cmd.sequence = c;
+			cmd.move_forward = c > kEntry ? sim::kAxisMax : int8_t(0);
+			sent[c] = cmd;
+			const sim::VehicleCommand drive = c > kEntry ? sim::vehicles::driver_command(cmd) : sim::VehicleCommand();
+			REQUIRE(server.step(std::span(&slot, 1), std::span(&drive, 1)).ok());
+			const bool touching = std::any_of(server.object_contacts().begin(), server.object_contacts().end(),
+					[&](const sim::VehicleObjectContact &p_c) { return p_c.object == object; });
+			// WHY: a shove while the hull leans on the trunk makes the client correct and replay its contact ticks.
+			if (touching && shoves < 3 && c % 40u == 0u) {
+				sim::VehicleState s = server.state(slot);
+				s.body.com_position[0] += 0.5f;
+				REQUIRE(server.restore_vehicle_state(
+									  slot, s, sim::vehicle_restore::kBody, sim::ContactCachePolicy::Invalidate)
+								.ok());
+				++shoves;
+			}
+			states[c] = server.state(slot);
+			if (c > kLag && (c - kLag) % 2u == 0u) {
+				const sim::Tick seen_at = c - kLag;
+				net::VehicleStates m;
+				m.server_tick = seen_at;
+				net::VehicleWire w;
+				w.spawner = *spawner;
+				w.generation = 1;
+				w.team = 1;
+				w.seat_count = kind.seats;
+				w.occupants[0] = seen_at >= kEntry ? kOwnSlot : net::kNoVehicleOccupant;
+				w.state = states[seen_at];
+				m.vehicles.push_back(w);
+				seen.receive(net::encode_vehicle_states(m));
+			}
+			prediction.reconcile(seen, kOwnSlot, command_at, c);
+			prediction.publish(*frame);
+			const uint64_t before_step = frame->tree_contact_total;
+			from_replays += before_step - published;
+			prediction.step(cmd);
+			prediction.publish(*frame);
+			uint64_t stepped = 0;
+			for (const sim::VehicleObjectContact &k : prediction.world()->object_contacts()) {
+				stepped += k.box == sim::kNoVehicleBox && k.object != sim::kNoStaticObject ? 1u : 0u;
+			}
+			step_mismatches += frame->tree_contact_total - before_step != stepped ? 1u : 0u;
+			for (uint64_t i = before_step; i < frame->tree_contact_total; ++i) {
+				const host::PresentedTreeContact &k = frame->tree_contacts[i % host::kMaxPresentedTreeContacts];
+				if (k.object == object) {
+					++on_tree;
+					fastest = std::max(fastest, core::vec::length(k.velocity));
+				}
+			}
+			published = frame->tree_contact_total;
+		}
+		host::ClientStats stats;
+		prediction.stats(stats);
+		std::printf("host.trees.server: the predicted M1A2 published %llu static contacts, %llu with beech %zu "
+					"(object %u, fastest %.2f m/s), %llu from replays, %llu ticks whose count differs from the "
+					"step's; %u shoves, %llu corrections\n",
+				(unsigned long long)published, (unsigned long long)on_tree, lane->tree, object, double(fastest),
+				(unsigned long long)from_replays, (unsigned long long)step_mismatches, unsigned(shoves),
+				(unsigned long long)stats.vehicle_corrections);
+		CHECK(on_tree > 0u);
+		CHECK(fastest > 0.1f);
+		CHECK(shoves > 0u);
+		CHECK(stats.vehicle_corrections > 0u);
+		CHECK(from_replays == 0u);
+		CHECK(step_mismatches == 0u);
+		CHECK(stats.vehicle_prediction_failures == 0u);
 	}
 }
 
