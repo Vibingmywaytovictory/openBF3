@@ -2205,6 +2205,12 @@ private:
 				});
 	}
 
+	// INFERRED: a simple-surface program that writes no target 0 leaves its alpha 0 for the fixup to copy.
+	// Settle: the G-buffer clear value of target 0 read.
+	std::string fixup_alpha() const {
+		return outputs_used_.count(kGbufferNormal) != 0 ? "o" + std::to_string(kGbufferNormal) + ".w" : "0.0";
+	}
+
 	bool face_blind() const {
 		return request_.target == ProgramTarget::Deferred && request_.double_sided && !page_normal_ &&
 				std::none_of(ps_.inputs.begin(), ps_.inputs.end(),
@@ -2273,7 +2279,7 @@ uniform float roughness_value = 0.6;
 		if (request_.target == ProgramTarget::Deferred && page_normal_) {
 			return "\tALBEDO = o1.xyz * o1.xyz;\n" + gloss +
 					"\tNORMAL = normalize((VIEW_MATRIX * vec4(o0.xyz * 2.0 - 1.0, 0.0)).xyz);\n" +
-					(probe_ ? light_pass_probe() : std::string()) +
+					(probe_ ? light_pass_probe() + light_pass_probe_sky(fixup_alpha()) : std::string()) +
 					(page_surface() ? surface_light_fragment("NORMAL", false) : std::string());
 		}
 		// SOURCE: notes R15-EN-surfaces S5 and S7, checker C2: target 3 takes the per-pixel normal after normal
@@ -2296,7 +2302,7 @@ uniform float roughness_value = 0.6;
 		if (request_.target == ProgramTarget::Deferred) {
 			return "\tALBEDO = o1.xyz * o1.xyz;\n" + gloss +
 					(translucent_ ? light_pass_translucency("o0.w") : std::string()) +
-					(probe_ ? light_pass_probe() : std::string()) +
+					(probe_ ? light_pass_probe() + light_pass_probe_sky(fixup_alpha()) : std::string()) +
 					R"(	if (has_normal) {
 		NORMAL_MAP = vec3(texture(normal_tex, (normal_uv == 1 ? UV2 : UV) * normal_scale).rg, 1.0);
 	}

@@ -1131,6 +1131,14 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 							envmap_srgb, plan.failures);
 				}
 			}
+			// INFERRED: the light pass's custom envmap is SkyComponentData.CustomEnvmapTexture (notes R17-EN-skyvis C).
+			// Settle: the caller's argument to the custom-envmap bind traced.
+			if (!base.custom_envmap.empty()) {
+				plan.custom_envmap = plan_terrain_texture(
+						*p_options.mount, 0, base.custom_envmap,
+						[&](const std::string &p_name) { return int32_t(builder.texture(p_name, TextureRole::Color)); },
+						envmap_srgb, plan.failures);
+			}
 			if (base.sky) {
 				plan.sky_panorama = sky_texture(base.panorama);
 				plan.sky_panorama_alpha = sky_texture(base.panorama_alpha);

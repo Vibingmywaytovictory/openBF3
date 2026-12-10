@@ -7,6 +7,7 @@
 #include "bf3/core/util/format.h"
 #include "bf3/render/light_pass.h"
 #include "bf3/render/light_probe.h"
+#include "bf3/render/sky_visibility.h"
 
 #include <godot_cpp/classes/camera3d.hpp>
 #include <godot_cpp/classes/camera_attributes_practical.hpp>
@@ -140,6 +141,9 @@ void set_probe(const render::GlobalProbe &p_probe) {
 				double(r[3]));
 		rows += row;
 	}
+	const core::res::Vec4 &o = on ? p_probe.rows[3] : core::res::Vec4{};
+	RenderingServer::get_singleton()->global_shader_parameter_set(
+			to_godot(std::string(render::kShProbeSkyGlobal)), Vector4(o[0], o[1], o[2], o[3]));
 	const std::string from = p_probe.chosen >= 0 && size_t(p_probe.chosen) < p_probe.databases.size()
 			? p_probe.databases[size_t(p_probe.chosen)].partner + " record " + std::to_string(p_probe.record) + " of " +
 					p_probe.probe_set
@@ -197,6 +201,9 @@ void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelSceneP
 		unset_envmap_->create_from_images(faces);
 	}
 	set_probe(plan_->probe);
+	RenderingServer::get_singleton()->global_shader_parameter_set(
+			to_godot(std::string(render::kSkyVisibilityPassGlobal)),
+			plan_->probe.sky_visibility_pass && !debug_off("skyvis") ? 1.0f : 0.0f);
 	sun_ = memnew(DirectionalLight3D);
 	sun_->set_name("Sun");
 	sun_->set_shadow(false);
@@ -298,6 +305,15 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 			sky_bound_[i] = true;
 		}
 	}
+	if (!custom_envmap_bound_ && plan_->custom_envmap.texture >= 0) {
+		const RID texture = p_upload.texture_rid(uint32_t(plan_->custom_envmap.texture));
+		if (texture.is_valid()) {
+			RenderingServer::get_singleton()->global_shader_parameter_set(
+					to_godot(std::string(render::kCustomEnvmapGlobal)), texture);
+			custom_envmap_bound_ = true;
+			sent_.reset();
+		}
+	}
 	apply(render::look_frame(plan_->look_environment, { float(camera.x), float(camera.y), float(camera.z) }, logic_),
 			false);
 	const std::string envmap = applied_ ? applied_->static_envmap : std::string();
@@ -374,6 +390,29 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 					std::string(render::kTranslucencyGlobal).c_str(), double(p_f.translucency[0]),
 					double(p_f.translucency[1]), double(p_f.translucency[2]));
 			UtilityFunctions::print(line);
+		}
+	}
+
+	if (first || moved(s.custom_envmap_scale, p_f.custom_envmap_scale) ||
+			moved(s.custom_envmap_ambient, p_f.custom_envmap_ambient) ||
+			moved(s.sky_visibility_exponent, p_f.sky_visibility_exponent) ||
+			moved(s.sky_envmap_shadow_scale, p_f.sky_envmap_shadow_scale)) {
+		render::EnvmapParams params;
+		params.custom_scale = custom_envmap_bound_ ? p_f.custom_envmap_scale : 0.0f;
+		params.custom_ambient = p_f.custom_envmap_ambient;
+		params.exponent = p_f.sky_visibility_exponent;
+		params.shadow_scale = p_f.sky_envmap_shadow_scale;
+		const std::array<float, 4> g = render::envmap_params_global(params);
+		RenderingServer::get_singleton()->global_shader_parameter_set(
+				to_godot(std::string(render::kEnvmapParamsGlobal)), Vector4(g[0], g[1], g[2], g[3]));
+		s.custom_envmap_scale = p_f.custom_envmap_scale;
+		s.custom_envmap_ambient = p_f.custom_envmap_ambient;
+		s.sky_visibility_exponent = p_f.sky_visibility_exponent;
+		s.sky_envmap_shadow_scale = p_f.sky_envmap_shadow_scale;
+		if (first) {
+			UtilityFunctions::print(to_godot(
+					core::fmt("[look] %s set to %.3f %.3f %.3f %.3f", std::string(render::kEnvmapParamsGlobal).c_str(),
+							double(g[0]), double(g[1]), double(g[2]), double(g[3]))));
 		}
 	}
 

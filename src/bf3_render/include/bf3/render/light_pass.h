@@ -52,6 +52,8 @@ std::string light_pass_probe_head();
 
 std::string light_pass_probe();
 
+std::string light_pass_probe_sky(std::string_view p_target0_alpha);
+
 std::string light_pass_hemisphere();
 
 bool uses_light_pass(std::string_view p_code);

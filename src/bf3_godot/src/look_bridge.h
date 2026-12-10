@@ -68,6 +68,7 @@ private:
 	godot::Ref<Bf3ExposureEffect> exposure_effect_;
 	std::vector<godot::Ref<godot::ImageTexture3D>> luts_;
 	std::array<bool, 3> sky_bound_{};
+	bool custom_envmap_bound_ = false;
 	std::optional<bf3::render::LookFrame> applied_;
 	std::optional<bf3::render::LookFrame> sent_;
 	std::optional<std::string> sky_envmap_;

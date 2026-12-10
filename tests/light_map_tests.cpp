@@ -5,6 +5,7 @@
 #include "bf3/core/thread_pool.h"
 #include "bf3/core/util/text.h"
 #include "bf3/render/light_probe.h"
+#include "bf3/render/sky_visibility.h"
 #include "bf3/render/surface_light.h"
 #include "test_support.h"
 
@@ -293,6 +294,66 @@ TEST_SUITE("render-light-maps-unit") {
 		const std::array<float, 4> clamp = terrain_light_clamp(set);
 		CHECK(clamp[1] == doctest::Approx((512.0f + 0.5f) / 1024.0f));
 		CHECK(clamp[2] == doctest::Approx((256.0f - 0.5f) / 512.0f));
+	}
+}
+
+TEST_SUITE("render-sky-visibility-unit") {
+	TEST_CASE("render.sky_visibility.unit: the stored sky visibility weighs the sky and custom envmaps as notes "
+			  "R17-EN-skyvis's MP_007 vectors") {
+		// SOURCE: notes R17-EN-skyvis data fields and test vectors: MP_007's SkyVisibilityExponent 0.2,
+		// SkyEnvmapShadowScale 0.2, SkyEnvmap8BitTexScale 0.25; v stored in 8 bits.
+		EnvmapParams mp007;
+		mp007.custom_scale = 1.0f;
+		mp007.exponent = 0.2f;
+		mp007.shadow_scale = 0.2f;
+		mp007.envmap_8bit_scale = 0.25f;
+		const struct {
+			const char *pixel;
+			float v;
+			int stored;
+			float p, lit, shadowed, custom;
+		} rows[] = {
+			{ "rock V2", 0.3597f, 92, 0.81555f, 3.26219f, 0.65244f, 0.18445f },
+			{ "bark toward the sun", 0.53684f, 137, 0.88315f, 3.53261f, 0.70652f, 0.11685f },
+			{ "bark away from the sun", 0.55056f, 140, 0.88699f, 3.54795f, 0.70959f, 0.11301f },
+			{ "bark up", 0.97474f, 249, 0.99525f, 3.98100f, 0.79620f, 0.00475f },
+			{ "terrain", 1.0f, 255, 1.0f, 4.0f, 0.8f, 0.0f },
+			{ "global probe up", 1.1547f, 255, 1.0f, 4.0f, 0.8f, 0.0f },
+			{ "leaf", 0.0f, 0, 0.0f, 0.0f, 0.0f, 1.0f },
+		};
+		for (const auto &r : rows) {
+			CAPTURE(r.pixel);
+			const float stored = target2_store(r.v);
+			CHECK(stored == float(r.stored) / 255.0f);
+			const SkyEnvmapWeights lit = sky_envmap_weights(stored, 1.0f, mp007);
+			const SkyEnvmapWeights shadowed = sky_envmap_weights(stored, 0.0f, mp007);
+			CHECK(lit.sky == doctest::Approx(r.lit).epsilon(2e-5));
+			CHECK(shadowed.sky == doctest::Approx(r.shadowed).epsilon(2e-5));
+			CHECK(lit.custom == doctest::Approx(r.custom).epsilon(1e-4));
+			CHECK(1.0f - lit.custom == doctest::Approx(r.p).epsilon(2e-5));
+		}
+		// SOURCE: notes R17-EN-skyvis W2 and R15-EN-object-probe TV1: the tree's probe O row gives the bark rows' v.
+		const core::res::EnlightenProbe tree{ { { 0.015073f, 0.051068f, -0.017849f, 0.163200f },
+				{ 0.007019f, 0.046625f, 0.013033f, 0.176967f }, { 0.002438f, 0.082656f, 0.042652f, 0.139988f },
+				{ -0.010646f, 0.431044f, -0.000943f, 0.543700f } } };
+		CHECK(probe_sky_visibility(tree, { 0.7071f, 0.0f, -0.7071f }) == doctest::Approx(0.53684f).epsilon(1e-4));
+		CHECK(probe_sky_visibility(tree, { -0.7071f, 0.0f, 0.7071f }) == doctest::Approx(0.55056f).epsilon(1e-4));
+		CHECK(probe_sky_visibility(tree, { 0.0f, 1.0f, 0.0f }) == doctest::Approx(0.97474f).epsilon(1e-4));
+		// SOURCE: notes R17-EN-skyvis C: the shader constant is (CustomEnvmapScale, CustomEnvmapAmbient,
+		// SkyVisibilityExponent, SkyEnvmapShadowScale).
+		CHECK(envmap_params_global(mp007) == std::array<float, 4>{ 1.0f, 0.0f, 0.2f, 0.2f });
+		const std::string surface = surface_light_fragment(kSurfaceLightNormal, true);
+		CHECK(surface.find(sky_visibility_radiance(
+					  "bf3_sl_v", "bf3_target3(bf3_sl_e) * bf3_sl_w", "bf3_sl_n", "0.0")) != std::string::npos);
+		CHECK(surface_light_map_branch().find(std::string("bf3_sl_v = texture(") + std::string(kLightMapSkyGlobal)) !=
+				std::string::npos);
+		CHECK(surface.find(std::string(kObjectProbeSkyInstance) + " : " + std::string(kShProbeSkyGlobal) +
+					  ", bf3_sl_n1)") != std::string::npos);
+		const std::string radiance = sky_visibility_radiance("v", "e", "n", "k");
+		CHECK(radiance.find("RADIANCE = vec4((e + " + std::string(kEnvmapParamsGlobal) + ".y) * ") !=
+				std::string::npos);
+		CHECK(radiance.find("1.0 - bf3_sv_p);") != std::string::npos);
+		CHECK(radiance.find(std::string(kSkyVisibilityPassGlobal) + " > 0.5") != std::string::npos);
 	}
 }
 

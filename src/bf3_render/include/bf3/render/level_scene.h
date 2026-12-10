@@ -188,6 +188,7 @@ struct LevelScenePlan {
 	LevelTrees trees;
 	int32_t sky_panorama = -1, sky_panorama_alpha = -1, sky_gradient = -1;
 	std::vector<SceneSkyEnvmap> sky_envmaps;
+	SceneTerrainTexture custom_envmap;
 	SceneLightPlan lights;
 };
 

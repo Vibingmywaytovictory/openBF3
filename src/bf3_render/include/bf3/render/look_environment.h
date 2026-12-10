@@ -62,6 +62,9 @@ struct LookEnvState {
 
 	std::string panorama, panorama_alpha, gradient, static_envmap;
 	float static_envmap_scale = 1.0f;
+	std::string custom_envmap;
+	float custom_envmap_scale = 1.0f, custom_envmap_ambient = 0.0f, sky_visibility_exponent = 1.0f;
+	float sky_envmap_8bit_scale = 1.0f, sky_envmap_shadow_scale = 1.0f;
 	float sky_brightness = 1.0f, sky_rotation = 0.0f, uv_min_y = 0.0f, uv_max_y = 1.0f;
 	LookVec3 horizon{ 0.5f, 0.55f, 0.6f };
 	bool horizon_decoded = false;
@@ -159,6 +162,8 @@ struct LookFrame {
 	LookSkyLobe sun_lobe, back_lobe;
 	float sky_brightness = 1.0f, sky_rotation = 0.0f, uv_min_y = 0.0f, uv_max_y = 1.0f;
 	LookVec3 horizon{};
+	float custom_envmap_scale = 1.0f, custom_envmap_ambient = 0.0f, sky_visibility_exponent = 1.0f;
+	float sky_envmap_8bit_scale = 1.0f, sky_envmap_shadow_scale = 1.0f;
 	bool fog = false;
 	float fog_begin = 0.0f, fog_end = 0.0f, fog_density = 0.0f, fog_curve = 1.0f;
 	LookVec3 fog_color{};

@@ -29,7 +29,7 @@ public:
 	bool probes() const { return probes_; }
 
 private:
-	godot::Ref<godot::ImageTexture> luma_, chroma_, direction_, sky_visibility_, tiles_;
+	godot::Ref<godot::ImageTexture> luma_, chroma_, direction_, sky_, tiles_;
 	std::string line_;
 	bool probes_ = false;
 };

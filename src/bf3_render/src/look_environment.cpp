@@ -140,6 +140,7 @@ bool read_component(const EbxResolver &p_db, const EbxInstance &p_c, const std::
 		r_state.sun_specular_scale = number(p_c, "SunSpecularScale").value_or(r_state.sun_specular_scale);
 		r_state.translucency_ambient = number(p_c, "TranslucencyAmbient").value_or(r_state.translucency_ambient);
 		r_state.sun_shadow_height_scale = number(p_c, "SunShadowHeightScale").value_or(r_state.sun_shadow_height_scale);
+		r_state.sky_envmap_shadow_scale = number(p_c, "SkyEnvmapShadowScale").value_or(r_state.sky_envmap_shadow_scale);
 	} else if (p_c.is_a("EnlightenComponentData")) {
 		if (r_state.enlighten || !flag(p_c, "SkyBoxEnable", true)) {
 			return false;
@@ -164,6 +165,12 @@ bool read_component(const EbxResolver &p_db, const EbxInstance &p_c, const std::
 		r_state.gradient = texture_name(p_db, p_c, "SkyGradientTexture");
 		r_state.static_envmap = texture_name(p_db, p_c, "StaticEnvmapTexture");
 		r_state.static_envmap_scale = number(p_c, "StaticEnvmapScale").value_or(r_state.static_envmap_scale);
+		r_state.custom_envmap = texture_name(p_db, p_c, "CustomEnvmapTexture");
+		r_state.custom_envmap_scale = number(p_c, "CustomEnvmapScale").value_or(r_state.custom_envmap_scale);
+		r_state.custom_envmap_ambient = number(p_c, "CustomEnvmapAmbient").value_or(r_state.custom_envmap_ambient);
+		r_state.sky_visibility_exponent =
+				number(p_c, "SkyVisibilityExponent").value_or(r_state.sky_visibility_exponent);
+		r_state.sky_envmap_8bit_scale = number(p_c, "SkyEnvmap8BitTexScale").value_or(r_state.sky_envmap_8bit_scale);
 		r_state.sky_brightness = number(p_c, "BrightnessScale").value_or(1.0f);
 		r_state.sky_rotation = number(p_c, "PanoramicRotation").value_or(0.0f);
 		r_state.uv_min_y = number(p_c, "PanoramicUVMinY").value_or(0.0f);
@@ -407,6 +414,7 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 		r_state.sun_specular_scale = lerp1(r_state.sun_specular_scale, p_a.sun_specular_scale, p_w);
 		r_state.translucency_ambient = lerp1(r_state.translucency_ambient, p_a.translucency_ambient, p_w);
 		r_state.sun_shadow_height_scale = lerp1(r_state.sun_shadow_height_scale, p_a.sun_shadow_height_scale, p_w);
+		r_state.sky_envmap_shadow_scale = lerp1(r_state.sky_envmap_shadow_scale, p_a.sky_envmap_shadow_scale, p_w);
 	}
 	// SOURCE: notes R12-VG-wind W2 and its checker: each wind blends its direction in plain degrees and its strength
 	// by the environment's weight.
@@ -456,7 +464,12 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 			r_state.uv_max_y = p_a.uv_max_y;
 			r_state.sky_rotation = p_a.sky_rotation;
 			r_state.static_envmap = p_a.static_envmap;
+			r_state.custom_envmap = p_a.custom_envmap;
 		}
+		r_state.custom_envmap_scale = lerp1(r_state.custom_envmap_scale, p_a.custom_envmap_scale, p_w);
+		r_state.custom_envmap_ambient = lerp1(r_state.custom_envmap_ambient, p_a.custom_envmap_ambient, p_w);
+		r_state.sky_visibility_exponent = lerp1(r_state.sky_visibility_exponent, p_a.sky_visibility_exponent, p_w);
+		r_state.sky_envmap_8bit_scale = lerp1(r_state.sky_envmap_8bit_scale, p_a.sky_envmap_8bit_scale, p_w);
 		r_state.sky_brightness = lerp1(r_state.sky_brightness, p_a.sky_brightness, p_w);
 		r_state.static_envmap_scale = lerp1(r_state.static_envmap_scale, p_a.static_envmap_scale, p_w);
 		r_state.horizon = lerp3(r_state.horizon, p_a.horizon, p_w);
@@ -1050,6 +1063,11 @@ LookFrame look_frame_of(const LookEnvState &p_s) {
 	f.uv_min_y = p_s.uv_min_y;
 	f.uv_max_y = p_s.uv_max_y;
 	f.horizon = scaled(p_s.horizon, p_s.sky_brightness);
+	f.custom_envmap_scale = p_s.custom_envmap_scale;
+	f.custom_envmap_ambient = p_s.custom_envmap_ambient;
+	f.sky_visibility_exponent = p_s.sky_visibility_exponent;
+	f.sky_envmap_8bit_scale = p_s.sky_envmap_8bit_scale;
+	f.sky_envmap_shadow_scale = p_s.sky_envmap_shadow_scale;
 	// INFERRED: FogDistanceMultiplier divides Start and End. Settle: a retail frame of a level whose multiplier is not 1.
 	// STAND-IN: the fog colour is the horizon tinted toward FogColor at the horizon's level. Settle: BF3's fog shader read.
 	if (p_s.fog && p_s.fog_peak > 0.0f && p_s.fog_end > p_s.fog_start) {

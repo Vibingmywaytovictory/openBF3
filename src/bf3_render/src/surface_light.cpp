@@ -7,6 +7,7 @@
 #include "bf3/render/level_scene.h"
 #include "bf3/render/light_pass.h"
 #include "bf3/render/shader_database.h"
+#include "bf3/render/sky_visibility.h"
 
 #include <algorithm>
 #include <cmath>
@@ -439,12 +440,14 @@ std::string surface_light_head() {
 			std::string(kLightMapLumaGlobal) + " : filter_linear, repeat_disable;\nglobal uniform sampler2D " +
 			std::string(kLightMapChromaGlobal) + " : filter_linear, repeat_disable;\nglobal uniform sampler2D " +
 			std::string(kLightMapDirectionGlobal) + " : filter_linear, repeat_disable;\nglobal uniform sampler2D " +
+			std::string(kLightMapSkyGlobal) + " : filter_linear, repeat_disable;\nglobal uniform sampler2D " +
 			std::string(kTerrainTilesGlobal) + " : filter_nearest, repeat_disable;\nglobal uniform int " +
 			std::string(kTerrainTileCountGlobal) + ";\nglobal uniform vec4 " + std::string(kTerrainLightClampGlobal) +
 			";\ninstance uniform vec4 " + std::string(kObjectProbeInstance[0]) + ";\ninstance uniform vec4 " +
 			std::string(kObjectProbeInstance[1]) + ";\ninstance uniform vec4 " + std::string(kObjectProbeInstance[2]) +
-			";\ninstance uniform vec4 " + std::string(kLightMapUvInstance) + ";\ninstance uniform vec4 " +
-			std::string(kLightMapOffsetInstance) + ";\ninstance uniform vec4 " + std::string(kLightMapClampInstance) +
+			";\ninstance uniform vec4 " + std::string(kObjectProbeSkyInstance) + ";\ninstance uniform vec4 " +
+			std::string(kLightMapUvInstance) + ";\ninstance uniform vec4 " + std::string(kLightMapOffsetInstance) +
+			";\ninstance uniform vec4 " + std::string(kLightMapClampInstance) +
 			";\nvarying vec2 bf3_radiosity_uv;\n"
 			"vec3 bf3_light_map_e(vec2 uv, float facing) {\n"
 			"\tfloat luma = texture(" +
@@ -473,12 +476,17 @@ std::string surface_light_map_branch() {
 			", bf3_sl_uv);\n"
 			"\t\tfloat bf3_sl_f = (0.5 * dot(bf3_sl_n, bf3_sl_d.bgr * 2.0 - 1.0) + 0.5) / max(bf3_sl_d.a, 0.0001);\n"
 			"\t\tbf3_sl_e = bf3_light_map_e(bf3_sl_uv, bf3_sl_f);\n"
+			"\t\tbf3_sl_v = texture(" +
+			std::string(kLightMapSkyGlobal) +
+			", bf3_sl_uv).r;\n"
 			"\t\tbf3_sl_w = 1.0;\n"
 			"\t}\n";
 }
 
 // SOURCE: notes R15-EN-surfaces S3, S5 and S7: a draw with a light-map entry takes the light map, else its object's
 // probe max(0, row . (n, 1)); target 3 is the light pass's whole ambient in the skyVis pass (S10).
+// SOURCE: notes R17-EN-skyvis W1 to W3, checker-confirmed: target 2 .x is the sky-visibility map at the light-map
+// UV, else the probe's O . (n, 1), else 0; target 2 .z is 0, so the custom envmap's red channel.
 // INFERRED: a light-mapped instance's draw whose shader has no LightMap variant takes its probe instead.
 // Settle: such a draw read (notes R15-EN-surfaces checker C1 left it unexamined).
 // INFERRED: terrain-scatter meshes take the global probe (notes R15-EN-object-probe P9; its owner inferred in C13).
@@ -502,12 +510,17 @@ std::string surface_light_fragment(
 			";\n"
 			"\tvec3 bf3_sl_e = max(vec3(dot(bf3_sl_own ? " +
 			r + " : bf3_sh_probe_r, bf3_sl_n1), dot(bf3_sl_own ? " + g +
-			" : bf3_sh_probe_g, bf3_sl_n1), dot(bf3_sl_own ? " + b + " : bf3_sh_probe_b, bf3_sl_n1)), vec3(0.0));\n" +
+			" : bf3_sh_probe_g, bf3_sl_n1), dot(bf3_sl_own ? " + b +
+			" : bf3_sh_probe_b, bf3_sl_n1)), vec3(0.0));\n\tfloat bf3_sl_v = bf3_sl_w * dot(any(notEqual(" +
+			std::string(kObjectProbeSkyInstance) + ", vec4(0.0))) ? " + std::string(kObjectProbeSkyInstance) + " : " +
+			std::string(kShProbeSkyGlobal) + ", bf3_sl_n1);\n" +
 			(!p_light_map ? std::string()
 							: p_light_map_gate.empty() ? surface_light_map_branch()
 													   : "\tif (" + std::string(p_light_map_gate) + ") {\n" +
 									surface_light_map_branch() + "\t}\n") +
-			"\tEMISSION += ALBEDO * bf3_target3(bf3_sl_e) * bf3_sl_w;\n\tIRRADIANCE = vec4(0.0, 0.0, 0.0, bf3_sl_w);\n";
+			"\tEMISSION += ALBEDO * bf3_target3(bf3_sl_e) * bf3_sl_w;\n\tIRRADIANCE = vec4(0.0, 0.0, 0.0, "
+			"bf3_sl_w);\n" +
+			sky_visibility_radiance("bf3_sl_v", "bf3_target3(bf3_sl_e) * bf3_sl_w", "bf3_sl_n", "0.0");
 }
 
 std::string terrain_light_fragment(std::string_view p_world_normal) {

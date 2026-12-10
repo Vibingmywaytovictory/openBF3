@@ -1,5 +1,7 @@
 #include "bf3/render/light_pass.h"
 
+#include "bf3/render/sky_visibility.h"
+
 #include <bit>
 #include <cstdio>
 #include <optional>
@@ -246,8 +248,8 @@ std::string light_pass_translucency_head() {
 
 // SOURCE: notes R5-VG1 7 and R12-VG-leaf L3: albedo x keyColor x TranslucencyAmbient x T, unshadowed, with no N.L or
 // view term, the same on both faces.
-// INFERRED: the skyVis light pass keeps this add, as R15-EN-vectors V5 assumes. Settle: the skyVis translucency
-// variant read (R15-EN-vectors checker C4 did not re-read it).
+// SOURCE: notes R17-EN-skyvis L6, checker-confirmed: the skyVis trans = 1 pass adds it for leaf pixels, with the
+// amount from target 2 .z, the fixup's copy of target 0 .w.
 std::string light_pass_translucency(std::string_view p_amount) {
 	return "\tEMISSION = ALBEDO * " + std::string(kTranslucencyGlobal) + " * clamp(" + std::string(p_amount) +
 			", 0.0, 1.0);\n";
@@ -261,7 +263,7 @@ std::string light_pass_probe_head() {
 	for (std::string_view row : kShProbeGlobals) {
 		head += "global uniform vec4 " + std::string(row) + ";\n";
 	}
-	return head +
+	return head + sky_visibility_head() +
 			"vec3 bf3_target3(vec3 e) {\n"
 			"\tfloat m = ceil(255.0 * min(1.0, max(max(e.r, e.g), max(e.b, 0.000008)) / 8.0)) / 255.0;\n"
 			"\treturn round(clamp(e / 8.0 / m, 0.0, 1.0) * 255.0) / 255.0 * m * 8.0;\n"
@@ -280,6 +282,16 @@ std::string light_pass_probe() {
 			std::string(kShProbeGlobals[0]) + ", bf3_probe_normal), dot(" + std::string(kShProbeGlobals[1]) +
 			", bf3_probe_normal), dot(" + std::string(kShProbeGlobals[2]) +
 			", bf3_probe_normal)), vec3(0.0)));\n\tIRRADIANCE = vec4(0.0, 0.0, 0.0, 1.0);\n";
+}
+
+// SOURCE: notes R17-EN-skyvis W5, checker-confirmed: the fixup writes target 2 = (0, 4/255, target 0 .w, 4/255), so
+// sky visibility 0 and the custom envmap's channel picked by the surface's own target 0 alpha.
+std::string light_pass_probe_sky(std::string_view p_target0_alpha) {
+	return sky_visibility_radiance("0.0",
+			"bf3_target3(max(vec3(dot(" + std::string(kShProbeGlobals[0]) + ", bf3_probe_normal), dot(" +
+					std::string(kShProbeGlobals[1]) + ", bf3_probe_normal), dot(" + std::string(kShProbeGlobals[2]) +
+					", bf3_probe_normal)), vec3(0.0)))",
+			"bf3_probe_normal.xyz", p_target0_alpha);
 }
 
 // SOURCE: notes R5-VG1 7 and R14-EN-probe-vectors rule chain 4: albedo x lerp(GroundColor, SkyColor, 0.5 + 0.5 n.H),

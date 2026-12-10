@@ -21,6 +21,7 @@
 #include "bf3/render/shader_database.h"
 #include "bf3/render/shader_translate.h"
 #include "bf3/render/surface_light.h"
+#include "bf3/render/sky_visibility.h"
 #include "bf3/render/texture_prep.h"
 #include "bf3/render/water.h"
 #include "dxbc_test_support.h"
@@ -1898,6 +1899,12 @@ TEST_SUITE("render-programs") {
 		for (size_t c = 0; c < 3; ++c) {
 			CHECK_MESSAGE(std::fabs(rock[c] - rock_e[c]) <= 1e-4f, "V2 rock E channel ", c);
 		}
+		// SOURCE: notes R15-EN-vectors V2 and R17-EN-skyvis test vectors: the rock pixel's sky visibility 0.3597,
+		// stored as 92 / 255.
+		const float rock_v = sample_light_map(images->sky_visibility, rock_uv[0], rock_uv[1])[0];
+		std::printf("render.programs MP_007 rock sky visibility %.5f\n", double(rock_v));
+		CHECK(std::fabs(rock_v - 0.3597f) <= 1e-4f);
+		CHECK(target2_store(rock_v) == 92.0f / 255.0f);
 		size_t rock_placed = 0, rock_matched = 0;
 		for (const SceneInstancePlan &inst : plan->instances) {
 			if (inst.mesh >= plan->meshes.size() || plan->meshes[inst.mesh].asset != maps.instances.front().mesh) {
