@@ -1644,6 +1644,7 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
     openbf3_cost(godot.logic_effects 1 21)
     openbf3_cost(godot.fx_lights 1 57)
     openbf3_cost(godot.caspian_world 1 20)
+    openbf3_cost(godot.dynamic_probes 1 32)
     openbf3_godot_row(godot.water_run godot_water_run.cmake WINDOW TIMEOUT 240)
     set_tests_properties(godot.water_run PROPERTIES RUN_SERIAL TRUE)
     openbf3_cost(godot.water_run 1 40)
