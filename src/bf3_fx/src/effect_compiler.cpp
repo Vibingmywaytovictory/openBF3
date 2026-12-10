@@ -523,7 +523,8 @@ struct Compile {
 				pp.texture_blend = r.number(s, "TextureBlendValue");
 				texture_info(s, r_e);
 				break;
-			// STAND-IN: the Lookup is carried but quads draw whole (research gap-r2 10). Settle: a note on UpdateClipScaleData.
+			// STAND-IN: the Lookup is carried but quads draw whole (research gap-r2 10). Settle: notes R17-FX-quads Q4
+			// read from the data, not guessed (its index is EfNormTime per the checker).
 			case ProcessorType::UpdateClipScale: {
 				const core::OptionalEbxArray lookup = r.array(s, "Lookup", kMaxClipLookup);
 				if (lookup) {
@@ -677,7 +678,7 @@ struct Compile {
 		l.random_max = r.number(p_s, "PointLightRandomIntensityMax");
 		l.pivot = r.vec3(p_s, "PointLightPivot");
 		// STAND-IN: the five distance and cull fields below are read but not applied; particles draw at any distance.
-		// Settle: build emitter culling.
+		// Settle: notes R17-FX-quads Q6 read, not guessed, then emitter culling built.
 		r_t.max_spawn_distance = r.number(p_s, "MaxSpawnDistance");
 		r_t.visible_after_distance = r.number(p_s, "VisibleAfterDistance");
 		r_t.mesh_culling_distance = r.number(p_s, "MeshCullingDistance");
@@ -689,10 +690,10 @@ struct Compile {
 		r_t.soft_particles_fade = r.number(p_s, "SoftParticlesFadeDistanceMultiplier");
 		r_t.light_multiplier = r.number(p_s, "LightMultiplier");
 		r_t.light_wrap_around = r.number(p_s, "LightWrapAroundFactor");
-		// STAND-IN: these two blend factors and ZOcclusionLookup below are read but not applied.
-		// Settle: build them into the particle lighting.
+		// STAND-IN: these two blend factors are read but not applied. Settle: build them into the particle lighting.
 		r_t.vertex_pixel_lighting_blend = r.number(p_s, "VertexPixelLightingBlendFactor");
 		r_t.global_local_normal_blend = r.number(p_s, "GlobalLocalNormalBlendFactor");
+		// STAND-IN: ZOcclusionLookup is read but not applied. Settle: notes R17-FX-quads Q3 (its consumer not found).
 		if (const core::OptionalEbxArray z = r.array(p_s, "ZOcclusionLookup", kMaxZOcclusionLookup)) {
 			r_t.z_occlusion_lookup.reserve(z->size());
 			for (const EbxValue v : *z) {
