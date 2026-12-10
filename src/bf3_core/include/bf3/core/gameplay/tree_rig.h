@@ -13,6 +13,10 @@
 #include <string_view>
 #include <vector>
 
+namespace bf3::core {
+class EbxResolver;
+}
+
 namespace bf3::core::level {
 class World;
 struct PlacedObject;
@@ -80,6 +84,19 @@ struct TreeBreakData {
 
 Result<TreeBreakData> read_tree_break_data(const EbxInstance &p_tree);
 
+struct TreeEffects {
+	std::string collision;
+	std::string bullet_impact;
+	std::string splash_near;
+	std::string splash_distant;
+	std::string local_wind;
+	std::string stem_rip;
+	std::string tree_fall;
+	std::string ground_impact;
+};
+
+TreeEffects read_tree_effects(const EbxResolver &p_db, const EbxInstance &p_tree);
+
 struct TreePlacement {
 	uint32_t rig = 0;
 	level::LevelTransform transform;
@@ -90,6 +107,7 @@ struct LevelTrees {
 	std::vector<std::shared_ptr<const TreeRig>> rigs;
 	std::vector<EbxInstance> entities;
 	std::vector<std::optional<TreeBreakData>> breaks;
+	std::vector<TreeEffects> effects;
 	std::vector<TreePlacement> trees;
 	std::vector<size_t> objects;
 	std::vector<std::string> failures;
@@ -100,4 +118,5 @@ std::optional<uint32_t> add_level_tree(LevelTrees &r_trees, const level::PlacedO
 
 LevelTrees level_trees(const level::World &p_world);
 
+void read_level_tree_effects(LevelTrees &r_trees, const EbxResolver &p_db);
 }

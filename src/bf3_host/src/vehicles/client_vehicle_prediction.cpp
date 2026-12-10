@@ -298,6 +298,13 @@ void ClientVehiclePrediction::step(const sim::Command &p_command) {
 	if (!advance(command_of(p_command))) {
 		return;
 	}
+	// WHY: only a tick stepped for the first time hands its static-object contacts on, so a replay repeats none.
+	for (const sim::VehicleObjectContact &c : world_->object_contacts()) {
+		if (c.box == sim::kNoVehicleBox && c.object != sim::kNoStaticObject) {
+			contacts_[contact_total_++ % contacts_.size()] =
+					PresentedTreeContact{ c.object, c.point, c.velocity, c.mass };
+		}
+	}
 	keep(p_command.tick);
 	newest_ = p_command.tick;
 	blend_.decay(sim::kTickSeconds);
@@ -325,6 +332,8 @@ std::optional<sim::Vec3> ClientVehiclePrediction::seat_at(sim::Tick p_tick) cons
 }
 
 void ClientVehiclePrediction::publish(PresentationFrame &r_frame) const {
+	r_frame.tree_contact_total = contact_total_;
+	r_frame.tree_contacts = contacts_;
 	if (!driving_) {
 		return;
 	}

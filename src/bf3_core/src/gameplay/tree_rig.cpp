@@ -1,5 +1,6 @@
 #include "bf3/core/gameplay/tree_rig.h"
 
+#include "bf3/core/ebx_db.h"
 #include "bf3/core/level/world.h"
 #include "bf3/core/util/finite.h"
 
@@ -298,4 +299,34 @@ LevelTrees level_trees(const level::World &p_world) {
 	return out;
 }
 
+// SOURCE: notes R17-VG-effects data fields and its checker: the eight EffectBlueprint references of a
+// VegetationTreeEntityData, named by the partition each refers to; a null one spawns nothing.
+TreeEffects read_tree_effects(const EbxResolver &p_db, const EbxInstance &p_tree) {
+	const auto name = [&](std::string_view p_field) {
+		const std::optional<EbxValue> v = p_tree.get(p_field);
+		const std::optional<EbxRef> r = v ? v->as_ref() : std::nullopt;
+		if (!r || r->is_null()) {
+			return std::string();
+		}
+		const Guid partition = r->kind == EbxRef::Kind::External ? r->partition : p_tree.partition().guid();
+		return std::string(p_db.name_of(partition).value_or(""));
+	};
+	TreeEffects out;
+	out.collision = name("CollisionEffect");
+	out.bullet_impact = name("BulletImpactEffect");
+	out.splash_near = name("SplashNearEffect");
+	out.splash_distant = name("SplashDistantEffect");
+	out.local_wind = name("LocalWindEffect");
+	out.stem_rip = name("StemRipEffect");
+	out.tree_fall = name("TreeFallEffect");
+	out.ground_impact = name("GroundImpactEffect");
+	return out;
+}
+
+void read_level_tree_effects(LevelTrees &r_trees, const EbxResolver &p_db) {
+	r_trees.effects.clear();
+	for (const EbxInstance &tree : r_trees.entities) {
+		r_trees.effects.push_back(read_tree_effects(p_db, tree));
+	}
+}
 }

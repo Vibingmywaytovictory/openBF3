@@ -44,6 +44,8 @@ public:
 			std::span<const bf3::core::gameplay::WeaponDef> p_defs,
 			std::span<const bf3::core::gameplay::WeaponDef> p_vehicle_defs);
 	const TreeBreaks &breaks() const { return breaks_; }
+	std::span<const TreeEffect> effects() const { return breaks_.effects(); }
+	void clear_effects() { breaks_.clear_effects(); }
 	void free_all();
 
 	std::string describe() const;

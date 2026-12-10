@@ -280,6 +280,7 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 				}
 			},
 			fed_now_);
+	breaks_.forest_effects(*forest_);
 	sources_fed_ += fed_now_.size();
 	for (size_t t = 0; t < forest_->trees() && !fed_now_.empty(); ++t) {
 		records_taken_ += forest_->influences(t).size();

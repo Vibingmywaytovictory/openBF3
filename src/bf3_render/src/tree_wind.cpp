@@ -172,6 +172,7 @@ void TreeSim::break_stem(uint32_t p_node) {
 		return;
 	}
 	states_[p_node] |= kTreeNodePhysics | kTreeNodeFrozen;
+	broken_ = true;
 	stiffness_[p_node] = kTreeBreakStiffness;
 	scale_broken(p_node);
 	rigid_[p_node] = 1;
@@ -231,6 +232,7 @@ void TreeSim::hold_above_ground(uint32_t p_node) {
 	Vec3 &v = velocities_[p_node];
 	v = { v.x * kTreeGroundFriction, 0.0f, v.z * kTreeGroundFriction };
 	positions_[p_node].y = rig_->ground;
+	++clamps_;
 }
 
 // SOURCE: notes R6-VG2-bones S2 3d: f = dt (1 - c^2) 200 m K toward the rest direction in the parent's current frame.
@@ -362,8 +364,14 @@ void TreeSim::step(const Vec3 &p_local_force, std::span<const TreeInfluence> p_i
 		positions_[j] = vec::add(positions_[j], vec::scale(v, kTreeStep));
 		velocities_[j] = vec::scale(v, 1.0f / (kTreeStep + kTreeDampingBase));
 	}
+	clamps_ = 0;
 	if (!positions_.empty()) {
 		rebuild(0);
+	}
+	// INFERRED: the count starts at the tree's first stem break, as only a tree with parts reads it. Settle: the
+	// counter's reset traced (notes R15-VG-split S5).
+	if (broken_) {
+		ground_clamps_ += std::min(clamps_, kTreeGroundClampsPerStep);
 	}
 }
 
@@ -432,6 +440,7 @@ TreeForest::TreeForest(std::vector<std::shared_ptr<const TreeRig>> p_rigs, std::
 	screen_.resize(trees_.size());
 	drives_.resize(trees_.size());
 	uprooted_.assign(trees_.size(), 0);
+	grounded_.assign(trees_.size(), 0);
 }
 
 // STAND-IN: a broken tree's cull sphere grows by twice its rest nodes' half diagonal to keep a fallen piece drawn and
@@ -505,6 +514,7 @@ void TreeForest::restore() {
 		}
 		drives_[t].clear();
 		uprooted_[t] = 0;
+		grounded_[t] = 0;
 		if (states_[t].sim != nullptr) {
 			free_simulation(states_[t]);
 		}
@@ -667,7 +677,8 @@ void TreeForest::take_influences(std::span<const TreeInfluence> p_sources) {
 			record = source;
 			record.centre = vec::sub(source.centre, at);
 			const TreeInfluenceEvent event = tree_influence_event(record, at);
-			if (event != TreeInfluenceEvent::None) {
+			// SOURCE: notes R17-VG-effects E3 and E4 with its checker: only a tree with no live parts spawns them.
+			if (event != TreeInfluenceEvent::None && !broken(t)) {
 				events_.emplace_back(t, event);
 			}
 		}
@@ -695,6 +706,7 @@ size_t TreeForest::active() const {
 void TreeForest::frame(float p_dt, const Vec3 &p_camera, const TreeWind &p_wind,
 		const std::function<void(size_t)> &p_posed, std::span<const TreeInfluence> p_sources) {
 	++frames_;
+	ground_impacts_.clear();
 	const float advance = std::clamp(settings_.time_scale * p_dt, 0.0f, kTreeMaxAdvance);
 	clock_ += advance;
 	accumulator_ += advance;
@@ -843,6 +855,11 @@ void TreeForest::frame(float p_dt, const Vec3 &p_camera, const TreeWind &p_wind,
 	for (size_t k = 0; k < due.size(); ++k) {
 		steps_ += stepped[k];
 		influenced_steps_ += states_[due[k]].held > 0 ? stepped[k] : 0;
+		const uint32_t t = due[k];
+		if (grounded_[t] == 0 && broken(t) && states_[t].sim->ground_clamps() > kTreeGroundImpactClamps) {
+			grounded_[t] = 1;
+			ground_impacts_.push_back(t);
+		}
 	}
 }
 

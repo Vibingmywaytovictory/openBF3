@@ -82,7 +82,8 @@ public:
 	void set_first_person_projection(float p_fov_override, float p_z_clip_scale);
 	void logic_effects(const core::gameplay::LogicGraph &p_graph, const host::LogicEffectFeed &p_feed);
 
-	core::Result<fx::EffectHandle> start_effect(std::string_view p_blueprint, const fx::Transform &p_transform, float p_start_age = 0.0f);
+	core::Result<fx::EffectHandle> start_effect(std::string_view p_blueprint, const fx::Transform &p_transform,
+			float p_start_age = 0.0f, const fx::EmitterParams &p_params = {});
 	void stop_effect(fx::EffectHandle p_effect);
 	void move_effect(fx::EffectHandle p_effect, const fx::Transform &p_transform, const fx::Vec3 &p_velocity);
 	const fx::FxWorld *world() const;

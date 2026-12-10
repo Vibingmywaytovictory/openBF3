@@ -1194,7 +1194,10 @@ void Bf3LevelSession::_process(double p_delta) {
 		trees_.take_breaks(frame_.get());
 		trees_.update(upload_, look_.plan(), look_.frame() ? &*look_.frame() : nullptr, look_.sun_cascades(), camera,
 				p_delta, tree_soldier_sources(frame_.get(), now_ns));
-		if (drawn_diagonal_ > 0.0f) {
+		if (game_session()) {
+			game_tree_effects();
+		}
+		trees_.clear_effects();		if (drawn_diagonal_ > 0.0f) {
 			const float view_distance = look_.view_distance(drawn_diagonal_);
 			if (view_distance != view_distance_) {
 				cameras_.set_view_distance(view_distance);

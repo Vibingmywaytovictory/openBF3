@@ -385,6 +385,27 @@ TreeBreakParts tree_break_parts(const TreeRig &p_rig, const TreeBreakData &p_dat
 	return out;
 }
 
+// SOURCE: notes R15-VG-split S1i and R17-VG-effects E5: TreeFallEffect for a stem node of at most one child, none above
+// it keeping its own matrix, at or below the second short-base stem position (0 below two); else StemRipEffect.
+TreeBreakEffect tree_break_effect(const TreeRig &p_rig, uint32_t p_node, std::span<const uint8_t> p_nodes) {
+	if (p_node >= p_rig.bones() || p_rig.stem[p_node] == 0 || p_rig.children[p_node].size() > 1) {
+		return TreeBreakEffect::StemRip;
+	}
+	const uint32_t child = p_rig.children[p_node].empty() ? p_rig.stem_bones : p_rig.children[p_node][0];
+	for (uint32_t i = child; i < p_rig.stem_bones && i < p_rig.bones(); ++i) {
+		if (i < p_nodes.size() && (p_nodes[i] & tree_node::kKeepOwnMatrix) != 0) {
+			return TreeBreakEffect::StemRip;
+		}
+	}
+	uint32_t seen = 0, second = 0;
+	for (uint32_t i = 0; i < p_rig.stem_bones && i < p_rig.bones() && seen < 2; ++i) {
+		if (p_rig.short_base[i] != 0 && ++seen == 2) {
+			second = i;
+		}
+	}
+	return p_node <= second ? TreeBreakEffect::TreeFall : TreeBreakEffect::StemRip;
+}
+
 // SOURCE: notes R17-VG-hinge H2 and H3 and its checker: the joint holds the falling box at (0, -h - 0.15 s, 0); its
 // twist axis is the world's up, its plane axis the world's +X, its planes limits rad(FallDirectionStart/End).
 std::optional<TreeHinge> tree_break_hinge(

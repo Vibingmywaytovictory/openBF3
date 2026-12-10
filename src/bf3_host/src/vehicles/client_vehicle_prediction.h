@@ -10,6 +10,7 @@
 #include "bf3/sim/vehicles/vehicle_obstacles.h"
 #include "client_vehicles.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -88,6 +89,8 @@ private:
 	VehicleBlend blend_;
 
 	uint64_t predicted_ticks_ = 0;
+	uint64_t contact_total_ = 0;
+	std::array<PresentedTreeContact, kMaxPresentedTreeContacts> contacts_{};
 	uint64_t replayed_ticks_ = 0;
 	uint64_t matches_ = 0;
 	uint64_t corrections_ = 0;

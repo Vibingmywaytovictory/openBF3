@@ -239,6 +239,14 @@ struct ClientLogicFeed {
 inline constexpr size_t kMaxPresentedDeployables = 256;
 inline constexpr size_t kMaxPresentedTreeBreaks = 256;
 inline constexpr size_t kMaxPresentedTreeParts = 128;
+inline constexpr size_t kMaxPresentedTreeContacts = 32;
+
+struct PresentedTreeContact {
+	uint32_t object = 0;
+	sim::Vec3 point{};
+	sim::Vec3 velocity{};
+	float mass = 0.0f;
+};
 
 inline constexpr size_t kOtherSamples = 3;
 using OtherSample = net::TimedOther;
@@ -336,6 +344,8 @@ struct PresentationFrame {
 	std::array<net::TreeBreakWire, kMaxPresentedTreeBreaks> tree_breaks{};
 	uint64_t tree_part_total = 0;
 	std::array<net::TreePartWire, kMaxPresentedTreeParts> tree_parts{};
+	uint64_t tree_contact_total = 0;
+	std::array<PresentedTreeContact, kMaxPresentedTreeContacts> tree_contacts{};
 	float own_suppression = 0.0f;
 	bool own_supported = false;
 	net::OwnLock own_lock;

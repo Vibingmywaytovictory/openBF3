@@ -17,6 +17,7 @@
 #include "bf3/render/view_cull.h"
 #include "client_events.h"
 #include "client_match.h"
+#include "client_trees.h"
 #include "server_trees.h"
 #include "sim_world_support.h"
 #include "test_support.h"
@@ -142,6 +143,7 @@ BeechLevel load_mp007_trees(test::Mounted &r_m) {
 	REQUIRE(world.ok());
 	out.world = std::move(*world);
 	out.trees = render::level_trees(*out.world);
+	core::gameplay::read_level_tree_effects(out.trees, out.loaded->db());
 	for (size_t t = 0; t < out.trees.trees.size() && out.beech == nullptr; ++t) {
 		const core::level::PlacedObject &o = out.world->objects[out.trees.objects[t]];
 		const std::optional<std::string_view> name = out.loaded->db().name_of(o.entity.partition().guid());
@@ -913,6 +915,64 @@ TEST_SUITE("render-trees-unit") {
 		forest.frame(render::kTreeStep, away, calm);
 		CHECK(!forest.moved(0));
 		CHECK(forest.influences(0).empty());
+	}
+
+	// SOURCE: notes R17-VG-effects E3, E4 and E9 with its checker: influence events only on a tree with no live parts,
+	// and a broken tree's GroundImpactEffect once after more than 6 ground clamps, at most 2 counted a step.
+	TEST_CASE("render.trees.unit: R17-VG-effects' forest triggers: a broken tree takes influences but spawns no wind "
+			  "or splash effect, and spawns its ground impact once when its branches meet the ground") {
+		const std::shared_ptr<const TreeRig> rig = chain_rig();
+		render::LevelTrees trees;
+		trees.rigs = { rig };
+		core::level::LevelTransform whole_at, broken_at;
+		broken_at.trans = Vec3{ 40.0f, 0.0f, 0.0f };
+		trees.trees = { render::TreePlacement{ 0, whole_at }, render::TreePlacement{ 0, broken_at } };
+		trees.objects = { 10, 11 };
+		trees.breaks = { std::nullopt };
+		core::gameplay::TreeEffects names;
+		names.local_wind = "wind";
+		names.ground_impact = "ground";
+		trees.effects = { names };
+		render::TreeForest forest(trees.rigs, trees.trees);
+		godot_side::TreeBreaks breaks;
+		breaks.reset(&trees);
+		const render::TreeWind calm{};
+		forest.frame(render::kTreeStep, Vec3{ 20.0f, 0.0f, 0.0f }, calm);
+		REQUIRE(forest.sim(1) != nullptr);
+		forest.break_tree(1, 2);
+		const core::Transform lying{ Vec3{ 0.0f, -1.0f, 0.0f }, Vec3{ 1.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 1.0f },
+			Vec3{ 0.0f, -2.0f, 0.0f } };
+		forest.drive_tree(1, 2, lying);
+		const std::vector<render::TreeInfluence> rotors = { render::rotor_influence(Vec3{ 0.0f, 2.0f, 0.0f }, 0.5f),
+			render::rotor_influence(Vec3{ 42.0f, 2.0f, 0.0f }, 0.5f) };
+		size_t ground_frame = 0, grounds = 0;
+		for (size_t k = 1; k <= 20; ++k) {
+			forest.frame(render::kTreeStep, Vec3{ 20.0f, 0.0f, 0.0f }, calm, {},
+					k == 1 ? std::span<const render::TreeInfluence>(rotors) : std::span<const render::TreeInfluence>());
+			if (k == 1) {
+				CHECK(forest.influences(1).size() == 1);
+				using Event = std::pair<size_t, render::TreeInfluenceEvent>;
+				CHECK(forest.events() == std::vector<Event>{ { 0, render::TreeInfluenceEvent::LocalWind } });
+			}
+			breaks.forest_effects(forest);
+			if (!forest.ground_impacts().empty()) {
+				ground_frame = ground_frame == 0 ? k : ground_frame;
+				grounds += forest.ground_impacts().size();
+			}
+		}
+		std::printf("render.trees.unit: the broken tree counted %u ground clamps, its ground impact in frame %zu\n",
+				unsigned(forest.sim(1)->ground_clamps()), ground_frame);
+		CHECK(grounds == 1);
+		CHECK(ground_frame >= 4);
+		REQUIRE(breaks.effects().size() == 2);
+		CHECK(breaks.effects()[0].blueprint == "wind");
+		CHECK(breaks.effects()[0].tree == 0);
+		CHECK(vec::length(breaks.effects()[0].transform.trans) < 1e-6f);
+		CHECK(breaks.effects()[1].blueprint == "ground");
+		CHECK(breaks.effects()[1].tree == 1);
+		const Vec3 last = forest.sim(1)->positions()[rig->stem_bones - 1];
+		CHECK(breaks.effects()[1].transform.trans.y < 0.0f);
+		CHECK(vec::length(vec::sub(breaks.effects()[1].transform.trans, vec::add(broken_at.trans, last))) < 0.5f);
 	}
 
 	TEST_CASE("render.trees.unit: R13-VG-nodes' node states: a ripped piece hides and stops, an uprooted node 1 hides "
@@ -2810,6 +2870,211 @@ TEST_SUITE("host-trees") {
 		server.collide(std::span<const sim::VehicleObjectContact>(&root, 1));
 		CHECK(!server.stump(*linden));
 		CHECK(!server.hinged(*linden));
+		const core::SnapshotDiff diff = core::diff_snapshots(m.before, m.reader.snapshot());
+		CHECK_MESSAGE(diff.clean(), diff.summary());
+	}
+
+	// SOURCE: notes R17-VG-effects data table and E5 to E8, R17-VG-reset R3 and R4, all checker-confirmed.
+	TEST_CASE(
+			"host.trees.replicate: R17-VG-effects on a client: a live linden break spawns TreeFallEffect at node 3, a "
+			"joiner's replay of it none; treebeech_l_01's split, collision rip and uproot spawn StemRipEffect, its "
+			"lifetime rip none, a replayed split its StemRipEffect; a later tree epoch stands the trees whole") {
+		namespace gp = core::gameplay;
+		test::Mounted m;
+		if (!test::open_or_skip(m)) {
+			return;
+		}
+		const BeechLevel level = load_mp007_trees(m);
+		auto trees = std::make_shared<const render::LevelTrees>(level.trees);
+		REQUIRE(trees->effects.size() == trees->rigs.size());
+		const auto type_of = [&](size_t p_tree) {
+			const core::level::PlacedObject &o = level.world->objects[trees->objects[p_tree]];
+			const std::string name =
+					core::to_lower_ascii(level.loaded->db().name_of(o.entity.partition().guid()).value_or(""));
+			return name.substr(name.rfind('/') + 1);
+		};
+		std::optional<size_t> linden, large, small;
+		for (size_t t = 0; t < trees->trees.size(); ++t) {
+			const std::string type = type_of(t);
+			linden = !linden && type == "treelinden_l_01" ? std::optional<size_t>(t) : linden;
+			large = !large && type == "treebeech_l_01" ? std::optional<size_t>(t) : large;
+			small = !small && type == "treebeech_m_02_cluster" ? std::optional<size_t>(t) : small;
+		}
+		REQUIRE(linden);
+		REQUIRE(large);
+		REQUIRE(small);
+		for (const size_t t : { *linden, *large, *small }) {
+			const Vec3 &p = trees->trees[t].transform.trans;
+			std::printf("host.trees.replicate: %s %zu at (%.2f %.2f %.2f)\n", type_of(t).c_str(), t, double(p.x),
+					double(p.y), double(p.z));
+		}
+		const auto ends = [](const std::string &p_name, std::string_view p_tail) {
+			const std::string lower = core::to_lower_ascii(p_name);
+			return lower.size() >= p_tail.size() &&
+					lower.compare(lower.size() - p_tail.size(), p_tail.size(), p_tail) == 0;
+		};
+		const gp::TreeEffects &linden_fx = trees->effects[trees->trees[*linden].rig];
+		const gp::TreeEffects &large_fx = trees->effects[trees->trees[*large].rig];
+		const gp::TreeEffects &small_fx = trees->effects[trees->trees[*small].rig];
+		CHECK(ends(linden_fx.tree_fall, "fx_tree_generic_treefall_m"));
+		CHECK(ends(linden_fx.stem_rip, "fx_tree_generic_trunkdestruction"));
+		CHECK(ends(linden_fx.ground_impact, "fx_tree_generic_groundimpact_l"));
+		CHECK(ends(linden_fx.collision, "fx_tree_collisionsplash_treeaspen_l_01"));
+		CHECK(linden_fx.collision == linden_fx.splash_near);
+		CHECK(linden_fx.bullet_impact.empty());
+		CHECK(linden_fx.local_wind.empty());
+		CHECK(linden_fx.splash_distant.empty());
+		CHECK(ends(large_fx.stem_rip, "fx_tree_generic_trunkdestruction_l"));
+		CHECK(ends(large_fx.tree_fall, "fx_tree_generic_treefall_l"));
+		CHECK(small_fx.stem_rip.empty());
+		CHECK(small_fx.tree_fall.empty());
+		CHECK(ends(small_fx.collision, "fx_tree_collisionsplash_treebeech_m_02_cluster"));
+
+		const Vec3 at = trees->trees[*linden].transform.trans;
+		std::vector<sim::StaticTriangle> floor;
+		sim_world_test::add_floor(floor, at.x - 60.0f, at.z - 60.0f, at.x + 60.0f, at.z + 60.0f, at.y - 0.6f);
+		core::Result<std::shared_ptr<const sim::StaticWorldShapes>> shapes = sim::build_static_world(floor);
+		REQUIRE(shapes.ok());
+		host::ServerTrees server;
+		REQUIRE(server.configure(trees, *shapes, 2).ok());
+		struct Client {
+			host::ClientEvents events{ 0 };
+			host::ClientMatch match{ events, 0 };
+			std::unique_ptr<render::TreeForest> forest;
+			godot_side::TreeBreaks breaks;
+			std::unique_ptr<host::PresentationFrame> frame = std::make_unique<host::PresentationFrame>();
+		};
+		const auto client = [&] {
+			auto c = std::make_unique<Client>();
+			c->forest = std::make_unique<render::TreeForest>(trees->rigs, trees->trees);
+			c->breaks.reset(trees.get());
+			c->frame->valid = true;
+			return c;
+		};
+		const auto take = [&](Client &r_c, std::vector<uint8_t> p_bytes) {
+			net::NetSim::Datagram d;
+			d.bytes = std::move(p_bytes);
+			CHECK(r_c.match.datagram(net::MessageType::TreeStates, d));
+			r_c.match.publish(*r_c.frame, false, 0);
+			r_c.breaks.take(*r_c.frame, *r_c.forest);
+		};
+		const std::unique_ptr<Client> early = client();
+		const std::unique_ptr<Client> joiner = client();
+		sim::Tick tick = 0;
+		const auto serve = [&](Client &r_c, size_t p_slot) {
+			for (host::TreeMessage &msg : server.messages(p_slot, tick)) {
+				take(r_c, std::move(msg.bytes));
+			}
+		};
+		server.step(++tick);
+		serve(*early, 0);
+		const TreeRig &linden_rig = *trees->rigs[trees->trees[*linden].rig];
+		const Vec3 high = trees->trees[*linden].transform.transform_point(vec::add(linden_rig.rest[3].trans,
+				vec::scale(vec::sub(linden_rig.rest[6].trans, linden_rig.rest[3].trans), 0.4f)));
+		REQUIRE(server.hit(*linden, gp::TreeImpact{ high, Vec3{ 1.0f, 0.0f, 0.0f }, 10.0f, 10000.0f, true }));
+		server.step(++tick);
+		serve(*early, 0);
+		serve(*joiner, 1);
+		const Vec3 node3 = trees->trees[*linden].transform.transform_point(linden_rig.rest_frames[3].trans);
+		REQUIRE(early->breaks.effects().size() == 1);
+		CHECK(early->breaks.effects()[0].blueprint == linden_fx.tree_fall);
+		CHECK(early->breaks.effects()[0].tree == *linden);
+		CHECK(vec::length(vec::sub(early->breaks.effects()[0].transform.trans, node3)) < 1e-3f);
+		CHECK(joiner->breaks.stats().breaks == 1);
+		CHECK(joiner->breaks.effects().empty());
+
+		const uint32_t large_object = uint32_t(trees->objects[*large]);
+		const uint32_t small_object = uint32_t(trees->objects[*small]);
+		const Vec3 zero{};
+		const auto states = [&](uint32_t p_first, std::vector<net::TreeBreakWire> p_breaks, bool p_initial) {
+			net::TreeStates s;
+			s.server_tick = 1;
+			s.first_break = p_first;
+			s.initial = p_initial;
+			s.breaks = std::move(p_breaks);
+			return net::encode_tree_states(s);
+		};
+		const net::TreeBreakWire large_break{ large_object, 3, net::TreeBreakKind::Break, zero, zero };
+		net::TreeBreakWire split{ large_object, 3, net::TreeBreakKind::Split, zero, zero, 7 };
+		net::TreeBreakWire torn{ large_object, 7, net::TreeBreakKind::Rip, zero, zero };
+		torn.collision = true;
+		const net::TreeBreakWire aged{ large_object, 3, net::TreeBreakKind::Rip, zero, zero };
+		const net::TreeBreakWire uproot{ large_object, 1, net::TreeBreakKind::Uproot, zero, zero };
+		const net::TreeBreakWire small_break{ small_object, 3, net::TreeBreakKind::Break, zero, zero };
+		const std::unique_ptr<Client> crafted = client();
+		take(*crafted, states(0, { large_break, small_break }, false));
+		take(*crafted, states(2, { split }, false));
+		take(*crafted, states(3, { torn }, false));
+		take(*crafted, states(4, { aged }, false));
+		take(*crafted, states(5, { uproot }, false));
+		const render::LevelTrees &l = *trees;
+		const auto frame_of = [&](size_t p_tree, uint32_t p_node) {
+			return l.trees[p_tree].transform.transform_point(l.rigs[l.trees[p_tree].rig]->rest_frames[p_node].trans);
+		};
+		const std::span<const godot_side::TreeEffect> fx = crafted->breaks.effects();
+		REQUIRE(fx.size() == 4);
+		CHECK(fx[0].blueprint == large_fx.tree_fall);
+		CHECK(vec::length(vec::sub(fx[0].transform.trans, frame_of(*large, 3))) < 1e-3f);
+		CHECK(fx[1].blueprint == large_fx.stem_rip);
+		CHECK(vec::length(vec::sub(fx[1].transform.trans, frame_of(*large, 7))) < 1e-3f);
+		CHECK(fx[2].blueprint == large_fx.stem_rip);
+		CHECK(vec::length(vec::sub(fx[2].transform.trans, frame_of(*large, 7))) < 1e-3f);
+		CHECK(fx[3].blueprint == large_fx.stem_rip);
+		CHECK(vec::length(vec::sub(fx[3].transform.trans, frame_of(*large, 1))) < 1e-3f);
+		CHECK(crafted->breaks.stats().breaks == 2);
+		CHECK(crafted->breaks.stats().unknown == 0);
+
+		const std::unique_ptr<Client> late = client();
+		take(*late, states(0, { large_break, split, aged }, true));
+		REQUIRE(late->breaks.effects().size() == 1);
+		CHECK(late->breaks.effects()[0].blueprint == large_fx.stem_rip);
+		CHECK(late->breaks.stats().rips == 1);
+
+		// SOURCE: notes R17-VG-effects E1 and R17-VG-impact I1: a contact above 0.1 m/s on a tree with no live parts
+		// spawns its CollisionEffect; a slower one, or one on a tree with parts, none.
+		const size_t before = crafted->breaks.effects().size();
+		const host::PresentedTreeContact rammed{ uint32_t(trees->objects[*linden]), at, Vec3{ 8.0f, 0.0f, 0.0f },
+			2000.0f };
+		host::PresentedTreeContact slow = rammed;
+		slow.velocity = Vec3{ 0.05f, 0.0f, 0.0f };
+		host::PresentedTreeContact broken = rammed;
+		broken.object = small_object;
+		crafted->frame->tree_contacts[0] = rammed;
+		crafted->frame->tree_contacts[1] = slow;
+		crafted->frame->tree_contacts[2] = broken;
+		crafted->frame->tree_contact_total = 3;
+		crafted->breaks.take(*crafted->frame, *crafted->forest);
+		REQUIRE(crafted->breaks.effects().size() == before + 1);
+		CHECK(crafted->breaks.effects().back().blueprint == linden_fx.collision);
+		CHECK(vec::length(vec::sub(crafted->breaks.effects().back().transform.trans, at)) < 1e-4f);
+		CHECK(crafted->breaks.stats().collisions == 2);
+
+		host::ClientTreeCollision collision;
+		collision.configure(trees, shapes->get());
+		collision.apply(crafted->match.tree_breaks(), crafted->match.tree_epoch());
+		CHECK(collision.stumps() == 1);
+		net::TreeStates next;
+		next.epoch = 1;
+		next.initial = true;
+		take(*crafted, net::encode_tree_states(next));
+		CHECK(crafted->match.tree_breaks().empty());
+		CHECK(crafted->breaks.stats().restores == 1);
+		CHECK(crafted->breaks.parts() == 0);
+		collision.apply(crafted->match.tree_breaks(), crafted->match.tree_epoch());
+		CHECK(collision.stumps() == 0);
+		CHECK(collision.drops()->snapshot()->empty());
+
+		server.restart();
+		CHECK(!server.stump(*linden));
+		CHECK(server.breaks().empty());
+		CHECK(server.drops()->snapshot()->empty());
+		server.step(++tick);
+		serve(*early, 0);
+		CHECK(early->match.tree_epoch() == 1);
+		CHECK(early->breaks.stats().restores == 1);
+		CHECK(early->breaks.parts() == 0);
+		REQUIRE(server.hit(*linden, gp::TreeImpact{ high, Vec3{ 1.0f, 0.0f, 0.0f }, 10.0f, 10000.0f, true }));
+		CHECK(server.stump(*linden));
 		const core::SnapshotDiff diff = core::diff_snapshots(m.before, m.reader.snapshot());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 	}

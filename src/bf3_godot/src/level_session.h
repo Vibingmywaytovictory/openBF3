@@ -304,6 +304,7 @@ private:
 	void game_client_config(bf3::host::ClientSessionConfig &r_config) const;
 	void game_presented(double p_delta, uint64_t p_now_ns);
 	bool game_frame(double p_delta, uint64_t p_now_ns);
+	void game_tree_effects();
 	void game_shutdown();
 	void toggle_net_overlay();
 	void ai_debug_key(const godot::InputEvent *p_event);

@@ -66,6 +66,10 @@ inline constexpr float kTreeInfluenceGustWeights[3] = { 0.5f, 1.0f, 0.25f };
 inline constexpr float kTreeInfluenceGustOffsets[3] = { 0.1f, 0.2f, 0.1f };
 inline constexpr float kTreeInfluenceGustScale = 0.7f;
 inline constexpr float kTreeSplashNear = 0.5f;
+// SOURCE: notes R15-VG-split S5 and R17-VG-effects E9 with its checker: a tree with parts spawns its ground impact
+// once, after more than 6 ground-clamp events counted at most 2 a step.
+inline constexpr uint32_t kTreeGroundImpactClamps = 6;
+inline constexpr uint32_t kTreeGroundClampsPerStep = 2;
 // SOURCE: notes R13-VG-nodes L1: a soldier's sphere is 3 m around his position 1 m up at strength 1, a rotor's 45 r^2 m
 // at strength r^2, an explosion's 2 x ShockwaveRadius + 10 m at ShockwaveImpulse / 40 + 0.3 for one frame.
 inline constexpr float kTreeSoldierRadius = 3.0f;
@@ -173,6 +177,7 @@ public:
 	const std::vector<core::Vec3> &positions() const { return positions_; }
 	const std::vector<core::Vec3> &velocities() const { return velocities_; }
 	const std::vector<core::Transform> &frames() const { return frames_; }
+	uint32_t ground_clamps() const { return ground_clamps_; }
 
 	std::vector<core::Transform> bone_offsets() const;
 	void bone_offsets(std::vector<core::Transform> &r_offsets) const;
@@ -193,6 +198,9 @@ private:
 	std::vector<float> stiffness_;
 	std::vector<float> wind_;
 	std::vector<uint8_t> rigid_;
+	uint32_t clamps_ = 0;
+	uint32_t ground_clamps_ = 0;
+	bool broken_ = false;
 };
 
 std::vector<core::Transform> tree_bone_poses(const TreeSim &p_sim, const core::level::LevelTransform &p_tree);
@@ -252,6 +260,7 @@ public:
 		return { states_[p_tree].influences.data(), states_[p_tree].held };
 	}
 	const std::vector<std::pair<size_t, TreeInfluenceEvent>> &events() const { return events_; }
+	const std::vector<size_t> &ground_impacts() const { return ground_impacts_; }
 	uint64_t influenced_steps() const { return influenced_steps_; }
 	std::optional<float> nearest_influence_gap() const { return nearest_gap_; }
 
@@ -316,6 +325,8 @@ private:
 	uint64_t released_ = 0;
 	uint64_t evicted_ = 0;
 	std::vector<std::pair<size_t, TreeInfluenceEvent>> events_;
+	std::vector<size_t> ground_impacts_;
+	std::vector<uint8_t> grounded_;
 	uint64_t influenced_steps_ = 0;
 	std::optional<float> nearest_gap_;
 	VegetationSystemSettings settings_;

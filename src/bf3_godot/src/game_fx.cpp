@@ -9,6 +9,7 @@
 #include "bf3/core/ebx_db.h"
 #include "bf3/core/gameplay/material_grid.h"
 #include "bf3/core/gameplay/soldier_decals.h"
+#include "bf3/core/gameplay/tree_rig.h"
 #include "bf3/core/gameplay/weapon_blob.h"
 #include "bf3/core/gameplay/weapon_catalog.h"
 #include "bf3/core/install.h"
@@ -366,6 +367,16 @@ core::Status Bf3GameFx::load(const GameLoadInputs &p_in) {
 			}
 		}
 		const size_t vehicle_names = names.size() - before_vehicles;
+		if (p_in.shared->trees) {
+			for (const core::gameplay::TreeEffects &t : p_in.shared->trees->effects) {
+				for (const std::string *n : { &t.collision, &t.bullet_impact, &t.splash_near, &t.splash_distant,
+							 &t.local_wind, &t.stem_rip, &t.tree_fall, &t.ground_impact }) {
+					if (!n->empty()) {
+						names.push_back(*n);
+					}
+				}
+			}
+		}
 		std::vector<core::level::PlacedEffect> placed;
 		if (p_in.db->world != nullptr) {
 			core::Result<std::vector<core::level::PlacedEffect>> read =
@@ -790,7 +801,8 @@ void Bf3GameFx::logic_effects(const core::gameplay::LogicGraph &p_graph, const h
 	m.logic_cursor = p_feed.end();
 }
 
-core::Result<fx::EffectHandle> Bf3GameFx::start_effect(std::string_view p_blueprint, const fx::Transform &p_transform, float p_start_age) {
+core::Result<fx::EffectHandle> Bf3GameFx::start_effect(std::string_view p_blueprint, const fx::Transform &p_transform,
+		float p_start_age, const fx::EmitterParams &p_params) {
 	Impl &m = *impl_;
 	if (!m.loaded) {
 		return core::Error{ "start_effect: not loaded" };
@@ -806,6 +818,7 @@ core::Result<fx::EffectHandle> Bf3GameFx::start_effect(std::string_view p_bluepr
 	s.seed = sim::weapons::splitmix64(m.start_seed++);
 	s.tier = m.config.tier;
 	s.start_age = p_start_age;
+	s.params = p_params;
 	core::Result<fx::EffectHandle> h = m.world->start(*def, s);
 	if (!h) {
 		++m.stats.start_effect_failures;

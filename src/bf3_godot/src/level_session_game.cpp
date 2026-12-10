@@ -2235,4 +2235,18 @@ Bf3UiAssets *Bf3LevelSession::ui_assets() const {
 	return game_ ? Bf3UiAssets::current() : nullptr;
 }
 
+// SOURCE: notes R17-VG-effects E10 and its checker: after the vegetation update the client spawns the queued tree
+// effects last in first out, each with EmitterParameter1 = 1.0.
+void Bf3LevelSession::game_tree_effects() {
+	Game &g = *game_;
+	if (g.fx == nullptr || !g.fx->built() || g.fx_off) {
+		return;
+	}
+	bf3::fx::EmitterParams params;
+	params.param1 = 1.0f;
+	const std::span<const TreeEffect> queued = trees_.effects();
+	for (auto it = queued.rbegin(); it != queued.rend(); ++it) {
+		(void)g.fx->start_effect(it->blueprint, it->transform, 0.0f, params);
+	}
+}
 }

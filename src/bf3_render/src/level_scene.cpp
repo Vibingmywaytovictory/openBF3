@@ -1043,6 +1043,7 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 			plan.requests[plan.meshes[plan_mesh_of[inst.mesh]].request].request.own_skeleton = true;
 		}
 	}
+	core::gameplay::read_level_tree_effects(plan.trees, p_resolver);
 	for (const std::string &f : plan.trees.failures) {
 		plan.failures.emplace_back("tree rig", f);
 	}

@@ -180,6 +180,10 @@ bool tree_break_hinged(
 TreeBreakParts tree_break_parts(const TreeRig &p_rig, const TreeBreakData &p_data,
 		const level::LevelTransform &p_placement, uint32_t p_node, std::span<const uint8_t> p_nodes);
 
+enum class TreeBreakEffect : uint8_t { TreeFall, StemRip };
+
+TreeBreakEffect tree_break_effect(const TreeRig &p_rig, uint32_t p_node, std::span<const uint8_t> p_nodes);
+
 struct TreeHinge {
 	Vec3 pivot;
 	Vec3 twist_axis{ 0.0f, 1.0f, 0.0f };
