@@ -302,6 +302,7 @@ struct LookResolver::GraphInfo {
 struct ProgramBinding {
 	std::string name;
 	std::string parameter;
+	bool unlisted = false;
 };
 
 struct LookResolver::ProgramInfo {
@@ -892,8 +893,13 @@ LookResolver::ProgramInfo &LookResolver::program_info(const SurfaceShader &p_sha
 				continue;
 			}
 			const std::string parameter = b.name.substr(kTexturePrefix.size());
+			const bool global = b.name == kSkyEnvmapBinding ||
+					std::any_of(kLightMapBindings.begin(), kLightMapBindings.end(),
+							[&](const auto &p_global) { return b.name == p_global.first; });
 			if (p_shader.parameter(parameter) != nullptr) {
 				info->bindings[b.bind_point] = ProgramBinding{ std::string(), parameter };
+			} else if (info->target == ProgramTarget::Forward && !global) {
+				info->bindings[b.bind_point] = ProgramBinding{ std::string(), parameter, true };
 			}
 		}
 		ProgramAnalysis analysis;
@@ -1014,10 +1020,25 @@ void LookResolver::attach_program(LookMaterial &r_out, const SurfaceShader &p_sh
 	for (size_t i = 0; i < info.used.size(); ++i) {
 		const ProgramBinding &b = info.bindings.at(info.used[i]);
 		parameters.push_back(b.parameter.empty() ? b.name : b.parameter);
-		const std::string name = b.parameter.empty() ? b.name : to_lower_ascii(p_slot.texture(b.parameter));
+		std::string name = b.parameter.empty() ? b.name : to_lower_ascii(p_slot.texture(b.parameter));
 		const bool cube = std::find(info.cubes.begin(), info.cubes.end(), info.used[i]) != info.cubes.end();
+		// INFERRED: a texture node the shader database neither names nor lists as a parameter reads the one slot
+		// texture no other binding claims. Settle: the database's record of that node's parameter read.
+		if (name.empty() && b.unlisted) {
+			std::vector<std::string> unclaimed;
+			for (const auto &[parameter, texture] : p_slot.textures) {
+				const bool claimed = std::any_of(info.bindings.begin(), info.bindings.end(), [&](const auto &p_bound) {
+					return core::iequals_ascii(p_bound.second.parameter, parameter) ||
+							(!p_bound.second.name.empty() && p_bound.second.name == to_lower_ascii(texture));
+				});
+				if (!claimed && !texture.empty()) {
+					unclaimed.push_back(to_lower_ascii(texture));
+				}
+			}
+			name = unclaimed.size() == 1 ? unclaimed.front() : std::string();
+		}
 		// INFERRED: a texture parameter the slot leaves unset binds zero. Settle: such a slot drawn against retail.
-		if (deferred && name.empty() && !b.parameter.empty() && !cube) {
+		if (deferred && name.empty() && !b.parameter.empty() && !b.unlisted && !cube) {
 			textures.push_back(name);
 			continue;
 		}

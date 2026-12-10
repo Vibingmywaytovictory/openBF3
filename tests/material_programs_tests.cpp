@@ -822,15 +822,10 @@ constexpr std::pair<const char *, std::string_view> kDrawnThroughPrograms[] = {
 	{ "XP4_Quake", "levels/xp4_earthquake/terrain/shaders/asphalt_ms_ss" },
 	{ "XP5_001", "levels/xp5_001/meshscatteringtypes/shaders/xp5_001_moorlandgrass01_" },
 	{ "XP1_002", "levels/sp_tank/props/backdrop_wires_main" },
+	{ "MP_Subway", "objects/shaders/proppreset_glass_emissive_cenvmap" },
+	{ "XP2_Office", "objects/shaders/proppreset_glass_emissive_cenvmap" },
 	{ "XP2_Factory", "levels/xp2_factory/objects/factory_decals_main" },
 	{ "XP2_Factory", "levels/xp2_factory/objects/windowframe_glass_main_01" },
-};
-
-// WHY: these keep Godot's lighting: they read a texture their slots do not bind, which the translator refuses.
-constexpr std::string_view kBlendedKeptLedger[] = {
-	"texture t4 (texture_Texture7) is not a material texture",
-	"texture t5 (texture_EnvMapTofARGB8888) is not a material texture",
-	"texture t8 (texture_Texture7) is not a material texture",
 };
 
 std::string ledger_name(const std::string &p_entry) {
@@ -1281,7 +1276,6 @@ TEST_SUITE("render-programs") {
 				kLevels, [&](size_t i) { results[i] = level_census(*install, kCensusLevels[i]); }, kCensusLanes);
 		size_t drawn = 0, programs = 0, plain = 0, forward = 0, mask_colours = 0, unclassified = 0, hidden = 0;
 		std::map<std::string, size_t> reasons;
-		std::map<std::string, size_t> blended_reasons;
 		std::set<std::string> seen_mask;
 		for (size_t i = 0; i < kLevels; ++i) {
 			const LevelCensus &c = results[i];
@@ -1334,11 +1328,9 @@ TEST_SUITE("render-programs") {
 			for (const std::string &kept : c.sky_kept) {
 				FAIL_CHECK(kCensusLevels[i], " draws ", kept, " with Godot's sky ambient");
 			}
+			// SOURCE: notes R17-EN-forward-programs F1-F7: a lit transparent shader draws its own forward program.
 			for (const std::string &kept : c.blended_kept) {
-				const std::string why = kept.substr(kept.find(": ") + 2);
-				CHECK_MESSAGE(in_ledger(kBlendedKeptLedger, why), kCensusLevels[i], " lights ", kept, " as Godot does");
-				++blended_reasons[why];
-				std::printf("render.programs %s blended keeps Godot's light: %s\n", kCensusLevels[i], kept.c_str());
+				FAIL_CHECK(kCensusLevels[i], " lights ", kept, " as Godot does");
 			}
 			std::printf("render.programs %s: %zu drawn materials, %zu through their programs (%zu forward), %zu plain, "
 						"%zu draw a mask as "
@@ -1352,9 +1344,6 @@ TEST_SUITE("render-programs") {
 				kLevels, drawn, programs, forward, plain, mask_colours, unclassified, hidden);
 		for (const auto &[why, n] : reasons) {
 			std::printf("render.programs mask colour %zu: %s\n", n, why.c_str());
-		}
-		for (const auto &[why, n] : blended_reasons) {
-			std::printf("render.programs blended with Godot's light %zu: %s\n", n, why.c_str());
 		}
 		for (std::string_view name : kMaskColourLedger) {
 			CHECK_MESSAGE(seen_mask.count(std::string(name)) == 1, name,
