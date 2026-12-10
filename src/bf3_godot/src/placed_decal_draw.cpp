@@ -114,6 +114,7 @@ void PlacedDecalDraw::free_all() {
 	materials_made_ = false;
 	std::lock_guard lock(mutex_);
 	pending_.clear();
+	stats_ = PlacedDecalDrawStats{};
 }
 
 bool PlacedDecalDraw::pending() const {

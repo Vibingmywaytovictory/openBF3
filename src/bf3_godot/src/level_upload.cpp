@@ -568,9 +568,6 @@ void LevelUpload::mesh(render::PreparedSceneMesh &&p_mesh, uint64_t p_bytes) {
 	item.kind = Kind::Mesh;
 	item.index = p_mesh.mesh;
 	item.bytes = p_bytes;
-	if (placed_decals_on_ && plan_ != nullptr) {
-		placed_decals_.collect(*plan_, p_mesh);
-	}
 	item.mesh = std::make_unique<render::PreparedSceneMesh>(std::move(p_mesh));
 	push(std::move(item));
 }
@@ -662,6 +659,9 @@ void LevelUpload::run_task() {
 			}
 		} else {
 			const render::PreparedMesh &pm = item.kind == Kind::Mesh ? item.mesh->lod0 : item.terrain->mesh;
+			if (item.kind == Kind::Mesh && placed_decals_on_) {
+				placed_decals_.collect(plan, *item.mesh);
+			}
 			static const bool terrain_off =
 					("," + user_arg_value("look-off") + ",").find(",terrain,") != std::string::npos;
 			const bool look = item.kind == Kind::Terrain && item.terrain->look.has_value() && !terrain_off;

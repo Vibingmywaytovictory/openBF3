@@ -4236,3 +4236,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Render: placed DecalEntityData (Metro's graffiti, crossings and lane lines; 1328 decals on 17 levels' TDM modes) are clipped onto the meshes their spheres meet and drawn through their own programs over the surface's target 3; godot.placed_decals shoots them.
 * Render: every placed light is created as BF3 creates it (Caspian's 62 of 62, Metro's Visible-false 28 off) and the client logic's Enable and Disable switch it; Caspian's showroom spot is disabled 0.3 s after the start.
 * Render: G-buffer shaders whose only solution target is 0 (LED signs, runway lights; R17-MT-programs P6) draw their program unlit instead of the generic look; 7 more MP materials leave the generic path.
+* Godot: placed decal pieces are clipped where the upload consumes a mesh, after LevelUpload::begin, so an early mesh no longer misses its decals.
