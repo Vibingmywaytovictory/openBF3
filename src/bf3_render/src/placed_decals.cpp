@@ -1,6 +1,7 @@
 #include "bf3/render/placed_decals.h"
 
 #include "bf3/core/level/world.h"
+#include "bf3/core/math.h"
 #include "bf3/core/util/text.h"
 #include "bf3/render/level_scene.h"
 #include "bf3/render/roads.h"
@@ -19,23 +20,11 @@ using core::EbxValue;
 using core::Vec3;
 using core::level::LevelTransform;
 using core::level::ObjectKind;
-
-float dot3(const Vec3 &p_a, const Vec3 &p_b) {
-	return p_a[0] * p_b[0] + p_a[1] * p_b[1] + p_a[2] * p_b[2];
-}
-
-Vec3 sub3(const Vec3 &p_a, const Vec3 &p_b) {
-	return { p_a[0] - p_b[0], p_a[1] - p_b[1], p_a[2] - p_b[2] };
-}
-
-Vec3 cross3(const Vec3 &p_a, const Vec3 &p_b) {
-	return { p_a[1] * p_b[2] - p_a[2] * p_b[1], p_a[2] * p_b[0] - p_a[0] * p_b[2], p_a[0] * p_b[1] - p_a[1] * p_b[0] };
-}
-
-Vec3 normalized3(const Vec3 &p_v, const Vec3 &p_fallback) {
-	const float len = std::sqrt(dot3(p_v, p_v));
-	return len > 1e-12f && std::isfinite(len) ? Vec3{ p_v[0] / len, p_v[1] / len, p_v[2] / len } : p_fallback;
-}
+using core::vec::cross;
+using core::vec::dot;
+using core::vec::normalize_or;
+using core::vec::scale;
+using core::vec::sub;
 
 std::optional<float> struct_f32(const core::EbxStruct &p_s, std::string_view p_field) {
 	const std::optional<EbxValue> v = p_s.get(p_field);
@@ -65,11 +54,11 @@ DecalFrame decal_frame(const LevelTransform &p_t) {
 	f.up = { p_t.up[0] * s, p_t.up[1] * s, p_t.up[2] * s };
 	f.forward = { p_t.forward[0] * s, p_t.forward[1] * s, p_t.forward[2] * s };
 	f.origin = p_t.trans;
-	const float det = dot3(f.right, cross3(f.up, f.forward));
+	const float det = dot(f.right, cross(f.up, f.forward));
 	if (!(std::fabs(det) > 1e-12f) || !std::isfinite(det)) {
 		return f;
 	}
-	const Vec3 a = cross3(f.up, f.forward), b = cross3(f.forward, f.right), c = cross3(f.right, f.up);
+	const Vec3 a = cross(f.up, f.forward), b = cross(f.forward, f.right), c = cross(f.right, f.up);
 	f.inverse = { Vec3{ a[0] / det, a[1] / det, a[2] / det }, Vec3{ b[0] / det, b[1] / det, b[2] / det },
 		Vec3{ c[0] / det, c[1] / det, c[2] / det } };
 	f.ok = true;
@@ -77,8 +66,8 @@ DecalFrame decal_frame(const LevelTransform &p_t) {
 }
 
 Vec3 to_box(const DecalFrame &p_f, const Vec3 &p_world) {
-	const Vec3 d = sub3(p_world, p_f.origin);
-	return { dot3(p_f.inverse[0], d), dot3(p_f.inverse[1], d), dot3(p_f.inverse[2], d) };
+	const Vec3 d = sub(p_world, p_f.origin);
+	return { dot(p_f.inverse[0], d), dot(p_f.inverse[1], d), dot(p_f.inverse[2], d) };
 }
 
 struct ClipVertex {
@@ -192,7 +181,7 @@ void hit_decal_instances(const LevelScenePlan &p_plan, std::vector<PlacedDecal> 
 			Vec3 p{ b[c & 1u][0], b[(c >> 1) & 1u][1], b[(c >> 2) & 1u][2] };
 			if (mesh.bake) {
 				const std::array<Vec3, 3> &m = *mesh.bake;
-				p = { dot3(m[0], p), dot3(m[1], p), dot3(m[2], p) };
+				p = { dot(m[0], p), dot(m[1], p), dot(m[2], p) };
 			}
 			const Vec3 w = inst.transform.transform_point(p);
 			for (size_t k = 0; k < 3; ++k) {
@@ -260,9 +249,9 @@ DecalClipStats clip_decal(const PlacedDecal &p_decal, const PreparedMesh &p_mesh
 	if (!frame.ok) {
 		return stats;
 	}
-	const Vec3 up_dir = normalized3(frame.up, { 0.0f, 1.0f, 0.0f });
-	const Vec3 right_dir = normalized3(frame.right, { 1.0f, 0.0f, 0.0f });
-	const Vec3 forward_dir = normalized3(frame.forward, { 0.0f, 0.0f, 1.0f });
+	const Vec3 up_dir = normalize_or(frame.up, { 0.0f, 1.0f, 0.0f });
+	const Vec3 right_dir = normalize_or(frame.right, { 1.0f, 0.0f, 0.0f });
+	const Vec3 forward_dir = normalize_or(frame.forward, { 0.0f, 0.0f, 1.0f });
 	const bool mirrored = p_instance.determinant() < 0.0f;
 	std::vector<ClipVertex> poly, scratch;
 	for (size_t s = 0; s < p_mesh.surfaces.size(); ++s) {
@@ -283,8 +272,8 @@ DecalClipStats clip_decal(const PlacedDecal &p_decal, const PreparedMesh &p_mesh
 						{ surface.positions[i * 3], surface.positions[i * 3 + 1], surface.positions[i * 3 + 2] });
 				c.box = to_box(frame, c.world);
 				if (normals) {
-					c.normal = normalized3(p_instance.rotate({ surface.normals[i * 3], surface.normals[i * 3 + 1],
-												   surface.normals[i * 3 + 2] }),
+					c.normal = normalize_or(p_instance.rotate({ surface.normals[i * 3], surface.normals[i * 3 + 1],
+													surface.normals[i * 3 + 2] }),
 							up_dir);
 				}
 				if (radiosity) {
@@ -309,19 +298,18 @@ DecalClipStats clip_decal(const PlacedDecal &p_decal, const PreparedMesh &p_mesh
 				continue;
 			}
 			++stats.triangles_in;
-			Vec3 face = cross3(sub3(b.world, a.world), sub3(c.world, a.world));
+			Vec3 face = cross(sub(b.world, a.world), sub(c.world, a.world));
 			if (mirrored) {
 				face = { -face[0], -face[1], -face[2] };
 			}
-			const Vec3 face_n = normalized3(face, up_dir);
 			if (normals) {
 				const Vec3 avg{ a.normal[0] + b.normal[0] + c.normal[0], a.normal[1] + b.normal[1] + c.normal[1],
 					a.normal[2] + b.normal[2] + c.normal[2] };
-				if (dot3(avg, face_n) < 0.0f) {
+				if (dot(avg, face) < 0.0f) {
 					face = { -face[0], -face[1], -face[2] };
 				}
 			}
-			if (dot3(normalized3(face, up_dir), up_dir) <= 0.0f) {
+			if (dot(face, up_dir) <= 0.0f) {
 				++stats.back_facing;
 				continue;
 			}
@@ -338,14 +326,12 @@ DecalClipStats clip_decal(const PlacedDecal &p_decal, const PreparedMesh &p_mesh
 			if (r_out.indices.size() / 3 + poly.size() - 2 > kMaxDecalTriangles) {
 				return stats;
 			}
+			const Vec3 face_dir = normalize_or(face, up_dir);
 			const int32_t base = int32_t(r_out.vertex_count());
 			for (const ClipVertex &v : poly) {
-				const Vec3 n = normals ? normalized3(v.normal, normalized3(face, up_dir)) : normalized3(face, up_dir);
-				const Vec3 tangent = normalized3(sub3(right_dir,
-														 Vec3{ n[0] * dot3(n, right_dir), n[1] * dot3(n, right_dir),
-																 n[2] * dot3(n, right_dir) }),
-						right_dir);
-				const float sign = dot3(cross3(n, tangent), forward_dir) >= 0.0f ? 1.0f : -1.0f;
+				const Vec3 n = normals ? normalize_or(v.normal, face_dir) : face_dir;
+				const Vec3 tangent = normalize_or(sub(right_dir, scale(n, dot(n, right_dir))), right_dir);
+				const float sign = dot(cross(n, tangent), forward_dir) >= 0.0f ? 1.0f : -1.0f;
 				r_out.positions.insert(r_out.positions.end(), { v.world[0], v.world[1], v.world[2] });
 				r_out.normals.insert(r_out.normals.end(), { n[0], n[1], n[2] });
 				r_out.tangents.insert(r_out.tangents.end(), { tangent[0], tangent[1], tangent[2], sign });
