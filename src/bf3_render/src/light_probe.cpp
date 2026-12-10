@@ -63,6 +63,10 @@ void read_settings(const EbxResolver &p_db, const core::level::World &p_world, G
 		// INFERRED: LightMapsEnable, the light maps' gate (notes R15-EN-surfaces S2), defaults to true as Enable does.
 		// Settle: the settings constructor read.
 		r_out.light_maps_enable = flag(s, "LightMapsEnable", true);
+		// INFERRED: LightProbeJobsEnable defaults to true and LightProbeForceUpdate to false, MP_007's values (notes
+		// R15-EN-object-probe Data fields). Settle: the settings constructor read.
+		r_out.probe_jobs = flag(s, "LightProbeJobsEnable", true);
+		r_out.probe_force_update = flag(s, "LightProbeForceUpdate", false);
 	}
 }
 
