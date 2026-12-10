@@ -9,7 +9,8 @@ ProbeSlots::ProbeSlots(const ProbeField *p_field, const ProbeSlotSettings &p_set
 
 // SOURCE: notes R15-EN-object-probe P1 and checker C1: a new slot's record is all zeros and freed slots are reused.
 // SOURCE: notes R17-EN-dynprobe-update U2 and its checker K1: creation sets the position, which marks the slot dirty.
-ProbeSlotHandle ProbeSlots::allocate(const core::Vec3 &p_position, float p_radius, ProbeSlotKind p_kind) {
+ProbeSlotHandle ProbeSlots::allocate(
+		const core::Vec3 &p_position, float p_radius, ProbeSlotKind p_kind, ProbeSlotBirth p_birth) {
 	ProbeSlotHandle h;
 	if (!free_.empty()) {
 		h = free_.back();
@@ -23,6 +24,7 @@ ProbeSlotHandle ProbeSlots::allocate(const core::Vec3 &p_position, float p_radiu
 	s.radius = p_radius;
 	s.kind = p_kind;
 	s.live = true;
+	s.undrawn = p_birth == ProbeSlotBirth::FirstDraw;
 	set_position(h, p_position);
 	return h;
 }
@@ -58,6 +60,10 @@ bool ProbeSlots::visible(const Slot &p_slot, std::span<const ProbeCullPlane> p_f
 // frustum is re-sampled in full and cleared; a culled one stays dirty; the nearest choice is cached, not redone.
 // SOURCE: notes R15-EN-object-probe P4 and checker C6: without jobs the walk resumes where it stopped and ends at 128
 // queued interpolated slots; nearest copies do not count.
+// SOURCE: notes R17-EN-dynprobe-update U7 and its checker K5: a projectile-family slot is made inside its first draw,
+// after that frame's pass, so that draw copies the zero record, jobs or forcing alike; the next pass samples it.
+// INFERRED: the first frame its sphere passes the frustum stands for its first draw. Settle: whether a culled
+// projectile is drawn (notes R17-EN-dynprobe-owners Not found 2).
 ProbeSlotFrame ProbeSlots::update(std::span<const ProbeCullPlane> p_frustum) {
 	ProbeSlotFrame out;
 	if (field_ == nullptr || !field_->on || slots_.empty()) {
@@ -69,6 +75,13 @@ ProbeSlotFrame ProbeSlots::update(std::span<const ProbeCullPlane> p_frustum) {
 	for (size_t k = 0; k < n; ++k) {
 		const size_t i = (start + k) % n;
 		Slot &s = slots_[i];
+		if (s.live && s.undrawn) {
+			if (visible(s, p_frustum)) {
+				s.undrawn = false;
+				++out.first_drawn;
+			}
+			continue;
+		}
 		if (!s.live || (!s.dirty && !settings_.force_update)) {
 			continue;
 		}
@@ -121,6 +134,10 @@ uint64_t ProbeSlots::revision(ProbeSlotHandle p_slot) const {
 
 bool ProbeSlots::dirty(ProbeSlotHandle p_slot) const {
 	return valid(p_slot) && slots_[p_slot].dirty;
+}
+
+bool ProbeSlots::undrawn(ProbeSlotHandle p_slot) const {
+	return valid(p_slot) && slots_[p_slot].undrawn;
 }
 
 core::Vec3 ProbeSlots::position(ProbeSlotHandle p_slot) const {

@@ -138,8 +138,8 @@ void GameDeployables::step(const host::PresentationFrame &p_frame) {
 		node->set_position(at);
 		// SOURCE: notes R17-EN-dynprobe-owners O3 and its checker K5: a thrown or placed object's slot is made on its
 		// first draw at its transform origin and set again on each transform change.
-		// INFERRED: a deployable whose data is a vehicle (notes R17-EN-dynprobe-owners O3) gets the same one slot at
-		// its origin. Settle: the client class of each such gadget traced.
+		// INFERRED: a deployable whose data is a vehicle (notes R17-EN-dynprobe-owners O3) gets the same lazy slot and
+		// zero first draw. Settle: the client class of each such gadget traced.
 		if (probes_ != nullptr && probes_->on()) {
 			const core::Vec3 origin{ float(at.x), float(at.y), float(at.z) };
 			if (shown.probe == render::kNoProbeSlot) {

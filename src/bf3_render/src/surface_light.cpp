@@ -344,13 +344,18 @@ std::string surface_light_map_branch() {
 // Settle: such a draw read (notes R15-EN-surfaces checker C1 left it unexamined).
 // INFERRED: terrain-scatter meshes take the global probe (notes R15-EN-object-probe P9; its owner inferred in C13).
 // Settle: the meshes that terrain-module pass draws, named.
-// STAND-IN: effect meshes, with no slot, take the global probe, and a projectile's first frame its sample, not the
-// zero record. Settle: emitter slots carried to mesh particles; the zero frame (notes R17-EN-dynprobe-update U7).
-std::string surface_light_fragment(std::string_view p_normal, bool p_light_map, std::string_view p_light_map_gate) {
+// STAND-IN: effect meshes, with no slot, take the global probe. Settle: emitter slots for mesh particles (notes
+// R17-EN-dynprobe-owners checker K7).
+// STAND-IN: unflagged all-zero rows (a slot not yet sampled, outside the projectile family) take the global probe.
+// Settle: whether such a slot draws zero (notes R17-EN-dynprobe-update U7, its second case inferred).
+// WHY: the dynamic look has no light map, so its offset row's w flags rows that are the slot's record even when zero.
+std::string surface_light_fragment(
+		std::string_view p_normal, bool p_light_map, std::string_view p_light_map_gate, bool p_record_flag) {
 	const std::string r(kObjectProbeInstance[0]), g(kObjectProbeInstance[1]), b(kObjectProbeInstance[2]);
 	return "\tvec3 bf3_sl_n = normalize((INV_VIEW_MATRIX * vec4(" + std::string(p_normal) +
 			", 0.0)).xyz);\n"
-			"\tbool bf3_sl_own = any(notEqual(" +
+			"\tbool bf3_sl_own = " +
+			(p_record_flag ? std::string(kLightMapOffsetInstance) + ".w > 0.5 || " : std::string()) + "any(notEqual(" +
 			r +
 			", vec4(0.0)));\n"
 			"\tvec4 bf3_sl_n1 = vec4(bf3_sl_n, 1.0);\n\tfloat bf3_sl_w = " +

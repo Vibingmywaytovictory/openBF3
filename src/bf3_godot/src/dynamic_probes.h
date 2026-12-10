@@ -36,6 +36,9 @@ struct DynamicProbeStats {
 	uint32_t pushed = 0;
 	uint64_t pushed_total = 0;
 	uint64_t sampled_total = 0;
+	uint64_t first_drawn_total = 0;
+	uint32_t flagged = 0;
+	uint32_t zero_record_pushes = 0;
 	render::ProbeSlotFrame frame;
 	uint64_t frames = 0;
 };

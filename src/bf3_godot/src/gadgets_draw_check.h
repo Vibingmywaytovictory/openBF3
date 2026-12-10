@@ -17,6 +17,7 @@ namespace bf3::godot_side {
 
 class Bf3LevelSession;
 class Bf3Viewmodel;
+class DynamicProbes;
 class GameDeployables;
 
 struct GadgetsDrawInputs {
@@ -25,6 +26,7 @@ struct GadgetsDrawInputs {
 	uint8_t own_slot = 0xFF;
 	const bf3::host::PresentedWeapon *weapon = nullptr;
 	const GameDeployables *deployables = nullptr;
+	const DynamicProbes *probes = nullptr;
 	const Bf3Viewmodel *own_vm = nullptr;
 	std::span<const sim::weapons::GadgetDef> gadgets;
 	std::function<void()> deploy;

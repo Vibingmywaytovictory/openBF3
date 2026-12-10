@@ -107,7 +107,8 @@ std::string surface_light_vertex();
 
 std::string surface_light_map_branch();
 
-std::string surface_light_fragment(std::string_view p_normal, bool p_light_map, std::string_view p_light_map_gate = {});
+std::string surface_light_fragment(std::string_view p_normal, bool p_light_map, std::string_view p_light_map_gate = {},
+		bool p_record_flag = false);
 
 std::string terrain_light_fragment(std::string_view p_world_normal);
 

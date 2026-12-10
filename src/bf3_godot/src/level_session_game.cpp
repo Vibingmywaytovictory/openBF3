@@ -1946,6 +1946,7 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 		in.own_slot = g.own_slot;
 		in.weapon = &g.weapon;
 		in.deployables = g.deployables.get();
+		in.probes = &probes_;
 		in.own_vm = g.own_viewmodel();
 		if (level != nullptr && level->gunplay != nullptr) {
 			in.gadgets = level->gunplay->gadgets;

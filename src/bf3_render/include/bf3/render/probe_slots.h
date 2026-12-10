@@ -21,6 +21,11 @@ enum class ProbeSlotKind : uint8_t {
 	Nearest,
 };
 
+enum class ProbeSlotBirth : uint8_t {
+	Created,
+	FirstDraw,
+};
+
 using ProbeSlotHandle = uint32_t;
 inline constexpr ProbeSlotHandle kNoProbeSlot = UINT32_MAX;
 
@@ -39,6 +44,7 @@ struct ProbeSlotFrame {
 	uint32_t copied = 0;
 	uint32_t culled_dirty = 0;
 	uint32_t deferred = 0;
+	uint32_t first_drawn = 0;
 };
 
 class ProbeSlots {
@@ -46,7 +52,8 @@ public:
 	ProbeSlots() = default;
 	ProbeSlots(const ProbeField *p_field, const ProbeSlotSettings &p_settings);
 
-	ProbeSlotHandle allocate(const core::Vec3 &p_position, float p_radius, ProbeSlotKind p_kind);
+	ProbeSlotHandle allocate(const core::Vec3 &p_position, float p_radius, ProbeSlotKind p_kind,
+			ProbeSlotBirth p_birth = ProbeSlotBirth::Created);
 	void release(ProbeSlotHandle p_slot);
 	void set_position(ProbeSlotHandle p_slot, const core::Vec3 &p_position);
 
@@ -56,6 +63,7 @@ public:
 	const ProbeRows &rows(ProbeSlotHandle p_slot) const;
 	uint64_t revision(ProbeSlotHandle p_slot) const;
 	bool dirty(ProbeSlotHandle p_slot) const;
+	bool undrawn(ProbeSlotHandle p_slot) const;
 	core::Vec3 position(ProbeSlotHandle p_slot) const;
 	uint32_t live() const;
 
@@ -67,6 +75,7 @@ private:
 		bool live = false;
 		bool dirty = false;
 		bool cached = false;
+		bool undrawn = false;
 		ProbeRows rows{};
 		ProbeRows nearest{};
 		uint64_t revision = 0;

@@ -46,8 +46,9 @@ render::ProbeSlotHandle DynamicProbes::allocate(const core::Vec3 &p_position, Pr
 	if (!on_) {
 		return render::kNoProbeSlot;
 	}
-	const render::ProbeSlotHandle h =
-			slots_.allocate(p_position, render::kDynamicProbeRadius, render::ProbeSlotKind::Interpolated);
+	const render::ProbeSlotHandle h = slots_.allocate(p_position, render::kDynamicProbeRadius,
+			render::ProbeSlotKind::Interpolated,
+			p_owner == ProbeOwner::Deployable ? render::ProbeSlotBirth::FirstDraw : render::ProbeSlotBirth::Created);
 	if (h >= owner_of_.size()) {
 		owner_of_.resize(size_t(h) + 1, ProbeOwner::Count);
 	}
@@ -127,6 +128,7 @@ void DynamicProbes::update(const Camera3D *p_camera) {
 	stats_.frame = slots_.update(frustum);
 	++stats_.frames;
 	stats_.sampled_total += stats_.frame.sampled;
+	stats_.first_drawn_total += stats_.frame.first_drawn;
 	stats_.slots = slots_.live();
 	stats_.owners = {};
 	stats_.sampled = {};
@@ -145,8 +147,17 @@ void DynamicProbes::update(const Camera3D *p_camera) {
 		if (revision == b.revision) {
 			continue;
 		}
+		const bool first = b.revision == UINT64_MAX;
 		b.revision = revision;
 		b.rows = slots_.rows(b.slot);
+		// SOURCE: notes R17-EN-dynprobe-update U7 and its checker K5: a projectile-family draw copies its slot's record
+		// even while it is all zero, so its instance carries the record flag.
+		if (first && owner_of_[b.slot] == ProbeOwner::Deployable) {
+			rs->instance_geometry_set_shader_parameter(b.instance,
+					to_godot(std::string(render::kLightMapOffsetInstance)), Vector4(0.0f, 0.0f, 0.0f, 1.0f));
+			++stats_.flagged;
+			stats_.zero_record_pushes += b.rows == render::ProbeRows{} ? 1u : 0u;
+		}
 		for (size_t c = 0; c < render::kObjectProbeInstance.size(); ++c) {
 			const core::res::Vec4 &r = b.rows[c];
 			rs->instance_geometry_set_shader_parameter(b.instance,
@@ -185,10 +196,10 @@ std::string DynamicProbes::describe() const {
 		owners += core::fmt("%s%s %u, %u sampled", o == 0 ? "" : ", ", names[o], stats_.owners[o], stats_.sampled[o]);
 	}
 	return core::fmt("[probes] dynamic slots %s: %u live (%s), %u instances bound, %u culled dirty, %llu samples and "
-					 "%llu row pushes over %llu frames",
+					 "%llu row pushes over %llu frames, %llu first draws with the zero record",
 			on_ ? "on" : "off", stats_.slots, owners.c_str(), stats_.bound, stats_.frame.culled_dirty,
 			(unsigned long long)stats_.sampled_total, (unsigned long long)stats_.pushed_total,
-			(unsigned long long)stats_.frames);
+			(unsigned long long)stats_.frames, (unsigned long long)stats_.first_drawn_total);
 }
 
 }

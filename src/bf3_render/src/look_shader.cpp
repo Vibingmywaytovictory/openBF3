@@ -104,7 +104,7 @@ void fragment() {
 		code += "\tALPHA = glass_opacity > 0.0 ? glass_opacity : c.a;\n";
 	}
 	if (target3) {
-		code += surface_light_fragment(kSurfaceLightNormal, p_surface_light, kLookLightMapVariant);
+		code += surface_light_fragment(kSurfaceLightNormal, p_surface_light, kLookLightMapVariant, p_object_probe);
 	}
 	code += light_pass_hemisphere() + "}\n" + light_pass_code();
 	return code;

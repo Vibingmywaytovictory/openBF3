@@ -4152,3 +4152,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Look: soldiers with their 1p and 3p weapons, vehicles, wrecks and deployables take their own probe slot through target 3 in place of Godot's sky ambient (DynamicProbes binds each owner's instances; godot.dynamic_probes reads V1 and V2 off the local soldier's viewmodel at MP_007 spawn points 6 and 8).
 * Tests: godot.dynamic_probes carries its measured cost (32 s) like the other window rows.
 * Godot: the local soldier's probe slot keeps exactly the viewmodel's current mesh instances, so it never pushes rows to a freed one.
+* Render: a deployable's probe slot is made in its first drawn frame, which draws BF3's all-zero record (R17-EN-dynprobe-update U7, TV6) before the next frame samples it; the dynamic look draws a flagged zero record as zero (render.dynprobe.unit, godot.gadgets_draw's deployables.zero_first_draw).

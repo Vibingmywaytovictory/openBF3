@@ -1,5 +1,6 @@
 #include "gadgets_draw_check.h"
 
+#include "dynamic_probes.h"
 #include "game_deployables.h"
 #include "level_session.h"
 #include "viewmodel.h"
@@ -86,6 +87,19 @@ void GadgetsDrawRun::finish_rows(const GadgetsDrawInputs &p_in) {
 	row("deployables.object_probe", s.lit_surfaces > 0 && s.object_probe_surfaces == s.lit_surfaces,
 			fmt("%u of %u deployable surfaces take their own probe in place of Godot's sky ambient",
 					s.object_probe_surfaces, s.lit_surfaces));
+	if (p_in.probes == nullptr || !p_in.probes->on()) {
+		row("deployables.zero_first_draw", false, "the level's dynamic probe slots are off");
+		return;
+	}
+	const DynamicProbeStats &p = p_in.probes->stats();
+	const uint32_t slots = p.owners[size_t(ProbeOwner::Deployable)];
+	const uint32_t sampled = p.sampled[size_t(ProbeOwner::Deployable)];
+	row("deployables.zero_first_draw",
+			slots == thrown_ && p.flagged == thrown_ && p.zero_record_pushes == thrown_ &&
+					p.first_drawn_total == thrown_ && sampled == thrown_,
+			fmt("%u thrown, %u slots, %u flagged instances first pushed the all-zero record %u times, %llu first "
+				"draws before their sample, %u sampled after",
+					thrown_, slots, p.flagged, p.zero_record_pushes, (unsigned long long)p.first_drawn_total, sampled));
 }
 
 bool GadgetsDrawRun::step(Bf3LevelSession &r_session, const GadgetsDrawInputs &p_in, double p_delta) {

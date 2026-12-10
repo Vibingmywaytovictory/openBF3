@@ -181,6 +181,46 @@ TEST_SUITE("render-dynprobe-unit") {
 		CHECK(forced.update({}).sampled == 1);
 	}
 
+	TEST_CASE(
+			"render.dynprobe.unit: R17-EN-dynprobe-update TV6: a projectile-family slot keeps the zero record through "
+			"its first drawn frame, with jobs or without, forced or not, and is sampled in the next") {
+		const ProbeField field = global_01_grid_02_06_list_09();
+		for (const ProbeSlotSettings settings :
+				{ ProbeSlotSettings{}, ProbeSlotSettings{ false, false }, ProbeSlotSettings{ true, true } }) {
+			ProbeSlots slots(&field, settings);
+			const ProbeSlotHandle c4 = slots.allocate(
+					{ 7.5f, 0.0f, 0.0f }, kDynamicProbeRadius, ProbeSlotKind::Interpolated, ProbeSlotBirth::FirstDraw);
+			ProbeSlotFrame f = slots.update(kRightOfX20);
+			CHECK(f.first_drawn == 0);
+			CHECK(f.culled_dirty == 0);
+			CHECK(slots.undrawn(c4));
+			f = slots.update({});
+			CHECK(f.first_drawn == 1);
+			CHECK(f.sampled == 0);
+			CHECK_FALSE(slots.undrawn(c4));
+			CHECK(slots.dirty(c4));
+			CHECK(slots.rows(c4) == ProbeRows{});
+			CHECK(slots.revision(c4) == 0);
+			f = slots.update({});
+			CHECK(f.first_drawn == 0);
+			CHECK(f.sampled == 1);
+			CHECK(slots.rows(c4)[0][3] == doctest::Approx(0.6f));
+		}
+
+		ProbeSlots slots(&field, ProbeSlotSettings{ false, false });
+		std::vector<ProbeSlotHandle> soldiers;
+		for (uint32_t i = 0; i < kProbeSlotsPerFrameWithoutJobs; ++i) {
+			soldiers.push_back(slots.allocate({ 2.5f, 0.0f, 0.0f }, kDynamicProbeRadius, ProbeSlotKind::Interpolated));
+		}
+		const ProbeSlotHandle grenade = slots.allocate(
+				{ 2.5f, 0.0f, 0.0f }, kDynamicProbeRadius, ProbeSlotKind::Interpolated, ProbeSlotBirth::FirstDraw);
+		const ProbeSlotFrame f = slots.update({});
+		CHECK(f.sampled == kProbeSlotsPerFrameWithoutJobs);
+		CHECK(f.deferred == 0);
+		CHECK(f.first_drawn == 1);
+		CHECK(slots.rows(grenade) == ProbeRows{});
+	}
+
 	TEST_CASE("render.dynprobe.unit: a released slot is reused zeroed") {
 		const ProbeField field = global_01_grid_02_06_list_09();
 		ProbeSlots slots(&field, ProbeSlotSettings{});
@@ -257,7 +297,7 @@ TEST_SUITE("render-dynprobe-unit") {
 
 	TEST_CASE("render.dynprobe.unit: every lit dynamic look variant takes its object's probe through target 3 in "
 			  "place of Godot's sky ambient") {
-		size_t lit = 0, kept = 0;
+		size_t lit = 0, kept = 0, flagged = 0;
 		for (int alpha = 0; alpha < 3; ++alpha) {
 			for (const bool double_sided : { false, true }) {
 				for (const bool viewmodel : { false, true }) {
@@ -276,12 +316,22 @@ TEST_SUITE("render-dynprobe-unit") {
 						CHECK_MESSAGE(code.find("instance uniform vec4 " + std::string(row)) != std::string::npos,
 								"variant ", alpha, double_sided, viewmodel, " reads ", row);
 					}
+					const bool flag = code.find("bf3_sl_own = " + std::string(kLightMapOffsetInstance) +
+											  ".w > 0.5 || ") != std::string::npos;
+					flagged += flag ? 1 : 0;
+					CHECK_MESSAGE(
+							flag, "variant ", alpha, double_sided, viewmodel, " draws a flagged zero record as zero");
 				}
 			}
 		}
-		std::printf("render.dynprobe.unit: %zu lit dynamic look variants, %zu keep Godot's sky ambient\n", lit, kept);
+		std::printf("render.dynprobe.unit: %zu lit dynamic look variants, %zu keep Godot's sky ambient, %zu draw a "
+					"flagged zero record as zero\n",
+				lit, kept, flagged);
 		CHECK(lit == 8);
 		CHECK(kept == 0);
+		CHECK(flagged == 8);
+		CHECK(surface_light_fragment(kSurfaceLightNormal, true, kLookLightMapVariant).find(".w > 0.5 || ") ==
+				std::string::npos);
 	}
 }
 
