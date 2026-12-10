@@ -1359,6 +1359,53 @@ TEST_SUITE("render-catalog-accessories-1p") {
 			CHECK(r.front() > median * (1.0f - kSightRatioSpread));
 			CHECK(r.back() < median * (1.0f + kSightRatioSpread));
 		}
+		// SOURCE: notes R17-EN-forward-programs F9, F3 and checker C15: the scope lenses (zoom_glass, glass_base,
+		// red_glow) are glass-family forward shaders, lit by their own program, never by Godot's lights.
+		std::set<std::string> lens_shaders;
+		size_t lens_slots = 0, lens_programs = 0;
+		for (const OpticLoad &l : loads) {
+			const render::ViewmodelItem &vm = l.set->items[0];
+			std::vector<std::pair<const render::ViewmodelPart *, const std::vector<render::ViewmodelSlotLook> *>> parts{
+				{ &vm.weapon, &vm.weapon_looks }
+			};
+			for (const render::ViewmodelAttachment &a : vm.attachments) {
+				parts.emplace_back(&a.part, &a.looks);
+			}
+			for (const auto &[part, looks] : parts) {
+				for (size_t i = 0; i < looks->size() && i < part->materials.slots.size(); ++i) {
+					const render::ViewmodelSlotLook &look = (*looks)[i];
+					if (!look.blend || look.unlit) {
+						continue;
+					}
+					++lens_slots;
+					const std::string shader = core::to_lower_ascii(part->materials.slots[i].shader);
+					if (!look.program || !look.program->graph) {
+						FAIL_CHECK(l.item->accessory_unlocks[0][l.index], " ", part->mesh, " slot ", i, " (", shader,
+								") keeps Godot's lighting");
+						continue;
+					}
+					++lens_programs;
+					lens_shaders.insert(shader);
+					const std::string &code = look.program->graph->translated.code;
+					for (const char *needle :
+							{ "blend_premul_alpha", "unshaded", "fog_disabled", "uniform float fov_override",
+									"uniform float z_clip_scale", "global uniform samplerCube bf3_sky_envmap",
+									"instance uniform vec4 bf3_object_probe_o" }) {
+						CHECK_MESSAGE(code.find(needle) != std::string::npos, shader, " lacks ", needle);
+					}
+				}
+			}
+		}
+		std::string lens_list;
+		for (const std::string &s : lens_shaders) {
+			lens_list += " " + s;
+		}
+		MESSAGE(lens_programs, " of ", lens_slots, " lit blended 1p slots draw their forward program:", lens_list);
+		for (const char *lens :
+				{ "weapons/shaders/zoom_glass", "weapons/shaders/glass_base", "weapons/shaders/red_glow" }) {
+			CHECK_MESSAGE(lens_shaders.count(lens) == 1, lens, " draws no forward program");
+		}
+		CHECK(lens_programs == lens_slots);
 		std::string housings;
 		for (const std::string &h : dark_housings) {
 			housings += " " + h;

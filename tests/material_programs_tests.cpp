@@ -611,6 +611,13 @@ TEST_SUITE("render-programs-unit") {
 		CHECK(views->code.find("r0.xyzw = (mix(texture(bf3_sky_envmap, (r1.xyzx).xyz).xyzw, "
 							   "texture(bf3_sky_envmap_srgb_view, (r1.xyzx).xyz).xyzw, bf3_sky_envmap_srgb)).xyzw;") !=
 				std::string::npos);
+		request.viewmodel = true;
+		bf3::core::Result<TranslatedProgram> lens = translate_program(request);
+		REQUIRE_MESSAGE(lens.ok(), (lens.ok() ? std::string() : lens.error().message));
+		CHECK(lens->code.find(viewmodel_projection_uniforms()) != std::string::npos);
+		CHECK(lens->code.find(viewmodel_projection()) != std::string::npos);
+		CHECK(views->code.find("fov_override") == std::string::npos);
+		request.viewmodel = false;
 		request.transparent_list = false;
 		bf3::core::Result<TranslatedProgram> material = translate_program(request);
 		REQUIRE(!material.ok());

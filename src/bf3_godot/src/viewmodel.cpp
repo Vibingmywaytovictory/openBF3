@@ -4,9 +4,11 @@
 #include "godot_util.h"
 #include "look_material.h"
 #include "render_bridge.h"
+#include "vehicle_looks.h"
 
 #include "bf3/host/presentation_events.h"
 #include "bf3/host/presentation_weapon.h"
+#include "bf3/render/look_materials.h"
 #include "bf3/render/viewmodel_vault.h"
 #include "bf3/sim/weapons/sim_time.h"
 #include "bf3/sim/weapons/weapon_sim.h"
@@ -167,6 +169,10 @@ SightSurfaces Bf3Viewmodel::sight_surfaces() const {
 			continue;
 		}
 		for (int32_t i = 0; i < mesh->get_mesh()->get_surface_count(); ++i) {
+			if (draws_forward_program(mesh->get_active_material(i))) {
+				++out.lens_programs;
+				continue;
+			}
 			const Ref<StandardMaterial3D> m = mesh->get_active_material(i);
 			if (m.is_null() || m->get_transparency() != BaseMaterial3D::TRANSPARENCY_ALPHA) {
 				continue;
@@ -174,7 +180,6 @@ SightSurfaces Bf3Viewmodel::sight_surfaces() const {
 			const bool textured = m->get_texture(BaseMaterial3D::TEXTURE_ALBEDO).is_valid();
 			if (m->get_shading_mode() != BaseMaterial3D::SHADING_MODE_UNSHADED) {
 				++out.lenses;
-				out.lenses_clear += !textured && m->get_albedo().a < 1.0f ? 1u : 0u;
 			} else if (s && s->attachment == a) {
 				++out.reticles;
 				out.reticles_textured += textured ? 1u : 0u;
@@ -309,6 +314,25 @@ struct SetTextures {
 		made_roles[{ p_name, p_role }] = tex;
 		return tex;
 	}
+
+	std::map<std::string, Ref<Texture>> cubes;
+	std::unique_ptr<VehicleLooks> programs;
+
+	VehicleLooks &program_looks() {
+		if (!programs) {
+			programs = std::make_unique<VehicleLooks>(
+					[this](const std::string &p_name) { return find(p_name, bf3::render::TextureRole::Data); },
+					[this](const std::string &p_name) {
+						Ref<Texture> &cube = cubes[p_name];
+						const bf3::render::PreparedTexture *t = set->texture(p_name, bf3::render::TextureRole::Data);
+						if (cube.is_null() && t != nullptr) {
+							cube = make_cubemap(*t);
+						}
+						return cube;
+					});
+		}
+		return *programs;
+	}
 };
 
 void apply_blend_look(
@@ -372,7 +396,11 @@ MeshInstance3D *make_part_mesh(Skeleton3D *p_skeleton, const bf3::render::Viewmo
 					const bf3::render::MaterialSlot &slot = p_part.materials.slots[p_s.material_index];
 					const bf3::render::ViewmodelSlotLook *look =
 							p_s.material_index < p_looks.size() ? &p_looks[p_s.material_index] : nullptr;
-					if (look == nullptr || !look->blend) {
+					if (look != nullptr && look->blend && look->program) {
+						m = r_textures.program_looks().material(*look->program, slot, !p_s.tangents.empty());
+						set_fov_override(m, options.fov_override);
+						set_z_clip_scale(m, options.z_clip_scale);
+					} else if (look == nullptr || !look->blend) {
 						SlotLook lit;
 						lit.alpha_mode = look != nullptr && look->alpha_test ? 1 : 0;
 						lit.double_sided = look != nullptr && look->double_sided;
@@ -382,9 +410,10 @@ MeshInstance3D *make_part_mesh(Skeleton3D *p_skeleton, const bf3::render::Viewmo
 						lit.alpha_cut = bf3::render::kViewmodelAlphaScissor;
 						lit.no_specular = look != nullptr && look->no_specular;
 						m = make_slot_look_material(*r_textures.looks, slot, !p_s.tangents.empty(), find_texture, lit);
-					} else {
-						// STAND-IN: a blended slot (lens, reticle) outside the light pass draws with Godot's lighting,
-						// not its own BF3 program's. Settle: the blended weapon programs translated.
+					}
+					if (m.is_null() && look != nullptr && look->blend) {
+						// STAND-IN: an unlit blended slot (reticle) draws Godot's unshaded material, a lit one whose
+						// program refuses Godot's lighting. Settle: those weapon programs translated and drawn.
 						const Ref<StandardMaterial3D> blended =
 								make_standard_material(slot, !p_s.tangents.empty(), find_texture, options);
 						if (look->alpha_test) {
@@ -577,7 +606,8 @@ SurfaceLighting Bf3Viewmodel::surface_lighting() const {
 	const auto count = [&](const std::vector<Ref<Material>> &p_materials) {
 		for (const Ref<Material> &m : p_materials) {
 			const Ref<BaseMaterial3D> base = m;
-			if (base.is_valid() && base->get_transparency() == BaseMaterial3D::TRANSPARENCY_ALPHA) {
+			if ((base.is_valid() && base->get_transparency() == BaseMaterial3D::TRANSPARENCY_ALPHA) ||
+					draws_forward_program(m)) {
 				continue;
 			}
 			++out.surfaces;

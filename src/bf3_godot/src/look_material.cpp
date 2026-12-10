@@ -70,6 +70,13 @@ bool takes_object_probe(const Ref<Material> &p_material) {
 			code.find("instance uniform vec4 " + std::string(render::kObjectProbeInstance[0])) != std::string::npos;
 }
 
+// WHY: of the shaders made here, only the translator's transparent-list programs draw with fog disabled.
+bool draws_forward_program(const Ref<Material> &p_material) {
+	const Ref<ShaderMaterial> m = p_material;
+	return m.is_valid() && m->get_shader().is_valid() &&
+			to_std(m->get_shader()->get_code()).find(", fog_disabled") != std::string::npos;
+}
+
 float fov_override_of(const Ref<Material> &p_material) {
 	if (const Ref<BaseMaterial3D> base = p_material; base.is_valid()) {
 		return base->get_flag(BaseMaterial3D::FLAG_USE_FOV_OVERRIDE) ? float(base->get_fov_override()) : 0.0f;

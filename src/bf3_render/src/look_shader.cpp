@@ -8,8 +8,6 @@
 
 namespace bf3::render {
 
-namespace {
-
 // STAND-IN: Godot's BaseMaterial3D defaults until the 1p projection sets the material's own.
 // Settle: the projection passed when the material is made.
 std::string viewmodel_projection_uniforms() {
@@ -25,8 +23,6 @@ std::string viewmodel_projection() {
 		   "\tbf3_projection[1][1] = bf3_focal * sign(PROJECTION_MATRIX[1][1]);\n"
 		   "\tPOSITION = bf3_projection * (MODELVIEW_MATRIX * vec4(VERTEX, 1.0));\n"
 		   "\tPOSITION.z = mix(POSITION.w, POSITION.z, z_clip_scale);\n";
-}
-
 }
 
 // INFERRED: UV set 3 is a world projection on the normal's dominant axis. Settle: a note or the shader database on

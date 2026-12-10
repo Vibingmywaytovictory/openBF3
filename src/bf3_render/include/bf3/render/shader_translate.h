@@ -122,6 +122,7 @@ struct ProgramRequest {
 	bool page_hidden = false;
 	bool transparent_list = false;
 	bool sky_envmap_srgb_views = false;
+	bool viewmodel = false;
 };
 
 struct TranslatedProgram {

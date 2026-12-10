@@ -1182,6 +1182,9 @@ core::Result<std::unique_ptr<ViewmodelSet>> load_viewmodel_set(ViewmodelSources 
 
 	{
 		std::unique_ptr<LookResolver> look = LookResolver::open(mount);
+		if (look) {
+			look->set_viewmodel_projection(true);
+		}
 		auto looks_of = [&](const ViewmodelPart &p_part) {
 			std::vector<ViewmodelSlotLook> out(p_part.materials.slots.size());
 			for (size_t i = 0; look && i < out.size(); ++i) {
@@ -1204,6 +1207,13 @@ core::Result<std::unique_ptr<ViewmodelSet>> load_viewmodel_set(ViewmodelSources 
 					}
 					// INFERRED: a blended slot without a normal map is unlit. Settle: its program translated.
 					out[i].unlit = !lm.normal.has_value();
+					// SOURCE: notes R17-EN-forward-programs F9, F3 and checker C15: scope lenses are glass-family
+					// forward shaders, lit by their probe record and the sky envmap.
+					// INFERRED: the first-person list binds the main list's outdoor block and fade.
+					// Settle: notes R17-EN-forward-params checker C2, worldFgTransparent's copy followed.
+					if (!out[i].unlit && lm.graph && lm.shader_transparent) {
+						out[i].program = std::make_shared<const LookMaterial>(lm);
+					}
 					if (out[i].unlit) {
 						out[i].color_role = out[i].blend_mode == ViewmodelBlend::Multiply ? TextureRole::InvertedMask
 																						  : TextureRole::Mask;
@@ -1282,6 +1292,11 @@ core::Result<std::unique_ptr<ViewmodelSet>> load_viewmodel_set(ViewmodelSources 
 			if (!l.color_texture.empty() && seen.insert({ l.color_texture, l.color_role }).second) {
 				wanted.emplace_back(l.color_texture, l.color_role);
 			}
+			for (const std::string &name : l.program ? l.program->graph_textures : std::vector<std::string>{}) {
+				if (!name.empty() && seen.insert({ name, TextureRole::Data }).second) {
+					wanted.emplace_back(name, TextureRole::Data);
+				}
+			}
 		}
 	}
 	for (const ViewmodelItem &item : set->items) {
@@ -1300,7 +1315,9 @@ core::Result<std::unique_ptr<ViewmodelSet>> load_viewmodel_set(ViewmodelSources 
 			errors[i] = t.error().message;
 			return;
 		}
-		core::Result<PreparedTexture> p = prepare_texture(*t, wanted[i].second);
+		core::Result<PreparedTexture> p = t->texture.kind == core::res::TextureKind::Cube
+				? prepare_cube_texture(*t, wanted[i].second)
+				: prepare_texture(*t, wanted[i].second);
 		if (!p) {
 			errors[i] = p.error().message;
 			return;

@@ -148,6 +148,7 @@ public:
 
 	const ShaderLookup &shaders() const { return shaders_; }
 	const std::vector<std::pair<std::string, std::string>> &failures() const { return failures_; }
+	void set_viewmodel_projection(bool p_viewmodel) { viewmodel_ = p_viewmodel; }
 	LookStats stats() const { return stats_; }
 
 	struct GraphInfo;
@@ -179,6 +180,7 @@ private:
 	std::map<const SurfaceShader *, bool> gbuffer_writers_;
 	std::vector<std::pair<std::string, std::string>> failures_;
 	LookStats stats_;
+	bool viewmodel_ = false;
 };
 
 struct NameRole {

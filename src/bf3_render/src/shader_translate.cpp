@@ -2,6 +2,7 @@
 
 #include "bf3/core/res/mesh_set.h"
 #include "bf3/render/light_pass.h"
+#include "bf3/render/look_shader.h"
 #include "bf3/render/shader_database.h"
 #include "bf3/render/surface_light.h"
 #include "bf3/render/terrain_page.h"
@@ -2204,6 +2205,10 @@ uniform float roughness_value = 0.6;
 					";\n\tNORMAL = normalize((MODELVIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);\n"
 					"\tTANGENT = normalize((MODELVIEW_MATRIX * vec4(TANGENT, 0.0)).xyz);\n"
 					"\tBINORMAL = normalize((MODELVIEW_MATRIX * vec4(BINORMAL, 0.0)).xyz);\n";
+		}
+		if (request_.viewmodel) {
+			declarations += viewmodel_projection_uniforms();
+			body += viewmodel_projection();
 		}
 		if (body.empty()) {
 			return std::string();

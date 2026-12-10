@@ -949,6 +949,7 @@ core::Result<TranslatedProgram> LookResolver::translate(
 	request.sky_envmap_srgb_views = kTextureGammaCorrectionEnable && (p_info.solution->flags & kSolutionSrgbViews) != 0;
 	request.double_sided = (p_info.solution->flags & kSolutionCullNone) != 0;
 	request.light_map_variant = p_info.light_map_variant;
+	request.viewmodel = viewmodel_;
 	// SOURCE: notes R15-VG-stencil S1 and S2, checker-confirmed: the Simple geometry pass alone writes stencil 1, and
 	// the fixup lights those pixels' targets 2 and 3 (R15-VG-gbuf3 F2).
 	// INFERRED: the Simple pass draws the OpaqueAlphaTestSimple surfaces (pass mask 8, inferred-strong in S4).

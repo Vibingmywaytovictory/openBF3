@@ -124,6 +124,8 @@ struct ViewmodelAdsData {
 	float fov_in = -1, fov_out = -1, zoom_in = -1, zoom_out = -1;
 };
 
+struct LookMaterial;
+
 enum class ViewmodelBlend : uint8_t { Mix, Add, Multiply };
 ViewmodelBlend viewmodel_blend_of(uint8_t p_solution_blend_mode);
 
@@ -138,6 +140,7 @@ struct ViewmodelSlotLook {
 	TextureRole color_role = TextureRole::Color;
 	std::array<float, 4> tint{ 1.0f, 1.0f, 1.0f, 1.0f };
 	bool no_specular = false;
+	std::shared_ptr<const LookMaterial> program;
 };
 // STAND-IN: alpha-tested viewmodel slots cut at 0.5. Settle: their programs' discard values read.
 inline constexpr float kViewmodelAlphaScissor = 0.5f;
