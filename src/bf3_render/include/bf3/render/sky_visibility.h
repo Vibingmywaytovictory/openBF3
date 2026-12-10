@@ -16,6 +16,8 @@ inline constexpr std::string_view kShProbeSkyGlobal = "bf3_sh_probe_o";
 inline constexpr std::string_view kObjectProbeSkyInstance = "bf3_object_probe_o";
 inline constexpr std::string_view kLightMapSkyGlobal = "bf3_light_map_sky_visibility";
 
+// STAND-IN: no custom envmap, exponent 1 and unit scales until a level's constants are set.
+// Settle: the engine defaults of g_envmapParams read.
 struct EnvmapParams {
 	float custom_scale = 0.0f;
 	float custom_ambient = 0.0f;
