@@ -290,7 +290,10 @@ std::optional<uint32_t> add_level_tree(LevelTrees &r_trees, const level::PlacedO
 LevelTrees level_trees(const level::World &p_world) {
 	LevelTrees out;
 	for (size_t o = 0; o < p_world.objects.size(); ++o) {
-		(void)add_level_tree(out, p_world.objects[o], p_world.objects[o].transform, o);
+		if (const std::optional<uint32_t> tree =
+						add_level_tree(out, p_world.objects[o], p_world.objects[o].transform, o)) {
+			out.trees[*tree].casts_sun_shadow = level::casts_sun_shadow(p_world, p_world.objects[o]);
+		}
 	}
 	return out;
 }

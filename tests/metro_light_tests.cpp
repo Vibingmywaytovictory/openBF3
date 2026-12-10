@@ -8,6 +8,7 @@
 #include "bf3/render/view_cull.h"
 #include "test_support.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -344,6 +345,11 @@ TEST_SUITE("render-metro-light") {
 		CHECK(sun_shadow_distance(WorldShadowSettings{}, canals_frame.sun_shadow_distance, 0.05f, 5000.0f, 1.0f) ==
 				100.0f);
 		CHECK(canals_frame.outdoor_light);
+		const size_t shy = size_t(std::count_if(plan.instances.begin(), plan.instances.end(),
+				[](const SceneInstancePlan &p_i) { return !p_i.casts_sun_shadow; }));
+		std::printf("render.metro_light casters MP_Subway: %zu of %zu instances cast no sun shadow\n", shy,
+				plan.instances.size());
+		CHECK(shy == 1762);
 		check_install_unchanged(*m);
 	}
 

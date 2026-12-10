@@ -1021,6 +1021,10 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 				add_level_tree(plan.trees, p_world.objects[inst.object], inst.transform, inst.object);
 		plan.instances.push_back(SceneInstancePlan{ plan_mesh_of[inst.mesh], inst.transform, instance_shown[i] != 0,
 				instance_drivers[i], tree.value_or(kNoSceneTree) });
+		plan.instances.back().casts_sun_shadow = core::level::casts_sun_shadow(p_world, p_world.objects[inst.object]);
+		if (tree) {
+			plan.trees.trees[*tree].casts_sun_shadow = plan.instances.back().casts_sun_shadow;
+		}
 		if (tree && plan_mesh_of[inst.mesh] != UINT32_MAX) {
 			plan.requests[plan.meshes[plan_mesh_of[inst.mesh]].request].request.own_skeleton = true;
 		}

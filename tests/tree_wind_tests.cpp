@@ -436,7 +436,7 @@ TEST_SUITE("render-trees-unit") {
 
 	// SOURCE: notes R15-VG-cull R3 a, R4, TV3 and TV4 with its checker (K2, K11, K20, K21).
 	TEST_CASE("render.trees.unit: a tree no view sees is not stamped, steps 10 more counts, holds its pose and resumes "
-			  "unreset when seen again, and a sun cascade keeps a caster behind the camera seen") {
+			  "unreset when seen again, and a sun cascade keeps a caster behind the camera seen but not a non-caster") {
 		render::TreeView probe;
 		probe.planes.fill(render::TreePlane{ Vec3{ 0.0f, -1.0f, 0.0f }, 1000.0f });
 		probe.planes[0] = render::TreePlane{ Vec3{ 1.0f, 0.0f, 0.0f }, 0.0f };
@@ -491,6 +491,13 @@ TEST_SUITE("render-trees-unit") {
 		lit.set_views(render::cull_views(camera, toward));
 		lit.frame(0.1f, Vec3{}, wind);
 		CHECK(lit.sim(0) != nullptr);
+		render::TreePlacement shy{ 0, behind };
+		shy.casts_sun_shadow = false;
+		render::TreeForest unlit_caster({ chain_rig() }, { shy });
+		unlit_caster.set_views(render::cull_views(camera, toward));
+		unlit_caster.frame(0.1f, Vec3{}, wind);
+		CHECK(unlit_caster.sim(0) == nullptr);
+		CHECK(unlit_caster.in_range() == 1);
 		const std::vector<render::SunCascade> away =
 				render::sun_cascades(shadows, camera, 100.0f, vec::normalize(Vec3{ -1.0f, -0.1f, 0.0f }));
 		render::TreeForest unlit({ chain_rig() }, { render::TreePlacement{ 0, behind } });
@@ -1782,6 +1789,15 @@ TEST_SUITE("render-trees") {
 			}
 		}
 		CHECK(tree_instances == plan->trees.trees.size());
+		const size_t shy_trees = size_t(std::count_if(plan->trees.trees.begin(), plan->trees.trees.end(),
+				[](const render::TreePlacement &p_t) { return !p_t.casts_sun_shadow; }));
+		const size_t shy_instances = size_t(std::count_if(plan->instances.begin(), plan->instances.end(),
+				[](const render::SceneInstancePlan &p_i) { return !p_i.casts_sun_shadow; }));
+		std::printf("render.trees MP_007 casters: %zu of %zu trees and %zu of %zu instances cast no sun shadow\n",
+				shy_trees, plan->trees.trees.size(), shy_instances, plan->instances.size());
+		// SOURCE: notes R17-VG-casters data: 3 of MP_007's 716 bushes and 4 of its 977 trees have CastSunShadowEnable
+		// false.
+		CHECK(shy_trees == 7);
 		size_t skinned_vertices = 0, posed_outside = 0;
 		for (size_t k = 0; k < requests.size(); ++k) {
 			core::Result<render::CachedMesh> mesh =

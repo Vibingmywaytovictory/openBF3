@@ -183,4 +183,5 @@ private:
 	std::unordered_map<PlacedKey, uint32_t, PlacedKeyHash> placed_;
 };
 
+bool casts_sun_shadow(const World &p_world, const PlacedObject &p_object);
 }

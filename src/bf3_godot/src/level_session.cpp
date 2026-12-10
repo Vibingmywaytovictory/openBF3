@@ -752,8 +752,8 @@ std::string Bf3LevelSession::look_summary() const {
 	const std::shared_ptr<const render::LevelScenePlan> plan = scene_plan();
 	const size_t instances = plan != nullptr ? plan->instances.size() : 0;
 	return (look_.built() ? look_.describe() : std::string("look M1")) + "; " + lights_.describe() +
-			bf3::core::fmt(
-					"; shadow casters %llu of %zu instances double-sided", (unsigned long long)casters, instances);
+			bf3::core::fmt("; shadow casters %llu of %zu instances double-sided, %llu cast none",
+					(unsigned long long)casters, instances, (unsigned long long)upload_.stats().non_casters);
 }
 
 std::string Bf3LevelSession::cache_summary() const {

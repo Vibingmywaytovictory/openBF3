@@ -138,6 +138,7 @@ struct SceneInstancePlan {
 	uint32_t drivers = kNoSceneDrivers;
 	uint32_t tree = kNoSceneTree;
 	int32_t light_map = -1;
+	bool casts_sun_shadow = true;
 };
 
 // STAND-IN: the plain look's sun, sky and fog defaults below, for a level with no visual environment.

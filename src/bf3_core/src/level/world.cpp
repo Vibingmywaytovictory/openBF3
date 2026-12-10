@@ -214,6 +214,29 @@ const PlacedObject *World::placed(uint32_t p_scope, const EbxInstance &p_object)
 	return found == placed_.end() ? nullptr : &objects[found->second];
 }
 
+// INFERRED: the caster bit is the reference's CastSunShadowEnable, or a group instance's InstanceCastSunShadow entry
+// (none: casts). Settle: notes R17-VG-casters Not found (the caster byte's writer, InstanceCastSunShadow's consumer).
+bool casts_sun_shadow(const World &p_world, const PlacedObject &p_object) {
+	if (p_object.group) {
+		if (p_object.group->group >= p_world.groups.size()) {
+			return true;
+		}
+		const std::optional<EbxValue> members = p_world.groups[p_object.group->group].entity.get("MemberDatas");
+		const OptionalEbxArray array = members ? members->as_array() : OptionalEbxArray();
+		const std::optional<EbxValue> member = array ? array->get(p_object.group->member) : std::nullopt;
+		const std::optional<EbxStruct> data = member ? member->as_struct() : std::nullopt;
+		const std::optional<EbxValue> list = data ? data->get("InstanceCastSunShadow") : std::nullopt;
+		const OptionalEbxArray flags = list ? list->as_array() : OptionalEbxArray();
+		const std::optional<EbxValue> flag = flags ? flags->get(p_object.group->instance) : std::nullopt;
+		return (flag ? flag->as_bool() : std::nullopt).value_or(true);
+	}
+	if (p_object.reference) {
+		const std::optional<EbxValue> flag = p_object.reference->get("CastSunShadowEnable");
+		return (flag ? flag->as_bool() : std::nullopt).value_or(true);
+	}
+	return true;
+}
+
 // INFERRED: a variation is looked up in the sub-world's MeshVariationDatabase and its parents', then as variation 0.
 // Settle: a note on mesh variation lookup.
 std::optional<EbxInstance> World::mesh_variation(uint32_t p_subworld, const EbxInstance &p_mesh, uint32_t p_variation) const {

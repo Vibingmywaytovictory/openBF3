@@ -83,6 +83,7 @@ Result<TreeBreakData> read_tree_break_data(const EbxInstance &p_tree);
 struct TreePlacement {
 	uint32_t rig = 0;
 	level::LevelTransform transform;
+	bool casts_sun_shadow = true;
 };
 
 struct LevelTrees {
