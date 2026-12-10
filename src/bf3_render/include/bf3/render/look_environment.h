@@ -180,7 +180,7 @@ struct LookFrame {
 	float middle_gray = 0.18f, min_exposure = 1.0f, max_exposure = 1.0f, exposure_time = 0.5f;
 	float exposure = 1.0f;
 	LookTonemap tonemap = LookTonemap::FilmicNeutral;
-	float bloom = 0.0f;
+	LookVec3 bloom{};
 	int32_t lut = -1;
 	float sun_shadow_distance = 0.0f;
 	float view_distance = 0.0f, view_share = 0.0f;
@@ -203,6 +203,17 @@ struct LightPassHemisphere {
 };
 
 LightPassHemisphere light_pass_hemisphere_of(const LookFrame &p_frame, bool p_sky_visibility_pass);
+
+inline constexpr size_t kLookGlowLevels = 7;
+
+struct LookGlow {
+	bool on = false;
+	float intensity = 0.0f;
+	LookVec3 tint{ 1.0f, 1.0f, 1.0f };
+	std::array<float, kLookGlowLevels> levels{};
+};
+
+LookGlow look_glow(const LookFrame &p_frame);
 float look_view_distance(const LookFrame &p_frame, float p_unset);
 
 float look_lobe_weight(const LookSkyLobe &p_lobe, const LookVec3 &p_direction);

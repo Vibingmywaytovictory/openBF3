@@ -850,7 +850,8 @@ TEST_SUITE("render-look-unit") {
 		CHECK(near(none.max_exposure, 3.0f));
 		CHECK(near(none.exposure_time, 2.0f));
 		CHECK(none.tonemap == LookTonemap::FilmicNeutral);
-		CHECK(near(none.bloom, 0.05f));
+		CHECK(near(none.bloom[0], 0.05f));
+		CHECK(near(none.bloom[2], 0.05f));
 
 		LookEnvironment env;
 		env.base.tonemap = true;
@@ -889,6 +890,33 @@ TEST_SUITE("render-look-unit") {
 		top.sun_rotation_y = 180.0f;
 		CHECK(near(look_frame_of(high).sun_direction[1], look_frame_of(top).sun_direction[1]));
 		CHECK(near(look_frame_of(high).sun_direction[2], look_frame_of(top).sun_direction[2]));
+	}
+
+	TEST_CASE("render.look.unit: bloom runs on BloomScale alone, per channel, over six levels") {
+		// SOURCE: notes R17-VE-bloom-ao TV3: BloomScale (0, 0, 0) runs no bloom pass, (0, 0, 0.001) runs bloom.
+		LookFrame f;
+		f.bloom = { 0.0f, 0.0f, 0.0f };
+		CHECK(!look_glow(f).on);
+		f.bloom = { 0.0f, 0.0f, 0.001f };
+		const LookGlow blue = look_glow(f);
+		CHECK(blue.on);
+		CHECK(near(blue.intensity, 0.001f));
+		CHECK(near(blue.tint[0], 0.0f));
+		CHECK(near(blue.tint[2], 1.0f));
+		f.bloom = { 0.032f, 0.029f, 0.025f };
+		const LookGlow caspian = look_glow(f);
+		CHECK(near(caspian.intensity, 0.032f));
+		CHECK(near(caspian.tint[1] * caspian.intensity, 0.029f));
+		CHECK(near(caspian.tint[2] * caspian.intensity, 0.025f));
+		float sum = 0.0f;
+		for (size_t level = 0; level < 6; ++level) {
+			CHECK(near(caspian.levels[level], 1.0f / 6.0f));
+			sum += caspian.levels[level];
+		}
+		CHECK(caspian.levels[6] == 0.0f);
+		CHECK(near(sum, 1.0f));
+		f.bloom = { std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f };
+		CHECK(!look_glow(f).on);
 	}
 
 	TEST_CASE("render.look.unit: look_grade") {
@@ -1154,6 +1182,13 @@ TEST_SUITE("render-look") {
 		CHECK(near(band.max_exposure, 6.2f));
 		CHECK(near(band.min_exposure, 0.64f));
 		CHECK(near(band.sun_energy, 5.2f));
+		CHECK(near(inside.bloom[0], 0.034f));
+		CHECK(near(inside.bloom[1], 0.056f));
+		CHECK(near(inside.bloom[2], 0.076f));
+		CHECK(near(band.bloom[0], 0.0212f));
+		CHECK(near(band.bloom[1], 0.0520f));
+		CHECK(near(band.bloom[2], 0.0728f));
+		CHECK(look_glow(band).on);
 		CHECK(near(edge.max_exposure, 5.6f));
 		CHECK(near(park.max_exposure, 5.0f));
 		CHECK(near(park.min_exposure, 0.1f));

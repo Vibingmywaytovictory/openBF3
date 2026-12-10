@@ -41,6 +41,10 @@ constexpr float kLobeMinWidth = 1e-4f;
 constexpr float kBlendSkip = 1e-6f;
 // SOURCE: notes R17-VE-blend R4 d and its checker: the blended SunRotationY is clamped to [0, 180] degrees.
 constexpr float kSunRotationYMax = 180.0f;
+// SOURCE: notes R17-VE-bloom-ao and its checker: GlobalPostProcessSettings.BloomPyramidLevelCount's constructor value, as
+// no bundle holds an instance of it.
+constexpr size_t kBloomPyramidLevels = 6;
+static_assert(kBloomPyramidLevels <= kLookGlowLevels);
 
 using bf3::core::to_lower_ascii;
 
@@ -977,6 +981,31 @@ LightPassHemisphere light_pass_hemisphere_of(const LookFrame &p_frame, bool p_sk
 	return out;
 }
 
+// SOURCE: notes R17-VE-bloom-ao B1 and its checker: bloom runs iff GlobalPostProcessSettings.BloomEnable (constructor
+// true, no data instance) and |BloomScale|^2 > 0; ForceBloomScale is (-1, -1, -1), no override.
+// SOURCE: notes R17-VE-bloom-ao B4: the tonemap adds the bloom texture x BloomScale per channel, unclamped.
+// SOURCE: notes R17-VE-bloom-ao B3 and its checker: BloomPyramidLevelCount 6 from level 0, each level holding the
+// scene x 1 / 6 progressively downsampled.
+// INFERRED: the levels add up, as the 1 / 6 weight implies. Settle: the pyramid's combine blend decoded (B3).
+LookGlow look_glow(const LookFrame &p_frame) {
+	LookGlow out;
+	const LookVec3 &s = p_frame.bloom;
+	const bool finite_scale = std::isfinite(s[0]) && std::isfinite(s[1]) && std::isfinite(s[2]);
+	out.on = finite_scale && s[0] * s[0] + s[1] * s[1] + s[2] * s[2] > 0.0f;
+	if (!out.on) {
+		return out;
+	}
+	const float peak = std::fmax(max3(s), 0.0f);
+	out.intensity = peak;
+	out.tint = peak > 0.0f
+			? LookVec3{ std::fmax(s[0], 0.0f) / peak, std::fmax(s[1], 0.0f) / peak, std::fmax(s[2], 0.0f) / peak }
+			: LookVec3{};
+	for (size_t level = 0; level < kBloomPyramidLevels; ++level) {
+		out.levels[level] = 1.0f / float(kBloomPyramidLevels);
+	}
+	return out;
+}
+
 LookFrame look_frame_of(const LookEnvState &p_s) {
 	LookFrame f;
 	const auto toward = [](float p_rotation_x, float p_rotation_y) {
@@ -1067,7 +1096,7 @@ LookFrame look_frame_of(const LookEnvState &p_s) {
 			look_lobe_mean(f.sun_lobe) * luma(f.sun_lobe.color) + look_lobe_mean(f.back_lobe) * luma(f.back_lobe.color);
 	const float average = kReferenceAlbedo * (ambient + kSunlitShare * f.sun_energy * luma(f.sun_color) * std::fmax(std::sin(el), 0.0f));
 	f.exposure = average > 1e-6f ? std::clamp(f.middle_gray / average, f.min_exposure, f.max_exposure) : f.max_exposure;
-	f.bloom = std::fmax(max3(p_s.bloom), 0.0f);
+	f.bloom = p_s.bloom;
 	f.lut = p_s.lut;
 	f.sun_shadow_distance = p_s.camera ? p_s.sun_shadow_distance : 0.0f;
 	if (p_s.view) {

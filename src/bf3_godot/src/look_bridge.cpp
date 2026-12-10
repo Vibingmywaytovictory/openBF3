@@ -16,6 +16,7 @@
 #include <godot_cpp/classes/directional_light3d.hpp>
 #include <godot_cpp/classes/environment.hpp>
 #include <godot_cpp/classes/image.hpp>
+#include <godot_cpp/classes/image_texture.hpp>
 #include <godot_cpp/classes/image_texture3d.hpp>
 #include <godot_cpp/classes/node.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
@@ -51,6 +52,7 @@ constexpr float kGodotFirstSplitShare = 0.01f;
 // STAND-IN: the active camera's CameraData.ShadowViewDistanceScale is not fed, so every view takes the soldier's 1.0
 // (notes R17-VG-cascades: 1.5 on jet and helicopter cameras). Settle: the vehicle cameras' CameraData read.
 constexpr float kCameraShadowScale = 1.0f;
+constexpr float kGlowLuminanceCap = 256.0f;
 
 // INFERRED: the radiance pass adds SkyBoxSunLightColor and SkyBoxBackLightColor lobes falling linearly in the cosine
 // to a cap of half-angle Size radians. Settle: a note on the Enlighten sky box lobes.
@@ -123,6 +125,12 @@ bool moved3(const render::LookVec3 &p_a, const render::LookVec3 &p_b) {
 
 bool moved_lobe(const render::LookSkyLobe &p_a, const render::LookSkyLobe &p_b) {
 	return moved3(p_a.axis, p_b.axis) || moved3(p_a.color, p_b.color) || moved(p_a.size, p_b.size);
+}
+
+Ref<ImageTexture> tint_texture(const render::LookVec3 &p_tint) {
+	Ref<Image> image = Image::create_empty(1, 1, false, Image::FORMAT_RGBF);
+	image->set_pixel(0, 0, Color(p_tint[0], p_tint[1], p_tint[2]));
+	return ImageTexture::create_from_image(image);
 }
 
 Vector3 vector3(const render::LookVec3 &p_v) {
@@ -241,8 +249,15 @@ void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelSceneP
 	environment_->set_tonemapper(Environment::TONE_MAPPER_FILMIC);
 	environment_->set_tonemap_white(kFilmicWhite);
 	environment_->set_glow_blend_mode(Environment::GLOW_BLEND_MODE_ADDITIVE);
+	// SOURCE: notes R17-VE-bloom-ao B2 and its checker: no bright pass, the bloom source is the whole lit image, so
+	// Godot's glow takes every pixel at weight 1.
 	environment_->set_glow_hdr_bleed_threshold(0.0f);
-	environment_->set_glow_bloom(0.0f);
+	environment_->set_glow_bloom(1.0f);
+	// STAND-IN: Godot's highest luminance cap, as BF3 caps none. Settle: Godot's glow with no cap.
+	environment_->set_glow_hdr_luminance_cap(kGlowLuminanceCap);
+	environment_->set_glow_normalized(false);
+	environment_->set_glow_strength(1.0f);
+	environment_->set_glow_map_strength(1.0f);
 
 	RenderingServer::get_singleton()->environment_glow_set_use_bicubic_upscale(false);
 	environment_->set_fog_mode(Environment::FOG_MODE_DEPTH);
@@ -535,11 +550,16 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 		s.exposure = p_f.exposure;
 	}
 
-	if (first || moved(s.bloom, p_f.bloom)) {
-		// STAND-IN: Godot's additive glow at BloomScale, off unless --look-bloom. Settle: a note on BF3's bloom pass.
-		static const bool bloom_on = has_user_arg("look-bloom");
-		environment_->set_glow_enabled(bloom_on && p_f.bloom > 0.0f && !debug_off("bloom"));
-		environment_->set_glow_intensity(p_f.bloom);
+	if (first || moved3(s.bloom, p_f.bloom)) {
+		// STAND-IN: Godot's additive glow chain (its blur, half-resolution first level, 7 level slots) for BF3's
+		// Gaussian15 pyramid; a 1x1 glow map carries BloomScale's colour. Settle: the pyramid's combine decoded (B3).
+		const render::LookGlow glow = render::look_glow(p_f);
+		environment_->set_glow_enabled(glow.on && !debug_off("bloom"));
+		environment_->set_glow_intensity(glow.intensity);
+		for (size_t level = 0; level < glow.levels.size(); ++level) {
+			environment_->set_glow_level(int32_t(level), glow.levels[level]);
+		}
+		environment_->set_glow_map(tint_texture(glow.tint));
 		s.bloom = p_f.bloom;
 	}
 
@@ -643,15 +663,16 @@ std::string LookBridge::describe() const {
 			"%.3f); sky box sun lobe "
 			"(%.3f %.3f %.3f) size %.3f, "
 			"back lobe (%.3f %.3f %.3f) size %.3f; sky x%.2f (textures %d%d%d); fog %s %.0f..%.0f m "
-			"density %.3f curve %.2f; middle grey %.3f exposure %.2f (%.2f..%.2f) over %.2f s, tonemap %s; bloom %.3f; "
-			"lut %d",
+			"density %.3f curve %.2f; middle grey %.3f exposure %.2f (%.2f..%.2f) over %.2f s, tonemap %s; bloom %s "
+			"(%.3f %.3f %.3f); lut %d",
 			f.sun_color[0], f.sun_color[1], f.sun_color[2], f.sun_energy, double(shadow_distance_), cascades.c_str(),
 			f.ambient_up[0], f.ambient_up[1], f.ambient_up[2], f.ambient_down[0], f.ambient_down[1], f.ambient_down[2],
 			f.sun_lobe.color[0], f.sun_lobe.color[1], f.sun_lobe.color[2], f.sun_lobe.size, f.back_lobe.color[0],
 			f.back_lobe.color[1], f.back_lobe.color[2], f.back_lobe.size, f.sky_brightness, int(sky_bound_[0]),
 			int(sky_bound_[1]), int(sky_bound_[2]), f.fog ? "on" : "off", f.fog_begin, f.fog_end, f.fog_density,
 			f.fog_curve, f.middle_gray, f.exposure, f.min_exposure, f.max_exposure, f.exposure_time,
-			render::look_tonemap_name(f.tonemap), f.bloom, f.lut);
+			render::look_tonemap_name(f.tonemap), render::look_glow(f).on ? "on" : "off", f.bloom[0], f.bloom[1],
+			f.bloom[2], f.lut);
 	return line + measured_text;
 }
 
