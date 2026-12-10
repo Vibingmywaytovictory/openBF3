@@ -806,7 +806,16 @@ constexpr std::string_view kMaskColourLedger[] = {
 	"levels/xp5_001/objects/forestledge_01_top_alpha_normalfix",
 	"levels/xp5_002/architecture/warehouse_02_xp5_002/ss_warehouse_02_destrvolume_xp5_002",
 };
+// WHY: the most opaque materials a level may draw on the generic path, so a family that gains its program stays off it.
+constexpr std::pair<const char *, size_t> kGenericCeiling[] = { { "MP_001", 80 }, { "MP_003", 52 }, { "MP_007", 39 },
+	{ "MP_011", 22 }, { "MP_012", 23 }, { "MP_013", 34 }, { "MP_017", 15 }, { "MP_018", 17 }, { "MP_Subway", 17 },
+	{ "XP1_001", 40 }, { "XP1_002", 32 }, { "XP1_003", 31 }, { "XP1_004", 5 }, { "XP2_Factory", 1 },
+	{ "XP2_Office", 19 }, { "XP2_Palace", 32 }, { "XP2_Skybar", 13 }, { "XP3_Alborz", 1 }, { "XP3_Desert", 10 },
+	{ "XP3_Shield", 37 }, { "XP3_Valley", 14 }, { "XP4_FD", 21 }, { "XP4_Parl", 27 }, { "XP4_Quake", 14 },
+	{ "XP4_Rubble", 25 }, { "XP5_001", 9 }, { "XP5_002", 11 }, { "XP5_003", 4 }, { "XP5_004", 8 } };
 constexpr std::pair<const char *, std::string_view> kDrawnThroughPrograms[] = {
+	{ "MP_007", "architecture/shaders/facadepreset2uvs" },
+	{ "MP_Subway", "architecture/shaders/facadepreset2uvs" },
 	{ "MP_018", "levels/mp_018/objects/rock01cluster_mp_018_shader" },
 	{ "MP_018", "levels/mp_018/objects/rock_01b_mp_018_shader" },
 	{ "MP_018", "levels/mp_018/objects/rock_01c_mp_018_shader" },
@@ -1266,7 +1275,85 @@ TEST_SUITE("render-programs") {
 		}
 	}
 
-	TEST_CASE("render.programs: no level draws a material's mask as its colour or hides a mask graph") {
+	TEST_CASE("render.programs: a solution's parameter list binds facadepreset2uvs's MainDiffuse, TileDiffuse and "
+			  "TileNormal to t1, t2 and t3, and every entry's stored hash is its name's") {
+		bf3::test::Mounted *m = bf3::test::shared_mount_or_skip();
+		if (m == nullptr) {
+			return;
+		}
+		bf3::core::Result<std::unique_ptr<bf3::core::level::LoadedLevel>> level =
+				bf3::core::level::load_level(m->install, "MP_007", "ConquestLarge0");
+		REQUIRE(level.ok());
+		std::unique_ptr<LookResolver> resolver = LookResolver::open((*level)->mount());
+		REQUIRE(resolver != nullptr);
+		size_t entries = 0, hashed = 0, flagged = 0, agree = 0, disagree = 0;
+		for (const SurfaceShader &s : resolver->shaders().all()) {
+			for (const ShaderSolution &solution : s.solutions) {
+				if (solution.pixel_constants == nullptr) {
+					continue;
+				}
+				for (const ShaderParameterBinding &p : solution.pixel_constants->parameters) {
+					++entries;
+					hashed += p.hash == shader_parameter_hash(p.name) ? 1 : 0;
+					flagged += p.flags != 0 ? 1 : 0;
+					if (p.flags != 0 || solution.pixel_program == nullptr || s.parameter(p.name) == nullptr) {
+						continue;
+					}
+					const bf3::core::Result<dxbc::Program> pixel = dxbc::parse(*solution.pixel_program);
+					REQUIRE(pixel.ok());
+					const dxbc::Binding *b = pixel->binding(dxbc::BindingType::Texture, p.reg);
+					if (b == nullptr || !bf3::core::iequals_ascii(b->name.substr(0, 8), "texture_") ||
+							s.parameter(b->name.substr(8)) == nullptr) {
+						continue;
+					}
+					(bf3::core::iequals_ascii(b->name.substr(8), p.name) ? agree : disagree) += 1;
+				}
+			}
+		}
+		std::printf("render.programs MP_007 parameter lists: %zu entries, %zu whose stored hash is the name's, %zu "
+					"flagged (matrices, 3D textures); %zu texture entries agree with the resource name, %zu do not\n",
+				entries, hashed, flagged, agree, disagree);
+		CHECK(entries > 0);
+		CHECK(hashed == entries);
+		CHECK(agree > 0);
+		CHECK(disagree == 0);
+		const SurfaceShader *facade = resolver->shaders().by_name("architecture/shaders/facadepreset2uvs");
+		REQUIRE(facade != nullptr);
+		size_t lists = 0, first_registers = 0;
+		for (const ShaderSolution &solution : facade->solutions) {
+			if (solution.pixel_constants == nullptr || solution.pixel_program == nullptr) {
+				continue;
+			}
+			std::map<std::string, uint32_t> reg;
+			for (const ShaderParameterBinding &p : solution.pixel_constants->parameters) {
+				reg[p.name] = p.reg;
+			}
+			if (reg.count("MainDiffuse") == 0) {
+				continue;
+			}
+			++lists;
+			const bf3::core::Result<dxbc::Program> pixel = dxbc::parse(*solution.pixel_program);
+			REQUIRE(pixel.ok());
+			const auto resource = [&](const char *p_name) {
+				const dxbc::Binding *b = pixel->binding(dxbc::BindingType::Texture, reg[p_name]);
+				return b != nullptr ? b->name : std::string();
+			};
+			// SOURCE: notes R17-MT-programs P0 and TV6 and its checker: the program's resource names are not the
+			// parameters; the list maps MainDiffuse, TileDiffuse and TileNormal to Texture, Texture2 and Texture3.
+			CHECK(resource("MainDiffuse") == "texture_Texture");
+			CHECK(resource("TileDiffuse") == "texture_Texture2");
+			CHECK(resource("TileNormal") == "texture_Texture3");
+			first_registers += reg["MainDiffuse"] == 1 && reg["TileDiffuse"] == 2 && reg["TileNormal"] == 3 ? 1 : 0;
+		}
+		std::printf("render.programs MP_007 facadepreset2uvs: %zu solutions list MainDiffuse, %zu at t1, t2 and t3\n",
+				lists, first_registers);
+		CHECK(lists > 0);
+		CHECK(first_registers > 0);
+	}
+
+	TEST_CASE("render.programs: no level draws a material's mask as its colour or hides a mask graph outside the "
+			  "ledger of "
+			  "programs the translator refuses") {
 		bf3::core::InstallReader reader;
 		if (!reader.locate({})) {
 			bf3::test::skip_install_case(reader.describe().c_str());
@@ -1341,6 +1428,11 @@ TEST_SUITE("render-programs") {
 			for (const std::string &name : c.occluded) {
 				FAIL_CHECK(kCensusLevels[i], " draws ", name, " with Godot's specular occlusion");
 			}
+			const auto ceiling = std::find_if(std::begin(kGenericCeiling), std::end(kGenericCeiling),
+					[&](const auto &p_c) { return std::string_view(p_c.first) == kCensusLevels[i]; });
+			REQUIRE(ceiling != std::end(kGenericCeiling));
+			CHECK_MESSAGE(c.unclassified <= ceiling->second, kCensusLevels[i], " draws ", c.unclassified,
+					" materials on the generic path");
 			std::printf("render.programs %s: %zu drawn materials, %zu through their programs (%zu forward), %zu plain, "
 						"%zu draw a mask as "
 						"colour, %zu refused unclassified, %zu hidden\n",

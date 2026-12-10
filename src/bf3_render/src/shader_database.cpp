@@ -32,6 +32,12 @@ constexpr size_t kValuesAt = 0x18;
 constexpr size_t kTextureCountAt = 0x35;
 constexpr size_t kValueCountAt = 0x36;
 constexpr size_t kSamplersAt = 0x28;
+// SOURCE: bf3dump measurement of the install (render.programs): the third (list position, count) pair of a pixel
+// constant block, 40-byte entries of a 32-byte name, its parameter hash and a register word.
+constexpr size_t kParametersAt = 0x20;
+constexpr size_t kParameterCountAt = 0x37;
+constexpr size_t kParameterBytes = 40;
+constexpr size_t kParameterNameBytes = 32;
 constexpr size_t kSamplerCountAt = 0x38;
 constexpr size_t kSamplerBytes = 64;
 constexpr size_t kSamplerAddressAt = 8;
@@ -299,6 +305,7 @@ struct ConstantBlock {
 	std::vector<uint32_t> texture_slots;
 	std::vector<ShaderValue> values;
 	std::vector<TextureSampler> samplers;
+	std::vector<ShaderParameterBinding> parameters;
 };
 
 core::Result<ConstantBlock> parse_block(std::span<const uint8_t> p_block, size_t p_at) {
@@ -330,6 +337,15 @@ core::Result<ConstantBlock> parse_block(std::span<const uint8_t> p_block, size_t
 			v.value[c] = rdf(p + kValueDefaultAt + 4 * c);
 		}
 		out.values.push_back(std::move(v));
+	}));
+	BF3_TRY(entries(kParametersAt, kParameterCountAt, kParameterBytes, kParameterBytes, [&](const uint8_t *p) {
+		ShaderParameterBinding b;
+		b.name = fixed_str(p, kParameterNameBytes);
+		b.hash = rd32(p + kParameterNameBytes);
+		const uint32_t word = rd32(p + kParameterNameBytes + 4);
+		b.reg = word & 0xFFFFu;
+		b.flags = word >> 16;
+		out.parameters.push_back(std::move(b));
 	}));
 	BF3_TRY(entries(kSamplersAt, kSamplerCountAt, kSamplerBytes, kSamplerBytes, [&](const uint8_t *p) {
 		TextureSampler sampler;
@@ -440,6 +456,7 @@ core::Result<ShaderDatabase> parse_path(std::span<const uint8_t> p_body, uint32_
 			}
 			kept->values = block.values;
 			kept->samplers = block.samplers;
+			kept->parameters = block.parameters;
 			kept_constants.push_back(std::move(kept));
 		}
 	}
@@ -575,6 +592,15 @@ SurfaceShaderType surface_shader_type(uint32_t p_value) {
 bool SurfaceShader::double_sided() const {
 	return std::any_of(solutions.begin(), solutions.end(),
 			[](const ShaderSolution &s) { return (s.flags & kSolutionCullNone) != 0; });
+}
+
+uint32_t shader_parameter_hash(std::string_view p_name) {
+	uint32_t x = 5381;
+	for (const char ch : p_name) {
+		const uint8_t c = uint8_t(ch >= 'A' && ch <= 'Z' ? ch - 'A' + 'a' : ch);
+		x = (x * 33u) ^ c;
+	}
+	return x;
 }
 
 const ShaderTextureParameter *SurfaceShader::parameter(std::string_view p_name) const {

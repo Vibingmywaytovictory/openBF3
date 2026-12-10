@@ -69,10 +69,24 @@ struct ShaderVertexProgram {
 	std::vector<VertexInputLanes> element_lanes;
 };
 
+// SOURCE: notes R17-MT-programs P0 and its checker: a solution's pixel constant block lists every parameter the engine
+// sets by name hash with the register it binds; the upper half of the register word flags matrices and 3D textures.
+struct ShaderParameterBinding {
+	std::string name;
+	uint32_t hash = 0;
+	uint32_t reg = 0;
+	uint32_t flags = 0;
+};
+
+// SOURCE: notes R17-MT-programs Data fields and its checker: x = 5381, then x = (x * 33) XOR c per lower-cased
+// character, 32 bits; the engine's parameter-name hash.
+uint32_t shader_parameter_hash(std::string_view p_name);
+
 struct ShaderConstants {
 	std::vector<std::pair<uint32_t, std::string>> textures;
 	std::vector<ShaderValue> values;
 	std::vector<TextureSampler> samplers;
+	std::vector<ShaderParameterBinding> parameters;
 };
 
 struct ShaderSolution {

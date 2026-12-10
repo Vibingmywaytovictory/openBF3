@@ -888,6 +888,15 @@ LookResolver::ProgramInfo &LookResolver::program_info(const SurfaceShader &p_sha
 				info->bindings[slot & kTextureSlotRegister] = ProgramBinding{ to_lower_ascii(name), std::string() };
 			}
 			info->defaults = s.pixel_constants->values;
+			// SOURCE: notes R17-MT-programs P0 and its checker: the parameter list binds a material texture to its
+			// register; the program's own resource names (texture_Texture) are not parameter names.
+			for (const ShaderParameterBinding &p : s.pixel_constants->parameters) {
+				const dxbc::Binding *bound = info->pixel.binding(dxbc::BindingType::Texture, p.reg);
+				if (p.flags == 0 && bound != nullptr && info->bindings.count(p.reg) == 0 &&
+						p_shader.parameter(p.name) != nullptr) {
+					info->bindings[p.reg] = ProgramBinding{ std::string(), p_shader.parameter(p.name)->name };
+				}
+			}
 		}
 		for (const dxbc::Binding &b : info->pixel.bindings) {
 			if (b.type != uint32_t(dxbc::BindingType::Texture) || info->bindings.count(b.bind_point) != 0 ||
