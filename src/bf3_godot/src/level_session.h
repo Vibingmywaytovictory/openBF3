@@ -217,6 +217,7 @@ private:
 	std::string cache_line_;
 	std::shared_ptr<const bf3::render::LevelScenePlan> plan_;
 	std::shared_ptr<const bf3::render::LightMapImages> light_map_images_;
+	std::vector<std::optional<bf3::sim::logic::PlacedLogicKey>> light_keys_;
 	std::shared_ptr<const bf3::host::SharedLevel> shared_;
 	std::optional<bf3::render::SceneLaneStats> lane_stats_;
 	std::unique_ptr<bf3::render::SceneLanes> lanes_;

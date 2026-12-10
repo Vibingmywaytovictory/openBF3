@@ -29,6 +29,8 @@ struct LogicEffectFeedStats {
 class LogicEffectFeed {
 public:
 	static LogicEffectFeed bind(const core::gameplay::LogicGraph &p_graph);
+	static LogicEffectFeed bind(const core::gameplay::LogicGraph &p_graph,
+			std::span<const core::gameplay::LogicTypeId> p_types, int32_t p_on_port, int32_t p_off_port);
 
 	std::vector<std::pair<uint32_t, int32_t>> watch_ports() const;
 	bool event(uint32_t p_node, int32_t p_port, sim::Tick p_tick);
@@ -40,6 +42,8 @@ public:
 	const LogicEffectFeedStats &stats() const { return stats_; }
 
 private:
+	int32_t on_port_ = 0;
+	int32_t off_port_ = 0;
 	std::vector<uint32_t> nodes_;
 	std::vector<LogicEffectEvent> events_;
 	uint64_t first_ = 0;

@@ -584,11 +584,18 @@ bf3::core::Status Bf3LevelSession::start_scene(
 			plan->failures.emplace_back("light-map textures", images.error().message);
 		}
 	}
+	std::vector<std::optional<bf3::sim::logic::PlacedLogicKey>> light_keys(plan->lights.lights.size());
+	for (size_t i = 0; i < light_keys.size(); ++i) {
+		if (plan->lights.lights[i].source == render::SceneLightSource::Placed) {
+			light_keys[i] = bf3::sim::logic::placed_logic_key(*p_db.world, plan->lights.lights[i].object);
+		}
+	}
 	auto shared_plan = std::make_shared<const render::LevelScenePlan>(std::move(*plan));
 	{
 		std::lock_guard lock(loader_mutex_);
 		plan_ = shared_plan;
 		light_map_images_ = std::move(light_maps);
+		light_keys_ = std::move(light_keys);
 	}
 	timings_.plan_us = now_us();
 	plan_ready_.store(true, std::memory_order_release);

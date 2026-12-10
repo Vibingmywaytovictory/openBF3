@@ -34,6 +34,8 @@ struct SceneLight {
 	float intensity = 0.0f;
 	float radius = 0.0f;
 	bool specular = false;
+	bool visible = true;
+	bool showroom = false;
 	std::optional<core::level::SpotLight> spot;
 };
 
@@ -42,12 +44,13 @@ struct SceneLightStats {
 	size_t health_state_point = 0, health_state_spot = 0;
 	size_t invisible = 0;
 	size_t switched_off = 0;
+	size_t health_state_off = 0;
 	size_t unlit = 0;
 	size_t end_of_round = 0;
 	size_t unusable = 0;
 
 	size_t found() const { return placed_point + placed_spot + health_state_point + health_state_spot; }
-	size_t excluded() const { return invisible + switched_off + unlit + end_of_round + unusable; }
+	size_t excluded() const { return health_state_off + unlit + unusable; }
 };
 
 struct SceneLightPlan {

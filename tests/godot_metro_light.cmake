@@ -26,7 +26,7 @@ set(shadows_street "100 m ${cascades}")
 set(shadows_park "100 m ${cascades}")
 # SOURCE: CastSunShadowEnable and InstanceCastSunShadow, as render.metro_light reads them for MP_Subway.
 set(non_casters 1762)
-set(lights "lights: created 612 of 712 the data places [(]296 point and 27 spot placed, 318 point and 71 spot in intact health states. left out: 99 invisible, 0 switched off, 0 unlit, 1 end of round, 0 unusable[)]. 586 point, 26 spot, 0 spot shadows. shown ([0-9]+) of a budget of ([0-9]+)")
+set(lights "lights: created 641 of 712 the data places [(]296 point and 27 spot placed, 318 point and 71 spot in intact health states. 99 start invisible, 0 switched off at the start, 71 health-state lights left out, 0 unlit, 0 unusable. 1 drawn by the end-of-round showroom[)]. 614 point, 26 spot, 0 spot shadows. [0-9]+ logic switches. shown ([0-9]+) of a budget of ([0-9]+)")
 
 set(views "")
 foreach(name IN LISTS names)

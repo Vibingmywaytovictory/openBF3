@@ -25,7 +25,6 @@ namespace {
 
 enum class Refusal : uint8_t {
 	None,
-	Invisible,
 	Unlit,
 	Unusable,
 };
@@ -91,10 +90,10 @@ std::vector<LocalLight> health_state_lights(const EbxResolver &p_db, const EbxIn
 	return out;
 }
 
+// SOURCE: notes R17-FX-lights L1 and its checker: a placed light is created whatever its Visible says; Visible is
+// only its starting state, which the Enable and Disable events change (L2).
 Refusal read_light(const EbxResolver &p_db, const EbxInstance &p_entity, SceneLight &r_light, std::string &r_note) {
-	if (!flag(p_entity, "Visible", true)) {
-		return Refusal::Invisible;
-	}
+	r_light.visible = flag(p_entity, "Visible", true);
 	if (p_entity.is_a("SpotLightEntityData")) {
 		core::Result<core::level::SpotLight> spot = core::level::read_spot_light(p_db, p_entity);
 		if (!spot) {
@@ -172,9 +171,7 @@ core::Result<SceneLightPlan> plan_level_lights(const EbxResolver &p_db, const Wo
 	}
 	std::unordered_map<InstanceKey, std::vector<LocalLight>, InstanceKeyHash> carried;
 	const auto refuse = [&](Refusal p_refusal, const std::string &p_note) {
-		++(p_refusal == Refusal::Invisible			  ? plan.stats.invisible
-						: p_refusal == Refusal::Unlit ? plan.stats.unlit
-													  : plan.stats.unusable);
+		++(p_refusal == Refusal::Unlit ? plan.stats.unlit : plan.stats.unusable);
 		if (!p_note.empty()) {
 			plan.notes.push_back(p_note);
 		}
@@ -188,10 +185,6 @@ core::Result<SceneLightPlan> plan_level_lights(const EbxResolver &p_db, const Wo
 		if (object.kind == ObjectKind::Light) {
 			const bool spot = object.entity.is_a("SpotLightEntityData");
 			++(spot ? plan.stats.placed_spot : plan.stats.placed_point);
-			if (end_of_round == at) {
-				++plan.stats.end_of_round;
-				continue;
-			}
 			SceneLight light;
 			light.source = SceneLightSource::Placed;
 			light.object = at;
@@ -201,13 +194,18 @@ core::Result<SceneLightPlan> plan_level_lights(const EbxResolver &p_db, const Wo
 				refuse(refusal, note);
 				continue;
 			}
+			// SOURCE: notes R17-FX-lights L4: the end-of-round showroom spot is created like the others; its level
+			// logic switches it off 0.3 s after the start and on when the camera is in the showroom.
+			light.showroom = end_of_round == at;
+			plan.stats.end_of_round += light.showroom ? 1 : 0;
+			plan.stats.invisible += light.visible ? 0 : 1;
 			core::Result<bool> off = starts_off(p_world, object);
 			if (!off) {
 				return core::error_at("level lights", off.error());
 			}
-			if (*off) {
+			if (*off && light.visible) {
+				light.visible = false;
 				++plan.stats.switched_off;
-				continue;
 			}
 			plan.lights.push_back(std::move(light));
 			continue;
@@ -240,8 +238,10 @@ core::Result<SceneLightPlan> plan_level_lights(const EbxResolver &p_db, const Wo
 				continue;
 			}
 			// INFERRED: a mesh's light is off while the mesh starts hidden. Settle: a retail frame of a lamp shown by logic.
-			if (*hidden) {
-				++plan.stats.switched_off;
+			if (!light.visible || *hidden) {
+				plan.stats.invisible += light.visible ? 0 : 1;
+				plan.stats.switched_off += light.visible ? 1 : 0;
+				++plan.stats.health_state_off;
 				continue;
 			}
 			plan.lights.push_back(std::move(light));
@@ -255,24 +255,24 @@ core::Result<SceneLightPlan> plan_level_lights(const EbxResolver &p_db, const Wo
 void nearest_lights(std::span<const SceneLight> p_lights, const core::Vec3 &p_eye, size_t p_budget,
 		std::vector<uint32_t> &r_shown) {
 	r_shown.clear();
-	if (p_lights.size() <= p_budget) {
-		r_shown.resize(p_lights.size());
-		for (uint32_t i = 0; i < r_shown.size(); ++i) {
-			r_shown[i] = i;
-		}
-		return;
-	}
-	std::vector<std::pair<float, uint32_t>> reach(p_lights.size());
+	std::vector<std::pair<float, uint32_t>> reach;
+	reach.reserve(p_lights.size());
 	for (uint32_t i = 0; i < p_lights.size(); ++i) {
+		if (!p_lights[i].visible) {
+			continue;
+		}
 		const core::Vec3 &at = p_lights[i].transform.trans;
 		const float dx = at[0] - p_eye[0], dy = at[1] - p_eye[1], dz = at[2] - p_eye[2];
 		const float distance = std::sqrt(dx * dx + dy * dy + dz * dz) - p_lights[i].radius;
-		reach[i] = { std::isfinite(distance) ? distance : INFINITY, i };
+		reach.emplace_back(std::isfinite(distance) ? distance : INFINITY, i);
 	}
-	std::nth_element(reach.begin(), reach.begin() + std::ptrdiff_t(p_budget), reach.end());
-	r_shown.reserve(p_budget);
-	for (size_t i = 0; i < p_budget; ++i) {
-		r_shown.push_back(reach[i].second);
+	if (reach.size() > p_budget) {
+		std::nth_element(reach.begin(), reach.begin() + std::ptrdiff_t(p_budget), reach.end());
+		reach.resize(p_budget);
+	}
+	r_shown.reserve(reach.size());
+	for (const auto &r : reach) {
+		r_shown.push_back(r.second);
 	}
 	std::sort(r_shown.begin(), r_shown.end());
 }

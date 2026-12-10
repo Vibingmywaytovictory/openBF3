@@ -429,4 +429,50 @@ TEST_SUITE("logic-effects") {
 		CHECK(inside == 10);
 		CHECK(o->session->errors().empty());
 	}
+	TEST_CASE("logic lights: Caspian's showroom spot gets its Disable from the client logic 0.3 s after the start") {
+		std::optional<Opened> o = open("MP_007", "ConquestLarge0");
+		if (!o) {
+			return;
+		}
+		const gp::LogicGraph &graph = o->session->runtime().graph();
+		std::optional<uint32_t> spot;
+		size_t lights = 0, bound = 0;
+		for (uint32_t at = 0; at < o->world->objects.size(); ++at) {
+			const lvl::PlacedObject &object = o->world->objects[at];
+			if (object.kind != lvl::ObjectKind::Light) {
+				continue;
+			}
+			++lights;
+			const bool is_spot = object.entity.is_a("SpotLightEntityData");
+			const std::optional<uint32_t> node = sim::logic::placed_logic_node(
+					graph, *o->world, at, is_spot ? gp::LogicTypeId::SpotLight : gp::LogicTypeId::PointLight);
+			bound += node ? 1 : 0;
+			if (is_spot) {
+				spot = node;
+			}
+		}
+		REQUIRE(spot.has_value());
+		const uint64_t cursor = o->session->light_feed().end();
+		const sim::Tick first = o->session->runtime().tick();
+		for (int t = 0; t < 2 * int(sim::kSimHz); ++t) {
+			REQUIRE(o->session->update(o->state).ok());
+		}
+		std::vector<std::pair<bool, double>> switches;
+		for (const host::LogicEffectEvent &e : o->session->light_feed().since(cursor)) {
+			if (e.node == *spot) {
+				switches.emplace_back(e.start, double(e.tick - first) / double(sim::kSimHz));
+			}
+		}
+		std::printf(
+				"logic.lights MP_007: %zu placed lights, %zu bound to client logic nodes; the showroom spot got %zu "
+				"switches, the first %s at %.3f s\n",
+				lights, bound, switches.size(), switches.empty() ? "-" : (switches[0].first ? "Enable" : "Disable"),
+				switches.empty() ? 0.0 : switches[0].second);
+		// SOURCE: notes R17-FX-lights TV1 and its checker: a Delay of 0.3 s fires the CompareFloat, whose A (the
+		// showroom proximity, 0 away from it) is under B 0.5, so the spot is disabled.
+		REQUIRE(switches.size() == 1);
+		CHECK_FALSE(switches[0].first);
+		CHECK(switches[0].second == doctest::Approx(0.3).epsilon(2.0 / sim::kSimHz));
+		CHECK(o->session->errors().empty());
+	}
 }

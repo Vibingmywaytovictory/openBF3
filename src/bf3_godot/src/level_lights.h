@@ -1,5 +1,11 @@
 #pragma once
 
+#include "bf3/host/logic_effect_feed.h"
+#include "bf3/sim/logic/conquest_data.h"
+
+#include <optional>
+#include <span>
+
 #include "bf3/render/level_lights.h"
 
 #include <godot_cpp/variant/rid.hpp>
@@ -29,6 +35,8 @@ public:
 	LevelLights &operator=(const LevelLights &) = delete;
 
 	void build(const bf3::render::SceneLightPlan &p_plan, const godot::RID &p_scenario);
+	void logic(const bf3::core::gameplay::LogicGraph &p_graph, const bf3::host::LogicEffectFeed &p_feed,
+			std::span<const std::optional<bf3::sim::logic::PlacedLogicKey>> p_keys);
 	void update(const godot::Vector3 &p_camera);
 	void set_shadow_quality(uint8_t p_quality);
 	void free_all();
@@ -40,7 +48,14 @@ private:
 		godot::RID light;
 		godot::RID instance;
 		bool shown = false;
+		uint32_t node = 0xFFFFFFFFu;
 	};
+
+	const bf3::core::gameplay::LogicGraph *logic_graph_ = nullptr;
+	uint64_t logic_generation_ = 0;
+	uint64_t logic_cursor_ = 0;
+	uint64_t logic_switches_ = 0;
+	size_t showroom_ = 0;
 
 	std::vector<bf3::render::SceneLight> plan_;
 	bf3::render::SceneLightStats stats_;

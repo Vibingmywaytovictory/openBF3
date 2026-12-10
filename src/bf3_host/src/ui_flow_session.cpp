@@ -182,6 +182,10 @@ core::Status UiFlowSession::bind(const core::level::LoadedLevel &p_level, const 
 	}
 	effects_ = std::make_unique<LogicScreenEffects>(std::move(*effects));
 	effect_feed_ = std::make_unique<LogicEffectFeed>(LogicEffectFeed::bind(*graph_));
+	// SOURCE: notes R17-FX-lights L2 and its checker: Enable and Disable set and clear a placed light's visible state.
+	constexpr gp::LogicTypeId kLights[] = { gp::LogicTypeId::PointLight, gp::LogicTypeId::SpotLight };
+	light_feed_ = std::make_unique<LogicEffectFeed>(
+			LogicEffectFeed::bind(*graph_, kLights, gp::logic_port_id("Enable"), gp::logic_port_id("Disable")));
 	sound_state_feed_ = std::make_unique<SoundStateFeed>(SoundStateFeed::bind(db, *graph_));
 	for (const uint32_t n : graph_->nodes_of_type(gp::LogicTypeId::UIEndOfRound)) {
 		const std::optional<core::EbxInstance> inst = logic_node_instance(db, *graph_, n);
@@ -220,6 +224,9 @@ core::Status UiFlowSession::bind(const core::level::LoadedLevel &p_level, const 
 	for (const std::pair<uint32_t, int32_t> &p : effect_feed_->watch_ports()) {
 		ports.insert(p);
 	}
+	for (const std::pair<uint32_t, int32_t> &p : light_feed_->watch_ports()) {
+		ports.insert(p);
+	}
 	for (const std::pair<uint32_t, int32_t> &p : sound_state_feed_->watch_ports()) {
 		ports.insert(p);
 	}
@@ -247,6 +254,7 @@ core::Status UiFlowSession::start_logic() {
 	timers_.clear();
 	effects_->reset();
 	effect_feed_->reset();
+	light_feed_->reset();
 	sound_state_feed_->reset();
 	graph_owner_.clear();
 	entered_.clear();
@@ -502,6 +510,7 @@ core::Status UiFlowSession::step() {
 			later(h.node, kFadeDone, *done);
 		}
 		effect_feed_->event(h.node, h.port, h.tick);
+		light_feed_->event(h.node, h.port, h.tick);
 		sound_state_feed_->event(h.node, h.port, h.tick);
 		if (ui_graph_of_.count(h.node) != 0) {
 			ui_graph_input(h.node, h.port);

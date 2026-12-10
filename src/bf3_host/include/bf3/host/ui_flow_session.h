@@ -152,6 +152,7 @@ public:
 	LogicScreenEffectsFrame screen_effects() const { return effects_->frame(runtime_->tick(), runtime_.get()); }
 	const LogicScreenEffects &effects() const { return *effects_; }
 	const LogicEffectFeed &effect_feed() const { return *effect_feed_; }
+	const LogicEffectFeed &light_feed() const { return *light_feed_; }
 	const SoundStateFeed &sound_state_feed() const { return *sound_state_feed_; }
 	const std::vector<std::string> &errors() const { return errors_; }
 	std::optional<std::string> data(std::string_view p_category, int32_t p_key) const;
@@ -217,6 +218,7 @@ private:
 	std::vector<GraphEntity> entered_;
 	std::unique_ptr<LogicScreenEffects> effects_;
 	std::unique_ptr<LogicEffectFeed> effect_feed_;
+	std::unique_ptr<LogicEffectFeed> light_feed_;
 	std::unique_ptr<SoundStateFeed> sound_state_feed_;
 	std::vector<uint32_t> end_of_round_nodes_;
 	std::vector<uint32_t> pre_round_nodes_;

@@ -365,14 +365,14 @@ TEST_SUITE("render-metro-light") {
 		const LevelScenePlan caspian_plan = plan_case(caspian, SceneLook::L1);
 		const auto report = [](const char *p_level, const SceneLightPlan &p_lights) {
 			const SceneLightStats &s = p_lights.stats;
-			std::printf(
-					"render.metro_light lights %s: created %zu (%zu point, %zu spot) of %zu: placed %zu point %zu "
-					"spot, "
-					"in intact health states %zu point %zu spot; left out %zu invisible, %zu switched off, %zu unlit, "
-					"%zu end of round, %zu unusable\n",
+			std::printf("render.metro_light lights %s: created %zu (%zu point, %zu spot) of %zu: placed %zu point %zu "
+						"spot, "
+						"in intact health states %zu point %zu spot; %zu start invisible, %zu switched off, %zu "
+						"health-state "
+						"lights left out, %zu unlit, %zu end of round, %zu unusable\n",
 					p_level, p_lights.lights.size(), p_lights.points(), p_lights.spots(), s.found(), s.placed_point,
-					s.placed_spot, s.health_state_point, s.health_state_spot, s.invisible, s.switched_off, s.unlit,
-					s.end_of_round, s.unusable);
+					s.placed_spot, s.health_state_point, s.health_state_spot, s.invisible, s.switched_off,
+					s.health_state_off, s.unlit, s.end_of_round, s.unusable);
 			for (const std::string &note : p_lights.notes) {
 				std::printf("render.metro_light lights %s note: %s\n", p_level, note.c_str());
 			}
@@ -387,17 +387,30 @@ TEST_SUITE("render-metro-light") {
 		CHECK(s.invisible == 28 + 71);
 		CHECK(s.end_of_round == 1);
 		CHECK(s.switched_off == 0);
+		CHECK(s.health_state_off == 71);
 		CHECK(s.unlit == 0);
 		CHECK(s.unusable == 0);
 		CHECK(plan.lights.lights.size() == s.found() - s.excluded());
-		CHECK(plan.lights.points() == 268 + 318);
-		CHECK(plan.lights.spots() == 26);
+		// SOURCE: notes R17-FX-lights L1 and TV4 and its checker: the 28 placed Visible-false lights are created, off.
+		CHECK(plan.lights.points() == 296 + 318);
+		CHECK(plan.lights.spots() == 27);
+		CHECK(std::count_if(plan.lights.lights.begin(), plan.lights.lights.end(),
+					  [](const SceneLight &p_l) { return !p_l.visible; }) == 28);
 		const SceneLightStats &c = caspian_plan.lights.stats;
 		CHECK(c.placed_point == 61);
 		CHECK(c.placed_spot == 1);
 		CHECK(c.health_state_point + c.health_state_spot == 0);
 		CHECK(c.end_of_round == 1);
-		CHECK(caspian_plan.lights.lights.size() == 61);
+		// SOURCE: notes R17-FX-lights L1, L4 and TV1 and its checker: all 62 placed lights exist from the start,
+		// the showroom spot among them, visible until its logic disables it.
+		CHECK(caspian_plan.lights.lights.size() == 62);
+		const auto showroom = std::find_if(caspian_plan.lights.lights.begin(), caspian_plan.lights.lights.end(),
+				[](const SceneLight &p_l) { return p_l.showroom; });
+		REQUIRE(showroom != caspian_plan.lights.lights.end());
+		CHECK(showroom->spot.has_value());
+		CHECK(showroom->visible);
+		CHECK(showroom->radius == 20.0f);
+		CHECK(showroom->intensity == 100.0f);
 
 		const LookArea *deep = nullptr;
 		for (const LookArea &area : plan.look_environment.areas) {
