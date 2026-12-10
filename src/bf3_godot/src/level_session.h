@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dynamic_probes.h"
 #include "fp_camera.h"
 #include "input_mapper.h"
 #include "level_lights.h"
@@ -234,6 +235,7 @@ private:
 	godot::WorldEnvironment *environment_ = nullptr;
 	LookBridge look_;
 	SurfaceLightBridge surface_light_;
+	DynamicProbes probes_;
 	TreeBridge trees_;
 	std::optional<MemoryReport> memory_report_;
 	godot::Ref<godot::CapsuleMesh> capsule_;

@@ -1,4 +1,5 @@
 #include "game_vehicles.h"
+#include "dynamic_probes.h"
 
 #include "game_fx.h"
 #include "render_bridge.h"
@@ -12,6 +13,7 @@
 
 #include <godot_cpp/classes/mesh_instance3d.hpp>
 #include <godot_cpp/core/object.hpp>
+#include <godot_cpp/variant/aabb.hpp>
 #include <godot_cpp/variant/basis.hpp>
 #include <godot_cpp/variant/quaternion.hpp>
 
@@ -85,6 +87,21 @@ Transform3D vehicle_wheel_transform(const sim::VehicleWheelModel &p_wheel, const
 		size_t p_index, const Transform3D &p_rest) {
 	return godot_transform(present::wheel_part_frame(p_wheel, p_pose.wheel_steer[p_index], p_pose.wheel_angle[p_index],
 			p_pose.suspension_length[p_index], core_transform(p_rest)));
+}
+
+void GameVehicles::probe_parts(render::ProbeSlotHandle p_slot, const Node3D &p_node) {
+	for (int32_t c = 0; c < p_node.get_child_count(); ++c) {
+		if (const MeshInstance3D *mi = Object::cast_to<MeshInstance3D>(p_node.get_child(c))) {
+			probes_->bind(p_slot, mi->get_instance());
+		}
+	}
+}
+
+void GameVehicles::release_probe(render::ProbeSlotHandle &r_slot) {
+	if (probes_ != nullptr) {
+		probes_->release(r_slot);
+	}
+	r_slot = render::kNoProbeSlot;
 }
 
 GameVehicles::~GameVehicles() {
@@ -169,8 +186,8 @@ bool GameVehicles::build(Node3D *p_parent, std::string *r_error) {
 						m = vehicle_looks.material(*look, slot, !s.tangents.empty());
 						stats_.glass_surfaces += look->glass ? 1u : 0u;
 					} else {
-						// WHY: a slot with a look draws its program, whose target 3 is the global probe; a slot
-						// without one has no program, so it draws the L1 look with Godot's sky ambient.
+						// WHY: a slot without a look has no program, so it draws the L1 look's object-probe code,
+						// which reads the vehicle's probe slot as the programs do.
 						m = vehicle_looks.slot_material(slot, !s.tangents.empty());
 					}
 					// STAND-IN: a blended surface outside the light pass draws with Godot's lighting and sky ambient,
@@ -184,6 +201,7 @@ bool GameVehicles::build(Node3D *p_parent, std::string *r_error) {
 					} else {
 						++stats_.lit_surfaces;
 						stats_.light_pass_surfaces += carries_light_pass(m) ? 1u : 0u;
+						stats_.object_probe_surfaces += takes_object_probe(m) ? 1u : 0u;
 					}
 				}
 				materials.push_back(m);
@@ -344,6 +362,7 @@ void GameVehicles::step(
 		Shown &shown = shown_[v.spawner];
 		Node3D *node = Object::cast_to<Node3D>(ObjectDB::get_instance(shown.node_id));
 		if (node != nullptr && shown.kind != kind) {
+			release_probe(shown.probe);
 			free_node(shown.node_id);
 			node = nullptr;
 		}
@@ -364,6 +383,19 @@ void GameVehicles::step(
 		}
 		shown.generation = v.generation;
 		node->set_transform(body);
+		// SOURCE: notes R17-EN-dynprobe-owners O2 and its checker K4: one slot per vehicle at its transform origin, set
+		// again on every transform change; every part draws with it.
+		if (probes_ != nullptr && probes_->on()) {
+			const core::Vec3 origin{ float(body.origin.x), float(body.origin.y), float(body.origin.z) };
+			if (shown.probe == render::kNoProbeSlot) {
+				shown.probe = probes_->allocate(origin, ProbeOwner::Vehicle);
+				shown.probe_at = body;
+				probe_parts(shown.probe, *node);
+			} else if (shown.probe_at != body) {
+				probes_->set_position(shown.probe, origin);
+				shown.probe_at = body;
+			}
+		}
 		const std::vector<Part> &parts = kinds_[kind].parts;
 		for (size_t p = 0; p < parts.size() && p < shown.part_ids.size(); ++p) {
 			if (parts[p].turret >= 0 && size_t(parts[p].turret) < turrets.size()) {
@@ -387,6 +419,7 @@ void GameVehicles::step(
 			++it;
 			continue;
 		}
+		release_probe(it->second.probe);
 		free_node(it->second.node_id);
 		++stats_.freed;
 		it = shown_.erase(it);
@@ -457,6 +490,22 @@ void GameVehicles::present_damage(std::span<const present::VehicleFxSight> p_sig
 					node->add_child(mi);
 				}
 				husk.node_id = node->get_instance_id();
+				// SOURCE: notes R17-EN-dynprobe-owners O6 and checker K8: a banger's slot is at its local box's centre.
+				// INFERRED: the wreck is a banger whose box is its parts' meshes at rest. Settle: the class, traced.
+				if (probes_ != nullptr && probes_->on()) {
+					AABB box;
+					bool any = false;
+					for (const Part &part : wrecks_[def.wreck->blueprint]) {
+						if (part.mesh.is_valid()) {
+							const AABB b = part.rest.xform(part.mesh->get_aabb());
+							box = any ? box.merge(b) : b;
+							any = true;
+						}
+					}
+					const Vector3 at = husk.at.xform(box.get_center());
+					husk.probe = probes_->allocate({ float(at.x), float(at.y), float(at.z) }, ProbeOwner::Wreck);
+					probe_parts(husk.probe, *node);
+				}
 				husks_.push_back(std::move(husk));
 				++stats_.husks;
 				break;
@@ -482,6 +531,7 @@ void GameVehicles::present_damage(std::span<const present::VehicleFxSight> p_sig
 					for (const fx::EffectHandle e : it->effects) {
 						r_fx.stop_effect(e);
 					}
+					release_probe(it->probe);
 					free_node(it->node_id);
 					it = husks_.erase(it);
 				}

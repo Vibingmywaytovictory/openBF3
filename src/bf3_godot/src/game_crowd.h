@@ -21,6 +21,8 @@ class Node3D;
 
 namespace bf3::godot_side {
 
+class DynamicProbes;
+
 struct GameCrowdStats {
 	uint32_t lanes = 0;
 	uint32_t soldiers = 0;
@@ -44,6 +46,7 @@ struct GameCrowdStats {
 	uint64_t ragdoll_revives = 0;
 	uint32_t lit_surfaces = 0;
 	uint32_t light_pass_surfaces = 0;
+	uint32_t object_probe_surfaces = 0;
 };
 
 struct GameCrowdCorpse {
@@ -83,6 +86,7 @@ public:
 	void set_ragdoll_clock_lead(double p_seconds);
 	bool build(godot::Node3D *p_parent, std::string *r_error);
 	bool built() const;
+	void set_probes(DynamicProbes *p_probes);
 	void step(const GameFrame &p_frame);
 
 	void enable_catalog(std::function<std::shared_ptr<core::Cache>()> p_cache);

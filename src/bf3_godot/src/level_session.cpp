@@ -182,6 +182,8 @@ void Bf3LevelSession::shutdown() {
 		}
 		other_instances_.clear();
 		UtilityFunctions::print(to_godot(trees_.describe()));
+		UtilityFunctions::print(to_godot(probes_.describe()));
+		probes_.clear();
 		trees_.free_all();
 		upload_.free_all();
 		nav_draw_.free_all();
@@ -795,6 +797,7 @@ void Bf3LevelSession::on_plan_ready() {
 			light_maps = std::move(light_map_images_);
 		}
 		surface_light_.build(*plan, light_maps.get());
+		probes_.build(plan, surface_light_.probes());
 	} else {
 		build_environment(plan->environment);
 	}

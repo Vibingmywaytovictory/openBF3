@@ -1632,6 +1632,7 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
     openbf3_cost(godot.minimap_modes.caspian_small 1 33)
     openbf3_cost(godot.minimap_modes.caspian_large 1 33)
     openbf3_godot_row(godot.caspian_world godot_caspian_world.cmake WINDOW TIMEOUT 240)
+    openbf3_godot_row(godot.dynamic_probes godot_dynamic_probes.cmake WINDOW TIMEOUT 300)
     openbf3_godot_row(godot.bot_vehicles godot_bot_vehicles.cmake WINDOW TIMEOUT 360)
     openbf3_cost(godot.bot_vehicles 1 60)
     openbf3_godot_row(godot.bot_arrival godot_bot_arrival.cmake WINDOW TIMEOUT 480)

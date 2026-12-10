@@ -344,8 +344,8 @@ std::string surface_light_map_branch() {
 // Settle: such a draw read (notes R15-EN-surfaces checker C1 left it unexamined).
 // INFERRED: terrain-scatter meshes take the global probe (notes R15-EN-object-probe P9; its owner inferred in C13).
 // Settle: the meshes that terrain-module pass draws, named.
-// STAND-IN: other draws no object slot was sampled for (vehicle looks) take the level's global probe too.
-// Settle: per-object slots for the dynamic owners (notes R15-EN-object-probe checker C4 left them unconfirmed).
+// STAND-IN: effect meshes, with no slot, take the global probe, and a projectile's first frame its sample, not the
+// zero record. Settle: emitter slots carried to mesh particles; the zero frame (notes R17-EN-dynprobe-update U7).
 std::string surface_light_fragment(std::string_view p_normal, bool p_light_map, std::string_view p_light_map_gate) {
 	const std::string r(kObjectProbeInstance[0]), g(kObjectProbeInstance[1]), b(kObjectProbeInstance[2]);
 	return "\tvec3 bf3_sl_n = normalize((INV_VIEW_MATRIX * vec4(" + std::string(p_normal) +

@@ -4,6 +4,7 @@
 #include "level_upload.h"
 
 #include "bf3/render/light_pass.h"
+#include "bf3/render/surface_light.h"
 
 #include <godot_cpp/classes/base_material3d.hpp>
 
@@ -57,6 +58,16 @@ bool carries_light_pass(const Ref<Material> &p_material) {
 	}
 	const std::string code = to_std(m->get_shader()->get_code());
 	return render::uses_light_pass(code) && code.find(render::light_pass_hemisphere()) != std::string::npos;
+}
+
+bool takes_object_probe(const Ref<Material> &p_material) {
+	const Ref<ShaderMaterial> m = p_material;
+	if (m.is_null() || m->get_shader().is_null()) {
+		return false;
+	}
+	const std::string code = to_std(m->get_shader()->get_code());
+	return render::replaces_sky_ambient(code) &&
+			code.find("instance uniform vec4 " + std::string(render::kObjectProbeInstance[0])) != std::string::npos;
 }
 
 float fov_override_of(const Ref<Material> &p_material) {

@@ -85,6 +85,7 @@ void SurfaceLightBridge::build(const render::LevelScenePlan &p_plan, const rende
 	RenderingServer *rs = RenderingServer::get_singleton();
 	static const std::string off = "," + user_arg_value("look-off") + ",";
 	const bool probes = p_plan.probe_field.on && off.find(",surface,") == std::string::npos;
+	probes_ = probes;
 	const render::LightMapSet &maps = p_plan.light_maps;
 	bool light_maps = p_images != nullptr && maps.on && off.find(",lightmap,") == std::string::npos;
 	if (light_maps) {
@@ -140,6 +141,7 @@ void SurfaceLightBridge::clear() {
 		}
 	}
 	line_.clear();
+	probes_ = false;
 	luma_.unref();
 	chroma_.unref();
 	direction_.unref();

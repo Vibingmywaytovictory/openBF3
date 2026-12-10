@@ -64,6 +64,8 @@ target_sources(bf3_godot PRIVATE
 target_sources(bf3_godot PRIVATE
     src/look_bridge.cpp
     src/look_bridge.h
+    src/dynamic_probes.cpp
+    src/dynamic_probes.h
     src/surface_light_bridge.cpp
     src/surface_light_bridge.h
     src/terrain_scatter.cpp

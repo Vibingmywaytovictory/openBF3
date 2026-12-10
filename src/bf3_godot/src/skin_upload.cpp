@@ -163,6 +163,7 @@ SurfaceLighting count_surface_lighting(const std::array<std::array<TeamMesh, 2>,
 			for (int32_t i = 0; i < m.mesh->get_surface_count(); ++i) {
 				++out.surfaces;
 				out.light_pass += carries_light_pass(m.mesh->surface_get_material(i)) ? 1u : 0u;
+				out.object_probe += takes_object_probe(m.mesh->surface_get_material(i)) ? 1u : 0u;
 			}
 		}
 	}
@@ -291,6 +292,10 @@ public:
 		}
 	}
 
+	RID instance(uint32_t p_soldier) const override {
+		return p_soldier < meshes_.size() ? meshes_[p_soldier]->get_instance() : RID();
+	}
+
 	void clear() override {
 		for (const uint64_t id : nodes_) {
 			if (Object *o = ObjectDB::get_instance(id)) {
@@ -392,6 +397,10 @@ public:
 		if (p_soldier < soldiers_.size() && soldiers_[p_soldier].instance.is_valid()) {
 			RenderingServer::get_singleton()->instance_set_visible(soldiers_[p_soldier].instance, p_visible);
 		}
+	}
+
+	RID instance(uint32_t p_soldier) const override {
+		return p_soldier < soldiers_.size() ? soldiers_[p_soldier].instance : RID();
 	}
 
 	void clear() override {

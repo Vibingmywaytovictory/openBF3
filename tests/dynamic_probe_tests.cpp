@@ -6,8 +6,10 @@
 #include "bf3/core/level/spawn_points.h"
 #include "bf3/core/level/world.h"
 #include "bf3/render/character_light.h"
+#include "bf3/render/light_pass.h"
 #include "bf3/render/light_probe.h"
 #include "bf3/render/look_environment.h"
+#include "bf3/render/look_shader.h"
 #include "bf3/render/object_probe.h"
 #include "bf3/render/probe_slots.h"
 #include "bf3/render/surface_light.h"
@@ -251,6 +253,35 @@ TEST_SUITE("render-dynprobe-unit") {
 		CHECK(blended[2][2] == doctest::Approx(0.25f * -0.315009f));
 		CHECK(blended[1][3] == doctest::Approx(0.75f * 0.3f + 0.25f * 0.245928f));
 		CHECK(blended[3][3] == doctest::Approx(0.75f * 0.3f));
+	}
+
+	TEST_CASE("render.dynprobe.unit: every lit dynamic look variant takes its object's probe through target 3 in "
+			  "place of Godot's sky ambient") {
+		size_t lit = 0, kept = 0;
+		for (int alpha = 0; alpha < 3; ++alpha) {
+			for (const bool double_sided : { false, true }) {
+				for (const bool viewmodel : { false, true }) {
+					const std::string code = object_probe_look_code(alpha, double_sided, viewmodel);
+					CHECK(uses_light_pass(code));
+					CHECK(code.find(light_pass_hemisphere()) != std::string::npos);
+					CHECK(code.find(kLookLightMapVariant) == std::string::npos);
+					if (alpha == 2) {
+						CHECK_FALSE(replaces_sky_ambient(code));
+						continue;
+					}
+					++lit;
+					const bool target3 = replaces_sky_ambient(code);
+					kept += target3 ? 0 : 1;
+					for (const std::string_view row : kObjectProbeInstance) {
+						CHECK_MESSAGE(code.find("instance uniform vec4 " + std::string(row)) != std::string::npos,
+								"variant ", alpha, double_sided, viewmodel, " reads ", row);
+					}
+				}
+			}
+		}
+		std::printf("render.dynprobe.unit: %zu lit dynamic look variants, %zu keep Godot's sky ambient\n", lit, kept);
+		CHECK(lit == 8);
+		CHECK(kept == 0);
 	}
 }
 

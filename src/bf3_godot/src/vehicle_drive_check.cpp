@@ -1010,6 +1010,13 @@ bool VehicleDriveRun::step(Bf3LevelSession &r_session, const VehicleDriveInputs 
 					fmt("%u of %u lit vehicle surfaces carry the light pass; %u blended surfaces "
 						"keep Godot's lighting",
 							looks.light_pass_surfaces, looks.lit_surfaces, looks.blended_surfaces));
+			// WHY: see-through glass draws in the forward pass, which writes no target 3 (notes R15-EN-surfaces S10).
+			row("object probe",
+					looks.lit_surfaces > looks.glass_surfaces &&
+							looks.object_probe_surfaces + looks.glass_surfaces == looks.lit_surfaces,
+					fmt("%u of %u lit vehicle surfaces take the vehicle's probe in place of Godot's sky ambient, %u "
+						"see-through glass surfaces draw forward",
+							looks.object_probe_surfaces, looks.lit_surfaces, looks.glass_surfaces));
 			hud_row(p_in, seat->seat);
 			vehicle_screen_row(p_in, "growler_driver", "");
 			shoot(p_in, "vehicle_1p");

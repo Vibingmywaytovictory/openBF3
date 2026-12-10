@@ -7,6 +7,7 @@
 #include "bf3/present/vehicle_damage_fx.h"
 #include "bf3/present/vehicle_turrets.h"
 #include "bf3/present/vehicle_zoom.h"
+#include "bf3/render/probe_slots.h"
 #include "bf3/render/vehicle_meshes.h"
 #include "death_camera.h"
 #include "game_frame.h"
@@ -28,6 +29,8 @@
 #include <vector>
 
 namespace bf3::godot_side {
+
+class DynamicProbes;
 
 class Bf3GameFx;
 
@@ -58,6 +61,7 @@ struct GameVehiclesStats {
 	uint32_t look_materials = 0;
 	uint32_t lit_surfaces = 0;
 	uint32_t light_pass_surfaces = 0;
+	uint32_t object_probe_surfaces = 0;
 	uint32_t blended_surfaces = 0;
 };
 
@@ -114,6 +118,7 @@ public:
 	bool loaded() const { return set_ != nullptr; }
 	bool build(godot::Node3D *p_parent, std::string *r_error);
 	bool built() const { return root_ != nullptr; }
+	void set_probes(DynamicProbes *p_probes) { probes_ = p_probes; }
 	void step(const host::PresentationFrame &p_frame, uint64_t p_now_ns, uint8_t p_own_slot, Bf3GameFx *p_fx);
 	std::optional<OwnVehicleSeat> own_seat() const { return own_; }
 	std::span<const SeatedSoldierRoot> seated_roots() const { return seated_; }
@@ -150,13 +155,18 @@ private:
 		uint64_t node_id = 0;
 		godot::Transform3D at;
 		std::vector<fx::EffectHandle> effects;
+		render::ProbeSlotHandle probe = render::kNoProbeSlot;
 	};
 	struct Shown {
 		uint64_t node_id = 0;
 		uint16_t kind = 0;
 		uint8_t generation = 0;
 		std::vector<uint64_t> part_ids;
+		render::ProbeSlotHandle probe = render::kNoProbeSlot;
+		godot::Transform3D probe_at;
 	};
+	void probe_parts(render::ProbeSlotHandle p_slot, const godot::Node3D &p_node);
+	void release_probe(render::ProbeSlotHandle &r_slot);
 
 	std::shared_ptr<const host::LevelVehicles> level_;
 	std::unique_ptr<render::VehicleMeshSet> set_;
@@ -167,6 +177,7 @@ private:
 	std::map<std::pair<uint16_t, uint16_t>, DamageEffect> damage_effects_;
 	std::map<std::pair<uint16_t, uint16_t>, DamageEffect> engine_effects_;
 	std::vector<Husk> husks_;
+	DynamicProbes *probes_ = nullptr;
 	host::VehicleWrecks wrecked_;
 	std::optional<OwnVehicleSeat> own_;
 	std::optional<std::pair<uint16_t, int>> own_camera_;

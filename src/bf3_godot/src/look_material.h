@@ -40,9 +40,12 @@ godot::Ref<godot::ShaderMaterial> make_slot_look_material(LookShaders &r_shaders
 
 bool carries_light_pass(const godot::Ref<godot::Material> &p_material);
 
+bool takes_object_probe(const godot::Ref<godot::Material> &p_material);
+
 struct SurfaceLighting {
 	uint32_t surfaces = 0;
 	uint32_t light_pass = 0;
+	uint32_t object_probe = 0;
 };
 
 float fov_override_of(const godot::Ref<godot::Material> &p_material);

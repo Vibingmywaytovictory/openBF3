@@ -1,4 +1,5 @@
 #include "game_crowd.h"
+#include "dynamic_probes.h"
 
 #include "game_crowd_items.h"
 #include "godot_util.h"
@@ -176,6 +177,14 @@ struct Bf3GameCrowd::Impl {
 	};
 	std::vector<WeaponDraw> weapon_draws;
 	std::vector<bool> soldier_visible;
+	DynamicProbes *probes = nullptr;
+	std::array<render::ProbeSlotHandle, kCrowdSoldiers> probe_slot = [] {
+		std::array<render::ProbeSlotHandle, kCrowdSoldiers> out;
+		out.fill(render::kNoProbeSlot);
+		return out;
+	}();
+	std::array<uint8_t, kCrowdSoldiers> probe_kit{};
+	void probe_soldier(uint32_t p_soldier, bool p_weapon_rebased);
 
 	struct Slot {
 		bool known = false;
@@ -754,6 +763,7 @@ void Bf3GameCrowd::Impl::draw_weapons(const GameFrame &p_frame) {
 		const uint8_t item = drawn ? eval->weapon_of(i) : anim::kNoCrowdWeapon;
 		const bool has_item = item != anim::kNoCrowdWeapon && team < 2 && item < weapon_meshes[team].size() && weapon_meshes[team][item].binds > 0;
 		const bool has_mesh = has_item && (!draw || weapon_meshes[team][item].mesh.is_valid());
+		bool weapon_rebased = false;
 		auto hide_weapon = [&] {
 			if (d.visible) {
 				if (draw) {
@@ -787,6 +797,7 @@ void Bf3GameCrowd::Impl::draw_weapons(const GameFrame &p_frame) {
 				d.item = item;
 				d.binds = wm.binds;
 				rebased = true;
+				weapon_rebased = true;
 				++stats.weapon_rebases;
 			}
 			if (!d.visible) {
@@ -807,6 +818,7 @@ void Bf3GameCrowd::Impl::draw_weapons(const GameFrame &p_frame) {
 			}
 			++stats.weapon_instances;
 		}
+		probe_soldier(i, weapon_rebased);
 		anim::Xform mz;
 		if (eval->muzzle_model(i, mz)) {
 			fx::MuzzleSample m;
@@ -824,6 +836,34 @@ void Bf3GameCrowd::Impl::draw_weapons(const GameFrame &p_frame) {
 	stats.seated = combat.seated;
 }
 
+// SOURCE: notes R17-EN-dynprobe-owners O1 and its checker K2, K3: one slot per soldier, set every soldier update; the
+// soldier's weapon has no slot and draws with the soldier's record (notes R17-EN-dynprobe-update U6, checker K6).
+// INFERRED: the soldier's world origin stands for the key-1 bone of the view's skeleton, whose identity is not found.
+// Settle: the bone lookup key 1 names (notes R17-EN-dynprobe-owners Not found 1).
+// STAND-IN: the soldier and his 3p weapon draw the bare slot record, without the camera-locked character light.
+// Settle: the lock-on camera axes (notes R17-EN-dynprobe-shading Not found 3, R17-EN-dynprobe-vectors V3).
+void Bf3GameCrowd::Impl::probe_soldier(uint32_t p_soldier, bool p_weapon_rebased) {
+	if (probes == nullptr || !probes->on() || !draw || p_soldier >= roots.size()) {
+		return;
+	}
+	const Vector3 at = roots[p_soldier].origin;
+	const core::Vec3 position{ float(at.x), float(at.y), float(at.z) };
+	render::ProbeSlotHandle &slot = probe_slot[p_soldier];
+	if (slot == render::kNoProbeSlot) {
+		slot = probes->allocate(position, ProbeOwner::Soldier);
+	} else {
+		probes->set_position(slot, position);
+	}
+	const bool rebased_body = probe_kit[p_soldier] != kit_of[p_soldier];
+	probe_kit[p_soldier] = kit_of[p_soldier];
+	if (uploader) {
+		probes->bind(slot, uploader->instance(p_soldier), rebased_body);
+	}
+	if (p_soldier < weapon_draws.size() && weapon_draws[p_soldier].instance.is_valid()) {
+		probes->bind(slot, weapon_draws[p_soldier].instance, p_weapon_rebased);
+	}
+}
+
 void Bf3GameCrowd::Impl::clear_draw() {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (rs != nullptr) {
@@ -834,6 +874,12 @@ void Bf3GameCrowd::Impl::clear_draw() {
 			if (d.skeleton.is_valid()) {
 				rs->free_rid(d.skeleton);
 			}
+		}
+	}
+	if (probes != nullptr) {
+		for (render::ProbeSlotHandle &slot : probe_slot) {
+			probes->release(slot);
+			slot = render::kNoProbeSlot;
 		}
 	}
 	weapon_draws.clear();
@@ -1170,6 +1216,10 @@ bool Bf3GameCrowd::built() const {
 	return impl_->built;
 }
 
+void Bf3GameCrowd::set_probes(DynamicProbes *p_probes) {
+	impl_->probes = p_probes;
+}
+
 void Bf3GameCrowd::step(const GameFrame &p_frame) {
 	Impl &m = *impl_;
 	if (!m.built || m.shut_down) {
@@ -1274,12 +1324,14 @@ GameCrowdStats Bf3GameCrowd::stats() const {
 		const SurfaceLighting soldiers = impl_->uploader->surface_lighting();
 		s.lit_surfaces = soldiers.surfaces;
 		s.light_pass_surfaces = soldiers.light_pass;
+		s.object_probe_surfaces = soldiers.object_probe;
 	}
 	for (const std::vector<WeaponMesh> &team : impl_->weapon_meshes) {
 		for (const WeaponMesh &w : team) {
 			for (int32_t i = 0; w.mesh.is_valid() && i < w.mesh->get_surface_count(); ++i) {
 				++s.lit_surfaces;
 				s.light_pass_surfaces += carries_light_pass(w.mesh->surface_get_material(i)) ? 1u : 0u;
+				s.object_probe_surfaces += takes_object_probe(w.mesh->surface_get_material(i)) ? 1u : 0u;
 			}
 		}
 	}

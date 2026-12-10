@@ -26,10 +26,12 @@ public:
 	void build(const render::LevelScenePlan &p_plan, const render::LightMapImages *p_images);
 	void clear();
 	const std::string &describe() const { return line_; }
+	bool probes() const { return probes_; }
 
 private:
 	godot::Ref<godot::ImageTexture> luma_, chroma_, direction_, tiles_;
 	std::string line_;
+	bool probes_ = false;
 };
 
 }

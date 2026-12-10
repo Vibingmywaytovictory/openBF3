@@ -157,7 +157,7 @@ void fragment() {
 }
 
 std::string look_shader_code(int p_alpha_mode, bool p_double_sided, bool p_viewmodel) {
-	return render::look_shader_code(p_alpha_mode, p_double_sided, p_viewmodel);
+	return render::object_probe_look_code(p_alpha_mode, p_double_sided, p_viewmodel);
 }
 
 int64_t look_uv(uint8_t p_channel) {

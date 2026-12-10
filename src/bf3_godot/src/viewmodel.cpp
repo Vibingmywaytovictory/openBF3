@@ -582,6 +582,7 @@ SurfaceLighting Bf3Viewmodel::surface_lighting() const {
 			}
 			++out.surfaces;
 			out.light_pass += carries_light_pass(m) ? 1u : 0u;
+			out.object_probe += takes_object_probe(m) ? 1u : 0u;
 		}
 	};
 	count(arms_materials_);

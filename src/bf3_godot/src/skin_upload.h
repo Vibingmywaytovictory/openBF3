@@ -46,6 +46,8 @@ public:
 
 	virtual void set_soldier_visible(uint32_t p_soldier, bool p_visible) = 0;
 
+	virtual godot::RID instance(uint32_t p_soldier) const = 0;
+
 	virtual void clear() = 0;
 
 	virtual void set_soldier_kit(uint32_t p_soldier, uint8_t p_kit) { (void)p_soldier, (void)p_kit; }

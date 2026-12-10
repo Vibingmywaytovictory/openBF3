@@ -1,4 +1,5 @@
 #include "game_deployables.h"
+#include "dynamic_probes.h"
 
 #include "look_material.h"
 #include "render_bridge.h"
@@ -80,6 +81,7 @@ bool GameDeployables::build(Node3D *p_parent, std::string *r_error) {
 						look_shaders, part.materials.slots[s.material_index], !s.tangents.empty(), find_texture);
 				++stats_.lit_surfaces;
 				stats_.light_pass_surfaces += carries_light_pass(m) ? 1u : 0u;
+				stats_.object_probe_surfaces += takes_object_probe(m) ? 1u : 0u;
 			}
 			materials.push_back(m);
 		}
@@ -117,6 +119,7 @@ void GameDeployables::step(const host::PresentationFrame &p_frame) {
 		live.insert(d.id);
 		Shown &shown = shown_[d.id];
 		MeshInstance3D *node = Object::cast_to<MeshInstance3D>(ObjectDB::get_instance(shown.node_id));
+		bool rebased = false;
 		if (node == nullptr) {
 			node = memnew(MeshInstance3D);
 			node->set_mesh(mesh->second);
@@ -127,15 +130,35 @@ void GameDeployables::step(const host::PresentationFrame &p_frame) {
 		} else if (shown.def != d.def) {
 			node->set_mesh(mesh->second);
 			shown.def = d.def;
+			rebased = true;
 		}
 		// STAND-IN: drawn unrotated at the sent position, as the wire carries no orientation. Settle: a note on how a
 		// resting deployable is oriented on the ground.
-		node->set_position(Vector3(d.position[0], d.position[1], d.position[2]));
+		const Vector3 at(d.position[0], d.position[1], d.position[2]);
+		node->set_position(at);
+		// SOURCE: notes R17-EN-dynprobe-owners O3 and its checker K5: a thrown or placed object's slot is made on its
+		// first draw at its transform origin and set again on each transform change.
+		// INFERRED: a deployable whose data is a vehicle (notes R17-EN-dynprobe-owners O3) gets the same one slot at
+		// its origin. Settle: the client class of each such gadget traced.
+		if (probes_ != nullptr && probes_->on()) {
+			const core::Vec3 origin{ float(at.x), float(at.y), float(at.z) };
+			if (shown.probe == render::kNoProbeSlot) {
+				shown.probe = probes_->allocate(origin, ProbeOwner::Deployable);
+				shown.probe_at = at;
+			} else if (shown.probe_at != at) {
+				probes_->set_position(shown.probe, origin);
+				shown.probe_at = at;
+			}
+			probes_->bind(shown.probe, node->get_instance(), rebased);
+		}
 	}
 	for (auto it = shown_.begin(); it != shown_.end();) {
 		if (live.count(it->first) != 0) {
 			++it;
 			continue;
+		}
+		if (probes_ != nullptr) {
+			probes_->release(it->second.probe);
 		}
 		if (Node *node = Object::cast_to<Node>(ObjectDB::get_instance(it->second.node_id))) {
 			node->queue_free();

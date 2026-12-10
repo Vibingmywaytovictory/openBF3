@@ -343,6 +343,9 @@ void Bf3TpCrowdCheck::check_at(double p_t) {
 			row("t 1.5 s: soldier and weapon surfaces carry the light pass",
 					st.lit_surfaces > 0 && st.light_pass_surfaces == st.lit_surfaces,
 					fmt("%u of %u", st.light_pass_surfaces, st.lit_surfaces));
+			row("t 1.5 s: soldier and weapon surfaces take their soldier's probe in place of Godot's sky ambient",
+					st.lit_surfaces > 0 && st.object_probe_surfaces == st.lit_surfaces,
+					fmt("%u of %u", st.object_probe_surfaces, st.lit_surfaces));
 		}
 		row("t 1.5 s: unknown weapons 0", st.unknown_weapons == 0 && script_->unknown_defs == 0, fmt("%u (script defs missing %u)", st.unknown_weapons, script_->unknown_defs));
 

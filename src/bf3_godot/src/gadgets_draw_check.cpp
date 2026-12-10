@@ -83,6 +83,9 @@ void GadgetsDrawRun::finish_rows(const GadgetsDrawInputs &p_in) {
 					thrown_, (unsigned long long)s.created, s.shown, (unsigned long long)s.freed, s.unknown_defs));
 	row("deployables.light_pass", s.lit_surfaces > 0 && s.light_pass_surfaces == s.lit_surfaces,
 			fmt("%u of %u deployable surfaces carry the light pass", s.light_pass_surfaces, s.lit_surfaces));
+	row("deployables.object_probe", s.lit_surfaces > 0 && s.object_probe_surfaces == s.lit_surfaces,
+			fmt("%u of %u deployable surfaces take their own probe in place of Godot's sky ambient",
+					s.object_probe_surfaces, s.lit_surfaces));
 }
 
 bool GadgetsDrawRun::step(Bf3LevelSession &r_session, const GadgetsDrawInputs &p_in, double p_delta) {

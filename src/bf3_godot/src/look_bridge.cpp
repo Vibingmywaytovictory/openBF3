@@ -177,8 +177,8 @@ void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelSceneP
 	environment_.instantiate();
 	environment_->set_background(Environment::BG_SKY);
 	environment_->set_sky(sky_);
-	// STAND-IN: the sky box bands, unoccluded, are the ambient of draws with no target 3 term: dynamic owners and
-	// blended draws. Settle: their slot owners (notes R15-EN-object-probe C4, C14) and the forward programs read.
+	// STAND-IN: the sky box bands, unoccluded, are the ambient of draws with no target 3 term: blended draws and
+	// effect particles. Settle: the forward and particle programs read (notes R17-EN-dynprobe-shading S6).
 	environment_->set_ambient_source(Environment::AMBIENT_SOURCE_SKY);
 	environment_->set_ambient_light_energy(1.0f);
 	environment_->set_ambient_light_sky_contribution(1.0f);

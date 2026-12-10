@@ -40,6 +40,7 @@
 #include "bf3/host/loadout.h"
 #include "bf3/host/presentation_weapon.h"
 #include "bf3/present/hit_reactions.h"
+#include "bf3/render/probe_slots.h"
 #include "bf3/render/viewmodel_set.h"
 #include "bf3/sim/collision_world.h"
 
@@ -50,6 +51,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <thread>
@@ -275,6 +277,9 @@ struct GameState {
 
 	bool listener_override = false;
 	godot::Vector3 listener_position, listener_forward{ 0, 0, -1 };
+
+	bf3::render::ProbeSlotHandle own_probe = bf3::render::kNoProbeSlot;
+	std::optional<bf3::core::Vec3> own_probe_logged;
 
 	Bf3Viewmodel *own_viewmodel() const { return own_team == 2 ? vm[1] : (own_team == 1 ? vm[0] : nullptr); }
 

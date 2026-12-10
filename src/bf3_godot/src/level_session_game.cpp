@@ -73,6 +73,9 @@ constexpr uint32_t kPlayableDefaultBots = 24;
 constexpr uint32_t kPlayCaseBots = 16;
 constexpr uint32_t kFirefightBots = 64;
 constexpr size_t kMaxPredictedKept = 1u << 16;
+// WHY: a move this long in one frame is a respawn or a teleport, never a step, so each place the soldier appears logs
+// its probe slot once.
+constexpr float kOwnProbeLogMove = 50.0f;
 
 double steady_s() {
 	return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -2039,7 +2042,38 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 			}
 		}
 	}
+	if (g.crowd != nullptr) {
+		g.crowd->set_probes(&probes_);
+	}
+	if (g.vehicles != nullptr) {
+		g.vehicles->set_probes(&probes_);
+	}
+	if (g.deployables != nullptr) {
+		g.deployables->set_probes(&probes_);
+	}
 	step_game_parts(*this, g, f, p_now_ns, p_delta, camera, own_vm, free_camera, others, n_others);
+	// SOURCE: notes R17-EN-dynprobe-owners O1 and O15: the local soldier owns one slot like any soldier.
+	// INFERRED: the soldier's world origin stands for the key-1 bone of the view's skeleton.
+	// Settle: the bone lookup key 1 names (notes R17-EN-dynprobe-owners Not found 1).
+	// STAND-IN: the 1p arms and weapon draw with that slot's record; one 1p-only record may carry no probe (notes
+	// R17-EN-dynprobe-update checker K6). Settle: which 1p mesh that record draws, named.
+	if (own_vm != nullptr && own_vm->is_visible() && probes_.on()) {
+		const core::Vec3 own{ f.own_curr.position.x, f.own_curr.position.y, f.own_curr.position.z };
+		if (g.own_probe == render::kNoProbeSlot) {
+			g.own_probe = probes_.allocate(own, ProbeOwner::OwnSoldier);
+		} else {
+			probes_.set_position(g.own_probe, own);
+		}
+		probes_.bind_tree(g.own_probe, *own_vm);
+	}
+	probes_.update(get_viewport() != nullptr ? get_viewport()->get_camera_3d() : camera);
+	if (probes_.slots().valid(g.own_probe)) {
+		const core::Vec3 at = probes_.slots().position(g.own_probe);
+		if (!g.own_probe_logged || core::vec::length(core::vec::sub(at, *g.own_probe_logged)) > kOwnProbeLogMove) {
+			g.own_probe_logged = at;
+			UtilityFunctions::print(to_godot(probes_.describe_slot(g.own_probe, "own soldier")));
+		}
+	}
 	if (g.traces != nullptr) {
 		write_fx_traces(
 				*g.traces, guard_, g.fx != nullptr && g.fx->built() && !g.fx_off ? g.fx.get() : nullptr, g.audio.get());
