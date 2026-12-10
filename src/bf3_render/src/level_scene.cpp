@@ -850,7 +850,6 @@ std::vector<SceneMeshRequest> scene_mesh_requests(const MeshCensus &p_census) {
 	std::vector<SceneMeshRequest> out;
 	struct Shape {
 		size_t lods = 0;
-		bool model = false;
 	};
 	std::vector<Shape> shapes;
 	std::unordered_map<std::string, size_t> by_name;
@@ -867,12 +866,11 @@ std::vector<SceneMeshRequest> scene_mesh_requests(const MeshCensus &p_census) {
 		out[it->second].variants.push_back(v);
 		Shape &shape = shapes[it->second];
 		shape.lods = std::max(shape.lods, m.lods.size());
-		shape.model = shape.model || !m.world_kind;
 	}
 	for (size_t i = 0; i < out.size(); ++i) {
 		MeshRequest &request = out[i].request;
 		request.lods.clear();
-		const size_t lods = shapes[i].model ? std::max<size_t>(shapes[i].lods, 1) : 1;
+		const size_t lods = std::max<size_t>(shapes[i].lods, 1);
 		for (size_t l = 0; l < lods; ++l) {
 			request.lods.push_back(uint32_t(l));
 		}
@@ -1022,7 +1020,16 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 				add_level_tree(plan.trees, p_world.objects[inst.object], inst.transform, inst.object);
 		plan.instances.push_back(SceneInstancePlan{ plan_mesh_of[inst.mesh], inst.transform, instance_shown[i] != 0,
 				instance_drivers[i], tree.value_or(kNoSceneTree) });
-		plan.instances.back().casts_sun_shadow = core::level::casts_sun_shadow(p_world, p_world.objects[inst.object]);
+		const PlacedObject &object = p_world.objects[inst.object];
+		plan.instances.back().casts_sun_shadow = core::level::casts_sun_shadow(p_world, object);
+		// SOURCE: notes R17-VG-screencull checker: static, dynamic and breakable models, vehicles, bangers and trees
+		// report a mesh to the screen-size cull, a static model group's members none.
+		// INFERRED: a MeshProxyEntityData reports none. Settle: the proxy class's mesh accessor traced.
+		using core::level::MeshEntityType;
+		const MeshEntityType type = object.mesh ? object.mesh->entity_type : MeshEntityType::Other;
+		plan.instances.back().screen_culled = type == MeshEntityType::StaticModel || type == MeshEntityType::Dynamic ||
+				type == MeshEntityType::Breakable || type == MeshEntityType::Vehicle ||
+				type == MeshEntityType::Banger || type == MeshEntityType::VegetationTree;
 		if (tree) {
 			plan.trees.trees[*tree].casts_sun_shadow = plan.instances.back().casts_sun_shadow;
 		}
@@ -1197,22 +1204,32 @@ core::Result<PreparedSceneMesh> prepare_scene_mesh(core::Cache *p_cache, const c
 		return core::make_error("scene mesh " + p_blob.name + ": blob LOD list and meshes differ");
 	}
 
-	// STAND-IN: the first LOD that draws a triangle is drawn at every distance. Settle: MeshLodGroup's distances read.
 	std::vector<size_t> order(p_blob.meshes.size());
 	for (size_t i = 0; i < order.size(); ++i) {
 		order[i] = i;
 	}
 	std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return p_blob.lods[a] < p_blob.lods[b]; });
+	PreparedSceneMesh out;
+	out.mesh = p_mesh;
+	bool drawn = false;
 	for (size_t i : order) {
-		PreparedSceneMesh out;
-		out.mesh = p_mesh;
-		out.lod0 = p_blob.meshes[i];
-		BF3_TRY(scene_internal::apply_scene_variant(out.lod0, plan.hidden_parts, plan.bake, plan.surface_materials));
-		if (scene_internal::has_triangles(out.lod0)) {
-			return out;
+		PreparedMesh lod = p_blob.meshes[i];
+		BF3_TRY(scene_internal::apply_scene_variant(lod, plan.hidden_parts, plan.bake, plan.surface_materials));
+		if (!scene_internal::has_triangles(lod)) {
+			continue;
+		}
+		if (!drawn) {
+			out.lod0 = std::move(lod);
+			out.lod0_index = p_blob.lods[i];
+			drawn = true;
+		} else {
+			out.lods.emplace_back(p_blob.lods[i], std::move(lod));
 		}
 	}
-	return core::make_error("scene mesh " + p_blob.name + ": no LOD draws a triangle");
+	if (!drawn) {
+		return core::make_error("scene mesh " + p_blob.name + ": no LOD draws a triangle");
+	}
+	return out;
 }
 
 core::Result<PreparedTexture> prepare_scene_texture(const core::LevelMount &p_mount, const LevelScenePlan &p_plan, uint32_t p_texture) {

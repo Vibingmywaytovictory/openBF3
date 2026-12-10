@@ -290,4 +290,47 @@ ScreenCull screen_cull(const ScreenMeasure &p_measure, float p_scale, float p_mi
 	return p_measure.inside && !p_spot_shadow ? ScreenCull::Drop : ScreenCull::ShadowsOnly;
 }
 
+// SOURCE: notes R15-VG-cull R1: the sphere's centre is the world box's centre and its radius half its diagonal.
+InstanceCull instance_cull(const core::level::LevelTransform &p_frame, const Vec3 &p_low, const Vec3 &p_high,
+		bool p_casts, bool p_screen_culled) {
+	Vec3 low{ 1e30f, 1e30f, 1e30f }, high{ -1e30f, -1e30f, -1e30f };
+	for (int corner = 0; corner < 8; ++corner) {
+		const Vec3 p = p_frame.transform_point({ (corner & 1) ? p_high.x : p_low.x, (corner & 2) ? p_high.y : p_low.y,
+				(corner & 4) ? p_high.z : p_low.z });
+		for (size_t a = 0; a < 3; ++a) {
+			low[a] = std::min(low[a], p[a]);
+			high[a] = std::max(high[a], p[a]);
+		}
+	}
+	return InstanceCull{ p_frame, p_low, p_high, vec::scale(vec::add(low, high), 0.5f),
+		0.5f * vec::length(vec::sub(high, low)), p_casts, p_screen_culled };
+}
+
+// SOURCE: notes R17-VG-lod L1 to L4 and notes R17-VG-casters S3: the main camera's metric picks the LOD for every view
+// and cuts the mesh from the shadow views past its ShadowDistance.
+InstanceView instance_view(const ViewCamera &p_camera, float p_fov_factor, const MeshLod &p_mesh,
+		const MeshSettings &p_settings, const InstanceCull &p_instance, float p_screen_scale) {
+	const float metric = lod_metric(p_fov_factor, p_camera.position, p_instance.centre, p_instance.radius);
+	InstanceView out;
+	out.lod = lod_index(p_mesh, p_settings, metric);
+	out.casts = p_instance.casts && !shadow_distance_cut(p_mesh, p_settings, metric);
+	const float minimum = screen_cull_minimum(p_mesh);
+	if (!p_instance.screen_culled || minimum <= 0.0f) {
+		return out;
+	}
+	const ScreenMeasure measure = screen_measure(
+			p_camera, p_instance.frame, p_instance.low, p_instance.high, p_instance.centre, p_instance.radius);
+	switch (screen_cull(measure, p_screen_scale, minimum, false)) {
+		case ScreenCull::Drop:
+			out.drawn = false;
+			break;
+		case ScreenCull::ShadowsOnly:
+			out.shadows_only = true;
+			out.drawn = out.casts;
+			break;
+		case ScreenCull::Keep:
+			break;
+	}
+	return out;
+}
 }

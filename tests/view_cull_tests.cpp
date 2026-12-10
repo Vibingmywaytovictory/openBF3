@@ -271,4 +271,62 @@ TEST_SUITE("render-cull-unit") {
 		halved.cull_scale = 2.0f;
 		CHECK(screen_cull_minimum(halved) == doctest::Approx(0.01f));
 	}
+
+	// SOURCE: notes R17-VG-lod TV5, notes R17-VG-screencull TV1 and its checker (group members report no mesh), and
+	// notes R17-VG-casters TV1.
+	TEST_CASE("render.cull.unit: an instance draws the LOD its sphere's metric picks, leaves the shadow views past its "
+			  "ShadowDistance and, unless a group member, every view when small on screen") {
+		const ViewCamera cam = camera_at(70.0f, 0.1f);
+		const float k = lod_fov_factor(cam.fov_y);
+		const MeshSettings settings;
+		MeshLod prop;
+		prop.distances = { 10.0f, 30.0f, 65.0f, 100.0f, 140.0f };
+		prop.lods = 3;
+		const Vec3 low{ -0.001f, -1.0f, -0.001f }, high{ 0.001f, 1.0f, 0.001f };
+		const auto at = [&](float p_z, bool p_standalone) {
+			bf3::core::level::LevelTransform frame;
+			frame.trans = Vec3{ 0.0f, 0.0f, p_z };
+			return instance_view(cam, k, prop, settings, instance_cull(frame, low, high, true, p_standalone), 1.0f);
+		};
+		const InstanceCull sphere = instance_cull(bf3::core::level::LevelTransform{}, low, high, true, true);
+		CHECK(near_value(sphere.radius, 1.0f, 1e-3f));
+		CHECK(at(9.0f, true).lod == 1);
+		CHECK(at(30.0f, true).lod == 2);
+		CHECK(at(71.0f, true).drawn);
+		CHECK_FALSE(at(72.0f, true).drawn);
+		CHECK(at(72.0f, false).drawn);
+		CHECK(at(72.0f, false).lod == 2);
+		MeshLod beech;
+		beech.distances = { 20.0f, 40.0f, 70.0f, 110.0f, 170.0f };
+		beech.shadow_distance = 80.0f;
+		beech.cull_screen_area = 0.03f;
+		beech.lods = 6;
+		const float a = 12.0f / std::sqrt(3.0f);
+		const auto tree = [&](float p_z) {
+			bf3::core::level::LevelTransform frame;
+			frame.trans = Vec3{ 0.0f, 0.0f, p_z };
+			return instance_view(cam, k, beech, settings,
+					instance_cull(frame, Vec3{ -a, -a, -a }, Vec3{ a, a, a }, true, true), 1.0f);
+		};
+		CHECK(tree(70.0f).casts);
+		CHECK_FALSE(tree(100.0f).casts);
+		CHECK(tree(100.0f).drawn);
+		CHECK(tree(100.0f).lod == 4);
+		bf3::core::level::LevelTransform shy;
+		shy.trans = Vec3{ 0.0f, 0.0f, 20.0f };
+		CHECK_FALSE(instance_view(
+				cam, k, beech, settings, instance_cull(shy, Vec3{ -a, -a, -a }, Vec3{ a, a, a }, false, true), 1.0f)
+						.casts);
+		const float edge = std::tan(0.5f * cam.fov_y) * cam.aspect * 80.0f;
+		bf3::core::level::LevelTransform crossing;
+		crossing.trans = Vec3{ edge, 0.0f, 80.0f };
+		const InstanceView only =
+				instance_view(cam, k, prop, settings, instance_cull(crossing, low, high, true, true), 1.0f);
+		CHECK(only.shadows_only);
+		CHECK(only.drawn);
+		const InstanceView none =
+				instance_view(cam, k, prop, settings, instance_cull(crossing, low, high, false, true), 1.0f);
+		CHECK(none.shadows_only);
+		CHECK_FALSE(none.drawn);
+	}
 }

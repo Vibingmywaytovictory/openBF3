@@ -41,32 +41,27 @@ namespace si = bf3::render::scene_internal;
 
 namespace {
 
-std::map<std::string, std::vector<uint32_t>> m0_prepare_rule(const level::MeshCensus &p_census) {
-	struct Item {
-		size_t lods = 0;
-		bool model = false;
-	};
-	std::map<std::string, Item> by_name;
+// SOURCE: notes R17-VG-lod L4: a mesh draws the LOD its distance picks, so every LOD of every kept mesh is prepared.
+std::map<std::string, std::vector<uint32_t>> every_lod_rule(const level::MeshCensus &p_census) {
+	std::map<std::string, size_t> by_name;
 	for (const level::SceneMesh &m : p_census.meshes) {
 		if (!m.kept) {
 			continue;
 		}
-		Item &item = by_name[m.name];
-		item.lods = std::max(item.lods, m.lods.size());
-		item.model = item.model || !m.world_kind;
+		size_t &lods = by_name[m.name];
+		lods = std::max(lods, m.lods.size());
 	}
 	std::map<std::string, std::vector<uint32_t>> out;
-	for (const auto &[name, item] : by_name) {
-		const size_t lods = item.model ? std::max<size_t>(item.lods, 1) : 1;
-		for (size_t l = 0; l < lods; ++l) {
+	for (const auto &[name, lods] : by_name) {
+		for (size_t l = 0; l < std::max<size_t>(lods, 1); ++l) {
 			out[name].push_back(uint32_t(l));
 		}
 	}
 	return out;
 }
 
-void check_requests_match_m0(const level::MeshCensus &p_census, const std::vector<SceneMeshRequest> &p_requests) {
-	const std::map<std::string, std::vector<uint32_t>> expected = m0_prepare_rule(p_census);
+void check_requests_match_rule(const level::MeshCensus &p_census, const std::vector<SceneMeshRequest> &p_requests) {
+	const std::map<std::string, std::vector<uint32_t>> expected = every_lod_rule(p_census);
 	CHECK(p_requests.size() == expected.size());
 	std::set<std::string> seen;
 	size_t variants = 0;
@@ -299,7 +294,7 @@ void print_stats(const char *p_label, const SceneLaneStats &p_s) {
 }
 
 TEST_SUITE("render-scene-unit") {
-	TEST_CASE("render.scene.unit: scene_mesh_requests is the M0 prepare rule, in first-placement order") {
+	TEST_CASE("render.scene.unit: scene_mesh_requests asks for every LOD of each mesh, in first-placement order") {
 		level::MeshCensus census;
 		census.meshes.push_back(census_mesh("b/rock", true, 3, false));
 		census.meshes.push_back(census_mesh("a/bridge", true, 4, true));
@@ -309,13 +304,13 @@ TEST_SUITE("render-scene-unit") {
 		census.meshes.push_back(census_mesh("d/mixed", true, 4, false));
 		census.meshes.push_back(census_mesh("e/nolod", true, 0, false));
 		const std::vector<SceneMeshRequest> r = scene_mesh_requests(census);
-		check_requests_match_m0(census, r);
+		check_requests_match_rule(census, r);
 		REQUIRE(r.size() == 4);
 		CHECK(r[0].res == "b/rock");
 		CHECK(r[0].request.lods == std::vector<uint32_t>{ 0, 1, 2 });
 		CHECK(r[0].variants == std::vector<uint32_t>{ 0, 2 });
 		CHECK(r[1].res == "a/bridge");
-		CHECK(r[1].request.lods == std::vector<uint32_t>{ 0 });
+		CHECK(r[1].request.lods == std::vector<uint32_t>{ 0, 1, 2, 3 });
 		CHECK(r[2].res == "d/mixed");
 		CHECK(r[2].request.lods == std::vector<uint32_t>{ 0, 1, 2, 3 });
 		CHECK(r[3].request.lods == std::vector<uint32_t>{ 0 });
@@ -574,7 +569,7 @@ TEST_SUITE("render-scene") {
 		std::printf("render.scene plan: load + traverse %.3f s, census %.3f s, plan %.3f s\n", seconds_load, seconds_census, p.seconds);
 
 		size_t scattered = 0;
-		check_requests_match_m0(*census, census_requests(p, scattered));
+		check_requests_match_rule(*census, census_requests(p, scattered));
 		CHECK(scattered == 17);
 		CHECK(p.requests.size() == 640);
 

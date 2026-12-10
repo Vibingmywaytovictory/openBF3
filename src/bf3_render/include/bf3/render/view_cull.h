@@ -132,4 +132,25 @@ ScreenMeasure screen_measure(const ViewCamera &p_camera, const core::level::Leve
 		const core::Vec3 &p_low, const core::Vec3 &p_high, const core::Vec3 &p_centre, float p_radius);
 ScreenCull screen_cull(const ScreenMeasure &p_measure, float p_scale, float p_minimum, bool p_spot_shadow);
 
+struct InstanceView {
+	uint32_t lod = 0;
+	bool drawn = true;
+	bool shadows_only = false;
+	bool casts = true;
+};
+
+struct InstanceCull {
+	core::level::LevelTransform frame;
+	core::Vec3 low;
+	core::Vec3 high;
+	core::Vec3 centre;
+	float radius = 0.0f;
+	bool casts = true;
+	bool screen_culled = false;
+};
+
+InstanceCull instance_cull(const core::level::LevelTransform &p_frame, const core::Vec3 &p_low,
+		const core::Vec3 &p_high, bool p_casts, bool p_screen_culled);
+InstanceView instance_view(const ViewCamera &p_camera, float p_fov_factor, const MeshLod &p_mesh,
+		const MeshSettings &p_settings, const InstanceCull &p_instance, float p_screen_scale);
 }

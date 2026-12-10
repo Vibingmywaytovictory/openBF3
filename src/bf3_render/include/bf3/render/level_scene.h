@@ -140,6 +140,7 @@ struct SceneInstancePlan {
 	uint32_t tree = kNoSceneTree;
 	int32_t light_map = -1;
 	bool casts_sun_shadow = true;
+	bool screen_culled = false;
 };
 
 // STAND-IN: the plain look's sun, sky and fog defaults below, for a level with no visual environment.
@@ -198,6 +199,8 @@ core::Result<LevelScenePlan> plan_level_scene(const core::level::LoadedLevel &p_
 struct PreparedSceneMesh {
 	uint32_t mesh = 0;
 	PreparedMesh lod0;
+	uint32_t lod0_index = 0;
+	std::vector<std::pair<uint32_t, PreparedMesh>> lods;
 	core::CachedItem item;
 };
 

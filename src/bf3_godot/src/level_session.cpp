@@ -748,12 +748,21 @@ std::optional<render::SceneLaneStats> Bf3LevelSession::lane_stats() const {
 }
 
 std::string Bf3LevelSession::look_summary() const {
-	const uint64_t casters = upload_.stats().double_sided_casters;
+	const UploadStats stats = upload_.stats();
+	const uint64_t casters = stats.double_sided_casters;
 	const std::shared_ptr<const render::LevelScenePlan> plan = scene_plan();
 	const size_t instances = plan != nullptr ? plan->instances.size() : 0;
 	return (look_.built() ? look_.describe() : std::string("look M1")) + "; " + lights_.describe() +
 			bf3::core::fmt("; shadow casters %llu of %zu instances double-sided, %llu cast none",
-					(unsigned long long)casters, instances, (unsigned long long)upload_.stats().non_casters);
+					(unsigned long long)casters, instances, (unsigned long long)upload_.stats().non_casters) +
+			bf3::core::fmt(
+					"; LODs: %llu lower LOD meshes of %llu vertices, %llu switches; this frame %llu instances "
+					"not drawn and %llu drawn only into shadows as small on screen, %llu past their shadow distance; "
+					"view pass %.0f us, largest %.0f us",
+					(unsigned long long)stats.lod_meshes, (unsigned long long)stats.lod_vertices,
+					(unsigned long long)stats.lod_switches, (unsigned long long)stats.screen_dropped,
+					(unsigned long long)stats.screen_shadows_only, (unsigned long long)stats.shadow_cut, stats.view_us,
+					stats.view_us_max);
 }
 
 std::string Bf3LevelSession::cache_summary() const {
@@ -1167,6 +1176,9 @@ void Bf3LevelSession::_process(double p_delta) {
 
 		const Camera3D *camera = get_viewport() != nullptr ? get_viewport()->get_camera_3d() : nullptr;
 		look_.update(upload_, camera);
+		if (camera != nullptr) {
+			upload_.view(view_camera(*camera));
+		}
 		trees_.take_breaks(frame_.get());
 		trees_.update(upload_, look_.plan(), look_.frame() ? &*look_.frame() : nullptr, look_.sun_cascades(), camera,
 				p_delta, tree_soldier_sources(frame_.get(), now_ns));

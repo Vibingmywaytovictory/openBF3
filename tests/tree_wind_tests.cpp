@@ -1839,6 +1839,11 @@ TEST_SUITE("render-trees") {
 			CHECK(mesh.lod.lods > 1);
 		}
 		CHECK(beeches > 0);
+		for (const render::SceneInstancePlan &inst : plan->instances) {
+			if (inst.tree != render::kNoSceneTree) {
+				CHECK(inst.screen_culled);
+			}
+		}
 		// SOURCE: notes R17-VG-casters data: 3 of MP_007's 716 bushes and 4 of its 977 trees have CastSunShadowEnable
 		// false.
 		CHECK(shy_trees == 7);

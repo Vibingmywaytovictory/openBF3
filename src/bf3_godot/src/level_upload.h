@@ -63,6 +63,14 @@ struct UploadStats {
 	uint64_t instances = 0;
 	uint64_t double_sided_casters = 0;
 	uint64_t non_casters = 0;
+	uint64_t lod_meshes = 0;
+	uint64_t lod_vertices = 0;
+	uint64_t lod_switches = 0;
+	uint64_t screen_dropped = 0;
+	uint64_t screen_shadows_only = 0;
+	uint64_t shadow_cut = 0;
+	double view_us = 0.0;
+	double view_us_max = 0.0;
 	uint64_t program_materials = 0;
 	uint64_t program_instances = 0;
 	uint64_t lit_materials = 0;
@@ -124,6 +132,10 @@ public:
 	const std::vector<godot::RID> &instances() const { return instances_; }
 	const std::optional<godot::AABB> &world_bounds() const { return world_bounds_; }
 	void set_instance_visible(uint32_t p_instance, bool p_visible);
+	void view(const bf3::render::ViewCamera &p_camera);
+	uint32_t instance_lod(uint32_t p_instance) const {
+		return p_instance < instance_lod_.size() ? instance_lod_[p_instance] : 0;
+	}
 	bool instance_visible(uint32_t p_instance) const {
 		return p_instance < instance_visible_.size() && instance_visible_[p_instance] != 0;
 	}
@@ -160,6 +172,8 @@ private:
 		std::vector<uint32_t> surface_decal_materials;
 		std::optional<godot::AABB> bounds;
 		std::vector<bf3::render::TreeBoneBox> bone_boxes;
+		uint32_t lod0_index = 0;
+		std::vector<std::pair<uint32_t, godot::RID>> lods;
 	};
 
 	void push(Item &&p_item);
@@ -174,6 +188,7 @@ private:
 	godot::RID generic_shader(const bf3::render::SceneMaterialPlan &p_material) const;
 	godot::RID material_shader(size_t p_material, size_t p_shader);
 	void add_world_bounds(const std::optional<godot::AABB> &p_bounds, const godot::Transform3D &p_transform);
+	void show_instance(uint32_t p_instance);
 
 	std::shared_ptr<const bf3::render::LevelScenePlan> plan_;
 	bf3::render::SceneLanes *lanes_ = nullptr;
@@ -224,6 +239,14 @@ private:
 	std::vector<godot::RID> instances_;
 	std::vector<godot::RID> plan_instances_;
 	std::vector<uint8_t> instance_visible_;
+	std::vector<std::vector<godot::RID>> lod_meshes_;
+	std::vector<uint32_t> lod0_of_;
+	std::vector<godot::RID> extra_lods_;
+	std::vector<bf3::render::InstanceCull> instance_cull_;
+	std::vector<uint8_t> instance_viewed_;
+	std::vector<uint32_t> instance_lod_;
+	std::vector<uint8_t> instance_drawn_;
+	std::vector<uint8_t> instance_cast_;
 	size_t meshes_done_ = 0;
 	size_t textures_done_ = 0;
 

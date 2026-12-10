@@ -426,6 +426,13 @@ void LevelUpload::begin(std::shared_ptr<const render::LevelScenePlan> p_plan, co
 	world_bounds_.reset();
 	instances_by_mesh_.assign(plan.meshes.size(), {});
 	plan_instances_.assign(plan.instances.size(), RID());
+	lod_meshes_.assign(plan.meshes.size(), {});
+	lod0_of_.assign(plan.meshes.size(), 0);
+	instance_cull_.assign(plan.instances.size(), render::InstanceCull{});
+	instance_viewed_.assign(plan.instances.size(), 0);
+	instance_lod_.assign(plan.instances.size(), 0);
+	instance_drawn_.assign(plan.instances.size(), 1);
+	instance_cast_.assign(plan.instances.size(), 0);
 	instance_visible_.assign(plan.instances.size(), 1);
 	for (size_t i = 0; i < plan.instances.size(); ++i) {
 		instance_visible_[i] = plan.instances[i].visible_at_start ? 1 : 0;
@@ -708,6 +715,30 @@ void LevelUpload::run_task() {
 			} else {
 				++local.empty_meshes;
 			}
+			if (item.kind == Kind::Mesh && item.index < plan.meshes.size()) {
+				done.lod0_index = item.mesh->lod0_index;
+				const std::vector<uint32_t> &slots = plan.meshes[item.index].surface_materials;
+				for (const auto &[index, lod] : item.mesh->lods) {
+					TypedArray<Dictionary> lod_surfaces;
+					for (const render::PreparedSurface &s : lod.surfaces) {
+						const RID material =
+								s.material_index < slots.size() && slots[s.material_index] < materials_.size()
+								? materials_[slots[s.material_index]]
+								: RID();
+						const Dictionary surface = s.vertex_count() == 0 || s.indices.empty()
+								? Dictionary()
+								: encode_rs_surface(s, material);
+						if (!surface.is_empty()) {
+							lod_surfaces.push_back(surface);
+							local.lod_vertices += s.vertex_count();
+						}
+					}
+					if (!lod_surfaces.is_empty()) {
+						done.lods.emplace_back(index, rs->mesh_create_from_surfaces(lod_surfaces, 0));
+						++local.lod_meshes;
+					}
+				}
+			}
 		}
 		if (lanes_ != nullptr) {
 			lanes_->release_bytes(item.bytes);
@@ -733,6 +764,8 @@ void LevelUpload::run_task() {
 		stats_.vertices += local.vertices;
 		stats_.triangles += local.triangles;
 		stats_.empty_meshes += local.empty_meshes;
+		stats_.lod_meshes += local.lod_meshes;
+		stats_.lod_vertices += local.lod_vertices;
 		stats_.last_c1_us = now_us();
 	}
 	in_flight_.fetch_sub(1, std::memory_order_acq_rel);
@@ -858,7 +891,22 @@ void LevelUpload::apply_done(double p_deadline_us) {
 				meshes_[d.index] = d.rid;
 				mesh_bounds_[d.index] = d.bounds;
 				mesh_bone_boxes_[d.index] = std::move(d.bone_boxes);
+				std::vector<RID> &lods = lod_meshes_[d.index];
+				lods.assign(std::max<size_t>(plan.meshes[d.index].lod.lods, d.lod0_index + 1), RID());
+				lods[d.lod0_index] = d.rid;
+				lod0_of_[d.index] = d.lod0_index;
+				for (const auto &[index, rid] : d.lods) {
+					if (index >= lods.size()) {
+						lods.resize(index + 1);
+					}
+					lods[index] = rid;
+					extra_lods_.push_back(rid);
+				}
 				pending_instances_.push_back({ d.index, 0 });
+			} else {
+				for (const auto &[index, rid] : d.lods) {
+					RenderingServer::get_singleton()->free_rid(rid);
+				}
 			}
 		} else {
 			++meshes_done_;
@@ -1001,6 +1049,28 @@ void LevelUpload::create_instances(double p_deadline_us) {
 				rs->instance_set_visible(inst, false);
 			}
 			plan_instances_[list[next]] = inst;
+			instance_lod_[list[next]] = lod0_of_[mesh];
+			instance_cast_[list[next]] = casts ? 1 : 0;
+			const render::SceneMeshPlan &shape = plan.meshes[mesh];
+			const std::optional<AABB> &drawn = mesh_bounds_[mesh];
+			// SOURCE: notes R17-VG-screencull Q5: the local box is the mesh asset's bounding box.
+			// STAND-IN: a mesh without one takes its drawn surfaces' box. Settle: every mesh's own box read.
+			if (shape.local_box || drawn) {
+				const bf3::core::Vec3 low = shape.local_box ? (*shape.local_box)[0]
+															: bf3::core::Vec3{ float(drawn->position.x),
+																  float(drawn->position.y), float(drawn->position.z) };
+				const bf3::core::Vec3 high = shape.local_box
+						? (*shape.local_box)[1]
+						: bf3::core::Vec3{ float(drawn->get_end().x), float(drawn->get_end().y),
+							  float(drawn->get_end().z) };
+				const render::SceneInstancePlan &placed = plan.instances[list[next]];
+				instance_cull_[list[next]] =
+						render::instance_cull(placed.transform, low, high, casts, placed.screen_culled);
+				const bool lods = placed.tree == render::kNoSceneTree && lod_meshes_[mesh].size() > 1;
+				const bool cut = casts && shape.lod.shadow_distance > 0.0f;
+				const bool small = placed.screen_culled && render::screen_cull_minimum(shape.lod) > 0.0f;
+				instance_viewed_[list[next]] = lods || cut || small ? 1 : 0;
+			}
 			instances_.push_back(inst);
 			++made;
 			program_made += mesh_programs_[mesh];
@@ -1289,8 +1359,13 @@ void LevelUpload::free_all() {
 			rs->free_rid(d.rid);
 		}
 	}
-	for (std::vector<RID> *list : { &instances_, &meshes_, &terrain_meshes_, &materials_, &terrain_materials_,
-				 &terrain_look_rids_, &textures_, &shaders_ }) {
+	for (const Done &d : done) {
+		for (const auto &[index, rid] : d.lods) {
+			rs->free_rid(rid);
+		}
+	}
+	for (std::vector<RID> *list : { &instances_, &meshes_, &extra_lods_, &terrain_meshes_, &materials_,
+				 &terrain_materials_, &terrain_look_rids_, &textures_, &shaders_ }) {
 		for (RID &r : *list) {
 			if (r.is_valid()) {
 				rs->free_rid(r);
@@ -1305,6 +1380,13 @@ void LevelUpload::free_all() {
 	tree_shaders_.clear();
 	mesh_bone_boxes_.clear();
 	instance_visible_.clear();
+	lod_meshes_.clear();
+	lod0_of_.clear();
+	instance_cull_.clear();
+	instance_viewed_.clear();
+	instance_lod_.clear();
+	instance_drawn_.clear();
+	instance_cast_.clear();
 }
 
 void LevelUpload::set_instance_visible(uint32_t p_instance, bool p_visible) {
@@ -1312,9 +1394,71 @@ void LevelUpload::set_instance_visible(uint32_t p_instance, bool p_visible) {
 		return;
 	}
 	instance_visible_[p_instance] = p_visible ? 1 : 0;
+	show_instance(p_instance);
+}
+
+void LevelUpload::show_instance(uint32_t p_instance) {
 	if (plan_instances_[p_instance].is_valid()) {
-		RenderingServer::get_singleton()->instance_set_visible(plan_instances_[p_instance], p_visible);
+		RenderingServer::get_singleton()->instance_set_visible(
+				plan_instances_[p_instance], instance_visible_[p_instance] != 0 && instance_drawn_[p_instance] != 0);
 	}
+}
+
+void LevelUpload::view(const render::ViewCamera &p_camera) {
+	if (plan_ == nullptr) {
+		return;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const float k = render::lod_fov_factor(p_camera.fov_y);
+	const render::MeshSettings settings;
+	const float scale = render::WorldShadowSettings{}.cull_screen_area_scale;
+	const uint64_t began = now_us();
+	uint64_t switches = 0, dropped = 0, shadows_only = 0, cut = 0;
+	for (uint32_t i = 0; i < plan_instances_.size(); ++i) {
+		const RID inst = plan_instances_[i];
+		if (!inst.is_valid() || instance_viewed_[i] == 0) {
+			continue;
+		}
+		const render::SceneInstancePlan &placed = plan_->instances[i];
+		const render::InstanceView v =
+				render::instance_view(p_camera, k, plan_->meshes[placed.mesh].lod, settings, instance_cull_[i], scale);
+		// INFERRED: a static model group's member picks its LOD by its own sphere, as a standalone mesh does.
+		// Settle: how the group renderer picks its instances' LODs (notes R17-VG-screencull Not found).
+		const std::vector<RID> &lods = lod_meshes_[placed.mesh];
+		// STAND-IN: a tree keeps its first drawn LOD, as no other LOD's skin is checked against the tree bones.
+		// Settle: the tree meshes' lower LODs skinned to the tree bones and checked.
+		const bool tree = placed.tree != render::kNoSceneTree;
+		const uint32_t lod = tree ? instance_lod_[i] : v.lod;
+		const RID base = lod < lods.size() ? lods[lod] : RID();
+		if (lod != instance_lod_[i] && base.is_valid()) {
+			rs->instance_set_base(inst, base);
+			instance_lod_[i] = lod;
+			++switches;
+		}
+		const uint8_t drawn = v.drawn && (tree || base.is_valid()) ? 1 : 0;
+		if (drawn != instance_drawn_[i]) {
+			instance_drawn_[i] = drawn;
+			show_instance(i);
+		}
+		const uint8_t cast = v.shadows_only ? 2 : v.casts ? 1 : 0;
+		if (cast != instance_cast_[i]) {
+			instance_cast_[i] = cast;
+			rs->instance_geometry_set_cast_shadows_setting(inst,
+					cast == 2			? RenderingServer::SHADOW_CASTING_SETTING_SHADOWS_ONLY
+							: cast == 1 ? RenderingServer::SHADOW_CASTING_SETTING_DOUBLE_SIDED
+										: RenderingServer::SHADOW_CASTING_SETTING_OFF);
+		}
+		dropped += v.drawn ? 0 : 1;
+		shadows_only += v.shadows_only ? 1 : 0;
+		cut += placed.casts_sun_shadow && !v.casts ? 1 : 0;
+	}
+	std::lock_guard lock(stats_mutex_);
+	stats_.lod_switches += switches;
+	stats_.screen_dropped = dropped;
+	stats_.screen_shadows_only = shadows_only;
+	stats_.shadow_cut = cut;
+	stats_.view_us = double(now_us() - began);
+	stats_.view_us_max = std::max(stats_.view_us_max, stats_.view_us);
 }
 
 UploadStats LevelUpload::stats() const {

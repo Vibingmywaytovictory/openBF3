@@ -200,7 +200,10 @@ struct SceneLanes::Impl {
 				continue;
 			}
 			prepared->item = blob->item;
-			const uint64_t bytes = scene_internal::prepared_bytes(prepared->lod0);
+			uint64_t bytes = scene_internal::prepared_bytes(prepared->lod0);
+			for (const auto &[index, lod] : prepared->lods) {
+				bytes += scene_internal::prepared_bytes(lod);
+			}
 			if (!admit(bytes)) {
 				return;
 			}
