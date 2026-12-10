@@ -262,7 +262,9 @@ std::string light_pass_translucency(std::string_view p_amount) {
 
 // SOURCE: notes R15-VG-gbuf3 F1 and F3, checker-confirmed: target 3 is 8-bit UNORM on every setting and stores E / 8
 // over a multiplier rounded up to 1/255 (floor 1e-6), which the light pass's rgb x a x 8 decodes.
-// INFERRED: the UNORM write rounds to nearest, a D3D rule the note does not read. Settle: a captured target 3.
+// SOURCE: notes R17-VG-leafdata L1, F3 checker-confirmed: the engine rounds nothing but the multiplier's ceil; rgb
+// goes to the GPU's UNORM store.
+// INFERRED: that store rounds to nearest (L1 tags the hardware rule inferred). Settle: a captured target 3.
 std::string light_pass_probe_head() {
 	std::string head;
 	for (std::string_view row : kShProbeGlobals) {

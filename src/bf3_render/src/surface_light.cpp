@@ -332,7 +332,10 @@ std::array<float, 3> mesh_light_map_irradiance(
 	return { kLumaScale * luma * w[0] * f, kLumaScale * luma * w[1] * f, kLumaScale * luma * w[2] * f };
 }
 
-// INFERRED: the UNORM write rounds to nearest (notes R15-VG-gbuf3 F3, a D3D rule). Settle: a captured target 3.
+// SOURCE: notes R17-VG-leafdata L1, F3 checker-confirmed: the engine rounds nothing but the multiplier's ceil; rgb
+// goes to the GPU's UNORM store.
+// INFERRED: the store rounds to nearest, halves away from zero (L1 tags the hardware rule inferred; LV2 lets a half
+// step land either way). Settle: a captured target 3.
 std::array<float, 3> target3_round_trip(const std::array<float, 3> &p_e) {
 	const float peak =
 			std::max({ p_e[0] / kTarget3Scale, p_e[1] / kTarget3Scale, p_e[2] / kTarget3Scale, kTarget3Floor });

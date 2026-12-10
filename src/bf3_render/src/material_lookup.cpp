@@ -74,7 +74,7 @@ core::Result<MeshMaterials> materials_of(const EbxResolver &p_db, const EbxInsta
 			slot.shader = partition_name(p_db, *graph);
 		}
 		// INFERRED: the mesh material's VectorParameters apply under a variation material whose list is empty (notes
-		// R15-VG-leaf-cv C2, a weak census inference). Settle: the run-time merge of the two lists read.
+		// R15-VG-leaf-cv C2, a weak census inference). Settle: the lists' run-time merge (R17-VG-leafdata Not found).
 		if (const std::optional<EbxValue> vectors = shader->get("VectorParameters"); vectors && vectors->as_array()) {
 			size_t seen = 0;
 			for (EbxValue v : *vectors->as_array()) {
