@@ -12,6 +12,8 @@
 #include <godot_cpp/variant/typed_array.hpp>
 #include <godot_cpp/variant/vector4.hpp>
 
+#include <iterator>
+#include <set>
 #include <vector>
 
 namespace bf3::godot_side {
@@ -78,14 +80,31 @@ void DynamicProbes::bind(render::ProbeSlotHandle p_slot, const RID &p_instance, 
 	}
 }
 
-void DynamicProbes::bind_tree(render::ProbeSlotHandle p_slot, const Node &p_root) {
+void DynamicProbes::collect_tree(const Node &p_root, std::vector<RID> &r_instances) const {
 	if (const GeometryInstance3D *g = Object::cast_to<GeometryInstance3D>(&p_root)) {
-		bind(p_slot, g->get_instance());
+		r_instances.push_back(g->get_instance());
 	}
 	for (int32_t c = 0; c < p_root.get_child_count(); ++c) {
 		if (const Node *child = p_root.get_child(c)) {
-			bind_tree(p_slot, *child);
+			collect_tree(*child, r_instances);
 		}
+	}
+}
+
+// WHY: a tree's meshes come and go (catalog items), so its slot keeps exactly the instances under it this frame and
+// never pushes to a freed one.
+void DynamicProbes::bind_tree(render::ProbeSlotHandle p_slot, const Node &p_root) {
+	std::vector<RID> now;
+	collect_tree(p_root, now);
+	std::set<uint64_t> ids;
+	for (const RID &r : now) {
+		ids.insert(r.get_id());
+	}
+	for (auto it = bound_.begin(); it != bound_.end();) {
+		it = it->second.slot == p_slot && ids.count(it->first) == 0 ? bound_.erase(it) : std::next(it);
+	}
+	for (const RID &r : now) {
+		bind(p_slot, r);
 	}
 }
 

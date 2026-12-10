@@ -64,6 +64,8 @@ public:
 	std::string describe_slot(render::ProbeSlotHandle p_slot, const char *p_owner) const;
 
 private:
+	void collect_tree(const godot::Node &p_root, std::vector<godot::RID> &r_instances) const;
+
 	struct Binding {
 		render::ProbeSlotHandle slot = render::kNoProbeSlot;
 		godot::RID instance;

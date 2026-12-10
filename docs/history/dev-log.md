@@ -4151,3 +4151,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Render: the visual environment's CharacterLighting is read and blended, and character_light.cpp projects and combines R17-EN-dynprobe-shading's character light (render.dynprobe checks V3's rows for both camera cases); not applied in game, as every level locks it to camera axes the notes have not named.
 * Look: soldiers with their 1p and 3p weapons, vehicles, wrecks and deployables take their own probe slot through target 3 in place of Godot's sky ambient (DynamicProbes binds each owner's instances; godot.dynamic_probes reads V1 and V2 off the local soldier's viewmodel at MP_007 spawn points 6 and 8).
 * Tests: godot.dynamic_probes carries its measured cost (32 s) like the other window rows.
+* Godot: the local soldier's probe slot keeps exactly the viewmodel's current mesh instances, so it never pushes rows to a freed one.
