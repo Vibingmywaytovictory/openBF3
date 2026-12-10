@@ -4243,3 +4243,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Render: placed_decals.cpp uses core::vec's dot, sub, cross, scale and normalize_or instead of its own copies, and its facing test reads the unnormalised face.
 * Render: the G-buffer slicer follows if / else / endif (liveness joined over both arms, a branch kept only when it writes what is read), so XP2_Palace's 17 cellar facade rows (R17-MT-programs P4) draw through their programs; the 29 levels' generic opaque materials fall from 646 to 629.
 * Render: the emissive program's opaque, depth-writing pass is tagged INFERRED (R17-MT-programs P6 does not state it), and the emissive test reuses the solution's sample check.
+* Tests: logic.effects' light case checks that all 62 of Caspian's placed lights bind to client logic nodes.

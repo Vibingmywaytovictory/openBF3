@@ -468,6 +468,8 @@ TEST_SUITE("logic-effects") {
 				"switches, the first %s at %.3f s\n",
 				lights, bound, switches.size(), switches.empty() ? "-" : (switches[0].first ? "Enable" : "Disable"),
 				switches.empty() ? 0.0 : switches[0].second);
+		CHECK(lights == 62);
+		CHECK(bound == lights);
 		// SOURCE: notes R17-FX-lights TV1 and its checker: a Delay of 0.3 s fires the CompareFloat, whose A (the
 		// showroom proximity, 0 away from it) is under B 0.5, so the spot is disabled.
 		REQUIRE(switches.size() == 1);
