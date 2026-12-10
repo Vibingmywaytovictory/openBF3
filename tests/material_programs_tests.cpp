@@ -85,6 +85,31 @@ std::vector<uint8_t> layer_pixel_program() {
 									ins(54, { dst(kOutput, 0, 0xF), src(kInput, 1) }) }) } });
 }
 
+std::vector<uint8_t> branch_pixel_program() {
+	const uint32_t if_nz = 31u | 1u << 18;
+	return container({ { "RDEF", rdef({ { "texture_Texture2", 2, 1 } }, nullptr, {}) },
+			{ "ISGN",
+					signature({ { "SV_Position", 0, 1, 0, 0xF }, { "TEXCOORD", 0, 0, 1, 0x7 },
+							{ "TEXCOORD", 1, 0, 2, 0x3 } }) },
+			{ "OSGN", signature({ { "SV_Target", 0, 0, 0, 0xF }, { "SV_Target", 1, 0, 1, 0xF } }) },
+			{ "SHDR",
+					code_chunk(0, 4,
+							{ ins(49,
+									  { dst(kTemp, 0, 0x3), src(kInput, 2, swz(0, 1, 0, 0)),
+											  src(kInput, 2, swz(1, 0, 0, 0)) }),
+									ins(if_nz, { reg(kTemp, 0, 2, 0) }),
+									ins(54, { dst(kTemp, 1, 0x3), src(kInput, 2, swz(0, 1, 0, 0)) }), ins(18, {}),
+									ins(54, { dst(kTemp, 1, 0x1), src(kInput, 2, swz(1, 1, 1, 1)) }),
+									ins(if_nz, { reg(kTemp, 0, 2, 1) }),
+									ins(54, { dst(kTemp, 3, 0x1), src(kInput, 2, swz(0, 0, 0, 0)) }), ins(21, {}),
+									ins(54, { dst(kTemp, 1, 0x2), src(kInput, 2, swz(0, 0, 0, 0)) }), ins(21, {}),
+									ins(69,
+											{ dst(kTemp, 2, 0x7), src(kTemp, 1, swz(0, 1, 0, 0)), src(kResource, 1),
+													sampler(0) }),
+									ins(54, { dst(kOutput, 1, 0x7), src(kTemp, 2) }),
+									ins(54, { dst(kOutput, 0, 0xF), src(kInput, 1) }) }) } });
+}
+
 std::vector<uint32_t> cb_relative(uint32_t p_slot, uint32_t p_base, uint32_t p_swizzle, uint32_t p_temp) {
 	return { 2u | kSwizzleMode << 2 | p_swizzle << 4 | kConstantBuffer << 12 | 2u << 20 | 3u << 25, p_slot, p_base,
 		2u | 2u << 2 | kTemp << 12 | 1u << 20, p_temp };
@@ -333,6 +358,40 @@ TEST_SUITE("render-programs-unit") {
 		CHECK(code.find("o0.") == std::string::npos);
 		CHECK(code.find("v1") == std::string::npos);
 		CHECK(code.find("//") == std::string::npos);
+	}
+
+	TEST_CASE("render.programs.unit: a G-buffer program's if / else / endif keeps both arms of a value it writes "
+			  "and drops a branch that writes nothing read") {
+		const std::vector<uint8_t> ps_blob = branch_pixel_program(), vs_blob = layer_vertex_program();
+		bf3::core::Result<dxbc::Program> ps = dxbc::parse(ps_blob);
+		bf3::core::Result<dxbc::Program> vs = dxbc::parse(vs_blob);
+		REQUIRE(ps.ok());
+		REQUIRE(vs.ok());
+		const std::vector<uint32_t> formats = { 10, kDxgiR16G16Float };
+		const std::vector<uint32_t> bound = { 1 };
+		ProgramRequest request;
+		request.pixel = &*ps;
+		request.vertex = &*vs;
+		request.vertex_formats = formats;
+		request.bound_textures = bound;
+		ProgramAnalysis analysis;
+		request.analysis = &analysis;
+		bf3::core::Result<TranslatedProgram> t = translate_program(request);
+		REQUIRE_MESSAGE(t.ok(), (t.ok() ? std::string() : t.error().message));
+		CHECK(analysis.sliced);
+		const std::string &code = t->code;
+		const std::vector<std::string> order = { "r0.xy = (vec4(lessThan(v2.xyxx, v2.yxxx))).xy;",
+			"if ((r0.xxxx).x != 0.0) {", "r1.xy = ((v2.xyxx)).xy;", "} else {", "r1.x = ((v2.yyyy)).x;",
+			"r1.y = ((v2.xxxx)).y;", "}", "r2.xyz = (texture(t1, (r1.xyxx).xy).xyzw).xyz;" };
+		size_t at = 0;
+		for (const std::string &line : order) {
+			const size_t found = code.find("\t" + line + "\n", at);
+			CHECK_MESSAGE(found != std::string::npos, line);
+			at = found == std::string::npos ? at : found + line.size();
+		}
+		CHECK(code.find("r0.yyyy") == std::string::npos);
+		CHECK(code.find("r3.") == std::string::npos);
+		CHECK(t->instructions == 9);
 	}
 
 	TEST_CASE("render.programs.unit: a double-sided G-buffer program without the face input lights one normal on "
@@ -811,7 +870,7 @@ constexpr std::string_view kMaskColourLedger[] = {
 constexpr std::pair<const char *, size_t> kGenericCeiling[] = { { "MP_001", 80 }, { "MP_003", 52 }, { "MP_007", 37 },
 	{ "MP_011", 22 }, { "MP_012", 23 }, { "MP_013", 32 }, { "MP_017", 14 }, { "MP_018", 17 }, { "MP_Subway", 17 },
 	{ "XP1_001", 40 }, { "XP1_002", 32 }, { "XP1_003", 31 }, { "XP1_004", 5 }, { "XP2_Factory", 1 },
-	{ "XP2_Office", 19 }, { "XP2_Palace", 32 }, { "XP2_Skybar", 13 }, { "XP3_Alborz", 1 }, { "XP3_Desert", 10 },
+	{ "XP2_Office", 19 }, { "XP2_Palace", 15 }, { "XP2_Skybar", 13 }, { "XP3_Alborz", 1 }, { "XP3_Desert", 10 },
 	{ "XP3_Shield", 37 }, { "XP3_Valley", 12 }, { "XP4_FD", 21 }, { "XP4_Parl", 27 }, { "XP4_Quake", 14 },
 	{ "XP4_Rubble", 25 }, { "XP5_001", 9 }, { "XP5_002", 11 }, { "XP5_003", 4 }, { "XP5_004", 8 } };
 constexpr std::pair<const char *, std::string_view> kDrawnThroughPrograms[] = {
@@ -831,6 +890,8 @@ constexpr std::pair<const char *, std::string_view> kDrawnThroughPrograms[] = {
 	{ "XP3_Desert", "levels/xp3_desert/objects/ss_backdropocean_fade" },
 	{ "XP2_Skybar", "xp2/objects/skybarsigns/signs_shader" },
 	{ "XP2_Palace", "xp2/objects/palacecourtyardground_01/ss_palacecourtyardground_01_water" },
+	{ "XP2_Palace", "xp2/objects/palaceoldcellar/ss_cellarwall_01" },
+	{ "XP2_Palace", "xp2/objects/cellarpoolarea_01/shaders/mosaictiles_1" },
 	{ "MP_007", "levels/mp_007/props/m_mp007_waterwash_01" },
 	{ "MP_Subway", "levels/mp_subway/messscattering/shader/mp_subway_grass_01" },
 	{ "XP4_Quake", "levels/xp4_earthquake/terrain/shaders/asphalt_ms_ss" },

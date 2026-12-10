@@ -1657,22 +1657,13 @@ private:
 			outputs_used_.insert(0);
 		}
 		needed_.assign(ps_.code.size(), false);
-		// WHY: walking backward, a value live after an if is live before it through either arm, and each arm's writes
-		// kill only along that arm; the test is kept when either arm keeps an instruction.
 		struct Branch {
 			std::set<uint64_t> after;
-			std::optional<std::set<uint64_t>> otherwise;
-			size_t end = 0;
-			std::optional<size_t> other;
-			bool needed = false;
+			std::optional<std::set<uint64_t>> else_live;
+			size_t else_at = SIZE_MAX;
+			size_t endif_at = 0;
 		};
 		std::vector<Branch> branches;
-		const auto mark = [&](size_t p_at) {
-			needed_[p_at] = true;
-			if (!branches.empty()) {
-				branches.back().needed = true;
-			}
-		};
 		for (size_t i = ps_.code.size(); i-- > 0;) {
 			const Instruction &ins = ps_.code[i];
 			if (ins.is(Op::Ret)) {
@@ -1682,31 +1673,31 @@ private:
 				continue;
 			}
 			if (ins.is(Op::EndIf)) {
-				branches.push_back(Branch{ live, std::nullopt, i, std::nullopt, false });
+				branches.push_back({ live, std::nullopt, SIZE_MAX, i });
 				continue;
 			}
 			if (ins.is(Op::Else)) {
-				if (branches.empty() || branches.back().other) {
-					return refuse("else outside an if");
+				if (branches.empty() || branches.back().else_live) {
+					return refuse("else outside if");
 				}
-				branches.back().otherwise = live;
-				branches.back().other = i;
+				branches.back().else_live = std::move(live);
+				branches.back().else_at = i;
 				live = branches.back().after;
 				continue;
 			}
 			if (ins.is(Op::If)) {
 				if (branches.empty() || ins.operands.size() != 1) {
-					return refuse("if without its endif");
+					return refuse("if without endif");
 				}
-				const Branch b = std::move(branches.back());
+				Branch b = std::move(branches.back());
 				branches.pop_back();
-				const std::set<uint64_t> &skipped = b.otherwise ? *b.otherwise : b.after;
-				live.insert(skipped.begin(), skipped.end());
-				if (b.needed) {
-					mark(i);
-					needed_[b.end] = true;
-					if (b.other) {
-						needed_[*b.other] = true;
+				const std::set<uint64_t> &other = b.else_live ? *b.else_live : b.after;
+				live.insert(other.begin(), other.end());
+				if (std::any_of(needed_.begin() + ptrdiff_t(i) + 1, needed_.begin() + ptrdiff_t(b.endif_at),
+							[](bool p_needed) { return p_needed; })) {
+					needed_[i] = needed_[b.endif_at] = true;
+					if (b.else_at != SIZE_MAX) {
+						needed_[b.else_at] = true;
 					}
 					note_read(ins.operands[0], ins.operands[0].lane(0), live);
 				}
@@ -1772,7 +1763,7 @@ private:
 			}
 		}
 		if (!branches.empty()) {
-			return refuse("endif without its if");
+			return refuse("endif without if");
 		}
 		walked_ = true;
 		for (uint64_t key : live) {
@@ -1800,11 +1791,13 @@ private:
 	void analyse(ProgramAnalysis &r_out) const {
 		std::map<uint64_t, uint32_t> origin;
 		std::set<uint32_t> vector_use, scalar_use;
+		int depth = 0;
 		for (size_t i = 0; i < ps_.code.size(); ++i) {
 			if (!needed_[i]) {
 				continue;
 			}
 			const Instruction &ins = ps_.code[i];
+			depth += ins.is(Op::If) ? 1 : ins.is(Op::EndIf) ? -1 : 0;
 			const bool tests = ins.is(Op::Discard) || ins.is(Op::If);
 			const Operand *d = ins.operands.empty() || tests ? nullptr : &ins.operands[0];
 			std::vector<uint8_t> lanes;
@@ -1854,7 +1847,7 @@ private:
 				const uint64_t key = lane_key(d->type, d->index[0], c);
 				if (sampling(ins.opcode) && ins.operands[2].is(OperandType::Resource)) {
 					origin[key] = ins.operands[2].index[0];
-				} else {
+				} else if (depth == 0) {
 					origin.erase(key);
 				}
 			}
@@ -1883,7 +1876,9 @@ private:
 			}
 			return out;
 		};
+		int depth = 0;
 		for (const Instruction &ins : ps_.code) {
+			depth += ins.is(Op::If) ? 1 : ins.is(Op::EndIf) ? -1 : 0;
 			if (ins.operands.empty() || ins.is(Op::If)) {
 				continue;
 			}
@@ -1911,7 +1906,12 @@ private:
 					const std::set<uint64_t> from = lane_deps(ins.operands[r.operand], r.lane);
 					merged.insert(from.begin(), from.end());
 				}
-				deps[lane_key(d.type, d.index[0], c)] = std::move(merged);
+				std::set<uint64_t> &into = deps[lane_key(d.type, d.index[0], c)];
+				if (depth > 0) {
+					into.insert(merged.begin(), merged.end());
+				} else {
+					into = std::move(merged);
+				}
 			}
 		}
 	}

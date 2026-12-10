@@ -4241,3 +4241,4 @@ Measured 2026-10-19 on `pt1/run`, on a shared machine, so the times are indicati
 * Tests: render.programs measures MP_007's destruction facades: 18 of the DestructionMaskLookup's 256 row-0 columns lock a part intact; the DA facades' 44487 vertices carry Color0.x from 0, only 16264 at 0.5 or more.
 * Render: a placed decal's basis rows are its box's full extents (Metro's lane lines then stop at its crossings, which span the road curb to curb); the half extents doubled every decal.
 * Render: placed_decals.cpp uses core::vec's dot, sub, cross, scale and normalize_or instead of its own copies, and its facing test reads the unnormalised face.
+* Render: the G-buffer slicer follows if / else / endif (liveness joined over both arms, a branch kept only when it writes what is read), so XP2_Palace's 17 cellar facade rows (R17-MT-programs P4) draw through their programs; the 29 levels' generic opaque materials fall from 646 to 629.
