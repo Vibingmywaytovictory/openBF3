@@ -2214,6 +2214,8 @@ private:
 	std::string header() const {
 		std::string code = "shader_type spatial;\nrender_mode ";
 		if (emissive()) {
+			// INFERRED: the emission pass draws opaque and writes depth. Settle: the worldMainOpaqueEmissive pass's
+			// blend and depth states read (R17-MT-programs P6 does not state them).
 			code += "blend_mix, depth_draw_opaque, unshaded";
 		} else if (request_.target == ProgramTarget::Deferred) {
 			code += "blend_mix, depth_draw_opaque, diffuse_burley, specular_schlick_ggx, " +

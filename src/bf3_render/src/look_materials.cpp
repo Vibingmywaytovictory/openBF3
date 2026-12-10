@@ -868,8 +868,7 @@ LookResolver::ProgramInfo &LookResolver::program_info(const SurfaceShader &p_sha
 		// SOURCE: notes R17-MT-programs P6 and its checker: a G-buffer shader whose solution writes only target 0 is
 		// unlit emission (LED signs, runway lights).
 		const bool emissive = !target && info->target == ProgramTarget::Deferred && !writes_gbuffer(p_shader) &&
-				std::any_of(pixel->code.begin(), pixel->code.end(),
-						[](const dxbc::Instruction &p_i) { return p_i.is(dxbc::Op::Sample); }) &&
+				samples &&
 				std::all_of(pixel->outputs.begin(), pixel->outputs.end(),
 						[](const dxbc::SignatureElement &p_e) { return p_e.name != "SV_Target" || p_e.reg == 0; }) &&
 				std::any_of(pixel->outputs.begin(), pixel->outputs.end(),
