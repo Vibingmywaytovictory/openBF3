@@ -807,13 +807,16 @@ constexpr std::string_view kMaskColourLedger[] = {
 	"levels/xp5_002/architecture/warehouse_02_xp5_002/ss_warehouse_02_destrvolume_xp5_002",
 };
 // WHY: the most opaque materials a level may draw on the generic path, so a family that gains its program stays off it.
-constexpr std::pair<const char *, size_t> kGenericCeiling[] = { { "MP_001", 80 }, { "MP_003", 52 }, { "MP_007", 39 },
-	{ "MP_011", 22 }, { "MP_012", 23 }, { "MP_013", 34 }, { "MP_017", 15 }, { "MP_018", 17 }, { "MP_Subway", 17 },
+constexpr std::pair<const char *, size_t> kGenericCeiling[] = { { "MP_001", 80 }, { "MP_003", 52 }, { "MP_007", 37 },
+	{ "MP_011", 22 }, { "MP_012", 23 }, { "MP_013", 32 }, { "MP_017", 14 }, { "MP_018", 17 }, { "MP_Subway", 17 },
 	{ "XP1_001", 40 }, { "XP1_002", 32 }, { "XP1_003", 31 }, { "XP1_004", 5 }, { "XP2_Factory", 1 },
 	{ "XP2_Office", 19 }, { "XP2_Palace", 32 }, { "XP2_Skybar", 13 }, { "XP3_Alborz", 1 }, { "XP3_Desert", 10 },
-	{ "XP3_Shield", 37 }, { "XP3_Valley", 14 }, { "XP4_FD", 21 }, { "XP4_Parl", 27 }, { "XP4_Quake", 14 },
+	{ "XP3_Shield", 37 }, { "XP3_Valley", 12 }, { "XP4_FD", 21 }, { "XP4_Parl", 27 }, { "XP4_Quake", 14 },
 	{ "XP4_Rubble", 25 }, { "XP5_001", 9 }, { "XP5_002", 11 }, { "XP5_003", 4 }, { "XP5_004", 8 } };
 constexpr std::pair<const char *, std::string_view> kDrawnThroughPrograms[] = {
+	{ "MP_007", "objects/signsborder_01/ss_led_signs_01" },
+	{ "MP_007", "objects/signsborder_01/ss_led_signs_02" },
+	{ "MP_017", "objects/airfield_runwaylights_01/ss_airfield_runwaylights_02" },
 	{ "MP_007", "architecture/shaders/facadepreset2uvs" },
 	{ "MP_Subway", "architecture/shaders/facadepreset2uvs" },
 	{ "MP_018", "levels/mp_018/objects/rock01cluster_mp_018_shader" },
@@ -1352,6 +1355,40 @@ TEST_SUITE("render-programs") {
 				lists, first_registers);
 		CHECK(lists > 0);
 		CHECK(first_registers > 0);
+	}
+
+	TEST_CASE("render.programs: MP_007's LED signs draw their one-target program as unlit emission") {
+		bf3::test::Mounted *m = bf3::test::shared_mount_or_skip();
+		if (m == nullptr) {
+			return;
+		}
+		bf3::core::Result<std::unique_ptr<bf3::core::level::LoadedLevel>> level =
+				bf3::core::level::load_level(m->install, "MP_007", kCensusMode);
+		REQUIRE(level.ok());
+		bf3::core::Result<std::unique_ptr<bf3::core::level::World>> world = bf3::core::level::World::traverse(**level);
+		REQUIRE(world.ok());
+		bf3::core::Result<bf3::core::level::MeshCensus> census = bf3::core::level::mesh_census(**level, **world);
+		REQUIRE(census.ok());
+		bf3::core::Result<LevelScenePlan> plan = plan_level_scene(**level, **world, *census);
+		REQUIRE(plan.ok());
+		size_t signs = 0;
+		for (const SceneMaterialPlan &mat : plan->materials) {
+			if (bf3::core::to_lower_ascii(mat.slot.shader).find("ss_led_signs_0") == std::string::npos) {
+				continue;
+			}
+			++signs;
+			REQUIRE(mat.program >= 0);
+			const TranslatedProgram &t = plan->programs[size_t(mat.program)]->translated;
+			CHECK(t.emissive);
+			CHECK(t.code.find("unshaded") != std::string::npos);
+			CHECK(t.code.find("depth_draw_opaque") != std::string::npos);
+			CHECK(t.code.find("ALBEDO = o0.rgb;") != std::string::npos);
+			CHECK_FALSE(uses_light_pass(t.code));
+			// SOURCE: notes R17-MT-programs P6 and its checker: the LED signs' colour multiplier peaks at 25.
+			CHECK(t.code.find("25.0") != std::string::npos);
+		}
+		std::printf("render.programs MP_007 LED signs: %zu materials draw their emissive program\n", signs);
+		CHECK(signs > 0);
 	}
 
 	TEST_CASE("render.programs: no level draws a material's mask as its colour or hides a mask graph outside the "

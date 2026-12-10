@@ -117,6 +117,7 @@ struct ProgramRequest {
 	bool decal_on_terrain = false;
 	bool decal_writes_normal = true;
 	bool decal_surface_light = false;
+	bool emissive = false;
 	std::function<bool(uint32_t)> srgb;
 	std::function<uint32_t(uint32_t)> texture_usage;
 	ProgramAnalysis *analysis = nullptr;
@@ -148,6 +149,7 @@ struct TranslatedProgram {
 	bool translucent = false;
 	std::string translucency_refusal;
 	bool probe = false;
+	bool emissive = false;
 };
 
 inline constexpr uint32_t kDxgiR32G32B32A32Float = 2;

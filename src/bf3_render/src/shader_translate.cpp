@@ -1582,6 +1582,7 @@ public:
 				(lit() ? light_pass_hemisphere() + light_pass_cloud() : std::string()) + "}\n" +
 				(lit() ? light_pass_code() : std::string());
 		out_.gloss = gloss_;
+		out_.emissive = emissive();
 		out_.translucent = translucent_;
 		out_.probe = probe_;
 		return out_;
@@ -1590,7 +1591,8 @@ public:
 private:
 	core::Status slice() {
 		std::set<uint64_t> live;
-		if (request_.target == ProgramTarget::Deferred || request_.target == ProgramTarget::DeferredDecal) {
+		if ((request_.target == ProgramTarget::Deferred || request_.target == ProgramTarget::DeferredDecal) &&
+				!emissive()) {
 			bool albedo = false;
 			for (const dxbc::SignatureElement &e : ps_.outputs) {
 				albedo = albedo || (e.reg == kGbufferAlbedo && e.name == "SV_Target");
@@ -2205,12 +2207,17 @@ private:
 		return refuse(std::string(kViewConstants) + "." + p_name);
 	}
 
+	// SOURCE: notes R17-MT-programs P6 and its checker: an emissive-only solution writes one target, unlit colour
+	// drawn after the light pass with no G-buffer write.
+	bool emissive() const { return request_.emissive && request_.target == ProgramTarget::Deferred; }
+
 	std::string header() const {
 		std::string code = "shader_type spatial;\nrender_mode ";
-		if (request_.target == ProgramTarget::Deferred) {
+		if (emissive()) {
+			code += "blend_mix, depth_draw_opaque, unshaded";
+		} else if (request_.target == ProgramTarget::Deferred) {
 			code += "blend_mix, depth_draw_opaque, diffuse_burley, specular_schlick_ggx, " +
-					std::string(kLightPassRenderMode);
-		} else if (request_.target == ProgramTarget::DeferredDecal) {
+					std::string(kLightPassRenderMode);		} else if (request_.target == ProgramTarget::DeferredDecal) {
 			code += "blend_mix, depth_draw_never, diffuse_burley, specular_schlick_ggx, " +
 					std::string(kLightPassRenderMode);
 			code += request_.view_pull > 0.0f ? ", skip_vertex_transform" : "";
@@ -2229,17 +2236,20 @@ private:
 	}
 
 	bool lit() const {
-		return request_.target == ProgramTarget::Deferred || request_.target == ProgramTarget::DeferredDecal;
+		return !emissive() &&
+				(request_.target == ProgramTarget::Deferred || request_.target == ProgramTarget::DeferredDecal);
 	}
 
 	// SOURCE: notes R15-EN-surfaces S3 and checker C1: every full (four-target) mesh program has the probe variant
 	// and the light-map-capable ones the light map too; simple surfaces take the fixup's global probe instead.
-	bool full_surface() const { return request_.target == ProgramTarget::Deferred && !probe_ && !page_normal_; }
+	bool full_surface() const {
+		return lit() && request_.target == ProgramTarget::Deferred && !probe_ && !page_normal_;
+	}
 
 	// SOURCE: notes R15-EN-object-probe P9 and checker C13: the terrain module's mesh pass binds the global probe.
 	// INFERRED: the terrain-atlas-normal programs that are not simple surfaces are that pass's scatter meshes.
 	// Settle: the meshes the terrain module's pass draws, named (notes R15-EN-object-probe C13).
-	bool page_surface() const { return request_.target == ProgramTarget::Deferred && !probe_ && page_normal_; }
+	bool page_surface() const { return lit() && request_.target == ProgramTarget::Deferred && !probe_ && page_normal_; }
 
 	// SOURCE: the terrain's surface decal programs write SV_Target0 and SV_Target1 only, so the terrain's target 3
 	// (notes R15-EN-surfaces S6) stays under them and is their pixels' whole ambient in the skyVis pass (S10).
@@ -2257,7 +2267,7 @@ private:
 	}
 
 	bool face_blind() const {
-		return request_.target == ProgramTarget::Deferred && request_.double_sided && !page_normal_ &&
+		return lit() && request_.target == ProgramTarget::Deferred && request_.double_sided && !page_normal_ &&
 				std::none_of(ps_.inputs.begin(), ps_.inputs.end(),
 						[](const dxbc::SignatureElement &p_e) { return p_e.name == "SV_IsFrontFace"; });
 	}
@@ -2268,7 +2278,7 @@ private:
 			return light_pass_head() +
 					(terrain_decal_target3() || request_.decal_surface_light ? surface_light_head() : std::string());
 		}
-		if (request_.target != ProgramTarget::Deferred) {
+		if (request_.target != ProgramTarget::Deferred || emissive()) {
 			return std::string();
 		}
 		return light_pass_head() + (translucent_ ? light_pass_translucency_head() : std::string()) +
@@ -2321,6 +2331,9 @@ uniform float roughness_value = 0.6;
 	}
 
 	std::string tail() const {
+		if (emissive()) {
+			return "\tALBEDO = o0.rgb;\n";
+		}
 		const std::string gloss = gloss_ ? light_pass_gloss("o0.w", "o1.w * o1.w")
 										 : light_pass_gloss("1.0 - roughness_value", std::to_string(kLookSpecular));
 		if (request_.target == ProgramTarget::Deferred && page_normal_) {
@@ -2527,7 +2540,7 @@ core::Result<TranslatedProgram> translate_program(const ProgramRequest &p_reques
 		}
 		return without;
 	}
-	if (!base || p_request.target != ProgramTarget::Deferred) {
+	if (!base || p_request.target != ProgramTarget::Deferred || p_request.emissive) {
 		return base;
 	}
 	ProgramRequest gloss_request = p_request;

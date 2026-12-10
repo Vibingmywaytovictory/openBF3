@@ -324,6 +324,7 @@ struct LookResolver::ProgramInfo {
 	std::optional<float> alpha_cut;
 	ProgramBinding alpha_cut_texture;
 	bool light_map_variant = false;
+	bool emissive = false;
 };
 
 namespace {
@@ -864,14 +865,23 @@ LookResolver::ProgramInfo &LookResolver::program_info(const SurfaceShader &p_sha
 				});
 		const bool samples = std::any_of(pixel->code.begin(), pixel->code.end(),
 				[](const dxbc::Instruction &p_i) { return p_i.is(dxbc::Op::Sample); });
-		if (!target) {
+		// SOURCE: notes R17-MT-programs P6 and its checker: a G-buffer shader whose solution writes only target 0 is
+		// unlit emission (LED signs, runway lights).
+		const bool emissive = !target && info->target == ProgramTarget::Deferred && !writes_gbuffer(p_shader) &&
+				std::any_of(pixel->code.begin(), pixel->code.end(),
+						[](const dxbc::Instruction &p_i) { return p_i.is(dxbc::Op::Sample); }) &&
+				std::all_of(pixel->outputs.begin(), pixel->outputs.end(),
+						[](const dxbc::SignatureElement &p_e) { return p_e.name != "SV_Target" || p_e.reg == 0; }) &&
+				std::any_of(pixel->outputs.begin(), pixel->outputs.end(),
+						[](const dxbc::SignatureElement &p_e) { return p_e.name == "SV_Target" && p_e.reg == 0; });
+		if (!target && !emissive) {
 			last = last == kNoTexturedSolution ? kNoTargetSolution : last;
 			continue;
 		}
+		info->emissive = emissive;
 		// INFERRED: a forward solution that samples nothing and writes a constant is a depth or shadow pass's.
 		// Settle: those solutions' passes read.
-		if (!samples && info->target != ProgramTarget::Deferred && constant_target(*pixel, 0)) {
-			continue;
+		if (!samples && info->target != ProgramTarget::Deferred && constant_target(*pixel, 0)) {			continue;
 		}
 		core::Result<dxbc::Program> vertex = dxbc::parse(s.vertex_program->bytes);
 		if (!vertex) {
@@ -972,6 +982,7 @@ core::Result<TranslatedProgram> LookResolver::translate(
 	request.double_sided = (p_info.solution->flags & kSolutionCullNone) != 0;
 	request.light_map_variant = p_info.light_map_variant;
 	request.viewmodel = viewmodel_;
+	request.emissive = p_info.emissive;
 	// SOURCE: notes R15-VG-stencil S1 and S2, checker-confirmed: the Simple geometry pass alone writes stencil 1, and
 	// the fixup lights those pixels' targets 2 and 3 (R15-VG-gbuf3 F2).
 	// INFERRED: the Simple pass draws the OpaqueAlphaTestSimple surfaces (pass mask 8, inferred-strong in S4).
@@ -1086,8 +1097,8 @@ void LookResolver::attach_program(LookMaterial &r_out, const SurfaceShader &p_sh
 	const bool pages = !info.variants.empty() && info.variants.begin()->second->translated.terrain_pages;
 	const bool lanes = deferred && (r_out.blend != LookBlend::AlphaTest || info.alpha_cut);
 	// WHY: the plain look decodes its colour as the header says, so a raw view of an sRGB texture keeps the program.
-	if (info.target == ProgramTarget::Deferred && !mask_colour && !pages && !lanes && textures.size() == 1 &&
-			srgb == header_srgb && r_out.color && textures.front() == r_out.color->name) {
+	if (info.target == ProgramTarget::Deferred && !info.emissive && !mask_colour && !pages && !lanes &&
+			textures.size() == 1 && srgb == header_srgb && r_out.color && textures.front() == r_out.color->name) {
 		r_out.graph_plain = true;
 		return;
 	}
