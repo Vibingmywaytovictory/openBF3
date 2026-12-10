@@ -1629,6 +1629,22 @@ private:
 			outputs_used_.insert(0);
 		}
 		needed_.assign(ps_.code.size(), false);
+		// WHY: walking backward, a value live after an if is live before it through either arm, and each arm's writes
+		// kill only along that arm; the test is kept when either arm keeps an instruction.
+		struct Branch {
+			std::set<uint64_t> after;
+			std::optional<std::set<uint64_t>> otherwise;
+			size_t end = 0;
+			std::optional<size_t> other;
+			bool needed = false;
+		};
+		std::vector<Branch> branches;
+		const auto mark = [&](size_t p_at) {
+			needed_[p_at] = true;
+			if (!branches.empty()) {
+				branches.back().needed = true;
+			}
+		};
 		for (size_t i = ps_.code.size(); i-- > 0;) {
 			const Instruction &ins = ps_.code[i];
 			if (ins.is(Op::Ret)) {
@@ -1637,8 +1653,39 @@ private:
 				}
 				continue;
 			}
+			if (ins.is(Op::EndIf)) {
+				branches.push_back(Branch{ live, std::nullopt, i, std::nullopt, false });
+				continue;
+			}
+			if (ins.is(Op::Else)) {
+				if (branches.empty() || branches.back().other) {
+					return refuse("else outside an if");
+				}
+				branches.back().otherwise = live;
+				branches.back().other = i;
+				live = branches.back().after;
+				continue;
+			}
+			if (ins.is(Op::If)) {
+				if (branches.empty() || ins.operands.size() != 1) {
+					return refuse("if without its endif");
+				}
+				const Branch b = std::move(branches.back());
+				branches.pop_back();
+				const std::set<uint64_t> &skipped = b.otherwise ? *b.otherwise : b.after;
+				live.insert(skipped.begin(), skipped.end());
+				if (b.needed) {
+					mark(i);
+					needed_[b.end] = true;
+					if (b.other) {
+						needed_[*b.other] = true;
+					}
+					note_read(ins.operands[0], ins.operands[0].lane(0), live);
+				}
+				continue;
+			}
 			if (ins.is(Op::Discard)) {
-				needed_[i] = true;
+				mark(i);
 				note_read(ins.operands[0], ins.operands[0].lane(0), live);
 				continue;
 			}
@@ -1675,7 +1722,7 @@ private:
 			if (!any) {
 				continue;
 			}
-			needed_[i] = true;
+			mark(i);
 			if (d.is(OperandType::Output)) {
 				outputs_used_.insert(d.index[0]);
 			}
@@ -1695,6 +1742,9 @@ private:
 			if (sampling(ins.opcode)) {
 				note_texture(ins.operands[2]);
 			}
+		}
+		if (!branches.empty()) {
+			return refuse("endif without its if");
 		}
 		walked_ = true;
 		for (uint64_t key : live) {
@@ -1727,17 +1777,18 @@ private:
 				continue;
 			}
 			const Instruction &ins = ps_.code[i];
-			const Operand *d = ins.operands.empty() || ins.is(Op::Discard) ? nullptr : &ins.operands[0];
+			const bool tests = ins.is(Op::Discard) || ins.is(Op::If);
+			const Operand *d = ins.operands.empty() || tests ? nullptr : &ins.operands[0];
 			std::vector<uint8_t> lanes;
 			for (uint8_t c = 0; c < 4; ++c) {
 				if (d != nullptr && ((d->mask >> c) & 1u) != 0) {
 					lanes.push_back(c);
 				}
 			}
-			if (ins.is(Op::Discard)) {
+			if (tests) {
 				lanes.push_back(0);
 			}
-			for (size_t s = ins.is(Op::Discard) ? 0 : 1; s < ins.operands.size(); ++s) {
+			for (size_t s = tests ? 0 : 1; s < ins.operands.size(); ++s) {
 				const Operand &op = ins.operands[s];
 				if (!op.is(OperandType::Temp)) {
 					continue;
@@ -1754,7 +1805,7 @@ private:
 					for (uint8_t l = 0; l < width; ++l) {
 						note(op.lane(l));
 					}
-				} else if (!componentwise(ins.opcode) && !sampling(ins.opcode) && !ins.is(Op::Discard)) {
+				} else if (!componentwise(ins.opcode) && !sampling(ins.opcode) && !tests) {
 					for (uint8_t l = 0; l < 4; ++l) {
 						note(op.lane(l));
 					}
@@ -1805,7 +1856,7 @@ private:
 			return out;
 		};
 		for (const Instruction &ins : ps_.code) {
-			if (ins.operands.empty()) {
+			if (ins.operands.empty() || ins.is(Op::If)) {
 				continue;
 			}
 			if (sampling(ins.opcode) && request_.texture_usage && ins.operands.size() > 2 &&

@@ -578,6 +578,53 @@ TEST_SUITE("render-programs-unit") {
 		CHECK(block->code.find("vec4 cb0_0 = vec4(0.0, bf3_outdoor_light_dir.y, 0.0, 0.0);") != std::string::npos);
 	}
 
+	TEST_CASE("render.programs.unit: a program's if, else and endif translate; a value written in one arm stays live "
+			  "through the other, and a branch that writes nothing used is dropped") {
+		const std::vector<uint8_t> ps_blob = container({ { "RDEF", rdef({ { "texture_Texture", 2, 1 } }, nullptr, {}) },
+				{ "ISGN", signature({ { "SV_Position", 0, 1, 0, 0xF }, { "TEXCOORD", 0, 0, 1, 0xF } }) },
+				{ "OSGN", signature({ { "SV_Target", 0, 0, 0, 0xF } }) },
+				{ "SHDR",
+						code_chunk(0, 3,
+								{ ins(54, { dst(kTemp, 0, 0x1), src(kInput, 1, swz(2, 2, 2, 2)) }),
+										ins(54, { dst(kTemp, 1, 0xF), imm(0.25f, 0.25f, 0.25f, 0.25f) }),
+										ins(31 | 1u << 18, { src(kTemp, 0, swz(0, 0, 0, 0)) }),
+										ins(69,
+												{ dst(kTemp, 1, 0xF), src(kInput, 1, swz(0, 1, 0, 0)),
+														src(kResource, 1), sampler(0) }),
+										ins(54, { dst(kTemp, 2, 0xF), imm(1.0f, 1.0f, 1.0f, 1.0f) }), ins(18, {}),
+										ins(54, { dst(kTemp, 1, 0x1), imm(0.5f, 0.5f, 0.5f, 0.5f) }), ins(21, {}),
+										ins(31 | 1u << 18, { src(kTemp, 0, swz(0, 0, 0, 0)) }),
+										ins(54, { dst(kTemp, 2, 0xF), imm(0.0f, 0.0f, 0.0f, 0.0f) }), ins(21, {}),
+										ins(54, { dst(kOutput, 0, 0xF), src(kTemp, 1) }) }) } });
+		const std::vector<uint8_t> vs_blob = world_vertex_program();
+		bf3::core::Result<dxbc::Program> ps = dxbc::parse(ps_blob);
+		bf3::core::Result<dxbc::Program> vs = dxbc::parse(vs_blob);
+		REQUIRE(ps.ok());
+		REQUIRE(vs.ok());
+		const std::vector<uint32_t> formats = { 10 };
+		const std::vector<VertexInputLanes> lanes = { { { { 1, 0 }, { 1, 1 }, { 1, 2 }, { 9, 0 } } } };
+		const std::vector<uint32_t> bound = { 1 };
+		ProgramRequest request;
+		request.pixel = &*ps;
+		request.vertex = &*vs;
+		request.vertex_formats = formats;
+		request.vertex_lanes = lanes;
+		request.bound_textures = bound;
+		request.target = ProgramTarget::Forward;
+		bf3::core::Result<TranslatedProgram> t = translate_program(request);
+		REQUIRE_MESSAGE(t.ok(), (t.ok() ? std::string() : t.error().message));
+		const std::string &code = t->code;
+		CHECK(code.find("r1.xyzw = ((vec4(0.25, 0.25, 0.25, 0.25))).xyzw;") != std::string::npos);
+		const size_t test = code.find("if ((r0.xxxx).x != 0.0) {");
+		REQUIRE(test != std::string::npos);
+		CHECK(code.find("if (", test + 1) == std::string::npos);
+		CHECK(code.find("texture(t1, ") != std::string::npos);
+		CHECK(code.find("} else {") != std::string::npos);
+		CHECK(code.find("r1.x = ((vec4(0.5, 0.5, 0.5, 0.5))).x;") != std::string::npos);
+		CHECK(code.find("r2.xyzw = ") == std::string::npos);
+		CHECK(code.find("r0.x = ") != std::string::npos);
+	}
+
 	TEST_CASE("render.programs.unit: a transparent-list draw samples the view's sky envmap, through its sRGB view by "
 			  "the bound texture's flag when the solution asks for sRGB views") {
 		const std::vector<uint8_t> ps_blob = cube_pixel_program(std::string(kSkyEnvmapBinding)),
@@ -775,15 +822,15 @@ constexpr std::pair<const char *, std::string_view> kDrawnThroughPrograms[] = {
 	{ "XP4_Quake", "levels/xp4_earthquake/terrain/shaders/asphalt_ms_ss" },
 	{ "XP5_001", "levels/xp5_001/meshscatteringtypes/shaders/xp5_001_moorlandgrass01_" },
 	{ "XP1_002", "levels/sp_tank/props/backdrop_wires_main" },
+	{ "XP2_Factory", "levels/xp2_factory/objects/factory_decals_main" },
+	{ "XP2_Factory", "levels/xp2_factory/objects/windowframe_glass_main_01" },
 };
 
-// WHY: these keep Godot's lighting: they read a texture their slots do not bind or branch, which the translator
-// refuses.
+// WHY: these keep Godot's lighting: they read a texture their slots do not bind, which the translator refuses.
 constexpr std::string_view kBlendedKeptLedger[] = {
 	"texture t4 (texture_Texture7) is not a material texture",
 	"texture t5 (texture_EnvMapTofARGB8888) is not a material texture",
 	"texture t8 (texture_Texture7) is not a material texture",
-	"instruction endif",
 };
 
 std::string ledger_name(const std::string &p_entry) {
