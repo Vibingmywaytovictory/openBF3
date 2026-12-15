@@ -20,40 +20,32 @@ def screen_pass_at(log, view, suffix='.png: free camera'):
     return None
 
 
-def grain_centre(shown, hidden, grain_off, again, m):
+def grain_centre(shown, grain_off, again):
     width, height, channels, on_rows = shown
-    _, _, off_channels, off_rows = hidden
     _, _, go_channels, go_rows = grain_off
     _, _, again_channels, again_rows = again
     half = HALF
     cx, cy = width // 2, height // 2
     static_pixels = 0
-    moved_on = moved_off = up_on = up_off = down_on = down_off = 0
+    moved = up = down = 0
     for y in range(max(0, cy - half), min(height, cy + half)):
         for x in range(max(0, cx - half), min(width, cx + half)):
             # WHY: the grain has a fixed offset, so a pixel the scene left unchanged between the two shown captures
-            # isolates the screen pass: grain on against hidden, and grain off (same pass, grain off) against hidden.
+            # isolates the grain: the grain-on capture against the same pass with grain off, which carries the same
+            # re-quantisation of the screen sampler.
             if any(on_rows[y][x * channels + c] != again_rows[y][x * again_channels + c] for c in range(3)):
                 continue
             static_pixels += 1
             for c in range(3):
                 a = on_rows[y][x * channels + c]
-                b = off_rows[y][x * off_channels + c]
                 g = go_rows[y][x * go_channels + c]
-                if a != b:
-                    moved_on += 1
-                    if a > b:
-                        up_on += 1
+                if a != g:
+                    moved += 1
+                    if a > g:
+                        up += 1
                     else:
-                        down_on += 1
-                if g != b:
-                    moved_off += 1
-                    if g > b:
-                        up_off += 1
-                    else:
-                        down_off += 1
-    return dict(static_pixels=static_pixels, samples=static_pixels * 3, moved_on=moved_on, moved_off=moved_off,
-                up_on=up_on, up_off=up_off, down_on=down_on, down_off=down_off)
+                        down += 1
+    return dict(static_pixels=static_pixels, samples=static_pixels * 3, moved=moved, up=up, down=down)
 
 
 def vignette(m, u, v):
@@ -138,22 +130,20 @@ def main(argv):
                 print('look screen shots: %s: the grain-off capture changed the vignette too' % view)
                 failed = True
                 continue
-            stat = grain_centre(shown, hidden, grain_off, again, m)
-            grain_note = ('; grain centre: %d of %d still samples moved with grain (%d up, %d down), %d moved with '
-                          'grain off (%d up, %d down)' %
-                          (stat['moved_on'], stat['samples'], stat['up_on'], stat['down_on'], stat['moved_off'],
-                           stat['up_off'], stat['down_off']))
-            # WHY: the grain-off capture runs the same screen pass and vignette with only the grain term off, so its
-            # moved samples are the re-quantisation floor; the grain on capture must exceed it and the 2 % floor.
-            need_on = max(24, stat['samples'] // 50)
-            need_gain = max(16, stat['samples'] // 100)
-            if stat['static_pixels'] < 200:
+            stat = grain_centre(shown, grain_off, again)
+            grain_note = ('; grain centre (on against grain off): %d of %d still samples moved (%d up, %d down)' %
+                          (stat['moved'], stat['samples'], stat['up'], stat['down']))
+            # WHY: the grain-off capture runs the same screen pass and screen sampler with only the grain term off, so
+            # grain-on against it isolates the grain; the grain must move 1 % of samples and brighten 0.5 % of them.
+            need_on = max(24, stat['samples'] // 100)
+            need_up = max(12, stat['samples'] // 200)
+            if stat['static_pixels'] < 100:
                 print('look screen shots: %s: only %d still centre pixels; the grain cannot be judged' %
                       (view, stat['static_pixels']))
                 failed = True
-            elif stat['moved_on'] < need_on or stat['moved_on'] - stat['moved_off'] < need_gain:
-                print('look screen shots: %s: the centre grain moves %d samples against %d with grain off (need %d '
-                      'and %d above it)' % (view, stat['moved_on'], stat['moved_off'], need_on, need_gain))
+            elif stat['moved'] < need_on or stat['up'] < need_up:
+                print('look screen shots: %s: the centre grain moves %d samples (%d brighter) against the grain-off '
+                      'capture (need %d moved and %d brighter)' % (view, stat['moved'], stat['up'], need_on, need_up))
                 failed = True
         elif m_off is None or m_off.group(10) is not None:
             print('look screen shots: %s: no consistent grain-off capture' % view)

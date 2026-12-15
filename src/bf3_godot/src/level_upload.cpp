@@ -29,6 +29,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <mutex>
+#include <set>
 
 namespace bf3::godot_side {
 
@@ -208,6 +210,22 @@ void register_light_pass_globals() {
 		rs->global_shader_parameter_add(to_godot(std::string(render::kSkyEnvmapScaleGlobal)),
 				RenderingServer::GLOBAL_VAR_TYPE_FLOAT, 1.0f);
 		register_surface_light_globals();	}
+}
+
+void register_shader_param_globals(const std::vector<std::string> &p_names) {
+	static std::mutex mutex;
+	static std::set<std::string> added;
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (rs == nullptr) {
+		return;
+	}
+	std::lock_guard lock(mutex);
+	for (const std::string &name : p_names) {
+		const std::string global = render::look_shader_param_global_name(name);
+		if (added.insert(global).second) {
+			rs->global_shader_parameter_add(to_godot(global), RenderingServer::GLOBAL_VAR_TYPE_VEC4, Vector4());
+		}
+	}
 }
 
 void set_look_params(const RID &p_material, const render::MaterialSlot &p_slot, bool p_has_albedo, bool p_glass,
@@ -495,6 +513,7 @@ void LevelUpload::begin(std::shared_ptr<const render::LevelScenePlan> p_plan, co
 	}
 	RenderingServer *rs = RenderingServer::get_singleton();
 	register_light_pass_globals();
+	register_shader_param_globals(render::look_shader_param_names(plan.look_environment));
 	if (plan.look == render::SceneLook::L1) {
 		for (size_t v = 0; v < render::kLookGenericShaders; ++v) {
 			const RID shader = rs->shader_create();

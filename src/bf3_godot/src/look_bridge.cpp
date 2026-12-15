@@ -354,14 +354,10 @@ void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelSceneP
 	// declaring external_<name> read; the names come from the level's environment, the values from the blend.
 	shader_param_names_ = render::look_shader_param_names(env);
 	render::LookShaderParamSource::shared()->set(env.base.shader_params, shader_param_names_);
-	if (RenderingServer *rs = RenderingServer::get_singleton()) {
-		for (const std::string &name : shader_param_names_) {
-			const std::string global = render::look_shader_param_global_name(name);
-			if (shader_param_sent_.count(global) == 0) {
-				rs->global_shader_parameter_add(to_godot(global), RenderingServer::GLOBAL_VAR_TYPE_VEC4, Vector4());
-				UtilityFunctions::print(to_godot("[look] ShaderParams global constant " + global));
-			}
-		}
+	register_shader_param_globals(shader_param_names_);
+	for (const std::string &name : shader_param_names_) {
+		UtilityFunctions::print(to_godot("[look] ShaderParams global constant " +
+				render::look_shader_param_global_name(name)));
 	}
 	const int32_t n = int32_t(render::kGradeLutSide);
 	for (const std::vector<uint8_t> &lut : env.luts) {
@@ -528,6 +524,11 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 		screen_effect_.apply(effect, program, effect_textures,
 				std::chrono::duration<float>(std::chrono::steady_clock::now() - screen_epoch_).count(), view_dir,
 				effect_pos);
+		const std::string described = screen_effect_.describe();
+		if (described != screen_effect_shown_) {
+			UtilityFunctions::print(to_godot("[look] " + described));
+			screen_effect_shown_ = described;
+		}
 	}
 	// WHY: the clock moves only skies with a cloud layer, as a changed sky parameter refreshes Godot's radiance.
 	if (sky_layers_ > 0) {

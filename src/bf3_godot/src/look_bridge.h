@@ -109,6 +109,7 @@ private:
 	std::vector<size_t> effect_shown_;
 	std::string envmap_shown_;
 	float envmap_scale_shown_ = -1.0f;
+	std::string screen_effect_shown_;
 	std::vector<std::string> shader_param_names_;
 	std::map<std::string, std::array<float, 4>> shader_param_sent_;
 	bool cut_pending_ = false;
