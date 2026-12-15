@@ -15,6 +15,7 @@
 #include "bf3/core/level/placed_effects.h"
 #include "bf3/core/util/elapsed.h"
 #include "bf3/core/util/format.h"
+#include "bf3/core/util/text.h"
 #include "bf3/fx/atlas_pixels.h"
 #include "bf3/fx/effect_compiler.h"
 #include "bf3/fx/emitter_atlas.h"
@@ -102,6 +103,7 @@ struct Bf3GameFx::Impl {
 	std::vector<ImpactLit> impact_lit;
 	std::map<std::pair<const fx::EffectDef *, uint8_t>, fx::EffectHandle> impact_latest;
 	std::vector<fx::FxExclusionVolume> exclusion;
+	std::map<uint64_t, std::string> tracked_effects;
 	std::vector<std::string> notes;
 	GameFxStats stats;
 	bool loaded = false;
@@ -806,7 +808,10 @@ core::Result<fx::EffectHandle> Bf3GameFx::start_effect(std::string_view p_bluepr
 	s.tier = m.config.tier;
 	s.start_age = p_start_age;
 	core::Result<fx::EffectHandle> h = m.world->start(*def, s);
-	if (!h) {
+	if (h) {
+		const uint64_t key = (uint64_t(h->slot) << 32) | uint64_t(h->generation);
+		m.tracked_effects[key] = core::to_lower_ascii((*def)->name);
+	} else {
 		++m.stats.start_effect_failures;
 	}
 	return h;
@@ -816,6 +821,24 @@ void Bf3GameFx::stop_effect(fx::EffectHandle p_effect) {
 	if (impl_->world) {
 		impl_->world->stop(p_effect);
 	}
+	impl_->tracked_effects.erase((uint64_t(p_effect.slot) << 32) | uint64_t(p_effect.generation));
+}
+
+std::map<std::string, uint32_t> Bf3GameFx::active_effect_blueprints() const {
+	Impl &m = *impl_;
+	std::map<std::string, uint32_t> out = m.placed.running_blueprints();
+	if (m.world) {
+		for (auto it = m.tracked_effects.begin(); it != m.tracked_effects.end();) {
+			const fx::EffectHandle handle{ uint32_t(it->first >> 32), uint32_t(it->first & 0xFFFFFFFFu) };
+			if (!m.world->alive(handle)) {
+				it = m.tracked_effects.erase(it);
+				continue;
+			}
+			++out[it->second];
+			++it;
+		}
+	}
+	return out;
 }
 
 void Bf3GameFx::move_effect(fx::EffectHandle p_effect, const fx::Transform &p_transform, const fx::Vec3 &p_velocity) {

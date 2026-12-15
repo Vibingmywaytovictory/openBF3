@@ -74,7 +74,6 @@ struct SceneTerrainPlan {
 	SceneScatterPlan scatter;
 	std::vector<SceneDecalShader> decals;
 	std::vector<SceneWaterShader> water;
-	SceneTerrainTexture water_envmap;
 	std::vector<SceneWaterShader> surface_decals;
 };
 struct SceneTerrainOptions {

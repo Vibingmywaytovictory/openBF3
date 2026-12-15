@@ -25,6 +25,10 @@ namespace bf3::render {
 inline constexpr std::array<std::string_view, 6> kWaterGlobals{ "outdoorLightHemisphereDir", "outdoorLightTopColor",
 	"outdoorLightBottomColor", "outdoorLightDir", "outdoorLightKeySpecularColorAndHemisphereVisibility",
 	"outdoorLightSkyEnvmap8BitTexInvScale" };
+// SOURCE: notes R17-VE-blend R4 c and its checker: the sky's StaticEnvmapTexture is taken from the last visible VE
+// with a Sky component; the water shader samples it through this shared global so an area's own envmap replaces it.
+inline constexpr std::string_view kSkyEnvmapGlobal = "bf3_sky_envmap";
+inline constexpr std::string_view kSkyEnvmapScaleGlobal = "bf3_sky_envmap_scale";
 
 struct SceneWaterShader {
 	std::string shader;
@@ -45,7 +49,6 @@ std::vector<SceneWaterShader> plan_terrain_record_shaders(const core::LevelMount
 		std::vector<std::pair<std::string, std::string>> &r_failures);
 
 struct SolutionBinding {
-	SceneTerrainTexture envmap;
 	std::array<float, 4> height_uv{};
 	std::array<float, 4> height_pixel{};
 	ProgramBlend blend = ProgramBlend::Premultiplied;
@@ -69,10 +72,9 @@ struct TerrainWaterStats {
 };
 
 core::Result<TerrainMaterial> terrain_water_material(const SceneWaterShader &p_shader, const LookEnvState &p_look,
-		const SceneTerrainTexture &p_envmap, const std::array<float, 4> &p_height_uv);
+		const std::array<float, 4> &p_height_uv);
 
 TerrainWaterStats add_terrain_water(const core::res::TerrainDecals &p_decals,
-		std::span<const SceneWaterShader> p_shaders, const LookEnvState &p_look, const SceneTerrainTexture &p_envmap,
-		TerrainLook &r_look, PreparedMesh &r_mesh);
+		std::span<const SceneWaterShader> p_shaders, const LookEnvState &p_look, TerrainLook &r_look, PreparedMesh &r_mesh);
 
 }

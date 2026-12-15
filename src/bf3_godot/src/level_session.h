@@ -29,6 +29,7 @@
 
 #include <atomic>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -320,6 +321,9 @@ private:
 	bool tdm_spawn_screen_shown() const;
 	bool tdm_screen_visible(std::string_view p_partition) const;
 	std::string tdm_concept_key(int32_t p_concept);
+	// WHY: the effects live in the game state stepped after this class's _process, so the look takes their live
+	// blueprint counts from the last game frame.
+	std::map<std::string, uint32_t> active_effects_;
 	std::unique_ptr<Game, GameDeleter> game_;
 };
 

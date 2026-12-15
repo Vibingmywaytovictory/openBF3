@@ -175,6 +175,15 @@ struct LookLogicEnvironment {
 	LookEnvState state;
 };
 
+// SOURCE: notes R17-VE-blend R1 and its checker: an effect's VisualEnvironmentEffectEntity raises a VE keyed
+// Priority + 10,000,000 that starts at visibility 0 and takes the maximum over its live instances.
+struct LookEffectEnvironment {
+	std::string name;
+	std::string source;
+	int64_t priority = 0;
+	LookEnvState state;
+};
+
 struct LookLogicWeight {
 	size_t index = 0;
 	float weight = 0.0f;
@@ -204,6 +213,7 @@ struct LookEnvironment {
 	LookEnvState base;
 	std::vector<LookArea> areas;
 	std::vector<LookLogicEnvironment> logic;
+	std::vector<LookEffectEnvironment> effects;
 	std::vector<std::vector<uint8_t>> luts;
 	std::vector<std::pair<std::string, std::array<uint32_t, 2>>> texture_sizes;
 	std::vector<std::string> notes;
@@ -238,6 +248,8 @@ struct LookFrame {
 	LookSkyLobe sun_lobe, back_lobe;
 	float sky_brightness = 1.0f, sky_rotation = 0.0f, uv_min_y = 0.0f, uv_max_y = 1.0f;
 	std::array<std::string, 3> sky_textures;
+	std::string static_envmap;
+	float static_envmap_scale = 1.0f;
 	LookVec3 horizon{};
 	// STAND-IN: unit scales, zero ambient and exponent 1 where a level has no SkyComponentData or OutdoorLight data.
 	// Settle: the engine defaults of those fields read.
@@ -271,11 +283,14 @@ float look_area_weight(const LookArea &p_area, const LookVec3 &p_position);
 inline constexpr int64_t kLogicEnvironmentKey = 10000000;
 
 LookEnvState look_state(const LookEnvironment &p_env, const LookVec3 &p_position,
-		std::span<const LookLogicWeight> p_logic = {}, std::span<const LookAreaDrive> p_areas = {});
+		std::span<const LookLogicWeight> p_logic = {}, std::span<const LookAreaDrive> p_areas = {},
+		std::span<const LookLogicWeight> p_effects = {});
 LookFrame look_frame(const LookEnvironment &p_env, const LookVec3 &p_position,
-		std::span<const LookLogicWeight> p_logic = {}, std::span<const LookAreaDrive> p_areas = {});
+		std::span<const LookLogicWeight> p_logic = {}, std::span<const LookAreaDrive> p_areas = {},
+		std::span<const LookLogicWeight> p_effects = {});
 std::optional<size_t> look_logic_index(const LookEnvironment &p_env, std::string_view p_name);
 std::vector<size_t> look_logic_areas(const LookEnvironment &p_env, std::string_view p_name);
+std::vector<size_t> look_effect_environments(const LookEnvironment &p_env, std::string_view p_source);
 LookFrame look_frame_of(const LookEnvState &p_state);
 LookVec3 look_hemisphere_direction(float p_sun_rotation_x, float p_sun_rotation_y, float p_sky_light_angle_factor);
 

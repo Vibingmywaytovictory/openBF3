@@ -1684,6 +1684,7 @@ bool Bf3LevelSession::tdm_frame(uint64_t p_now_ns, [[maybe_unused]] double p_del
 		if (flow != nullptr && r_game.fx != nullptr) {
 			r_game.fx->logic_effects(flow->runtime().graph(), flow->effect_feed());
 		}
+		active_effects_ = r_game.fx != nullptr ? r_game.fx->active_effect_blueprints() : std::map<std::string, uint32_t>{};
 		if (plan_ != nullptr && upload_.begun() && flow != nullptr) {
 			if (m.logic_placements == nullptr) {
 				m.logic_placements = std::unique_ptr<LogicPlacements, void (*)(LogicPlacements *)>(

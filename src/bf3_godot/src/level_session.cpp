@@ -1177,7 +1177,7 @@ void Bf3LevelSession::_process(double p_delta) {
 		upload_.pump(upload_task_, done_ ? 2.0 : 12.0);
 	}
 	if (look_.built()) {
-
+		look_.sync_effect_environments(active_effects_);
 		const Camera3D *camera = get_viewport() != nullptr ? get_viewport()->get_camera_3d() : nullptr;
 		look_.update(upload_, camera);
 		if (camera != nullptr) {

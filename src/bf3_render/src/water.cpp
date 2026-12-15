@@ -25,7 +25,6 @@ constexpr std::string_view kHeightPixel = "heightfieldPixelSizeAndAspect";
 
 core::Result<TerrainMaterial> terrain_solution_material(const SceneWaterShader &p_shader,
 		const ShaderSolution &p_solution, const LookEnvState &p_look, const SolutionBinding &p_binding) {
-	const SceneTerrainTexture &p_envmap = p_binding.envmap;
 	const std::array<float, 4> &p_height_uv = p_binding.height_uv;
 	if (p_solution.pixel_program == nullptr || p_solution.vertex_program == nullptr) {
 		return core::make_error("no pixel and vertex program");
@@ -46,8 +45,8 @@ core::Result<TerrainMaterial> terrain_solution_material(const SceneWaterShader &
 		TerrainTextureBinding binding;
 		binding.slot = b.bind_point;
 		if (b.name == kEnvmapBinding) {
-			binding.texture = p_envmap.texture;
-			binding.srgb = p_envmap.srgb;
+			binding.global = true;
+			binding.srgb = true;
 		} else if (b.name == kHeightBinding) {
 			binding.image = kTerrainHeightImage;
 		} else {
@@ -59,7 +58,7 @@ core::Result<TerrainMaterial> terrain_solution_material(const SceneWaterShader &
 			binding.texture = data->texture;
 			binding.srgb = data->srgb;
 		}
-		if (binding.texture >= 0 || binding.image >= 0) {
+		if (binding.texture >= 0 || binding.image >= 0 || binding.global) {
 			bindings.push_back(binding);
 		}
 	}
@@ -85,6 +84,17 @@ core::Result<TerrainMaterial> terrain_solution_material(const SceneWaterShader &
 	};
 	request.engine_globals = kWaterGlobals;
 	request.page_hidden = true;
+	request.sampler_global = [&](uint32_t p_reg) -> std::string {
+		for (const TerrainTextureBinding &b : bindings) {
+			if (b.global && b.slot == p_reg) {
+				return std::string(kSkyEnvmapGlobal);
+			}
+		}
+		return std::string();
+	};
+	request.engine_global = [](std::string_view p_name) -> std::string {
+		return p_name == "outdoorLightSkyEnvmap8BitTexInvScale" ? std::string(kSkyEnvmapScaleGlobal) : std::string();
+	};
 	core::Result<TranslatedProgram> translated = translate_program(request);
 	if (!translated) {
 		return translated.error();
@@ -189,10 +199,9 @@ std::vector<SceneWaterShader> plan_terrain_record_shaders(const core::LevelMount
 }
 
 core::Result<TerrainMaterial> terrain_water_material(const SceneWaterShader &p_shader, const LookEnvState &p_look,
-		const SceneTerrainTexture &p_envmap, const std::array<float, 4> &p_height_uv) {
+		const std::array<float, 4> &p_height_uv) {
 	std::string refused;
 	SolutionBinding binding;
-	binding.envmap = p_envmap;
 	binding.height_uv = p_height_uv;
 	// INFERRED: water blends premultiplied, as its programs write colour times alpha whatever the solution's blend byte.
 	// Settle: the water solutions' blend states read.
@@ -212,8 +221,8 @@ core::Result<TerrainMaterial> terrain_water_material(const SceneWaterShader &p_s
 }
 
 TerrainWaterStats add_terrain_water(const core::res::TerrainDecals &p_decals,
-		std::span<const SceneWaterShader> p_shaders, const LookEnvState &p_look, const SceneTerrainTexture &p_envmap,
-		TerrainLook &r_look, PreparedMesh &r_mesh) {
+		std::span<const SceneWaterShader> p_shaders, const LookEnvState &p_look, TerrainLook &r_look,
+		PreparedMesh &r_mesh) {
 	TerrainWaterStats stats;
 	const core::res::TerrainDecalSet &set = p_decals.water;
 	stats.records = uint32_t(set.records.size());
@@ -229,7 +238,7 @@ TerrainWaterStats add_terrain_water(const core::res::TerrainDecals &p_decals,
 			stats.undrawn.emplace_back(name, "no planned shader");
 			continue;
 		}
-		core::Result<TerrainMaterial> material = terrain_water_material(*shader, p_look, p_envmap, r_look.height_uv);
+		core::Result<TerrainMaterial> material = terrain_water_material(*shader, p_look, r_look.height_uv);
 		if (!material) {
 			stats.undrawn.emplace_back(name, material.error().message);
 			continue;

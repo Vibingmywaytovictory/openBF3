@@ -142,6 +142,16 @@ void PlacedEffects::logic_reset() {
 	}
 }
 
+std::map<std::string, uint32_t> PlacedEffects::running_blueprints() const {
+	std::map<std::string, uint32_t> out;
+	for (const Slot &slot : slots_) {
+		if (slot.handle.valid() && slot.def) {
+			++out[slot.def->name];
+		}
+	}
+	return out;
+}
+
 void PlacedEffects::forget() {
 	slots_.clear();
 	stats_ = PlacedEffectStats{};

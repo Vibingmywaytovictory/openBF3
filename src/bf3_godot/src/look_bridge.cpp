@@ -405,9 +405,19 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 			envmap_dirty_ = true;
 		}
 	}
+	// STAND-IN: an effect-spawned VE's visibility is the maximum over its live instances, each instance valued 1
+	// while its effect lives. Settle: the effect instance's visibility value writer traced (notes R17-VE-blend R1).
+	std::vector<render::LookLogicWeight> effects;
+	for (const auto &[source, count] : effect_instances_) {
+		if (count == 0) {
+			continue;
+		}
+		for (const size_t index : render::look_effect_environments(plan_->look_environment, source)) {
+			effects.push_back(render::LookLogicWeight{ index, 1.0f });
+		}
+	}
 	apply(render::look_frame(plan_->look_environment, { float(camera.x), float(camera.y), float(camera.z) }, logic_,
-				  area_drives_),
-			false);
+				  area_drives_, effects),			false);
 	const std::string envmap = applied_ ? applied_->static_envmap : std::string();
 	if (!sky_envmap_ || *sky_envmap_ != envmap) {
 		RID cube = unset_envmap_.is_valid() ? unset_envmap_->get_rid() : RID();
@@ -427,8 +437,22 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 			sky_envmap_ = envmap;
 		}
 	}
-	apply_shadows(*applied_, p_camera);	if (applied_) {
+	apply_shadows(*applied_, p_camera);
+	if (applied_) {
 		bind_sky_textures(applied_->sky_textures);
+		RenderingServer *rs = RenderingServer::get_singleton();
+		if (rs != nullptr && (applied_->static_envmap != envmap_shown_ ||
+										applied_->static_envmap_scale != envmap_scale_shown_)) {
+			const RID envmap = applied_->static_envmap.empty() ? RID() : look_texture(applied_->static_envmap);
+			rs->global_shader_parameter_set(to_godot(std::string(render::kSkyEnvmapGlobal)), envmap);
+			rs->global_shader_parameter_set(
+					to_godot(std::string(render::kSkyEnvmapScaleGlobal)), applied_->static_envmap_scale);
+			UtilityFunctions::print(to_godot(core::fmt("[look] static envmap: %s scale %.2f",
+					applied_->static_envmap.empty() ? "none" : applied_->static_envmap.c_str(),
+					double(applied_->static_envmap_scale))));
+			envmap_shown_ = applied_->static_envmap;
+			envmap_scale_shown_ = applied_->static_envmap_scale;
+		}
 	}
 	if (applied_) {
 		const render::LookPost post = debug_off("post") ? render::LookPost{} : render::look_post(*applied_);
@@ -441,7 +465,8 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 	if (sky_layers_ > 0) {
 		sky_material_->set_shader_parameter(
 				"cloud_clock", std::chrono::duration<float>(std::chrono::steady_clock::now() - sky_epoch_).count());
-	}	if (cut_pending_) {
+	}
+	if (cut_pending_) {
 		cut_pending_ = false;
 		sky_full_ = true;
 		sky_->set_process_mode(Sky::PROCESS_MODE_QUALITY);
@@ -873,6 +898,38 @@ void LookBridge::apply_shadows(const render::LookFrame &p_frame, const Camera3D 
 	sun_->set_param(Light3D::PARAM_SHADOW_SPLIT_2_OFFSET, (splits[1] - view.near_plane) / range);
 	sun_->set_param(Light3D::PARAM_SHADOW_SPLIT_3_OFFSET, (splits[2] - view.near_plane) / range);
 }
+
+void LookBridge::set_effect_environment(std::string_view p_source, uint32_t p_instances) {
+	if (plan_ == nullptr) {
+		return;
+	}
+	const std::string key(p_source);
+	const auto known = effect_instances_.find(key);
+	const bool was = known != effect_instances_.end() && known->second > 0;
+	effect_instances_[key] = p_instances;
+	if (was == (p_instances > 0)) {
+		return;
+	}
+	for (const size_t index : render::look_effect_environments(plan_->look_environment, key)) {
+		UtilityFunctions::print(to_godot(core::fmt("[look] effect environment %s (from %s) %s",
+				plan_->look_environment.effects[index].name.c_str(), key.c_str(),
+				p_instances > 0 ? "blends" : "left out")));
+	}
+}
+
+void LookBridge::sync_effect_environments(const std::map<std::string, uint32_t> &p_active) {
+	std::vector<std::string> gone;
+	for (const auto &[source, count] : effect_instances_) {
+		if (count > 0 && p_active.find(source) == p_active.end()) {
+			gone.push_back(source);
+		}
+	}
+	for (const std::string &source : gone) {
+		set_effect_environment(source, 0);
+	}
+	for (const auto &[source, count] : p_active) {
+		set_effect_environment(source, count);
+	}}
 
 float LookBridge::view_distance(float p_unset) const {
 	return applied_ ? render::look_view_distance(*applied_, p_unset) : p_unset;

@@ -141,6 +141,7 @@ public:
 	std::map<uint32_t, std::string> functions;
 	std::map<uint32_t, std::string> globals;
 	std::map<uint32_t, std::pair<std::string, std::string>> srgb_globals;
+	std::function<std::string(uint32_t)> sampler_global;
 
 	core::Result<std::string> operand(const Operand &p_op) {
 		std::string base;
@@ -237,6 +238,12 @@ public:
 				swizzle += kLanes[res.lane(c)];
 			}
 			std::string tex = "t" + std::to_string(res.index[0]);
+			if (sampler_global) {
+				const std::string named = sampler_global(res.index[0]);
+				if (!named.empty()) {
+					tex = named;
+				}
+			}
 			const auto function = functions.find(res.index[0]);
 			const auto global = globals.find(res.index[0]);
 			if (depth_register && res.index[0] == *depth_register) {
@@ -1464,6 +1471,7 @@ public:
 				}
 			}
 		}
+		emitter_.sampler_global = request_.sampler_global;
 	}
 
 	core::Result<TranslatedProgram> run() {
@@ -1489,6 +1497,12 @@ public:
 		for (uint32_t reg : textures_) {
 			const bool srgb = request_.srgb && request_.srgb(reg);
 			const bool cube = emitter_.cubes.count(reg) != 0;
+			const std::string named = request_.sampler_global ? request_.sampler_global(reg) : std::string();
+			if (!named.empty()) {
+				head += std::string("global uniform ") + (cube ? "samplerCube " : "sampler2D ") + named +
+						(cube ? " : filter_linear_mipmap;\n" : " filter_linear_mipmap_anisotropic, repeat_enable;\n");
+				continue;
+			}
 			head += std::string(cube ? "uniform samplerCube t" : "uniform sampler2D t") + std::to_string(reg) +
 					(srgb ? " : source_color," : " :") +
 					(cube ? " filter_linear_mipmap;\n" : " filter_linear_mipmap_anisotropic, repeat_enable;\n");
@@ -2058,6 +2072,14 @@ private:
 			if (cb->name == kGlobals && component < 4 &&
 					std::find(request_.engine_globals.begin(), request_.engine_globals.end(), var->name) !=
 							request_.engine_globals.end()) {
+				const std::string global = request_.engine_global ? request_.engine_global(var->name) : std::string();
+				if (!global.empty()) {
+					if (global_engine_.insert(global).second) {
+						r_head += "global uniform float " + global + ";\n";
+					}
+					lanes[c] = "(vec4(" + global + ", 0.0, 0.0, 0.0)." + kLanes[c] + ")";
+					continue;
+				}
 				external.lanes[c] = ProgramConstantLane{ var->name, component, true };
 				lanes[c] = external.uniform + "." + kLanes[c];
 				uses_external = true;
@@ -2353,6 +2375,7 @@ uniform float roughness_value = 0.6;
 	bool pages_ = false;
 	bool page_normal_ = false;
 	bool clip_ = false;
+	std::set<std::string> global_engine_;
 	bool walked_ = false;
 	std::string pending_;
 	std::optional<VertexOrigins> origins_;

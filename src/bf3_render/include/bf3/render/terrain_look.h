@@ -111,6 +111,8 @@ struct TerrainTextureBinding {
 	int32_t texture = -1;
 	int32_t image = -1;
 	bool srgb = false;
+	// WHY: a binding sampled through a shared global sampler is not set per material (the water's sky envmap).
+	bool global = false;
 };
 
 struct TerrainMaterial {

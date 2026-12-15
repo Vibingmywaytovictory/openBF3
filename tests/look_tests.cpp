@@ -15,7 +15,7 @@
 #include "bf3/render/look_exposure.h"
 #include "bf3/render/look_materials.h"
 #include "bf3/render/shader_database.h"
-#include "test_support.h"
+#include "bf3/render/water.h"#include "test_support.h"
 
 #include <algorithm>
 #include <chrono>
@@ -825,6 +825,39 @@ TEST_SUITE("render-look-unit") {
 		CHECK(near(look_frame(env, { 0, 0, 0 }, twice).middle_gray, 0.9f));
 	}
 
+	// SOURCE: notes R17-VE-blend R1 and its checker: an effect-spawned VE takes Priority + 10,000,000, starts at
+	// visibility 0 and blends at the maximum over its instances, after every placed environment.
+	TEST_CASE("render.look.unit: effect-spawned environments blend at their key beyond the placed ones") {
+		LookEnvironment env;
+		env.base.tonemap = true;
+		env.base.middle_gray = 0.2f;
+		LookEffectEnvironment effect;
+		effect.name = "fx/visualenviroments/explosion/ve_blast";
+		effect.source = "fx/explosions/fx_blast";
+		effect.priority = kLogicEnvironmentKey + 3;
+		effect.state.tonemap = true;
+		effect.state.middle_gray = 0.8f;
+		env.effects = { effect };
+		CHECK(near(look_frame(env, { 0, 0, 0 }).middle_gray, 0.2f));
+		const std::vector<size_t> from = look_effect_environments(env, "FX/Explosions/FX_Blast");
+		REQUIRE(from.size() == 1);
+		CHECK(from[0] == 0);
+		CHECK(look_effect_environments(env, "fx/other").empty());
+		const LookLogicWeight live[] = { { 0, 1.0f } };
+		CHECK(near(look_frame(env, { 0, 0, 0 }, {}, {}, live).middle_gray, 0.8f));
+		const LookLogicWeight off[] = { { 0, 0.0f } };
+		CHECK(near(look_frame(env, { 0, 0, 0 }, {}, {}, off).middle_gray, 0.2f));
+		LookArea late;
+		late.name = "levels/x/ve_late";
+		late.everywhere = true;
+		late.priority = 5000;
+		late.state.tonemap = true;
+		late.state.middle_gray = 0.5f;
+		env.areas = { late };
+		CHECK(near(look_frame(env, { 0, 0, 0 }).middle_gray, 0.5f));
+		CHECK(near(look_frame(env, { 0, 0, 0 }, {}, {}, live).middle_gray, 0.8f));
+	}
+
 	// SOURCE: notes R17-VE-post TV4 and R17-VE-blend R4 c with their checkers: a ShaderParams name is inserted as it is
 	// by the first visible environment, lerped by later ones, and at most 16 names are kept.
 	TEST_CASE("render.look.unit: ShaderParams blend by name") {
@@ -1472,6 +1505,20 @@ TEST_SUITE("render-look") {
 		REQUIRE(grain.has_value());
 		std::printf("render.look Metro: global film grain %ux%u\n", (*grain)[0], (*grain)[1]);
 		CHECK((*grain)[0] > 0);
+		// SOURCE: notes R17-VE-blend R4 c and its checker: the Sky's StaticEnvmapTexture is taken from the last visible
+		// VE with a Sky component; park_01's envmap outside city_01, sp_paris's (scale 0.5) inside and fading in.
+		std::printf("render.look Metro envmap: park %s x%.2f | inside %s x%.2f | band %s x%.2f | edge %s x%.2f\n",
+				park.static_envmap.c_str(), double(park.static_envmap_scale), inside.static_envmap.c_str(),
+				double(inside.static_envmap_scale), band.static_envmap.c_str(), double(band.static_envmap_scale),
+				edge.static_envmap.c_str(), double(edge.static_envmap_scale));
+		CHECK(park.static_envmap == "levels/mp_subway/lighting/mp_subway_envmap_park_01");
+		CHECK(near(park.static_envmap_scale, 3.0f));
+		CHECK(inside.static_envmap == "levels/sp_paris/lighting/sp_paris_static_envmap");
+		CHECK(near(inside.static_envmap_scale, 0.5f));
+		CHECK(band.static_envmap == "levels/sp_paris/lighting/sp_paris_static_envmap");
+		CHECK(near(band.static_envmap_scale, 1.5f));
+		CHECK(edge.static_envmap == "levels/sp_paris/lighting/sp_paris_static_envmap");
+		CHECK(near(edge.static_envmap_scale, 2.25f));
 		CHECK(near(edge.max_exposure, 5.6f));
 		CHECK(near(park.max_exposure, 5.0f));
 		CHECK(near(park.min_exposure, 0.1f));
@@ -1955,6 +2002,146 @@ TEST_SUITE("render-level-gloss") {
 			CHECK(gloss.outside == want_outside);
 		}
 		const SnapshotDiff diff = diff_snapshots(before, reader.snapshot());
+		CHECK_MESSAGE(diff.clean(), diff.summary());
+	}
+
+	// SOURCE: notes R17-VE-blend R4 c and its checker: water samples the Sky.StaticEnvmapTexture of the last visible
+	// VE through one shared global sampler and takes StaticEnvmapScale from the blend; the plan binds neither per area.
+	TEST_CASE("render.look: Metro's water samples the per-area sky envmap through the shared global") {
+		InstallReader reader;
+		if (!reader.locate({})) {
+			bf3::test::skip_install_case(reader.describe().c_str());
+			return;
+		}
+		const InstallSnapshot before = reader.snapshot();
+		Result<std::shared_ptr<Install>> install = Install::open(reader);
+		REQUIRE(install.ok());
+		Result<std::unique_ptr<level::LoadedLevel>> loaded = level::load_level(*install, "MP_Subway", "TeamDeathMatch0");
+		REQUIRE(loaded.ok());
+		Result<std::unique_ptr<level::World>> world = level::World::traverse(**loaded);
+		REQUIRE(world.ok());
+		Result<level::MeshCensus> census = level::mesh_census(**loaded, **world);
+		REQUIRE(census.ok());
+		Result<LevelScenePlan> plan = plan_level_scene(**loaded, **world, *census);
+		REQUIRE(plan.ok());
+		REQUIRE(!plan->terrains.empty());
+		REQUIRE(!plan->terrains[0].water.empty());
+		const SceneWaterShader &water = plan->terrains[0].water.front();
+		Result<TerrainMaterial> material = terrain_water_material(water, plan->look_environment.base, { 16000.0f, 16000.0f, 0.0f, 0.0f });
+		REQUIRE_MESSAGE(material.ok(), (material.ok() ? std::string() : material.error().message));
+		std::printf("render.look Metro water: shader %s, %zu bytes of code, global envmap %d, global scale %d\n",
+				water.shader.c_str(), material->code.size(),
+				int(material->code.find("global uniform samplerCube bf3_sky_envmap") != std::string::npos),
+				int(material->code.find("global uniform float bf3_sky_envmap_scale") != std::string::npos));
+		CHECK(material->code.find("global uniform samplerCube bf3_sky_envmap") != std::string::npos);
+		CHECK(material->code.find("global uniform float bf3_sky_envmap_scale") != std::string::npos);
+		for (const TerrainTextureBinding &b : material->textures) {
+			CHECK(!b.global);
+		}
+		for (const char *want : { "levels/mp_subway/lighting/mp_subway_envmap_park_01",
+				 "levels/sp_paris/lighting/sp_paris_static_envmap" }) {
+			const auto found = std::find_if(plan->look_textures.begin(), plan->look_textures.end(),
+					[&](const std::pair<std::string, int32_t> &p_t) { return p_t.first == want; });
+			REQUIRE_MESSAGE(found != plan->look_textures.end(), want);
+			CHECK(found->second >= 0);
+		}
+		const SnapshotDiff diff = diff_snapshots(before, reader.snapshot());
+		std::printf("install.unchanged %s\n", diff.clean() ? "PASS" : diff.summary().c_str());
+		CHECK_MESSAGE(diff.clean(), diff.summary());
+	}
+
+	// SOURCE: notes R17-VE-blend R1 and its checker: VisualEnvironmentEffectEntityData in an EffectBlueprint spawns a
+	// VE keyed Priority + 10,000,000 at visibility 0 raised to the maximum over its instances.
+	TEST_CASE("render.look: the MP effect blueprints that carry effect-spawned VEs, and MP_011's placed fires") {
+		InstallReader reader;
+		if (!reader.locate({})) {
+			bf3::test::skip_install_case(reader.describe().c_str());
+			return;
+		}
+		const InstallSnapshot before = reader.snapshot();
+		Result<std::shared_ptr<Install>> install = Install::open(reader);
+		REQUIRE(install.ok());
+		const std::shared_ptr<const Install> opened = *install;
+		Result<std::unique_ptr<EbxLibrary>> library =
+				EbxLibrary::open(opened, expand_superbundles(*opened, "@all-mp"));
+		REQUIRE(library.ok());
+		const EbxLibrary::LoadReport load = (*library)->load_all();
+		std::printf("render.look effect VEs: @all-mp loaded %zu partitions (%zu failed, %zu parsed)\n", load.partitions,
+				load.failed, load.parsed);
+		size_t effect_blueprints = 0, carrying = 0, entities = 0, unresolved = 0;
+		std::map<std::string, size_t> targets;
+		std::vector<std::string> carrying_effects;
+		for (const EbxLibrary::Entry &entry : (*library)->entries()) {
+			if (entry.partition == nullptr) {
+				continue;
+			}
+			const EbxPartition &partition = *entry.partition;
+			if (!partition.primary().is_a("EffectBlueprint")) {
+				continue;
+			}
+			++effect_blueprints;
+			const std::vector<EbxInstance> ves = partition.instances_of("VisualEnvironmentEffectEntityData");
+			if (ves.empty()) {
+				continue;
+			}
+			++carrying;
+			carrying_effects.emplace_back(entry.name);
+			entities += ves.size();
+			for (const EbxInstance &entity : ves) {
+				const std::optional<EbxInstance> blueprint = (*library)->follow(entity.data(), "VisualEnvironment");
+				const std::optional<EbxInstance> ve = blueprint ? (*library)->follow(blueprint->data(), "Object") : std::nullopt;
+				if (!blueprint || !ve) {
+					++unresolved;
+					continue;
+				}
+				const std::optional<std::string_view> name = (*library)->name_of(blueprint->partition().guid());
+				++targets[name ? std::string(*name) : std::string("?")];
+			}
+		}
+		std::string listed, effects_listed;
+		for (const auto &[name, count] : targets) {
+			listed += " " + name + " x" + std::to_string(count);
+		}
+		for (const std::string &name : carrying_effects) {
+			if (name.find("levelspecific") != std::string::npos) {
+				effects_listed += " " + name;
+			}
+		}
+		std::printf("render.look effect VEs: %zu effect blueprints, %zu carry a VisualEnvironmentEffectEntityData "
+					"(%zu entities, %zu unresolved), %zu VE blueprints:%s; level-specific effects:%s\n",
+				effect_blueprints, carrying, entities, unresolved, targets.size(), listed.c_str(),
+				effects_listed.c_str());
+		CHECK(effect_blueprints > carrying);
+		CHECK(carrying == 70);
+		CHECK(entities == 88);
+		CHECK(unresolved == 0);
+		CHECK(targets["fx/visualenviroments/fire/ve_fire_screenintensity"] == 20);
+		CHECK(targets["fx/visualenviroments/explosion/ve_exp_blast_bright_m"] == 30);
+		for (const char *effect : { "fx/ambient/levelspecific/mp_011/fx_amb_mp11_fire_l",
+				 "fx/ambient/levelspecific/mp_013/fx_amb_mp_013_parachute_venv",
+				 "fx/ambient/levelspecific/mp_07/fx_amb_mp_07_missile_groundhit",
+				 "fx/dlc/xp2/ambient/levelspecific/mp_skybar/fx_dlc_amb_mpskybar_elevator_smoke" }) {
+			CHECK(std::find(carrying_effects.begin(), carrying_effects.end(), effect) != carrying_effects.end());
+		}
+
+		Result<std::unique_ptr<level::LoadedLevel>> loaded = level::load_level(*install, "MP_011", "TeamDeathMatchC0");
+		REQUIRE(loaded.ok());
+		Result<std::unique_ptr<level::World>> world = level::World::traverse(**loaded);
+		REQUIRE(world.ok());
+		Result<LookEnvironment> env = read_look_environment((*loaded)->db(), **world);
+		REQUIRE(env.ok());
+		std::string effects;
+		for (const LookEffectEnvironment &e : env->effects) {
+			effects += " " + e.name + "<-" + e.source + " key " + std::to_string(e.priority);
+			CHECK(e.priority >= kLogicEnvironmentKey);
+			CHECK(!e.state.source.empty());
+		}
+		std::printf("render.look MP_011: %zu effect-spawned VEs:%s\n", env->effects.size(), effects.c_str());
+		const std::vector<size_t> fires = look_effect_environments(*env, "fx/ambient/levelspecific/mp_011/fx_amb_mp11_fire_l");
+		CHECK(!fires.empty());
+		CHECK(look_frame(*env, { 0, 0, 0 }).middle_gray == look_frame_of(env->base).middle_gray);
+		const SnapshotDiff diff = diff_snapshots(before, reader.snapshot());
+		std::printf("install.unchanged %s\n", diff.clean() ? "PASS" : diff.summary().c_str());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 	}
 

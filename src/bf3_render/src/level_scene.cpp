@@ -1114,25 +1114,13 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 	}
 	if (resolver != nullptr) {
 		plan.look_stats = resolver->stats();
-		core::Result<LookEnvironment> env = std::move(*look_environment);		if (env) {
+		core::Result<LookEnvironment> env = std::move(*look_environment);
+		if (env) {
 			plan.look_environment = std::move(*env);
 			decode_look_textures(*p_options.mount, plan.look_environment);
 			const LookEnvState &base = plan.look_environment.base;
 			bind_engine_globals(plan, base);
 			const auto sky_texture = [&](const std::string &p_name) { return p_name.empty() ? -1 : int32_t(builder.texture(p_name, TextureRole::Color)); };
-			std::map<std::string, bool> envmap_srgb;
-			for (SceneTerrainPlan &terrain : plan.terrains) {
-				// INFERRED: the water's sky envmap is the base environment's StaticEnvmapTexture.
-				// Settle: the engine's envmap binding for water read.
-				if (!terrain.water.empty() && !base.static_envmap.empty()) {
-					terrain.water_envmap = plan_terrain_texture(
-							*p_options.mount, 0, base.static_envmap,
-							[&](const std::string &p_name) {
-								return int32_t(builder.texture(p_name, TextureRole::Color));
-							},
-							envmap_srgb, plan.failures);
-				}
-			}
 			// INFERRED: the light pass's custom envmap is SkyComponentData.CustomEnvmapTexture (notes R17-EN-skyvis C).
 			// Settle: the caller's argument to the custom-envmap bind traced.
 			if (!base.custom_envmap.empty()) {
@@ -1183,6 +1171,9 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 					look_texture(p_state.panorama, TextureRole::Color);
 					look_texture(p_state.panorama_alpha, TextureRole::Color);
 					look_texture(p_state.gradient, TextureRole::Color);
+					// SOURCE: notes R17-VE-blend R4 c and its checker: the Sky's StaticEnvmapTexture is taken from
+					// the last visible VE with a Sky component, so water follows the blended take.
+					look_texture(p_state.static_envmap, TextureRole::Color);
 				}
 				look_texture(p_state.cloud_shadow.texture, TextureRole::Data);
 				look_texture(p_state.sky_clouds.mask, TextureRole::Data);
@@ -1194,6 +1185,9 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 			look_texture(std::string(kGlobalFilmGrainTexture), TextureRole::Data);
 			for (const LookEnvState *s : states) {
 				state_textures(*s);
+			}
+			for (const LookEffectEnvironment &e : plan.look_environment.effects) {
+				state_textures(e.state);
 			}
 		} else {
 			plan.failures.emplace_back("look environment", env.error().message);
@@ -1420,8 +1414,7 @@ core::Result<PreparedTerrain> prepare_scene_terrain(const core::LevelMount &p_mo
 			return core::make_error("res " + decals_name + ": " + e.message());
 		}
 		out.decals = add_terrain_decals(decals, grid, t, crop, plan.decals, *out.look, out.mesh);
-		out.water = add_terrain_water(
-				decals, plan.water, p_plan.look_environment.base, plan.water_envmap, *out.look, out.mesh);
+		out.water = add_terrain_water(decals, plan.water, p_plan.look_environment.base, *out.look, out.mesh);
 		out.surface_decals = add_terrain_surface_decals(
 				decals, plan.surface_decals, p_plan.look_environment.base, *out.look, out.mesh);
 	}

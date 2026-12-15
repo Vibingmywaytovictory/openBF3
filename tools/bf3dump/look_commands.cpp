@@ -313,7 +313,12 @@ int cmd_looks(const std::shared_ptr<Install> &p_install, const std::vector<std::
 				env.base.source.c_str());
 		std::printf("  sky panorama %s alpha %s gradient %s (plan textures %d %d %d)\n", env.base.panorama.c_str(), env.base.panorama_alpha.c_str(),
 				env.base.gradient.c_str(), l1->sky_panorama, l1->sky_panorama_alpha, l1->sky_gradient);
+		std::printf("  static envmap %s scale %.2f\n", env.base.static_envmap.c_str(), double(env.base.static_envmap_scale));
 		frame_line("base", render::look_frame_of(env.base));
+		for (const render::LookEffectEnvironment &e : env.effects) {
+			std::printf("  effect area %s from %s priority %lld: %s\n", e.name.c_str(), e.source.c_str(),
+					(long long)e.priority, e.state.source.c_str());
+		}
 		for (const render::LookArea &a : env.areas) {
 			const bool box = a.volume.kind == bf3::core::level::AreaVolume::Kind::Box;
 			std::printf("  area %s priority %lld %s fade %.1f m: %s\n", a.name.c_str(), (long long)a.priority,
@@ -329,6 +334,8 @@ int cmd_looks(const std::shared_ptr<Install> &p_install, const std::vector<std::
 			if (a.state.sky) {
 				std::printf("    sky panorama %s alpha %s gradient %s\n", a.state.panorama.c_str(),
 						a.state.panorama_alpha.c_str(), a.state.gradient.c_str());
+				std::printf("    static envmap %s scale %.2f\n", a.state.static_envmap.c_str(),
+						double(a.state.static_envmap_scale));
 			}
 		}
 		for (size_t i = 0; i < env.luts.size(); ++i) {

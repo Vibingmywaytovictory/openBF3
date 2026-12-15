@@ -11,6 +11,7 @@
 
 #include <array>
 #include <chrono>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -55,6 +56,8 @@ public:
 	void cut();
 	void set_logic_environment(uint32_t p_node, std::string_view p_name, float p_weight);
 	void set_area_drive(std::string_view p_name, std::optional<float> p_visibility, bool p_excluded);
+	void set_effect_environment(std::string_view p_source, uint32_t p_instances);
+	void sync_effect_environments(const std::map<std::string, uint32_t> &p_active);
 	float view_distance(float p_unset) const;
 	void hide_screen_pass(bool p_hidden) { screen_pass_.set_hidden(p_hidden); }
 
@@ -98,6 +101,10 @@ private:
 	std::vector<bf3::render::LookLogicWeight> logic_;
 	std::vector<uint32_t> logic_nodes_;
 	std::vector<bf3::render::LookAreaDrive> area_drives_;
+	std::map<std::string, uint32_t> effect_instances_;
+	std::vector<size_t> effect_shown_;
+	std::string envmap_shown_;
+	float envmap_scale_shown_ = -1.0f;
 	bool cut_pending_ = false;
 	bool sky_full_ = false;
 	bf3::render::WorldShadowSettings shadow_settings_;

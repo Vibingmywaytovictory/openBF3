@@ -938,6 +938,9 @@ std::vector<std::string> look_shader_param_names(const LookEnvironment &p_env) {
 	for (const LookLogicEnvironment &l : p_env.logic) {
 		add(l.state);
 	}
+	for (const LookEffectEnvironment &e : p_env.effects) {
+		add(e.state);
+	}
 	return out;
 }
 
@@ -979,11 +982,64 @@ void read_logic_environments(const EbxResolver &p_db, const World &p_world, Look
 	}
 }
 
+// SOURCE: notes R17-VE-blend R1 and its checker: an effect blueprint's VisualEnvironmentEffectEntityData carries a
+// VisualEnvironmentBlueprint whose VE starts at visibility 0 and whose key is Priority + 10,000,000.
+void read_effect_environments(const EbxResolver &p_db, const World &p_world, LookEnvironment &r_env) {
+	for (const PlacedObject &object : p_world.objects) {
+		if (object.kind != ObjectKind::Effect || !object.entity.is_a("EffectEntityData")) {
+			continue;
+		}
+		const std::string source = partition_name(p_db, object.entity);
+		size_t seen_components = 0;
+		for (const EbxInstance &component : p_db.follow_all(object.entity.data(), "Components")) {
+			if (++seen_components > kMaxComponents) {
+				break;
+			}
+			if (!component.is_a("VisualEnvironmentEffectEntityData")) {
+				continue;
+			}
+			const std::optional<EbxInstance> blueprint = p_db.follow(component.data(), "VisualEnvironment");
+			const std::optional<EbxInstance> ve = blueprint ? p_db.follow(blueprint->data(), "Object") : std::nullopt;
+			if (!ve) {
+				r_env.notes.push_back(source + ": an effect VE blueprint does not resolve");
+				continue;
+			}
+			const std::string name = partition_name(p_db, *blueprint);
+			const bool known = std::any_of(r_env.effects.begin(), r_env.effects.end(),
+					[&](const LookEffectEnvironment &p_e) { return p_e.name == name && p_e.source == source; });
+			if (known) {
+				continue;
+			}
+			if (r_env.effects.size() >= kMaxVisualEnvironments) {
+				r_env.notes.push_back("more than " + std::to_string(kMaxVisualEnvironments) +
+						" effect visual environments: the rest ignored");
+				return;
+			}
+			LookEffectEnvironment e;
+			e.name = name;
+			e.source = source;
+			const std::optional<EbxValue> priority = ve->get("Priority");
+			e.priority = (priority ? priority->as_i64().value_or(0) : 0) + kLogicEnvironmentKey;
+			size_t seen = 0, read = 0;
+			for (const EbxInstance &c : p_db.follow_all(ve->data(), "Components")) {
+				if (++seen > kMaxComponents) {
+					break;
+				}
+				read += read_component(p_db, c, name, e.state) ? 1 : 0;
+			}
+			if (read > 0) {
+				r_env.effects.push_back(std::move(e));
+			}
+		}
+	}
+}
+
 }
 
 core::Result<LookEnvironment> read_look_environment(const EbxResolver &p_db, const World &p_world) {
 	LookEnvironment env;
 	read_logic_environments(p_db, p_world, env);
+	read_effect_environments(p_db, p_world, env);
 	const int32_t visibility_field = core::level::field_id("Visibility");
 	const int32_t disable_event = core::level::field_id("Disable");
 	const int32_t enable_event = core::level::field_id("Enable");
@@ -1151,6 +1207,9 @@ void decode_look_textures(const core::LevelMount &p_mount, LookEnvironment &r_en
 	for (LookLogicEnvironment &l : r_env.logic) {
 		decode(l.state);
 	}
+	for (LookEffectEnvironment &e : r_env.effects) {
+		decode(e.state);
+	}
 	const auto grain_size = [&](const std::string &p_name) {
 		if (p_name.empty() || look_texture_size(r_env, p_name)) {
 			return;
@@ -1169,6 +1228,9 @@ void decode_look_textures(const core::LevelMount &p_mount, LookEnvironment &r_en
 	}
 	for (const LookLogicEnvironment &l : r_env.logic) {
 		grain_size(l.state.post.grain_texture);
+	}
+	for (const LookEffectEnvironment &e : r_env.effects) {
+		grain_size(e.state.post.grain_texture);
 	}
 }
 
@@ -1447,6 +1509,8 @@ LookFrame look_frame_of(const LookEnvState &p_s) {
 	f.uv_max_y = p_s.uv_max_y;
 	if (p_s.sky) {
 		f.sky_textures = { p_s.panorama, p_s.panorama_alpha, p_s.gradient };
+		f.static_envmap = p_s.static_envmap;
+		f.static_envmap_scale = p_s.static_envmap_scale;
 	}
 	f.horizon = scaled(p_s.horizon, p_s.sky_brightness);
 	f.custom_envmap_scale = p_s.custom_envmap_scale;
@@ -1516,7 +1580,8 @@ float look_view_distance(const LookFrame &p_frame, float p_unset) {
 // SOURCE: notes R17-VE-blend R1, R4 b-c and its checker: logic environments join the placed ones in key order, an
 // excluded one is skipped, and each blends at its visibility clamped to [0, 1].
 LookEnvState look_state(const LookEnvironment &p_env, const LookVec3 &p_position,
-		std::span<const LookLogicWeight> p_logic, std::span<const LookAreaDrive> p_areas) {
+		std::span<const LookLogicWeight> p_logic, std::span<const LookAreaDrive> p_areas,
+		std::span<const LookLogicWeight> p_effects) {
 	struct Entry {
 		bool override_visibility = false;
 		int64_t key = 0;
@@ -1524,7 +1589,7 @@ LookEnvState look_state(const LookEnvironment &p_env, const LookVec3 &p_position
 		float weight = 0.0f;
 	};
 	std::vector<Entry> entries;
-	entries.reserve(p_env.areas.size() + p_logic.size());
+	entries.reserve(p_env.areas.size() + p_logic.size() + p_effects.size());
 	for (size_t i = 0; i < p_env.areas.size(); ++i) {
 		const LookArea &a = p_env.areas[i];
 		float w = look_area_weight(a, p_position);
@@ -1546,6 +1611,12 @@ LookEnvState look_state(const LookEnvironment &p_env, const LookVec3 &p_position
 			entries.push_back(Entry{ false, p_env.logic[l.index].priority, &p_env.logic[l.index].state, w });
 		}
 	}
+	for (const LookLogicWeight &e : p_effects) {
+		if (e.index < p_env.effects.size()) {
+			const float w = std::isfinite(e.weight) ? std::clamp(e.weight, 0.0f, 1.0f) : 0.0f;
+			entries.push_back(Entry{ false, p_env.effects[e.index].priority, &p_env.effects[e.index].state, w });
+		}
+	}
 	std::stable_sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) {
 		return blends_before(a.override_visibility, a.key, b.override_visibility, b.key);
 	});
@@ -1559,8 +1630,18 @@ LookEnvState look_state(const LookEnvironment &p_env, const LookVec3 &p_position
 }
 
 LookFrame look_frame(const LookEnvironment &p_env, const LookVec3 &p_position, std::span<const LookLogicWeight> p_logic,
-		std::span<const LookAreaDrive> p_areas) {
-	return look_frame_of(look_state(p_env, p_position, p_logic, p_areas));
+		std::span<const LookAreaDrive> p_areas, std::span<const LookLogicWeight> p_effects) {
+	return look_frame_of(look_state(p_env, p_position, p_logic, p_areas, p_effects));
+}
+
+std::vector<size_t> look_effect_environments(const LookEnvironment &p_env, std::string_view p_source) {
+	std::vector<size_t> out;
+	for (size_t i = 0; i < p_env.effects.size(); ++i) {
+		if (core::iequals_ascii(p_env.effects[i].source, p_source)) {
+			out.push_back(i);
+		}
+	}
+	return out;
 }
 
 std::vector<size_t> look_logic_areas(const LookEnvironment &p_env, std::string_view p_name) {

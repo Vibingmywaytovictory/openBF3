@@ -4,6 +4,7 @@
 #include "bf3/fx/simulator.h"
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <span>
 #include <string>
@@ -44,6 +45,8 @@ public:
 	void forget();
 	void set_undrawn_mesh_emitters(uint32_t p_count) { stats_.mesh_emitters_undrawn = p_count; }
 	const PlacedEffectStats &stats() const { return stats_; }
+	// WHY: placed effects are a second spawn path beside start_effect, so the look needs their live blueprint counts.
+	std::map<std::string, uint32_t> running_blueprints() const;
 
 private:
 	struct Slot {

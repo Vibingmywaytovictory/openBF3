@@ -123,6 +123,12 @@ struct ProgramRequest {
 	bool transparent_list = false;
 	bool sky_envmap_srgb_views = false;
 	bool viewmodel = false;
+	// WHY: a texture sampled through a shared engine global sampler (the water's sky envmap) has one producer, not a
+	// per-material binding; the callback returns the global's name for a texture register, empty for a material one.
+	std::function<std::string(uint32_t)> sampler_global;
+	// WHY: an engine global constant that follows the blended environment per frame is declared as a global uniform
+	// of that name; the callback returns the name, empty leaves it a per-material uniform.
+	std::function<std::string(std::string_view)> engine_global;
 };
 
 struct TranslatedProgram {

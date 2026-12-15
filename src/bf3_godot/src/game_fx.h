@@ -10,6 +10,7 @@
 #include "bf3/host/logic_effect_feed.h"
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <span>
 #include <string>
@@ -85,6 +86,8 @@ public:
 	void stop_effect(fx::EffectHandle p_effect);
 	void move_effect(fx::EffectHandle p_effect, const fx::Transform &p_transform, const fx::Vec3 &p_velocity);
 	const fx::FxWorld *world() const;
+	// WHY: the look raises an effect-spawned VE to the maximum over the effect's live instances (notes R17-VE-blend R1).
+	std::map<std::string, uint32_t> active_effect_blueprints() const;
 
 	const fx::ImpactTable *impacts() const;
 	const fx::FireEffectTable *fire_effects() const;
