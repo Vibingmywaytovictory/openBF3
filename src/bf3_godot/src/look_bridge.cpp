@@ -4,6 +4,7 @@
 #include "exposure_effect.h"
 #include "godot_util.h"
 #include "level_upload.h"
+#include "ui_stage.h"
 
 #include "bf3/core/util/format.h"
 #include "bf3/render/light_pass.h"
@@ -399,7 +400,9 @@ void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelSceneP
 	compositor_->set_compositor_effects(effects);
 	world_->set_compositor(compositor_);
 	p_parent->add_child(world_);
+	parent_ = p_parent;
 	screen_pass_.build(p_parent);
+	screen_effect_.build(p_parent);
 	apply(render::look_frame_of(env.base), true);
 }
 
@@ -487,6 +490,44 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 		screen_pass_.apply(post, grain,
 				render::look_texture_size(plan_->look_environment, post.grain_texture)
 						.value_or(std::array<uint32_t, 2>{}));
+		// SOURCE: notes R17-VE-post P6 and its checker: the last visible VE's ScreenEffect is drawn over the scene
+		// with its translated program; --look-off=screen-effect hides it for A/B captures.
+		const render::LookScreenPass effect =
+				debug_off("screen-effect") ? render::LookScreenPass{} : render::look_screen_effect(*applied_);
+		const render::ScreenEffectProgram *program = nullptr;
+		if (effect.on) {
+			for (const render::ScreenEffectProgram &p : plan_->screen_effects) {
+				if (p.shader == effect.shader) {
+					program = &p;
+				}
+			}
+		}
+		std::vector<RID> effect_textures;
+		if (program != nullptr) {
+			for (const render::ScreenEffectTexture &t : program->textures) {
+				effect_textures.push_back(look_texture(t.name));
+			}
+		}
+		Vector3 view_dir(0, 0, -1);
+		Vector2 effect_pos(0.5f, 0.5f);
+		if (parent_ != nullptr && parent_->get_viewport() != nullptr) {
+			const Camera3D *camera = parent_->get_viewport()->get_camera_3d();
+			if (camera != nullptr) {
+				const Transform3D frame = camera->get_global_transform();
+				view_dir = (-frame.basis.get_column(2)).normalized();
+				const Vector3 at(effect.position[0], effect.position[1], effect.position[2]);
+				if (!camera->is_position_behind(at)) {
+					const Vector2 px = camera->unproject_position(at);
+					const Vector2 size = ui_window_rect(parent_).size;
+					if (size.x > 0.0f && size.y > 0.0f) {
+						effect_pos = Vector2(px.x / size.x, 1.0f - px.y / size.y);
+					}
+				}
+			}
+		}
+		screen_effect_.apply(effect, program, effect_textures,
+				std::chrono::duration<float>(std::chrono::steady_clock::now() - screen_epoch_).count(), view_dir,
+				effect_pos);
 	}
 	// WHY: the clock moves only skies with a cloud layer, as a changed sky parameter refreshes Godot's radiance.
 	if (sky_layers_ > 0) {
@@ -1011,7 +1052,7 @@ std::string LookBridge::describe() const {
 	} else if (ao_effect_.is_valid() && !ao_effect_->skipped().empty()) {
 		ao_text = "; dynamic AO skipped: " + ao_effect_->skipped();
 	}
-	return line + measured_text + ao_text + "; " + screen_pass_.describe();
+	return line + measured_text + ao_text + "; " + screen_pass_.describe() + "; " + screen_effect_.describe();
 }
 
 }

@@ -883,6 +883,86 @@ TEST_SUITE("render-look-unit") {
 		CHECK(near(look_frame(env, { 0, 0, 0 }, {}, {}, live).middle_gray, 0.8f));
 	}
 
+	// SOURCE: notes R17-VE-post P6, TV5 and their checker: ScreenEffect is not blended; the last visible VE supplies the
+	// shader, frame block, position and visibility w; Angle / 360 rounds to quarter turns; default FrameWidth 0.5.
+	TEST_CASE("render.look.unit: the ScreenEffect is taken from the last visible environment and its frame is built") {
+		CHECK(!look_screen_effect(look_frame_of(LookEnvState{})).on);
+		CHECK(LookScreenEffect{}.frame_width == 0.5f);
+		CHECK(LookScreenEffect{}.outer_opacity == 1.0f);
+		CHECK(LookScreenEffect{}.inner_opacity == 1.0f);
+		LookEnvironment env;
+		LookArea a;
+		a.name = "levels/x/ve_rain";
+		a.priority = 1000;
+		a.everywhere = true;
+		a.state.screen = true;
+		a.state.screen_effect.shader = "levels/mp_001/lighting/ve_mp001_screenraindrops_01";
+		a.state.screen_effect.frame_width = 1.0f;
+		a.state.screen_effect.angle = 44.0f;
+		a.logic = true;
+		LookArea b = a;
+		b.name = "levels/x/ve_frame";
+		b.priority = 2000;
+		b.state.screen_effect.shader = "levels/x/frame";
+		b.state.screen_effect.frame_type = 2;
+		b.state.screen_effect.frame_width = 0.25f;
+		b.state.screen_effect.outer_opacity = 0.25f;
+		b.state.screen_effect.inner_opacity = 0.75f;
+		b.state.screen_effect.angle = 90.0f;
+		b.state.screen_effect.params = { 1.0f, 2.0f, 3.0f, 4.0f };
+		b.state.screen_effect.position = { 5.0f, 6.0f, 7.0f };
+		env.areas = { a, b };
+		const LookAreaDrive b_zero[] = { { 1, 0.0f, false } };
+		const LookScreenPass only_a = look_screen_effect(look_frame(env, { 0, 0, 0 }, {}, b_zero));
+		CHECK(only_a.on);
+		CHECK(only_a.shader == "levels/mp_001/lighting/ve_mp001_screenraindrops_01");
+		CHECK(only_a.quarter_turns == 0);
+		CHECK(near(only_a.visibility, 1.0f));
+		CHECK(look_screen_effect_quads(only_a).size() == 8);
+		const LookScreenPass both = look_screen_effect(look_frame(env, { 0, 0, 0 }));
+		CHECK(both.shader == "levels/x/frame");
+		CHECK(both.frame_type == 2);
+		CHECK(both.quarter_turns == 1);
+		CHECK(near(both.frame_width, 0.25f));
+		CHECK(near(both.outer_opacity, 0.25f));
+		CHECK(near(both.inner_opacity, 0.75f));
+		CHECK(near(both.params[3], 4.0f));
+		CHECK(near(both.position[2], 7.0f));
+		CHECK(both.visibility == 1.0f);
+		const LookAreaDrive b_low[] = { { 1, 0.25f, false } };
+		const LookScreenPass w = look_screen_effect(look_frame(env, { 0, 0, 0 }, {}, b_low));
+		CHECK(w.shader == "levels/x/frame");
+		CHECK(near(w.visibility, 0.25f));
+		CHECK(look_screen_effect_quads(w).size() == 1);
+		LookScreenPass plain;
+		plain.on = true;
+		plain.frame_width = 0.5f;
+		plain.inner_opacity = 0.2f;
+		plain.outer_opacity = 0.8f;
+		const std::vector<LookScreenQuad> quads = look_screen_effect_quads(plain);
+		REQUIRE(quads.size() == 8);
+		CHECK(near(quads[0].clip[0][0], -0.5f));
+		CHECK(near(quads[0].clip[0][1], 0.5f));
+		CHECK(near(quads[0].clip[2][0], 1.0f));
+		CHECK(near(quads[0].opacity[0], 0.2f));
+		CHECK(near(quads[0].opacity[2], 0.8f));
+		CHECK(near(quads[0].uv[0][0], 0.25f));
+		CHECK(near(quads[0].uv[0][1], 0.25f));
+		CHECK(near(quads[0].uv[2][0], 1.0f));
+		CHECK(quads[0].uv[2][1] == 0.0f);
+		plain.quarter_turns = 1;
+		const std::vector<LookScreenQuad> turned = look_screen_effect_quads(plain);
+		CHECK(near(turned[0].clip[0][0], -0.5f));
+		CHECK(near(turned[0].clip[0][1], -0.5f));
+		CHECK(near(turned[0].uv[0][0], 0.25f));
+		for (const float angle : { 90.0f, 179.9f, 270.0f, -90.0f, 360.0f }) {
+			env.areas[0].state.screen_effect.angle = angle;
+			const LookScreenPass pass = look_screen_effect(look_frame(env, { 0, 0, 0 }, {}, b_zero));
+			const int32_t want = angle == 90.0f ? 1 : angle == 179.9f ? 2 : angle == 270.0f ? 3 : angle == -90.0f ? 3 : 0;
+			CHECK(pass.quarter_turns == want);
+		}
+	}
+
 	// SOURCE: notes R17-VE-post P9 and its checker: a blended ShaderParams entry is a global shader constant of its
 	// name, so a translated constant lane named like it reads the global uniform instead of a material value.
 	TEST_CASE("render.look.unit: a translated constant lane named like a ShaderParam reads the global uniform") {
@@ -2109,6 +2189,138 @@ TEST_SUITE("render-level-gloss") {
 			CHECK(gloss.outside == want_outside);
 		}
 		const SnapshotDiff diff = diff_snapshots(before, reader.snapshot());
+		CHECK_MESSAGE(diff.clean(), diff.summary());
+	}
+
+	// SOURCE: notes R17-VE-post P6 and its checker: MP_001's lens rain, XP3_Alborz's screen snow and XP3_Desert's
+	// water drops are ScreenEffects at Visibility 0 raised by logic; the plan translates each graph for the screen pass.
+	TEST_CASE("render.look: ScreenEffect VEs at Visibility 0 raised by logic, and their translated screen-pass programs") {
+		InstallReader reader;
+		if (!reader.locate({})) {
+			bf3::test::skip_install_case(reader.describe().c_str());
+			return;
+		}
+		const InstallSnapshot before = reader.snapshot();
+		Result<std::shared_ptr<Install>> install = Install::open(reader);
+		REQUIRE(install.ok());
+		struct Case {
+			const char *level;
+			const char *mode;
+			const char *ve;
+			const char *shader;
+		};
+		const Case cases[] = {
+			{ "MP_001", "TeamDeathMatch0", "levels/mp_001/lighting/ve_mp_001_lensrain_01",
+				"levels/mp_001/lighting/ve_mp001_screenraindrops_01" },
+			{ "XP3_Alborz", "TeamDeathMatchC0", "levels/mp_whitepeak/lighting/ve_mp_andrew_02_screensnow",
+				"levels/mp_whitepeak/lighting/screensnow" },
+			{ "XP3_Desert", "TeamDeathMatchC0", "levels/xp3_desert/lighting/ve_lenswaterdrops",
+				"levels/xp3_desert/lighting/ve_lenswaterdrops_shader" },
+		};
+		for (const Case &c : cases) {
+			Result<std::unique_ptr<level::LoadedLevel>> loaded = level::load_level(*install, c.level, c.mode);
+			REQUIRE(loaded.ok());
+			Result<std::unique_ptr<level::World>> world = level::World::traverse(**loaded);
+			REQUIRE(world.ok());
+			Result<LookEnvironment> env = read_look_environment((*loaded)->db(), **world);
+			REQUIRE(env.ok());
+			size_t index = env->areas.size();
+			for (size_t i = 0; i < env->areas.size(); ++i) {
+				if (env->areas[i].name == c.ve) {
+					index = i;
+				}
+			}
+			Result<level::MeshCensus> census = level::mesh_census(**loaded, **world);
+			REQUIRE(census.ok());
+			Result<LevelScenePlan> plan = plan_level_scene(**loaded, **world, *census);
+			REQUIRE(plan.ok());
+			const ScreenEffectProgram *program = nullptr;
+			for (const ScreenEffectProgram &p : plan->screen_effects) {
+				if (p.shader == c.shader) {
+					program = &p;
+				}
+			}
+			if (index == env->areas.size()) {
+				std::printf("render.look %s: %s is not a placed area in this world; its program is translated directly\n",
+						c.level, c.ve);
+				Result<ScreenEffectProgram> direct =
+						plan_screen_effect((*loaded)->mount(), LookResolver::open((*loaded)->mount())->shaders(), c.shader);
+				REQUIRE_MESSAGE(direct.ok(), (direct.ok() ? std::string() : direct.error().message));
+				bool visibility = false;
+				for (const ScreenEffectExternalValue &e : direct->externals) {
+					visibility = visibility || e.kind == ScreenEffectExternal::Visibility;
+				}
+				std::printf("render.look %s screen effect %s: %zu bytes, blend byte %u, visibility constant %d\n",
+						c.level, direct->shader.c_str(), direct->code.size(), unsigned(direct->blend), int(visibility));
+				CHECK(visibility);
+				CHECK(direct->code.find("shader_type canvas_item;") != std::string::npos);
+				CHECK(!direct->textures.empty());
+				continue;
+			}
+			const LookArea &area = env->areas[index];
+			const LookVec3 at = area.everywhere ? LookVec3{ 0, 0, 0 } : area.volume.centre();
+			std::printf("render.look %s: ScreenEffect VE %s priority %lld logic %d %s, width %.2f opacities %.2f/%.2f "
+						"angle %.1f weight %.2f, shader %s\n",
+					c.level, area.name.c_str(), (long long)area.priority, int(area.logic),
+					area.volume.kind == bf3::core::level::AreaVolume::Kind::Box ? "box" : "polygon",
+					double(area.state.screen_effect.frame_width), double(area.state.screen_effect.outer_opacity),
+					double(area.state.screen_effect.inner_opacity), double(area.state.screen_effect.angle),
+					double(look_area_weight(area, at)), area.state.screen_effect.shader.c_str());
+			CHECK(area.state.screen);
+			CHECK(area.state.screen_effect.shader == c.shader);
+			CHECK(area.state.screen_effect.frame_type == 0);
+			CHECK(near(area.state.screen_effect.frame_width, 1.0f));
+			CHECK(near(area.state.screen_effect.outer_opacity, 1.0f));
+			CHECK(near(area.state.screen_effect.inner_opacity, 1.0f));
+			CHECK(look_area_weight(area, at) > 0.99f);
+			const LookScreenPass pass = look_screen_effect(look_frame(*env, at));
+			REQUIRE(pass.on);
+			CHECK(pass.shader == c.shader);
+			CHECK(pass.frame_type == 0);
+			CHECK(pass.quarter_turns == 0);
+			CHECK(near(pass.visibility, look_area_weight(area, at)));
+			CHECK(look_screen_effect_quads(pass).size() == 8);
+			if (area.logic) {
+				const LookAreaDrive excluded[] = { { index, std::nullopt, true } };
+				CHECK(!look_screen_effect(look_frame(*env, at, {}, excluded)).on);
+			}
+			REQUIRE(program != nullptr);
+			std::string externals;
+			bool visibility = false;
+			for (const ScreenEffectExternalValue &e : program->externals) {
+				externals += " " + e.name + "(" + std::to_string(int(e.kind)) + ")";
+				visibility = visibility || e.kind == ScreenEffectExternal::Visibility;
+			}
+			std::string textures;
+			for (const ScreenEffectTexture &t : program->textures) {
+				textures += " " + std::to_string(t.slot) + ":" + t.name + (t.srgb ? "*" : "");
+				const auto planned = std::find_if(plan->look_textures.begin(), plan->look_textures.end(),
+						[&](const std::pair<std::string, int32_t> &p_t) { return p_t.first == t.name; });
+				const bool found = planned != plan->look_textures.end();
+				CHECK(found);
+				CHECK(found ? planned->second >= 0 : false);
+			}
+			std::printf("render.look %s screen effect %s: %zu bytes, blend byte %u, externals:%s, textures:%s, "
+						"views %u\n",
+					c.level, program->shader.c_str(), program->code.size(), unsigned(program->blend),
+					externals.c_str(), textures.c_str(), program->view_regs);
+			CHECK(program->code.find("shader_type canvas_item;") != std::string::npos);
+			CHECK(program->code.find("void vertex()") != std::string::npos);
+			CHECK(program->code.find("void fragment()") != std::string::npos);
+			CHECK(program->code.find("COLOR = o0;") != std::string::npos);
+			CHECK(program->code.find("cb1[") == std::string::npos);
+			CHECK(program->code.find("cb2[") == std::string::npos);
+			CHECK(program->code.find("cb2_1") != std::string::npos);
+			CHECK(program->code.find("VERTEX = vec2((o0.x * 0.5 + 0.5) * screen_px.x") != std::string::npos);
+			CHECK(!program->textures.empty());
+			CHECK(program->external_regs >= 1);
+			CHECK(program->view_regs > 1);
+			CHECK(std::any_of(program->externals.begin(), program->externals.end(),
+					[](const ScreenEffectExternalValue &e) { return e.kind == ScreenEffectExternal::ViewDirection; }));
+			CHECK(!visibility);
+		}
+		const SnapshotDiff diff = diff_snapshots(before, reader.snapshot());
+		std::printf("install.unchanged %s\n", diff.clean() ? "PASS" : diff.summary().c_str());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 	}
 

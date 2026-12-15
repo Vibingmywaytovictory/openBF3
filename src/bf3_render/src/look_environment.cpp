@@ -201,6 +201,36 @@ bool read_component(const EbxResolver &p_db, const EbxInstance &p_c, const std::
 		r_state.source += (r_state.source.empty() ? "" : " ") + std::string(p_c.type_name()) + "<" + p_source;
 		return true;
 	}
+	if (p_c.is_a("ScreenEffectComponentData")) {
+		// SOURCE: notes R17-VE-post P6 and its checker: not blended, the last visible VE with a ScreenEffect supplies
+		// the shader, the frame block, the component's own position and its visibility w.
+		if (r_state.screen) {
+			return false;
+		}
+		r_state.screen = true;
+		LookScreenEffect &s = r_state.screen_effect;
+		s.shader = texture_name(p_db, p_c, "Shader");
+		const std::optional<EbxValue> type = p_c.get("FrameType");
+		const std::optional<std::string_view> type_name = type ? type->enum_name() : std::nullopt;
+		if (type_name == "ScreenEffectFrameType_SingleFramePart") {
+			s.frame_type = 1;
+		} else if (type_name == "ScreenEffectFrameType_SingleSquareFramePart") {
+			s.frame_type = 2;
+		} else {
+			s.frame_type = 0;
+		}
+		s.frame_width = std::clamp(number(p_c, "FrameWidth").value_or(s.frame_width), 0.0f, 1.0f);
+		s.outer_opacity = number(p_c, "OuterFrameOpacity").value_or(s.outer_opacity);
+		s.inner_opacity = number(p_c, "InnerFrameOpacity").value_or(s.inner_opacity);
+		s.angle = number(p_c, "Angle").value_or(s.angle);
+		s.params = cubic(p_c, "ScreenEffectParams").value_or(s.params);
+		const std::optional<EbxValue> rows = p_c.get("Transform");
+		if (rows && rows->as_transform()) {
+			s.position = LevelTransform::from_rows(*rows->as_transform()).trans;
+		}
+		r_state.source += (r_state.source.empty() ? "" : " ") + std::string(p_c.type_name()) + "<" + p_source;
+		return true;
+	}
 	// INFERRED: a component with Enable false is dropped whole, with ColorCorrection's grading cube even where
 	// ColorGradingEnable is true. Settle: a retail frame of such a level.
 	if (!flag(p_c, "Enable", true)) {
@@ -607,6 +637,11 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 	if (p_a.dof) {
 		r_state.dof = true;
 		post.dof_blur_add = lerp1(post.dof_blur_add, other_post.dof_blur_add, p_w);
+	}
+	if (p_a.screen && take) {
+		r_state.screen = true;
+		r_state.screen_effect = p_a.screen_effect;
+		r_state.screen_effect.visibility = p_w;
 	}
 	if (p_a.ao) {
 		r_state.ao = true;
@@ -1505,6 +1540,65 @@ LookVec3 look_vignette(const LookPost &p_post, float p_u, float p_v) {
 		1.0f + w * (p_post.vignette_color[2] - 1.0f) };
 }
 
+LookScreenPass look_screen_effect(const LookFrame &p_frame) {
+	LookScreenPass out;
+	const LookScreenEffect &s = p_frame.screen_effect;
+	out.on = p_frame.screen && !s.shader.empty() && std::isfinite(s.visibility) && s.visibility > kBlendSkip;
+	if (!out.on) {
+		return out;
+	}
+	out.shader = s.shader;
+	out.frame_type = s.frame_type;
+	out.frame_width = std::clamp(s.frame_width, 0.0f, 1.0f);
+	out.outer_opacity = s.outer_opacity;
+	out.inner_opacity = s.inner_opacity;
+	// SOURCE: notes R17-VE-post TV5 and the checker: Angle / 360 is converted to turns and rounded to quarter turns
+	// (90 degrees is one quarter turn, 44 degrees rounds to none); the rotation wraps every four.
+	const float quarter = std::isfinite(s.angle) ? s.angle / 90.0f : 0.0f;
+	int32_t turns = int32_t(std::lround(quarter)) % 4;
+	if (turns < 0) {
+		turns += 4;
+	}
+	out.quarter_turns = turns;
+	out.params = s.params;
+	out.position = s.position;
+	out.visibility = s.visibility;
+	return out;
+}
+
+std::vector<LookScreenQuad> look_screen_effect_quads(const LookScreenPass &p_pass) {
+	std::vector<LookScreenQuad> out;
+	const float angle = float(p_pass.quarter_turns) * kPi * 0.5f;
+	const float cs = std::cos(angle), sn = std::sin(angle);
+	const auto make = [&](std::array<std::array<float, 2>, 4> p_clip, std::array<float, 4> p_opacity) {
+		LookScreenQuad q;
+		for (size_t k = 0; k < 4; ++k) {
+			q.uv[k] = { p_clip[k][0] * 0.5f + 0.5f, 0.5f - p_clip[k][1] * 0.5f };
+			q.clip[k] = { p_clip[k][0] * cs - p_clip[k][1] * sn, p_clip[k][0] * sn + p_clip[k][1] * cs };
+			q.opacity[k] = p_opacity[k];
+		}
+		out.push_back(q);
+	};
+	if (p_pass.frame_type == 2) {
+		// INFERRED: a SingleSquareFramePart is one full-screen quad using the outer opacity. Settle: a retail square
+		// frame effect captured.
+		make({ { { -1.0f, -1.0f }, { 1.0f, -1.0f }, { 1.0f, 1.0f }, { -1.0f, 1.0f } } },
+				{ p_pass.outer_opacity, p_pass.outer_opacity, p_pass.outer_opacity, p_pass.outer_opacity });
+		return out;
+	}
+	const float i = 1.0f - p_pass.frame_width;
+	const float in = p_pass.inner_opacity, o = p_pass.outer_opacity;
+	make({ { { -i, i }, { i, i }, { 1.0f, 1.0f }, { -1.0f, 1.0f } } }, { in, in, o, o });
+	make({ { { -i, -i }, { i, -i }, { 1.0f, -1.0f }, { -1.0f, -1.0f } } }, { in, in, o, o });
+	make({ { { -i, -i }, { -i, i }, { -1.0f, 1.0f }, { -1.0f, -1.0f } } }, { in, in, o, o });
+	make({ { { i, -i }, { i, i }, { 1.0f, 1.0f }, { 1.0f, -1.0f } } }, { in, in, o, o });
+	make({ { { -i, i }, { -i, 1.0f }, { -1.0f, 1.0f }, { -1.0f, i } } }, { in, o, o, o });
+	make({ { { i, i }, { i, 1.0f }, { 1.0f, 1.0f }, { 1.0f, i } } }, { in, o, o, o });
+	make({ { { -i, -i }, { -i, -1.0f }, { -1.0f, -1.0f }, { -1.0f, -i } } }, { in, o, o, o });
+	make({ { { i, -i }, { i, -1.0f }, { 1.0f, -1.0f }, { 1.0f, -i } } }, { in, o, o, o });
+	return out;
+}
+
 LookFrame look_frame_of(const LookEnvState &p_s) {
 	LookFrame f;
 	const auto toward = [](float p_rotation_x, float p_rotation_y) {
@@ -1617,6 +1711,8 @@ LookFrame look_frame_of(const LookEnvState &p_s) {
 	f.sun_key = key;
 	f.post = p_s.post;
 	f.shader_params = p_s.shader_params;
+	f.screen = p_s.screen;
+	f.screen_effect = p_s.screen_effect;
 	return f;
 }
 

@@ -563,6 +563,13 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
         "-DVIEWS=sky_n@-372,262,-400,0,35|sky_e@-372,262,-400,90,35|sky_s@-372,262,-400,180,35|sky_w@-372,262,-400,270,35"
         "-DEXPECT=[look] sky sun disc on (size 0.0010), 2 cloud layer(s) under the mask|[look] dynamic AO on: radius 1.000|dynamic AO ran over")
     set_tests_properties(godot.look_environment.mp003 PROPERTIES RUN_SERIAL TRUE)
+    # SOURCE: notes R17-VE-post P6 and its checker: MP_001's ve_mp_001_lensrain_01 supplies the ScreenEffect shader
+    # levels/mp_001/lighting/ve_mp001_screenraindrops_01; the overlay is captured with it and with --look-off=screen-effect.
+    openbf3_godot_row(godot.look_environment.screen godot_look_screen_effect.cmake WINDOW TIMEOUT 500
+        ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DLEVEL=MP_001 -DMODE=TeamDeathMatch0 -DVIEW_NAME=spawn
+        "-DVIEW=-58.175,74.385,-120.702,348.63,0"
+        "-DEXPECT=[look] screen effect on: levels/mp_001/lighting/ve_mp001_screenraindrops_01")
+    set_tests_properties(godot.look_environment.screen PROPERTIES RUN_SERIAL TRUE)
     openbf3_godot_row(godot.vulkan godot_vulkan.cmake WINDOW TIMEOUT 300)
     set_tests_properties(godot.vulkan PROPERTIES RUN_SERIAL TRUE)
 endif()
@@ -1024,6 +1031,7 @@ openbf3_cost(godot.sun_light.metro 1 21)
 openbf3_cost(godot.look_environment.metro 1 35)
 openbf3_cost(godot.look_environment.mp007 1 31)
 openbf3_cost(godot.look_environment.mp003 1 35)
+openbf3_cost(godot.look_environment.screen 1 35)
 openbf3_cost(godot.vulkan 1 16)
 openbf3_cost(godot.metro_light 1 27)
 openbf3_cost(render.programs 6 6)

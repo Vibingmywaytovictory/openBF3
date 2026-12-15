@@ -118,12 +118,27 @@ enum class LookTonemap : uint8_t {
 };
 const char *look_tonemap_name(LookTonemap p_tonemap);
 
+// SOURCE: notes R17-VE-post P6 and its checker: ScreenEffect is not blended; the last visible VE in blend order
+// supplies the shader, the frame block, its own position and its visibility w; defaults FrameWidth 0.5, opacities 1.
+struct LookScreenEffect {
+	std::string shader;
+	int32_t frame_type = 0;
+	float frame_width = 0.5f;
+	float outer_opacity = 1.0f;
+	float inner_opacity = 1.0f;
+	float angle = 0.0f;
+	std::array<float, 4> params{};
+	LookVec3 position{};
+	float visibility = 0.0f;
+};
+
 // STAND-IN: the member defaults below stand where a level's environment lacks the component or field (sun rotation,
 // sky light angle, sky, ground and horizon colours, exposure). Settle: the engine's defaults for those components read.
 struct LookEnvState {
 	bool light = false, enlighten = false, sky = false, fog = false, tonemap = false, correction = false,
-			camera = false, view = false, wind = false, character = false, ao = false, vignette = false, grain = false, dof = false;
-	LookPostBlocks post;
+			camera = false, view = false, wind = false, character = false, ao = false, vignette = false, grain = false, dof = false,
+			screen = false;
+	LookScreenEffect screen_effect;	LookPostBlocks post;
 	LookDynamicAo dynamic_ao;
 	std::vector<LookShaderParam> shader_params;
 	LookVec3 sun_color{ 1.0f, 1.0f, 1.0f };
@@ -298,6 +313,8 @@ struct LookFrame {
 	LookVec3 sun_key{};
 	LookPostBlocks post;
 	std::vector<LookShaderParam> shader_params;
+	bool screen = false;
+	LookScreenEffect screen_effect;
 };
 
 float look_area_weight(const LookArea &p_area, const LookVec3 &p_position);
@@ -378,6 +395,31 @@ struct LookPost {
 
 LookPost look_post(const LookFrame &p_frame);
 LookVec3 look_vignette(const LookPost &p_post, float p_u, float p_v);
+
+struct LookScreenPass {
+	bool on = false;
+	std::string shader;
+	int32_t frame_type = 0;
+	int32_t quarter_turns = 0;
+	float frame_width = 0.5f;
+	float outer_opacity = 1.0f, inner_opacity = 1.0f;
+	std::array<float, 4> params{};
+	LookVec3 position{};
+	float visibility = 0.0f;
+};
+
+struct LookScreenQuad {
+	std::array<std::array<float, 2>, 4> clip{};
+	std::array<std::array<float, 2>, 4> uv{};
+	std::array<float, 4> opacity{};
+};
+
+// SOURCE: notes R17-VE-post P6 and its checker: the last visible VE's ScreenEffect is drawn as a screen-space overlay,
+// Angle / 360 rounded to quarter turns, FrameType 2 one quad, other types an 8-quad frame.
+LookScreenPass look_screen_effect(const LookFrame &p_frame);
+// INFERRED: the quad layout follows P6's unconfirmed description (inner edge at +-(1 - FrameWidth) clip, outer
+// opacity on outer vertices, inner on inner, quarter-turn rotation in clip space). Settle: the frame mesh read.
+std::vector<LookScreenQuad> look_screen_effect_quads(const LookScreenPass &p_pass);
 
 inline constexpr float kSkyEarthRadius = 6371000.0f;
 

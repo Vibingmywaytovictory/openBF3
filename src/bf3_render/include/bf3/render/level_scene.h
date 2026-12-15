@@ -8,6 +8,7 @@
 #include "bf3/render/level_lights.h"
 #include "bf3/render/light_probe.h"
 #include "bf3/render/look_environment.h"
+#include "bf3/render/screen_effect.h"
 #include "bf3/render/look_materials.h"
 #include "bf3/render/material_lookup.h"
 #include "bf3/render/mesh_cache.h"
@@ -188,8 +189,9 @@ struct LevelScenePlan {
 	int32_t sky_panorama = -1, sky_panorama_alpha = -1, sky_gradient = -1;
 	std::vector<SceneSkyEnvmap> sky_envmaps;
 	SceneTerrainTexture custom_envmap;
-	std::vector<std::pair<std::string, int32_t>> look_textures;	SceneLightPlan lights;
-};
+	std::vector<std::pair<std::string, int32_t>> look_textures;
+	std::vector<ScreenEffectProgram> screen_effects;
+	SceneLightPlan lights;};
 
 core::Result<LevelScenePlan> plan_level_scene(const core::EbxResolver &p_resolver, const core::level::World &p_world,
 		const core::level::MeshCensus &p_census, const ScenePlanOptions &p_options = {});

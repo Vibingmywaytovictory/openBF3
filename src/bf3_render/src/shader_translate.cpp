@@ -1426,7 +1426,17 @@ dxbc::Program split_sincos(const dxbc::Program &p_program) {
 		const bool clobbers = sin && cos && source.is(OperandType::Temp) && ins.operands[0].is(OperandType::Temp) &&
 				ins.operands[0].index[0] == source.index[0];
 		if (clobbers) {
-			out.code.push_back(ins);
+			// WHY: both results read the old source, so the cosine into its own register must run before the sine
+			// overwrites the source register.
+			for (const size_t d : { size_t(1), size_t(0) }) {
+				if (!(d == 0 ? sin : cos)) {
+					continue;
+				}
+				Instruction part = ins;
+				part.opcode = d == 0 ? kSin : kCos;
+				part.operands = { ins.operands[d], source };
+				out.code.push_back(std::move(part));
+			}
 			continue;
 		}
 		for (size_t d = 0; d < 2; ++d) {
@@ -2418,12 +2428,13 @@ core::Result<PixelTranslation> translate_pixel_program(
 	if (p_program.kind != dxbc::kPixelProgram) {
 		return refuse("not a pixel program");
 	}
+	const dxbc::Program program = split_sincos(p_program);
 	Emitter emitter(ConstantNames::Arrays);
 	PixelTranslation out;
 	for (const TextureSampler &sampler : p_samplers) {
 		emitter.samplers.emplace(sampler.slot, sampler);
 	}
-	for (const Instruction &ins : p_program.code) {
+	for (const Instruction &ins : program.code) {
 		if (p_samplers.empty() || !sampling(ins.opcode) || ins.operands.size() < 4) {
 			continue;
 		}
@@ -2438,12 +2449,12 @@ core::Result<PixelTranslation> translate_pixel_program(
 			emitter.clamped.insert(res.index[0]);
 		}
 	}
-	out.temps = p_program.temps;
-	out.outputs = p_program.declared_outputs;
+	out.temps = program.temps;
+	out.outputs = program.declared_outputs;
 	std::string code;
 	int depth = 0;
 	bool returned = false;
-	for (const Instruction &ins : p_program.code) {
+	for (const Instruction &ins : program.code) {
 		if (returned) {
 			return refuse("code after return");
 		}
@@ -2477,7 +2488,7 @@ core::Result<PixelTranslation> translate_pixel_program(
 	for (uint32_t i = 0; i < out.temps; ++i) {
 		head += "vec4 r" + std::to_string(i) + " = vec4(0.0);\n";
 	}
-	for (const auto &[reg, size] : p_program.indexable_temps) {
+	for (const auto &[reg, size] : program.indexable_temps) {
 		head += "vec4 x" + std::to_string(reg) + "[" + std::to_string(size) + "];\n";
 	}
 	out.body = head + code;

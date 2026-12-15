@@ -1194,6 +1194,36 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 			for (const LookEffectEnvironment &e : plan.look_environment.effects) {
 				state_textures(e.state);
 			}
+			const auto screen_effect = [&](const LookEnvState &p_state) {
+				if (!p_state.screen || p_state.screen_effect.shader.empty()) {
+					return;
+				}
+				const std::string &shader = p_state.screen_effect.shader;
+				if (std::any_of(plan.screen_effects.begin(), plan.screen_effects.end(),
+							[&](const ScreenEffectProgram &p_p) { return p_p.shader == shader; })) {
+					return;
+				}
+				core::Result<ScreenEffectProgram> program =
+						plan_screen_effect(*p_options.mount, resolver->shaders(), shader);
+				if (!program) {
+					plan.failures.emplace_back("screen effect " + shader, program.error().message);
+					return;
+				}
+				for (const ScreenEffectTexture &t : program->textures) {
+					look_texture(t.name, t.srgb ? TextureRole::Color : TextureRole::Data);
+				}
+				plan.screen_effects.push_back(std::move(*program));
+			};
+			screen_effect(base);
+			for (const LookArea &a : plan.look_environment.areas) {
+				screen_effect(a.state);
+			}
+			for (const LookLogicEnvironment &l : plan.look_environment.logic) {
+				screen_effect(l.state);
+			}
+			for (const LookEffectEnvironment &e : plan.look_environment.effects) {
+				screen_effect(e.state);
+			}
 		} else {
 			plan.failures.emplace_back("look environment", env.error().message);
 		}

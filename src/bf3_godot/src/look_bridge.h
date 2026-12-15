@@ -82,6 +82,9 @@ private:
 	godot::Ref<Bf3ExposureEffect> exposure_effect_;
 	godot::Ref<Bf3AoEffect> ao_effect_;
 	LookScreenPass screen_pass_;
+	ScreenEffectPass screen_effect_;
+	godot::Node *parent_ = nullptr;
+	std::chrono::steady_clock::time_point screen_epoch_ = std::chrono::steady_clock::now();
 	std::vector<godot::Ref<godot::ImageTexture3D>> luts_;
 	std::array<bool, 3> sky_bound_{};
 	bool custom_envmap_bound_ = false;
