@@ -90,7 +90,7 @@ void LookScreenPass::apply(
 		rs->canvas_item_add_rect(item_, Rect2(Vector2(), size), Color(1, 1, 1, 1));
 		covered_ = size;
 	}
-	const bool grain = p_post.grain && p_grain.is_valid() && p_grain_size[0] > 0 && p_grain_size[1] > 0;
+	const bool grain = !grain_off_ && p_post.grain && p_grain.is_valid() && p_grain_size[0] > 0 && p_grain_size[1] > 0;
 	// SOURCE: notes R17-VE-post P2 checker: scale = screen-to-texture size ratio x TextureScale; RandomEnable adds a
 	// per-frame offset uniform in [0, 1) over that scale and flips each axis's sign at random.
 	Vector2 scale = grain ? Vector2(size.x / float(p_grain_size[0]) * p_post.grain_texture_scale[0],

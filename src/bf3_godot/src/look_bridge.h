@@ -60,6 +60,7 @@ public:
 	void sync_effect_environments(const std::map<std::string, uint32_t> &p_active);
 	float view_distance(float p_unset) const;
 	void hide_screen_pass(bool p_hidden) { screen_pass_.set_hidden(p_hidden); }
+	void set_screen_grain_off(bool p_off) { screen_pass_.set_grain_off(p_off); }
 
 	std::string describe() const;
 

@@ -794,6 +794,26 @@ bool ShotRunner::frame(uint64_t p_now_ns) {
 			frames_ = 0;
 			return false;
 		}
+		session_.set_look_grain_off(true);
+		state_ = 4;
+		frames_ = 0;
+		return false;
+	}
+	if (state_ == 4) {
+		if (frames_ < kHiddenFrames) {
+			return false;
+		}
+		const std::string path = shot.path.substr(0, shot.path.rfind('.')) + ".grain_off.png";
+		if (session_.save_screenshot(path)) {
+			++saved_;
+			lines_.push_back(path + ": the same view with the look's film grain off and the rest of the screen pass on");
+		} else {
+			++failed_;
+			lines_.push_back("screenshot failed: " + path);
+		}
+		UtilityFunctions::print(to_godot("[m1] shot " + lines_.back()));
+		UtilityFunctions::print(to_godot("[m1] shot " + session_.look_summary()));
+		session_.set_look_grain_off(false);
 		return finish_free(total);
 	}
 	if (frames_ < 30 || seconds_between(state_ns_, p_now_ns) < settle_s_) {
