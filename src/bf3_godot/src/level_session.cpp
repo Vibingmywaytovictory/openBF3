@@ -1296,21 +1296,22 @@ void Bf3LevelSession::_process(double p_delta) {
 		return;
 	}
 
-	if (shot_delay_ > 0.0 && since_done_ < shot_delay_ && shots_ != nullptr && !shots_->empty()) {
+	const bool ram_pending = tree_ram_pending();
+	if (!ram_pending && shot_delay_ > 0.0 && since_done_ < shot_delay_ && shots_ != nullptr && !shots_->empty()) {
 		return;
 	}
-	if (shots_ != nullptr && !shots_->empty()) {
+	if (!ram_pending && shots_ != nullptr && !shots_->empty()) {
 		shots_done = shots_->frame(now_ns);
 		shots_failed = shots_->failed();
 		if (shots_done && quit_after_ <= 0.0) {
-			finish(shots_failed == 0 && !failed_ ? 0 : 1);
+			finish(shots_failed == 0 && !failed_ && tree_ram_passed() ? 0 : 1);
 			return;
 		}
 	}
 #endif
-	if (quit_after_ > 0.0 && since_done_ >= quit_after_ && shots_done &&
+	if (quit_after_ > 0.0 && since_done_ >= quit_after_ && shots_done && !tree_ram_pending() &&
 			(match_ == nullptr || (level_reported_ && match_->last_level()))) {
-		finish(failed_ || shots_failed > 0 ? 1 : 0);
+		finish(failed_ || shots_failed > 0 || !tree_ram_passed() ? 1 : 0);
 	}
 }
 

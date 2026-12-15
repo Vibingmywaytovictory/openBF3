@@ -537,12 +537,38 @@ struct GameServer::Impl {
 		}
 	}
 
-	// WHY: a dev request runs a weapon's tree rules on a chosen tree: a detonation at the point (yaw 0), or rounds from
-	// 8 m into the trunk from the first of eight sides whose ray meets the tree's own body (yaw 1).
+	// WHY: a dev request runs a tree's rules: a detonation at the point (yaw 0), rounds from 8 m at the trunk (yaw 1),
+	// or a vehicle contact on the tree's body (yaw 2) or stump (yaw 3).
 	void tree_hit(size_t p_slot, const net::DebugRequest &p_request) {
 		const Gunplay *g = combat.gunplay();
 		if (!config.dev_commands || g == nullptr || !trees.on()) {
 			dev.report(uint32_t(p_slot), p_request.id, false, "tree hit: needs dev commands, gunplay and trees");
+			return;
+		}
+		if (p_request.yaw == 2 || p_request.yaw == 3) {
+			const std::optional<size_t> tree = trees.tree_near(p_request.position);
+			if (!tree) {
+				dev.report(uint32_t(p_slot), p_request.id, false, "tree contact: no tree near the point");
+				return;
+			}
+			sim::VehicleObjectContact c;
+			c.point = p_request.yaw == 2 ? trees.stem_point(*tree) : p_request.position;
+			c.velocity = sim::Vec3{ 12.0f, 0.0f, 0.0f };
+			// STAND-IN: the dev vehicle contact pushes with a 20 t body at 12 m/s.
+			// Settle: a note on a vehicle hull's mass.
+			c.mass = 20000.0f;
+			if (p_request.yaw == 2) {
+				c.object = uint32_t(trees.object(*tree));
+			} else {
+				c.box = uint32_t(*tree);
+			}
+			const ServerTreeStats before = trees.stats();
+			trees.collide(std::span<const sim::VehicleObjectContact>(&c, 1));
+			const ServerTreeStats after = trees.stats();
+			dev.report(uint32_t(p_slot), p_request.id, true,
+					"tree contact: " + std::to_string(after.breaks - before.breaks) + " breaks, " +
+							std::to_string(after.rips - before.rips) + " rips, " +
+							std::to_string(after.uproots - before.uproots) + " uproots");
 			return;
 		}
 		const sim::weapons::WeaponTable *table = &g->table();

@@ -314,6 +314,7 @@ struct Bf3LevelSession::Game : GameState {
 	std::unique_ptr<FireGuardCheck> fire_guard;
 	std::unique_ptr<CrosshairWalkRun> crosshair_walk;
 	std::unique_ptr<TreeHitsRun> tree_hits;
+	std::unique_ptr<TreeRamRun> tree_ram;
 	std::unique_ptr<GadgetsDrawRun> gadgets_draw;
 	std::unique_ptr<SmokeSightRun> smoke_sight;
 	std::unique_ptr<MinimapVehicleRun> minimap_vehicle;

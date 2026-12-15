@@ -15,8 +15,8 @@ list(LENGTH views view_count)
 string(REPLACE ";" "\\;" views_arg "${views}")
 godot_run(SKIP_WITHOUT_INSTALL TIMEOUT 300 REMOVE_ON_SKIP "${cache}"
     ARGS --path "${PROJECT_DIR}" --resolution 1280x720 res://scenes/metro_tdm.tscn -- --level=${LEVEL} --mode=${MODE}
-        --bots=0 --deploy-screen=0 --shot-settle=${SETTLE} "--shots=${views_arg}" "--tree-hits=${HITS}" --quit-after=1
-        "--bf3-cache=${cache}")
+        --bots=0 --deploy-screen=0 --preround=0 --min-players=1 --netsim=lat=50 --shot-settle=${SETTLE}
+        "--shots=${views_arg}" "--tree-hits=${HITS}" "--tree-ram=${shots}" --quit-after=1 "--bf3-cache=${cache}")
 file(REMOVE_RECURSE "${cache}")
 godot_require_pass("\\[level\\] install unchanged: yes")
 if(NOT out MATCHES "breaks: ([0-9]+) taken, ([0-9]+) ripped, ([0-9]+) part poses, ([0-9]+) unknown, ([0-9]+) impact bends, largest part tilt ([0-9.]+) degrees")
@@ -78,6 +78,16 @@ message("${ROW}: tree effects ${queued} queued, ${started} started, ${failed} fa
 if(queued EQUAL 0 OR NOT started EQUAL queued OR NOT failed EQUAL 0)
     message(FATAL_ERROR "${ROW}: ${queued} tree effects queued, ${started} started and ${failed} failed")
 endif()
+# SOURCE: notes R17-VG-effects E1, E5 and E6: a collision break's uproot and the client's own vehicle contact start
+# the StemRipEffect and CollisionEffect blueprints through the game path.
+if(NOT started_names MATCHES "trunkdestruction[^;]* x[1-9]")
+    message(FATAL_ERROR "${ROW}: the started tree effects lack a stem-rip blueprint${started_names}")
+endif()
+if(NOT started_names MATCHES "collisionsplash[^;]* x[1-9]")
+    message(FATAL_ERROR "${ROW}: the started tree effects lack a collision blueprint${started_names}")
+endif()
+godot_require_pass("TREE RAM: PASS")
+godot_require_pass("\\[tree ram\\] spawner [0-9]+ hit tree [0-9]+ \\(object [0-9]+\\): [1-9][0-9]* own contacts[^\n]*server break seen, shot tree_ram.png")
 string(REPLACE "; " "|" names "${started_names}|")
 string(REPLACE "|" ";" effect_list "${EFFECTS}")
 foreach(effect IN LISTS effect_list)
@@ -93,7 +103,8 @@ foreach(effect IN LISTS effect_list)
 endforeach()
 file(GLOB pngs "${shots}/*.png")
 list(LENGTH pngs count)
-if(NOT count EQUAL view_count)
-    message(FATAL_ERROR "${ROW}: ${count} of ${view_count} shots written")
+math(EXPR wanted_shots "${view_count} + 1")
+if(NOT count EQUAL wanted_shots)
+    message(FATAL_ERROR "${ROW}: ${count} shots written, ${view_count} views and tree_ram.png wanted")
 endif()
 message("TREES BREAK: PASS")

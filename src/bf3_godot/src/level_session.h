@@ -306,6 +306,8 @@ private:
 	bool game_frame(double p_delta, uint64_t p_now_ns);
 	void game_tree_effects();
 	void game_shutdown();
+	bool tree_ram_pending() const;
+	bool tree_ram_passed() const;
 	void toggle_net_overlay();
 	void ai_debug_key(const godot::InputEvent *p_event);
 	std::string ai_debug_log_path() const;

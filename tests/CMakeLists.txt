@@ -525,12 +525,13 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
     # stand and beside a linden; R17-VG-hinge H1: the lindens and aspens they break at node 3 hang on hinges.
     # INFERRED: each shell breaks every breakable tree within its 15 m gather radius, so 13 breaks in all.
     # Settle: the explosion's tree query (notes R15-VG-break-vectors Not found).
+    # WHY: the scripted tank ram breaks tree 1373 before the shells, so the second shell breaks five trees, not six.
     openbf3_godot_row(godot.trees_break godot_trees_break.cmake WINDOW TIMEOUT 400
-        ARGS -DLEVEL=MP_007 -DMODE=ConquestLarge0 -DSETTLE=8 -DBREAKS=13 -DROUNDS=6 -DAFTER=6 -DSHELL_BREAKS=3/2|6/4|4/3
+        ARGS -DLEVEL=MP_007 -DMODE=ConquestLarge0 -DSETTLE=8 -DBREAKS=13 -DROUNDS=6 -DAFTER=6 -DSHELL_BREAKS=3/2|5/4|4/3
         -DMIN_TILT=45
         "-DEFFECTS=fx_tree_generic_treefall_l x2|fx_tree_generic_treefall_m x9|fx_tree_generic_groundimpact_l"
-        "-DHITS=shots@-35.31,142.25,847.82|shell@-35.31,142.25,847.82>shot|shots@-35.31,142.25,847.82|shell@-40.6,141.5,758.08>shelled|shell@84.1,134.6,421.9>linden_s"
-        "-DVIEWS=shot@-35.31,143.6,835.82,0,-6|shelled@-46,144.5,748,0,-8|shelled_above@-48,162,760,0,-89|pieces@-60,145,790,180,-15|piece_1373@-66.6,144,772,180,-28|linden_s@87.1,136,413,0,-3|linden_w@79,136,421.9,90,-3")
+        "-DHITS=shots@-35.31,142.25,847.82|shell@-35.31,142.25,847.82>shot|shots@-35.31,142.25,847.82|shell@-40.6,141.5,758.08>shelled|shell@84.1,134.6,421.9>linden_s|uproot@87.08,134.58,421.86>rip_s"
+        "-DVIEWS=shot@-35.31,143.6,835.82,0,-6|shelled@-46,144.5,748,0,-8|shelled_above@-48,162,760,0,-89|pieces@-60,145,790,180,-15|piece_1373@-66.6,144,772,180,-28|linden_s@87.1,136,413,0,-3|linden_w@79,136,421.9,90,-3|rip_base@92,136,427,-136,-8|rip_s@92,136,427,-136,-8")
     set_tests_properties(godot.trees_break PROPERTIES RUN_SERIAL TRUE)
     openbf3_godot_row(godot.surface_decals godot_surface_decals.cmake WINDOW TIMEOUT 900
         ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DMAX_HIDDEN=0.05)

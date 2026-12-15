@@ -328,6 +328,9 @@ void Bf3LevelSession::game_parse_args() {
 			g.tree_hits.reset();
 		}
 	}
+	if (has_check_arg("tree-ram")) {
+		g.tree_ram = std::make_unique<TreeRamRun>(user_arg_value("tree-ram"));
+	}
 	if (has_check_arg("gadgets-draw")) {
 		g.gadgets_draw = std::make_unique<GadgetsDrawRun>();
 	}
@@ -1837,6 +1840,17 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 					});
 		}
 	}
+	if (g.tree_ram != nullptr && !g.tree_ram->finished()) {
+		TreeRamInputs in;
+		in.alive = g.alive;
+		in.own_slot = g.own_slot;
+		in.shot = [this](const std::string &p_path) { return save_screenshot(p_path); };
+		g.tree_ram->step(*this, in, p_delta);
+		if (g.tree_ram->finished()) {
+			UtilityFunctions::print(
+					to_godot(std::string("TREE RAM: ") + (g.tree_ram->exit_code() == 0 ? "PASS" : "FAIL")));
+		}
+	}
 	if (g.crosshair_walk != nullptr && g.native_hud != nullptr && !g.finished) {
 		CrosshairWalkInputs in;
 		in.alive = g.alive;
@@ -2263,5 +2277,21 @@ void Bf3LevelSession::game_tree_effects() {
 					"[trees] effect " + std::string(it->blueprint) + " did not start: " + started.error().message));
 		}
 	}
+}
+
+bool Bf3LevelSession::tree_ram_pending() const {
+#if OPENBF3_BUILD_CHECKS
+	return game_ != nullptr && game_->tree_ram != nullptr && !game_->tree_ram->finished();
+#else
+	return false;
+#endif
+}
+
+bool Bf3LevelSession::tree_ram_passed() const {
+#if OPENBF3_BUILD_CHECKS
+	return game_ == nullptr || game_->tree_ram == nullptr || game_->tree_ram->exit_code() == 0;
+#else
+	return true;
+#endif
 }
 }
