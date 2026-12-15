@@ -51,7 +51,10 @@ void vertex() {
 
 	float packed = INSTANCE_CUSTOM.z;
 	float amin = floor(packed / 1024.0);
-	v_alpha = vec4(amin / 1023.0, (packed - amin * 1024.0) / 1023.0, INSTANCE_CUSTOM.w, max(flip.z, 0.0));
+	// INFERRED: the alpha scale is an erosion threshold fraction capped at 1; a curve's ScaleValue 2 turns clear
+	// texels opaque (fx_tree_generic_treefall_m's splinter). Settle: a note on UpdateAlphaLevelScaleData.
+	float alpha_scale = clamp(INSTANCE_CUSTOM.w, 0.0, 1.0);
+	v_alpha = vec4(amin / 1023.0, (packed - amin * 1024.0) / 1023.0, alpha_scale, max(flip.z, 0.0));
 
 	vec3 ax = MODEL_MATRIX[0].xyz;
 	vec3 ay = MODEL_MATRIX[1].xyz;

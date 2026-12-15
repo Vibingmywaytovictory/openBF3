@@ -1162,7 +1162,9 @@ struct FxWorld::Impl {
 		// the math open). Settle: a note on UpdateAlphaLevelMin/Max/ScaleData.
 		out.alpha_min = p_o.has_alpha_min ? pp.alpha_min_level * vx_of(p_o.alpha_min, p_i) : 0.0f;
 		out.alpha_max = p_o.has_alpha_max ? pp.alpha_max_level * vx_of(p_o.alpha_max, p_i) : 1.0f;
-		out.alpha_scale = p_o.has_alpha_scale ? vx_of(p_o.alpha_scale, p_i) : 1.0f;
+		// INFERRED: the alpha scale is an erosion threshold fraction capped at 1; its curve's ScaleValue 2 in
+		// fx_tree_generic_treefall_m's splinter turns clear texels opaque. Settle: a note on UpdateAlphaLevelScaleData.
+		out.alpha_scale = p_o.has_alpha_scale ? std::clamp(vx_of(p_o.alpha_scale, p_i), 0.0f, 1.0f) : 1.0f;
 		out.serial = serial;
 
 		// WHY: a NaN or infinity in any output makes this zero-weighted sum non-zero, so one compare drops a broken particle.

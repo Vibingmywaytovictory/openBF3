@@ -498,6 +498,32 @@ TEST_CASE("sim: gravity sign, drag, size and colour products, frames") {
 	CHECK(w2.particles()[0].position.y > v.position.y);
 }
 
+TEST_CASE("sim: alpha scale is capped at the erosion fraction 1, so a clear texel stays clear") {
+	FxWorld w;
+	EmitterDef e = fxt::emitter_def("splinter", 1, 1, 2.0f, 0.01f);
+	e.params.distribute_over_time = false;
+	const size_t scale_slot = size_t(ProcessorType::UpdateAlphaLevelScale);
+	e.slots[scale_slot].present = true;
+	e.slots[scale_slot].evaluator = 0;
+	e.params.alpha_exponent = 2.129f;
+	EvaluatorDef ev;
+	ev.type = EvaluatorType::Polynomial;
+	ev.polynomial = PolynomialDef{ { 0, 0, 0, 1 }, 0, 1, 2.0f };
+	e.evaluators.push_back(ev);
+	const auto d = fxt::effect_def("alpha-cap", { e });
+	REQUIRE(w.start(d, start_with(1)).ok());
+	run_frames(w, 0.05f, 20);
+	REQUIRE(w.particles().size() == 1);
+	const ParticleVertex &v = w.particles()[0];
+	CHECK(evaluate_polynomial(ev.polynomial, 0.5f) == doctest::Approx(2.0f));
+	CHECK(v.alpha_scale == 1.0f);
+	const float span = v.alpha_max - v.alpha_min;
+	const float a1 = span > 0.0005f ? std::clamp((0.0f - v.alpha_min) / span, 0.0f, 1.0f)
+									: (0.0f >= v.alpha_min + 0.0005f ? 1.0f : 0.0f);
+	const float a = std::clamp((a1 - 1.0f + v.alpha_scale) * std::max(e.params.alpha_exponent, 1.0f), 0.0f, 1.0f);
+	CHECK(a == 0.0f);
+}
+
 TEST_CASE("sim: effect x component transform order, start_age") {
 	FxWorld w;
 	auto d = std::make_shared<EffectDef>(*fxt::effect_def("xf", { fxt::emitter_def("e", 4, 10, 10) }));
