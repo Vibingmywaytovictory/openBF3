@@ -37,8 +37,7 @@ std::optional<bool> struct_bool(const core::EbxStruct &p_s, std::string_view p_f
 }
 
 struct DecalFrame {
-	std::array<Vec3, 3> inverse{};
-	Vec3 origin{};
+	core::Transform inverse{};
 	Vec3 right{};
 	Vec3 up{};
 	Vec3 forward{};
@@ -53,21 +52,14 @@ DecalFrame decal_frame(const LevelTransform &p_t) {
 	f.right = { p_t.right[0] * s, p_t.right[1] * s, p_t.right[2] * s };
 	f.up = { p_t.up[0] * s, p_t.up[1] * s, p_t.up[2] * s };
 	f.forward = { p_t.forward[0] * s, p_t.forward[1] * s, p_t.forward[2] * s };
-	f.origin = p_t.trans;
-	const float det = dot(f.right, cross(f.up, f.forward));
+	const core::Transform box = core::Transform::from_axes({ f.right, f.up, f.forward }, p_t.trans);
+	const float det = box.determinant();
 	if (!(std::fabs(det) > 1e-12f) || !std::isfinite(det)) {
 		return f;
 	}
-	const Vec3 a = cross(f.up, f.forward), b = cross(f.forward, f.right), c = cross(f.right, f.up);
-	f.inverse = { Vec3{ a[0] / det, a[1] / det, a[2] / det }, Vec3{ b[0] / det, b[1] / det, b[2] / det },
-		Vec3{ c[0] / det, c[1] / det, c[2] / det } };
+	f.inverse = box.inverse();
 	f.ok = true;
 	return f;
-}
-
-Vec3 to_box(const DecalFrame &p_f, const Vec3 &p_world) {
-	const Vec3 d = sub(p_world, p_f.origin);
-	return { dot(p_f.inverse[0], d), dot(p_f.inverse[1], d), dot(p_f.inverse[2], d) };
 }
 
 struct ClipVertex {
@@ -270,7 +262,7 @@ DecalClipStats clip_decal(const PlacedDecal &p_decal, const PreparedMesh &p_mesh
 				const size_t i = size_t(p_index);
 				c.world = p_instance.transform_point(
 						{ surface.positions[i * 3], surface.positions[i * 3 + 1], surface.positions[i * 3 + 2] });
-				c.box = to_box(frame, c.world);
+				c.box = frame.inverse.transform_point(c.world);
 				if (normals) {
 					c.normal = normalize_or(p_instance.rotate({ surface.normals[i * 3], surface.normals[i * 3 + 1],
 													surface.normals[i * 3 + 2] }),
