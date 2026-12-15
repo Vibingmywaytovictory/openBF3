@@ -896,8 +896,11 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 			}
 			builder.resolver = resolver.get();
 			if (*look_environment) {
-				resolver->set_shader_params((*look_environment)->base.shader_params);
-			}
+				// SOURCE: notes R17-VE-post P9 and its checker: every shader declaring a blended ShaderParams name
+				// receives its value as a global constant; the shared source reaches every resolver and the viewmodel.
+				LookShaderParamSource::shared()->set(
+						(*look_environment)->base.shader_params, look_shader_param_names(**look_environment));
+			}			}
 		} else {
 			plan.failures.emplace_back("look", "L1 materials need the level mount; M1 materials used");
 		}
@@ -1117,6 +1120,8 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 		core::Result<LookEnvironment> env = std::move(*look_environment);
 		if (env) {
 			plan.look_environment = std::move(*env);
+			LookShaderParamSource::shared()->set(
+					plan.look_environment.base.shader_params, look_shader_param_names(plan.look_environment));
 			decode_look_textures(*p_options.mount, plan.look_environment);
 			const LookEnvState &base = plan.look_environment.base;
 			bind_engine_globals(plan, base);

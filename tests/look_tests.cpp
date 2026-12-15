@@ -15,8 +15,9 @@
 #include "bf3/render/look_exposure.h"
 #include "bf3/render/look_materials.h"
 #include "bf3/render/shader_database.h"
-#include "bf3/render/water.h"#include "test_support.h"
-
+#include "bf3/render/water.h"
+#include "dxbc_test_support.h"
+#include "test_support.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -155,6 +156,30 @@ SurfaceShader graph_shader(const char *p_name, SurfaceShaderType p_type, std::ve
 	s.textures = std::move(p_textures);
 	s.texture_parameters = std::move(p_parameters);
 	return s;
+}
+
+// SOURCE: notes R17-VE-post P9: a pixel program declaring external_RimLightColor and reading it into its output.
+std::vector<uint8_t> shader_param_pixel_program() {
+	using namespace dxbct;
+	return container({ { "RDEF", rdef({ { "externalConstants", 0, 1 } }, "externalConstants", { { "external_RimLightColor", 0, 12 } }) },
+			{ "ISGN", signature({ { "SV_Position", 0, 1, 0, 0xF }, { "TEXCOORD", 0, 0, 1, 0xF }, { "TEXCOORD", 1, 0, 2, 0x3 } }) },
+			{ "OSGN", signature({ { "SV_Target", 0, 0, 0, 0xF } }) },
+			{ "SHDR", code_chunk(0, 1,
+							   { ins(54, { dst(kTemp, 0, 0xF), cb(1, 0, swz(0, 0, 0, 0)) }),
+									   ins(54, { dst(kOutput, 0, 0xF), src(kTemp, 0) }) }) } });
+}
+
+std::vector<uint8_t> shader_param_vertex_program() {
+	using namespace dxbct;
+	return container({ { "RDEF", rdef({}, nullptr, {}) },
+			{ "ISGN", signature({ { "TEXCOORD", 0, 0, 0, 0xF }, { "TEXCOORD", 1, 0, 1, 0x3 } }) },
+			{ "OSGN",
+					signature({ { "SV_Position", 0, 1, 0, 0xF }, { "TEXCOORD", 0, 0, 1, 0xF },
+							{ "TEXCOORD", 1, 0, 2, 0xF } }) },
+			{ "SHDR", code_chunk(1, 1,
+							   { ins(54, { dst(kOutput, 0, 0xF), src(kInput, 0) }),
+									   ins(54, { dst(kOutput, 1, 0xF), src(kInput, 0) }),
+									   ins(54, { dst(kOutput, 2, 0x3), src(kInput, 1, swz(0, 1, 0, 0)) }) }) } });
 }
 
 }
@@ -856,6 +881,63 @@ TEST_SUITE("render-look-unit") {
 		env.areas = { late };
 		CHECK(near(look_frame(env, { 0, 0, 0 }).middle_gray, 0.5f));
 		CHECK(near(look_frame(env, { 0, 0, 0 }, {}, {}, live).middle_gray, 0.8f));
+	}
+
+	// SOURCE: notes R17-VE-post P9 and its checker: a blended ShaderParams entry is a global shader constant of its
+	// name, so a translated constant lane named like it reads the global uniform instead of a material value.
+	TEST_CASE("render.look.unit: a translated constant lane named like a ShaderParam reads the global uniform") {
+		const std::vector<uint8_t> ps_blob = shader_param_pixel_program(), vs_blob = shader_param_vertex_program();
+		Result<dxbc::Program> pixel = dxbc::parse(ps_blob);
+		Result<dxbc::Program> vertex = dxbc::parse(vs_blob);
+		REQUIRE(pixel.ok());
+		REQUIRE(vertex.ok());
+		ProgramRequest request;
+		request.pixel = &*pixel;
+		request.vertex = &*vertex;
+		const std::vector<uint32_t> formats{ kDxgiR16G16B16A16Float, kDxgiR16G16Float };
+		request.vertex_formats = formats;
+		request.target = ProgramTarget::Forward;
+		Result<TranslatedProgram> plain = translate_program(request);
+		REQUIRE_MESSAGE(plain.ok(), (plain.ok() ? std::string() : plain.error().message));
+		bool lane = false;
+		for (const ProgramConstant &c : plain->constants) {
+			for (const ProgramConstantLane &l : c.lanes) {
+				lane = lane || l.value == "RimLightColor";
+			}
+		}
+		CHECK(lane);
+		CHECK(plain->code.find("uniform vec4 x1_0;") != std::string::npos);
+		CHECK(plain->code.find("vec4 cb1_0 = vec4(x1_0.x, 0.0, 0.0, 0.0);") != std::string::npos);
+		const std::vector<LookShaderParam> params{ LookShaderParam{ "RimLightColor", { 2.0f, 2.0f, 2.0f, 2.0f } } };
+		const std::vector<std::string> declared{ "RimLightColor" };
+		LookShaderParamSource::shared()->set(params, declared);
+		use_shader_param_globals(request, LookShaderParamSource::shared());
+		Result<TranslatedProgram> filled = translate_program(request);
+		REQUIRE_MESSAGE(filled.ok(), (filled.ok() ? std::string() : filled.error().message));
+		const auto line_of = [](const std::string &p_code, std::string_view p_part) {
+			const size_t at = p_code.find(p_part);
+			if (at == std::string::npos) {
+				return std::string("(none)");
+			}
+			const size_t start = p_code.rfind('\n', at);
+			const size_t end = p_code.find('\n', at);
+			return p_code.substr(start == std::string::npos ? 0 : start + 1, end - (start == std::string::npos ? 0 : start + 1));
+		};
+		std::printf("render.look.unit: ShaderParam lane plain: %s | filled: %s\n", line_of(plain->code, "cb1_0").c_str(),
+				line_of(filled->code, "cb1_0").c_str());
+		CHECK(filled->code.find("global uniform vec4 RimLightColor;") != std::string::npos);
+		CHECK(filled->code.find("vec4 cb1_0 = vec4(RimLightColor.x, 0.0, 0.0, 0.0);") != std::string::npos);
+		CHECK(filled->code.find("uniform vec4 x1_0;") == std::string::npos);
+		for (const ProgramConstant &c : filled->constants) {
+			for (const ProgramConstantLane &l : c.lanes) {
+				CHECK(l.value != "RimLightColor");
+			}
+		}
+		CHECK(LookShaderParamSource::shared()->declares("rimlightcolor"));
+		CHECK(!LookShaderParamSource::shared()->declares("OtherParam"));
+		CHECK(look_shader_param_global_name("RimLightColor") == "RimLightColor");
+		CHECK(look_shader_param_global_name("2 bad-name") == "bf3_sp_2_bad_name");
+		LookShaderParamSource::shared()->set({}, {});
 	}
 
 	// SOURCE: notes R17-VE-post TV4 and R17-VE-blend R4 c with their checkers: a ShaderParams name is inserted as it is
@@ -1745,7 +1827,14 @@ TEST_SUITE("render-look") {
 		}
 		std::unique_ptr<LookResolver> resolver = LookResolver::open((*loaded)->mount());
 		REQUIRE(resolver != nullptr);
+		CHECK(resolver->shader_param_source() == LookShaderParamSource::shared());
+		std::map<uint32_t, std::string> shader_names;
+		for (const std::string &ebx : (*loaded)->mount().ebx_names()) {
+			const std::string lower = to_lower_ascii(ebx);
+			shader_names.emplace(ebx_name_hash(lower), lower);
+		}
 		size_t programs = 0, declaring = 0;
+		std::map<std::string, size_t> owners;
 		for (const SurfaceShader &shader : resolver->shaders().all()) {
 			for (const ShaderSolution &sol : shader.solutions) {
 				Result<dxbc::Program> p = sol.pixel_program ? dxbc::parse(*sol.pixel_program)
@@ -1754,24 +1843,42 @@ TEST_SUITE("render-look") {
 					continue;
 				}
 				++programs;
-				bool declares = false;
+				std::string found;
 				for (const dxbc::ConstantBuffer &cb : p->constant_buffers) {
 					for (const dxbc::Variable &v : cb.variables) {
-						declares = declares || std::any_of(names.begin(), names.end(), [&](const std::string &n) {
-							return iequals_ascii(v.name, "external_" + n);
-						});
+						for (const std::string &n : names) {
+							if (found.empty() && iequals_ascii(v.name, "external_" + n)) {
+								found = n;
+							}
+						}
 					}
 				}
-				declaring += declares ? 1 : 0;
+				if (!found.empty()) {
+					++declaring;
+					const auto named = shader_names.find(shader.name_hash);
+					const std::string shader_name = named != shader_names.end() ? named->second : std::string("?");
+					++owners[shader_name];
+				}
 			}
+		}
+		std::string owner_list;
+		for (const auto &[owner, count] : owners) {
+			owner_list += " " + owner + " x" + std::to_string(count);
 		}
 		std::printf(
 				"render.look XP4_FD: %zu of %zu pixel programs declare an external ShaderParams constant; %zu drawn "
-				"program lanes read one, %zu given by their material, %zu filled from the blend\n",
-				declaring, programs, lanes, given, filled);
+				"program lanes read one, %zu given by their material, %zu filled from the blend; owning shaders "
+				"(%zu):%s\n",
+				declaring, programs, lanes, given, filled, owners.size(), owner_list.c_str());
 		CHECK(declaring == 186);
 		CHECK(lanes == 0);
 		CHECK(filled == lanes - given);
+		// WHY: the 186 declaring programs belong to the three soldier character root shaders, and soldiers draw
+		// through the L1 look shader (look_shader.cpp), not these graph programs, so no drawn lane is filled in game.
+		CHECK(owners.size() == 3);
+		CHECK(owners["shaders/root/characterroot_xp4"] == 48);
+		CHECK(owners["shaders/root/characterroot_skin_xp4"] == 78);
+		CHECK(owners["shaders/root/characterroot_lod_xp4"] == 60);
 		const SnapshotDiff diff = diff_snapshots(before, reader.snapshot());
 		std::printf("install.unchanged %s\n", diff.clean() ? "PASS" : diff.summary().c_str());
 		CHECK_MESSAGE(diff.clean(), diff.summary());

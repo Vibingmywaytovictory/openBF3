@@ -615,11 +615,13 @@ std::unique_ptr<LookResolver> LookResolver::open(const core::LevelMount &p_mount
 	return out;
 }
 
-LookResolver::LookResolver() = default;
+LookResolver::LookResolver() : shader_params_(LookShaderParamSource::shared()) {
+}
 LookResolver::~LookResolver() = default;
 
 LookResolver::LookResolver(ShaderLookup p_shaders, std::map<std::string, HeaderInfo> p_headers, std::vector<std::string> p_texture_names) :
-		shaders_(std::move(p_shaders)), texture_names_(std::move(p_texture_names)) {
+		shaders_(std::move(p_shaders)), shader_params_(LookShaderParamSource::shared()),
+		texture_names_(std::move(p_texture_names)) {
 	for (auto &[name, info] : p_headers) {
 		headers_.emplace(to_lower_ascii(name), info);
 	}
@@ -933,7 +935,8 @@ LookResolver::ProgramInfo &LookResolver::program_info(const SurfaceShader &p_sha
 }
 
 void LookResolver::set_shader_params(std::vector<LookShaderParam> p_params) {
-	shader_params_ = std::move(p_params);
+	// WHY: every resolver reads the one shared source, so a level's entries reach vehicles, viewmodels and effects too.
+	shader_params_->set(std::move(p_params), std::vector<std::string>());
 }
 
 core::Result<TranslatedProgram> LookResolver::translate(
@@ -988,7 +991,17 @@ core::Result<TranslatedProgram> LookResolver::translate(
 		return at != used.end() && ((p_srgb >> size_t(at - used.begin())) & 1u) != 0;
 	};
 	request.analysis = r_analysis;
+	use_shader_param_globals(request, shader_params_);
 	return translate_program(request);
+}
+
+void use_shader_param_globals(ProgramRequest &r_request, const std::shared_ptr<LookShaderParamSource> &p_source) {
+	r_request.external_global = [p_source](std::string_view p_name) -> std::string {
+		if (p_source == nullptr || !p_source->declares(p_name)) {
+			return std::string();
+		}
+		return look_shader_param_global_name(p_name);
+	};
 }
 
 void LookResolver::attach_program(LookMaterial &r_out, const SurfaceShader &p_shader, const MaterialSlot &p_slot,
@@ -1090,18 +1103,19 @@ void LookResolver::attach_program(LookMaterial &r_out, const SurfaceShader &p_sh
 				continue;
 			}
 			const std::array<float, 4> *given = p_slot.vector(l.value);
-			// INFERRED: a ShaderParams entry (notes R17-VE-post P9) fills the external constant of its name over the
-			// shader's default, below a material's value. Settle: the order of those sources (P9's scope not traced).
-			const auto param = std::find_if(shader_params_.begin(), shader_params_.end(),
+			// SOURCE: notes R17-VE-post P9 and its checker: a ShaderParams entry is a global shader constant set
+			// every frame, so a shader declaring external_<name> takes it from the global (translated above).
+			const std::vector<LookShaderParam> params = shader_params_ != nullptr ? shader_params_->params() : std::vector<LookShaderParam>();
+			const auto param = std::find_if(params.begin(), params.end(),
 					[&](const LookShaderParam &p_p) { return core::iequals_ascii(p_p.name, l.value); });
 			const auto fallback = std::find_if(info.defaults.begin(), info.defaults.end(),
 					[&](const ShaderValue &p_v) { return core::iequals_ascii(p_v.name, l.value); });
-			if (given == nullptr && param == shader_params_.end() && fallback == info.defaults.end()) {
+			if (given == nullptr && param == params.end() && fallback == info.defaults.end()) {
 				r_out.graph_refusal = "constant " + l.value + " has no value";
 				return;
 			}
 			v[lane] = given != nullptr				? (*given)[l.component]
-					: param != shader_params_.end() ? param->value[l.component]
+					: param != params.end()			? param->value[l.component]
 													: fallback->value[l.component];
 		}
 		constants.push_back(v);

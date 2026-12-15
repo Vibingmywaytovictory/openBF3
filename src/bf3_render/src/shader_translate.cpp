@@ -2058,7 +2058,16 @@ private:
 				if (component >= 4) {
 					return refuse(var->name + " is wider than a vector");
 				}
-				external.lanes[c] = ProgramConstantLane{ var->name.substr(std::strlen(kExternalPrefix)), component };
+				const std::string name = var->name.substr(std::strlen(kExternalPrefix));
+				const std::string global = request_.external_global ? request_.external_global(name) : std::string();
+				if (!global.empty()) {
+					if (global_external_.insert(global).second) {
+						r_head += "global uniform vec4 " + global + ";\n";
+					}
+					lanes[c] = global + "." + kLanes[c];
+					continue;
+				}
+				external.lanes[c] = ProgramConstantLane{ name, component };
 				lanes[c] = external.uniform + "." + kLanes[c];
 				uses_external = true;
 				continue;
@@ -2376,6 +2385,7 @@ uniform float roughness_value = 0.6;
 	bool page_normal_ = false;
 	bool clip_ = false;
 	std::set<std::string> global_engine_;
+	std::set<std::string> global_external_;
 	bool walked_ = false;
 	std::string pending_;
 	std::optional<VertexOrigins> origins_;

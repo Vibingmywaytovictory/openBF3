@@ -349,6 +349,19 @@ void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelSceneP
 	environment_->set_fog_sun_scatter(0.0f);
 
 	const render::LookEnvironment &env = plan_->look_environment;
+	// SOURCE: notes R17-VE-post P9 and its checker: every blended ShaderParams name is a global vec4 the shaders
+	// declaring external_<name> read; the names come from the level's environment, the values from the blend.
+	shader_param_names_ = render::look_shader_param_names(env);
+	render::LookShaderParamSource::shared()->set(env.base.shader_params, shader_param_names_);
+	if (RenderingServer *rs = RenderingServer::get_singleton()) {
+		for (const std::string &name : shader_param_names_) {
+			const std::string global = render::look_shader_param_global_name(name);
+			if (shader_param_sent_.count(global) == 0) {
+				rs->global_shader_parameter_add(to_godot(global), RenderingServer::GLOBAL_VAR_TYPE_VEC4, Vector4());
+				UtilityFunctions::print(to_godot("[look] ShaderParams global constant " + global));
+			}
+		}
+	}
 	const int32_t n = int32_t(render::kGradeLutSide);
 	for (const std::vector<uint8_t> &lut : env.luts) {
 		TypedArray<Image> slices;
@@ -452,6 +465,20 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 					double(applied_->static_envmap_scale))));
 			envmap_shown_ = applied_->static_envmap;
 			envmap_scale_shown_ = applied_->static_envmap_scale;
+		}
+		render::LookShaderParamSource::shared()->set(applied_->shader_params, shader_param_names_);
+		if (RenderingServer *rs = RenderingServer::get_singleton()) {
+			for (const std::string &name : shader_param_names_) {
+				const std::string global = render::look_shader_param_global_name(name);
+				const std::array<float, 4> value = render::look_shader_param(*applied_, name).value_or(std::array<float, 4>{});
+				const auto known = shader_param_sent_.find(global);
+				if (known != shader_param_sent_.end() && known->second == value) {
+					continue;
+				}
+				rs->global_shader_parameter_set(
+						to_godot(global), Vector4(value[0], value[1], value[2], value[3]));
+				shader_param_sent_[global] = value;
+			}
 		}
 	}
 	if (applied_) {

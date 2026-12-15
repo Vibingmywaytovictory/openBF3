@@ -8,6 +8,8 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -67,6 +69,25 @@ struct LookShaderParam {
 	std::string name;
 	std::array<float, 4> value{};
 };
+
+// SOURCE: notes R17-VE-post P9 and its checker: each blended ShaderParams entry is set every frame as a shader
+// constant of its name that any shader declaring it receives; one source is shared by every LookResolver and Godot.
+class LookShaderParamSource {
+public:
+	void set(std::vector<LookShaderParam> p_params, std::vector<std::string> p_names);
+	std::vector<LookShaderParam> params() const;
+	bool declares(std::string_view p_name) const;
+	static std::shared_ptr<LookShaderParamSource> shared();
+
+private:
+	mutable std::mutex mutex_;
+	std::vector<LookShaderParam> params_;
+	std::vector<std::string> names_;
+};
+
+// WHY: the shader global's name is the parameter's when it is a valid GLSL identifier, else a sanitised one; both the
+// translator and RenderingServer use this one mapping.
+std::string look_shader_param_global_name(std::string_view p_name);
 
 // STAND-IN: the cloud-shadow and sky-cloud defaults below stand where an OutdoorLight or Sky component lacks a field.
 // Settle: the engine's default OutdoorLight and Sky blocks read (notes R17-VE-blend R6 lists neither).
@@ -276,6 +297,7 @@ struct LookFrame {
 	LookSkyClouds sky_clouds;
 	LookVec3 sun_key{};
 	LookPostBlocks post;
+	std::vector<LookShaderParam> shader_params;
 };
 
 float look_area_weight(const LookArea &p_area, const LookVec3 &p_position);
@@ -390,5 +412,6 @@ std::optional<std::array<float, 4>> look_engine_global(const LookEnvState &p_sta
 struct LookMaterial;
 std::vector<std::string> bind_look_engine_constants(LookMaterial &r_look, const LookEnvState &p_state);
 std::optional<std::array<float, 4>> look_shader_param(const LookEnvState &p_state, std::string_view p_name);
+std::optional<std::array<float, 4>> look_shader_param(const LookFrame &p_frame, std::string_view p_name);
 std::vector<std::string> look_shader_param_names(const LookEnvironment &p_env);
 }

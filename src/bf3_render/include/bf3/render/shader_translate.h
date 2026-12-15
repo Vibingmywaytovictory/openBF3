@@ -129,6 +129,9 @@ struct ProgramRequest {
 	// WHY: an engine global constant that follows the blended environment per frame is declared as a global uniform
 	// of that name; the callback returns the name, empty leaves it a per-material uniform.
 	std::function<std::string(std::string_view)> engine_global;
+	// SOURCE: notes R17-VE-post P9 and its checker: a ShaderParams entry of this name is set every frame as a global
+	// shader constant that any shader declaring external_<name> receives; empty leaves it a per-material uniform.
+	std::function<std::string(std::string_view)> external_global;
 };
 
 struct TranslatedProgram {

@@ -913,8 +913,54 @@ std::vector<std::string> bind_look_engine_constants(LookMaterial &r_look, const 
 	return missing;
 }
 
+std::string look_shader_param_global_name(std::string_view p_name) {
+	const auto ident = [](char p_c) {
+		return (p_c >= 'a' && p_c <= 'z') || (p_c >= 'A' && p_c <= 'Z') || (p_c >= '0' && p_c <= '9') || p_c == '_';
+	};
+	const bool valid = !p_name.empty() && !(p_name[0] >= '0' && p_name[0] <= '9') &&
+			std::all_of(p_name.begin(), p_name.end(), ident);
+	if (valid) {
+		return std::string(p_name);
+	}
+	std::string out = "bf3_sp_";
+	for (const char c : p_name) {
+		out += ident(c) ? c : '_';
+	}
+	return out;
+}
+
+std::shared_ptr<LookShaderParamSource> LookShaderParamSource::shared() {
+	static const std::shared_ptr<LookShaderParamSource> one = std::make_shared<LookShaderParamSource>();
+	return one;
+}
+
+void LookShaderParamSource::set(std::vector<LookShaderParam> p_params, std::vector<std::string> p_names) {
+	std::lock_guard lock(mutex_);
+	params_ = std::move(p_params);
+	names_ = std::move(p_names);
+}
+
+std::vector<LookShaderParam> LookShaderParamSource::params() const {
+	std::lock_guard lock(mutex_);
+	return params_;
+}
+
+bool LookShaderParamSource::declares(std::string_view p_name) const {
+	std::lock_guard lock(mutex_);
+	return std::any_of(names_.begin(), names_.end(),
+			[&](const std::string &p_n) { return core::iequals_ascii(p_n, p_name); });}
+
 std::optional<std::array<float, 4>> look_shader_param(const LookEnvState &p_state, std::string_view p_name) {
 	for (const LookShaderParam &param : p_state.shader_params) {
+		if (core::iequals_ascii(param.name, p_name)) {
+			return param.value;
+		}
+	}
+	return std::nullopt;
+}
+
+std::optional<std::array<float, 4>> look_shader_param(const LookFrame &p_frame, std::string_view p_name) {
+	for (const LookShaderParam &param : p_frame.shader_params) {
 		if (core::iequals_ascii(param.name, p_name)) {
 			return param.value;
 		}
@@ -1570,6 +1616,7 @@ LookFrame look_frame_of(const LookEnvState &p_s) {
 	f.sky_clouds = p_s.sky_clouds;
 	f.sun_key = key;
 	f.post = p_s.post;
+	f.shader_params = p_s.shader_params;
 	return f;
 }
 

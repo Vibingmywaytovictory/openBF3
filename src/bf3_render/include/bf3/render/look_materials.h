@@ -151,6 +151,7 @@ public:
 	const std::vector<std::pair<std::string, std::string>> &failures() const { return failures_; }
 	void set_viewmodel_projection(bool p_viewmodel) { viewmodel_ = p_viewmodel; }
 	void set_shader_params(std::vector<LookShaderParam> p_params);
+	const std::shared_ptr<LookShaderParamSource> &shader_param_source() const { return shader_params_; }
 	LookStats stats() const { return stats_; }
 
 	struct GraphInfo;
@@ -172,7 +173,7 @@ private:
 
 	const core::LevelMount *mount_ = nullptr;
 	ShaderLookup shaders_;
-	std::vector<LookShaderParam> shader_params_;
+	std::shared_ptr<LookShaderParamSource> shader_params_;
 	std::map<std::string, std::optional<HeaderInfo>> headers_;
 	std::vector<std::string> texture_names_;
 	std::map<std::string, std::vector<std::string>> folders_;
@@ -190,6 +191,10 @@ struct NameRole {
 	uint8_t role = 0;
 	uint8_t quality = 0;
 };
+// SOURCE: notes R17-VE-post P9 and its checker: every shader declaring external_<name> for a ShaderParams entry of
+// the shared source reads that entry from a global vec4 uniform set every frame.
+void use_shader_param_globals(ProgramRequest &r_request, const std::shared_ptr<LookShaderParamSource> &p_source);
+
 std::optional<NameRole> suffix_role(std::string_view p_name);
 std::optional<NameRole> graph_role(std::string_view p_name);
 bool placeholder_texture(std::string_view p_name);
