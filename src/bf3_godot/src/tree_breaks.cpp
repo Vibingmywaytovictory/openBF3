@@ -253,16 +253,18 @@ void TreeBreaks::take(const bf3::host::PresentationFrame &p_frame, render::TreeF
 			? contacts - uint64_t(bf3::host::kMaxPresentedTreeContacts)
 			: 0u;
 	for (uint64_t i = std::max(contacts_taken_, held); i < contacts; ++i) {
-		contact(p_frame.tree_contacts[i % bf3::host::kMaxPresentedTreeContacts]);
+		contact(p_frame.tree_contacts[i % bf3::host::kMaxPresentedTreeContacts], r_forest);
 	}
 	contacts_taken_ = contacts;
 }
 
 // SOURCE: notes R17-VG-impact I1 and R17-VG-effects E1 with their checkers: a client tree's physics contact above
 // 0.1 m/s makes an impact, which on a tree with no live parts spawns CollisionEffect at the placement.
-// STAND-IN: only the own predicted vehicle's contacts reach a client's trees, and they do not bend it. Settle: client
-// bodies for other vehicles and debris, and the client impact's bend with a body (notes R13-VG-nodes N3).
-void TreeBreaks::contact(const bf3::host::PresentedTreeContact &p_contact) {
+// SOURCE: notes R13-VG-nodes N2 and N3 and their checker: every instance bends its subtree, stem nodes skipped
+// when a physics body came with the impact.
+// STAND-IN: only the own predicted vehicle's contacts reach a client's trees. Settle: client bodies for other
+// vehicles and debris.
+void TreeBreaks::contact(const bf3::host::PresentedTreeContact &p_contact, render::TreeForest &r_forest) {
 	const auto it = tree_of_object_.find(uint64_t(p_contact.object));
 	if (it == tree_of_object_.end() || trees_ == nullptr) {
 		return;
@@ -275,10 +277,14 @@ void TreeBreaks::contact(const bf3::host::PresentedTreeContact &p_contact) {
 	c.relative_speed = vec::length(p_contact.velocity);
 	c.mass = p_contact.mass;
 	c.reference_y = trees_->trees[t].transform.trans.y;
-	if (!gp::tree_collision_impact(c, data ? data->collision_impact_multiplier : 1.0f, true)) {
+	const std::optional<gp::TreeImpact> impact =
+			gp::tree_collision_impact(c, data ? data->collision_impact_multiplier : 1.0f, true);
+	if (!impact) {
 		return;
 	}
 	++stats_.collisions;
+	r_forest.bend_tree(t, impact->magnitude, impact->direction, true);
+	++stats_.bends;
 	if (!live_parts(t)) {
 		spawn(t, &gp::TreeEffects::collision, placement(t));
 	}

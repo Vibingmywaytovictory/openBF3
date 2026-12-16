@@ -78,7 +78,7 @@ private:
 
 	void apply(const bf3::net::TreeBreakWire &p_wire, bool p_replay, bf3::render::TreeForest &r_forest);
 	void restore(bf3::render::TreeForest &r_forest);
-	void contact(const bf3::host::PresentedTreeContact &p_contact);
+	void contact(const bf3::host::PresentedTreeContact &p_contact, bf3::render::TreeForest &r_forest);
 	Part *find(uint32_t p_object, uint32_t p_node);
 	bool live_parts(size_t p_tree) const;
 	const bf3::core::gameplay::TreeEffects *names(size_t p_tree) const;

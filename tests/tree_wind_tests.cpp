@@ -40,7 +40,7 @@ using render::TreeRig;
 
 namespace {
 
-std::shared_ptr<const TreeRig> chain_rig() {
+std::shared_ptr<const TreeRig> chain_rig(float p_ground = 0.0f) {
 	render::TreeRigData d;
 	d.parents = { -1, 0, 1, 2, 2 };
 	for (const Vec3 &offset :
@@ -57,6 +57,7 @@ std::shared_ptr<const TreeRig> chain_rig() {
 	d.wind_branch = 8.0f;
 	d.wind_branch_l2 = 8.0f;
 	d.joint_threshold = 0.45f;
+	d.ground = p_ground;
 	core::Result<TreeRig> rig = render::build_tree_rig(d);
 	REQUIRE(rig.ok());
 	return std::make_shared<const TreeRig>(std::move(*rig));
@@ -979,6 +980,58 @@ TEST_SUITE("render-trees-unit") {
 		const Vec3 last = forest.sim(1)->positions()[rig->stem_bones - 1];
 		CHECK(breaks.effects()[1].transform.trans.y < 0.0f);
 		CHECK(vec::length(vec::sub(breaks.effects()[1].transform.trans, vec::add(broken_at.trans, last))) < 0.5f);
+	}
+
+	// SOURCE: notes R15-VG-split S5 and its checker: the rebuild's ground clamps count at most 2 a step from the
+	// start, and only the GroundImpactEffect needs a tree with parts.
+	TEST_CASE("render.trees.unit: ground clamps count on an unbroken tree too, at most 2 a step") {
+		const std::shared_ptr<const TreeRig> grounded = chain_rig(10.0f);
+		render::TreeSim sim(grounded);
+		for (int k = 1; k <= 8; ++k) {
+			sim.step(Vec3{});
+			CHECK(sim.ground_clamps() == uint32_t(k));
+		}
+	}
+
+	// SOURCE: notes R13-VG-nodes N2 and N3, R17-VG-impact I1 and R17-VG-effects E1 with their checkers: a client
+	// tree's physics contact above 0.1 m/s bends its non-stem subtree and spawns CollisionEffect when intact.
+	TEST_CASE("render.trees.unit: a client tree takes a presented physics contact as a bend with a body and one "
+			  "collision splash") {
+		const std::shared_ptr<const TreeRig> rig = chain_rig();
+		render::LevelTrees trees;
+		trees.rigs = { rig };
+		core::level::LevelTransform at;
+		trees.trees = { render::TreePlacement{ 0, at } };
+		trees.objects = { 10 };
+		trees.breaks = { std::nullopt };
+		core::gameplay::TreeEffects names;
+		names.collision = "cs";
+		trees.effects = { names };
+		render::TreeForest forest(trees.rigs, trees.trees);
+		const render::TreeWind calm{};
+		forest.frame(render::kTreeStep, Vec3{}, calm);
+		REQUIRE(forest.sim(0) != nullptr);
+		godot_side::TreeBreaks breaks;
+		breaks.reset(&trees);
+		const std::vector<Vec3> before = forest.sim(0)->velocities();
+		host::PresentationFrame frame;
+		frame.valid = true;
+		frame.tree_contacts[0] = host::PresentedTreeContact{ 10, Vec3{ 0.0f, 1.0f, 0.0f }, Vec3{ 8.0f, 0.0f, 0.0f },
+			2000.0f };
+		frame.tree_contact_total = 1;
+		breaks.take(frame, forest);
+		const float share = render::kTreeBendShare * (rig->height[4] - rig->height[1] + 1.0f) /
+				forest.sim(0)->stiffness()[4];
+		const Vec3 want = vec::scale(Vec3{ 1.0f, 0.0f, 0.0f }, 4.0f * share);
+		REQUIRE(forest.sim(0)->velocities().size() == before.size());
+		for (size_t n = 1; n <= 3; ++n) {
+			CHECK(vec::length(vec::sub(forest.sim(0)->velocities()[n], before[n])) == 0.0f);
+		}
+		CHECK(vec::length(vec::sub(vec::sub(forest.sim(0)->velocities()[4], before[4]), want)) < 1e-4f);
+		CHECK(breaks.stats().collisions == 1);
+		CHECK(breaks.stats().bends == 1);
+		REQUIRE(breaks.effects().size() == 1);
+		CHECK(breaks.effects()[0].blueprint == "cs");
 	}
 
 	TEST_CASE("render.trees.unit: R13-VG-nodes' node states: a ripped piece hides and stops, an uprooted node 1 hides "

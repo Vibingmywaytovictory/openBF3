@@ -204,7 +204,6 @@ void TreeSim::break_stem(uint32_t p_node) {
 		return;
 	}
 	states_[p_node] |= kTreeNodePhysics | kTreeNodeFrozen;
-	broken_ = true;
 	stiffness_[p_node] = kTreeBreakStiffness;
 	scale_broken(p_node);
 	rigid_[p_node] = 1;
@@ -400,11 +399,9 @@ void TreeSim::step(const Vec3 &p_local_force, std::span<const TreeInfluence> p_i
 	if (!positions_.empty()) {
 		rebuild(0);
 	}
-	// INFERRED: the count starts at the tree's first stem break, as only a tree with parts reads it. Settle: the
-	// counter's reset traced (notes R15-VG-split S5).
-	if (broken_) {
-		ground_clamps_ += std::min(clamps_, kTreeGroundClampsPerStep);
-	}
+	// SOURCE: notes R15-VG-split S5 and its checker: the rebuild's ground clamps count at most 2 a step, and only
+	// the GroundImpactEffect needs a tree with parts.
+	ground_clamps_ += std::min(clamps_, kTreeGroundClampsPerStep);
 }
 
 void TreeSim::bone_offsets(std::vector<Transform> &r_offsets) const {
@@ -580,11 +577,12 @@ void TreeForest::drive_tree(size_t p_tree, uint32_t p_node, const Transform &p_f
 	}
 }
 
-// SOURCE: notes R13-VG-nodes N1 to N3: a client tree takes an impact at node 1 and bends its subtree.
+// SOURCE: notes R13-VG-nodes N1 to N3: a client tree takes an impact at node 1 and bends its subtree, stem nodes
+// skipped when a physics body came with the impact.
 // STAND-IN: a tree not set up when hit is not set up for it. Settle: a set-up on hit in the forest's budget.
-void TreeForest::bend_tree(size_t p_tree, float p_magnitude, const Vec3 &p_direction) {
+void TreeForest::bend_tree(size_t p_tree, float p_magnitude, const Vec3 &p_direction, bool p_with_body) {
 	if (p_tree < trees_.size() && states_[p_tree].sim != nullptr) {
-		states_[p_tree].sim->bend(1, p_magnitude, p_direction, false);
+		states_[p_tree].sim->bend(1, p_magnitude, p_direction, p_with_body);
 	}
 }
 
