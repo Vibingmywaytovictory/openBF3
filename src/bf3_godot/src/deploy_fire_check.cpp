@@ -31,7 +31,8 @@ std::string fire_seconds(double p_seconds) {
 
 }
 
-SightPixels sight_pixels(const godot::Image &p_frame, std::span<const SightMark> p_marks) {
+SightPixels sight_pixels(
+		const godot::Image &p_frame, std::span<const SightMark> p_marks, const godot::Image *p_idle) {
 	SightPixels out;
 	SightMark ring;
 	const int32_t w = p_frame.get_width(), h = p_frame.get_height();
@@ -130,6 +131,22 @@ SightPixels sight_pixels(const godot::Image &p_frame, std::span<const SightMark>
 		out.shade_r90 = r90;
 		out.shade_r10 = r10;
 		out.shade_fade_px = r90 >= 0.0f && r10 >= 0.0f ? r10 - r90 : -1.0f;
+		if (p_idle != nullptr) {
+			const int32_t bw = p_idle->get_width(), bh = p_idle->get_height();
+			const float cx = float(bw) * 0.5f + ring.centre.x, cy = float(bh) * 0.5f + ring.centre.y;
+			const float reach = ring.outer_px + kDeployFireRingPx;
+			for (int32_t y = std::max(0, int32_t(cy - reach)); y <= std::min(bh - 1, int32_t(cy + reach));
+					y += 2) {
+				for (int32_t x = std::max(0, int32_t(cx - reach)); x <= std::min(bw - 1, int32_t(cx + reach));
+						x += 2) {
+					if (std::hypot(float(x) + 0.5f - cx, float(y) + 0.5f - cy) <
+							ring.inner_px - kDeployFireEdgePx) {
+						++out.base_inside;
+						out.base_inside_dark += dark(p_idle->get_pixel(x, y)) ? 1u : 0u;
+					}
+				}
+			}
+		}
 	}
 	return out;
 }
@@ -320,6 +337,7 @@ void DeployCheck::fire(
 			const bool ready = !p_st.primary_unlock.empty() && p_st.vm_unlock == p_st.primary_unlock;
 			if ((ready && in >= kDeployCheckSpawnEndSeconds) || in >= kDeployFireViewmodelSeconds) {
 				fire_vm_wait_s_ = in;
+				fire_idle_frame_ = p_io.frame ? p_io.frame() : godot::Ref<godot::Image>();
 				shot(p_io, "fire_" + name + "_idle", p_now_s);
 				fire_mark_ = p_st;
 				fire_action_seen_ = fire_procedural_seen_ = fire_extra_seen_ = fire_shot_taken_ = fire_bolt_seen_ =
@@ -510,7 +528,9 @@ void DeployCheck::fire_accessories(
 			fire_ads_ = p_st;
 			if (fire_steady_ || in >= kDeployFireAdsSeconds) {
 				const godot::Ref<godot::Image> frame = p_io.frame ? p_io.frame() : godot::Ref<godot::Image>();
-				fire_sight_pixels_ = frame.is_valid() ? sight_pixels(**frame, p_st.vm_sight_marks) : SightPixels{};
+				const godot::Image *idle = fire_idle_frame_.is_valid() ? fire_idle_frame_.ptr() : nullptr;
+				fire_sight_pixels_ =
+						frame.is_valid() ? sight_pixels(**frame, p_st.vm_sight_marks, idle) : SightPixels{};
 				shot(p_io, "fire_" + cls + "_ads", p_now_s);
 				p_io.hold_zoom(false);
 				fire_next(42, p_now_s);
@@ -583,22 +603,31 @@ void DeployCheck::fire_accessory_rows(const DeployCheckState &p_st) {
 	const bool reticle_drawn = px.reticle_mesh.empty() || px.tinted >= kDeployFireReticlePixels;
 	const bool housing = px.surround && !fire_ads_.vm_optic_hides_weapon;
 	const bool housing_lit = share(px.ring_black, px.ring) < kDeployFireHousingBlackShare;
+	// WHY: the fade's midpoint is relative to the measured ring radii; a fixed pixel midpoint failed a clear lens by
+	// 2 px when a dark spawn's radial scene brightness moved the 0.10 crossing.
+	const float fade_mid = 0.5f * (px.shade_r90 + px.shade_r10);
 	const bool faded_out_on_ring =
-			px.shade_r10 >= (px.inner_px + px.outer_px) * 0.5f && px.shade_r10 <= px.outer_px + kDeployFireEdgePx;
+			px.shade_r90 >= 0.0f && px.shade_r10 > px.shade_r90 &&
+			px.shade_r10 <= px.outer_px + kDeployFireEdgePx &&
+			fade_mid >= px.inner_px - kDeployFireEdgePx && fade_mid <= px.outer_px + kDeployFireEdgePx;
 	const bool fade_placed = housing ? px.shade_r10 < 0.0f || faded_out_on_ring : faded_out_on_ring;
+	const float inside_dark = share(px.inside_dark, px.inside);
+	const float idle_dark = share(px.base_inside_dark, px.base_inside);
+	const bool inside_clear = px.inside > 0 && px.base_inside > 0 &&
+			inside_dark <= idle_dark + kDeployFireInsideDarkMargin;
 	const bool surround_drawn = !px.surround ||
 			(fade_placed && (housing ? housing_lit : share(px.ring_dark, px.ring) >= kDeployFireDarkShare) &&
-					share(px.inside_dark, px.inside) < 0.5f);
-	char drawn_px[512];
+					inside_clear);
+	char drawn_px[768];
 	std::snprintf(drawn_px, sizeof(drawn_px),
 			"; drawn (%s): reticle %s %zu tinted of %zu px within its %.1f px disc; surround %s r %.1f..%.1f px: "
 			"shade 0.9 of the clear lens at r %.1f, %.2f at r %.1f; outer half %zu of %zu dark, ring outside %zu of "
-			"%zu dark, inside %zu of %zu dark",
+			"%zu dark, inside %zu of %zu dark, idle inside %zu of %zu dark, margin %.2f",
 			fire_steady_ ? "steady sight" : "sight still moving",
 			px.reticle_mesh.empty() ? "none" : px.reticle_mesh.c_str(), px.tinted, px.disc, double(px.reticle_px),
 			px.surround ? "multiply" : "none", double(px.inner_px), double(px.outer_px), double(px.shade_r90),
 			double(kDeployFireDarkMax), double(px.shade_r10), px.band_dark, px.band, px.ring_dark, px.ring,
-			px.inside_dark, px.inside);
+			px.inside_dark, px.inside, px.base_inside_dark, px.base_inside, double(kDeployFireInsideDarkMargin));
 	row(name + ".sight_picture",
 			!optic.empty() && drawn(fire_ads_.vm_attached, optic) && fire_ads_.vm_sight &&
 					fire_ads_.vm_sight_px.length() <= kDeployFireSightPx && surfaces.reticles > 0 &&

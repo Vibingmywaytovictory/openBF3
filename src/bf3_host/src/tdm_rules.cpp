@@ -1604,7 +1604,11 @@ size_t TdmRules::choose_spawn(uint8_t p_slot, std::span<const sim::SpawnPoint> p
 	q.friendly_block_count = m.tuning->friendly_block_count;
 	q.friendly_block_ticks = ticks_of(m.tuning->friendly_block_s);
 	q.tick = p_tick;
-	q.seed = sim::weapons::splitmix64(m.match_seed ^ uint64_t(p_slot) ^ (uint64_t(p_tick) << 8));
+	// WHY: the deploy scope test pins a spawn seed; the fixed pick omits the tick so a load-time tick shift cannot
+	// move the spawn point and break the row's repeatability.
+	q.seed = m.config.spawn_seed != 0
+			? sim::weapons::splitmix64(m.config.spawn_seed ^ uint64_t(p_slot))
+			: sim::weapons::splitmix64(m.match_seed ^ uint64_t(p_slot) ^ (uint64_t(p_tick) << 8));
 	q.max_los_rays = m.tuning->spawn_los_rays;
 	q.world = &p_view.world();
 	q.safe_distance = m.tuning->spawn_safe_distance_m;

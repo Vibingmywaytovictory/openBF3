@@ -104,6 +104,7 @@ struct MatchRulesConfig {
 	bool hold_level_end = false;
 	sim::logic::ConquestOptions conquest;
 	bool only_squad_leader_spawn = false;
+	uint64_t spawn_seed = 0;
 };
 
 struct RulesOrder {

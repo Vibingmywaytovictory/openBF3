@@ -625,6 +625,11 @@ bool Bf3LevelSession::tdm_rules(host::ServerRules &r_rules) const {
 	r_rules.respawn_s = g.respawn_s;
 	r_rules.dev_commands = true;
 	r_rules.seed = seed_;
+	// WHY: the scope phase's baseSpawn row picks a random spawn point and w61's sniper sight picture failed 2 of 4
+	// runs; a fixed spawn seed pins the point so the row is repeatable while its gates stay scene-relative.
+	if (const std::string pin = user_arg_value("deploy-spawn-seed"); !pin.empty()) {
+		r_rules.spawn_seed = uint64_t(std::strtoull(pin.c_str(), nullptr, 10));
+	}
 	r_rules.ai_debug = ai_debug_channel_;
 	return true;
 }

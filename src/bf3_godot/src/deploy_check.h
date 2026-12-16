@@ -96,6 +96,9 @@ inline constexpr size_t kDeployFireReticlePixels = 3;
 inline constexpr float kDeployFireTintFloor = 0.25f;
 inline constexpr float kDeployFireTintDominance = 1.5f;
 inline constexpr float kDeployFireDarkMax = 0.1f;
+// WHY: the Metro look leaves dark spawn views; compare the lens interior against the same spawn's idle frame, with a
+// 0.25 share-point margin, so a clear dark lens passes while a blacked-out lens (share above idle + margin) fails.
+inline constexpr float kDeployFireInsideDarkMargin = 0.25f;
 inline constexpr float kDeployFireBlackMax = 1.5f / 255.0f;
 inline constexpr float kDeployFireHousingBlackShare = 0.5f;
 inline constexpr size_t kDeployFireShadeBins = 50;
@@ -118,6 +121,7 @@ struct SightPixels {
 	size_t band = 0, band_dark = 0;
 	size_t ring = 0, ring_dark = 0, ring_black = 0;
 	size_t inside = 0, inside_dark = 0;
+	size_t base_inside = 0, base_inside_dark = 0;
 	bool surround_vertex_colour = false;
 	float surround_colour_inner = 1.0f, surround_colour_outer = 1.0f;
 	std::array<float, kDeployFireShadeBins> shade_profile{};
@@ -346,6 +350,7 @@ private:
 	uint32_t fire_optic_expected_ = 0;
 	DeployCheckState fire_ads_;
 	DeployCheckState fire_hip_;
+	godot::Ref<godot::Image> fire_idle_frame_;
 	SightPixels fire_sight_pixels_;
 	bool fire_steady_ = false;
 	bool fire_extra_requested_ = false;
@@ -361,7 +366,8 @@ private:
 void fill_deploy_fire_state(DeployCheckState &r_state, GameState &r_game, const bf3::host::PresentationFrame &p_frame,
 		const bf3::host::SharedLevel *p_level, const bf3::host::ClientSession *p_extra, const godot::Camera3D *p_eye);
 
-SightPixels sight_pixels(const godot::Image &p_frame, std::span<const SightMark> p_marks);
+SightPixels sight_pixels(
+		const godot::Image &p_frame, std::span<const SightMark> p_marks, const godot::Image *p_idle = nullptr);
 
 void fill_deploy_optic_state(DeployCheckState &r_state, const bf3::host::LoadoutCatalog *p_catalog, uint8_t p_team);
 

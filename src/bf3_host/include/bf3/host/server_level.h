@@ -80,6 +80,7 @@ struct ServerRules {
 	double respawn_s = 5.0;
 	bool dev_commands = false;
 	uint64_t seed = 1;
+	uint64_t spawn_seed = 0;
 	uint32_t max_rewind_ticks = kDefaultMaxRewindTicks;
 	bool infinite_magazine = false;
 	bool ghost_scope = true;
