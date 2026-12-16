@@ -59,6 +59,7 @@ struct ViewmodelFrame {
 struct SightSurfaces {
 	size_t reticles = 0;
 	size_t reticles_textured = 0;
+	size_t reticle_programs = 0;
 	size_t lenses = 0;
 	size_t lens_programs = 0;
 };

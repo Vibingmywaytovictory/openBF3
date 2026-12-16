@@ -293,6 +293,7 @@ struct SightAudit {
 	size_t clear_vertices = 0, clear_kept = 0, marks = 0, marks_dark = 0, mixed = 0, mixed_agree = 0;
 	size_t sights = 0, textured = 0, roles = 0, single = 0, single_kept = 0;
 	size_t multiply_slots = 0, faded_rings = 0;
+	size_t unlit_programs = 0;
 	std::vector<std::string> undecoded;
 	std::vector<std::string> dark_housings;
 };
@@ -361,6 +362,7 @@ SightAudit audit_sight(const render::ViewmodelSet &p_set, const core::LevelMount
 				continue;
 			}
 			++out.sights;
+			out.unlit_programs += look.program && look.program->graph ? 1u : 0u;
 			out.multiply_slots += look.blend_mode == render::ViewmodelBlend::Multiply ? 1u : 0u;
 			const render::PreparedTexture *t = p_set.texture(look.color_texture, look.color_role);
 			out.textured += !look.color_texture.empty() && t != nullptr ? 1u : 0u;
@@ -394,6 +396,9 @@ void check_sight(const SightAudit &p_a, const std::string &p_optic) {
 	CHECK_MESSAGE(p_a.single > 0, p_optic, ": no sight texture stored with one level");
 	CHECK_MESSAGE(p_a.single_kept == p_a.single, p_optic, ": ", p_a.single_kept, " of ", p_a.single,
 			" sight textures stored with one level are drawn from it alone");
+	// SOURCE: notes R17-EN-forward-programs F8 and its checker: unlit reticles are unlit forward shaders.
+	CHECK_MESSAGE(p_a.unlit_programs == p_a.sights, p_optic, ": ", p_a.unlit_programs, " of ", p_a.sights,
+			" unlit reticle surfaces draw their own forward program");
 }
 
 std::array<uint32_t, host::kLoadoutAccessories> m16_acog_foregrip_suppressor(const host::LoadoutItem &p_m16) {
@@ -1406,6 +1411,55 @@ TEST_SUITE("render-catalog-accessories-1p") {
 			CHECK_MESSAGE(lens_shaders.count(lens) == 1, lens, " draws no forward program");
 		}
 		CHECK(lens_programs == lens_slots);
+		// SOURCE: notes R17-EN-forward-programs F8 and its checker: reticles (scope_hud, scope_hud_preset) are unlit
+		// forward shaders whose colour is texture x material constants only (x fade); no lighting input is read.
+		std::set<std::string> reticle_shaders;
+		size_t reticle_slots = 0, reticle_programs = 0;
+		for (const OpticLoad &l : loads) {
+			const render::ViewmodelItem &vm = l.set->items[0];
+			std::vector<std::pair<const render::ViewmodelPart *, const std::vector<render::ViewmodelSlotLook> *>> parts{
+				{ &vm.weapon, &vm.weapon_looks }
+			};
+			for (const render::ViewmodelAttachment &a : vm.attachments) {
+				parts.emplace_back(&a.part, &a.looks);
+			}
+			for (const auto &[part, looks] : parts) {
+				for (size_t i = 0; i < looks->size() && i < part->materials.slots.size(); ++i) {
+					const render::ViewmodelSlotLook &look = (*looks)[i];
+					if (!look.blend || !look.unlit) {
+						continue;
+					}
+					++reticle_slots;
+					const std::string shader = core::to_lower_ascii(part->materials.slots[i].shader);
+					if (!look.program || !look.program->graph) {
+						FAIL_CHECK(l.item->accessory_unlocks[0][l.index], " ", part->mesh, " slot ", i, " (", shader,
+								") keeps the unlit Stand-in material");
+						continue;
+					}
+					++reticle_programs;
+					reticle_shaders.insert(shader);
+					const std::string &code = look.program->graph->translated.code;
+					const char *blend = look.blend_mode == render::ViewmodelBlend::Multiply	 ? "blend_mul"
+							: look.blend_mode == render::ViewmodelBlend::Add				 ? "blend_add"
+																							 : "blend_premul_alpha";
+					for (const char *needle : { blend, "unshaded", "fog_disabled", "uniform float fov_override",
+									"uniform float z_clip_scale" }) {
+						CHECK_MESSAGE(code.find(needle) != std::string::npos, shader, " lacks ", needle);
+					}
+					for (const char *forbidden : { "bf3_sky_envmap", "bf3_hemisphere", "bf3_object_probe" }) {
+						CHECK_MESSAGE(code.find(forbidden) == std::string::npos, shader, " reads ", forbidden);
+					}
+				}
+			}
+		}
+		std::string reticle_list;
+		for (const std::string &s : reticle_shaders) {
+			reticle_list += " " + s;
+		}
+		MESSAGE(reticle_programs, " of ", reticle_slots, " unlit blended 1p slots draw their forward program:",
+				reticle_list);
+		CHECK(reticle_slots > 0);
+		CHECK(reticle_programs == reticle_slots);
 		std::string housings;
 		for (const std::string &h : dark_housings) {
 			housings += " " + h;

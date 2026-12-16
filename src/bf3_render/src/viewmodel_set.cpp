@@ -1207,11 +1207,12 @@ core::Result<std::unique_ptr<ViewmodelSet>> load_viewmodel_set(ViewmodelSources 
 					}
 					// INFERRED: a blended slot without a normal map is unlit. Settle: its program translated.
 					out[i].unlit = !lm.normal.has_value();
-					// SOURCE: notes R17-EN-forward-programs F9, F3 and checker C15: scope lenses are glass-family
-					// forward shaders, lit by their probe record and the sky envmap.
-					// INFERRED: the first-person list binds the main list's outdoor block and fade.
-					// Settle: notes R17-EN-forward-params checker C2, worldFgTransparent's copy followed.
-					if (!out[i].unlit && lm.graph && lm.shader_transparent) {
+					// SOURCE: notes R17-EN-forward-programs F8, F9 and F3 with their checkers: scope lenses are
+					// glass-family forward shaders; reticles (scope_hud, scope_hud_preset) are unlit forward shaders.
+
+					// INFERRED: the first-person list binds the main list's outdoor block and fade. Settle: its copy
+					// read (notes R17-EN-forward-params checker C2).
+					if (lm.graph && lm.shader_transparent) {
 						out[i].program = std::make_shared<const LookMaterial>(lm);
 					}
 					if (out[i].unlit) {

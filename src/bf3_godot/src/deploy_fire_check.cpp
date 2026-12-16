@@ -595,9 +595,10 @@ void DeployCheck::fire_accessory_rows(const DeployCheckState &p_st) {
 	char sight[256];
 	std::snprintf(sight, sizeof(sight),
 			"; sight centre %s (%.1f, %.1f) px from the screen centre, %zu of %zu unlit reticle surfaces textured, %zu "
-			"lit lens surfaces draw their forward program, %zu Godot's lighting",
+			"draw their forward program, %zu lit lens surfaces draw their forward program, %zu Godot's lighting",
 			fire_ads_.vm_sight ? "at" : "not found,", double(fire_ads_.vm_sight_px.x), double(fire_ads_.vm_sight_px.y),
-			surfaces.reticles_textured, surfaces.reticles, surfaces.lens_programs, surfaces.lenses);
+			surfaces.reticles_textured, surfaces.reticles, surfaces.reticle_programs, surfaces.lens_programs,
+			surfaces.lenses);
 	const SightPixels &px = fire_sight_pixels_;
 	const auto share = [](size_t p_n, size_t p_of) { return p_of == 0 ? 0.0f : float(p_n) / float(p_of); };
 	const bool reticle_drawn = px.reticle_mesh.empty() || px.tinted >= kDeployFireReticlePixels;
@@ -631,7 +632,8 @@ void DeployCheck::fire_accessory_rows(const DeployCheckState &p_st) {
 	row(name + ".sight_picture",
 			!optic.empty() && drawn(fire_ads_.vm_attached, optic) && fire_ads_.vm_sight &&
 					fire_ads_.vm_sight_px.length() <= kDeployFireSightPx && surfaces.reticles > 0 &&
-					surfaces.reticles_textured == surfaces.reticles && surfaces.lenses == 0 &&
+					surfaces.reticles_textured == surfaces.reticles &&
+					surfaces.reticle_programs == surfaces.reticles && surfaces.lenses == 0 &&
 					(!px.reticle_mesh.empty() || px.surround) && reticle_drawn && surround_drawn,
 			"optic " + (optic.empty() ? std::string("not picked") : optic) +
 					" at ADS: " + joined(fire_ads_.vm_attached) + sight + drawn_px + "; " + fire_ads_.vm_pose);

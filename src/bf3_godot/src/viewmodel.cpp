@@ -156,33 +156,50 @@ ViewmodelLightNodes Bf3Viewmodel::light_nodes() const {
 	return out;
 }
 
+// SOURCE: notes R17-EN-forward-programs F8, F9 and F3 with their checkers: a lens is a lit glass-family forward
+// shader, a reticle an unlit blended surface (scope_hud, scope_hud_preset) on its own forward program.
 SightSurfaces Bf3Viewmodel::sight_surfaces() const {
 	SightSurfaces out;
-	if (item_ < 0 || size_t(item_) >= items_.size()) {
+	if (item_ < 0 || size_t(item_) >= items_.size() || set_ == nullptr) {
 		return out;
 	}
 	const ItemNodes &n = items_[size_t(item_)];
-	const std::optional<bf3::render::ViewmodelSight> &s = n.item->sight;
-	for (size_t a = 0; a < n.attachments.size(); ++a) {
+	const std::optional<bf3::render::ViewmodelSight> &sight = n.item->sight;
+	for (size_t a = 0; a < n.attachments.size() && a < n.item->attachments.size(); ++a) {
 		const MeshInstance3D *mesh = n.attachments[a].mesh;
 		if (!mesh->is_visible() || mesh->get_mesh().is_null()) {
 			continue;
 		}
-		for (int32_t i = 0; i < mesh->get_mesh()->get_surface_count(); ++i) {
-			if (draws_forward_program(mesh->get_active_material(i))) {
-				++out.lens_programs;
+		const bf3::render::ViewmodelAttachment &at = n.item->attachments[a];
+		for (int32_t i = 0; i < mesh->get_mesh()->get_surface_count() &&
+				size_t(i) < at.part.prepared.surfaces.size();
+				++i) {
+			const size_t slot = at.part.prepared.surfaces[size_t(i)].material_index;
+			if (slot >= at.looks.size() || slot >= at.part.materials.slots.size()) {
 				continue;
 			}
-			const Ref<StandardMaterial3D> m = mesh->get_active_material(i);
-			if (m.is_null() || m->get_transparency() != BaseMaterial3D::TRANSPARENCY_ALPHA) {
+			const bf3::render::ViewmodelSlotLook &look = at.looks[slot];
+			if (!look.blend) {
 				continue;
 			}
-			const bool textured = m->get_texture(BaseMaterial3D::TEXTURE_ALBEDO).is_valid();
-			if (m->get_shading_mode() != BaseMaterial3D::SHADING_MODE_UNSHADED) {
-				++out.lenses;
-			} else if (s && s->attachment == a) {
+			if (look.unlit) {
+				if (!sight || sight->attachment != a) {
+					continue;
+				}
 				++out.reticles;
+				bool textured = !look.color_texture.empty() &&
+						set_->texture(look.color_texture, look.color_role) != nullptr;
+				const std::string diffuse = at.part.materials.slots[slot].texture("Diffuse");
+				textured = textured ||
+						(!diffuse.empty() && set_->texture(diffuse, bf3::render::TextureRole::Color) != nullptr);
 				out.reticles_textured += textured ? 1u : 0u;
+				out.reticle_programs += look.program && look.program->graph ? 1u : 0u;
+				continue;
+			}
+			if (look.program && look.program->graph) {
+				++out.lens_programs;
+			} else {
+				++out.lenses;
 			}
 		}
 	}
@@ -258,7 +275,11 @@ std::vector<SightMark> Bf3Viewmodel::sight_marks(const Camera3D *p_camera) const
 			const bool colours = sf.colors.size() >= 4 * sf.vertex_count();
 			const Ref<BaseMaterial3D> mat =
 					one_to_one ? Ref<BaseMaterial3D>(drawn->surface_get_material(int32_t(si))) : Ref<BaseMaterial3D>();
-			m.vertex_colour = colours && mat.is_valid() && mat->get_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR);
+			const bool program_colour = at.looks[sf.material_index].program &&
+					at.looks[sf.material_index].program->graph &&
+					at.looks[sf.material_index].program->graph->translated.code.find("COLOR.") != std::string::npos;
+			m.vertex_colour = colours &&
+					((mat.is_valid() && mat->get_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR)) || program_colour);
 			for (size_t k = 0; k < sf.vertex_count(); ++k) {
 				const Vector3 v =
 						xform.xform(Vector3(sf.positions[3 * k], sf.positions[3 * k + 1], sf.positions[3 * k + 2]));
@@ -412,8 +433,8 @@ MeshInstance3D *make_part_mesh(Skeleton3D *p_skeleton, const bf3::render::Viewmo
 						m = make_slot_look_material(*r_textures.looks, slot, !p_s.tangents.empty(), find_texture, lit);
 					}
 					if (m.is_null() && look != nullptr && look->blend) {
-						// STAND-IN: an unlit blended slot (reticle) draws Godot's unshaded material, a lit one whose
-						// program refuses Godot's lighting. Settle: those weapon programs translated and drawn.
+						// STAND-IN: a blended slot whose program did not translate draws Godot's material.
+						// Settle: its weapon program translated and drawn.
 						const Ref<StandardMaterial3D> blended =
 								make_standard_material(slot, !p_s.tangents.empty(), find_texture, options);
 						if (look->alpha_test) {
