@@ -16,7 +16,7 @@
 
 namespace bf3::fx {
 
-inline constexpr uint32_t kFxBlobFormatVersion = 1;
+inline constexpr uint32_t kFxBlobFormatVersion = 2;
 inline constexpr uint32_t kFxDepsFormatVersion = 1;
 
 inline constexpr uint32_t kFxConverterVersion = 1;

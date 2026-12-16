@@ -805,4 +805,74 @@ TEST_CASE("sim: G8 determinism on 1, 2 and 8 lanes and two partitions, with a sa
 	CHECK(one.stats.live_particles <= cfg.max_particles);
 }
 
+TEST_CASE("effect environment visibility: lifetime, cull distance and angle curves") {
+	EffectComponentDef c;
+	c.kind = ComponentKind::VisualEnvironment;
+	c.cull_distance = 10.0f;
+	c.lifetime = 1.0f;
+	c.lifetime_curve = { 0, 0, -1, 1 };
+	c.cull_distance_curve = { 0, -1, 0, 1 };
+	c.cull_angle_curve = { 0, 0, 0, 1 };
+	const FxView at{ { 0, 0, 0 }, { 0, 0, 1 } };
+	CHECK(near(effect_environment_visibility(c, 0.0f, { 0, 0, 0 }, at), 1.0f));
+	CHECK(near(effect_environment_visibility(c, 0.5f, { 0, 0, 0 }, at), 0.5f));
+	CHECK(effect_environment_visibility(c, 1.0f, { 0, 0, 0 }, at) == 0.0f);
+	CHECK(effect_environment_visibility(c, 2.0f, { 0, 0, 0 }, at) == 0.0f);
+	CHECK(near(effect_environment_visibility(c, 0.0f, { 5, 0, 0 }, at), 0.75f));
+	CHECK(effect_environment_visibility(c, 0.0f, { 10, 0, 0 }, at) == 0.0f);
+	CHECK(effect_environment_visibility(c, 0.0f, { 20, 0, 0 }, at) == 0.0f);
+	c.cull_angle_curve = { 0, 0, -2.0f, 1.0f };
+	CHECK(near(effect_environment_visibility(c, 0.0f, { 0, 0, 5 }, at), 1.0f));
+	CHECK(effect_environment_visibility(c, 0.0f, { 0, 5, 0 }, at) == 0.0f);
+	CHECK(effect_environment_visibility(c, 0.0f, { 0, 0, -5 }, at) == 0.0f);
+	EffectComponentDef fire;
+	fire.kind = ComponentKind::VisualEnvironment;
+	fire.lifetime = -1.0f;
+	fire.cull_distance = 10.0f;
+	fire.cull_distance_curve = { 0, -1, 0, 1 };
+	fire.cull_angle_curve = { 0, 0, 0, 1 };
+	CHECK(near(effect_environment_visibility(fire, 1000.0f, { 5, 0, 0 }, at), 0.75f));
+	CHECK(effect_environment_visibility(fire, 0.0f, { 10, 0, 0 }, at) == 0.0f);
+}
+
+TEST_CASE("effect environment visibility: FxWorld reports live components and SampleOnStartOnly holds its start sample") {
+	for (const bool sample : { false, true }) {
+		auto def = std::make_shared<EffectDef>();
+		def->name = "fx/test/ve_fire";
+		EffectComponentDef c;
+		c.kind = ComponentKind::VisualEnvironment;
+		c.asset = "fx/visualenviroments/test/ve_fire_screenintensity";
+		c.lifetime = -1.0f;
+		c.cull_distance = 10.0f;
+		c.cull_distance_curve = { 0, -1, 0, 1 };
+		c.cull_angle_curve = { 0, 0, 0, 1 };
+		c.sample_on_start_only = sample;
+		def->components.push_back(c);
+		FxWorld world;
+		EffectStart start;
+		start.tier = kTierHigh;
+		start.seed = 1;
+		const auto handle = world.start(def, start);
+		REQUIRE(handle.ok());
+		const FxView near_view{ { 0, 0, 1 }, { 0, 0, -1 } };
+		const FxView far_view{ { 0, 0, 100 }, { 0, 0, -1 } };
+		world.begin_frame(0.1f, near_view);
+		world.begin_step();
+		const std::vector<EffectEnvironmentVisibility> near_list = world.active_effect_environments(near_view);
+		REQUIRE(near_list.size() == 1);
+		CHECK(near_list[0].source == "fx/test/ve_fire");
+		CHECK(near_list[0].environment == "fx/visualenviroments/test/ve_fire_screenintensity");
+		CHECK(near(near_list[0].visibility, 0.99f, 1e-3f));
+		world.begin_frame(0.1f, far_view);
+		world.begin_step();
+		const std::vector<EffectEnvironmentVisibility> far_list = world.active_effect_environments(far_view);
+		if (sample) {
+			REQUIRE(far_list.size() == 1);
+			CHECK(near(far_list[0].visibility, 0.99f, 1e-3f));
+		} else {
+			CHECK(far_list.empty());
+		}
+	}
+}
+
 }

@@ -218,6 +218,11 @@ struct EffectComponentDef {
 	float spawn_probability = 1;
 	float start_delay = 0;
 	float cull_distance = 0;
+	float lifetime = -1;
+	Vec4 lifetime_curve{ 0, 0, 0, 1 };
+	Vec4 cull_distance_curve{ 0, 0, 0, 1 };
+	Vec4 cull_angle_curve{ 0, 0, 0, 1 };
+	bool sample_on_start_only = false;
 	uint8_t tiers = kTierAll;
 
 	uint16_t max_instance_count = 1;

@@ -124,6 +124,15 @@ struct FxEvent {
 	Transform transform;
 };
 
+struct EffectEnvironmentVisibility {
+	std::string source;
+	std::string environment;
+	float visibility = 0.0f;
+};
+
+float effect_environment_visibility(const EffectComponentDef &p_component, float p_age, const Vec3 &p_position,
+		const FxView &p_view);
+
 inline bool fx_component_selected(const EffectDef &p_def, uint32_t p_component, uint64_t p_start_seed, uint8_t p_tier) {
 	if (p_component >= p_def.components.size()) {
 		return false;
@@ -167,6 +176,9 @@ public:
 	const FxWorldConfig &config() const;
 	// WHY: the look needs the count of every live effect blueprint whichever path (triggers, placed, handles) started it.
 	std::map<std::string, uint32_t> active_effect_blueprints() const;
+	// WHY: effect-spawned visual environments blend at the maximum visibility of their live started components, relative
+	// to the camera; a source absent from the result is not visible.
+	std::vector<EffectEnvironmentVisibility> active_effect_environments(const FxView &p_view) const;
 
 private:
 	struct Impl;

@@ -320,6 +320,11 @@ void io_effect(IO &io, EffectDef &d) {
 		io.f32(r_c.spawn_probability);
 		io.f32(r_c.start_delay);
 		io.f32(r_c.cull_distance);
+		io.f32(r_c.lifetime);
+		io_vec4(io, r_c.lifetime_curve);
+		io_vec4(io, r_c.cull_distance_curve);
+		io_vec4(io, r_c.cull_angle_curve);
+		io.boolean(r_c.sample_on_start_only);
 		io.u8(r_c.tiers);
 		io.u16(r_c.max_instance_count);
 		io.boolean(r_c.reset_instance_when_started);

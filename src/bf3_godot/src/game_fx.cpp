@@ -836,6 +836,10 @@ std::map<std::string, uint32_t> Bf3GameFx::active_effect_blueprints() const {
 	return impl_->world ? impl_->world->active_effect_blueprints() : std::map<std::string, uint32_t>{};
 }
 
+std::vector<fx::EffectEnvironmentVisibility> Bf3GameFx::active_effect_environments(const fx::FxView &p_view) const {
+	return impl_->world ? impl_->world->active_effect_environments(p_view) : std::vector<fx::EffectEnvironmentVisibility>{};
+}
+
 void Bf3GameFx::move_effect(fx::EffectHandle p_effect, const fx::Transform &p_transform, const fx::Vec3 &p_velocity) {
 	if (impl_->world) {
 		impl_->world->set_transform(p_effect, p_transform, p_velocity);

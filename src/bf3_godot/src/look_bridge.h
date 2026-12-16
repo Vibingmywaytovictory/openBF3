@@ -2,6 +2,7 @@
 
 #include "look_screen_pass.h"
 
+#include "bf3/fx/simulator.h"
 #include "bf3/render/level_scene.h"
 #include "bf3/render/view_cull.h"
 
@@ -56,8 +57,8 @@ public:
 	void cut();
 	void set_logic_environment(uint32_t p_node, std::string_view p_name, float p_weight);
 	void set_area_drive(std::string_view p_name, std::optional<float> p_visibility, bool p_excluded);
-	void set_effect_environment(std::string_view p_source, uint32_t p_instances);
-	void sync_effect_environments(const std::map<std::string, uint32_t> &p_active);
+	void set_effect_environment(std::string_view p_source, std::string_view p_environment, float p_visibility);
+	void sync_effect_environments(const std::vector<bf3::fx::EffectEnvironmentVisibility> &p_active);
 	float view_distance(float p_unset) const;
 	void hide_screen_pass(bool p_hidden) { screen_pass_.set_hidden(p_hidden); }
 	void set_screen_grain_off(bool p_off) { screen_pass_.set_grain_off(p_off); }
@@ -105,7 +106,7 @@ private:
 	std::vector<bf3::render::LookLogicWeight> logic_;
 	std::vector<uint32_t> logic_nodes_;
 	std::vector<bf3::render::LookAreaDrive> area_drives_;
-	std::map<std::string, uint32_t> effect_instances_;
+	std::map<std::pair<std::string, std::string>, float> effect_weights_;
 	std::vector<size_t> effect_shown_;
 	std::string envmap_shown_;
 	float envmap_scale_shown_ = -1.0f;

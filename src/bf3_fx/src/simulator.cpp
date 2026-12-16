@@ -170,6 +170,70 @@ Vec4 eval_one(const EmitterDef &p_e, const EvaluatorDef &p_ev, uint32_t p_slot, 
 	return p_defaults;
 }
 
+// INFERRED: the curve Vec4 is (x, y, z, w) = (t^3, t^2, t, 1) clamped to [0, 1]; fire's constant 1, fire's 1 - t^2
+// and the sand/blast curves ending near 0 at t = 1 support it. Settle: the analyst's read of the curve evaluator.
+float environment_curve(const Vec4 &p_c, float p_t) {
+	const float v = ((p_c.x * p_t + p_c.y) * p_t + p_c.z) * p_t + p_c.w;
+	return std::isfinite(v) ? clampf(v, 0.0f, 1.0f) : 0.0f;
+}
+
+// INFERRED: Lifetime normalises age and a negative Lifetime never expires (fire has Lifetime -1 and a constant 1
+// curve); at or past Lifetime the visibility is exactly 0. Settle: the analyst's read of the effect-VE evaluator.
+float environment_lifetime_factor(const EffectComponentDef &p_c, float p_age) {
+	if (p_c.lifetime < 0.0f) {
+		return 1.0f;
+	}
+	if (p_age >= p_c.lifetime) {
+		return 0.0f;
+	}
+	return environment_curve(p_c.lifetime_curve, p_c.lifetime > 0.0f ? p_age / p_c.lifetime : 0.0f);
+}
+
+// INFERRED: CullDistance normalises the camera distance and at or beyond it the visibility is exactly 0.
+// Settle: the analyst's read of the effect-VE evaluator (notes R17-VE-blend R1).
+float environment_distance_factor(const EffectComponentDef &p_c, const Vec3 &p_position, const Vec3 &p_camera) {
+	if (p_c.cull_distance <= 0.0f) {
+		return 1.0f;
+	}
+	const Vec3 to{ p_position.x - p_camera.x, p_position.y - p_camera.y, p_position.z - p_camera.z };
+	const float distance = length(to);
+	if (distance >= p_c.cull_distance) {
+		return 0.0f;
+	}
+	return environment_curve(p_c.cull_distance_curve, distance / p_c.cull_distance);
+}
+
+// STAND-IN: the CullAngleCurve input is the angle between the camera forward and the direction to the component divided
+// by pi. Settle: the analyst's read of the curve evaluator (notes R17-VE-blend R1 cites the missing R13 reference).
+float environment_angle_factor(const EffectComponentDef &p_c, const Vec3 &p_position, const FxView &p_view) {
+	const Vec3 to{ p_position.x - p_view.camera_position.x, p_position.y - p_view.camera_position.y,
+		p_position.z - p_view.camera_position.z };
+	const float l = length(to);
+	if (l <= 1e-12f) {
+		return environment_curve(p_c.cull_angle_curve, 0.0f);
+	}
+	const Vec3 forward = normalize_or_zero(p_view.camera_forward);
+	const float c = clampf(dot(to, forward) / l, -1.0f, 1.0f);
+	return environment_curve(p_c.cull_angle_curve, std::acos(c) / kPi);
+}
+
+// STAND-IN: the three curve factors multiply. Settle: the analyst's read of the curve evaluator (notes R17-VE-blend R1).
+float environment_visibility(const EffectComponentDef &p_component, float p_age, const Transform &p_world, const FxView &p_view,
+		const float *p_sampled_distance, const float *p_sampled_angle) {
+	const float life = environment_lifetime_factor(p_component, p_age);
+	if (!(life > 0.0f)) {
+		return 0.0f;
+	}
+	const float distance = p_sampled_distance != nullptr ? *p_sampled_distance
+														 : environment_distance_factor(p_component, p_world.trans, p_view.camera_position);
+	if (!(distance > 0.0f)) {
+		return 0.0f;
+	}
+	const float angle = p_sampled_angle != nullptr ? *p_sampled_angle : environment_angle_factor(p_component, p_world.trans, p_view);
+	const float visibility = life * distance * angle;
+	return std::isfinite(visibility) ? clampf(visibility, 0.0f, 1.0f) : 0.0f;
+}
+
 struct Soa {
 	static constexpr size_t kFloats = 19;
 
@@ -217,6 +281,8 @@ struct FxWorld::Impl {
 		uint64_t sequence = 0;
 		std::array<uint64_t, 4> selected{};
 		std::array<uint64_t, 4> started{};
+		std::vector<float> ve_sample_distance;
+		std::vector<float> ve_sample_angle;
 		uint32_t live_emitters = 0;
 	};
 	struct EmitterInstance {
@@ -285,6 +351,7 @@ struct FxWorld::Impl {
 	std::vector<Item> items;
 	uint64_t sequence = 0;
 	uint32_t live_particles = 0;
+	FxView view;
 
 	uint32_t substeps = 0, substep = 0;
 	float sub_dt = 0;
@@ -498,8 +565,17 @@ struct FxWorld::Impl {
 					continue;
 				}
 				if (comp.kind == ComponentKind::VisualEnvironment) {
-					// STAND-IN: a VisualEnvironmentEffectEntityData only raises this event; nothing applies its visual environment.
-					// Settle: build effect screen effects.
+					// INFERRED: SampleOnStartOnly samples the distance and angle factors once, when the component starts.
+					// Settle: the analyst's read of the effect-VE evaluator (notes R17-VE-blend R1).
+					if (comp.sample_on_start_only) {
+						if (s.ve_sample_distance.size() != d.components.size()) {
+							s.ve_sample_distance.assign(d.components.size(), -1.0f);
+							s.ve_sample_angle.assign(d.components.size(), -1.0f);
+						}
+						const Transform world = compose(s.base, comp.transform);
+						s.ve_sample_distance[c] = environment_distance_factor(comp, world.trans, view.camera_position);
+						s.ve_sample_angle[c] = environment_angle_factor(comp, world.trans, view);
+					}
 					event(FxEvent::Kind::VisualEnvironmentStart, p_slot, c);
 					continue;
 				}
@@ -1463,8 +1539,8 @@ bool FxWorld::alive(EffectHandle p_effect) const {
 }
 
 uint32_t FxWorld::begin_frame(float p_dt, const FxView &p_view) {
-	(void)p_view;
 	Impl &w = *impl_;
+	w.view = p_view;
 	w.events.clear();
 	w.substep = 0;
 	w.substeps = 0;
@@ -1538,6 +1614,54 @@ std::map<std::string, uint32_t> FxWorld::active_effect_blueprints() const {
 		if (s.active && !s.killed && s.def) {
 			++out[s.def->name];
 		}
+	}
+	return out;
+}
+
+float effect_environment_visibility(const EffectComponentDef &p_component, float p_age, const Vec3 &p_position,
+		const FxView &p_view) {
+	Transform world;
+	world.trans = p_position;
+	return environment_visibility(p_component, p_age, world, p_view, nullptr, nullptr);
+}
+
+std::vector<EffectEnvironmentVisibility> FxWorld::active_effect_environments(const FxView &p_view) const {
+	const Impl &w = *impl_;
+	std::map<std::pair<std::string, std::string>, float> best;
+	for (const uint32_t slot : w.effect_list) {
+		const Impl::EffectSlot &s = w.effects[slot];
+		if (!s.active || s.killed || !s.def) {
+			continue;
+		}
+		const EffectDef &d = *s.def;
+		for (uint32_t c = 0; c < d.components.size(); ++c) {
+			const EffectComponentDef &comp = d.components[c];
+			if (comp.kind != ComponentKind::VisualEnvironment || !Impl::bit(s.started, c) || !Impl::bit(s.selected, c)) {
+				continue;
+			}
+			const float age = std::max(0.0f, s.age - (d.start_delay + comp.start_delay));
+			const Transform world = compose(s.base, comp.transform);
+			const float *sampled_distance = nullptr;
+			const float *sampled_angle = nullptr;
+			if (comp.sample_on_start_only && c < s.ve_sample_distance.size() && s.ve_sample_distance[c] >= 0.0f) {
+				sampled_distance = &s.ve_sample_distance[c];
+				sampled_angle = &s.ve_sample_angle[c];
+			}
+			const float visibility = environment_visibility(comp, age, world, p_view, sampled_distance, sampled_angle);
+			if (!(visibility > 0.0f)) {
+				continue;
+			}
+			const auto key = std::make_pair(d.name, comp.asset);
+			const auto known = best.find(key);
+			if (known == best.end() || known->second < visibility) {
+				best[key] = visibility;
+			}
+		}
+	}
+	std::vector<EffectEnvironmentVisibility> out;
+	out.reserve(best.size());
+	for (const auto &[key, visibility] : best) {
+		out.push_back(EffectEnvironmentVisibility{ key.first, key.second, visibility });
 	}
 	return out;
 }

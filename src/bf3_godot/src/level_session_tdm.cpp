@@ -1689,7 +1689,16 @@ bool Bf3LevelSession::tdm_frame(uint64_t p_now_ns, [[maybe_unused]] double p_del
 		if (flow != nullptr && r_game.fx != nullptr) {
 			r_game.fx->logic_effects(flow->runtime().graph(), flow->effect_feed());
 		}
-		active_effects_ = r_game.fx != nullptr ? r_game.fx->active_effect_blueprints() : std::map<std::string, uint32_t>{};
+		if (r_game.fx != nullptr && p_camera != nullptr) {
+			const Transform3D eye = p_camera->get_global_transform();
+			const Vector3 forward = -eye.basis.get_column(2);
+			bf3::fx::FxView view;
+			view.camera_position = { float(eye.origin.x), float(eye.origin.y), float(eye.origin.z) };
+			view.camera_forward = { float(forward.x), float(forward.y), float(forward.z) };
+			active_effects_ = r_game.fx->active_effect_environments(view);
+		} else {
+			active_effects_.clear();
+		}
 		if (flow != nullptr) {
 			lights_.logic(flow->runtime().graph(), flow->light_feed(), light_keys_);
 		}

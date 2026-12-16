@@ -890,6 +890,54 @@ TEST_SUITE("render-look-unit") {
 		CHECK(near(look_frame(env, { 0, 0, 0 }, {}, {}, live).middle_gray, 0.8f));
 	}
 
+	// SOURCE: notes R17-VE-blend R4 c: the grading LUT is taken from every visible VE, so any positive weight swaps it.
+	TEST_CASE("render.look.unit: an effect-spawned environment outside CullDistance or past Lifetime gives no grading swap") {
+		fx::EffectComponentDef c;
+		c.kind = fx::ComponentKind::VisualEnvironment;
+		c.cull_distance = 10.0f;
+		c.lifetime = 1.0f;
+		c.lifetime_curve = { 0, 0, -1, 1 };
+		c.cull_distance_curve = { 0, -1, 0, 1 };
+		c.cull_angle_curve = { 0, 0, 0, 1 };
+		LookEnvironment env;
+		env.base.correction = true;
+		env.base.lut = 0;
+		env.base.tonemap = true;
+		env.base.middle_gray = 0.2f;
+		LookEffectEnvironment effect;
+		effect.name = "fx/visualenviroments/fire/ve_fire_screenintensity";
+		effect.source = "fx/ambient/generic/firesmoke/fire/generic/fx_amb_generic_fire_l_01";
+		effect.priority = kLogicEnvironmentKey;
+		effect.state.correction = true;
+		effect.state.lut = 5;
+		effect.state.tonemap = true;
+		effect.state.middle_gray = 0.8f;
+		env.effects = { effect };
+		const fx::FxView view{ { 0, 0, 0 }, { 0, 0, 1 } };
+		const auto weights = [&](const bf3::fx::Vec3 &p_position, float p_age) {
+			std::vector<LookLogicWeight> out;
+			const float w = fx::effect_environment_visibility(c, p_age, p_position, view);
+			if (w > 1e-6f) {
+				out.push_back(LookLogicWeight{ 0, w });
+			}
+			return out;
+		};
+		const std::vector<LookLogicWeight> near_w = weights({ 0, 0, 5 }, 0.0f);
+		REQUIRE(near_w.size() == 1);
+		const LookFrame near_frame = look_frame(env, { 0, 0, 0 }, {}, {}, near_w);
+		CHECK(near_frame.lut == 5);
+		const std::vector<LookLogicWeight> far_w = weights({ 0, 0, 10 }, 0.0f);
+		CHECK(far_w.empty());
+		const LookFrame far_frame = look_frame(env, { 0, 0, 0 }, {}, {}, far_w);
+		CHECK(far_frame.lut == 0);
+		CHECK(near(far_frame.middle_gray, 0.2f));
+		const std::vector<LookLogicWeight> expired_w = weights({ 0, 0, 5 }, 1.0f);
+		CHECK(expired_w.empty());
+		const LookFrame expired_frame = look_frame(env, { 0, 0, 0 }, {}, {}, expired_w);
+		CHECK(expired_frame.lut == 0);
+		CHECK(near(expired_frame.middle_gray, 0.2f));
+	}
+
 	// SOURCE: notes R17-VE-post P6, TV5 and their checker: ScreenEffect is not blended; the last visible VE supplies the
 	// shader, frame block, position and visibility w; Angle / 360 rounds to quarter turns; default FrameWidth 0.5.
 	TEST_CASE("render.look.unit: the ScreenEffect is taken from the last visible environment and its frame is built") {
@@ -2555,26 +2603,54 @@ TEST_SUITE("render-level-gloss") {
 			}
 		}
 		CHECK(launched == 1);
-		std::vector<LookLogicWeight> live;
-		for (const auto &[source, count] : active) {
-			if (count == 0) {
-				continue;
+		fx_world.step(0.1f, trigger_view);
+		const auto weights_from = [&](const std::vector<fx::EffectEnvironmentVisibility> &p_list) {
+			std::vector<LookLogicWeight> out;
+			for (size_t index = 0; index < env->effects.size(); ++index) {
+				const LookEffectEnvironment &e = env->effects[index];
+				if (!iequals_ascii(e.source, impact_book.detonation)) {
+					continue;
+				}
+				float w = 0.0f;
+				for (const fx::EffectEnvironmentVisibility &v : p_list) {
+					if (iequals_ascii(v.source, e.source) && iequals_ascii(v.environment, e.name)) {
+						w = std::max(w, v.visibility);
+					}
+				}
+				if (w > 1e-6f) {
+					out.push_back(LookLogicWeight{ index, w });
+				}
 			}
-			for (const size_t index : look_effect_environments(*env, source)) {
-				live.push_back(LookLogicWeight{ index, 1.0f });
-			}
+			return out;
+		};
+		const fx::FxView near_ve_view{ { 0, 0, 4 }, { 0, 0, -1 } };
+		const std::vector<LookLogicWeight> live = weights_from(fx_world.active_effect_environments(near_ve_view));
+		REQUIRE(live.size() == 2);
+		float live_weight = 0.0f;
+		for (const LookLogicWeight &l : live) {
+			CHECK(l.weight > 0.0f);
+			CHECK(l.weight < 1.0f);
+			live_weight = std::max(live_weight, l.weight);
 		}
-		CHECK(!live.empty());
 		const LookEnvState quiet = look_state(*env, { 0, 0, 0 });
 		const LookEnvState live_state = look_state(*env, { 0, 0, 0 }, {}, {}, live);
 		const LookFrame quiet_frame = look_frame_of(quiet);
 		const LookFrame blended_frame = look_frame_of(live_state);
-		std::printf("render.look MP_011 FxTriggers impact VE: %s, %zu effect environments; baseline brightness "
-					"%.3f %.3f %.3f vignette %.3f; live brightness %.3f %.3f %.3f vignette %.3f\n",
-				impact_book.detonation.c_str(), live.size(), double(quiet.brightness[0]), double(quiet.brightness[1]),
-				double(quiet.brightness[2]), double(quiet.post.vignette_opacity), double(live_state.brightness[0]),
-				double(live_state.brightness[1]), double(live_state.brightness[2]),
-				double(live_state.post.vignette_opacity));
+		const fx::FxView far_ve_view{ { 0, 0, 100 }, { 0, 0, -1 } };
+		const std::vector<LookLogicWeight> far = weights_from(fx_world.active_effect_environments(far_ve_view));
+		CHECK(far.empty());
+		const LookEnvState far_state = look_state(*env, { 0, 0, 0 }, {}, {}, far);
+		CHECK(near(far_state.brightness[0], quiet.brightness[0]));
+		CHECK(near(far_state.post.vignette_opacity, quiet.post.vignette_opacity));
+		fx_world.step(1.2f, near_ve_view);
+		const std::vector<LookLogicWeight> expired = weights_from(fx_world.active_effect_environments(near_ve_view));
+		CHECK(expired.empty());
+		std::printf("render.look MP_011 FxTriggers impact VE: %s, %zu effect environments (max weight %.3f); baseline "
+					"brightness %.3f %.3f %.3f vignette %.3f; live brightness %.3f %.3f %.3f vignette %.3f; far %zu, expired %zu\n",
+				impact_book.detonation.c_str(), live.size(), double(live_weight), double(quiet.brightness[0]),
+				double(quiet.brightness[1]), double(quiet.brightness[2]), double(quiet.post.vignette_opacity),
+				double(live_state.brightness[0]), double(live_state.brightness[1]), double(live_state.brightness[2]),
+				double(live_state.post.vignette_opacity), far.size(), expired.size());
 		const bool state_moved = !near(quiet.brightness[0], live_state.brightness[0]) ||
 				!near(quiet.post.vignette_opacity, live_state.post.vignette_opacity);
 		const bool frame_moved = !near(quiet_frame.post.vignette_opacity, blended_frame.post.vignette_opacity) ||

@@ -89,6 +89,7 @@ public:
 	const fx::FxWorld *world() const;
 	// WHY: the look raises an effect-spawned VE over every live effect the world holds (notes R17-VE-blend R1).
 	std::map<std::string, uint32_t> active_effect_blueprints() const;
+	std::vector<fx::EffectEnvironmentVisibility> active_effect_environments(const fx::FxView &p_view) const;
 
 	const fx::ImpactTable *impacts() const;
 	const fx::FireEffectTable *fire_effects() const;

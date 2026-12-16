@@ -327,8 +327,8 @@ private:
 	bool tdm_screen_visible(std::string_view p_partition) const;
 	std::string tdm_concept_key(int32_t p_concept);
 	// WHY: the effects live in the game state stepped after this class's _process, so the look takes their live
-	// blueprint counts from the last game frame.
-	std::map<std::string, uint32_t> active_effects_;
+	// environment visibilities from the last game frame.
+	std::vector<bf3::fx::EffectEnvironmentVisibility> active_effects_;
 	std::unique_ptr<Game, GameDeleter> game_;
 };
 

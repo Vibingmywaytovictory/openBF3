@@ -209,6 +209,18 @@ public:
 		const std::optional<core::EbxStruct> s = inline_struct(p_s, p_name);
 		return s ? Vec4{ number(*s, "x"), number(*s, "y"), number(*s, "z"), number(*s, "w") } : Vec4{};
 	}
+	Vec4 vec4_or(const core::EbxStruct &p_s, std::string_view p_name, Vec4 p_default) {
+		const std::optional<core::EbxValue> v = maybe(p_s, p_name);
+		if (!v) {
+			return p_default;
+		}
+		const std::optional<core::EbxStruct> s = v->as_struct();
+		if (!s) {
+			fail(std::string(p_s.type_name()) + "." + std::string(p_name) + ": not a struct");
+			return p_default;
+		}
+		return Vec4{ number(*s, "x"), number(*s, "y"), number(*s, "z"), number(*s, "w") };
+	}
 	Transform transform(const core::EbxStruct &p_s, std::string_view p_name) {
 		const std::optional<core::EbxStruct> s = inline_struct(p_s, p_name);
 		if (!s) {

@@ -115,6 +115,9 @@ core::Status validate_effect_def(const EffectDef &p_def) {
 		return bad("tier bits");
 	}
 	const auto vec_ok = [](const Vec3 &p_v) { return finite_bounded(p_v.x) && finite_bounded(p_v.y) && finite_bounded(p_v.z); };
+	const auto vec4_ok = [](const Vec4 &p_v) {
+		return finite_bounded(p_v.x) && finite_bounded(p_v.y) && finite_bounded(p_v.z) && finite_bounded(p_v.w);
+	};
 	const auto xf_ok = [&](const Transform &p_t) { return vec_ok(p_t.right) && vec_ok(p_t.up) && vec_ok(p_t.forward) && vec_ok(p_t.trans); };
 	if (!xf_ok(p_def.transform) || !finite_bounded(p_def.cull_distance) || !finite_bounded(p_def.start_delay) || p_def.start_delay < 0) {
 		return bad("effect transform, cull distance or start delay");
@@ -133,6 +136,11 @@ core::Status validate_effect_def(const EffectDef &p_def) {
 				!finite_bounded(c.cull_distance) || (c.tiers & ~kTierAll) != 0 || c.max_instance_count < 1 || c.max_instance_count > kMaxInstanceCount ||
 				c.asset.size() > kMaxNameLength) {
 			return bad("component fields");
+		}
+		if (c.kind == ComponentKind::VisualEnvironment &&
+				(!finite_bounded(c.lifetime) || !vec4_ok(c.lifetime_curve) || !vec4_ok(c.cull_distance_curve) ||
+						!vec4_ok(c.cull_angle_curve))) {
+			return bad("visual environment component curves");
 		}
 	}
 
@@ -888,6 +896,11 @@ struct Compile {
 			} else if (type == "VisualEnvironmentEffectEntityData") {
 				c.kind = ComponentKind::VisualEnvironment;
 				c.asset = r.external_name(cs, "VisualEnvironment");
+				c.lifetime = r.number_or(cs, "Lifetime", -1.0f);
+				c.lifetime_curve = r.vec4_or(cs, "LifetimeCurve", c.lifetime_curve);
+				c.cull_distance_curve = r.vec4_or(cs, "CullDistanceCurve", c.cull_distance_curve);
+				c.cull_angle_curve = r.vec4_or(cs, "CullAngleCurve", c.cull_angle_curve);
+				c.sample_on_start_only = r.flag_or(cs, "SampleOnStartOnly", false);
 				++ctx.stats.visual_environments;
 			} else {
 				unknown_type(type);

@@ -7,6 +7,7 @@
 #include "ui_stage.h"
 
 #include "bf3/core/util/format.h"
+#include "bf3/core/util/text.h"
 #include "bf3/render/light_pass.h"
 #include "bf3/render/light_probe.h"
 #include "bf3/render/sky_visibility.h"
@@ -417,15 +418,14 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 			envmap_dirty_ = true;
 		}
 	}
-	// STAND-IN: an effect-spawned VE's visibility is the maximum over its live instances, each instance valued 1
-	// while its effect lives. Settle: the effect instance's visibility value writer traced (notes R17-VE-blend R1).
+	// SOURCE: notes R17-VE-blend R1: an effect-spawned VE blends at the maximum visibility of its live instances.
 	std::vector<render::LookLogicWeight> effects;
-	for (const auto &[source, count] : effect_instances_) {
-		if (count == 0) {
-			continue;
-		}
-		for (const size_t index : render::look_effect_environments(plan_->look_environment, source)) {
-			effects.push_back(render::LookLogicWeight{ index, 1.0f });
+	for (size_t index = 0; index < plan_->look_environment.effects.size(); ++index) {
+		const render::LookEffectEnvironment &e = plan_->look_environment.effects[index];
+		const auto known = effect_weights_.find(
+				{ core::to_lower_ascii(e.source), core::to_lower_ascii(e.name) });
+		if (known != effect_weights_.end() && known->second > 1e-6f) {
+			effects.push_back(render::LookLogicWeight{ index, known->second });
 		}
 	}
 	apply(render::look_frame(plan_->look_environment, { float(camera.x), float(camera.y), float(camera.z) }, logic_,
@@ -975,37 +975,59 @@ void LookBridge::apply_shadows(const render::LookFrame &p_frame, const Camera3D 
 	sun_->set_param(Light3D::PARAM_SHADOW_SPLIT_3_OFFSET, (splits[2] - view.near_plane) / range);
 }
 
-void LookBridge::set_effect_environment(std::string_view p_source, uint32_t p_instances) {
+void LookBridge::set_effect_environment(std::string_view p_source, std::string_view p_environment, float p_visibility) {
 	if (plan_ == nullptr) {
 		return;
 	}
-	const std::string key(p_source);
-	const auto known = effect_instances_.find(key);
-	const bool was = known != effect_instances_.end() && known->second > 0;
-	effect_instances_[key] = p_instances;
-	if (was == (p_instances > 0)) {
+	const std::pair<std::string, std::string> key{ core::to_lower_ascii(p_source), core::to_lower_ascii(p_environment) };
+	const auto known = effect_weights_.find(key);
+	const bool was = known != effect_weights_.end() && known->second > 1e-6f;
+	const float visibility = std::isfinite(p_visibility) ? std::clamp(p_visibility, 0.0f, 1.0f) : 0.0f;
+	const bool now = visibility > 1e-6f;
+	if (now) {
+		effect_weights_[key] = visibility;
+	} else {
+		effect_weights_.erase(key);
+	}
+	if (was == now) {
 		return;
 	}
-	for (const size_t index : render::look_effect_environments(plan_->look_environment, key)) {
-		UtilityFunctions::print(to_godot(core::fmt("[look] effect environment %s (from %s) %s",
-				plan_->look_environment.effects[index].name.c_str(), key.c_str(),
-				p_instances > 0 ? "blends" : "left out")));
+	for (const render::LookEffectEnvironment &e : plan_->look_environment.effects) {
+		if (core::iequals_ascii(e.source, p_source) && core::iequals_ascii(e.name, p_environment)) {
+			UtilityFunctions::print(to_godot(core::fmt("[look] effect environment %s (from %s) %s", e.name.c_str(),
+					e.source.c_str(), now ? "blends" : "left out")));
+		}
 	}
 }
 
-void LookBridge::sync_effect_environments(const std::map<std::string, uint32_t> &p_active) {
-	std::vector<std::string> gone;
-	for (const auto &[source, count] : effect_instances_) {
-		if (count > 0 && p_active.find(source) == p_active.end()) {
-			gone.push_back(source);
+void LookBridge::sync_effect_environments(const std::vector<bf3::fx::EffectEnvironmentVisibility> &p_active) {
+	std::map<std::pair<std::string, std::string>, float> next;
+	for (const bf3::fx::EffectEnvironmentVisibility &v : p_active) {
+		if (!(v.visibility > 1e-6f) || !std::isfinite(v.visibility)) {
+			continue;
+		}
+		const std::pair<std::string, std::string> key{ core::to_lower_ascii(v.source), core::to_lower_ascii(v.environment) };
+		const float weight = std::clamp(v.visibility, 0.0f, 1.0f);
+		const auto known = next.find(key);
+		if (known == next.end()) {
+			next[key] = weight;
+		} else if (known->second < weight) {
+			known->second = weight;
 		}
 	}
-	for (const std::string &source : gone) {
-		set_effect_environment(source, 0);
+	std::vector<std::pair<std::string, std::string>> gone;
+	for (const auto &[key, weight] : effect_weights_) {
+		if (weight > 1e-6f && next.find(key) == next.end()) {
+			gone.push_back(key);
+		}
 	}
-	for (const auto &[source, count] : p_active) {
-		set_effect_environment(source, count);
-	}}
+	for (const std::pair<std::string, std::string> &key : gone) {
+		set_effect_environment(key.first, key.second, 0.0f);
+	}
+	for (const auto &[key, weight] : next) {
+		set_effect_environment(key.first, key.second, weight);
+	}
+}
 
 float LookBridge::view_distance(float p_unset) const {
 	return applied_ ? render::look_view_distance(*applied_, p_unset) : p_unset;
