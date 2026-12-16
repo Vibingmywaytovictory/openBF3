@@ -65,6 +65,13 @@ endif()
 if(NOT taken EQUAL BREAKS OR poses EQUAL 0 OR NOT unknown EQUAL 0 OR tilt LESS MIN_TILT)
     message(FATAL_ERROR "${ROW}: ${taken} breaks, ${poses} part poses and ${unknown} unknown, not ${BREAKS} known breaks with poses; largest part tilt ${tilt} degrees, at least ${MIN_TILT} wanted")
 endif()
+# SOURCE: notes R13-VG-nodes N5 and R17-VG-effects E8: the scripted uproot makes one uproot; the client holds it.
+if(NOT out MATCHES "\\[tree parts\\] [0-9]+ parts, [0-9]+ posed, [0-9]+ lying; [0-9]+ splits, [0-9]+ rips, ([0-9]+) uproots")
+    message(FATAL_ERROR "${ROW}: no [tree parts] line with its uproot count")
+endif()
+if(NOT CMAKE_MATCH_1 EQUAL 1)
+    message(FATAL_ERROR "${ROW}: ${CMAKE_MATCH_1} uproots held, 1 wanted")
+endif()
 # SOURCE: notes R17-VG-effects E5, E9 and E10 and its checker: each live stem break and landing piece queues its
 # tree's effect, and the client starts every queued one.
 if(NOT out MATCHES "\\[tree effects\\] ([0-9]+) queued, ([0-9]+) started, ([0-9]+) failed([^\n]*)")
