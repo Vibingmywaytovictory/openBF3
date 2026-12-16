@@ -797,11 +797,16 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 	}
 }
 
+// STAND-IN: the LUT cache key rounds Brightness, Contrast and Saturation to 1/64, so a blended state within half
+// a step reuses the cached 32^3 LUT. Settle: the retail blended-VE LUT precision read.
+// WHY: notes R17-VE-blend R4 c lerps the floats, so an exact float key builds and uploads a new 32^3 LUT on every
+// frame of an effect VE fade and keeps every one.
 std::string lut_key(const LookEnvState &p_s) {
+	const auto q = [](float p_v) { return std::llround(double(std::isfinite(p_v) ? p_v : 1.0f) * 64.0); };
 	char buf[256];
-	std::snprintf(buf, sizeof(buf), "%a %a %a|%a %a %a|%a %a %a|", double(p_s.brightness[0]), double(p_s.brightness[1]), double(p_s.brightness[2]),
-			double(p_s.contrast[0]), double(p_s.contrast[1]), double(p_s.contrast[2]), double(p_s.saturation[0]), double(p_s.saturation[1]),
-			double(p_s.saturation[2]));
+	std::snprintf(buf, sizeof(buf), "%lld %lld %lld|%lld %lld %lld|%lld %lld %lld|", q(p_s.brightness[0]),
+			q(p_s.brightness[1]), q(p_s.brightness[2]), q(p_s.contrast[0]), q(p_s.contrast[1]),
+			q(p_s.contrast[2]), q(p_s.saturation[0]), q(p_s.saturation[1]), q(p_s.saturation[2]));
 	return std::string(buf) + p_s.grade_cube;
 }
 
