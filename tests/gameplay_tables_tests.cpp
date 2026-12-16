@@ -1851,6 +1851,7 @@ TEST_SUITE("tables") {
 		REQUIRE_MESSAGE(read.ok(), (read.ok() ? std::string() : read.error().message));
 		const SoldierDef &s = *read;
 		CHECK(s.max_health == Approx(100));
+		CHECK(s.character_lighting_enable);
 		CHECK(s.low_health_threshold == Approx(30));
 		CHECK(s.regeneration_delay == Approx(10));
 		CHECK(s.regeneration_rate == Approx(5));

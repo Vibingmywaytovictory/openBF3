@@ -156,6 +156,7 @@ struct SoldierDef {
 	float explosion_damage_modifier = 1;
 	float regeneration_delay_modifier = 1;
 	bool use_prediction = false;
+	bool character_lighting_enable = false;
 
 	float regeneration_delay = 0;
 	float regeneration_rate = 0;

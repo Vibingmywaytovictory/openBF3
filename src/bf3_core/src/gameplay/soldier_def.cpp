@@ -495,6 +495,7 @@ Result<SoldierDef> read_soldier_def(const EbxResolver &p_db, std::string_view p_
 	out.explosion_damage_modifier = static_cast<float>(number_or(e, "ExplosionDamageModifier", 1));
 	out.regeneration_delay_modifier = static_cast<float>(number_or(e, "RegenerationDelayModifier", 1));
 	out.use_prediction = boolean(e, "UsePrediction").value_or(false);
+	out.character_lighting_enable = boolean(e, "CharacterLightingEnable").value_or(false);
 
 	if (const std::optional<EbxInstance> health = p_db.follow(e, "HealthModule"); health && budget.take_type(health->data())) {
 		const EbxStruct h = health->data();
