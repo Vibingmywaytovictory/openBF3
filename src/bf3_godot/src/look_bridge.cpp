@@ -453,17 +453,22 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 	if (applied_) {
 		bind_sky_textures(applied_->sky_textures);
 		RenderingServer *rs = RenderingServer::get_singleton();
-		if (rs != nullptr && (applied_->static_envmap != envmap_shown_ ||
-										applied_->static_envmap_scale != envmap_scale_shown_)) {
-			const RID envmap = applied_->static_envmap.empty() ? RID() : look_texture(applied_->static_envmap);
-			rs->global_shader_parameter_set(to_godot(std::string(render::kSkyEnvmapGlobal)), envmap);
-			rs->global_shader_parameter_set(
-					to_godot(std::string(render::kSkyEnvmapScaleGlobal)), applied_->static_envmap_scale);
-			UtilityFunctions::print(to_godot(core::fmt("[look] static envmap: %s scale %.2f",
-					applied_->static_envmap.empty() ? "none" : applied_->static_envmap.c_str(),
-					double(applied_->static_envmap_scale))));
-			envmap_shown_ = applied_->static_envmap;
-			envmap_scale_shown_ = applied_->static_envmap_scale;
+		if (rs != nullptr) {
+			const std::string &name = applied_->static_envmap;
+			const RID envmap = name.empty() ? RID() : look_texture(name);
+			const bool ready = name.empty() || envmap.is_valid();
+			if (ready && (name != envmap_shown_ || applied_->static_envmap_scale != envmap_scale_shown_ ||
+								 envmap != envmap_bound_rid_)) {
+				rs->global_shader_parameter_set(to_godot(std::string(render::kSkyEnvmapGlobal)), envmap);
+				rs->global_shader_parameter_set(
+						to_godot(std::string(render::kSkyEnvmapScaleGlobal)), applied_->static_envmap_scale);
+				UtilityFunctions::print(to_godot(core::fmt("[look] static envmap: %s scale %.2f, %s",
+						name.empty() ? "none" : name.c_str(), double(applied_->static_envmap_scale),
+						name.empty() ? "water global cleared" : "water global bound after upload")));
+				envmap_shown_ = name;
+				envmap_scale_shown_ = applied_->static_envmap_scale;
+				envmap_bound_rid_ = envmap;
+			}
 		}
 		render::LookShaderParamSource::shared()->set(applied_->shader_params, shader_param_names_);
 		if (RenderingServer *rs = RenderingServer::get_singleton()) {
@@ -504,6 +509,8 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 				effect_textures.push_back(look_texture(t.name));
 			}
 		}
+		// INFERRED: the external view direction is the camera's -Z axis, and effectPos is the projected position with y
+		// flipped to Godot's down-positive screen space. Settle: the ScreenEffect graph's external constants writer.
 		Vector3 view_dir(0, 0, -1);
 		Vector2 effect_pos(0.5f, 0.5f);
 		if (parent_ != nullptr && parent_->get_viewport() != nullptr) {

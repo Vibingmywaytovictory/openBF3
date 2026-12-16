@@ -145,10 +145,13 @@ def main(argv):
                 print('look screen shots: %s: the centre grain moves %d samples (%d brighter) against the grain-off '
                       'capture (need %d moved and %d brighter)' % (view, stat['moved'], stat['up'], need_on, need_up))
                 failed = True
-        elif m_off is None or m_off.group(10) is not None:
-            print('look screen shots: %s: no consistent grain-off capture' % view)
+        else:
+            print('look screen shots: %s: the look logs grain off; the film grain must be on' % view)
             failed = True
-            continue
+            if m_off is None or m_off.group(10) is not None:
+                print('look screen shots: %s: no consistent grain-off capture' % view)
+                failed = True
+                continue
         width, height = shown[0], shown[1]
         spots = (('top left', HALF, HALF), ('top right', width - HALF, HALF), ('bottom left', HALF, height - HALF),
                  ('bottom right', width - HALF, height - HALF), ('centre', width // 2, height // 2))

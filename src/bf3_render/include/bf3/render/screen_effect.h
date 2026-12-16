@@ -44,6 +44,8 @@ struct ScreenEffectProgram {
 	std::vector<ScreenEffectTexture> textures;
 	uint32_t external_regs = 0;
 	uint32_t view_regs = 0;
+	uint32_t external_slot = 1;
+	uint32_t view_slot = 2;
 	std::vector<ScreenEffectExternalValue> externals;
 	uint8_t blend = 0;
 };

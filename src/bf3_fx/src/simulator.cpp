@@ -1528,4 +1528,16 @@ const FxWorldConfig &FxWorld::config() const {
 	return impl_->cfg;
 }
 
+std::map<std::string, uint32_t> FxWorld::active_effect_blueprints() const {
+	const Impl &w = *impl_;
+	std::map<std::string, uint32_t> out;
+	for (const uint32_t slot : w.effect_list) {
+		const Impl::EffectSlot &s = w.effects[slot];
+		if (s.active && !s.killed && s.def) {
+			++out[s.def->name];
+		}
+	}
+	return out;
+}
+
 }

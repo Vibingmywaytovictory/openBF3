@@ -28,6 +28,11 @@ public:
 
 	virtual std::optional<std::string_view> name_of(const Guid &p_guid) const = 0;
 
+	// WHY: a resolver may expose every partition it holds so a reader can census all blueprints without a name list.
+	virtual size_t partition_count() const { return 0; }
+	virtual const EbxPartition *partition_at_index(size_t p_index) const { return nullptr; }
+	virtual std::string_view partition_name_at_index(size_t p_index) const { return {}; }
+
 	std::optional<EbxInstance> instance(const Guid &p_partition, const Guid &p_instance) const;
 
 	std::optional<EbxInstance> resolve(const EbxPartition &p_from, const EbxRef &p_ref) const;
@@ -54,6 +59,13 @@ public:
 	const EbxPartition *partition(const Guid &p_guid) const override;
 	const EbxPartition *partition_by_name(std::string_view p_name) const override;
 	std::optional<std::string_view> name_of(const Guid &p_guid) const override;
+	size_t partition_count() const override { return partitions_.size(); }
+	const EbxPartition *partition_at_index(size_t p_index) const override {
+		return p_index < partitions_.size() ? partitions_[p_index].second.get() : nullptr;
+	}
+	std::string_view partition_name_at_index(size_t p_index) const override {
+		return p_index < partitions_.size() ? std::string_view(partitions_[p_index].first) : std::string_view();
+	}
 
 private:
 	std::vector<std::pair<std::string, std::unique_ptr<EbxPartition>>> partitions_;
@@ -103,6 +115,9 @@ public:
 	const EbxPartition *partition(const Guid &p_guid) const override;
 	const EbxPartition *partition_by_name(std::string_view p_name) const override;
 	std::optional<std::string_view> name_of(const Guid &p_guid) const override;
+	size_t partition_count() const override;
+	const EbxPartition *partition_at_index(size_t p_index) const override;
+	std::string_view partition_name_at_index(size_t p_index) const override;
 
 	std::optional<std::string> error_of(std::string_view p_name) const;
 

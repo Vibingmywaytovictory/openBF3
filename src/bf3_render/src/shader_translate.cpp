@@ -1510,7 +1510,8 @@ public:
 			const std::string named = request_.sampler_global ? request_.sampler_global(reg) : std::string();
 			if (!named.empty()) {
 				head += std::string("global uniform ") + (cube ? "samplerCube " : "sampler2D ") + named +
-						(cube ? " : filter_linear_mipmap;\n" : " filter_linear_mipmap_anisotropic, repeat_enable;\n");
+						(srgb ? " : source_color," : " :") +
+						(cube ? " filter_linear_mipmap;\n" : " filter_linear_mipmap_anisotropic, repeat_enable;\n");
 				continue;
 			}
 			head += std::string(cube ? "uniform samplerCube t" : "uniform sampler2D t") + std::to_string(reg) +

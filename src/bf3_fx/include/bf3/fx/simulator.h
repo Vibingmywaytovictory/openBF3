@@ -6,8 +6,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace bf3::fx {
@@ -163,6 +165,8 @@ public:
 	std::span<const FxEvent> events() const;
 	const FxStats &stats() const;
 	const FxWorldConfig &config() const;
+	// WHY: the look needs the count of every live effect blueprint whichever path (triggers, placed, handles) started it.
+	std::map<std::string, uint32_t> active_effect_blueprints() const;
 
 private:
 	struct Impl;

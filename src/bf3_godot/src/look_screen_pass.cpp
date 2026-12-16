@@ -249,7 +249,9 @@ void ScreenEffectPass::apply(const render::LookScreenPass &p_pass, const render:
 		}
 	}
 	material_->set_shader_parameter("screen_px", Vector2(size.x, size.y));
-	const uint32_t external_slot = 1, view_slot = 2;
+	const uint32_t external_slot = p_program->external_slot, view_slot = p_program->view_slot;
+	// INFERRED: viewConstants packs cb2_0 = time and cb2_1 = screenSize.xy.
+	// Settle: the ScreenEffect viewConstants writer traced (notes R17-VE-post P6).
 	material_->set_shader_parameter(to_godot("cb" + std::to_string(view_slot) + "_0"), Vector4(p_time, 0, 0, 0));
 	if (p_program->view_regs > 1) {
 		material_->set_shader_parameter(to_godot("cb" + std::to_string(view_slot) + "_1"),

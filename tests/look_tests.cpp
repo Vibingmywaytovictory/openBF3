@@ -9,6 +9,8 @@
 #include "bf3/core/level/world.h"
 #include "bf3/core/res/res_loader.h"
 #include "bf3/core/util/text.h"
+#include "bf3/fx/effect_library.h"
+#include "bf3/fx/triggers.h"
 #include "bf3/render/dxbc.h"
 #include "bf3/render/level_scene.h"
 #include "bf3/render/look_environment.h"
@@ -25,11 +27,15 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
 using namespace bf3::core;
 using namespace bf3::render;
+namespace fx = bf3::fx;
+namespace present = bf3::present;
 
 namespace {
 
@@ -2192,9 +2198,9 @@ TEST_SUITE("render-level-gloss") {
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 	}
 
-	// SOURCE: notes R17-VE-post P6 and its checker: MP_001's lens rain, XP3_Alborz's screen snow and XP3_Desert's
-	// water drops are ScreenEffects at Visibility 0 raised by logic; the plan translates each graph for the screen pass.
-	TEST_CASE("render.look: ScreenEffect VEs at Visibility 0 raised by logic, and their translated screen-pass programs") {
+	// SOURCE: notes R17-VE-post P6, TV5 and their checker: MP_001's lens rain is a placed polygon area at Visibility 1
+	// (logic 1), XP3_Alborz's snow a placed polygon area (logic 0), XP3_Desert's drops a logic VE placed by 21 prefabs.
+	TEST_CASE("render.look: the ScreenEffect VEs, their placed area or logic selection, and translated screen-pass programs") {
 		InstallReader reader;
 		if (!reader.locate({})) {
 			bf3::test::skip_install_case(reader.describe().c_str());
@@ -2208,14 +2214,15 @@ TEST_SUITE("render-level-gloss") {
 			const char *mode;
 			const char *ve;
 			const char *shader;
+			bool logic;
 		};
 		const Case cases[] = {
 			{ "MP_001", "TeamDeathMatch0", "levels/mp_001/lighting/ve_mp_001_lensrain_01",
-				"levels/mp_001/lighting/ve_mp001_screenraindrops_01" },
+				"levels/mp_001/lighting/ve_mp001_screenraindrops_01", false },
 			{ "XP3_Alborz", "TeamDeathMatchC0", "levels/mp_whitepeak/lighting/ve_mp_andrew_02_screensnow",
-				"levels/mp_whitepeak/lighting/screensnow" },
+				"levels/mp_whitepeak/lighting/screensnow", false },
 			{ "XP3_Desert", "TeamDeathMatchC0", "levels/xp3_desert/lighting/ve_lenswaterdrops",
-				"levels/xp3_desert/lighting/ve_lenswaterdrops_shader" },
+				"levels/xp3_desert/lighting/ve_lenswaterdrops_shader", true },
 		};
 		for (const Case &c : cases) {
 			Result<std::unique_ptr<level::LoadedLevel>> loaded = level::load_level(*install, c.level, c.mode);
@@ -2224,12 +2231,6 @@ TEST_SUITE("render-level-gloss") {
 			REQUIRE(world.ok());
 			Result<LookEnvironment> env = read_look_environment((*loaded)->db(), **world);
 			REQUIRE(env.ok());
-			size_t index = env->areas.size();
-			for (size_t i = 0; i < env->areas.size(); ++i) {
-				if (env->areas[i].name == c.ve) {
-					index = i;
-				}
-			}
 			Result<level::MeshCensus> census = level::mesh_census(**loaded, **world);
 			REQUIRE(census.ok());
 			Result<LevelScenePlan> plan = plan_level_scene(**loaded, **world, *census);
@@ -2240,51 +2241,63 @@ TEST_SUITE("render-level-gloss") {
 					program = &p;
 				}
 			}
-			if (index == env->areas.size()) {
-				std::printf("render.look %s: %s is not a placed area in this world; its program is translated directly\n",
-						c.level, c.ve);
-				Result<ScreenEffectProgram> direct =
-						plan_screen_effect((*loaded)->mount(), LookResolver::open((*loaded)->mount())->shaders(), c.shader);
-				REQUIRE_MESSAGE(direct.ok(), (direct.ok() ? std::string() : direct.error().message));
-				bool visibility = false;
-				for (const ScreenEffectExternalValue &e : direct->externals) {
-					visibility = visibility || e.kind == ScreenEffectExternal::Visibility;
+			REQUIRE(program != nullptr);
+			const LookEnvState *state = nullptr;
+			LookFrame frame;
+			LookScreenPass pass;
+			if (c.logic) {
+				const std::optional<size_t> logic_at = look_logic_index(*env, c.ve);
+				REQUIRE_MESSAGE(logic_at.has_value(), c.ve);
+				const LookLogicEnvironment &logic = env->logic[*logic_at];
+				state = &logic.state;
+				std::printf("render.look %s: ScreenEffect logic VE %s priority %lld shader %s, width %.2f "
+							"opacities %.2f/%.2f angle %.1f\n",
+						c.level, logic.name.c_str(), (long long)logic.priority, logic.state.screen_effect.shader.c_str(),
+						double(logic.state.screen_effect.frame_width), double(logic.state.screen_effect.outer_opacity),
+						double(logic.state.screen_effect.inner_opacity), double(logic.state.screen_effect.angle));
+				CHECK(!look_screen_effect(look_frame(*env, { 0, 0, 0 })).on);
+				const LookLogicWeight live[] = { { *logic_at, 1.0f } };
+				frame = look_frame(*env, { 0, 0, 0 }, live);
+				pass = look_screen_effect(frame);
+				CHECK(near(pass.visibility, 1.0f));
+			} else {
+				size_t index = env->areas.size();
+				for (size_t i = 0; i < env->areas.size(); ++i) {
+					if (env->areas[i].name == c.ve) {
+						index = i;
+					}
 				}
-				std::printf("render.look %s screen effect %s: %zu bytes, blend byte %u, visibility constant %d\n",
-						c.level, direct->shader.c_str(), direct->code.size(), unsigned(direct->blend), int(visibility));
-				CHECK(visibility);
-				CHECK(direct->code.find("shader_type canvas_item;") != std::string::npos);
-				CHECK(!direct->textures.empty());
-				continue;
+				REQUIRE_MESSAGE(index != env->areas.size(), c.ve);
+				const LookArea &area = env->areas[index];
+				const LookVec3 at = area.everywhere ? LookVec3{ 0, 0, 0 } : area.volume.centre();
+				state = &area.state;
+				std::printf("render.look %s: ScreenEffect VE %s priority %lld logic %d %s, width %.2f "
+							"opacities %.2f/%.2f angle %.1f weight %.2f, shader %s\n",
+						c.level, area.name.c_str(), (long long)area.priority, int(area.logic),
+						area.volume.kind == bf3::core::level::AreaVolume::Kind::Box ? "box" : "polygon",
+						double(area.state.screen_effect.frame_width), double(area.state.screen_effect.outer_opacity),
+						double(area.state.screen_effect.inner_opacity), double(area.state.screen_effect.angle),
+						double(look_area_weight(area, at)), area.state.screen_effect.shader.c_str());
+				CHECK(look_area_weight(area, at) > 0.99f);
+				frame = look_frame(*env, at);
+				pass = look_screen_effect(frame);
+				if (area.logic) {
+					const LookAreaDrive excluded[] = { { index, std::nullopt, true } };
+					CHECK(!look_screen_effect(look_frame(*env, at, {}, excluded)).on);
+				}
 			}
-			const LookArea &area = env->areas[index];
-			const LookVec3 at = area.everywhere ? LookVec3{ 0, 0, 0 } : area.volume.centre();
-			std::printf("render.look %s: ScreenEffect VE %s priority %lld logic %d %s, width %.2f opacities %.2f/%.2f "
-						"angle %.1f weight %.2f, shader %s\n",
-					c.level, area.name.c_str(), (long long)area.priority, int(area.logic),
-					area.volume.kind == bf3::core::level::AreaVolume::Kind::Box ? "box" : "polygon",
-					double(area.state.screen_effect.frame_width), double(area.state.screen_effect.outer_opacity),
-					double(area.state.screen_effect.inner_opacity), double(area.state.screen_effect.angle),
-					double(look_area_weight(area, at)), area.state.screen_effect.shader.c_str());
-			CHECK(area.state.screen);
-			CHECK(area.state.screen_effect.shader == c.shader);
-			CHECK(area.state.screen_effect.frame_type == 0);
-			CHECK(near(area.state.screen_effect.frame_width, 1.0f));
-			CHECK(near(area.state.screen_effect.outer_opacity, 1.0f));
-			CHECK(near(area.state.screen_effect.inner_opacity, 1.0f));
-			CHECK(look_area_weight(area, at) > 0.99f);
-			const LookScreenPass pass = look_screen_effect(look_frame(*env, at));
-			REQUIRE(pass.on);
+			REQUIRE(state != nullptr);
+			CHECK(state->screen);
+			CHECK(state->screen_effect.shader == c.shader);
+			CHECK(state->screen_effect.frame_type == 0);
+			CHECK(near(state->screen_effect.frame_width, 1.0f));
+			CHECK(near(state->screen_effect.outer_opacity, 1.0f));
+			CHECK(near(state->screen_effect.inner_opacity, 1.0f));
+			CHECK(pass.on);
 			CHECK(pass.shader == c.shader);
 			CHECK(pass.frame_type == 0);
 			CHECK(pass.quarter_turns == 0);
-			CHECK(near(pass.visibility, look_area_weight(area, at)));
 			CHECK(look_screen_effect_quads(pass).size() == 8);
-			if (area.logic) {
-				const LookAreaDrive excluded[] = { { index, std::nullopt, true } };
-				CHECK(!look_screen_effect(look_frame(*env, at, {}, excluded)).on);
-			}
-			REQUIRE(program != nullptr);
 			std::string externals;
 			bool visibility = false;
 			for (const ScreenEffectExternalValue &e : program->externals) {
@@ -2301,9 +2314,9 @@ TEST_SUITE("render-level-gloss") {
 				CHECK(found ? planned->second >= 0 : false);
 			}
 			std::printf("render.look %s screen effect %s: %zu bytes, blend byte %u, externals:%s, textures:%s, "
-						"views %u\n",
+						"views %u, slots %u/%u\n",
 					c.level, program->shader.c_str(), program->code.size(), unsigned(program->blend),
-					externals.c_str(), textures.c_str(), program->view_regs);
+					externals.c_str(), textures.c_str(), program->view_regs, program->external_slot, program->view_slot);
 			CHECK(program->code.find("shader_type canvas_item;") != std::string::npos);
 			CHECK(program->code.find("void vertex()") != std::string::npos);
 			CHECK(program->code.find("void fragment()") != std::string::npos);
@@ -2317,12 +2330,12 @@ TEST_SUITE("render-level-gloss") {
 			CHECK(program->view_regs > 1);
 			CHECK(std::any_of(program->externals.begin(), program->externals.end(),
 					[](const ScreenEffectExternalValue &e) { return e.kind == ScreenEffectExternal::ViewDirection; }));
-			CHECK(!visibility);
 		}
 		const SnapshotDiff diff = diff_snapshots(before, reader.snapshot());
 		std::printf("install.unchanged %s\n", diff.clean() ? "PASS" : diff.summary().c_str());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 	}
+
 
 	// SOURCE: notes R17-VE-blend R4 c and its checker: water samples the Sky.StaticEnvmapTexture of the last visible
 	// VE through one shared global sampler and takes StaticEnvmapScale from the blend; the plan binds neither per area.
@@ -2348,11 +2361,14 @@ TEST_SUITE("render-level-gloss") {
 		const SceneWaterShader &water = plan->terrains[0].water.front();
 		Result<TerrainMaterial> material = terrain_water_material(water, plan->look_environment.base, { 16000.0f, 16000.0f, 0.0f, 0.0f });
 		REQUIRE_MESSAGE(material.ok(), (material.ok() ? std::string() : material.error().message));
-		std::printf("render.look Metro water: shader %s, %zu bytes of code, global envmap %d, global scale %d\n",
+		const std::string envmap_decl = "global uniform samplerCube bf3_sky_envmap : source_color, filter_linear_mipmap;";
+		std::printf("render.look Metro water: shader %s, %zu bytes of code, global envmap %d, sRGB hint %d, "
+					"global scale %d\n",
 				water.shader.c_str(), material->code.size(),
 				int(material->code.find("global uniform samplerCube bf3_sky_envmap") != std::string::npos),
+				int(material->code.find(envmap_decl) != std::string::npos),
 				int(material->code.find("global uniform float bf3_sky_envmap_scale") != std::string::npos));
-		CHECK(material->code.find("global uniform samplerCube bf3_sky_envmap") != std::string::npos);
+		CHECK(material->code.find(envmap_decl) != std::string::npos);
 		CHECK(material->code.find("global uniform float bf3_sky_envmap_scale") != std::string::npos);
 		for (const TerrainTextureBinding &b : material->textures) {
 			CHECK(!b.global);
@@ -2370,8 +2386,8 @@ TEST_SUITE("render-level-gloss") {
 	}
 
 	// SOURCE: notes R17-VE-blend R1 and its checker: VisualEnvironmentEffectEntityData in an EffectBlueprint spawns a
-	// VE keyed Priority + 10,000,000 at visibility 0 raised to the maximum over its instances.
-	TEST_CASE("render.look: the MP effect blueprints that carry effect-spawned VEs, and MP_011's placed fires") {
+	// VE keyed Priority + 10,000,000 at visibility 0, raised by every live instance of the effect the world holds.
+	TEST_CASE("render.look: every effect blueprint's VE is planned and a FxTriggers-started effect's VE blends") {
 		InstallReader reader;
 		if (!reader.locate({})) {
 			bf3::test::skip_install_case(reader.describe().c_str());
@@ -2447,23 +2463,132 @@ TEST_SUITE("render-level-gloss") {
 		REQUIRE(loaded.ok());
 		Result<std::unique_ptr<level::World>> world = level::World::traverse(**loaded);
 		REQUIRE(world.ok());
-		Result<LookEnvironment> env = read_look_environment((*loaded)->db(), **world);
+		size_t level_blueprints = 0, level_carrying = 0, level_entities = 0;
+		const EbxDb &level_db = (*loaded)->db();
+		for (size_t i = 0; i < level_db.size(); ++i) {
+			const EbxPartition &partition = level_db.partition_at(i);
+			if (!partition.primary().is_a("EffectBlueprint")) {
+				continue;
+			}
+			++level_blueprints;
+			const std::vector<EbxInstance> ves = partition.instances_of("VisualEnvironmentEffectEntityData");
+			if (!ves.empty()) {
+				++level_carrying;
+				level_entities += ves.size();
+			}
+		}
+		std::printf("render.look MP_011: the loaded level database holds %zu effect blueprints, %zu carry a "
+					"VisualEnvironmentEffectEntityData (%zu entities)\n",
+				level_blueprints, level_carrying, level_entities);
+		Result<LookEnvironment> env = read_look_environment(level_db, **world);
 		REQUIRE(env.ok());
-		std::string effects;
+		std::set<std::string> effect_sources;
+		std::string effects, runtime_listed;
+		size_t runtime_sources = 0, wreck_like = 0;
 		for (const LookEffectEnvironment &e : env->effects) {
 			effects += " " + e.name + "<-" + e.source + " key " + std::to_string(e.priority);
+			effect_sources.insert(e.source);
+			if (e.source.find("levelspecific") == std::string::npos) {
+				++runtime_sources;
+				if (runtime_listed.size() < 600) {
+					runtime_listed += " " + e.source + "->" + e.name;
+				}
+				if (e.source.find("wreck") != std::string::npos || e.source.find("vehicle") != std::string::npos) {
+					++wreck_like;
+				}
+			}
 			CHECK(e.priority >= kLogicEnvironmentKey);
 			CHECK(!e.state.source.empty());
 		}
-		std::printf("render.look MP_011: %zu effect-spawned VEs:%s\n", env->effects.size(), effects.c_str());
+		std::printf("render.look MP_011: %zu effect-spawned VE entries from %zu effect blueprints (%zu runtime "
+					"entries, %zu wreck/vehicle entries):%s\n",
+				env->effects.size(), effect_sources.size(), runtime_sources, wreck_like, effects.c_str());
+		std::printf("render.look MP_011 runtime effect VEs:%s\n", runtime_listed.c_str());
+		CHECK(level_carrying > 0);
+		CHECK(level_carrying < carrying);
+		CHECK(effect_sources.size() == level_carrying);
+		CHECK(env->effects.size() == level_entities);
+		CHECK(wreck_like > 0);
+		for (const char *source : { "fx/impacts/sand/fx_impact_sand_01_l", "fx/weapons/gadgets/c4/fx_c4_02_new",
+					 "fx/weapons/gadgets/fx_claymore_02new", "fx/weapons/gadgets/repairtool/fx_repairtool_repairglow",
+					 "fx/vehicles/vehiclesdestruction/fx_vdest_armored",
+					 "fx/vehicles/damagestates/wreck/tank/fx_vehicledestruction_wreck_tank_01_fire_m_01" }) {
+			const std::vector<size_t> matching = look_effect_environments(*env, source);
+			CHECK_MESSAGE(!matching.empty(), source);
+			if (std::string_view(source) == "fx/impacts/sand/fx_impact_sand_01_l") {
+				CHECK(matching.size() == 2);
+				std::set<std::string> names;
+				for (const size_t index : matching) {
+					names.insert(env->effects[index].name);
+				}
+				CHECK(names.contains("fx/visualenviroments/explosion/ve_exp_blast_bright_m"));
+				CHECK(names.contains("fx/visualenviroments/explosion/ve_blackout_01"));
+			}
+		}
 		const std::vector<size_t> fires = look_effect_environments(*env, "fx/ambient/levelspecific/mp_011/fx_amb_mp11_fire_l");
 		CHECK(!fires.empty());
 		CHECK(look_frame(*env, { 0, 0, 0 }).middle_gray == look_frame_of(env->base).middle_gray);
+		fx::EffectLibrary::Sources fx_sources;
+		fx_sources.fx.db = &(*loaded)->db();
+		fx::EffectLibrary fx_library(fx_sources);
+		auto fire_table = std::make_shared<fx::FireEffectTable>();
+		fx::WeaponFireEffects impact_book;
+		impact_book.detonation = "fx/impacts/sand/fx_impact_sand_01_l";
+		fire_table->defs.push_back(impact_book);
+		fx::FxWorld fx_world;
+		fx::FxTriggerConfig trigger_config;
+		trigger_config.match_seed = 0x5eed;
+		fx::FxTriggers trigger(fx_world, fx_library, fire_table, trigger_config);
+		present::PresentEvent detonation;
+		detonation.kind = present::PresentKind::Detonation;
+		detonation.timeline = present::PresentTimeline::Immediate;
+		detonation.slot = 1;
+		detonation.id = 11;
+		detonation.def = 0;
+		detonation.dir[1] = 1.0f;
+		present::PresentClock trigger_clock;
+		const fx::FxView trigger_view{ { 0, 2, 0 }, { 0, 0, 1 } };
+		trigger.on_events(std::span<const present::PresentEvent>(&detonation, 1), trigger_clock, trigger_view);
+		REQUIRE(trigger.stats().detonations == 1);
+		const std::map<std::string, uint32_t> active = fx_world.active_effect_blueprints();
+		uint32_t launched = 0;
+		for (const auto &[source, count] : active) {
+			if (iequals_ascii(source, impact_book.detonation)) {
+				launched += count;
+			}
+		}
+		CHECK(launched == 1);
+		std::vector<LookLogicWeight> live;
+		for (const auto &[source, count] : active) {
+			if (count == 0) {
+				continue;
+			}
+			for (const size_t index : look_effect_environments(*env, source)) {
+				live.push_back(LookLogicWeight{ index, 1.0f });
+			}
+		}
+		CHECK(!live.empty());
+		const LookEnvState quiet = look_state(*env, { 0, 0, 0 });
+		const LookEnvState live_state = look_state(*env, { 0, 0, 0 }, {}, {}, live);
+		const LookFrame quiet_frame = look_frame_of(quiet);
+		const LookFrame blended_frame = look_frame_of(live_state);
+		std::printf("render.look MP_011 FxTriggers impact VE: %s, %zu effect environments; baseline brightness "
+					"%.3f %.3f %.3f vignette %.3f; live brightness %.3f %.3f %.3f vignette %.3f\n",
+				impact_book.detonation.c_str(), live.size(), double(quiet.brightness[0]), double(quiet.brightness[1]),
+				double(quiet.brightness[2]), double(quiet.post.vignette_opacity), double(live_state.brightness[0]),
+				double(live_state.brightness[1]), double(live_state.brightness[2]),
+				double(live_state.post.vignette_opacity));
+		const bool state_moved = !near(quiet.brightness[0], live_state.brightness[0]) ||
+				!near(quiet.post.vignette_opacity, live_state.post.vignette_opacity);
+		const bool frame_moved = !near(quiet_frame.post.vignette_opacity, blended_frame.post.vignette_opacity) ||
+				!near(quiet_frame.post.vignette_scale[0], blended_frame.post.vignette_scale[0]) ||
+				!near(quiet_frame.post.vignette_scale[1], blended_frame.post.vignette_scale[1]);
+		CHECK(state_moved);
+		CHECK(frame_moved);
 		const SnapshotDiff diff = diff_snapshots(before, reader.snapshot());
 		std::printf("install.unchanged %s\n", diff.clean() ? "PASS" : diff.summary().c_str());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 	}
-
 	TEST_CASE("render.level_gloss: MP_007's and MP_Subway's double-sided vegetation G-buffer programs light the "
 			  "vertex normal on both faces, as their pixel programs write it without the face") {
 		InstallReader reader;

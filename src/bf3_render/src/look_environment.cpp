@@ -18,6 +18,7 @@
 namespace bf3::render {
 
 using core::EbxInstance;
+using core::EbxPartition;
 using core::EbxResolver;
 using core::EbxStruct;
 using core::EbxValue;
@@ -224,6 +225,8 @@ bool read_component(const EbxResolver &p_db, const EbxInstance &p_c, const std::
 		s.inner_opacity = number(p_c, "InnerFrameOpacity").value_or(s.inner_opacity);
 		s.angle = number(p_c, "Angle").value_or(s.angle);
 		s.params = cubic(p_c, "ScreenEffectParams").value_or(s.params);
+		// INFERRED: the component's own Transform.Trans is the screen effect's projected position.
+		// Settle: the VE entity Transform read (notes R17-VE-post P6 does not say which).
 		const std::optional<EbxValue> rows = p_c.get("Transform");
 		if (rows && rows->as_transform()) {
 			s.position = LevelTransform::from_rows(*rows->as_transform()).trans;
@@ -1065,53 +1068,63 @@ void read_logic_environments(const EbxResolver &p_db, const World &p_world, Look
 
 // SOURCE: notes R17-VE-blend R1 and its checker: an effect blueprint's VisualEnvironmentEffectEntityData carries a
 // VisualEnvironmentBlueprint whose VE starts at visibility 0 and whose key is Priority + 10,000,000.
+void add_effect_blueprint(const EbxResolver &p_db, const EbxPartition &p_partition, const std::string &p_source,
+		LookEnvironment &r_env) {
+	for (const EbxInstance &entity : p_partition.instances_of("VisualEnvironmentEffectEntityData")) {
+		const std::optional<EbxInstance> blueprint = p_db.follow(entity.data(), "VisualEnvironment");
+		const std::optional<EbxInstance> ve = blueprint ? p_db.follow(blueprint->data(), "Object") : std::nullopt;
+		if (!ve) {
+			r_env.notes.push_back(p_source + ": an effect VE blueprint does not resolve");
+			continue;
+		}
+		const std::string name = partition_name(p_db, *blueprint);
+		const bool known = std::any_of(r_env.effects.begin(), r_env.effects.end(),
+				[&](const LookEffectEnvironment &p_e) { return p_e.name == name && p_e.source == p_source; });
+		if (known) {
+			continue;
+		}
+		if (r_env.effects.size() >= kMaxVisualEnvironments) {
+			r_env.notes.push_back("more than " + std::to_string(kMaxVisualEnvironments) +
+					" effect visual environments: the rest ignored");
+			return;
+		}
+		LookEffectEnvironment e;
+		e.name = name;
+		e.source = p_source;
+		const std::optional<EbxValue> priority = ve->get("Priority");
+		e.priority = (priority ? priority->as_i64().value_or(0) : 0) + kLogicEnvironmentKey;
+		size_t seen = 0, read = 0;
+		for (const EbxInstance &c : p_db.follow_all(ve->data(), "Components")) {
+			if (++seen > kMaxComponents) {
+				break;
+			}
+			read += read_component(p_db, c, name, e.state) ? 1 : 0;
+		}
+		if (read > 0) {
+			r_env.effects.push_back(std::move(e));
+		}
+	}
+}
+
 void read_effect_environments(const EbxResolver &p_db, const World &p_world, LookEnvironment &r_env) {
+	size_t blueprints = 0;
+	for (size_t i = 0; i < p_db.partition_count(); ++i) {
+		const EbxPartition *partition = p_db.partition_at_index(i);
+		if (partition == nullptr || !partition->primary().is_a("EffectBlueprint")) {
+			continue;
+		}
+		++blueprints;
+		const std::string source = to_lower_ascii(std::string(p_db.partition_name_at_index(i)));
+		add_effect_blueprint(p_db, *partition, source, r_env);
+	}
+	if (blueprints > 0) {
+		return;
+	}
 	for (const PlacedObject &object : p_world.objects) {
 		if (object.kind != ObjectKind::Effect || !object.entity.is_a("EffectEntityData")) {
 			continue;
 		}
-		const std::string source = partition_name(p_db, object.entity);
-		size_t seen_components = 0;
-		for (const EbxInstance &component : p_db.follow_all(object.entity.data(), "Components")) {
-			if (++seen_components > kMaxComponents) {
-				break;
-			}
-			if (!component.is_a("VisualEnvironmentEffectEntityData")) {
-				continue;
-			}
-			const std::optional<EbxInstance> blueprint = p_db.follow(component.data(), "VisualEnvironment");
-			const std::optional<EbxInstance> ve = blueprint ? p_db.follow(blueprint->data(), "Object") : std::nullopt;
-			if (!ve) {
-				r_env.notes.push_back(source + ": an effect VE blueprint does not resolve");
-				continue;
-			}
-			const std::string name = partition_name(p_db, *blueprint);
-			const bool known = std::any_of(r_env.effects.begin(), r_env.effects.end(),
-					[&](const LookEffectEnvironment &p_e) { return p_e.name == name && p_e.source == source; });
-			if (known) {
-				continue;
-			}
-			if (r_env.effects.size() >= kMaxVisualEnvironments) {
-				r_env.notes.push_back("more than " + std::to_string(kMaxVisualEnvironments) +
-						" effect visual environments: the rest ignored");
-				return;
-			}
-			LookEffectEnvironment e;
-			e.name = name;
-			e.source = source;
-			const std::optional<EbxValue> priority = ve->get("Priority");
-			e.priority = (priority ? priority->as_i64().value_or(0) : 0) + kLogicEnvironmentKey;
-			size_t seen = 0, read = 0;
-			for (const EbxInstance &c : p_db.follow_all(ve->data(), "Components")) {
-				if (++seen > kMaxComponents) {
-					break;
-				}
-				read += read_component(p_db, c, name, e.state) ? 1 : 0;
-			}
-			if (read > 0) {
-				r_env.effects.push_back(std::move(e));
-			}
-		}
+		add_effect_blueprint(p_db, object.entity.partition(), partition_name(p_db, object.entity), r_env);
 	}
 }
 

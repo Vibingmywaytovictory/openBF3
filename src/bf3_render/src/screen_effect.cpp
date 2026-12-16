@@ -296,6 +296,8 @@ core::Result<ScreenEffectProgram> plan_screen_effect(
 	}
 	out.external_regs = external_regs;
 	out.view_regs = view_regs;
+	out.external_slot = external_slot;
+	out.view_slot = view_slot;
 	for (const dxbc::ConstantBuffer &cb : pixel->constant_buffers) {
 		if (cb.name != "externalConstants") {
 			continue;
@@ -336,6 +338,8 @@ core::Result<ScreenEffectProgram> plan_screen_effect(
 		return core::make_error("screen effect shader " + name + ": the vertex program writes no output");
 	}
 	std::string head = "shader_type canvas_item;\nrender_mode unshaded, ";
+	// INFERRED: the ScreenEffect blend byte uses viewmodel_blend_of's mapping (its INFERRED tag is in viewmodel_set.cpp).
+	// Settle: the ScreenEffect pass's blend-state writer.
 	switch (viewmodel_blend_of(out.blend)) {
 	case ViewmodelBlend::Add:
 		head += "blend_add;\n";

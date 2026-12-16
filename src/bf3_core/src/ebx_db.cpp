@@ -338,6 +338,24 @@ std::optional<std::string_view> EbxLibrary::name_of(const Guid &p_guid) const {
 	return std::string_view(slots_[it->second].key);
 }
 
+size_t EbxLibrary::partition_count() const {
+	return bulk_ ? order_.size() : slots_.size();
+}
+
+const EbxPartition *EbxLibrary::partition_at_index(size_t p_index) const {
+	if (bulk_) {
+		return p_index < order_.size() ? slots_[order_[p_index]].partition.get() : nullptr;
+	}
+	return p_index < slots_.size() ? ensure(slots_[p_index]) : nullptr;
+}
+
+std::string_view EbxLibrary::partition_name_at_index(size_t p_index) const {
+	if (bulk_) {
+		return p_index < order_.size() ? std::string_view(slots_[order_[p_index]].key) : std::string_view();
+	}
+	return p_index < slots_.size() ? std::string_view(slots_[p_index].key) : std::string_view();
+}
+
 std::optional<std::string> EbxLibrary::error_of(std::string_view p_name) const {
 	const Slot *slot = slot_of(p_name);
 	if (slot == nullptr) {
