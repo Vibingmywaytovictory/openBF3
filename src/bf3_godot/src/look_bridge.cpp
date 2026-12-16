@@ -360,27 +360,7 @@ void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelSceneP
 		UtilityFunctions::print(to_godot("[look] ShaderParams global constant " +
 				render::look_shader_param_global_name(name)));
 	}
-	const int32_t n = int32_t(render::kGradeLutSide);
-	for (const std::vector<uint8_t> &lut : env.luts) {
-		TypedArray<Image> slices;
-		const size_t slice = size_t(n) * size_t(n) * 4;
-		if (lut.size() != slice * size_t(n)) {
-			luts_.emplace_back();
-			continue;
-		}
-		for (int32_t z = 0; z < n; ++z) {
-			PackedByteArray bytes;
-			bytes.resize(int64_t(slice));
-			std::memcpy(bytes.ptrw(), lut.data() + size_t(z) * slice, slice);
-			slices.push_back(Image::create_from_data(n, n, false, Image::FORMAT_RGBA8, bytes));
-		}
-		Ref<ImageTexture3D> texture;
-		texture.instantiate();
-		if (texture->create(Image::FORMAT_RGBA8, n, n, n, false, slices) != OK) {
-			texture.unref();
-		}
-		luts_.push_back(texture);
-	}
+	ensure_luts();
 
 	world_ = memnew(WorldEnvironment);
 	world_->set_name("Environment");
@@ -428,8 +408,10 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 			effects.push_back(render::LookLogicWeight{ index, known->second });
 		}
 	}
-	apply(render::look_frame(plan_->look_environment, { float(camera.x), float(camera.y), float(camera.z) }, logic_,
-				  area_drives_, effects),			false);
+	const render::LookFrame frame = render::look_frame(plan_->look_environment,
+			{ float(camera.x), float(camera.y), float(camera.z) }, logic_, area_drives_, effects);
+	ensure_luts();
+	apply(frame, false);
 	const std::string envmap = applied_ ? applied_->static_envmap : std::string();
 	if (!sky_envmap_ || *sky_envmap_ != envmap) {
 		RID cube = unset_envmap_.is_valid() ? unset_envmap_->get_rid() : RID();
@@ -550,6 +532,37 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 	} else if (sky_full_) {
 		sky_full_ = false;
 		sky_->set_process_mode(Sky::PROCESS_MODE_INCREMENTAL);
+	}
+}
+
+void LookBridge::ensure_luts() {
+	if (plan_ == nullptr) {
+		return;
+	}
+	const render::LookEnvironment &env = plan_->look_environment;
+	const int32_t n = int32_t(render::kGradeLutSide);
+	const size_t slice = size_t(n) * size_t(n) * 4;
+	while (luts_.size() < env.luts.size()) {
+		const std::vector<uint8_t> &lut = env.luts[luts_.size()];
+		// SOURCE: notes R17-VE-blend R4 c and its checker: a blended correction's LUT is built from the lerped floats
+		// and the taken grading cube, so new entries can appear after the level's decode.
+		TypedArray<Image> slices;
+		if (lut.size() != slice * size_t(n)) {
+			luts_.emplace_back();
+			continue;
+		}
+		for (int32_t z = 0; z < n; ++z) {
+			PackedByteArray bytes;
+			bytes.resize(int64_t(slice));
+			std::memcpy(bytes.ptrw(), lut.data() + size_t(z) * slice, slice);
+			slices.push_back(Image::create_from_data(n, n, false, Image::FORMAT_RGBA8, bytes));
+		}
+		Ref<ImageTexture3D> texture;
+		texture.instantiate();
+		if (texture->create(Image::FORMAT_RGBA8, n, n, n, false, slices) != OK) {
+			texture.unref();
+		}
+		luts_.push_back(texture);
 	}
 }
 

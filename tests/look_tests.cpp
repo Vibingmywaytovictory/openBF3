@@ -1247,6 +1247,92 @@ TEST_SUITE("render-look-unit") {
 		CHECK(near(look_frame_of(high).sun_direction[2], look_frame_of(top).sun_direction[2]));
 	}
 
+	// SOURCE: notes R17-VE-blend R4 c and its checker: ColorCorrection's Brightness, Contrast and Saturation are floats
+	// and lerp by weight; the grading texture is not blended and comes only from a VE with ColorGradingEnable set.
+	TEST_CASE("render.look.unit: color correction lerps its floats and takes the grading texture only when enabled") {
+		const size_t n = kGradeLutSide;
+		const auto cube_of = [&](uint8_t p_add) {
+			std::vector<uint8_t> cube(n * n * n * 4);
+			for (size_t b = 0; b < n; ++b) {
+				for (size_t g = 0; g < n; ++g) {
+					for (size_t r = 0; r < n; ++r) {
+						const size_t at = ((b * n + g) * n + r) * 4;
+						cube[at + 0] = uint8_t(std::min(255, int(r * 255 / (n - 1)) + p_add));
+						cube[at + 1] = uint8_t(std::min(255, int(g * 255 / (n - 1)) + p_add));
+						cube[at + 2] = uint8_t(std::min(255, int(b * 255 / (n - 1)) + p_add));
+						cube[at + 3] = 255;
+					}
+				}
+			}
+			return cube;
+		};
+		LookEnvironment env;
+		env.base.correction = true;
+		env.base.brightness = { 1.0f, 0.8f, 0.6f };
+		env.base.contrast = { 0.9f, 1.0f, 1.1f };
+		env.base.saturation = { 1.0f, 0.5f, 0.25f };
+		env.base.grading_enable = true;
+		env.base.grade_cube = "levels/x/cube_night";
+		env.grade_cubes["levels/x/cube_night"] = cube_of(0);
+		env.base.lut = look_lut_index(env, env.base);
+		CHECK(env.base.lut == 0);
+		LookArea fire;
+		fire.volume.kind = level::AreaVolume::Kind::Box;
+		fire.volume.half = { 1.0f, 1.0f, 1.0f };
+		fire.fade = 2.0f;
+		fire.state.correction = true;
+		fire.state.brightness = { 0.2f, 0.2f, 0.2f };
+		fire.state.contrast = { 1.0f, 1.0f, 1.0f };
+		fire.state.saturation = { 1.0f, 1.0f, 1.0f };
+		fire.state.grading_enable = false;
+		env.areas = { fire };
+		const LookEnvState half = look_state(env, { 2.0f, 0.0f, 0.0f });
+		REQUIRE(half.correction);
+		CHECK(near(half.brightness[0], 0.6f));
+		CHECK(near(half.brightness[1], 0.5f));
+		CHECK(near(half.brightness[2], 0.4f));
+		CHECK(near(half.contrast[0], 0.95f));
+		CHECK(near(half.saturation[0], 1.0f));
+		CHECK(half.grade_cube == "levels/x/cube_night");
+		const LookFrame half_frame = look_frame(env, { 2.0f, 0.0f, 0.0f });
+		REQUIRE(half_frame.lut >= 0);
+		CHECK(half_frame.lut != env.base.lut);
+		REQUIRE(size_t(half_frame.lut) < env.luts.size());
+		const LookVec3 display{ (15.5f) / float(n), (7.5f) / float(n), (23.5f) / float(n) };
+		const LookVec3 want = look_grade(half, env.grade_cubes.at("levels/x/cube_night"), display);
+		const size_t cell = ((23 * n + 7) * n + 15) * 4;
+		for (size_t k = 0; k < 3; ++k) {
+			const uint8_t byte = env.luts[size_t(half_frame.lut)][cell + k];
+			CHECK(std::abs(int(byte) - int(std::lround(std::clamp(want[k], 0.0f, 1.0f) * 255.0f))) <= 1);
+		}
+		fire.state.grading_enable = true;
+		fire.state.grade_cube = "levels/x/cube_fire";
+		env.grade_cubes["levels/x/cube_fire"] = cube_of(40);
+		env.areas = { fire };
+		const LookEnvState lit = look_state(env, { 2.0f, 0.0f, 0.0f });
+		REQUIRE(lit.correction);
+		CHECK(near(lit.brightness[0], 0.6f));
+		CHECK(lit.grade_cube == "levels/x/cube_fire");
+		const LookFrame lit_frame = look_frame(env, { 2.0f, 0.0f, 0.0f });
+		REQUIRE(lit_frame.lut >= 0);
+		REQUIRE(size_t(lit_frame.lut) < env.luts.size());
+		CHECK(lit_frame.lut != half_frame.lut);
+		const LookVec3 lit_want = look_grade(lit, env.grade_cubes.at("levels/x/cube_fire"), display);
+		for (size_t k = 0; k < 3; ++k) {
+			const uint8_t byte = env.luts[size_t(lit_frame.lut)][cell + k];
+			CHECK(std::abs(int(byte) - int(std::lround(std::clamp(lit_want[k], 0.0f, 1.0f) * 255.0f))) <= 1);
+		}
+		fire.state.grading_enable = false;
+		fire.state.grade_cube = "";
+		fire.state.brightness = env.base.brightness;
+		fire.state.contrast = env.base.contrast;
+		fire.state.saturation = env.base.saturation;
+		env.areas = { fire };
+		const LookEnvState same = look_state(env, { 2.0f, 0.0f, 0.0f });
+		CHECK(same.grade_cube == env.base.grade_cube);
+		CHECK(look_frame(env, { 2.0f, 0.0f, 0.0f }).lut == env.base.lut);
+	}
+
 	TEST_CASE("render.look.unit: bloom runs on BloomScale alone, per channel, over six levels") {
 		// SOURCE: notes R17-VE-bloom-ao TV3: BloomScale (0, 0, 0) runs no bloom pass, (0, 0, 0.001) runs bloom.
 		LookFrame f;
@@ -1739,9 +1825,36 @@ TEST_SUITE("render-look") {
 		CHECK(near(edge.max_exposure, 5.6f));
 		CHECK(near(park.max_exposure, 5.0f));
 		CHECK(near(park.min_exposure, 0.1f));
+		// SOURCE: notes R17-VE-blend R4 c and its checker: city_01's grading texture is taken unchanged by every
+		// visible weight while Brightness, Contrast and Saturation lerp between park_01 and city_01.
+		const float band_w = look_area_weight(*city, beside_city(0.4f));
+		const float edge_w = look_area_weight(*city, beside_city(0.7f));
+		REQUIRE(near(band_w, 0.6f));
+		REQUIRE(near(edge_w, 0.3f));
+		const LookEnvState band_state = look_state(*env, beside_city(0.4f));
+		const LookEnvState edge_state = look_state(*env, beside_city(0.7f));
+		REQUIRE(city->state.correction);
+		CHECK(band_state.grade_cube == city->state.grade_cube);
+		CHECK(edge_state.grade_cube == city->state.grade_cube);
+		for (size_t k = 0; k < 3; ++k) {
+			CHECK(near(band_state.contrast[k], env->base.contrast[k] * (1.0f - band_w) + city->state.contrast[k] * band_w));
+			CHECK(near(band_state.saturation[k],
+					env->base.saturation[k] * (1.0f - band_w) + city->state.saturation[k] * band_w));
+			CHECK(near(edge_state.contrast[k], env->base.contrast[k] * (1.0f - edge_w) + city->state.contrast[k] * edge_w));
+		}
 		CHECK(inside.lut != park.lut);
-		CHECK(band.lut == inside.lut);
-		CHECK(edge.lut == inside.lut);
+		CHECK(band.lut != inside.lut);
+		CHECK(edge.lut != inside.lut);
+		CHECK(band.lut != park.lut);
+		REQUIRE(size_t(band.lut) < env->luts.size());
+		const LookVec3 band_cell{ 15.5f / float(kGradeLutSide), 15.5f / float(kGradeLutSide),
+			15.5f / float(kGradeLutSide) };
+		const LookVec3 band_graded = look_grade(band_state, env->grade_cubes.at(city->state.grade_cube), band_cell);
+		const size_t band_at = ((15 * kGradeLutSide + 15) * kGradeLutSide + 15) * 4;
+		for (size_t k = 0; k < 3; ++k) {
+			const uint8_t byte = env->luts[size_t(band.lut)][band_at + k];
+			CHECK(std::abs(int(byte) - int(std::lround(std::clamp(band_graded[k], 0.0f, 1.0f) * 255.0f))) <= 1);
+		}
 		const LookFrame station = look_frame(*env, subway_02->volume.centre());
 		std::printf("render.look Metro subway_02 centre weight %.3f, sun x %.3f\n",
 				double(look_area_weight(*subway_02, subway_02->volume.centre())), double(station.sun_energy));
@@ -1837,6 +1950,76 @@ TEST_SUITE("render-look") {
 		CHECK(!dusk.ao);
 		CHECK(look_ao(f).on);
 		CHECK(near(look_ao(f).contrast, 1.4f));
+		const SnapshotDiff diff = diff_snapshots(before, reader.snapshot());
+		std::printf("install.unchanged %s\n", diff.clean() ? "PASS" : diff.summary().c_str());
+		CHECK_MESSAGE(diff.clean(), diff.summary());
+	}
+
+	// SOURCE: notes R17-VE-blend R4 c: MP_003 fire screen-intensity ColorCorrection has grading disabled and
+	// non-default Brightness/Contrast/Saturation; it keeps the night cube and lerps its floats by weight.
+	TEST_CASE("render.look: MP_003's fire screen-intensity ColorCorrection lerps over the night grading cube") {
+		InstallReader reader;
+		if (!reader.locate({})) {
+			bf3::test::skip_install_case(reader.describe().c_str());
+			return;
+		}
+		const InstallSnapshot before = reader.snapshot();
+		Result<std::shared_ptr<Install>> install = Install::open(reader);
+		REQUIRE(install.ok());
+		Result<std::unique_ptr<level::LoadedLevel>> loaded = level::load_level(*install, "MP_003", "TeamDeathMatch0");
+		REQUIRE(loaded.ok());
+		Result<std::unique_ptr<level::World>> world = level::World::traverse(**loaded);
+		REQUIRE(world.ok());
+		Result<LookEnvironment> env = read_look_environment((*loaded)->db(), **world);
+		REQUIRE(env.ok());
+		decode_look_textures((*loaded)->mount(), *env);
+		const LookVec3 spawn{ -402.27f, 258.729f, -278.87f };
+		const LookFrame quiet = look_frame(*env, spawn);
+		std::printf("render.look MP_003 night: base lut %d, quiet lut %d, %zu LUTs, %zu effects\n", env->base.lut,
+				quiet.lut, env->luts.size(), env->effects.size());
+		CHECK(env->base.lut >= 0);
+		CHECK(quiet.lut == env->base.lut);
+		const LookEffectEnvironment *fire = nullptr;
+		for (const LookEffectEnvironment &e : env->effects) {
+			if (fire == nullptr && e.name == "fx/visualenviroments/fire/ve_fire_screenintensity") {
+				fire = &e;
+			}
+		}
+		REQUIRE(fire != nullptr);
+		REQUIRE(fire->state.correction);
+		CHECK(!fire->state.grading_enable);
+		CHECK(fire->state.grade_cube.empty());
+		CHECK(!near(fire->state.brightness[1], env->base.brightness[1]));
+		REQUIRE(fire->state.lut >= 0);
+		CHECK(fire->state.lut != env->base.lut);
+		const size_t fire_index = size_t(fire - env->effects.data());
+		const LookLogicWeight half[] = { { fire_index, 0.5f } };
+		const LookEnvState blended = look_state(*env, spawn, {}, {}, half);
+		REQUIRE(blended.correction);
+		for (size_t k = 0; k < 3; ++k) {
+			CHECK(near(blended.brightness[k], 0.5f * (env->base.brightness[k] + fire->state.brightness[k])));
+			CHECK(near(blended.contrast[k], 0.5f * (env->base.contrast[k] + fire->state.contrast[k])));
+			CHECK(near(blended.saturation[k], 0.5f * (env->base.saturation[k] + fire->state.saturation[k])));
+		}
+		CHECK(blended.grade_cube == env->base.grade_cube);
+		const LookFrame frame = look_frame(*env, spawn, {}, {}, half);
+		std::printf("render.look MP_003 night: fire lut %d over the night cube at half weight: blended lut %d, brightness "
+					"%.3f %.3f %.3f, base %.3f %.3f %.3f, fire %.3f %.3f %.3f\n",
+				fire->state.lut, frame.lut, double(blended.brightness[0]), double(blended.brightness[1]),
+				double(blended.brightness[2]), double(env->base.brightness[0]), double(env->base.brightness[1]),
+				double(env->base.brightness[2]), double(fire->state.brightness[0]), double(fire->state.brightness[1]),
+				double(fire->state.brightness[2]));
+		REQUIRE(frame.lut >= 0);
+		REQUIRE(size_t(frame.lut) < env->luts.size());
+		CHECK(frame.lut != fire->state.lut);
+		const LookVec3 cell{ 15.5f / float(kGradeLutSide), 15.5f / float(kGradeLutSide),
+			15.5f / float(kGradeLutSide) };
+		const LookVec3 want = look_grade(blended, env->grade_cubes.at(blended.grade_cube), cell);
+		const size_t at = ((15 * kGradeLutSide + 15) * kGradeLutSide + 15) * 4;
+		for (size_t k = 0; k < 3; ++k) {
+			const uint8_t byte = env->luts[size_t(frame.lut)][at + k];
+			CHECK(std::abs(int(byte) - int(std::lround(std::clamp(want[k], 0.0f, 1.0f) * 255.0f))) <= 1);
+		}
 		const SnapshotDiff diff = diff_snapshots(before, reader.snapshot());
 		std::printf("install.unchanged %s\n", diff.clean() ? "PASS" : diff.summary().c_str());
 		CHECK_MESSAGE(diff.clean(), diff.summary());

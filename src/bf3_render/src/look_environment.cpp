@@ -40,6 +40,8 @@ constexpr float kHorizonRows = 0.15f;
 constexpr float kLobeMinWidth = 1e-4f;
 // SOURCE: notes R17-VE-blend R4 c and its checker: an environment at visibility 1e-6 or less is skipped.
 constexpr float kBlendSkip = 1e-6f;
+// SOURCE: notes R17-VE-blend R4 c: floats lerp, so a partial weight can need a LUT no single environment has.
+constexpr int32_t kLookLutNeedsBuild = -2;
 // SOURCE: notes R17-VE-blend R4 d and its checker: the blended SunRotationY is clamped to [0, 180] degrees.
 constexpr float kSunRotationYMax = 180.0f;
 // SOURCE: notes R17-VE-bloom-ao and its checker: the constructor value of GlobalPostProcessSettings'
@@ -418,7 +420,11 @@ bool read_component(const EbxResolver &p_db, const EbxInstance &p_c, const std::
 		r_state.brightness = vec3(p_c, "Brightness").value_or(LookVec3{ 1.0f, 1.0f, 1.0f });
 		r_state.contrast = vec3(p_c, "Contrast").value_or(LookVec3{ 1.0f, 1.0f, 1.0f });
 		r_state.saturation = vec3(p_c, "Saturation").value_or(LookVec3{ 1.0f, 1.0f, 1.0f });
-		r_state.grade_cube = flag(p_c, "ColorGradingEnable", false) ? texture_name(p_db, p_c, "ColorGradingTexture") : std::string();
+		// SOURCE: notes R17-VE-blend R4 c and its checker: a visible environment supplies the grading texture only when
+		// its flag is set.
+		// INFERRED: that flag is ColorGradingEnable. Settle: the flag field read (R17-VE-blend checker, unconfirmed).
+		r_state.grading_enable = flag(p_c, "ColorGradingEnable", false);
+		r_state.grade_cube = r_state.grading_enable ? texture_name(p_db, p_c, "ColorGradingTexture") : std::string();
 	} else {
 		return false;
 	}
@@ -756,15 +762,28 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 		}
 		r_state.bloom = lerp3(r_state.bloom, p_a.bloom, p_w);
 	}
-	// STAND-IN: Brightness, Contrast and Saturation are baked into the taken grading cube's LUT instead of lerping.
-	// Settle: a LUT built per blended frame.
+	// SOURCE: notes R17-VE-blend R4 c and its checker: Brightness, Contrast and Saturation are floats and lerp by
+	// weight; the grading texture is not blended and is taken only from a VE whose ColorGradingEnable is set.
 	if (p_a.correction && take) {
 		r_state.correction = true;
-		r_state.lut = p_a.lut;
-		r_state.brightness = p_a.brightness;
-		r_state.contrast = p_a.contrast;
-		r_state.saturation = p_a.saturation;
-		r_state.grade_cube = p_a.grade_cube;
+		r_state.brightness = lerp3(r_state.brightness, p_a.brightness, p_w);
+		r_state.contrast = lerp3(r_state.contrast, p_a.contrast, p_w);
+		r_state.saturation = lerp3(r_state.saturation, p_a.saturation, p_w);
+		if (p_a.grading_enable) {
+			r_state.grading_enable = true;
+			r_state.grade_cube = p_a.grade_cube;
+		}
+		const auto same3 = [](const LookVec3 &p_a3, const LookVec3 &p_b3) {
+			for (size_t k = 0; k < 3; ++k) {
+				if (std::fabs(p_a3[k] - p_b3[k]) > 1e-5f * std::fmax(1.0f, std::fabs(p_b3[k]))) {
+					return false;
+				}
+			}
+			return true;
+		};
+		const bool same_state = same3(r_state.brightness, p_a.brightness) && same3(r_state.contrast, p_a.contrast) &&
+				same3(r_state.saturation, p_a.saturation) && r_state.grade_cube == p_a.grade_cube && p_a.lut >= 0;
+		r_state.lut = same_state ? p_a.lut : kLookLutNeedsBuild;
 	}
 	if (p_a.camera) {
 		r_state.sun_shadow_distance = r_state.camera ? lerp1(r_state.sun_shadow_distance, p_a.sun_shadow_distance, p_w)
@@ -881,6 +900,41 @@ LookVec3 look_grade(const LookEnvState &p_state, const std::vector<uint8_t> &p_c
 		}
 	}
 	return out;
+}
+
+int32_t look_lut_index(const LookEnvironment &p_env, const LookEnvState &p_state) {
+	if (!p_state.correction) {
+		return -1;
+	}
+	const std::string key = lut_key(p_state);
+	for (size_t i = 0; i < p_env.lut_keys.size(); ++i) {
+		if (p_env.lut_keys[i] == key) {
+			return int32_t(i);
+		}
+	}
+	static const std::vector<uint8_t> kNoCube;
+	const auto known = p_env.grade_cubes.find(p_state.grade_cube);
+	const std::vector<uint8_t> &cube = known != p_env.grade_cubes.end() ? known->second : kNoCube;
+	const size_t n = kGradeLutSide;
+	std::vector<uint8_t> lut(n * n * n * 4);
+	for (size_t b = 0; b < n; ++b) {
+		for (size_t g = 0; g < n; ++g) {
+			for (size_t r = 0; r < n; ++r) {
+				const LookVec3 in = { (float(r) + 0.5f) / float(n), (float(g) + 0.5f) / float(n),
+					(float(b) + 0.5f) / float(n) };
+				const LookVec3 out = look_grade(p_state, cube, in);
+				const size_t at = ((b * n + g) * n + r) * 4;
+				for (size_t k = 0; k < 3; ++k) {
+					lut[at + k] = uint8_t(std::lround(std::clamp(out[k], 0.0f, 1.0f) * 255.0f));
+				}
+				lut[at + 3] = 255;
+			}
+		}
+	}
+	const int32_t index = int32_t(p_env.luts.size());
+	p_env.luts.push_back(std::move(lut));
+	p_env.lut_keys.push_back(key);
+	return index;
 }
 
 namespace {
@@ -1242,8 +1296,17 @@ core::Result<LookEnvironment> read_look_environment(const EbxResolver &p_db, con
 
 void decode_look_textures(const core::LevelMount &p_mount, LookEnvironment &r_env) {
 	std::map<std::string, std::optional<LookVec3>> horizons;
-	std::map<std::string, int32_t> luts;
-	std::map<std::string, std::vector<uint8_t>> cubes;
+	const auto decode_cube = [&](const std::string &p_name) {
+		if (p_name.empty() || r_env.grade_cubes.find(p_name) != r_env.grade_cubes.end()) {
+			return;
+		}
+		std::string note;
+		std::vector<uint8_t> bytes = grade_cube_of(p_mount, p_name, note);
+		if (!note.empty()) {
+			r_env.notes.push_back("grading " + note);
+		}
+		r_env.grade_cubes.emplace(p_name, std::move(bytes));
+	};
 	const auto decode = [&](LookEnvState &r_state) {
 		if (r_state.sky && !r_state.panorama.empty()) {
 			auto found = horizons.find(r_state.panorama);
@@ -1262,39 +1325,8 @@ void decode_look_textures(const core::LevelMount &p_mount, LookEnvironment &r_en
 		if (!r_state.correction) {
 			return;
 		}
-		const std::string key = lut_key(r_state);
-		if (const auto known = luts.find(key); known != luts.end()) {
-			r_state.lut = known->second;
-			return;
-		}
-		auto cube = cubes.find(r_state.grade_cube);
-		if (cube == cubes.end()) {
-			std::string note;
-			std::vector<uint8_t> bytes = r_state.grade_cube.empty() ? std::vector<uint8_t>() : grade_cube_of(p_mount, r_state.grade_cube, note);
-			if (!note.empty()) {
-				r_env.notes.push_back("grading " + note);
-			}
-			cube = cubes.emplace(r_state.grade_cube, std::move(bytes)).first;
-		}
-		const size_t n = kGradeLutSide;
-		std::vector<uint8_t> lut(n * n * n * 4);
-		for (size_t b = 0; b < n; ++b) {
-			for (size_t g = 0; g < n; ++g) {
-				for (size_t r = 0; r < n; ++r) {
-
-					const LookVec3 in = { (float(r) + 0.5f) / float(n), (float(g) + 0.5f) / float(n), (float(b) + 0.5f) / float(n) };
-					const LookVec3 out = look_grade(r_state, cube->second, in);
-					const size_t at = ((b * n + g) * n + r) * 4;
-					for (size_t k = 0; k < 3; ++k) {
-						lut[at + k] = uint8_t(std::lround(std::clamp(out[k], 0.0f, 1.0f) * 255.0f));
-					}
-					lut[at + 3] = 255;
-				}
-			}
-		}
-		r_state.lut = int32_t(r_env.luts.size());
-		r_env.luts.push_back(std::move(lut));
-		luts.emplace(key, r_state.lut);
+		decode_cube(r_state.grade_cube);
+		r_state.lut = look_lut_index(r_env, r_state);
 	};
 	decode(r_env.base);
 	for (LookArea &a : r_env.areas) {
@@ -1783,6 +1815,9 @@ LookEnvState look_state(const LookEnvironment &p_env, const LookVec3 &p_position
 		if (e.weight > kBlendSkip) {
 			blend_state(s, *e.state, e.weight);
 		}
+	}
+	if (s.correction && s.lut < 0) {
+		s.lut = look_lut_index(p_env, s);
 	}
 	return s;
 }

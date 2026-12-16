@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -184,6 +185,7 @@ struct LookEnvState {
 	LookVec3 bloom{ 0.05f, 0.05f, 0.05f };
 
 	LookVec3 brightness{ 1.0f, 1.0f, 1.0f }, contrast{ 1.0f, 1.0f, 1.0f }, saturation{ 1.0f, 1.0f, 1.0f };
+	bool grading_enable = false;
 	std::string grade_cube;
 	int32_t lut = -1;
 	float sun_shadow_distance = 0.0f;
@@ -251,7 +253,9 @@ struct LookEnvironment {
 	std::vector<LookArea> areas;
 	std::vector<LookLogicEnvironment> logic;
 	std::vector<LookEffectEnvironment> effects;
-	std::vector<std::vector<uint8_t>> luts;
+	mutable std::vector<std::vector<uint8_t>> luts;
+	mutable std::vector<std::string> lut_keys;
+	std::map<std::string, std::vector<uint8_t>> grade_cubes;
 	std::vector<std::pair<std::string, std::array<uint32_t, 2>>> texture_sizes;
 	std::vector<std::string> notes;
 };
@@ -261,6 +265,9 @@ core::Result<LookEnvironment> read_look_environment(const core::EbxResolver &p_d
 
 void decode_look_textures(const core::LevelMount &p_mount, LookEnvironment &r_env);
 std::optional<std::array<uint32_t, 2>> look_texture_size(const LookEnvironment &p_env, std::string_view p_name);
+// SOURCE: notes R17-VE-blend R4 c and its checker: the blended correction's LUT is built from the lerped floats and
+// the taken grading cube, cached by that key in the environment.
+int32_t look_lut_index(const LookEnvironment &p_env, const LookEnvState &p_state);
 
 struct LookSkyLobe {
 	LookVec3 axis{ 0.0f, 1.0f, 0.0f };

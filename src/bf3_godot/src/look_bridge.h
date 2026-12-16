@@ -68,6 +68,7 @@ public:
 private:
 	void apply(const bf3::render::LookFrame &p_frame, bool p_force);
 	void apply_shadows(const bf3::render::LookFrame &p_frame, const godot::Camera3D *p_camera);
+	void ensure_luts();
 	godot::RID look_texture(const std::string &p_name) const;
 	void apply_sky(const bf3::render::LookSkyPass &p_pass, bool p_first);
 	void bind_sky_textures(const std::array<std::string, 3> &p_names);
