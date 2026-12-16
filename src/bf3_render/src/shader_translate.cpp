@@ -2151,17 +2151,19 @@ private:
 				r_head += std::string(p_line) + "\n";
 			}
 		};
-		// WHY: Godot indexes an instance's uniforms by declaration order, so every program declares the object rows in
-		// surface_light_head's order, and the O row after them.
+		// WHY: Godot indexes an instance's uniforms by declaration order, and surface_light_head puts the O row before
+		// the light-map rows; a mesh mixing both shader kinds needs one row order for the shared names.
 		const auto declare_rows = [&]() {
-			for (std::string_view row : { kObjectProbeInstance[0], kObjectProbeInstance[1], kObjectProbeInstance[2],
-						 kLightMapUvInstance, kLightMapOffsetInstance }) {
+			for (std::string_view row : { kObjectProbeInstance[0], kObjectProbeInstance[1], kObjectProbeInstance[2] }) {
 				declare("instance uniform vec4 " + std::string(row) + ";");
 			}
 			// WHY: an object without a probe record draws the None variant, zero radiance at visibility 1 (notes
 			// R17-EN-forward-programs F3), which these rows give the probe variant.
 			declare("instance uniform vec4 " + std::string(kObjectProbeVisibilityInstance) +
 					" = vec4(0.0, 0.0, 0.0, 1.0);");
+			for (std::string_view row : { kLightMapUvInstance, kLightMapOffsetInstance }) {
+				declare("instance uniform vec4 " + std::string(row) + ";");
+			}
 		};
 		if (p_name == "lightMapUvTransform" || p_name == "lightMapUvTranslation") {
 			const std::string instance(p_name == "lightMapUvTransform" ? kLightMapUvInstance : kLightMapOffsetInstance);

@@ -164,6 +164,7 @@ SightSurfaces Bf3Viewmodel::sight_surfaces() const {
 		return out;
 	}
 	const ItemNodes &n = items_[size_t(item_)];
+	const bf3::render::ViewmodelSet *textures = n.set != nullptr ? n.set : set_;
 	const std::optional<bf3::render::ViewmodelSight> &sight = n.item->sight;
 	for (size_t a = 0; a < n.attachments.size() && a < n.item->attachments.size(); ++a) {
 		const MeshInstance3D *mesh = n.attachments[a].mesh;
@@ -187,11 +188,12 @@ SightSurfaces Bf3Viewmodel::sight_surfaces() const {
 					continue;
 				}
 				++out.reticles;
-				bool textured = !look.color_texture.empty() &&
-						set_->texture(look.color_texture, look.color_role) != nullptr;
+				bool textured = textures != nullptr && !look.color_texture.empty() &&
+						textures->texture(look.color_texture, look.color_role) != nullptr;
 				const std::string diffuse = at.part.materials.slots[slot].texture("Diffuse");
 				textured = textured ||
-						(!diffuse.empty() && set_->texture(diffuse, bf3::render::TextureRole::Color) != nullptr);
+						(textures != nullptr && !diffuse.empty() &&
+								textures->texture(diffuse, bf3::render::TextureRole::Color) != nullptr);
 				out.reticles_textured += textured ? 1u : 0u;
 				out.reticle_programs += look.program && look.program->graph ? 1u : 0u;
 				continue;
@@ -507,6 +509,8 @@ void Bf3Viewmodel::add_item_nodes(const bf3::render::ViewmodelSet &p_set) {
 	for (const bf3::render::ViewmodelItem &it : p_set.items) {
 		ItemNodes &n = items_.emplace_back();
 		n.item = &it;
+		// WHY: picked accessories arrive in catalog sets with their own decoded textures, not the base team set.
+		n.set = &p_set;
 		n.skin = make_skin(it.binds.binds());
 		n.weapon = make_part_mesh(skeleton_, it.weapon, it.weapon_looks, n.materials, textures);
 		n.weapon->set_skin(n.skin);

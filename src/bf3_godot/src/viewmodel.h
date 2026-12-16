@@ -144,6 +144,7 @@ protected:
 private:
 	struct ItemNodes {
 		const bf3::render::ViewmodelItem *item = nullptr;
+		const bf3::render::ViewmodelSet *set = nullptr;
 		godot::MeshInstance3D *weapon = nullptr;
 		godot::Ref<godot::Skin> skin;
 		std::vector<godot::Ref<godot::Material>> materials;
