@@ -2,7 +2,8 @@ import sys
 
 from look_shot_colours import read_png
 
-CHANGED = 32
+CHANGED_FLOOR = 8
+CHANGED_SHARE = 0.15
 HALF = 16
 
 
@@ -14,8 +15,9 @@ def changed_share(on, off, x, y):
         for px in range(max(0, x - HALF), min(width, x + HALF)):
             a = rows_on[py][px * channels_on:px * channels_on + 3]
             b = rows_off[py][px * channels_off:px * channels_off + 3]
+            threshold = max(CHANGED_FLOOR, CHANGED_SHARE * max(b))
             total += 1
-            changed += 1 if max(abs(a[k] - b[k]) for k in range(3)) > CHANGED else 0
+            changed += 1 if max(abs(a[k] - b[k]) for k in range(3)) > threshold else 0
     return changed / float(total) if total else 0.0
 
 
