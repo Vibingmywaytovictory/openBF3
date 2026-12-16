@@ -2429,7 +2429,7 @@ TEST_SUITE("render-programs") {
 		REQUIRE(bark_material != plan->materials.end());
 		const std::string &bark_code = plan->programs[size_t(bark_material->program)]->translated.code;
 		CHECK(bark_code.find(surface_light_head()) != std::string::npos);
-		CHECK(bark_code.find(surface_light_fragment(kSurfaceLightNormal, false)) != std::string::npos);
+		CHECK(bark_code.find(surface_light_fragment(kSurfaceLightNormal, false, {}, true)) != std::string::npos);
 		// SOURCE: notes R15-EN-surfaces S5 and S7: the bark's target 3 takes its normal-mapped normal.
 		CHECK(bark_code.find(std::string(kSurfaceLightNormal) + " = normalize(TANGENT * bf3_nm_xy.x") !=
 				std::string::npos);

@@ -332,6 +332,11 @@ TEST_SUITE("render-dynprobe-unit") {
 		CHECK(flagged == 8);
 		CHECK(surface_light_fragment(kSurfaceLightNormal, true, kLookLightMapVariant).find(".w > 0.5 || ") ==
 				std::string::npos);
+		// SOURCE: notes R17-EN-dynprobe-update U7 and its checker K5: translated programs take the record flag so an
+		// unsampled owner's all-zero rows draw zero rather than the global probe.
+		const std::string flagged_fragment = surface_light_fragment(kSurfaceLightNormal, false, {}, true);
+		CHECK(flagged_fragment.find("bf3_sl_own = " + std::string(kLightMapOffsetInstance) + ".w > 0.5 || ") !=
+				std::string::npos);
 	}
 }
 

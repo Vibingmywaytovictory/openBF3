@@ -150,13 +150,15 @@ void DynamicProbes::update(const Camera3D *p_camera) {
 		const bool first = b.revision == UINT64_MAX;
 		b.revision = revision;
 		b.rows = slots_.rows(b.slot);
-		// SOURCE: notes R17-EN-dynprobe-update U7 and its checker K5: a projectile-family draw copies its slot's record
-		// even while it is all zero, so its instance carries the record flag.
-		if (first && owner_of_[b.slot] == ProbeOwner::Deployable) {
+		// SOURCE: notes R17-EN-dynprobe-update U7 and its checker K5: every owner's draw copies its slot's record
+		// even while it is all zero before the first sample, so each bound instance carries the record flag.
+		if (first) {
 			rs->instance_geometry_set_shader_parameter(b.instance,
 					to_godot(std::string(render::kLightMapOffsetInstance)), Vector4(0.0f, 0.0f, 0.0f, 1.0f));
-			++stats_.flagged;
-			stats_.zero_record_pushes += b.rows == render::ProbeRows{} ? 1u : 0u;
+			if (b.rows == render::ProbeRows{}) {
+				++stats_.flagged;
+				++stats_.zero_record_pushes;
+			}
 		}
 		for (size_t c = 0; c < render::kObjectProbeInstance.size(); ++c) {
 			const core::res::Vec4 &r = b.rows[c];

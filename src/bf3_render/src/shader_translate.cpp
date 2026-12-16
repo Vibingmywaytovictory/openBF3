@@ -2370,7 +2370,7 @@ uniform float roughness_value = 0.6;
 					R"( = normalize(TANGENT * bf3_nm_xy.x + BINORMAL * bf3_nm_xy.y +
 				NORMAL * sqrt(max(0.0, 1.0 - dot(bf3_nm_xy, bf3_nm_xy))));
 	}
-)" + surface_light_fragment(kSurfaceLightNormal, request_.light_map_variant);
+)" + surface_light_fragment(kSurfaceLightNormal, request_.light_map_variant, {}, true);
 		}
 		if (request_.target == ProgramTarget::Deferred) {
 			return "\tALBEDO = o1.xyz * o1.xyz;\n" + gloss +

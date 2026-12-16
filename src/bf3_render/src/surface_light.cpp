@@ -496,11 +496,7 @@ std::string surface_light_map_branch() {
 // Settle: the meshes that terrain-module pass draws, named.
 // STAND-IN: effect meshes, with no slot, take the global probe. Settle: emitter slots for mesh particles (notes
 // R17-EN-dynprobe-owners checker K7).
-// STAND-IN: unflagged all-zero rows (a slot not yet sampled, outside the projectile family) take the global probe.
-// Settle: whether such a slot draws zero (notes R17-EN-dynprobe-update U7, its second case inferred).
 // WHY: the dynamic look has no light map, so its offset row's w flags rows that are the slot's record even when zero.
-// STAND-IN: other draws no object slot was sampled for (vehicle looks) take the level's global probe too.
-// Settle: per-object slots for the dynamic owners (notes R15-EN-object-probe checker C4 left them unconfirmed).
 // SOURCE: notes R17-EN-lm-decals D1 and TV1, checker-confirmed: a decal pixel keeps the target 3 under it.
 // WHY: Godot multiplies IRRADIANCE by the albedo after its decals, so a Decal's albedo meets this target 3.
 std::string surface_light_fragment(
