@@ -121,6 +121,23 @@ uint32_t lod_index(const MeshLod &p_mesh, const MeshSettings &p_settings, float 
 bool shadow_distance_cut(const MeshLod &p_mesh, const MeshSettings &p_settings, float p_metric);
 float screen_cull_minimum(const MeshLod &p_mesh);
 
+struct alignas(16) ScreenCorners {
+	alignas(16) float x[8]{};
+	alignas(16) float y[8]{};
+	alignas(16) float z[8]{};
+};
+
+struct ScreenProjection {
+	core::Vec3 position;
+	core::Vec3 right;
+	core::Vec3 up;
+	core::Vec3 forward;
+	float tan_x = 0.0f;
+	float tan_y = 0.0f;
+};
+
+ScreenProjection screen_projection(const ViewCamera &p_camera);
+
 struct ScreenMeasure {
 	float size = 0.0f;
 	bool inside = false;
@@ -128,15 +145,36 @@ struct ScreenMeasure {
 
 enum class ScreenCull : uint8_t { Keep, ShadowsOnly, Drop };
 
+ScreenMeasure screen_measure(const ScreenProjection &p_projection, const ScreenCorners &p_corners,
+		const core::Vec3 &p_centre, float p_radius);
 ScreenMeasure screen_measure(const ViewCamera &p_camera, const core::level::LevelTransform &p_frame,
 		const core::Vec3 &p_low, const core::Vec3 &p_high, const core::Vec3 &p_centre, float p_radius);
 ScreenCull screen_cull(const ScreenMeasure &p_measure, float p_scale, float p_minimum, bool p_spot_shadow);
+
+struct MeshLodView {
+	std::array<float, 5> thresholds{};
+	float shadow_cut = 0.0f;
+	float screen_minimum = 0.0f;
+	uint32_t lods = 1;
+	uint32_t min_lod = 0;
+};
+
+MeshLodView mesh_lod_view(const MeshLod &p_mesh, const MeshSettings &p_settings);
 
 struct InstanceView {
 	uint32_t lod = 0;
 	bool drawn = true;
 	bool shadows_only = false;
 	bool casts = true;
+};
+
+struct InstanceViewData {
+	ScreenCorners corners;
+	core::Vec3 centre;
+	float radius = 0.0f;
+	MeshLodView mesh;
+	bool casts = true;
+	bool screen_culled = false;
 };
 
 struct InstanceCull {
@@ -147,10 +185,15 @@ struct InstanceCull {
 	float radius = 0.0f;
 	bool casts = true;
 	bool screen_culled = false;
+	ScreenCorners corners;
 };
 
 InstanceCull instance_cull(const core::level::LevelTransform &p_frame, const core::Vec3 &p_low,
 		const core::Vec3 &p_high, bool p_casts, bool p_screen_culled);
+void instance_views(const ScreenProjection &p_projection, float p_fov_factor, std::span<const InstanceViewData> p_instances,
+		float p_screen_scale, std::span<InstanceView> r_results);
+InstanceView instance_view(const ScreenProjection &p_projection, float p_fov_factor, const MeshLodView &p_mesh,
+		const InstanceCull &p_instance, float p_screen_scale);
 InstanceView instance_view(const ViewCamera &p_camera, float p_fov_factor, const MeshLod &p_mesh,
 		const MeshSettings &p_settings, const InstanceCull &p_instance, float p_screen_scale);
 }

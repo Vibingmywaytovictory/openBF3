@@ -171,7 +171,7 @@ void TreeBridge::set_views(std::span<const render::SunCascade> p_cascades, const
 		return;
 	}
 	const render::ViewCamera camera = view_camera(*p_camera);
-	forest_->set_views(render::cull_views(camera, p_cascades));
+	forest_->set_cull_views(camera, p_cascades);
 	forest_->set_screen(camera, render::WorldShadowSettings{}.cull_screen_area_scale);
 }
 
@@ -354,16 +354,23 @@ void TreeBridge::pose(const LevelUpload &p_upload, size_t p_tree) {
 	const render::TreeSim *sim = forest_->sim(p_tree);
 	const float scale = forest_->placement(p_tree).transform.axis_scales().x;
 	std::vector<bf3::core::Vec3> &first = first_pose_[p_tree];
+	const std::vector<bf3::core::Transform> &frames = sim->frames();
 	if (first.empty()) {
-		for (const bf3::core::Transform &f : sim->frames()) {
+		for (const bf3::core::Transform &f : frames) {
 			first.push_back(f.trans);
 		}
 		travel_[p_tree] = 0.0f;
 	}
-	for (size_t b = 0; b < first.size(); ++b) {
-		const float moved = bf3::core::vec::length(bf3::core::vec::sub(sim->frames()[b].trans, first[b])) * scale;
-		travel_[p_tree] = std::max(travel_[p_tree], moved);
+	const float travel = travel_[p_tree];
+	float largest = travel;
+	for (size_t b = 0; b < first.size() && b < frames.size(); ++b) {
+		const bf3::core::Vec3 &t = frames[b].trans;
+		const bf3::core::Vec3 &f = first[b];
+		const float dx = t.x - f.x, dy = t.y - f.y, dz = t.z - f.z;
+		const float moved = std::sqrt(dx * dx + dy * dy + dz * dz) * scale;
+		largest = std::max(largest, moved);
 	}
+	travel_[p_tree] = largest;
 }
 
 std::string TreeBridge::describe() const {

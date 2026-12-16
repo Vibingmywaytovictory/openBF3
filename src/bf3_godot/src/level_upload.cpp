@@ -457,8 +457,13 @@ void LevelUpload::begin(std::shared_ptr<const render::LevelScenePlan> p_plan, co
 	plan_instances_.assign(plan.instances.size(), RID());
 	lod_meshes_.assign(plan.meshes.size(), {});
 	lod0_of_.assign(plan.meshes.size(), 0);
-	instance_cull_.assign(plan.instances.size(), render::InstanceCull{});
-	instance_viewed_.assign(plan.instances.size(), 0);
+	mesh_lod_views_.resize(plan.meshes.size());
+	for (size_t m = 0; m < plan.meshes.size(); ++m) {
+		mesh_lod_views_[m] = render::mesh_lod_view(plan.meshes[m].lod, render::MeshSettings{});
+	}
+	view_items_.clear();
+	view_data_.clear();
+	view_results_.clear();
 	instance_lod_.assign(plan.instances.size(), 0);
 	instance_drawn_.assign(plan.instances.size(), 1);
 	instance_cast_.assign(plan.instances.size(), 0);
@@ -1123,12 +1128,36 @@ void LevelUpload::create_instances(double p_deadline_us) {
 						: bf3::core::Vec3{ float(drawn->get_end().x), float(drawn->get_end().y),
 							  float(drawn->get_end().z) };
 				const render::SceneInstancePlan &placed = plan.instances[list[next]];
-				instance_cull_[list[next]] =
-						render::instance_cull(placed.transform, low, high, casts, placed.screen_culled);
-				const bool lods = lod_meshes_[mesh].size() > 1;
+				render::InstanceCull cull = render::instance_cull(placed.transform, low, high, casts, placed.screen_culled);
+				const std::vector<RID> &mesh_lods = lod_meshes_[mesh];
+				const bool has_lods = mesh_lods.size() > 1;
 				const bool cut = casts && shape.lod.shadow_distance > 0.0f;
-				const bool small = placed.screen_culled && render::screen_cull_minimum(shape.lod) > 0.0f;
-				instance_viewed_[list[next]] = lods || cut || small ? 1 : 0;
+				const bool small = placed.screen_culled && mesh_lod_views_[mesh].screen_minimum > 0.0f;
+				if (has_lods || cut || small) {
+					ViewItem item;
+					item.rid = inst;
+					item.lods = &lod_meshes_[mesh];
+					for (size_t l = 0; l < mesh_lods.size() && l < 32; ++l) {
+						if (mesh_lods[l].is_valid()) {
+							item.lod_valid_mask |= 1u << uint32_t(l);
+						}
+					}
+					item.lod_count = uint32_t(mesh_lods.size());
+					item.instance = list[next];
+					item.lod = instance_lod_[list[next]];
+					item.drawn = instance_drawn_[list[next]];
+					item.cast = instance_cast_[list[next]];
+					item.tree = placed.tree != render::kNoSceneTree;
+					view_items_.push_back(std::move(item));
+					render::InstanceViewData data;
+					data.corners = cull.corners;
+					data.centre = cull.centre;
+					data.radius = cull.radius;
+					data.mesh = mesh_lod_views_[mesh];
+					data.casts = cull.casts;
+					data.screen_culled = cull.screen_culled;
+					view_data_.push_back(data);
+				}
 			}
 			instances_.push_back(inst);
 			++made;
@@ -1443,8 +1472,10 @@ void LevelUpload::free_all() {
 	instance_visible_.clear();
 	lod_meshes_.clear();
 	lod0_of_.clear();
-	instance_cull_.clear();
-	instance_viewed_.clear();
+	mesh_lod_views_.clear();
+	view_items_.clear();
+	view_data_.clear();
+	view_results_.clear();
 	instance_lod_.clear();
 	instance_drawn_.clear();
 	instance_cast_.clear();
@@ -1471,47 +1502,52 @@ void LevelUpload::view(const render::ViewCamera &p_camera) {
 	}
 	RenderingServer *rs = RenderingServer::get_singleton();
 	const float k = render::lod_fov_factor(p_camera.fov_y);
-	const render::MeshSettings settings;
+	const render::ScreenProjection projection = render::screen_projection(p_camera);
 	const float scale = render::WorldShadowSettings{}.cull_screen_area_scale;
 	const uint64_t began = now_us();
 	uint64_t switches = 0, tree_switches = 0, dropped = 0, shadows_only = 0, cut = 0, empty_lod = 0;
-	for (uint32_t i = 0; i < plan_instances_.size(); ++i) {
-		const RID inst = plan_instances_[i];
-		if (!inst.is_valid() || instance_viewed_[i] == 0) {
-			continue;
-		}
-		const render::SceneInstancePlan &placed = plan_->instances[i];
-		const render::InstanceView v =
-				render::instance_view(p_camera, k, plan_->meshes[placed.mesh].lod, settings, instance_cull_[i], scale);
+	if (view_results_.size() != view_data_.size()) {
+		view_results_.resize(view_data_.size());
+	}
+	render::instance_views(projection, k, view_data_, scale, view_results_);
+	for (size_t at = 0; at < view_items_.size(); ++at) {
+		ViewItem &item = view_items_[at];
+		const render::InstanceView &v = view_results_[at];
+		const uint32_t i = item.instance;
 		// INFERRED: a static model group's member picks its LOD by its own sphere, as a standalone mesh does.
 		// Settle: how the group renderer picks its instances' LODs (notes R17-VG-screencull Not found).
-		const std::vector<RID> &lods = lod_meshes_[placed.mesh];
 		// SOURCE: notes R17-VG-lod L6 and R15-VG-cull R8: a tree takes its LOD by the same routine, and each LOD's
 		// sections skin through their own bone index lists to the tree's nodes.
-		const RID base = v.lod < lods.size() ? lods[v.lod] : RID();
-		if (v.lod != instance_lod_[i] && base.is_valid()) {
-			rs->instance_set_base(inst, base);
+		bool base_valid = false;
+		if (v.lod < item.lod_count) {
+			base_valid = v.lod < 32 ? ((item.lod_valid_mask >> v.lod) & 1u) != 0u : (*item.lods)[v.lod].is_valid();
+		}
+		if (v.lod != item.lod && base_valid) {
+			rs->instance_set_base(item.rid, (*item.lods)[v.lod]);
+			item.lod = v.lod;
 			instance_lod_[i] = v.lod;
 			++switches;
-			tree_switches += placed.tree != render::kNoSceneTree ? 1 : 0;
+			tree_switches += item.tree ? 1 : 0;
 		}
-		const uint8_t drawn = v.drawn && base.is_valid() ? 1 : 0;
-		empty_lod += v.drawn && !base.is_valid() ? 1 : 0;
-		if (drawn != instance_drawn_[i]) {
+		const uint8_t drawn = v.drawn && base_valid ? 1 : 0;
+		empty_lod += v.drawn && !base_valid ? 1 : 0;
+		if (drawn != item.drawn) {
+			item.drawn = drawn;
 			instance_drawn_[i] = drawn;
 			show_instance(i);
 		}
 		const uint8_t cast = v.shadows_only ? 2 : v.casts ? 1 : 0;
-		if (cast != instance_cast_[i]) {
+		if (cast != item.cast) {
+			item.cast = cast;
 			instance_cast_[i] = cast;
-			rs->instance_geometry_set_cast_shadows_setting(inst,
+			rs->instance_geometry_set_cast_shadows_setting(item.rid,
 					cast == 2			? RenderingServer::SHADOW_CASTING_SETTING_SHADOWS_ONLY
 							: cast == 1 ? RenderingServer::SHADOW_CASTING_SETTING_DOUBLE_SIDED
 										: RenderingServer::SHADOW_CASTING_SETTING_OFF);
 		}
 		dropped += v.drawn ? 0 : 1;
 		shadows_only += v.shadows_only ? 1 : 0;
-		cut += placed.casts_sun_shadow && !v.casts ? 1 : 0;
+		cut += view_data_[at].casts && !v.casts ? 1 : 0;
 	}
 	std::lock_guard lock(stats_mutex_);
 	stats_.lod_switches += switches;

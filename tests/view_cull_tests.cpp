@@ -329,4 +329,68 @@ TEST_SUITE("render-cull-unit") {
 		CHECK(none.shadows_only);
 		CHECK_FALSE(none.drawn);
 	}
+
+	// SOURCE: notes R17-VG-lod L1 to L4, R17-VG-casters S3 and R17-VG-screencull Q1 to Q4: the cached projection and
+	// per-mesh view constants pick the same LOD, shadow cut and screen cull as the per-call reference path.
+	TEST_CASE("render.cull.unit: the projected screen measure and the cached mesh view pick the reference path's "
+			  "LOD, shadow cut and screen cull") {
+		ViewCamera cam = camera_at(65.0f, 0.1f);
+		const float yaw = 0.35f, pitch = -0.12f;
+		cam.position = Vec3{ 12.0f, 4.0f, -7.0f };
+		cam.forward = Vec3{ std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch) };
+		cam.right = Vec3{ std::cos(yaw), 0.0f, -std::sin(yaw) };
+		cam.up = bf3::core::vec::cross(cam.forward, cam.right);
+		cam.aspect = 1.6f;
+		const ScreenProjection projection = screen_projection(cam);
+		CHECK(near_value(projection.tan_y, std::tan(0.5f * cam.fov_y), 1e-6f));
+		CHECK(near_value(projection.tan_x, projection.tan_y * cam.aspect, 1e-6f));
+		MeshLod prop;
+		prop.distances = { 10.0f, 30.0f, 65.0f, 100.0f, 140.0f };
+		prop.lods = 3;
+		prop.shadow_distance = 55.0f;
+		prop.lod_scale = 1.2f;
+		prop.cull_scale = 1.5f;
+		const MeshSettings settings;
+		const MeshLodView cached = mesh_lod_view(prop, settings);
+		CHECK(cached.lods == 3);
+		CHECK(cached.thresholds[0] == doctest::Approx(12.0f));
+		CHECK(cached.thresholds[2] == doctest::Approx(78.0f));
+		CHECK(cached.shadow_cut == doctest::Approx(55.0f));
+		CHECK(cached.screen_minimum == doctest::Approx(screen_cull_minimum(prop)));
+		bf3::core::level::LevelTransform frame;
+		const float turn = 0.4f;
+		frame.right = Vec3{ std::cos(turn), 0.0f, -std::sin(turn) };
+		frame.forward = Vec3{ std::sin(turn), 0.0f, std::cos(turn) };
+		frame.scale = 1.0f;
+		const Vec3 low{ -0.2f, -1.2f, -0.1f }, high{ 0.2f, 1.2f, 0.1f };
+		const float k = lod_fov_factor(cam.fov_y);
+		for (const float z : { 4.0f, 15.0f, 60.0f, 72.0f, 120.0f, 260.0f }) {
+			frame.trans = Vec3{ 1.0f, 0.5f, z };
+			const InstanceCull cull = instance_cull(frame, low, high, true, true);
+			const ScreenMeasure direct = screen_measure(cam, frame, low, high, cull.centre, cull.radius);
+			const ScreenMeasure projected = screen_measure(projection, cull.corners, cull.centre, cull.radius);
+			CHECK(projected.size == direct.size);
+			CHECK(projected.inside == direct.inside);
+			const InstanceView ref = instance_view(cam, k, prop, settings, cull, 1.0f);
+			const InstanceView fast = instance_view(projection, k, cached, cull, 1.0f);
+			CHECK(fast.lod == ref.lod);
+			CHECK(fast.drawn == ref.drawn);
+			CHECK(fast.shadows_only == ref.shadows_only);
+			CHECK(fast.casts == ref.casts);
+			InstanceViewData data;
+			data.corners = cull.corners;
+			data.centre = cull.centre;
+			data.radius = cull.radius;
+			data.mesh = cached;
+			data.casts = cull.casts;
+			data.screen_culled = cull.screen_culled;
+			const InstanceViewData inputs[1] = { data };
+			InstanceView outputs[1];
+			instance_views(projection, k, inputs, 1.0f, outputs);
+			CHECK(outputs[0].lod == ref.lod);
+			CHECK(outputs[0].drawn == ref.drawn);
+			CHECK(outputs[0].shadows_only == ref.shadows_only);
+			CHECK(outputs[0].casts == ref.casts);
+		}
+	}
 }

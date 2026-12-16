@@ -535,6 +535,12 @@ TEST_SUITE("render-trees-unit") {
 		CHECK_FALSE(set_up(ahead, render::cull_views(camera, sun), 0.03f));
 		CHECK(set_up(edge, render::cull_views(camera, sun), 0.03f));
 		CHECK_FALSE(set_up(edge, { render::main_view(camera) }, 0.03f));
+		render::TreeForest cached({ chain_rig() }, { render::TreePlacement{ 0, ahead } });
+		cached.set_cull_views(camera, sun);
+		cached.set_screen(camera);
+		cached.set_screen_box(0, Vec3{ -0.1f, -0.1f, -0.1f }, Vec3{ 0.1f, 0.1f, 0.1f }, 0.03f);
+		cached.frame(0.1f, Vec3{}, wind);
+		CHECK(cached.sim(0) == nullptr);
 	}
 
 	// SOURCE: notes R15-VG-cull R7 and K18: a tree out of every view past 20 counts is freed and draws unskinned, so

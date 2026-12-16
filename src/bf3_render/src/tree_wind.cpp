@@ -12,6 +12,38 @@ using core::Transform;
 using core::Vec3;
 namespace vec = core::vec;
 
+inline Vec3 vadd(const Vec3 &p_a, const Vec3 &p_b) {
+	return { p_a.x + p_b.x, p_a.y + p_b.y, p_a.z + p_b.z };
+}
+inline Vec3 vsub(const Vec3 &p_a, const Vec3 &p_b) {
+	return { p_a.x - p_b.x, p_a.y - p_b.y, p_a.z - p_b.z };
+}
+inline Vec3 vscale(const Vec3 &p_a, float p_s) {
+	return { p_a.x * p_s, p_a.y * p_s, p_a.z * p_s };
+}
+inline float vdot(const Vec3 &p_a, const Vec3 &p_b) {
+	return p_a.x * p_b.x + p_a.y * p_b.y + p_a.z * p_b.z;
+}
+inline Vec3 vcross(const Vec3 &p_a, const Vec3 &p_b) {
+	return { p_a.y * p_b.z - p_a.z * p_b.y, p_a.z * p_b.x - p_a.x * p_b.z, p_a.x * p_b.y - p_a.y * p_b.x };
+}
+inline float vlength(const Vec3 &p_a) {
+	return std::sqrt(vdot(p_a, p_a));
+}
+inline Vec3 vnormalize(const Vec3 &p_a) {
+	const float len = vlength(p_a);
+	return len > 0.0f ? vscale(p_a, 1.0f / len) : p_a;
+}
+inline Vec3 xform_vec(const Transform &p_t, const Vec3 &p_v) {
+	return { p_t.right.x * p_v.x + p_t.up.x * p_v.y + p_t.forward.x * p_v.z,
+		p_t.right.y * p_v.x + p_t.up.y * p_v.y + p_t.forward.y * p_v.z,
+		p_t.right.z * p_v.x + p_t.up.z * p_v.y + p_t.forward.z * p_v.z };
+}
+inline Vec3 xform_point(const Transform &p_t, const Vec3 &p_v) {
+	const Vec3 u = xform_vec(p_t, p_v);
+	return { u.x + p_t.trans.x, u.y + p_t.trans.y, u.z + p_t.trans.z };
+}
+
 }
 
 // SOURCE: notes R5-VG2 A3: direction (cos a, 0, sin a) and R = (S x 0.5 + 1) x 0.5 x WindVariationRate.
@@ -34,8 +66,8 @@ TreeWind tree_wind(const VegetationSystemSettings &p_settings, const std::option
 
 // SOURCE: notes R5-VG2 A4: four sines of a travelling phase, G held at V - 1 at least, and g x 0.004 x S along the wind.
 Vec3 tree_gust(const TreeWind &p_wind, const Vec3 &p_tree_position, float p_clock) {
-	const Vec3 p = vec::add(p_tree_position, Vec3{ 0.0f, kTreeWindHeight, 0.0f });
-	const float u = p_wind.rate * p_clock - kTreeGustTravel * vec::dot(p_wind.direction, p);
+	const Vec3 p{ p_tree_position.x, p_tree_position.y + kTreeWindHeight, p_tree_position.z };
+	const float u = p_wind.rate * p_clock - kTreeGustTravel * vdot(p_wind.direction, p);
 	float g = 2.0f;
 	for (const float f : kTreeGustFrequencies) {
 		g += std::sin(f * u);
@@ -44,7 +76,7 @@ Vec3 tree_gust(const TreeWind &p_wind, const Vec3 &p_tree_position, float p_cloc
 	if (g + (1.0f - v) < 0.0f) {
 		g = v - 1.0f;
 	}
-	return vec::scale(p_wind.direction, (g * v + (1.0f - v)) * kTreeForceScale * p_wind.strength);
+	return vscale(p_wind.direction, (g * v + (1.0f - v)) * kTreeForceScale * p_wind.strength);
 }
 
 TreeInfluence soldier_influence(const Vec3 &p_position) {
@@ -96,7 +128,7 @@ TreeInfluenceEvent tree_influence_event(const TreeInfluence &p_record, const Vec
 // SOURCE: notes R6-VG2-bones S0: the force is taken into the tree frame divided by the instance scale.
 Vec3 tree_local_force(const core::level::LevelTransform &p_tree, const Vec3 &p_force) {
 	const float scale = p_tree.axis_scales().x;
-	return scale > 0.0f ? vec::scale(p_force, 1.0f / scale) : p_force;
+	return scale > 0.0f ? vscale(p_force, 1.0f / scale) : p_force;
 }
 
 Transform tree_root_frame(const core::level::LevelTransform &p_tree) {
@@ -238,28 +270,28 @@ void TreeSim::hold_above_ground(uint32_t p_node) {
 // SOURCE: notes R6-VG2-bones S2 3d: f = dt (1 - c^2) 200 m K toward the rest direction in the parent's current frame.
 void TreeSim::restore(uint32_t p_bone, const Vec3 &p_direction, const Transform &p_parent) {
 	const TreeRig &r = *rig_;
-	const Vec3 rest = vec::normalize(p_parent.transform_vector(r.rest_directions[p_bone]));
-	const float c = std::fabs(vec::dot(p_direction, rest));
+	const Vec3 rest = vnormalize(xform_vec(p_parent, r.rest_directions[p_bone]));
+	const float c = std::fabs(vdot(p_direction, rest));
 	const float bend = 1.0f - c * c;
 	if (!(bend > kTreeThreshold)) {
 		return;
 	}
-	const Vec3 axis = vec::cross(p_direction, rest);
-	if (vec::length(axis) < kTreeThreshold) {
+	const Vec3 axis = vcross(p_direction, rest);
+	if (vlength(axis) < kTreeThreshold) {
 		return;
 	}
-	const Vec3 toward = vec::cross(axis, p_direction);
-	if (vec::length(toward) < kTreeThreshold) {
+	const Vec3 toward = vcross(axis, p_direction);
+	if (vlength(toward) < kTreeThreshold) {
 		return;
 	}
-	const Vec3 n = vec::normalize(toward);
+	const Vec3 n = vnormalize(toward);
 	const float f = kTreeStep * bend * kTreeRestoring * r.length[p_bone] * stiffness_[p_bone];
 	const Vec3 base = frames_[p_bone].trans;
 	for (const uint32_t j : r.descendants[p_bone]) {
-		const float lever = vec::dot(vec::sub(frames_[j].trans, base), p_direction);
-		const Vec3 d = vec::scale(n, lever * f * stiffness_[j]);
-		velocities_[j] = vec::add(velocities_[j], d);
-		positions_[j] = vec::add(positions_[j], vec::scale(d, kTreeRestoringStep));
+		const float lever = vdot(vsub(frames_[j].trans, base), p_direction);
+		const Vec3 d = vscale(n, lever * f * stiffness_[j]);
+		velocities_[j] = vadd(velocities_[j], d);
+		positions_[j] = vadd(positions_[j], vscale(d, kTreeRestoringStep));
 		hold_above_ground(j);
 	}
 }
@@ -281,30 +313,30 @@ void TreeSim::rebuild(uint32_t p_parent) {
 		if (has(c, kTreeNodeFrozen) || has(c, kTreeNodePhysics)) {
 			positions_[c] = frames_[c].trans;
 			if (t != c && !has(t, kTreeNodeDetached)) {
-				positions_[t] = vec::add(positions_[c], vec::scale(frames_[c].up, r.length[c]));
+				positions_[t] = vadd(positions_[c], vscale(frames_[c].up, r.length[c]));
 			}
 			rebuild(c);
 			continue;
 		}
 		hold_above_ground(t);
-		const Vec3 reach = vec::sub(positions_[t], positions_[c]);
-		const float reach_length = vec::length(reach);
-		Vec3 a = reach_length > kTreeDegenerateBone ? vec::scale(reach, 1.0f / reach_length) : parent.up;
+		const Vec3 reach = vsub(positions_[t], positions_[c]);
+		const float reach_length = vlength(reach);
+		Vec3 a = reach_length > kTreeDegenerateBone ? vscale(reach, 1.0f / reach_length) : parent.up;
 		if (rigid_[t] != 0) {
-			a = parent.transform_vector(r.rest_directions[c]);
-			positions_[t] = vec::add(positions_[c], vec::scale(a, r.length[c]));
+			a = xform_vec(parent, r.rest_directions[c]);
+			positions_[t] = vadd(positions_[c], vscale(a, r.length[c]));
 		} else if (r.children[c].size() == 1) {
-			positions_[t] = vec::add(positions_[c], vec::scale(a, r.length[c]));
+			positions_[t] = vadd(positions_[c], vscale(a, r.length[c]));
 		}
 		if (fork || rigid_[c] != 0) {
-			positions_[c] = parent.transform_point(r.offsets[c]);
+			positions_[c] = xform_point(parent, r.offsets[c]);
 		}
 		if (rigid_[t] == 0) {
 			restore(c, a, parent);
 		}
-		const Vec3 side = parent.transform_vector(r.sides[c]);
-		const Vec3 x = vec::normalize(vec::cross(a, side));
-		frames_[c] = Transform{ x, a, vec::normalize(vec::cross(x, a)), positions_[c] };
+		const Vec3 side = xform_vec(parent, r.sides[c]);
+		const Vec3 x = vnormalize(vcross(a, side));
+		frames_[c] = Transform{ x, a, vnormalize(vcross(x, a)), positions_[c] };
 		rebuild(c);
 	}
 }
@@ -348,7 +380,7 @@ void TreeSim::step(const Vec3 &p_local_force, std::span<const TreeInfluence> p_i
 			continue;
 		}
 		const float weight = (r.height[j] + 1.0f) * 0.5f * wind_[j] / stiffness_[j];
-		velocities_[j] = vec::add(velocities_[j], vec::scale(p_local_force, weight));
+		velocities_[j] = vadd(velocities_[j], vscale(p_local_force, weight));
 	}
 	if (!p_influences.empty()) {
 		push_influences(p_influences, p_clock);
@@ -361,8 +393,8 @@ void TreeSim::step(const Vec3 &p_local_force, std::span<const TreeInfluence> p_i
 		if (j > 2) {
 			v.y -= kTreeGravity;
 		}
-		positions_[j] = vec::add(positions_[j], vec::scale(v, kTreeStep));
-		velocities_[j] = vec::scale(v, 1.0f / (kTreeStep + kTreeDampingBase));
+		positions_[j] = vadd(positions_[j], vscale(v, kTreeStep));
+		velocities_[j] = vscale(v, 1.0f / (kTreeStep + kTreeDampingBase));
 	}
 	clamps_ = 0;
 	if (!positions_.empty()) {
@@ -378,8 +410,14 @@ void TreeSim::step(const Vec3 &p_local_force, std::span<const TreeInfluence> p_i
 void TreeSim::bone_offsets(std::vector<Transform> &r_offsets) const {
 	r_offsets.assign(frames_.size(), Transform{});
 	for (size_t i = 1; i < frames_.size(); ++i) {
-		r_offsets[i] = has(uint32_t(i), kTreeNodeHidden) ? Transform{ Vec3{}, Vec3{}, Vec3{}, Vec3{} }
-														 : frames_[i].then_inner(rig_->rest_frames_inverse[i]);
+		if (has(uint32_t(i), kTreeNodeHidden)) {
+			r_offsets[i] = Transform{ Vec3{}, Vec3{}, Vec3{}, Vec3{} };
+			continue;
+		}
+		const Transform &f = frames_[i];
+		const Transform &inv = rig_->rest_frames_inverse[i];
+		r_offsets[i] = Transform{ xform_vec(f, inv.right), xform_vec(f, inv.up), xform_vec(f, inv.forward),
+			xform_point(f, inv.trans) };
 	}
 }
 
@@ -399,8 +437,18 @@ void tree_bone_poses(const TreeSim &p_sim, const core::level::LevelTransform &p_
 		vec::scale(p_tree.forward, p_tree.scale), p_tree.trans };
 	const Transform back = instance.inverse().then_inner(tree);
 	p_sim.bone_offsets(r_poses);
+	const auto apply = [&](const Vec3 &p) {
+		return Vec3{ back.right.x * p.x + back.up.x * p.y + back.forward.x * p.z,
+			back.right.y * p.x + back.up.y * p.y + back.forward.y * p.z,
+			back.right.z * p.x + back.up.z * p.y + back.forward.z * p.z };
+	};
 	for (Transform &pose : r_poses) {
-		pose = back.then_inner(pose);
+		const Transform inner = pose;
+		pose.right = apply(inner.right);
+		pose.up = apply(inner.up);
+		pose.forward = apply(inner.forward);
+		const Vec3 at = apply(inner.trans);
+		pose.trans = { at.x + back.trans.x, at.y + back.trans.y, at.z + back.trans.z };
 	}
 }
 
@@ -595,7 +643,33 @@ bool tree_view_sees(const TreeView &p_view, const Vec3 &p_centre, float p_radius
 }
 
 void TreeForest::set_screen_box(size_t p_tree, const Vec3 &p_low, const Vec3 &p_high, float p_minimum) {
-	screen_[p_tree] = ScreenBox{ p_low, p_high, p_minimum, true };
+	ScreenBox box;
+	box.low = p_low;
+	box.high = p_high;
+	box.minimum = p_minimum;
+	box.set = true;
+	const core::level::LevelTransform &frame = trees_[p_tree].transform;
+	for (int corner = 0; corner < 8; ++corner) {
+		const Vec3 local{ (corner & 1) ? p_high.x : p_low.x, (corner & 2) ? p_high.y : p_low.y,
+			(corner & 4) ? p_high.z : p_low.z };
+		const Vec3 p = frame.transform_point(local);
+		box.corners.x[corner] = p.x;
+		box.corners.y[corner] = p.y;
+		box.corners.z[corner] = p.z;
+	}
+	screen_[p_tree] = box;
+}
+
+void TreeForest::set_cull_views(const ViewCamera &p_camera, std::span<const SunCascade> p_cascades) {
+	if (!views_) {
+		views_.emplace();
+	}
+	views_->clear();
+	views_->reserve(1 + p_cascades.size());
+	views_->push_back(main_view(p_camera));
+	for (const SunCascade &c : p_cascades) {
+		views_->push_back(c.view);
+	}
 }
 
 // SOURCE: notes R15-VG-cull R3 b, R4 and K11: a tree in any view reaches the callback, a shadow view only taking
@@ -609,20 +683,33 @@ bool TreeForest::seen(size_t p_tree) const {
 		return true;
 	}
 	const Bounds &sphere = cull_[p_tree];
+	const Vec3 &eye = sphere.centre;
+	const float reach = sphere.half_diagonal;
+	const auto in_planes = [&](const TreeView &p_view) {
+		for (const TreePlane &plane : p_view.planes) {
+			const Vec3 &normal = plane.normal;
+			if (normal.x * eye.x + normal.y * eye.y + normal.z * eye.z - plane.distance > reach) {
+				return false;
+			}
+		}
+		return true;
+	};
 	const bool caster = trees_[p_tree].casts_sun_shadow;
 	bool main = false, shadow = false;
 	for (const TreeView &v : *views_) {
 		if ((v.shadow && !caster) || (v.shadow ? shadow : main)) {
 			continue;
 		}
-		(v.shadow ? shadow : main) = tree_view_sees(v, sphere.centre, sphere.half_diagonal);
+		(v.shadow ? shadow : main) = in_planes(v);
+		if (main && (shadow || !caster)) {
+			break;
+		}
 	}
 	const ScreenBox &box = screen_[p_tree];
-	if ((!main && !shadow) || !screen_camera_ || !box.set) {
+	if ((!main && !shadow) || !screen_projection_ || !box.set) {
 		return main || shadow;
 	}
-	const ScreenMeasure measure = screen_measure(
-			*screen_camera_, trees_[p_tree].transform, box.low, box.high, sphere.centre, sphere.half_diagonal);
+	const ScreenMeasure measure = screen_measure(*screen_projection_, box.corners, sphere.centre, sphere.half_diagonal);
 	switch (screen_cull(measure, screen_scale_, box.minimum, false)) {
 		case ScreenCull::Drop:
 			return false;
@@ -727,11 +814,14 @@ void TreeForest::frame(float p_dt, const Vec3 &p_camera, const TreeWind &p_wind,
 	// SOURCE: notes R15-VG-cull R4 and K14: the callback stamps a set-up tree that is seen within MaxActiveDistance
 	// with the count, and queues one not set up while fewer than the activation budget wait.
 	in_range_ = 0;
+	const float active_reach = settings_.max_active_distance * settings_.max_active_distance;
 	for (size_t t = 0; t < trees_.size(); ++t) {
 		State &s = states_[t];
 		const TreePlacement &tree = trees_[t];
-		if (vec::length(vec::sub(tree.transform.trans, p_camera)) > settings_.max_active_distance ||
-				tree.rig >= rigs_.size() || rigs_[tree.rig] == nullptr) {
+		const Vec3 &at = tree.transform.trans;
+		const float dx = at.x - p_camera.x, dy = at.y - p_camera.y, dz = at.z - p_camera.z;
+		if (dx * dx + dy * dy + dz * dz > active_reach || tree.rig >= rigs_.size() ||
+				rigs_[tree.rig] == nullptr) {
 			continue;
 		}
 		++in_range_;

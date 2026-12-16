@@ -102,6 +102,10 @@ private:
 	std::chrono::steady_clock::time_point sky_epoch_ = std::chrono::steady_clock::now();
 	std::optional<bf3::render::LookFrame> applied_;
 	std::optional<bf3::render::LookFrame> sent_;
+	std::optional<bf3::render::LookFrame> built_frame_;
+	std::array<float, 3> built_position_{};
+	bool built_position_valid_ = false;
+	bool frame_dirty_ = true;
 	std::optional<std::string> sky_envmap_;
 	godot::Ref<godot::Cubemap> unset_envmap_;
 	std::vector<bf3::render::LookLogicWeight> logic_;
@@ -120,6 +124,9 @@ private:
 	bf3::render::WorldShadowSettings shadow_settings_;
 	std::vector<bf3::render::SunCascade> cascades_;
 	std::vector<float> shadow_splits_;
+	bf3::render::ViewCamera shadow_view_;
+	bf3::core::Vec3 shadow_direction_{};
+	bool shadow_view_valid_ = false;
 	float shadow_distance_ = 0.0f;
 	bool shadows_on_ = false;
 	bool shadows_sent_ = false;

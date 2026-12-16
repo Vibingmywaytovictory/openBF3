@@ -140,11 +140,26 @@ std::optional<std::pair<Vec3, Vec3>> tree_posed_bounds(
 		if (!box.used) {
 			continue;
 		}
-		const Transform pose = b < p_poses.size() ? p_poses[b] : Transform{};
-		for (int corner = 0; corner < 8; ++corner) {
-			const Vec3 c{ (corner & 1) ? box.hi.x : box.lo.x, (corner & 2) ? box.hi.y : box.lo.y,
-				(corner & 4) ? box.hi.z : box.lo.z };
-			grow(out, pose.transform_point(c));
+		const Transform rest_pose;
+		const Transform &pose = b < p_poses.size() ? p_poses[b] : rest_pose;
+		const Vec3 mid{ 0.5f * (box.lo.x + box.hi.x), 0.5f * (box.lo.y + box.hi.y), 0.5f * (box.lo.z + box.hi.z) };
+		const Vec3 half{ 0.5f * (box.hi.x - box.lo.x), 0.5f * (box.hi.y - box.lo.y), 0.5f * (box.hi.z - box.lo.z) };
+		const Vec3 centre{ pose.right.x * mid.x + pose.up.x * mid.y + pose.forward.x * mid.z + pose.trans.x,
+			pose.right.y * mid.x + pose.up.y * mid.y + pose.forward.y * mid.z + pose.trans.y,
+			pose.right.z * mid.x + pose.up.z * mid.y + pose.forward.z * mid.z + pose.trans.z };
+		const Vec3 extent{ std::fabs(pose.right.x) * half.x + std::fabs(pose.up.x) * half.y +
+								   std::fabs(pose.forward.x) * half.z,
+			std::fabs(pose.right.y) * half.x + std::fabs(pose.up.y) * half.y + std::fabs(pose.forward.y) * half.z,
+			std::fabs(pose.right.z) * half.x + std::fabs(pose.up.z) * half.y + std::fabs(pose.forward.z) * half.z };
+		if (!out.used) {
+			out.used = true;
+			out.lo = { centre.x - extent.x, centre.y - extent.y, centre.z - extent.z };
+			out.hi = { centre.x + extent.x, centre.y + extent.y, centre.z + extent.z };
+		} else {
+			out.lo = { std::min(out.lo.x, centre.x - extent.x), std::min(out.lo.y, centre.y - extent.y),
+				std::min(out.lo.z, centre.z - extent.z) };
+			out.hi = { std::max(out.hi.x, centre.x + extent.x), std::max(out.hi.y, centre.y + extent.y),
+				std::max(out.hi.z, centre.z + extent.z) };
 		}
 	}
 	if (!out.used) {

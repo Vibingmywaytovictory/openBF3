@@ -4,6 +4,9 @@
 #include <cmath>
 #include <optional>
 #include <string_view>
+#if defined(_M_X64) || defined(_M_IX86)
+#include <xmmintrin.h>
+#endif
 
 namespace bf3::render {
 
@@ -238,6 +241,22 @@ uint32_t lod_index(const MeshLod &p_mesh, const MeshSettings &p_settings, float 
 	return std::min(std::max(lod, p_mesh.min_lod), n - 1);
 }
 
+uint32_t lod_index(const MeshLodView &p_mesh, float p_metric) {
+	const uint32_t n = std::max<uint32_t>(p_mesh.lods, 1);
+	uint32_t lod = n - 1;
+	if (n == 1) {
+		lod = 0;
+	} else {
+		for (uint32_t i = 0; i < std::min<uint32_t>(n, 5); ++i) {
+			if (p_metric <= p_mesh.thresholds[i]) {
+				lod = i;
+				break;
+			}
+		}
+	}
+	return std::min(std::max(lod, p_mesh.min_lod), n - 1);
+}
+
 // SOURCE: notes R17-VG-casters S3 and its checker: a shadow view skips the mesh when 0 < ShadowDistance x
 // ShadowDistanceScale < L.
 bool shadow_distance_cut(const MeshLod &p_mesh, const MeshSettings &p_settings, float p_metric) {
@@ -250,35 +269,115 @@ float screen_cull_minimum(const MeshLod &p_mesh) {
 	return p_mesh.cull_scale > 0.0f ? p_mesh.cull_screen_area / p_mesh.cull_scale : 0.0f;
 }
 
+ScreenProjection screen_projection(const ViewCamera &p_camera) {
+	ScreenProjection out;
+	out.position = p_camera.position;
+	out.right = p_camera.right;
+	out.up = p_camera.up;
+	out.forward = p_camera.forward;
+	out.tan_y = std::tan(0.5f * p_camera.fov_y);
+	out.tan_x = out.tan_y * p_camera.aspect;
+	return out;
+}
+
 // SOURCE: notes R17-VG-screencull Q2 and its checker: the 8 corners of the oriented box projected with w + 1e-7 and
 // no near-plane clipping, NDC clamped to [-1, 1], s = clamp(0.5 x max(width, height), 0, 1), and 1 inside the sphere.
-ScreenMeasure screen_measure(const ViewCamera &p_camera, const core::level::LevelTransform &p_frame, const Vec3 &p_low,
-		const Vec3 &p_high, const Vec3 &p_centre, float p_radius) {
+ScreenMeasure screen_measure(const ScreenProjection &p_projection, const ScreenCorners &p_corners,
+		const Vec3 &p_centre, float p_radius) {
 	ScreenMeasure out;
-	if (vec::length(vec::sub(p_centre, p_camera.position)) - p_radius < 0.0f) {
+	const float centre_dx = p_centre.x - p_projection.position.x;
+	const float centre_dy = p_centre.y - p_projection.position.y;
+	const float centre_dz = p_centre.z - p_projection.position.z;
+	if (centre_dx * centre_dx + centre_dy * centre_dy + centre_dz * centre_dz < p_radius * p_radius) {
 		out.size = 1.0f;
 		return out;
 	}
-	const float tan_y = std::tan(0.5f * p_camera.fov_y);
-	const float tan_x = tan_y * p_camera.aspect;
 	float low_x = 1e30f, low_y = 1e30f, high_x = -1e30f, high_y = -1e30f;
 	bool inside = true;
+#if defined(_M_X64) || defined(_M_IX86)
+	const __m128 pos_x = _mm_set1_ps(p_projection.position.x), pos_y = _mm_set1_ps(p_projection.position.y),
+				 pos_z = _mm_set1_ps(p_projection.position.z);
+	const __m128 right_x = _mm_set1_ps(p_projection.right.x), right_y = _mm_set1_ps(p_projection.right.y),
+				 right_z = _mm_set1_ps(p_projection.right.z);
+	const __m128 up_x = _mm_set1_ps(p_projection.up.x), up_y = _mm_set1_ps(p_projection.up.y),
+				 up_z = _mm_set1_ps(p_projection.up.z);
+	const __m128 fwd_x = _mm_set1_ps(p_projection.forward.x), fwd_y = _mm_set1_ps(p_projection.forward.y),
+				 fwd_z = _mm_set1_ps(p_projection.forward.z);
+	const __m128 tan_x = _mm_set1_ps(p_projection.tan_x), tan_y = _mm_set1_ps(p_projection.tan_y);
+	const __m128 eps = _mm_set1_ps(1e-7f), one = _mm_set1_ps(1.0f), neg_one = _mm_set1_ps(-1.0f);
+	const __m128 far = _mm_set1_ps(1e30f), neg_far = _mm_set1_ps(-1e30f);
+	__m128 lowx = far, lowy = far, highx = neg_far, highy = neg_far;
+	int inside_mask = 0xF;
+	for (int half = 0; half < 2; ++half) {
+		const __m128 x = _mm_loadu_ps(p_corners.x + half * 4);
+		const __m128 y = _mm_loadu_ps(p_corners.y + half * 4);
+		const __m128 z = _mm_loadu_ps(p_corners.z + half * 4);
+		const __m128 rel_x = _mm_sub_ps(x, pos_x), rel_y = _mm_sub_ps(y, pos_y), rel_z = _mm_sub_ps(z, pos_z);
+		const __m128 w = _mm_add_ps(
+				_mm_add_ps(_mm_add_ps(_mm_mul_ps(rel_x, fwd_x), _mm_mul_ps(rel_y, fwd_y)), _mm_mul_ps(rel_z, fwd_z)),
+				eps);
+		const __m128 dot_right = _mm_add_ps(
+				_mm_add_ps(_mm_mul_ps(rel_x, right_x), _mm_mul_ps(rel_y, right_y)), _mm_mul_ps(rel_z, right_z));
+		const __m128 dot_up =
+				_mm_add_ps(_mm_add_ps(_mm_mul_ps(rel_x, up_x), _mm_mul_ps(rel_y, up_y)), _mm_mul_ps(rel_z, up_z));
+		const __m128 nx = _mm_div_ps(dot_right, _mm_mul_ps(tan_x, w));
+		const __m128 ny = _mm_div_ps(dot_up, _mm_mul_ps(tan_y, w));
+		const __m128 lane_inside = _mm_and_ps(_mm_and_ps(_mm_cmpge_ps(nx, neg_one), _mm_cmple_ps(nx, one)),
+				_mm_and_ps(_mm_cmpge_ps(ny, neg_one), _mm_cmple_ps(ny, one)));
+		inside_mask &= _mm_movemask_ps(lane_inside);
+		const __m128 cx = _mm_max_ps(_mm_min_ps(nx, one), neg_one);
+		const __m128 cy = _mm_max_ps(_mm_min_ps(ny, one), neg_one);
+		lowx = _mm_min_ps(lowx, cx);
+		highx = _mm_max_ps(highx, cx);
+		lowy = _mm_min_ps(lowy, cy);
+		highy = _mm_max_ps(highy, cy);
+	}
+	const auto hmin = [](__m128 p_v) {
+		p_v = _mm_min_ps(p_v, _mm_shuffle_ps(p_v, p_v, _MM_SHUFFLE(1, 0, 3, 2)));
+		p_v = _mm_min_ps(p_v, _mm_shuffle_ps(p_v, p_v, _MM_SHUFFLE(2, 3, 0, 1)));
+		return _mm_cvtss_f32(p_v);
+	};
+	const auto hmax = [](__m128 p_v) {
+		p_v = _mm_max_ps(p_v, _mm_shuffle_ps(p_v, p_v, _MM_SHUFFLE(1, 0, 3, 2)));
+		p_v = _mm_max_ps(p_v, _mm_shuffle_ps(p_v, p_v, _MM_SHUFFLE(2, 3, 0, 1)));
+		return _mm_cvtss_f32(p_v);
+	};
+	low_x = hmin(lowx);
+	high_x = hmax(highx);
+	low_y = hmin(lowy);
+	high_y = hmax(highy);
+	inside = inside_mask == 0xF;
+#else
 	for (int corner = 0; corner < 8; ++corner) {
-		const Vec3 local{ (corner & 1) ? p_high.x : p_low.x, (corner & 2) ? p_high.y : p_low.y,
-			(corner & 4) ? p_high.z : p_low.z };
-		const Vec3 rel = vec::sub(p_frame.transform_point(local), p_camera.position);
-		const float w = vec::dot(rel, p_camera.forward) + 1e-7f;
-		const float nx = vec::dot(rel, p_camera.right) / (tan_x * w);
-		const float ny = vec::dot(rel, p_camera.up) / (tan_y * w);
+		const Vec3 rel = vec::sub(Vec3{ p_corners.x[corner], p_corners.y[corner], p_corners.z[corner] },
+				p_projection.position);
+		const float w = vec::dot(rel, p_projection.forward) + 1e-7f;
+		const float nx = vec::dot(rel, p_projection.right) / (p_projection.tan_x * w);
+		const float ny = vec::dot(rel, p_projection.up) / (p_projection.tan_y * w);
 		inside = inside && nx >= -1.0f && nx <= 1.0f && ny >= -1.0f && ny <= 1.0f;
 		low_x = std::min(low_x, std::clamp(nx, -1.0f, 1.0f));
 		high_x = std::max(high_x, std::clamp(nx, -1.0f, 1.0f));
 		low_y = std::min(low_y, std::clamp(ny, -1.0f, 1.0f));
 		high_y = std::max(high_y, std::clamp(ny, -1.0f, 1.0f));
 	}
+#endif
 	out.size = std::clamp(0.5f * std::max(high_x - low_x, high_y - low_y), 0.0f, 1.0f);
 	out.inside = inside;
 	return out;
+}
+
+ScreenMeasure screen_measure(const ViewCamera &p_camera, const core::level::LevelTransform &p_frame, const Vec3 &p_low,
+		const Vec3 &p_high, const Vec3 &p_centre, float p_radius) {
+	ScreenCorners corners;
+	for (int corner = 0; corner < 8; ++corner) {
+		const Vec3 local{ (corner & 1) ? p_high.x : p_low.x, (corner & 2) ? p_high.y : p_low.y,
+			(corner & 4) ? p_high.z : p_low.z };
+		const Vec3 p = p_frame.transform_point(local);
+		corners.x[corner] = p.x;
+		corners.y[corner] = p.y;
+		corners.z[corner] = p.z;
+	}
+	return screen_measure(screen_projection(p_camera), corners, p_centre, p_radius);
 }
 
 // SOURCE: notes R17-VG-screencull Q3, Q4 and its checker: small is s x CullScreenAreaScale under the minimum; small
@@ -293,34 +392,55 @@ ScreenCull screen_cull(const ScreenMeasure &p_measure, float p_scale, float p_mi
 // SOURCE: notes R15-VG-cull R1: the sphere's centre is the world box's centre and its radius half its diagonal.
 InstanceCull instance_cull(const core::level::LevelTransform &p_frame, const Vec3 &p_low, const Vec3 &p_high,
 		bool p_casts, bool p_screen_culled) {
+	InstanceCull out;
+	out.frame = p_frame;
+	out.low = p_low;
+	out.high = p_high;
+	out.casts = p_casts;
+	out.screen_culled = p_screen_culled;
 	Vec3 low{ 1e30f, 1e30f, 1e30f }, high{ -1e30f, -1e30f, -1e30f };
 	for (int corner = 0; corner < 8; ++corner) {
 		const Vec3 p = p_frame.transform_point({ (corner & 1) ? p_high.x : p_low.x, (corner & 2) ? p_high.y : p_low.y,
 				(corner & 4) ? p_high.z : p_low.z });
+		out.corners.x[corner] = p.x;
+		out.corners.y[corner] = p.y;
+		out.corners.z[corner] = p.z;
 		for (size_t a = 0; a < 3; ++a) {
 			low[a] = std::min(low[a], p[a]);
 			high[a] = std::max(high[a], p[a]);
 		}
 	}
-	return InstanceCull{ p_frame, p_low, p_high, vec::scale(vec::add(low, high), 0.5f),
-		0.5f * vec::length(vec::sub(high, low)), p_casts, p_screen_culled };
+	out.centre = vec::scale(vec::add(low, high), 0.5f);
+	out.radius = 0.5f * vec::length(vec::sub(high, low));
+	return out;
+}
+
+MeshLodView mesh_lod_view(const MeshLod &p_mesh, const MeshSettings &p_settings) {
+	MeshLodView out;
+	out.lods = std::max<uint32_t>(p_mesh.lods, 1);
+	out.min_lod = p_mesh.min_lod;
+	const float f = p_settings.global_lod_scale * p_mesh.lod_scale;
+	for (size_t i = 0; i < out.thresholds.size(); ++i) {
+		out.thresholds[i] = p_mesh.distances[i] * f;
+	}
+	out.shadow_cut = p_mesh.shadow_distance * p_settings.shadow_distance_scale;
+	out.screen_minimum = screen_cull_minimum(p_mesh);
+	return out;
 }
 
 // SOURCE: notes R17-VG-lod L1 to L4 and notes R17-VG-casters S3: the main camera's metric picks the LOD for every view
 // and cuts the mesh from the shadow views past its ShadowDistance.
-InstanceView instance_view(const ViewCamera &p_camera, float p_fov_factor, const MeshLod &p_mesh,
-		const MeshSettings &p_settings, const InstanceCull &p_instance, float p_screen_scale) {
-	const float metric = lod_metric(p_fov_factor, p_camera.position, p_instance.centre, p_instance.radius);
+InstanceView instance_view(const ScreenProjection &p_projection, float p_fov_factor, const MeshLodView &p_mesh,
+		const InstanceCull &p_instance, float p_screen_scale) {
+	const float metric = lod_metric(p_fov_factor, p_projection.position, p_instance.centre, p_instance.radius);
 	InstanceView out;
-	out.lod = lod_index(p_mesh, p_settings, metric);
-	out.casts = p_instance.casts && !shadow_distance_cut(p_mesh, p_settings, metric);
-	const float minimum = screen_cull_minimum(p_mesh);
-	if (!p_instance.screen_culled || minimum <= 0.0f) {
+	out.lod = lod_index(p_mesh, metric);
+	out.casts = p_instance.casts && !(p_mesh.shadow_cut > 0.0f && p_mesh.shadow_cut < metric);
+	if (!p_instance.screen_culled || p_mesh.screen_minimum <= 0.0f) {
 		return out;
 	}
-	const ScreenMeasure measure = screen_measure(
-			p_camera, p_instance.frame, p_instance.low, p_instance.high, p_instance.centre, p_instance.radius);
-	switch (screen_cull(measure, p_screen_scale, minimum, false)) {
+	const ScreenMeasure measure = screen_measure(p_projection, p_instance.corners, p_instance.centre, p_instance.radius);
+	switch (screen_cull(measure, p_screen_scale, p_mesh.screen_minimum, false)) {
 		case ScreenCull::Drop:
 			out.drawn = false;
 			break;
@@ -332,5 +452,117 @@ InstanceView instance_view(const ViewCamera &p_camera, float p_fov_factor, const
 			break;
 	}
 	return out;
+}
+
+void instance_views(const ScreenProjection &p_projection, float p_fov_factor, std::span<const InstanceViewData> p_instances,
+		float p_screen_scale, std::span<InstanceView> r_results) {
+	const size_t count = std::min(p_instances.size(), r_results.size());
+#if defined(_M_X64) || defined(_M_IX86)
+	const __m128 pos_x = _mm_set1_ps(p_projection.position.x), pos_y = _mm_set1_ps(p_projection.position.y),
+				 pos_z = _mm_set1_ps(p_projection.position.z);
+	const __m128 fwd_x = _mm_set1_ps(p_projection.forward.x), fwd_y = _mm_set1_ps(p_projection.forward.y),
+				 fwd_z = _mm_set1_ps(p_projection.forward.z);
+	const __m128 right_tx = _mm_set1_ps(p_projection.right.x / p_projection.tan_x);
+	const __m128 right_ty = _mm_set1_ps(p_projection.right.y / p_projection.tan_x);
+	const __m128 right_tz = _mm_set1_ps(p_projection.right.z / p_projection.tan_x);
+	const __m128 up_tx = _mm_set1_ps(p_projection.up.x / p_projection.tan_y);
+	const __m128 up_ty = _mm_set1_ps(p_projection.up.y / p_projection.tan_y);
+	const __m128 up_tz = _mm_set1_ps(p_projection.up.z / p_projection.tan_y);
+	const __m128 eps = _mm_set1_ps(1e-7f), one = _mm_set1_ps(1.0f), neg_one = _mm_set1_ps(-1.0f);
+	const __m128 far = _mm_set1_ps(1e30f), neg_far = _mm_set1_ps(-1e30f);
+	for (size_t idx = 0; idx < count; ++idx) {
+		const InstanceViewData &in = p_instances[idx];
+		InstanceView &out = r_results[idx];
+		const float dx = in.centre.x - p_projection.position.x;
+		const float dy = in.centre.y - p_projection.position.y;
+		const float dz = in.centre.z - p_projection.position.z;
+		const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+		const float metric = p_fov_factor * (dist > in.radius ? dist - in.radius : 0.0f);
+		out.lod = lod_index(in.mesh, metric);
+		out.casts = in.casts && !(in.mesh.shadow_cut > 0.0f && in.mesh.shadow_cut < metric);
+		out.drawn = true;
+		out.shadows_only = false;
+		if (!in.screen_culled || in.mesh.screen_minimum <= 0.0f) {
+			continue;
+		}
+		ScreenMeasure measure;
+		if (dist - in.radius < 0.0f) {
+			measure.size = 1.0f;
+		} else {
+			__m128 lowx = far, lowy = far, highx = neg_far, highy = neg_far;
+			int inside_mask = 0xF;
+			for (int half = 0; half < 2; ++half) {
+				const __m128 x = _mm_loadu_ps(in.corners.x + half * 4);
+				const __m128 y = _mm_loadu_ps(in.corners.y + half * 4);
+				const __m128 z = _mm_loadu_ps(in.corners.z + half * 4);
+				const __m128 rel_x = _mm_sub_ps(x, pos_x), rel_y = _mm_sub_ps(y, pos_y), rel_z = _mm_sub_ps(z, pos_z);
+				const __m128 w = _mm_add_ps(_mm_add_ps(_mm_add_ps(_mm_mul_ps(rel_x, fwd_x), _mm_mul_ps(rel_y, fwd_y)),
+													 _mm_mul_ps(rel_z, fwd_z)),
+						eps);
+				const __m128 dot_right = _mm_add_ps(
+						_mm_add_ps(_mm_mul_ps(rel_x, right_tx), _mm_mul_ps(rel_y, right_ty)), _mm_mul_ps(rel_z, right_tz));
+				const __m128 dot_up = _mm_add_ps(
+						_mm_add_ps(_mm_mul_ps(rel_x, up_tx), _mm_mul_ps(rel_y, up_ty)), _mm_mul_ps(rel_z, up_tz));
+				const __m128 inv_w = _mm_div_ps(one, w);
+				const __m128 nx = _mm_mul_ps(dot_right, inv_w);
+				const __m128 ny = _mm_mul_ps(dot_up, inv_w);
+				const __m128 lane_inside = _mm_and_ps(_mm_and_ps(_mm_cmpge_ps(nx, neg_one), _mm_cmple_ps(nx, one)),
+						_mm_and_ps(_mm_cmpge_ps(ny, neg_one), _mm_cmple_ps(ny, one)));
+				inside_mask &= _mm_movemask_ps(lane_inside);
+				const __m128 cx = _mm_max_ps(_mm_min_ps(nx, one), neg_one);
+				const __m128 cy = _mm_max_ps(_mm_min_ps(ny, one), neg_one);
+				lowx = _mm_min_ps(lowx, cx);
+				highx = _mm_max_ps(highx, cx);
+				lowy = _mm_min_ps(lowy, cy);
+				highy = _mm_max_ps(highy, cy);
+			}
+			const auto hmin = [](__m128 p_v) {
+				p_v = _mm_min_ps(p_v, _mm_shuffle_ps(p_v, p_v, _MM_SHUFFLE(1, 0, 3, 2)));
+				p_v = _mm_min_ps(p_v, _mm_shuffle_ps(p_v, p_v, _MM_SHUFFLE(2, 3, 0, 1)));
+				return _mm_cvtss_f32(p_v);
+			};
+			const auto hmax = [](__m128 p_v) {
+				p_v = _mm_max_ps(p_v, _mm_shuffle_ps(p_v, p_v, _MM_SHUFFLE(1, 0, 3, 2)));
+				p_v = _mm_max_ps(p_v, _mm_shuffle_ps(p_v, p_v, _MM_SHUFFLE(2, 3, 0, 1)));
+				return _mm_cvtss_f32(p_v);
+			};
+			const float width = hmax(highx) - hmin(lowx);
+			const float height = hmax(highy) - hmin(lowy);
+			measure.size = std::clamp(0.5f * std::max(width, height), 0.0f, 1.0f);
+			measure.inside = inside_mask == 0xF;
+		}
+		switch (screen_cull(measure, p_screen_scale, in.mesh.screen_minimum, false)) {
+			case ScreenCull::Drop:
+				out.drawn = false;
+				break;
+			case ScreenCull::ShadowsOnly:
+				out.shadows_only = true;
+				out.drawn = out.casts;
+				break;
+			case ScreenCull::Keep:
+				break;
+		}
+	}
+#else
+	for (size_t idx = 0; idx < count; ++idx) {
+		const InstanceViewData &in = p_instances[idx];
+		const InstanceCull cull = [&] {
+			InstanceCull c;
+			c.corners = in.corners;
+			c.centre = in.centre;
+			c.radius = in.radius;
+			c.casts = in.casts;
+			c.screen_culled = in.screen_culled;
+			return c;
+		}();
+		r_results[idx] = instance_view(p_projection, p_fov_factor, in.mesh, cull, p_screen_scale);
+	}
+#endif
+}
+
+InstanceView instance_view(const ViewCamera &p_camera, float p_fov_factor, const MeshLod &p_mesh,
+		const MeshSettings &p_settings, const InstanceCull &p_instance, float p_screen_scale) {
+	return instance_view(screen_projection(p_camera), p_fov_factor, mesh_lod_view(p_mesh, p_settings), p_instance,
+			p_screen_scale);
 }
 }

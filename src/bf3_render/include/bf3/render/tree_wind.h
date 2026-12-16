@@ -225,8 +225,10 @@ public:
 	void keep_poses(bool p_keep) { keep_poses_ = p_keep; }
 	// WHY: a forest given no views counts every tree in range as seen, for callers that have no camera.
 	void set_views(std::optional<std::vector<TreeView>> p_views) { views_ = std::move(p_views); }
+	void set_cull_views(const ViewCamera &p_camera, std::span<const SunCascade> p_cascades);
 	void set_screen(std::optional<ViewCamera> p_camera, float p_scale = 1.0f) {
 		screen_camera_ = p_camera;
+		screen_projection_ = p_camera ? std::optional<ScreenProjection>(screen_projection(*p_camera)) : std::nullopt;
 		screen_scale_ = p_scale;
 	}
 	void set_screen_box(size_t p_tree, const core::Vec3 &p_low, const core::Vec3 &p_high, float p_minimum);
@@ -289,6 +291,7 @@ private:
 	struct ScreenBox {
 		core::Vec3 low;
 		core::Vec3 high;
+		ScreenCorners corners{};
 		float minimum = 0.0f;
 		bool set = false;
 	};
@@ -314,6 +317,7 @@ private:
 	std::vector<Bounds> cull_;
 	std::vector<ScreenBox> screen_;
 	std::optional<ViewCamera> screen_camera_;
+	std::optional<ScreenProjection> screen_projection_;
 	float screen_scale_ = 1.0f;
 	std::vector<std::vector<Drive>> drives_;
 	std::vector<uint8_t> uprooted_;

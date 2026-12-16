@@ -380,6 +380,9 @@ void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelSceneP
 	parent_ = p_parent;
 	screen_pass_.build(p_parent);
 	screen_effect_.build(p_parent);
+	built_frame_.reset();
+	built_position_valid_ = false;
+	frame_dirty_ = true;
 	apply(render::look_frame_of(env.base), true);
 }
 
@@ -400,18 +403,27 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 	}
 	// SOURCE: notes R17-VE-blend R1: an effect-spawned VE blends at the maximum visibility of its live instances.
 	std::vector<render::LookLogicWeight> effects;
-	for (size_t index = 0; index < plan_->look_environment.effects.size(); ++index) {
-		const render::LookEffectEnvironment &e = plan_->look_environment.effects[index];
-		const auto known = effect_weights_.find(
-				{ core::to_lower_ascii(e.source), core::to_lower_ascii(e.name) });
-		if (known != effect_weights_.end() && known->second > 1e-6f) {
-			effects.push_back(render::LookLogicWeight{ index, known->second });
+	if (!effect_weights_.empty()) {
+		for (size_t index = 0; index < plan_->look_environment.effects.size(); ++index) {
+			const render::LookEffectEnvironment &e = plan_->look_environment.effects[index];
+			const auto known = effect_weights_.find(
+					{ core::to_lower_ascii(e.source), core::to_lower_ascii(e.name) });
+			if (known != effect_weights_.end() && known->second > 1e-6f) {
+				effects.push_back(render::LookLogicWeight{ index, known->second });
+			}
 		}
 	}
-	const render::LookFrame frame = render::look_frame(plan_->look_environment,
-			{ float(camera.x), float(camera.y), float(camera.z) }, logic_, area_drives_, effects);
-	ensure_luts();
-	apply(frame, false);
+	const bool same_position = built_position_valid_ && float(camera.x) == built_position_[0] &&
+			float(camera.y) == built_position_[1] && float(camera.z) == built_position_[2];
+	if (frame_dirty_ || !built_frame_ || !same_position) {
+		built_frame_ = render::look_frame(plan_->look_environment, { float(camera.x), float(camera.y), float(camera.z) },
+				logic_, area_drives_, effects);
+		built_position_ = { float(camera.x), float(camera.y), float(camera.z) };
+		built_position_valid_ = true;
+		frame_dirty_ = false;
+		ensure_luts();
+		apply(*built_frame_, false);
+	}
 	const std::string envmap = applied_ ? applied_->static_envmap : std::string();
 	if (!sky_envmap_ || *sky_envmap_ != envmap) {
 		RID cube = unset_envmap_.is_valid() ? unset_envmap_->get_rid() : RID();
@@ -929,12 +941,17 @@ void LookBridge::set_logic_environment(uint32_t p_node, std::string_view p_name,
 	while (at < logic_nodes_.size() && logic_nodes_[at] != p_node) {
 		++at;
 	}
-	const bool was = at < logic_.size() && shown(logic_[at].weight);
-	if (at == logic_nodes_.size()) {
+	const bool added = at == logic_nodes_.size();
+	const float previous = added ? 0.0f : logic_[at].weight;
+	const bool was = !added && shown(previous);
+	if (added) {
 		logic_nodes_.push_back(p_node);
 		logic_.push_back(render::LookLogicWeight{ *index, p_weight });
 	}
 	logic_[at].weight = p_weight;
+	if (added || previous != p_weight) {
+		frame_dirty_ = true;
+	}
 	if (was != shown(p_weight)) {
 		UtilityFunctions::print(to_godot(core::fmt("[look] logic environment %.*s (node %u) %s", int(p_name.size()),
 				p_name.data(), unsigned(p_node), shown(p_weight) ? "blends" : "left out")));
@@ -948,10 +965,16 @@ void LookBridge::set_area_drive(std::string_view p_name, std::optional<float> p_
 	for (const size_t index : render::look_logic_areas(plan_->look_environment, p_name)) {
 		const auto known = std::find_if(area_drives_.begin(), area_drives_.end(),
 				[&](const render::LookAreaDrive &p_d) { return p_d.index == index; });
-		render::LookAreaDrive &d = known != area_drives_.end() ? *known : area_drives_.emplace_back();
+		const bool existed = known != area_drives_.end();
+		const std::optional<float> old_visibility = existed ? known->visibility : std::optional<float>();
+		const bool old_excluded = existed && known->excluded;
+		render::LookAreaDrive &d = existed ? *known : area_drives_.emplace_back();
 		d.index = index;
 		d.visibility = p_visibility;
 		d.excluded = p_excluded;
+		if (!existed || old_visibility != p_visibility || old_excluded != p_excluded) {
+			frame_dirty_ = true;
+		}
 	}
 }
 
@@ -966,12 +989,20 @@ void LookBridge::apply_shadows(const render::LookFrame &p_frame, const Camera3D 
 	const render::LookVec3 &d = p_frame.sun_direction;
 	const bf3::core::Vec3 direction =
 			render::sun_shadow_direction({ d[0], d[1], d[2] }, p_frame.sun_shadow_height_scale);
+	const bool same_view = shadow_view_valid_ && view.position == shadow_view_.position &&
+			view.right == shadow_view_.right && view.up == shadow_view_.up && view.forward == shadow_view_.forward &&
+			view.fov_y == shadow_view_.fov_y && view.aspect == shadow_view_.aspect &&
+			view.near_plane == shadow_view_.near_plane && view.far_plane == shadow_view_.far_plane;
+	if (shadows_sent_ && on == shadows_on_ && distance == shadow_distance_ && same_view &&
+			(!on || direction == shadow_direction_)) {
+		return;
+	}
+	shadow_view_ = view;
+	shadow_view_valid_ = true;
+	shadow_direction_ = direction;
 	cascades_ =
 			on ? render::sun_cascades(shadow_settings_, view, distance, direction) : std::vector<render::SunCascade>();
 	const std::vector<float> splits = render::sun_cascade_splits(shadow_settings_, view.near_plane, distance);
-	if (shadows_sent_ && on == shadows_on_ && distance == shadow_distance_ && splits == shadow_splits_) {
-		return;
-	}
 	shadows_sent_ = true;
 	shadows_on_ = on;
 	shadow_distance_ = distance;
@@ -994,13 +1025,17 @@ void LookBridge::set_effect_environment(std::string_view p_source, std::string_v
 	}
 	const std::pair<std::string, std::string> key{ core::to_lower_ascii(p_source), core::to_lower_ascii(p_environment) };
 	const auto known = effect_weights_.find(key);
-	const bool was = known != effect_weights_.end() && known->second > 1e-6f;
+	const float old_weight = known != effect_weights_.end() ? known->second : 0.0f;
+	const bool was = old_weight > 1e-6f;
 	const float visibility = std::isfinite(p_visibility) ? std::clamp(p_visibility, 0.0f, 1.0f) : 0.0f;
 	const bool now = visibility > 1e-6f;
 	if (now) {
 		effect_weights_[key] = visibility;
 	} else {
 		effect_weights_.erase(key);
+	}
+	if (was != now || (now && old_weight != visibility)) {
+		frame_dirty_ = true;
 	}
 	if (was == now) {
 		return;
@@ -1014,6 +1049,9 @@ void LookBridge::set_effect_environment(std::string_view p_source, std::string_v
 }
 
 void LookBridge::sync_effect_environments(const std::vector<bf3::fx::EffectEnvironmentVisibility> &p_active) {
+	if (p_active.empty() && effect_weights_.empty()) {
+		return;
+	}
 	std::map<std::pair<std::string, std::string>, float> next;
 	for (const bf3::fx::EffectEnvironmentVisibility &v : p_active) {
 		if (!(v.visibility > 1e-6f) || !std::isfinite(v.visibility)) {

@@ -47,6 +47,9 @@ layout(push_constant, std430) uniform Params {
 	uint steps;
 	uint random_width;
 	uint unused;
+	vec2 ndc_scale;
+	vec2 ndc_bias;
+	vec2 inv_view_scale;
 } params;
 float view_depth(float d) {
 	return params.depth_b / (d + params.depth_a);
@@ -54,8 +57,8 @@ float view_depth(float d) {
 vec3 view_at(sampler2D depth, ivec2 p) {
 	p = clamp(p, ivec2(0), params.size - 1);
 	float z = view_depth(texelFetch(depth, p, 0).r);
-	vec2 ndc = (vec2(p) + 0.5) / vec2(params.size) * 2.0 - 1.0;
-	return vec3(ndc.x * z / params.scale_x, ndc.y * z / params.scale_y, z);
+	vec2 ndc = vec2(p) * params.ndc_scale + params.ndc_bias;
+	return vec3(ndc.x * z * params.inv_view_scale.x, ndc.y * z * params.inv_view_scale.y, z);
 }
 )";
 
@@ -98,19 +101,42 @@ void main() {
 	float bias = sin(params.angle_bias);
 	float r2 = params.radius * params.radius;
 	float occlusion = 0.0;
-	for (uint i = 0u; i < params.directions; ++i) {
-		float a = 6.2831853 * (float(i) + jitter) / float(params.directions);
-		vec2 dir = vec2(cos(a), sin(a));
-		for (uint s = 1u; s <= params.steps; ++s) {
-			float t = (float(s) - 1.0 + jitter) / float(params.steps);
-			ivec2 q = p + ivec2(round(dir * max(2.0, pixels * (t + 1.0 / float(params.steps)))));
-			vec3 v = view_at(depth_texture, q) - c;
-			float l2 = dot(v, v);
-			if (l2 <= 1e-8) {
-				continue;
+	float inv_steps = 1.0 / float(max(params.steps, 1u));
+	if (params.directions == 6u) {
+		float delta = 1.04719755 * jitter;
+		float rot_c = cos(delta), rot_s = sin(delta);
+		const vec2 base_dirs[6] = vec2[6](vec2(1.0, 0.0), vec2(0.5, 0.8660254), vec2(-0.5, 0.8660254),
+				vec2(-1.0, 0.0), vec2(-0.5, -0.8660254), vec2(0.5, -0.8660254));
+		for (uint i = 0u; i < 6u; ++i) {
+			vec2 b = base_dirs[i];
+			vec2 dir = vec2(b.x * rot_c - b.y * rot_s, b.x * rot_s + b.y * rot_c);
+			for (uint s = 1u; s <= params.steps; ++s) {
+				float t = (float(s) - 1.0 + jitter) * inv_steps;
+				ivec2 q = p + ivec2(round(dir * max(2.0, pixels * (t + inv_steps))));
+				vec3 v = view_at(depth_texture, q) - c;
+				float l2 = dot(v, v);
+				if (l2 <= 1e-8) {
+					continue;
+				}
+				float falloff = max(0.0, 1.0 - params.attenuation * l2 / r2);
+				occlusion += max(0.0, dot(n, v) * inversesqrt(l2) - bias) * falloff;
 			}
-			float falloff = max(0.0, 1.0 - params.attenuation * l2 / r2);
-			occlusion += max(0.0, dot(n, v) * inversesqrt(l2) - bias) * falloff;
+		}
+	} else {
+		for (uint i = 0u; i < params.directions; ++i) {
+			float a = 6.2831853 * (float(i) + jitter) / float(params.directions);
+			vec2 dir = vec2(cos(a), sin(a));
+			for (uint s = 1u; s <= params.steps; ++s) {
+				float t = (float(s) - 1.0 + jitter) * inv_steps;
+				ivec2 q = p + ivec2(round(dir * max(2.0, pixels * (t + inv_steps))));
+				vec3 v = view_at(depth_texture, q) - c;
+				float l2 = dot(v, v);
+				if (l2 <= 1e-8) {
+					continue;
+				}
+				float falloff = max(0.0, 1.0 - params.attenuation * l2 / r2);
+				occlusion += max(0.0, dot(n, v) * inversesqrt(l2) - bias) * falloff;
+			}
 		}
 	}
 	occlusion /= float(max(params.directions * params.steps, 1u));
@@ -169,8 +195,14 @@ struct Params {
 	uint32_t steps = 0;
 	uint32_t random_width = 0;
 	uint32_t unused = 0;
+	float ndc_scale_x = 0.0f;
+	float ndc_scale_y = 0.0f;
+	float ndc_bias_x = 0.0f;
+	float ndc_bias_y = 0.0f;
+	float inv_view_scale_x = 0.0f;
+	float inv_view_scale_y = 0.0f;
 };
-static_assert(sizeof(Params) == 64);
+static_assert(sizeof(Params) == 88);
 
 }
 
@@ -314,6 +346,12 @@ void Bf3AoEffect::_render_callback(int32_t p_effect_callback_type, RenderData *p
 				double(params.scale_x), double(params.scale_y)));
 		return;
 	}
+	params.ndc_scale_x = 2.0f / float(size.x);
+	params.ndc_scale_y = 2.0f / float(size.y);
+	params.ndc_bias_x = 1.0f / float(size.x) - 1.0f;
+	params.ndc_bias_y = 1.0f / float(size.y) - 1.0f;
+	params.inv_view_scale_x = 1.0f / params.scale_x;
+	params.inv_view_scale_y = 1.0f / params.scale_y;
 	PackedByteArray bytes;
 	bytes.resize(int64_t(sizeof(Params)));
 	std::memcpy(bytes.ptrw(), &params, sizeof(Params));
