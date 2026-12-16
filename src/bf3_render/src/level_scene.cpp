@@ -900,7 +900,7 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 				// receives its value as a global constant; the shared source reaches every resolver and the viewmodel.
 				LookShaderParamSource::shared()->set(
 						(*look_environment)->base.shader_params, look_shader_param_names(**look_environment));
-			}			}
+			}
 		} else {
 			plan.failures.emplace_back("look", "L1 materials need the level mount; M1 materials used");
 		}
@@ -1127,6 +1127,7 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 			const LookEnvState &base = plan.look_environment.base;
 			bind_engine_globals(plan, base);
 			const auto sky_texture = [&](const std::string &p_name) { return p_name.empty() ? -1 : int32_t(builder.texture(p_name, TextureRole::Color)); };
+			std::map<std::string, bool> envmap_srgb;
 			// INFERRED: the light pass's custom envmap is SkyComponentData.CustomEnvmapTexture (notes R17-EN-skyvis C).
 			// Settle: the caller's argument to the custom-envmap bind traced.
 			if (!base.custom_envmap.empty()) {

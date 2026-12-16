@@ -25,10 +25,6 @@ namespace bf3::render {
 inline constexpr std::array<std::string_view, 6> kWaterGlobals{ "outdoorLightHemisphereDir", "outdoorLightTopColor",
 	"outdoorLightBottomColor", "outdoorLightDir", "outdoorLightKeySpecularColorAndHemisphereVisibility",
 	"outdoorLightSkyEnvmap8BitTexInvScale" };
-// SOURCE: notes R17-VE-blend R4 c and its checker: the sky's StaticEnvmapTexture is taken from the last visible VE
-// with a Sky component; the water shader samples it through this shared global so an area's own envmap replaces it.
-inline constexpr std::string_view kSkyEnvmapGlobal = "bf3_sky_envmap";
-inline constexpr std::string_view kSkyEnvmapScaleGlobal = "bf3_sky_envmap_scale";
 
 struct SceneWaterShader {
 	std::string shader;

@@ -209,7 +209,8 @@ void register_light_pass_globals() {
 				to_godot(std::string(render::kCloudLightGlobal)), RenderingServer::GLOBAL_VAR_TYPE_VEC3, Vector3());
 		rs->global_shader_parameter_add(to_godot(std::string(render::kSkyEnvmapScaleGlobal)),
 				RenderingServer::GLOBAL_VAR_TYPE_FLOAT, 1.0f);
-		register_surface_light_globals();	}
+		register_surface_light_globals();
+	}
 }
 
 void register_shader_param_globals(const std::vector<std::string> &p_names) {

@@ -138,7 +138,8 @@ struct LookEnvState {
 	bool light = false, enlighten = false, sky = false, fog = false, tonemap = false, correction = false,
 			camera = false, view = false, wind = false, character = false, ao = false, vignette = false, grain = false, dof = false,
 			screen = false;
-	LookScreenEffect screen_effect;	LookPostBlocks post;
+	LookScreenEffect screen_effect;
+	LookPostBlocks post;
 	LookDynamicAo dynamic_ao;
 	std::vector<LookShaderParam> shader_params;
 	LookVec3 sun_color{ 1.0f, 1.0f, 1.0f };
@@ -296,7 +297,6 @@ struct LookFrame {
 	LookVec3 fog_color{};
 	LookVec3 transparent_fade = kTransparentFadeOff;
 	std::array<std::array<float, 4>, 4> outdoor_block{};
-	std::string static_envmap;
 	float middle_gray = 0.18f, min_exposure = 1.0f, max_exposure = 1.0f, exposure_time = 0.5f;
 	float exposure = 1.0f;
 	LookTonemap tonemap = LookTonemap::FilmicNeutral;

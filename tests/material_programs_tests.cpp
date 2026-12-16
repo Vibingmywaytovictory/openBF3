@@ -924,7 +924,8 @@ struct LevelCensus {
 	std::map<std::string, bool> envmap_srgb;
 	std::vector<std::string> occluded;
 	PlacedDecalStats decals;
-	std::vector<std::pair<std::string, std::string>> decal_refusals;};
+	std::vector<std::pair<std::string, std::string>> decal_refusals;
+};
 
 LevelCensus level_census(const std::shared_ptr<bf3::core::Install> &p_install, const char *p_level) {
 	using namespace bf3::core;
@@ -2425,7 +2426,7 @@ TEST_SUITE("render-programs") {
 		const std::string light_map_branch = surface_light_map_branch();
 		std::set<uint32_t> mapped_meshes;
 		for (const SceneInstancePlan &inst : plan->instances) {
-			if (inst.light_map >= 0 && inst.mesh < plan->meshes.size()) {
+			if (inst.light_map.has_value() && inst.mesh < plan->meshes.size()) {
 				mapped_meshes.insert(inst.mesh);
 			}
 		}

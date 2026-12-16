@@ -69,13 +69,13 @@ struct StreamHashes {
 	uint64_t stats = 0;
 };
 
-constexpr StreamHashes kAlpha{ 0xb12f3fcdb44d26e4ull, 0x39d334c1f3989d00ull, 0xfbb7770ad2eebdfcull,
+constexpr StreamHashes kAlpha{ 0x9abaedee523b77d7ull, 0x39d334c1f3989d00ull, 0xfbb7770ad2eebdfcull,
 	0x443be9a82a5f2e25ull, 0x0dbedfa1580ac8a7ull, 0x2e731924e663e9ddull };
-constexpr StreamHashes kBravo{ 0xdc6d43b13c0fcd67ull, 0x0ffdd9f2476072ccull, 0x84ed29669887d0f2ull,
+constexpr StreamHashes kBravo{ 0x5d2f681f09d7b4a2ull, 0x0ffdd9f2476072ccull, 0x84ed29669887d0f2ull,
 	0xb8faad7a4d4534ffull, 0x8fe597eb0b006053ull, 0x3aae53fe570545a4ull };
-constexpr StreamHashes kCharlie{ 0x086ab1b45d6598daull, 0x0d042d562bfe5336ull, 0x0d042d562bfe5336ull,
+constexpr StreamHashes kCharlie{ 0x415cdd6d363e15fbull, 0x0d042d562bfe5336ull, 0x0d042d562bfe5336ull,
 	0x0d042d562bfe5336ull, 0x0d042d562bfe5336ull, 0xd4bbb61a31c1220aull };
-constexpr StreamHashes kDelta{ 0xc528ff9698713cffull, 0x4435158d5186e35eull, 0x71c317bd9c5d3d0bull,
+constexpr StreamHashes kDelta{ 0x095bc02564de017eull, 0x4435158d5186e35eull, 0x71c317bd9c5d3d0bull,
 	0x9d73df418acd8dacull, 0x24dbf25bc7a181e3ull, 0xfeb81668a201e17aull };
 
 constexpr uint32_t kTdmTicks = 1500;

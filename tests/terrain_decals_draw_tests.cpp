@@ -223,7 +223,7 @@ void check_terrain_decals(const char *p_level, const char *p_mode, const DecalCo
 			REQUIRE(s.material_index < terrain->look->materials.size());
 			const std::string &code = terrain->look->materials[s.material_index].code;
 			CHECK(code.find("blend_premul_alpha") != std::string::npos);
-			CHECK(code.find("uniform samplerCube t") != std::string::npos);
+			CHECK(code.find("samplerCube bf3_sky_envmap") != std::string::npos);
 		} else if (s.material_name != "terrain") {
 			drawn.add(s);
 			++decal_surfaces;

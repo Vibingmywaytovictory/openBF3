@@ -1197,7 +1197,8 @@ void Bf3LevelSession::_process(double p_delta) {
 		if (game_session()) {
 			game_tree_effects();
 		}
-		trees_.clear_effects();		if (drawn_diagonal_ > 0.0f) {
+		trees_.clear_effects();
+		if (drawn_diagonal_ > 0.0f) {
 			const float view_distance = look_.view_distance(drawn_diagonal_);
 			if (view_distance != view_distance_) {
 				cameras_.set_view_distance(view_distance);

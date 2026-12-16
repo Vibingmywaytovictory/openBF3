@@ -20,6 +20,7 @@
 #include "bf3/render/water.h"
 #include "dxbc_test_support.h"
 #include "test_support.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -2140,15 +2141,15 @@ TEST_SUITE("render-level-gloss") {
 		Result<std::shared_ptr<Install>> install = Install::open(reader);
 		REQUIRE(install.ok());
 		const std::vector<GlossExpectation> expected = {
-			{ "MP_007", "TeamDeathMatchC0", 323, 306, 268,
+			{ "MP_007", "TeamDeathMatchC0", 324, 306, 268,
 					{ { "drawn as the character backdrop", 1 }, { engine_texture_residue(1, "diffuseAtlas"), 13 },							{ engine_texture_residue(10, "distanceFieldTexture"), 5 },
 							{ engine_texture_residue(4, "distanceFieldTexture"), 3 },
 							{ engine_texture_residue(5, "distanceFieldTexture"), 2 },
 							{ engine_texture_residue(8, "distanceFieldTexture"), 4 },
 							{ engine_texture_residue(9, "distanceFieldTexture"), 10 } },
 					{ { "no shader in the database", 2 }, { "no solution writes the G-buffer", 2 },
-							{ "transparent shader, lit forward", 13 } } },
-			{ "MP_Subway", "TeamDeathMatchC0", 666, 619, 599,					{ { "drawn as the character backdrop", 1 },
+							{ "transparent shader, lit forward", 14 } } },
+			{ "MP_Subway", "TeamDeathMatchC0", 669, 619, 599,					{ { "drawn as the character backdrop", 1 },
 							{ "lanes refused: vertex input v2.x reads usage 4 lane 0", 1 },
 							{ engine_texture_residue(10, "distanceFieldTexture"), 2 },
 							{ engine_texture_residue(4, "distanceFieldTexture"), 10 },

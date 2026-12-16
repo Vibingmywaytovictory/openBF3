@@ -1704,7 +1704,7 @@ private:
 				continue;
 			}
 			if (ins.is(Op::Discard)) {
-				mark(i);
+				needed_[i] = true;
 				note_read(ins.operands[0], ins.operands[0].lane(0), live);
 				continue;
 			}
@@ -1741,7 +1741,7 @@ private:
 			if (!any) {
 				continue;
 			}
-			mark(i);
+			needed_[i] = true;
 			if (d.is(OperandType::Output)) {
 				outputs_used_.insert(d.index[0]);
 			}
@@ -2219,7 +2219,8 @@ private:
 			code += "blend_mix, depth_draw_opaque, unshaded";
 		} else if (request_.target == ProgramTarget::Deferred) {
 			code += "blend_mix, depth_draw_opaque, diffuse_burley, specular_schlick_ggx, " +
-					std::string(kLightPassRenderMode);		} else if (request_.target == ProgramTarget::DeferredDecal) {
+					std::string(kLightPassRenderMode);
+		} else if (request_.target == ProgramTarget::DeferredDecal) {
 			code += "blend_mix, depth_draw_never, diffuse_burley, specular_schlick_ggx, " +
 					std::string(kLightPassRenderMode);
 			code += request_.view_pull > 0.0f ? ", skip_vertex_transform" : "";

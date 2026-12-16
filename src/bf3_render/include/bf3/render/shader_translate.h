@@ -79,7 +79,10 @@ inline constexpr std::array<std::pair<std::string_view, std::string_view>, 4> kO
 } };
 inline constexpr std::string_view kTransparentFadeGlobal = "bf3_transparent_fade";
 inline constexpr std::string_view kSkyEnvmapBinding = "texture_outdoorLightSkyEnvmap";
+// SOURCE: notes R17-VE-blend R4 c and its checker: the sky's StaticEnvmapTexture is taken from the last visible VE
+// with a Sky component; the water shader samples it through this shared global so an area's own envmap replaces it.
 inline constexpr std::string_view kSkyEnvmapGlobal = "bf3_sky_envmap";
+inline constexpr std::string_view kSkyEnvmapScaleGlobal = "bf3_sky_envmap_scale";
 inline constexpr std::string_view kSkyEnvmapSrgbGlobal = "bf3_sky_envmap_srgb_view";
 inline constexpr std::string_view kSkyEnvmapSrgbWeightGlobal = "bf3_sky_envmap_srgb";
 

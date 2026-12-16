@@ -260,7 +260,8 @@ bool read_component(const EbxResolver &p_db, const EbxInstance &p_c, const std::
 		cloud.speed = vec2(p_c, "CloudShadowSpeed").value_or(cloud.speed);
 		cloud.size = number(p_c, "CloudShadowSize").value_or(cloud.size);
 		cloud.coverage = number(p_c, "CloudShadowCoverage").value_or(cloud.coverage);
-		cloud.exponent = number(p_c, "CloudShadowExponent").value_or(cloud.exponent);	} else if (p_c.is_a("EnlightenComponentData")) {
+		cloud.exponent = number(p_c, "CloudShadowExponent").value_or(cloud.exponent);
+	} else if (p_c.is_a("EnlightenComponentData")) {
 		if (r_state.enlighten || !flag(p_c, "SkyBoxEnable", true)) {
 			return false;
 		}
@@ -574,7 +575,8 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 		cloud.speed = { lerp1(cloud.speed[0], other.speed[0], p_w), lerp1(cloud.speed[1], other.speed[1], p_w) };
 		cloud.size = lerp1(cloud.size, other.size, p_w);
 		cloud.coverage = lerp1(cloud.coverage, other.coverage, p_w);
-		cloud.exponent = lerp1(cloud.exponent, other.exponent, p_w);	}
+		cloud.exponent = lerp1(cloud.exponent, other.exponent, p_w);
+	}
 	// SOURCE: notes R12-VG-wind W2 and its checker: each wind blends its direction in plain degrees and its strength
 	// by the environment's weight.
 	if (p_a.wind) {
