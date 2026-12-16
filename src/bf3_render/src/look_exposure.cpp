@@ -11,11 +11,25 @@ LookExposure look_exposure_of(const LookFrame &p_frame) {
 	return LookExposure{ p_frame.middle_gray, p_frame.min_exposure, p_frame.max_exposure, p_frame.exposure_time };
 }
 
-// INFERRED: the luminance is of the scene's mean colour, not the log-average form of notes Q1 2 behind a switch.
-// Settle: the retail post-process settings' log-average switch.
+// SOURCE: notes R17-VE-bloom-ao B5 and its checker: the metering luminance weights are (0.30, 0.59, 0.11).
 float exposure_luminance(const LookVec3 &p_mean) {
 	return kExposureLuminanceWeights[0] * p_mean[0] + kExposureLuminanceWeights[1] * p_mean[1] +
 			kExposureLuminanceWeights[2] * p_mean[2];
+}
+
+float exposure_log_luminance(const LookVec3 &p_pixel) {
+	return std::log2(std::max(exposure_luminance(p_pixel), kExposureMinLuminance));
+}
+
+float exposure_log_average(std::span<const LookVec3> p_pixels) {
+	if (p_pixels.empty()) {
+		return 0.0f;
+	}
+	double sum = 0.0;
+	for (const LookVec3 &pixel : p_pixels) {
+		sum += double(exposure_log_luminance(pixel));
+	}
+	return float(std::exp2(sum / double(p_pixels.size())));
 }
 
 bool exposure_luminance_valid(float p_luminance) {

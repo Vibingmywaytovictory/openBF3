@@ -3,6 +3,7 @@
 #include "bf3/render/look_environment.h"
 
 #include <array>
+#include <span>
 #include <string>
 
 namespace bf3::render {
@@ -30,6 +31,11 @@ struct ExposureState {
 
 LookExposure look_exposure_of(const LookFrame &p_frame);
 float exposure_luminance(const LookVec3 &p_mean);
+// SOURCE: notes R17-VE-bloom-ao B5 and its checker: GlobalPostProcessSettings.DownsampleLogAverageEnable defaults true,
+// metering exp2 of the mean log2 of each texel's luminance dot(rgb, (0.3, 0.59, 0.11)).
+// STAND-IN: black floors at kExposureMinLuminance. Settle: the averaging routine's floor read (B5).
+float exposure_log_luminance(const LookVec3 &p_pixel);
+float exposure_log_average(std::span<const LookVec3> p_pixels);
 bool exposure_luminance_valid(float p_luminance);
 float exposure_target(float p_luminance, const LookExposure &p_exposure);
 ExposureState exposure_step(

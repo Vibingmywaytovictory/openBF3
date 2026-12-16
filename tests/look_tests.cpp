@@ -1131,6 +1131,17 @@ TEST_SUITE("render-look-unit") {
 		CHECK(near(exposure_luminance({ 0, 1, 0 }), 0.59f));
 		CHECK(near(exposure_luminance({ 0, 0, 1 }), 0.11f));
 		CHECK(near(exposure_luminance({ 1, 1, 1 }), 1.0f));
+		// SOURCE: notes R17-VE-bloom-ao B5 and its checker: DownsampleLogAverageEnable true -> exp2 of the mean
+		// log2 luminance; black floors at kExposureMinLuminance.
+		const LookVec3 black_white[] = { { 0, 0, 0 }, { 1, 1, 1 } };
+		CHECK(near(exposure_log_average(black_white), std::sqrt(kExposureMinLuminance), 1e-5f));
+		CHECK(near(exposure_log_luminance({ 0, 0, 0 }), std::log2(kExposureMinLuminance)));
+		CHECK(near(exposure_log_luminance({ 0.5f, 0.5f, 0.5f }), std::log2(0.5f)));
+		const LookVec3 reds[] = { { 1, 0, 0 }, { 1, 0, 0 } };
+		CHECK(near(exposure_log_average(reds), 0.30f));
+		const LookVec3 red_green[] = { { 1, 0, 0 }, { 0, 1, 0 } };
+		CHECK(near(exposure_log_average(red_green), std::sqrt(0.30f * 0.59f), 1e-4f));
+		CHECK(near(exposure_log_average(std::span<const LookVec3>()), 0.0f));
 		CHECK(!exposure_luminance_valid(0.000005f));
 		CHECK(!exposure_luminance_valid(20000.0f));
 		CHECK(!exposure_luminance_valid(std::numeric_limits<float>::quiet_NaN()));

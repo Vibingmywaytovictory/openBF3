@@ -24,9 +24,10 @@ constexpr uint32_t kReduceSide = 16;
 constexpr uint32_t kApplySide = 8;
 constexpr uint32_t kStateBytes = 16;
 
-// SOURCE: notes Q1 1-2 (one RGB texel read back from the 1x1 luminance target, then 0.30 R + 0.59 G + 0.11 B).
-// STAND-IN: the texel is the full-size colour's mean from one sum, and the log-average form is not used.
-// Settle: compare with BF3's downsample chain's 1x1 result.
+// SOURCE: notes R17-VE-bloom-ao B5 and its checker: DownsampleLogAverageEnable defaults true, so the metered
+// luminance is exp2 of the mean log2 luminance of (0.30 R + 0.59 G + 0.11 B) over the texels.
+// STAND-IN: the scene is metered directly, not the bloom pyramid level (B5 b), and black floors at 1e-5.
+// Settle: the bloom pyramid chain built and the averaging routine read (R17-VE-bloom-ao B5).
 const char *kReduceShader = R"(#version 450
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 layout(rgba16f, set = 0, binding = 0) uniform restrict readonly image2D color_image;
@@ -37,11 +38,14 @@ layout(push_constant, std430) uniform Params {
 	ivec2 size;
 	ivec2 unused;
 } params;
-shared vec3 group_sum[256];
+shared float group_sum[256];
 void main() {
 	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
 	uint i = gl_LocalInvocationIndex;
-	group_sum[i] = p.x < params.size.x && p.y < params.size.y ? imageLoad(color_image, p).rgb : vec3(0.0);
+	bool inside = p.x < params.size.x && p.y < params.size.y;
+	vec3 c = inside ? imageLoad(color_image, p).rgb : vec3(0.0);
+	float lum = max(dot(c, vec3(0.30, 0.59, 0.11)), 0.00001);
+	group_sum[i] = inside ? log2(lum) : 0.0;
 	barrier();
 	for (uint s = 128u; s > 0u; s >>= 1u) {
 		if (i < s) {
@@ -50,7 +54,7 @@ void main() {
 		barrier();
 	}
 	if (i == 0u) {
-		partials.sums[gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x] = vec4(group_sum[0], 0.0);
+		partials.sums[gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x] = vec4(group_sum[0], 0.0, 0.0, 0.0);
 	}
 }
 )";
@@ -73,14 +77,14 @@ layout(push_constant, std430) uniform Params {
 	uint groups;
 	float pixels;
 } params;
-shared vec3 total[256];
+shared float total[256];
 )";
 
 const char *kFinishMain = R"(void main() {
 	uint i = gl_LocalInvocationIndex;
-	vec3 s = vec3(0.0);
+	float s = 0.0;
 	for (uint g = i; g < params.groups; g += 256u) {
-		s += partials.sums[g].rgb;
+		s += partials.sums[g].x;
 	}
 	total[i] = s;
 	barrier();
@@ -92,7 +96,8 @@ const char *kFinishMain = R"(void main() {
 	}
 	if (i == 0u) {
 		vec4 previous = state.value;
-		vec4 next = exposure_step(previous, total[0] / params.pixels, params.middle_gray, params.min_exposure,
+		float luminance = exp2(total[0] / params.pixels);
+		vec4 next = exposure_step(previous, vec3(luminance), params.middle_gray, params.min_exposure,
 				params.max_exposure, params.adjust_time, params.dt, params.reset > 0.5);
 		next.w = previous.w + 1.0;
 		state.value = next;
