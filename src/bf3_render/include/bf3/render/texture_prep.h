@@ -48,6 +48,7 @@ struct PreparedTexture {
 	uint32_t levels = 0;
 	uint32_t stored_levels = 0;
 	uint32_t faces = 1;
+	bool array = false;
 	bool srgb = false;
 	TextureRole role = TextureRole::Color;
 	core::res::TextureFormat source_format = core::res::TextureFormat::Dxt1;
@@ -63,6 +64,8 @@ core::Result<PreparedTexture> prepare_texture(const core::res::LoadedTexture &p_
 inline constexpr uint32_t kCubeFaces = 6;
 
 core::Result<PreparedTexture> prepare_cube_texture(const core::res::LoadedTexture &p_texture, TextureRole p_role);
+
+core::Result<PreparedTexture> prepare_array_texture(const core::res::LoadedTexture &p_texture, TextureRole p_role);
 
 uint64_t release_texture_data(std::span<PreparedTexture> r_textures);
 

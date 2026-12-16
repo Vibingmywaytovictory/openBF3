@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "bf3/core/ebx.h"
 #include "bf3/core/install.h"
 #include "bf3/core/install_reader.h"
 #include "bf3/core/install_snapshot.h"
@@ -129,6 +130,29 @@ std::vector<uint8_t> world_pixel_program(uint32_t p_target = 1, uint32_t p_mask 
 									  { dst(kTemp, 0, p_mask), src(kInput, 1, swz(0, 2, 0, 0)), src(kResource, 1),
 											  sampler(0) }),
 									ins(75, { dst(kOutput, p_target, p_mask), src(kTemp, 0) }) }) } });
+}
+
+std::vector<uint8_t> decal_pixel_program() {
+	return container({ { "RDEF", rdef({ { "texture_Texture", 2, 1 } }, nullptr, {}) },
+			{ "ISGN", signature({ { "SV_Position", 0, 1, 0, 0xF }, { "TEXCOORD", 0, 0, 1, 0xF } }) },
+			{ "OSGN", signature({ { "SV_Target", 0, 0, 0, 0xF }, { "SV_Target", 1, 0, 1, 0xF } }) },
+			{ "SHDR",
+					code_chunk(0, 1,
+							{ ins(69, { dst(kTemp, 0, 0xF), src(kInput, 1, swz(0, 1, 0, 0)), src(kResource, 1),
+											  sampler(0) }),
+									ins(54, { dst(kOutput, 0, 0xF), src(kTemp, 0) }),
+									ins(54, { dst(kOutput, 1, 0xF), src(kTemp, 0) }) }) } });
+}
+
+std::vector<uint8_t> array_pixel_program() {
+	return container({ { "RDEF", rdef({ { "texture_Texture", 2, 1, dxbc::kDimensionTexture2DArray } }, nullptr, {}) },
+			{ "ISGN", signature({ { "SV_Position", 0, 1, 0, 0xF }, { "TEXCOORD", 0, 0, 1, 0xF } }) },
+			{ "OSGN", signature({ { "SV_Target", 0, 0, 0, 0xF }, { "SV_Target", 1, 0, 1, 0xF } }) },
+			{ "SHDR", code_chunk(0, 1,
+							   { ins(69, { dst(kTemp, 0, 0xF), src(kInput, 1, swz(0, 1, 2, 0)), src(kResource, 1),
+												 sampler(0) }),
+									   ins(54, { dst(kOutput, 0, 0xF), src(kTemp, 0) }),
+									   ins(54, { dst(kOutput, 1, 0xF), src(kTemp, 0) }) }) } });
 }
 
 std::vector<uint8_t> cube_pixel_program(const std::string &p_name = "texture_Texture4") {
@@ -358,6 +382,131 @@ TEST_SUITE("render-programs-unit") {
 		CHECK(code.find("o0.") == std::string::npos);
 		CHECK(code.find("v1") == std::string::npos);
 		CHECK(code.find("//") == std::string::npos);
+	}
+
+	TEST_CASE("render.programs.unit: a surface type 4 decal material translates as a deferred decal lit by its "
+			  "instance's surface light") {
+		ShaderDatabase db;
+		SurfaceShader decal;
+		decal.name_hash = bf3::core::ebx_name_hash("levels/t/decal");
+		decal.surface_type = SurfaceShaderType::TransparentDecal;
+		decal.textures = { ShaderTexture{ "levels/t/decal_d", 0, kUsageTexCoord0, 1.0f } };
+		ShaderSolution solution;
+		solution.surface_type = SurfaceShaderType::TransparentDecal;
+		solution.pixel_program = std::make_shared<const std::vector<uint8_t>>(decal_pixel_program());
+		auto vertex = std::make_shared<ShaderVertexProgram>();
+		vertex->bytes = world_vertex_program();
+		vertex->element_formats = { 10 };
+		vertex->element_lanes = { { { { 1, 0 }, { 1, 1 }, { 1, 2 }, { 9, 0 } } } };
+		solution.vertex_program = vertex;
+		auto constants = std::make_shared<ShaderConstants>();
+		constants->textures = { { 1, "levels/t/decal_d" } };
+		solution.pixel_constants = constants;
+		decal.solutions.push_back(solution);
+		SurfaceShader pane = decal;
+		pane.name_hash = bf3::core::ebx_name_hash("levels/t/pane");
+		pane.surface_type = SurfaceShaderType::Transparent;
+		pane.solutions.front().surface_type = SurfaceShaderType::Transparent;
+		for (ShaderTexture &t : pane.textures) {
+			t.name = "levels/t/pane_d";
+		}
+		db.shaders.push_back(decal);
+		db.shaders.push_back(pane);
+		std::map<std::string, LookResolver::HeaderInfo> headers;
+		headers["levels/t/decal_d"] = { bf3::core::res::TextureKind::Texture2D, bf3::core::res::TextureFormat::Dxt5 };
+		headers["levels/t/pane_d"] = headers["levels/t/decal_d"];
+		LookResolver resolver(ShaderLookup(std::move(db)), headers);
+		MaterialSlot slot;
+		slot.shader = "levels/t/decal";
+		const LookMaterial look = resolver.resolve(slot, "levels/t/decal_mesh", LookPrograms::Deferred);
+		CHECK(look.drawn);
+		CHECK(look.shader_decal);
+		CHECK(look.light_map_variant);
+		REQUIRE(look.graph != nullptr);
+		const std::string &code = look.graph->translated.code;
+		CHECK(!unshaded(code));
+		CHECK(uses_light_pass(code));
+		CHECK(replaces_sky_ambient(code));
+		CHECK(code.find("decal_cover") != std::string::npos);
+		CHECK(code.find("bf3_decal_surface_n") != std::string::npos);
+		CHECK(code.find(surface_light_map_branch()) != std::string::npos);
+		CHECK(code.find(surface_light_vertex()) != std::string::npos);
+		CHECK(code.find("depth_draw_never") != std::string::npos);
+		CHECK(code.find("ALBEDO = decal_colour * decal_colour;") != std::string::npos);
+		slot.shader = "levels/t/pane";
+		const LookMaterial glass = resolver.resolve(slot, "levels/t/pane_mesh", LookPrograms::Deferred);
+		CHECK(glass.drawn);
+		CHECK(!glass.shader_decal);
+		REQUIRE(glass.graph != nullptr);
+		CHECK(unshaded(glass.graph->translated.code));
+		CHECK(!uses_light_pass(glass.graph->translated.code));
+	}
+
+	TEST_CASE("render.programs.unit: a 2D array texture sample binds a sampler2DArray with its slice coordinate") {
+		ShaderDatabase db;
+		SurfaceShader decal;
+		decal.name_hash = bf3::core::ebx_name_hash("levels/t/arraydecal");
+		decal.surface_type = SurfaceShaderType::TransparentDecal;
+		decal.textures = { ShaderTexture{ "levels/t/arr_d", 0, kUsageTexCoord0, 1.0f } };
+		ShaderSolution solution;
+		solution.surface_type = SurfaceShaderType::TransparentDecal;
+		solution.pixel_program = std::make_shared<const std::vector<uint8_t>>(array_pixel_program());
+		auto vertex = std::make_shared<ShaderVertexProgram>();
+		vertex->bytes = world_vertex_program();
+		vertex->element_formats = { 10 };
+		vertex->element_lanes = { { { { 1, 0 }, { 1, 1 }, { 1, 2 }, { 9, 0 } } } };
+		solution.vertex_program = vertex;
+		auto constants = std::make_shared<ShaderConstants>();
+		constants->textures = { { 1, "levels/t/arr_d" } };
+		solution.pixel_constants = constants;
+		decal.solutions.push_back(solution);
+		SurfaceShader pane = decal;
+		pane.name_hash = bf3::core::ebx_name_hash("levels/t/arraypane");
+		pane.surface_type = SurfaceShaderType::Transparent;
+		pane.solutions.front().surface_type = SurfaceShaderType::Transparent;
+		db.shaders.push_back(decal);
+		db.shaders.push_back(pane);
+		std::map<std::string, LookResolver::HeaderInfo> headers;
+		headers["levels/t/arr_d"] = { bf3::core::res::TextureKind::Array2D, bf3::core::res::TextureFormat::Dxt1 };
+		LookResolver resolver(ShaderLookup(std::move(db)), headers);
+		MaterialSlot slot;
+		slot.shader = "levels/t/arraydecal";
+		const LookMaterial look = resolver.resolve(slot, "levels/t/arraydecal_mesh", LookPrograms::Deferred);
+		CHECK(look.drawn);
+		REQUIRE(look.graph != nullptr);
+		const std::string &code = look.graph->translated.code;
+		CHECK(code.find("uniform sampler2DArray t1") != std::string::npos);
+		CHECK(code.find("texture(t1, (") != std::string::npos);
+		CHECK(code.find(").xyz)") != std::string::npos);
+		slot.shader = "levels/t/arraypane";
+		const LookMaterial forward = resolver.resolve(slot, "levels/t/arraypane_mesh", LookPrograms::Deferred);
+		CHECK(forward.graph == nullptr);
+		CHECK(forward.graph_refusal.find("is not a 2D texture") != std::string::npos);
+	}
+
+	TEST_CASE("render.programs: a 2D array texture prepares its layers as an array and stays refused as a 2D one") {
+		bf3::core::InstallReader reader;
+		if (!reader.locate({})) {
+			bf3::test::skip_install_case(reader.describe().c_str());
+			return;
+		}
+		bf3::core::Result<std::shared_ptr<bf3::core::Install>> install = bf3::core::Install::open(reader);
+		REQUIRE(install.ok());
+		bf3::core::Result<std::unique_ptr<bf3::core::level::LoadedLevel>> level =
+				bf3::core::level::load_level(*install, "XP2_Office", "TeamDeathMatchC0");
+		REQUIRE_MESSAGE(level.ok(), (level.ok() ? std::string() : level.error().message));
+		bf3::core::Result<bf3::core::res::LoadedTexture> texture = bf3::core::res::load_texture(
+				(*level)->mount(), "leveltestranges/oldvenice/level_02/ground/textures/lvl02_ground_01");
+		REQUIRE_MESSAGE(texture.ok(), (texture.ok() ? std::string() : texture.error().message));
+		CHECK(texture->texture.kind == bf3::core::res::TextureKind::Array2D);
+		CHECK(texture->texture.faces() == 9);
+		bf3::core::Result<PreparedTexture> array = prepare_array_texture(*texture, TextureRole::Data);
+		REQUIRE_MESSAGE(array.ok(), (array.ok() ? std::string() : array.error().message));
+		CHECK(array->array);
+		CHECK(array->faces == 9);
+		CHECK(array->width == texture->texture.width);
+		CHECK(array->height == texture->texture.height);
+		CHECK(!prepare_texture(*texture, TextureRole::Data).ok());
 	}
 
 	TEST_CASE("render.programs.unit: a G-buffer program's if / else / endif keeps both arms of a value it writes "
@@ -919,12 +1068,19 @@ struct LevelCensus {
 	std::set<std::string> through_programs;
 	GlobalProbe probe;
 	size_t lit = 0, target3 = 0, blended_lit = 0;
+	size_t decal_materials = 0, decal_programs = 0, decal_lit = 0, decal_target3 = 0, decal_unshaded = 0;
+	size_t decal_branch = 0, decal_surface_light = 0;
+	size_t decal_instances = 0, decal_light_mapped_instances = 0;
+	size_t decal_submeshes = 0, decal_radiosity_submeshes = 0, decal_lod0_submeshes = 0, decal_lod0_radiosity = 0;
+	size_t decal_light_mapped = 0, decal_light_mapped_variant = 0, decal_light_mapped_submeshes = 0;
+	size_t decal_light_mapped_lod0_submeshes = 0, decal_light_mapped_radiosity = 0, decal_other_radiosity = 0;
 	std::vector<std::string> sky_kept;
 	std::vector<std::string> blended_kept;
 	std::map<std::string, bool> envmap_srgb;
 	std::vector<std::string> occluded;
 	PlacedDecalStats decals;
 	std::vector<std::pair<std::string, std::string>> decal_refusals;
+	std::vector<std::string> decal_rows;
 };
 
 LevelCensus level_census(const std::shared_ptr<bf3::core::Install> &p_install, const char *p_level) {
@@ -974,6 +1130,28 @@ LevelCensus level_census(const std::shared_ptr<bf3::core::Install> &p_install, c
 	}
 	out.decals = plan->placed_decals.stats;
 	out.decal_refusals = plan->placed_decals.refused;
+	std::vector<size_t> mesh_instances(plan->meshes.size(), 0), mesh_light_mapped(plan->meshes.size(), 0);
+	for (const SceneInstancePlan &inst : plan->instances) {
+		if (inst.mesh >= plan->meshes.size()) {
+			continue;
+		}
+		++mesh_instances[inst.mesh];
+		mesh_light_mapped[inst.mesh] += inst.light_map ? 1 : 0;
+	}
+	std::map<std::string, std::optional<bf3::core::res::MeshSet>> decal_mesh_sets;
+	const auto mesh_set_of = [&](const std::string &p_res) -> const bf3::core::res::MeshSet * {
+		auto found = decal_mesh_sets.find(p_res);
+		if (found == decal_mesh_sets.end()) {
+			bf3::core::Result<bf3::core::res::LoadedMeshSet> loaded_mesh =
+					bf3::core::res::load_mesh_set((*loaded)->mount(), p_res);
+			std::optional<bf3::core::res::MeshSet> value;
+			if (loaded_mesh) {
+				value = std::move(loaded_mesh->mesh);
+			}
+			found = decal_mesh_sets.emplace(p_res, std::move(value)).first;
+		}
+		return found->second ? &*found->second : nullptr;
+	};
 	std::vector<bool> used(plan->materials.size(), false);
 	for (const SceneMeshPlan &m : plan->meshes) {
 		for (uint32_t s : m.surface_materials) {
@@ -988,6 +1166,70 @@ LevelCensus level_census(const std::shared_ptr<bf3::core::Install> &p_install, c
 			continue;
 		}
 		++out.drawn;
+		if (mat.look->shader_decal) {
+			++out.decal_materials;
+			const std::string decal_code = mat.program >= 0 ? plan->programs[size_t(mat.program)]->translated.code
+															: look_generic_code(look_generic_index(mat, false));
+			out.decal_programs += mat.program >= 0 ? 1 : 0;
+			out.decal_lit += uses_light_pass(decal_code) ? 1 : 0;
+			out.decal_target3 += replaces_sky_ambient(decal_code) ? 1 : 0;
+			out.decal_unshaded += unshaded(decal_code) ? 1 : 0;
+			out.decal_branch += decal_code.find(surface_light_map_branch()) != std::string::npos ? 1 : 0;
+			out.decal_surface_light += decal_code.find("bf3_decal_surface_n") != std::string::npos &&
+					decal_code.find(surface_light_vertex()) != std::string::npos &&
+					decal_code.find("decal_cover") != std::string::npos ? 1 : 0;
+			size_t instances = 0, mapped = 0, submeshes = 0, radiosity = 0, lod0_submeshes = 0, lod0_radiosity = 0;
+			for (size_t mi = 0; mi < plan->meshes.size(); ++mi) {
+				const SceneMeshPlan &m = plan->meshes[mi];
+				if (std::find(m.surface_materials.begin(), m.surface_materials.end(), uint32_t(i)) ==
+						m.surface_materials.end()) {
+					continue;
+				}
+				instances += mesh_instances[mi];
+				mapped += mesh_light_mapped[mi];
+				const bf3::core::res::MeshSet *set = mesh_set_of(plan->requests[m.request].res);
+				if (set == nullptr) {
+					continue;
+				}
+				for (size_t l = 0; l < set->lods.size(); ++l) {
+					for (const bf3::core::res::MeshSubset &sub : set->lods[l].subsets) {
+						if (sub.material_index >= m.surface_materials.size() ||
+								m.surface_materials[sub.material_index] != i) {
+							continue;
+						}
+						const bool has_radiosity =
+								sub.declaration.find(bf3::core::res::VertexUsage::RadiosityTexCoord) != nullptr;
+						++submeshes;
+						radiosity += has_radiosity ? 1 : 0;
+						if (l == 0) {
+							++lod0_submeshes;
+							lod0_radiosity += has_radiosity ? 1 : 0;
+						}
+					}
+				}
+			}
+			out.decal_instances += instances;
+			out.decal_light_mapped_instances += mapped;
+			out.decal_submeshes += submeshes;
+			out.decal_radiosity_submeshes += radiosity;
+			out.decal_lod0_submeshes += lod0_submeshes;
+			out.decal_lod0_radiosity += lod0_radiosity;
+			out.decal_light_mapped_lod0_submeshes += mapped > 0 ? lod0_submeshes : 0;
+			if (mapped > 0) {
+				++out.decal_light_mapped;
+				out.decal_light_mapped_variant += mat.look->light_map_variant ? 1 : 0;
+				out.decal_light_mapped_submeshes += submeshes;
+				out.decal_light_mapped_radiosity += radiosity;
+			} else {
+				out.decal_other_radiosity += radiosity;
+			}
+			out.decal_rows.push_back(p_level + std::string(" ") + to_lower_ascii(mat.slot.shader) + ": " +
+					std::to_string(mapped) + " of " + std::to_string(instances) + " instances light-mapped; " +
+					std::to_string(lod0_submeshes) + " LOD0 submeshes, " + std::to_string(lod0_radiosity) +
+					" with RadiosityTexCoord (" + std::to_string(radiosity) + " of " + std::to_string(submeshes) +
+					" over all LODs); program " + std::to_string(mat.program) + ", " +
+					(unshaded(decal_code) ? "unshaded" : "lit"));
+		}
 		const std::string code = mat.program >= 0 ? plan->programs[size_t(mat.program)]->translated.code
 												  : look_generic_code(look_generic_index(mat, false));
 		// WHY: only a transparent surface shader draws in the forward pass, which writes no target 3.
@@ -998,7 +1240,7 @@ LevelCensus level_census(const std::shared_ptr<bf3::core::Install> &p_install, c
 			}
 			if (replaces_sky_ambient(code)) {
 				++out.target3;
-			} else if (mat.blend && mat.look && mat.look->shader_transparent) {
+			} else if (mat.blend && mat.look && mat.look->shader_transparent && !mat.look->shader_decal) {
 				++out.blended_lit;
 				out.blended_kept.push_back(to_lower_ascii(mat.slot.shader) + ": " + mat.look->graph_refusal);
 			} else {
@@ -1553,6 +1795,12 @@ TEST_SUITE("render-programs") {
 		bf3::core::parallel_for(
 				kLevels, [&](size_t i) { results[i] = level_census(*install, kCensusLevels[i]); }, kCensusLanes);
 		size_t drawn = 0, programs = 0, plain = 0, forward = 0, mask_colours = 0, unclassified = 0, hidden = 0;
+		size_t decal_materials = 0, decal_programs = 0, decal_lit = 0, decal_target3 = 0, decal_unshaded = 0;
+		size_t decal_branch = 0, decal_surface_light = 0;
+		size_t decal_instances = 0, decal_light_mapped_instances = 0;
+		size_t decal_submeshes = 0, decal_radiosity_submeshes = 0, decal_lod0_submeshes = 0, decal_lod0_radiosity = 0;
+		size_t decal_light_mapped = 0, decal_light_mapped_variant = 0, decal_light_mapped_submeshes = 0;
+		size_t decal_light_mapped_lod0_submeshes = 0, decal_light_mapped_radiosity = 0, decal_other_radiosity = 0;
 		std::map<std::string, size_t> reasons;
 		std::set<std::string> seen_mask;
 		for (size_t i = 0; i < kLevels; ++i) {
@@ -1565,6 +1813,28 @@ TEST_SUITE("render-programs") {
 			mask_colours += c.mask_colours.size();
 			unclassified += c.unclassified;
 			hidden += c.hidden.size();
+			decal_materials += c.decal_materials;
+			decal_programs += c.decal_programs;
+			decal_lit += c.decal_lit;
+			decal_target3 += c.decal_target3;
+			decal_unshaded += c.decal_unshaded;
+			decal_branch += c.decal_branch;
+			decal_surface_light += c.decal_surface_light;
+			decal_instances += c.decal_instances;
+			decal_light_mapped_instances += c.decal_light_mapped_instances;
+			decal_submeshes += c.decal_submeshes;
+			decal_radiosity_submeshes += c.decal_radiosity_submeshes;
+			decal_lod0_submeshes += c.decal_lod0_submeshes;
+			decal_lod0_radiosity += c.decal_lod0_radiosity;
+			decal_light_mapped += c.decal_light_mapped;
+			decal_light_mapped_variant += c.decal_light_mapped_variant;
+			decal_light_mapped_submeshes += c.decal_light_mapped_submeshes;
+			decal_light_mapped_lod0_submeshes += c.decal_light_mapped_lod0_submeshes;
+			decal_light_mapped_radiosity += c.decal_light_mapped_radiosity;
+			decal_other_radiosity += c.decal_other_radiosity;
+			for (const std::string &row : c.decal_rows) {
+				std::printf("render.programs decal mesh %s\n", row.c_str());
+			}
 			for (const std::string &r : c.mask_colours) {
 				seen_mask.insert(ledger_name(r));
 				CHECK_MESSAGE(in_ledger(kMaskColourLedger, ledger_name(r)), kCensusLevels[i], " draws the mask of ", r);
@@ -1641,6 +1911,31 @@ TEST_SUITE("render-programs") {
 					"plain, %zu draw a mask "
 					"as colour, %zu refused unclassified, %zu hidden\n",
 				kLevels, drawn, programs, forward, plain, mask_colours, unclassified, hidden);
+		std::printf("render.programs decal mesh materials: %zu, %zu through translated decal programs, %zu lit, %zu "
+					"taking target 3, %zu unshaded; %zu carry the light-map branch and %zu the surface light; %zu of "
+					"%zu decal instances light-mapped; LOD0 %zu submeshes, %zu with RadiosityTexCoord, %zu "
+					"light-mapped-material LOD0 submeshes; all LODs %zu submeshes, %zu with RadiosityTexCoord, %zu "
+					"light-mapped-material submeshes, %zu with RadiosityTexCoord, %zu radiosity elsewhere; %zu "
+					"light-mapped materials with the light-map flag\n",
+				decal_materials, decal_programs, decal_lit, decal_target3, decal_unshaded, decal_branch,
+				decal_surface_light, decal_light_mapped_instances, decal_instances, decal_lod0_submeshes,
+				decal_lod0_radiosity, decal_light_mapped_lod0_submeshes, decal_submeshes, decal_radiosity_submeshes,
+				decal_light_mapped_submeshes, decal_light_mapped_radiosity, decal_other_radiosity,
+				decal_light_mapped_variant);
+		// SOURCE: notes R17-EN-lm-decals D1, D2 and TV1, checker-confirmed: the 29 levels' decal mesh materials
+		// draw translated decal programs lit by their instance's light map or probe, not unshaded forward.
+		CHECK(decal_materials == 37);
+		CHECK(decal_programs == decal_materials);
+		CHECK(decal_lit == decal_materials);
+		CHECK(decal_target3 == decal_materials);
+		CHECK(decal_unshaded == 0);
+		CHECK(decal_branch == decal_materials);
+		CHECK(decal_surface_light == decal_materials);
+		CHECK(decal_light_mapped == 2);
+		CHECK(decal_light_mapped_variant == decal_light_mapped);
+		CHECK(decal_light_mapped_submeshes == 3);
+		CHECK(decal_light_mapped_radiosity == decal_light_mapped_submeshes);
+		CHECK(decal_other_radiosity == 0);
 		for (const auto &[why, n] : reasons) {
 			std::printf("render.programs mask colour %zu: %s\n", n, why.c_str());
 		}
@@ -2366,7 +2661,7 @@ TEST_SUITE("render-programs") {
 				const std::string &code = plan->programs[size_t(mat.program)]->translated.code;
 				// SOURCE: notes R17-EN-forward-programs F1: a light-mapped blended draw takes its shader's LightMap
 				// variant where the shader has one, else its LightProbe one.
-				if (mat.look && mat.look->shader_transparent) {
+				if (mat.look && mat.look->shader_transparent && !mat.look->shader_decal) {
 					const SurfaceShader *shader =
 							resolver->shaders().by_name(bf3::core::to_lower_ascii(mat.slot.shader));
 					const bool variant = shader != nullptr && has_light_map_variant(*shader);

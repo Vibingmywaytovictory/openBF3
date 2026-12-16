@@ -133,6 +133,7 @@ public:
 
 	std::optional<uint32_t> depth_register;
 	std::set<uint32_t> cubes;
+	std::set<uint32_t> arrays;
 	std::set<uint32_t> inputs;
 	std::set<uint32_t> textures;
 	std::map<uint32_t, uint32_t> buffers;
@@ -253,7 +254,8 @@ public:
 			} else if (function == functions.end()) {
 				textures.insert(res.index[0]);
 			}
-			const std::string at = cubes.count(res.index[0]) != 0 ? ").xyz" : ").xy";
+			const std::string at = cubes.count(res.index[0]) != 0 || arrays.count(res.index[0]) != 0 ? ").xyz"
+																								  : ").xy";
 			if (function != functions.end()) {
 				if (!p_ins.is(Op::Sample) || !need(3)) {
 					return refuse("terrain atlas read by " + dxbc::format_instruction(p_ins));
@@ -1461,6 +1463,9 @@ public:
 			if (b.type == uint32_t(dxbc::BindingType::Texture) && b.dimension == dxbc::kDimensionTextureCube) {
 				emitter_.cubes.insert(b.bind_point);
 			}
+			if (b.type == uint32_t(dxbc::BindingType::Texture) && b.dimension == dxbc::kDimensionTexture2DArray) {
+				emitter_.arrays.insert(b.bind_point);
+			}
 			// SOURCE: notes R17-EN-forward-params "Per object": a light-mapped forward draw binds the light-map
 			// database's chroma, luma, direction and sky-visibility textures as the G-buffer draws do.
 			if (request_.transparent_list && b.type == uint32_t(dxbc::BindingType::Texture)) {
@@ -1507,6 +1512,7 @@ public:
 		for (uint32_t reg : textures_) {
 			const bool srgb = request_.srgb && request_.srgb(reg);
 			const bool cube = emitter_.cubes.count(reg) != 0;
+			const bool array = emitter_.arrays.count(reg) != 0;
 			const std::string named = request_.sampler_global ? request_.sampler_global(reg) : std::string();
 			if (!named.empty()) {
 				head += std::string("global uniform ") + (cube ? "samplerCube " : "sampler2D ") + named +
@@ -1514,12 +1520,15 @@ public:
 						(cube ? " filter_linear_mipmap;\n" : " filter_linear_mipmap_anisotropic, repeat_enable;\n");
 				continue;
 			}
-			head += std::string(cube ? "uniform samplerCube t" : "uniform sampler2D t") + std::to_string(reg) +
-					(srgb ? " : source_color," : " :") +
+			head += std::string(cube ? "uniform samplerCube t" : array ? "uniform sampler2DArray t" : "uniform sampler2D t") +
+					std::to_string(reg) + (srgb ? " : source_color," : " :") +
 					(cube ? " filter_linear_mipmap;\n" : " filter_linear_mipmap_anisotropic, repeat_enable;\n");
 			out_.textures.push_back(reg);
 			if (cube) {
 				out_.cubes.push_back(reg);
+			}
+			if (array) {
+				out_.arrays.push_back(reg);
 			}
 		}
 		if (depth_) {
@@ -1777,7 +1786,8 @@ private:
 
 	uint8_t coordinate_lanes(const Instruction &p_ins) const {
 		return sampling(p_ins.opcode) && p_ins.operands.size() > 2 && p_ins.operands[2].is(OperandType::Resource) &&
-						emitter_.cubes.count(p_ins.operands[2].index[0]) != 0
+						(emitter_.cubes.count(p_ins.operands[2].index[0]) != 0 ||
+								emitter_.arrays.count(p_ins.operands[2].index[0]) != 0)
 				? 3
 				: 2;
 	}

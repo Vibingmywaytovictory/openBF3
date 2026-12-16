@@ -651,8 +651,10 @@ void LevelUpload::run_task() {
 			item.texture.reset();
 			if (faces == 1 && first.is_valid()) {
 				done.rid = rs->texture_2d_create(first);
-			} else if (faces == render::kCubeFaces && images.size() == int64_t(faces)) {
+			} else if (faces == render::kCubeFaces && !t.array && images.size() == int64_t(faces)) {
 				done.rid = rs->texture_2d_layered_create(images, RenderingServer::TEXTURE_LAYERED_CUBEMAP);
+			} else if (t.array && images.size() == int64_t(faces)) {
+				done.rid = rs->texture_2d_layered_create(images, RenderingServer::TEXTURE_LAYERED_2D_ARRAY);
 			}
 			if (done.rid.is_valid()) {
 				ledger_texture("level", name, total);
@@ -836,7 +838,10 @@ void LevelUpload::create_materials(double p_deadline_us) {
 					stats_.gbuffer_materials += mp.look && mp.look->gbuffer_lanes ? 1 : 0;
 					stats_.lit_materials += render::uses_light_pass(code) ? 1 : 0;
 					stats_.target3_materials += render::replaces_sky_ambient(code) ? 1 : 0;
-					stats_.blended_lit_materials += render::uses_light_pass(code) && mp.blend ? 1 : 0;
+					// WHY: a blended draw that takes its surface's target 3 term is a decal, not a look keeping
+					// Godot's sky ambient.
+					stats_.blended_lit_materials += render::uses_light_pass(code) && mp.blend &&
+							!render::replaces_sky_ambient(code) ? 1 : 0;
 					stats_.level_materials += render::unshaded(code) ? 0 : 1;
 				}
 				if (program && mp.look) {

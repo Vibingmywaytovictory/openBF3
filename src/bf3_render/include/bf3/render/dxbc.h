@@ -138,6 +138,7 @@ struct Binding {
 };
 
 inline constexpr uint32_t kDimensionTextureCube = 9;
+inline constexpr uint32_t kDimensionTexture2DArray = 5;
 
 inline constexpr uint16_t kPixelProgram = 0;
 inline constexpr uint16_t kVertexProgram = 1;

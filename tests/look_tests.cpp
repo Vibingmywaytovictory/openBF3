@@ -13,10 +13,13 @@
 #include "bf3/fx/triggers.h"
 #include "bf3/render/dxbc.h"
 #include "bf3/render/level_scene.h"
+#include "bf3/render/light_pass.h"
 #include "bf3/render/look_environment.h"
 #include "bf3/render/look_exposure.h"
 #include "bf3/render/look_materials.h"
+#include "bf3/render/look_shader.h"
 #include "bf3/render/shader_database.h"
+#include "bf3/render/surface_light.h"
 #include "bf3/render/water.h"
 #include "dxbc_test_support.h"
 #include "test_support.h"
@@ -189,6 +192,28 @@ std::vector<uint8_t> shader_param_vertex_program() {
 									   ins(54, { dst(kOutput, 2, 0x3), src(kInput, 1, swz(0, 1, 0, 0)) }) }) } });
 }
 
+std::vector<uint8_t> decal_pixel_program() {
+	using namespace dxbct;
+	return container({ { "RDEF", rdef({ { "texture_Texture", 2, 1 } }, nullptr, {}) },
+			{ "ISGN", signature({ { "SV_Position", 0, 1, 0, 0xF }, { "TEXCOORD", 0, 0, 1, 0xF } }) },
+			{ "OSGN", signature({ { "SV_Target", 0, 0, 0, 0xF }, { "SV_Target", 1, 0, 1, 0xF } }) },
+			{ "SHDR", code_chunk(0, 1,
+							   { ins(69, { dst(kTemp, 0, 0xF), src(kInput, 1, swz(0, 1, 0, 0)), src(kResource, 1),
+												 sampler(0) }),
+									   ins(54, { dst(kOutput, 0, 0xF), src(kTemp, 0) }),
+									   ins(54, { dst(kOutput, 1, 0xF), src(kTemp, 0) }) }) } });
+}
+
+std::vector<uint8_t> decal_vertex_program() {
+	using namespace dxbct;
+	return container({ { "RDEF", rdef({}, nullptr, {}) },
+			{ "ISGN", signature({ { "TEXCOORD", 0, 0, 0, 0xF } }) },
+			{ "OSGN", signature({ { "SV_Position", 0, 1, 0, 0xF }, { "TEXCOORD", 0, 0, 1, 0xF } }) },
+			{ "SHDR", code_chunk(1, 1,
+							   { ins(54, { dst(kOutput, 0, 0xF), src(kInput, 0) }),
+									   ins(54, { dst(kOutput, 1, 0xF), src(kInput, 0) }) }) } });
+}
+
 }
 
 TEST_SUITE("render-look-unit") {
@@ -357,6 +382,62 @@ TEST_SUITE("render-look-unit") {
 		CHECK(r.color->name == "levels/t/rock_d");
 		REQUIRE(r.normal);
 		CHECK(r.normal->name == "levels/t/rock_n");
+	}
+
+	TEST_CASE("render.look.unit: a surface type 4 decal resolves as a deferred decal lit by its instance's surface "
+			  "light, not unshaded forward") {
+		using F = res::TextureFormat;
+		ShaderDatabase db;
+		SurfaceShader decal = graph_shader("levels/t/decal", SurfaceShaderType::TransparentDecal,
+				{ { "levels/t/decal_d", 1, kUsageTexCoord0, 1.0f } });
+		ShaderSolution solution;
+		solution.surface_type = SurfaceShaderType::TransparentDecal;
+		solution.pixel_program = std::make_shared<const std::vector<uint8_t>>(decal_pixel_program());
+		auto vertex = std::make_shared<ShaderVertexProgram>();
+		vertex->bytes = decal_vertex_program();
+		vertex->element_formats = { 10 };
+		vertex->element_lanes = { { { { 1, 0 }, { 1, 1 }, { 1, 2 }, { 9, 0 } } } };
+		solution.vertex_program = vertex;
+		auto constants = std::make_shared<ShaderConstants>();
+		constants->textures = { { 1, "levels/t/decal_d" } };
+		solution.pixel_constants = constants;
+		decal.solutions.push_back(solution);
+		SurfaceShader pane = graph_shader("levels/t/pane", SurfaceShaderType::Transparent,
+				{ { "levels/t/pane_d", 1, kUsageTexCoord0, 1.0f } });
+		ShaderSolution pane_solution = solution;
+		pane_solution.surface_type = SurfaceShaderType::Transparent;
+		auto pane_constants = std::make_shared<ShaderConstants>();
+		pane_constants->textures = { { 1, "levels/t/pane_d" } };
+		pane_solution.pixel_constants = pane_constants;
+		pane.solutions.push_back(pane_solution);
+		db.shaders.push_back(decal);
+		db.shaders.push_back(pane);
+		std::map<std::string, LookResolver::HeaderInfo> headers;
+		headers["levels/t/decal_d"] = { res::TextureKind::Texture2D, F::Dxt5 };
+		headers["levels/t/pane_d"] = headers["levels/t/decal_d"];
+		LookResolver resolver(ShaderLookup(std::move(db)), headers);
+		MaterialSlot slot;
+		slot.shader = "levels/t/decal";
+		const LookMaterial look = resolver.resolve(slot, "levels/t/decal_mesh", LookPrograms::Deferred);
+		CHECK(look.drawn);
+		CHECK(look.shader_decal);
+		CHECK(look.light_map_variant);
+		REQUIRE(look.graph != nullptr);
+		const std::string &code = look.graph->translated.code;
+		CHECK(!unshaded(code));
+		CHECK(uses_light_pass(code));
+		CHECK(replaces_sky_ambient(code));
+		CHECK(code.find("decal_cover") != std::string::npos);
+		CHECK(code.find("bf3_decal_surface_n") != std::string::npos);
+		CHECK(code.find(surface_light_map_branch()) != std::string::npos);
+		CHECK(code.find(surface_light_vertex()) != std::string::npos);
+		slot.shader = "levels/t/pane";
+		const LookMaterial glass = resolver.resolve(slot, "levels/t/pane_mesh", LookPrograms::Deferred);
+		CHECK(glass.drawn);
+		CHECK(!glass.shader_decal);
+		REQUIRE(glass.graph != nullptr);
+		CHECK(unshaded(glass.graph->translated.code));
+		CHECK(!uses_light_pass(glass.graph->translated.code));
 	}
 
 	TEST_CASE("render.look.unit: resolver tiers, normal pairing, glass and undrawn shaders") {

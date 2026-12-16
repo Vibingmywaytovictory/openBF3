@@ -281,8 +281,9 @@ core::Result<PreparedTexture> prepare_faces(const LoadedTexture &p_texture, Text
 	const core::res::DxTexture &tex = p_texture.texture;
 	const std::string where = "texture " + p_texture.res.name;
 	if (tex.kind != p_kind) {
-		return core::make_error(where + ": not a " + (p_kind == TextureKind::Cube ? "cube" : "2D") + " texture (kind " +
-				std::to_string(int(tex.kind)) + ")");
+		return core::make_error(where + ": not a " +
+				(p_kind == TextureKind::Cube ? "cube" : p_kind == TextureKind::Array2D ? "array" : "2D") +
+				" texture (kind " + std::to_string(int(tex.kind)) + ")");
 	}
 	PreparedTexture out;
 	out.name = p_texture.res.name;
@@ -291,7 +292,8 @@ core::Result<PreparedTexture> prepare_faces(const LoadedTexture &p_texture, Text
 	out.role = p_role;
 	out.width = tex.width;
 	out.height = tex.height;
-	out.faces = p_kind == TextureKind::Cube ? kCubeFaces : 1u;
+	out.faces = p_kind == TextureKind::Cube ? kCubeFaces : p_kind == TextureKind::Array2D ? tex.faces() : 1u;
+	out.array = p_kind == TextureKind::Array2D;
 	GpuFormat stored;
 	if (!source_gpu_format(tex.format, stored)) {
 		return core::make_error(where + ": format " + std::to_string(int(tex.format)) + " is not uploaded");
@@ -398,6 +400,10 @@ core::Result<PreparedTexture> prepare_texture(const LoadedTexture &p_texture, Te
 // measured. Settle: a cube whose four sides differ checked against retail.
 core::Result<PreparedTexture> prepare_cube_texture(const LoadedTexture &p_texture, TextureRole p_role) {
 	return prepare_faces(p_texture, p_role, TextureKind::Cube);
+}
+
+core::Result<PreparedTexture> prepare_array_texture(const LoadedTexture &p_texture, TextureRole p_role) {
+	return prepare_faces(p_texture, p_role, TextureKind::Array2D);
 }
 
 }

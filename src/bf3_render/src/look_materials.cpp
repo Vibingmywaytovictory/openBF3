@@ -316,6 +316,7 @@ struct LookResolver::ProgramInfo {
 	std::vector<ShaderValue> defaults;
 	std::vector<uint32_t> used;
 	std::vector<uint32_t> cubes;
+	std::vector<uint32_t> arrays;
 	std::map<uint64_t, std::shared_ptr<const GraphProgram>> variants;
 	ProgramAnalysis analysis;
 	std::vector<ProgramBinding> mask_bindings;
@@ -774,18 +775,24 @@ int forward_solution_rank(const ShaderSolution &p_solution, bool p_light_mapped)
 }
 
 LookResolver::ProgramInfo &LookResolver::program_info(const SurfaceShader &p_shader, bool p_light_mapped) {
+	const bool decal = p_shader.surface_type == SurfaceShaderType::TransparentDecal;
 	const std::pair<const SurfaceShader *, bool> key{ &p_shader,
-		p_light_mapped && is_transparent(p_shader.surface_type) };
+		p_light_mapped && is_transparent(p_shader.surface_type) && !decal };
 	const auto found = programs_.find(key);
 	if (found != programs_.end()) {
 		return *found->second;
 	}
 	const Clock::time_point start = Clock::now();
 	auto info = std::make_unique<ProgramInfo>();
-	info->target = is_transparent(p_shader.surface_type) ? ProgramTarget::Forward : ProgramTarget::Deferred;
+	// SOURCE: notes R17-EN-lm-decals D1 and TV1, checker-confirmed: a decal keeps the target 3 under it, so its
+	// translated program is a deferred decal lit by the instance's light map or probe instead of unshaded.
+	info->target = decal ? ProgramTarget::DeferredDecal
+						 : is_transparent(p_shader.surface_type) ? ProgramTarget::Forward : ProgramTarget::Deferred;
 	info->shader = &p_shader;
-	info->light_map_variant = info->target == ProgramTarget::Deferred && has_light_map_variant(p_shader);
-	const uint32_t target_register = info->target == ProgramTarget::Deferred ? 1u : 0u;
+	info->light_map_variant = info->target == ProgramTarget::Deferred ? has_light_map_variant(p_shader)
+			: info->target == ProgramTarget::DeferredDecal;
+	const uint32_t target_register =
+			info->target == ProgramTarget::Deferred || info->target == ProgramTarget::DeferredDecal ? 1u : 0u;
 	const auto finish = [&]() -> ProgramInfo & {
 		++(info->refusal.empty() ? stats_.programs_translated : stats_.programs_refused);
 		stats_.seconds_programs += std::chrono::duration<double>(Clock::now() - start).count();
@@ -918,7 +925,8 @@ LookResolver::ProgramInfo &LookResolver::program_info(const SurfaceShader &p_sha
 							[&](const auto &p_global) { return b.name == p_global.first; });
 			if (p_shader.parameter(parameter) != nullptr) {
 				info->bindings[b.bind_point] = ProgramBinding{ std::string(), parameter };
-			} else if (info->target == ProgramTarget::Forward && !global) {
+			} else if ((info->target == ProgramTarget::Forward || info->target == ProgramTarget::DeferredDecal) &&
+					!global) {
 				info->bindings[b.bind_point] = ProgramBinding{ std::string(), parameter, true };
 			}
 		}
@@ -948,6 +956,7 @@ LookResolver::ProgramInfo &LookResolver::program_info(const SurfaceShader &p_sha
 	}
 	info->used = probe->textures;
 	info->cubes = probe->cubes;
+	info->arrays = probe->arrays;
 	info->variants.emplace(0, std::make_shared<GraphProgram>(GraphProgram{ std::move(*probe) }));
 	return finish();
 }
@@ -982,6 +991,7 @@ core::Result<TranslatedProgram> LookResolver::translate(
 	request.light_map_variant = p_info.light_map_variant;
 	request.viewmodel = viewmodel_;
 	request.emissive = p_info.emissive;
+	request.decal_surface_light = p_info.target == ProgramTarget::DeferredDecal;
 	// SOURCE: notes R15-VG-stencil S1 and S2, checker-confirmed: the Simple geometry pass alone writes stencil 1, and
 	// the fixup lights those pixels' targets 2 and 3 (R15-VG-gbuf3 F2).
 	// INFERRED: the Simple pass draws the OpaqueAlphaTestSimple surfaces (pass mask 8, inferred-strong in S4).
@@ -1058,6 +1068,7 @@ void LookResolver::attach_program(LookMaterial &r_out, const SurfaceShader &p_sh
 		parameters.push_back(b.parameter.empty() ? b.name : b.parameter);
 		std::string name = b.parameter.empty() ? b.name : to_lower_ascii(p_slot.texture(b.parameter));
 		const bool cube = std::find(info.cubes.begin(), info.cubes.end(), info.used[i]) != info.cubes.end();
+		const bool array = std::find(info.arrays.begin(), info.arrays.end(), info.used[i]) != info.arrays.end();
 		// INFERRED: a texture node the shader database neither names nor lists as a parameter reads the one slot
 		// texture no other binding claims. Settle: the database's record of that node's parameter read.
 		if (name.empty() && b.unlisted) {
@@ -1079,7 +1090,10 @@ void LookResolver::attach_program(LookMaterial &r_out, const SurfaceShader &p_sh
 			continue;
 		}
 		const HeaderInfo *h = name.empty() ? nullptr : header(name);
-		if (h == nullptr || h->kind != (cube ? core::res::TextureKind::Cube : core::res::TextureKind::Texture2D)) {
+		const core::res::TextureKind kind = cube ? core::res::TextureKind::Cube
+				: array && info.target == ProgramTarget::DeferredDecal ? core::res::TextureKind::Array2D
+																		 : core::res::TextureKind::Texture2D;
+		if (h == nullptr || h->kind != kind) {
 			r_out.graph_refusal = "texture " + (b.parameter.empty() ? name : b.parameter + " " + name) + " is not a " +
 					(cube ? "cube" : "2D") + " texture";
 			return;
@@ -1386,6 +1400,7 @@ LookMaterial LookResolver::resolve(
 	}
 	if (shader != nullptr) {
 		out.shader_transparent = is_transparent(shader->surface_type);
+		out.shader_decal = shader->surface_type == SurfaceShaderType::TransparentDecal;
 		out.gbuffer_lanes = !out.shader_transparent && writes_gbuffer(*shader);
 		// STAND-IN: the first solution's blend byte stands for the shader's. Settle: the solution choice per pass read.
 		if (!shader->solutions.empty()) {
