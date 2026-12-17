@@ -800,7 +800,7 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 // STAND-IN: the LUT cache key rounds Brightness, Contrast and Saturation to 1/64, so a blended state within half
 // a step reuses the cached 32^3 LUT. Settle: the retail blended-VE LUT precision read.
 // WHY: notes R17-VE-blend R4 c lerps the floats, so an exact float key builds and uploads a new 32^3 LUT on every
-// frame of an effect VE fade and keeps every one.
+// frame of an effect VE fade.
 std::string lut_key(const LookEnvState &p_s) {
 	const auto q = [](float p_v) { return std::llround(double(std::isfinite(p_v) ? p_v : 1.0f) * 64.0); };
 	char buf[256];
@@ -907,13 +907,38 @@ LookVec3 look_grade(const LookEnvState &p_state, const std::vector<uint8_t> &p_c
 	return out;
 }
 
+namespace {
+
+void lut_touch(const LookEnvironment &p_env, size_t p_slot) {
+	if (p_env.lut_used.size() != p_env.luts.size()) {
+		p_env.lut_used.resize(p_env.luts.size(), 0);
+	}
+	if (p_slot < p_env.lut_used.size()) {
+		p_env.lut_used[p_slot] = ++p_env.lut_clock;
+	}
+}
+
+bool lut_cached(const LookEnvironment &p_env, const LookEnvState &p_state, int32_t p_index) {
+	if (p_index < 0 || size_t(p_index) >= p_env.luts.size() || size_t(p_index) >= p_env.lut_keys.size()) {
+		return false;
+	}
+	return !p_env.luts[size_t(p_index)].empty() && p_env.lut_keys[size_t(p_index)] == lut_key(p_state);
+}
+
+}
+
+void look_lut_pin(const LookEnvironment &p_env, int32_t p_index) {
+	p_env.lut_pinned = p_index >= 0 && size_t(p_index) < p_env.luts.size() ? p_index : -1;
+}
+
 int32_t look_lut_index(const LookEnvironment &p_env, const LookEnvState &p_state) {
 	if (!p_state.correction) {
 		return -1;
 	}
 	const std::string key = lut_key(p_state);
-	for (size_t i = 0; i < p_env.lut_keys.size(); ++i) {
-		if (p_env.lut_keys[i] == key) {
+	for (size_t i = 0; i < p_env.lut_keys.size() && i < p_env.luts.size(); ++i) {
+		if (!p_env.luts[i].empty() && p_env.lut_keys[i] == key) {
+			lut_touch(p_env, i);
 			return int32_t(i);
 		}
 	}
@@ -936,10 +961,41 @@ int32_t look_lut_index(const LookEnvironment &p_env, const LookEnvState &p_state
 			}
 		}
 	}
-	const int32_t index = int32_t(p_env.luts.size());
-	p_env.luts.push_back(std::move(lut));
-	p_env.lut_keys.push_back(key);
-	return index;
+	++p_env.lut_builds;
+	if (p_env.luts.size() < kLookLutCacheCap) {
+		const int32_t index = int32_t(p_env.luts.size());
+		p_env.luts.push_back(std::move(lut));
+		p_env.lut_keys.push_back(key);
+		lut_touch(p_env, size_t(index));
+		return index;
+	}
+	const size_t count = std::min(p_env.luts.size(), p_env.lut_keys.size());
+	if (p_env.lut_used.size() != p_env.luts.size()) {
+		p_env.lut_used.resize(p_env.luts.size(), 0);
+	}
+	size_t victim = count;
+	uint64_t oldest = 0;
+	for (size_t i = 0; i < count; ++i) {
+		if (p_env.luts[i].empty()) {
+			victim = i;
+			break;
+		}
+		if (int32_t(i) == p_env.lut_pinned) {
+			continue;
+		}
+		if (victim == count || p_env.lut_used[i] < oldest) {
+			victim = i;
+			oldest = p_env.lut_used[i];
+		}
+	}
+	if (victim == count) {
+		victim = 0;
+	}
+	p_env.luts[victim] = std::move(lut);
+	p_env.lut_keys[victim] = key;
+	lut_touch(p_env, victim);
+	++p_env.lut_evictions;
+	return int32_t(victim);
 }
 
 namespace {
@@ -1821,8 +1877,14 @@ LookEnvState look_state(const LookEnvironment &p_env, const LookVec3 &p_position
 			blend_state(s, *e.state, e.weight);
 		}
 	}
-	if (s.correction && s.lut < 0) {
-		s.lut = look_lut_index(p_env, s);
+	if (s.correction) {
+		// WHY: a state's stored lut index can be evicted by a later decode entry or another frame, so only a slot
+		// holding this state's key is reused; otherwise the current frame rebuilds its LUT.
+		if (lut_cached(p_env, s, s.lut)) {
+			lut_touch(p_env, size_t(s.lut));
+		} else {
+			s.lut = look_lut_index(p_env, s);
+		}
 	}
 	return s;
 }

@@ -12,6 +12,7 @@
 
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -70,6 +71,7 @@ private:
 	void apply_shadows(
 			const bf3::render::LookFrame &p_frame, const godot::Camera3D *p_camera, float p_camera_shadow_scale);
 	void ensure_luts();
+	void release_luts();
 	godot::RID look_texture(const std::string &p_name) const;
 	void apply_sky(const bf3::render::LookSkyPass &p_pass, bool p_first);
 	void bind_sky_textures(const std::array<std::string, 3> &p_names);
@@ -90,6 +92,11 @@ private:
 	godot::Node *parent_ = nullptr;
 	std::chrono::steady_clock::time_point screen_epoch_ = std::chrono::steady_clock::now();
 	std::vector<godot::Ref<godot::ImageTexture3D>> luts_;
+	std::vector<std::string> lut_keys_;
+	godot::Ref<godot::ImageTexture3D> applied_lut_;
+	uint64_t lut_textures_created_ = 0;
+	uint64_t lut_textures_freed_ = 0;
+	uint64_t lut_texture_evictions_ = 0;
 	std::array<bool, 3> sky_bound_{};
 	bool custom_envmap_bound_ = false;
 	bool envmap_dirty_ = false;

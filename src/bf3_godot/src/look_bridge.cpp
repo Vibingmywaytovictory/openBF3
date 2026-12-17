@@ -26,6 +26,7 @@
 #include <godot_cpp/classes/shader.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
 #include <godot_cpp/classes/sky.hpp>
+#include <godot_cpp/classes/texture.hpp>
 #include <godot_cpp/classes/viewport.hpp>
 #include <godot_cpp/classes/world_environment.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
@@ -264,6 +265,7 @@ render::ViewCamera view_camera(const Camera3D &p_camera) {
 
 LookBridge::LookBridge() = default;
 LookBridge::~LookBridge() {
+	release_luts();
 	if (exposure_effect_.is_valid()) {
 		exposure_effect_->release();
 	}
@@ -280,6 +282,7 @@ void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelSceneP
 	register_light_pass_globals();
 	plan_ = std::move(p_plan);
 	sky_envmap_.reset();
+	release_luts();
 	// STAND-IN: a black cube where no environment names a StaticEnvmapTexture; the engine's default texture is
 	// not known. Settle: notes R17-EN-forward-params "Not found", the default sky envmap texture.
 	if (unset_envmap_.is_null()) {
@@ -357,6 +360,10 @@ void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelSceneP
 		UtilityFunctions::print(to_godot("[look] ShaderParams global constant " +
 				render::look_shader_param_global_name(name)));
 	}
+	render::LookFrame base_frame = render::look_frame_of(env.base);
+	// WHY: decode's 64-slot cache can evict the base LUT before the first frame, so the bridge resolves it again.
+	base_frame.lut = render::look_lut_index(env, env.base);
+	render::look_lut_pin(env, base_frame.lut);
 	ensure_luts();
 
 	world_ = memnew(WorldEnvironment);
@@ -380,7 +387,7 @@ void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelSceneP
 	built_frame_.reset();
 	built_position_valid_ = false;
 	frame_dirty_ = true;
-	apply(render::look_frame_of(env.base), true);
+	apply(base_frame, true);
 }
 
 void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera, float p_camera_shadow_scale) {
@@ -415,8 +422,10 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera, f
 			float(camera.y) == built_position_[1] && float(camera.z) == built_position_[2];
 	// WHY: apply() resolves uploaded texture RIDs and envmap binding, so a late texture must dirty the skipped frame.
 	if (frame_dirty_ || !built_frame_ || !same_position || frame_textures_changed()) {
+		render::look_lut_pin(plan_->look_environment, applied_ ? applied_->lut : -1);
 		built_frame_ = render::look_frame(plan_->look_environment, { float(camera.x), float(camera.y), float(camera.z) },
 				logic_, area_drives_, effects);
+		render::look_lut_pin(plan_->look_environment, built_frame_->lut);
 		built_position_ = { float(camera.x), float(camera.y), float(camera.z) };
 		built_position_valid_ = true;
 		frame_dirty_ = false;
@@ -546,6 +555,17 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera, f
 	}
 }
 
+void LookBridge::release_luts() {
+	for (const Ref<ImageTexture3D> &texture : luts_) {
+		if (texture.is_valid()) {
+			++lut_textures_freed_;
+		}
+	}
+	luts_.clear();
+	lut_keys_.clear();
+	applied_lut_.unref();
+}
+
 void LookBridge::ensure_luts() {
 	if (plan_ == nullptr) {
 		return;
@@ -553,27 +573,56 @@ void LookBridge::ensure_luts() {
 	const render::LookEnvironment &env = plan_->look_environment;
 	const int32_t n = int32_t(render::kGradeLutSide);
 	const size_t slice = size_t(n) * size_t(n) * 4;
-	while (luts_.size() < env.luts.size()) {
-		const std::vector<uint8_t> &lut = env.luts[luts_.size()];
+	const size_t slots = std::min(env.luts.size(), env.lut_keys.size());
+	while (luts_.size() > slots) {
+		if (luts_.back().is_valid()) {
+			++lut_textures_freed_;
+		}
+		luts_.pop_back();
+		lut_keys_.pop_back();
+	}
+	for (size_t i = 0; i < slots; ++i) {
+		if (i < lut_keys_.size() && i < luts_.size() && lut_keys_[i] == env.lut_keys[i]) {
+			continue;
+		}
+		if (i >= luts_.size()) {
+			luts_.emplace_back();
+			lut_keys_.emplace_back();
+		} else if (luts_[i].is_valid()) {
+			++lut_textures_freed_;
+			++lut_texture_evictions_;
+		}
+		const std::vector<uint8_t> &lut = env.luts[i];
 		// SOURCE: notes R17-VE-blend R4 c and its checker: a blended correction's LUT is built from the lerped floats
 		// and the taken grading cube, so new entries can appear after the level's decode.
 		TypedArray<Image> slices;
-		if (lut.size() != slice * size_t(n)) {
-			luts_.emplace_back();
-			continue;
-		}
-		for (int32_t z = 0; z < n; ++z) {
-			PackedByteArray bytes;
-			bytes.resize(int64_t(slice));
-			std::memcpy(bytes.ptrw(), lut.data() + size_t(z) * slice, slice);
-			slices.push_back(Image::create_from_data(n, n, false, Image::FORMAT_RGBA8, bytes));
-		}
 		Ref<ImageTexture3D> texture;
-		texture.instantiate();
-		if (texture->create(Image::FORMAT_RGBA8, n, n, n, false, slices) != OK) {
-			texture.unref();
+		if (lut.size() == slice * size_t(n)) {
+			for (int32_t z = 0; z < n; ++z) {
+				PackedByteArray bytes;
+				bytes.resize(int64_t(slice));
+				std::memcpy(bytes.ptrw(), lut.data() + size_t(z) * slice, slice);
+				slices.push_back(Image::create_from_data(n, n, false, Image::FORMAT_RGBA8, bytes));
+			}
+			texture.instantiate();
+			if (texture->create(Image::FORMAT_RGBA8, n, n, n, false, slices) != OK) {
+				texture.unref();
+			}
 		}
-		luts_.push_back(texture);
+		luts_[i] = texture;
+		lut_keys_[i] = env.lut_keys[i];
+		if (texture.is_valid()) {
+			++lut_textures_created_;
+		}
+		const size_t live = size_t(std::count_if(luts_.begin(), luts_.end(),
+				[](const Ref<ImageTexture3D> &p_t) { return p_t.is_valid(); }));
+		UtilityFunctions::print(to_godot(core::fmt(
+				"[look] LUT cache: slot %zu %s, %zu of %zu slots, built %llu, evicted %llu, textures %zu live, "
+				"%llu created, %llu released, %llu texture evictions",
+				i, texture.is_valid() ? "uploaded" : "empty", slots, size_t(render::kLookLutCacheCap),
+				(unsigned long long)env.lut_builds, (unsigned long long)env.lut_evictions, live,
+				(unsigned long long)lut_textures_created_, (unsigned long long)lut_textures_freed_,
+				(unsigned long long)lut_texture_evictions_)));
 	}
 }
 
@@ -825,12 +874,14 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 		}
 	}
 
-	if (first || p_f.lut != s.lut) {
-		const bool have = !debug_off("lut") && p_f.lut >= 0 && size_t(p_f.lut) < luts_.size() && luts_[size_t(p_f.lut)].is_valid();
+	const Ref<ImageTexture3D> target = !debug_off("lut") && p_f.lut >= 0 && size_t(p_f.lut) < luts_.size()
+			? luts_[size_t(p_f.lut)] : Ref<ImageTexture3D>();
+	const bool have = target.is_valid();
+	if (first || p_f.lut != s.lut || target != applied_lut_) {
 		environment_->set_adjustment_enabled(have);
-		if (have) {
-			environment_->set_adjustment_color_correction(luts_[size_t(p_f.lut)]);
-		}
+		// WHY: an evicted slot's texture is released only once Environment drops its reference to it.
+		environment_->set_adjustment_color_correction(have ? Ref<Texture>(target) : Ref<Texture>());
+		applied_lut_ = target;
 		s.lut = p_f.lut;
 	}
 	applied_ = p_f;
@@ -1153,7 +1204,18 @@ std::string LookBridge::describe() const {
 	} else if (ao_effect_.is_valid() && !ao_effect_->skipped().empty()) {
 		ao_text = "; dynamic AO skipped: " + ao_effect_->skipped();
 	}
-	return line + measured_text + ao_text + "; " + screen_pass_.describe() + "; " + screen_effect_.describe();
+	const size_t live = size_t(std::count_if(luts_.begin(), luts_.end(),
+			[](const Ref<ImageTexture3D> &p_t) { return p_t.is_valid(); }));
+	const render::LookEnvironment *env = plan_ != nullptr ? &plan_->look_environment : nullptr;
+	const std::string lut_text = core::fmt(
+			"; LUT cache %zu/%zu slots (built %llu, evicted %llu), %zu textures live, %llu created, %llu released, "
+			"%llu texture evictions",
+			luts_.size(), size_t(render::kLookLutCacheCap),
+			env != nullptr ? (unsigned long long)env->lut_builds : 0ull,
+			env != nullptr ? (unsigned long long)env->lut_evictions : 0ull, live,
+			(unsigned long long)lut_textures_created_, (unsigned long long)lut_textures_freed_,
+			(unsigned long long)lut_texture_evictions_);
+	return line + measured_text + ao_text + "; " + screen_pass_.describe() + "; " + screen_effect_.describe() + lut_text;
 }
 
 }

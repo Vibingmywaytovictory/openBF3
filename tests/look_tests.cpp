@@ -923,18 +923,23 @@ TEST_SUITE("render-look-unit") {
 		high.name = "levels/x/ve_high";
 		high.priority = kLogicEnvironmentKey + 5;
 		high.state.correction = true;
-		high.state.lut = 3;
+		high.state.brightness = { 1.1f, 1.0f, 1.0f };
 		LookLogicEnvironment low;
 		low.name = "levels/x/ve_low";
 		low.priority = kLogicEnvironmentKey + 1;
 		low.state.correction = true;
-		low.state.lut = 7;
+		low.state.brightness = { 0.9f, 1.0f, 1.0f };
 		low.state.tonemap = true;
 		low.state.middle_gray = 1.0f;
+		high.state.lut = look_lut_index(env, high.state);
+		low.state.lut = look_lut_index(env, low.state);
+		REQUIRE(high.state.lut >= 0);
+		REQUIRE(low.state.lut >= 0);
+		CHECK(high.state.lut != low.state.lut);
 		env.logic = { high, low };
 		const LookLogicWeight both[] = { { 0, 1.0f }, { 1, 1.0f } };
 		const LookLogicWeight twice[] = { { 1, 0.5f }, { 1, 0.5f } };
-		CHECK(look_frame(env, { 0, 0, 0 }, both).lut == 3);
+		CHECK(look_frame(env, { 0, 0, 0 }, both).lut == high.state.lut);
 		CHECK(near(look_frame(env, { 0, 0, 0 }, twice).middle_gray, 0.9f));
 	}
 
@@ -982,15 +987,22 @@ TEST_SUITE("render-look-unit") {
 		c.cull_angle_curve = { 0, 0, 0, 1 };
 		LookEnvironment env;
 		env.base.correction = true;
-		env.base.lut = 0;
 		env.base.tonemap = true;
 		env.base.middle_gray = 0.2f;
+		env.grade_cubes["levels/x/cube_effect"] =
+				std::vector<uint8_t>(kGradeLutSide * kGradeLutSide * kGradeLutSide * 4, 64);
+		env.base.lut = look_lut_index(env, env.base);
+		REQUIRE(env.base.lut >= 0);
 		LookEffectEnvironment effect;
 		effect.name = "fx/visualenviroments/fire/ve_fire_screenintensity";
 		effect.source = "fx/ambient/generic/firesmoke/fire/generic/fx_amb_generic_fire_l_01";
 		effect.priority = kLogicEnvironmentKey;
 		effect.state.correction = true;
-		effect.state.lut = 5;
+		effect.state.grading_enable = true;
+		effect.state.grade_cube = "levels/x/cube_effect";
+		effect.state.lut = look_lut_index(env, effect.state);
+		REQUIRE(effect.state.lut >= 0);
+		CHECK(effect.state.lut != env.base.lut);
 		effect.state.tonemap = true;
 		effect.state.middle_gray = 0.8f;
 		env.effects = { effect };
@@ -1006,16 +1018,16 @@ TEST_SUITE("render-look-unit") {
 		const std::vector<LookLogicWeight> near_w = weights({ 0, 0, 5 }, 0.0f);
 		REQUIRE(near_w.size() == 1);
 		const LookFrame near_frame = look_frame(env, { 0, 0, 0 }, {}, {}, near_w);
-		CHECK(near_frame.lut == 5);
+		CHECK(near_frame.lut == effect.state.lut);
 		const std::vector<LookLogicWeight> far_w = weights({ 0, 0, 10 }, 0.0f);
 		CHECK(far_w.empty());
 		const LookFrame far_frame = look_frame(env, { 0, 0, 0 }, {}, {}, far_w);
-		CHECK(far_frame.lut == 0);
+		CHECK(far_frame.lut == env.base.lut);
 		CHECK(near(far_frame.middle_gray, 0.2f));
 		const std::vector<LookLogicWeight> expired_w = weights({ 0, 0, 5 }, 1.0f);
 		CHECK(expired_w.empty());
 		const LookFrame expired_frame = look_frame(env, { 0, 0, 0 }, {}, {}, expired_w);
-		CHECK(expired_frame.lut == 0);
+		CHECK(expired_frame.lut == env.base.lut);
 		CHECK(near(expired_frame.middle_gray, 0.2f));
 	}
 
@@ -1552,7 +1564,7 @@ TEST_SUITE("render-look-unit") {
 	}
 
 	// WHY: notes R17-VE-blend R4 c lerps the floats, so an exact float key would build a new 32^3 LUT every frame
-	// of a fire fade; the 1/64 key reuses LUTs within a step and bounds the cache to one fade line's states.
+	// of a fire fade; the 1/64 key reuses LUTs within a step and the 64-slot cache evicts LRU beyond that.
 	TEST_CASE("render.look.unit: a fire fade caches its blended LUTs in 1/64 steps and reuses them") {
 		const std::string forest = "levels/mp_007/lighting/colorcube_linear_forest";
 		LookEnvironment env;
@@ -1580,25 +1592,327 @@ TEST_SUITE("render-look-unit") {
 			}
 			return luts;
 		};
+		const uint64_t builds_start = env.lut_builds;
 		const size_t start = env.luts.size();
 		const std::vector<int32_t> first = fade(60);
-		const size_t built = env.luts.size() - start;
+		const uint64_t built = env.lut_builds - builds_start;
+		const size_t added = env.luts.size() - start;
 		CHECK(built > 0);
 		CHECK(built < 60);
+		CHECK(added <= built);
 		for (const int32_t lut : first) {
 			CHECK(lut >= 0);
+			REQUIRE(size_t(lut) < env.luts.size());
 		}
+		const uint64_t sweep_start = env.lut_builds;
 		for (int k = 0; k <= 256; ++k) {
 			const LookLogicWeight live[] = { { 0, float(k) / 256.0f } };
 			look_frame(env, { 0, 0, 0 }, {}, {}, live);
 		}
 		const size_t cached = env.luts.size();
-		std::printf("render.look.unit fire fade: 61 frames built %zu LUTs, 0..1 sweep cached %zu LUTs of %zu bytes\n", built,
-				cached, static_cast<size_t>(kGradeLutSide) * kGradeLutSide * kGradeLutSide * 4);
-		CHECK(cached <= 120);
+		const uint64_t sweep_built = env.lut_builds - sweep_start;
+		std::printf("render.look.unit fire fade: 61 frames built %llu LUTs, 0..1 sweep built %llu, cached %zu slots of "
+					"%zu bytes, %llu evictions\n",
+				(unsigned long long)built, (unsigned long long)sweep_built, cached,
+				static_cast<size_t>(kGradeLutSide) * kGradeLutSide * kGradeLutSide * 4,
+				(unsigned long long)env.lut_evictions);
+		CHECK(cached == kLookLutCacheCap);
+		CHECK(sweep_built > 0);
+		CHECK(env.lut_evictions > 0);
+		const uint64_t again_start = env.lut_builds;
 		const std::vector<int32_t> again = fade(60);
 		CHECK(env.luts.size() == cached);
-		CHECK(again == first);
+		for (const int32_t lut : again) {
+			CHECK(lut >= 0);
+			REQUIRE(size_t(lut) < env.luts.size());
+		}
+		CHECK(env.lut_builds > again_start);
+		for (int round = 0; round < 2; ++round) {
+			fade(60);
+		}
+		CHECK(env.luts.size() == cached);
+	}
+
+	// WHY: alternating Metro area VEs and a fire can produce hundreds of distinct 1/64 keys, and each LUT is
+	// 128 KiB on the CPU and another 128 KiB uploaded; the cache keeps at most 64 entries.
+	TEST_CASE("render.look.unit: the LUT cache caps at 64 entries, evicts LRU and pins the active frame") {
+		const size_t n = kGradeLutSide;
+		std::vector<uint8_t> cube(n * n * n * 4);
+		for (size_t b = 0; b < n; ++b) {
+			for (size_t g = 0; g < n; ++g) {
+				for (size_t r = 0; r < n; ++r) {
+					const size_t at = ((b * n + g) * n + r) * 4;
+					cube[at + 0] = uint8_t(std::lround((float(r) / float(n - 1)) * 255.0f));
+					cube[at + 1] = uint8_t(std::lround((float(g) / float(n - 1)) * 255.0f));
+					cube[at + 2] = uint8_t(std::lround((float(b) / float(n - 1)) * 255.0f));
+					cube[at + 3] = 255;
+				}
+			}
+		}
+		const std::string cube_name = "levels/x/cube_cycle";
+		const auto with_brightness = [](LookEnvState p_state, float p_v) {
+			p_state.brightness = { p_v, 1.0f, 1.0f };
+			return p_state;
+		};
+		// WHY: the cache key rounds each float to 1/64, so a hit's LUT can come from a state up to half a step away
+		// from the queried one; 6/255 covers that step over contrast, brightness and saturation.
+		const auto check_lut = [&](const LookEnvironment &p_env, const LookEnvState &p_state, int32_t p_index) {
+			REQUIRE(p_index >= 0);
+			REQUIRE(size_t(p_index) < p_env.luts.size());
+			REQUIRE(p_env.luts[size_t(p_index)].size() == n * n * n * 4);
+			const size_t at = ((size_t(16) * n + 16) * n + 16) * 4;
+			const LookVec3 probe{ 16.5f / 32.0f, 16.5f / 32.0f, 16.5f / 32.0f };
+			const LookVec3 want = look_grade(p_state, cube, probe);
+			for (size_t k = 0; k < 3; ++k) {
+				CHECK(std::abs(int(p_env.luts[size_t(p_index)][at + k]) -
+							   int(std::lround(std::clamp(want[k], 0.0f, 1.0f) * 255.0f))) <= 6);
+			}
+		};
+		LookEnvironment env;
+		env.base.correction = true;
+		env.base.grading_enable = true;
+		env.base.grade_cube = cube_name;
+		env.grade_cubes[cube_name] = cube;
+		constexpr int kStates = 96;
+		for (int i = 0; i < kStates; ++i) {
+			const LookEnvState s = with_brightness(env.base, 1.0f + float(i) / 64.0f);
+			const int32_t index = look_lut_index(env, s);
+			check_lut(env, s, index);
+			CHECK(env.luts.size() <= kLookLutCacheCap);
+		}
+		CHECK(env.luts.size() == kLookLutCacheCap);
+		CHECK(env.lut_builds == kStates);
+		CHECK(env.lut_evictions == uint64_t(kStates) - kLookLutCacheCap);
+		for (int round = 0; round < 3; ++round) {
+			const uint64_t builds = env.lut_builds;
+			for (int i = 0; i < kStates; ++i) {
+				const LookEnvState s = with_brightness(env.base, 1.0f + float(i) / 64.0f);
+				const int32_t index = look_lut_index(env, s);
+				check_lut(env, s, index);
+				CHECK(env.luts.size() <= kLookLutCacheCap);
+			}
+			CHECK(env.luts.size() == kLookLutCacheCap);
+			CHECK(env.lut_builds > builds);
+		}
+		const uint64_t hit_builds = env.lut_builds;
+		const LookEnvState hot = with_brightness(env.base, 1.0f + 95.0f / 64.0f);
+		const int32_t hit_a = look_lut_index(env, hot);
+		const int32_t hit_b = look_lut_index(env, hot);
+		CHECK(hit_a == hit_b);
+		CHECK(env.lut_builds == hit_builds);
+
+		LookEnvironment lru;
+		lru.base = env.base;
+		lru.grade_cubes = env.grade_cubes;
+		for (int i = 0; i < int(kLookLutCacheCap); ++i) {
+			CHECK(look_lut_index(lru, with_brightness(lru.base, 1.0f + float(i) / 64.0f)) == i);
+		}
+		CHECK(lru.luts.size() == kLookLutCacheCap);
+		CHECK(lru.lut_evictions == 0);
+		const uint64_t lru_builds = lru.lut_builds;
+		const LookEnvState lru_zero = with_brightness(lru.base, 1.0f);
+		CHECK(look_lut_index(lru, lru_zero) == 0);
+		CHECK(lru.lut_builds == lru_builds);
+		CHECK(look_lut_index(lru, with_brightness(lru.base, 2.0f)) == 1);
+		CHECK(lru.lut_evictions == 1);
+		const uint64_t after_evict = lru.lut_builds;
+		CHECK(look_lut_index(lru, lru_zero) == 0);
+		CHECK(lru.lut_builds == after_evict);
+		check_lut(lru, with_brightness(lru.base, 1.0f + 1.0f / 64.0f),
+				look_lut_index(lru, with_brightness(lru.base, 1.0f + 1.0f / 64.0f)));
+		CHECK(lru.lut_builds == after_evict + 1);
+		CHECK(lru.lut_evictions == 2);
+
+		LookEnvironment pinned;
+		pinned.base = env.base;
+		pinned.grade_cubes = env.grade_cubes;
+		for (int i = 0; i < int(kLookLutCacheCap); ++i) {
+			look_lut_index(pinned, with_brightness(pinned.base, 1.0f + float(i) / 64.0f));
+		}
+		const LookEnvState pinned_state = with_brightness(pinned.base, 1.0f + 5.0f / 64.0f);
+		const int32_t pin_slot = look_lut_index(pinned, pinned_state);
+		CHECK(pin_slot == 5);
+		const std::string pin_key = pinned.lut_keys[size_t(pin_slot)];
+		const std::vector<uint8_t> pin_bytes = pinned.luts[size_t(pin_slot)];
+		look_lut_pin(pinned, pin_slot);
+		for (int i = 0; i < 100; ++i) {
+			const LookEnvState s = with_brightness(pinned.base, 4.0f + float(i) / 64.0f);
+			const int32_t index = look_lut_index(pinned, s);
+			REQUIRE(index >= 0);
+			CHECK(index != pin_slot);
+			CHECK(size_t(index) < kLookLutCacheCap);
+			CHECK(pinned.luts.size() == kLookLutCacheCap);
+		}
+		CHECK(pinned.lut_keys[size_t(pin_slot)] == pin_key);
+		CHECK(pinned.luts[size_t(pin_slot)] == pin_bytes);
+		const uint64_t pin_builds = pinned.lut_builds;
+		CHECK(look_lut_index(pinned, pinned_state) == pin_slot);
+		CHECK(pinned.lut_builds == pin_builds);
+		look_lut_pin(pinned, -1);
+		for (int i = 0; i < int(kLookLutCacheCap); ++i) {
+			look_lut_index(pinned, with_brightness(pinned.base, 6.0f + float(i) / 64.0f));
+		}
+		CHECK(pinned.luts.size() == kLookLutCacheCap);
+		const uint64_t unpinned_builds = pinned.lut_builds;
+		const int32_t rebuilt = look_lut_index(pinned, pinned_state);
+		CHECK(pinned.lut_builds == unpinned_builds + 1);
+		check_lut(pinned, pinned_state, rebuilt);
+
+		LookEnvironment blend;
+		blend.base = env.base;
+		blend.base.brightness = { 1.0f, 0.85f, 0.8f };
+		blend.base.saturation = { 0.85f, 0.85f, 0.85f };
+		blend.grade_cubes = env.grade_cubes;
+		blend.base.lut = look_lut_index(blend, blend.base);
+		REQUIRE(blend.base.lut >= 0);
+		LookEffectEnvironment fire;
+		fire.name = "fx/visualenviroments/fire/ve_fire_screenintensity";
+		fire.source = "fx/ambient/generic/firesmoke/fire/generic/fx_amb_generic_fire_l_01";
+		fire.priority = kLogicEnvironmentKey;
+		fire.state.correction = true;
+		fire.state.brightness = { 1.0f, 0.521f, 0.311f };
+		fire.state.contrast = { 1.5f, 1.5f, 1.5f };
+		fire.state.saturation = { 1.25f, 1.25f, 1.25f };
+		blend.effects = { fire };
+		int32_t pinned_index = blend.base.lut;
+		std::string pinned_key = blend.lut_keys[size_t(pinned_index)];
+		std::vector<uint8_t> pinned_bytes = blend.luts[size_t(pinned_index)];
+		size_t distinct = 0;
+		std::string last_key;
+		const int frames = 600;
+		for (int k = 0; k <= frames; ++k) {
+			const LookLogicWeight live[] = { { 0, float(k) / float(frames) } };
+			look_lut_pin(blend, pinned_index);
+			CHECK(blend.lut_keys[size_t(pinned_index)] == pinned_key);
+			CHECK(blend.luts[size_t(pinned_index)] == pinned_bytes);
+			const LookFrame f = look_frame(blend, { 0.0f, 0.0f, 0.0f }, {}, {}, live);
+			REQUIRE(f.lut >= 0);
+			REQUIRE(size_t(f.lut) < blend.luts.size());
+			CHECK(blend.luts.size() <= kLookLutCacheCap);
+			const LookEnvState st = look_state(blend, { 0.0f, 0.0f, 0.0f }, {}, {}, live);
+			CHECK(st.lut == f.lut);
+			check_lut(blend, st, f.lut);
+			if (blend.lut_keys[size_t(f.lut)] != last_key) {
+				last_key = blend.lut_keys[size_t(f.lut)];
+				++distinct;
+			}
+			pinned_index = f.lut;
+			pinned_key = blend.lut_keys[size_t(pinned_index)];
+			pinned_bytes = blend.luts[size_t(pinned_index)];
+		}
+		CHECK(distinct > kLookLutCacheCap);
+		CHECK(blend.lut_evictions > 0);
+		CHECK(blend.luts.size() == kLookLutCacheCap);
+
+		LookEnvironment cycle;
+		cycle.base = blend.base;
+		cycle.grade_cubes = blend.grade_cubes;
+		cycle.effects = blend.effects;
+		cycle.base.lut = look_lut_index(cycle, cycle.base);
+		const LookLogicWeight cold[] = { { 0, 0.0f } };
+		const LookLogicWeight warm[] = { { 0, 1.0f } };
+		REQUIRE(look_frame(cycle, { 0, 0, 0 }, {}, {}, cold).lut >= 0);
+		REQUIRE(look_frame(cycle, { 0, 0, 0 }, {}, {}, warm).lut >= 0);
+		const size_t cycle_slots = cycle.luts.size();
+		const uint64_t cycle_builds = cycle.lut_builds;
+		const uint64_t cycle_evictions = cycle.lut_evictions;
+		for (int k = 0; k < 200; ++k) {
+			CHECK(look_frame(cycle, { 0, 0, 0 }, {}, {}, (k & 1) == 0 ? cold : warm).lut >= 0);
+		}
+		CHECK(cycle.luts.size() == cycle_slots);
+		CHECK(cycle.lut_builds == cycle_builds);
+		CHECK(cycle.lut_evictions == cycle_evictions);
+		std::printf("render.look.unit LUT cache: 96 states -> %llu builds, %llu evictions; fire sweep %d frames -> %zu "
+					"slots, %zu keys, %llu builds, %llu evictions\n",
+				(unsigned long long)env.lut_builds, (unsigned long long)env.lut_evictions, frames, blend.luts.size(),
+				distinct, (unsigned long long)blend.lut_builds, (unsigned long long)blend.lut_evictions);
+	}
+
+	// WHY: walking in and out of Metro's area VEs while a fire fades cycles more than 64 blended grading states
+	// and the cache must stay bounded and keep each frame's pinned LUT valid.
+	TEST_CASE("render.look.unit: alternating area VEs and fire weights keep the LUT cache bounded") {
+		const size_t n = kGradeLutSide;
+		std::vector<uint8_t> cube(n * n * n * 4);
+		for (size_t b = 0; b < n; ++b) {
+			for (size_t g = 0; g < n; ++g) {
+				for (size_t r = 0; r < n; ++r) {
+					const size_t at = ((b * n + g) * n + r) * 4;
+					cube[at + 0] = uint8_t(std::lround((float(r) / float(n - 1)) * 255.0f));
+					cube[at + 1] = uint8_t(std::lround((float(g) / float(n - 1)) * 255.0f));
+					cube[at + 2] = uint8_t(std::lround((float(b) / float(n - 1)) * 255.0f));
+					cube[at + 3] = 255;
+				}
+			}
+		}
+		const std::string cube_name = "levels/mp_subway/lighting/colorcube_cycle";
+		LookEnvironment env;
+		env.base.correction = true;
+		env.base.grading_enable = true;
+		env.base.grade_cube = cube_name;
+		env.grade_cubes[cube_name] = cube;
+		env.base.lut = look_lut_index(env, env.base);
+		LookArea city;
+		city.name = "levels/mp_subway/lighting/ve_mp_subway_city_01";
+		city.volume.kind = level::AreaVolume::Kind::Box;
+		city.volume.center = { 0.0f, 0.0f, 0.0f };
+		city.volume.half = { 2.0f, 10.0f, 2.0f };
+		city.fade = 1.0f;
+		city.state.correction = true;
+		city.state.brightness = { 1.1f, 1.05f, 0.95f };
+		city.state.contrast = { 1.1f, 1.2f, 1.3f };
+		city.state.saturation = { 0.9f, 1.0f, 1.1f };
+		LookArea station = city;
+		station.name = "levels/mp_subway/lighting/ve_mp_subway_subway_02";
+		station.volume.center = { 20.0f, 0.0f, 0.0f };
+		station.fade = 2.0f;
+		station.state.brightness = { 0.9f, 0.95f, 1.05f };
+		station.state.contrast = { 1.3f, 1.1f, 1.0f };
+		station.state.saturation = { 1.1f, 0.9f, 1.0f };
+		env.areas = { city, station };
+		LookEffectEnvironment fire;
+		fire.name = "fx/visualenviroments/fire/ve_fire_screenintensity";
+		fire.source = "fx/ambient/generic/firesmoke/fire/generic/fx_amb_generic_fire_l_01";
+		fire.priority = kLogicEnvironmentKey;
+		fire.state.correction = true;
+		fire.state.brightness = { 1.0f, 0.521f, 0.311f };
+		fire.state.contrast = { 1.5f, 1.5f, 1.5f };
+		fire.state.saturation = { 1.25f, 1.25f, 1.25f };
+		env.effects = { fire };
+		const int steps = 240;
+		std::set<std::string> keys;
+		int32_t pinned = env.base.lut;
+		std::string pinned_key = env.lut_keys[size_t(pinned)];
+		std::vector<uint8_t> pinned_bytes = env.luts[size_t(pinned)];
+		for (int pass = 0; pass < 2; ++pass) {
+			for (int step = 0; step <= steps; ++step) {
+				const float t = float(step) / float(steps);
+				const float x = pass == 0 ? -3.5f + 24.0f * t : 20.5f - 24.0f * t;
+				const LookLogicWeight live[] = { { 0, t } };
+				look_lut_pin(env, pinned);
+				CHECK(env.lut_keys[size_t(pinned)] == pinned_key);
+				CHECK(env.luts[size_t(pinned)] == pinned_bytes);
+				const int32_t held = pinned;
+				const std::string held_key = pinned_key;
+				const std::vector<uint8_t> held_bytes = pinned_bytes;
+				const LookFrame f = look_frame(env, { x, 0.0f, 0.0f }, {}, {}, live);
+				REQUIRE(f.lut >= 0);
+				REQUIRE(size_t(f.lut) < env.luts.size());
+				CHECK(env.luts.size() <= kLookLutCacheCap);
+				CHECK(env.lut_keys[size_t(held)] == held_key);
+				CHECK(env.luts[size_t(held)] == held_bytes);
+				keys.insert(env.lut_keys[size_t(f.lut)]);
+				pinned = f.lut;
+				pinned_key = env.lut_keys[size_t(pinned)];
+				pinned_bytes = env.luts[size_t(pinned)];
+			}
+		}
+		std::printf("render.look.unit alternating area VEs + fire: %zu distinct keys, %zu slots, %llu builds, %llu "
+					"evictions\n",
+				keys.size(), env.luts.size(), (unsigned long long)env.lut_builds,
+				(unsigned long long)env.lut_evictions);
+		CHECK(keys.size() > kLookLutCacheCap);
+		CHECK(env.luts.size() == kLookLutCacheCap);
+		CHECK(env.lut_evictions > 0);
 	}
 
 	TEST_CASE("render.look.unit: bloom runs on BloomScale alone, per channel, over six levels") {

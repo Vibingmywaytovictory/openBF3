@@ -31,6 +31,9 @@ using LookCubic = std::array<float, 4>;
 inline constexpr size_t kMaxVisualEnvironments = 64;
 inline constexpr std::array<const char *, 3> kSkyTextureSlots{ "panorama", "panorama_alpha", "gradient" };
 inline constexpr uint32_t kGradeLutSide = 32;
+// WHY: a 32^3 correction LUT is 128 KiB on the CPU and another 128 KiB as an ImageTexture3D; alternating area VEs
+// and fire weights would grow both caches without bound, so each keeps at most 64 slots and evicts LRU.
+inline constexpr size_t kLookLutCacheCap = 64;
 inline constexpr uint32_t kHorizonWidth = 256;
 // STAND-IN: the static exposure estimate's reference albedo and sunlit share of the view.
 // Settle: the exposure pass's measured mean luminance.
@@ -255,6 +258,11 @@ struct LookEnvironment {
 	std::vector<LookEffectEnvironment> effects;
 	mutable std::vector<std::vector<uint8_t>> luts;
 	mutable std::vector<std::string> lut_keys;
+	mutable std::vector<uint64_t> lut_used;
+	mutable uint64_t lut_clock = 0;
+	mutable uint64_t lut_builds = 0;
+	mutable uint64_t lut_evictions = 0;
+	mutable int32_t lut_pinned = -1;
 	std::map<std::string, std::vector<uint8_t>> grade_cubes;
 	std::vector<std::pair<std::string, std::array<uint32_t, 2>>> texture_sizes;
 	std::vector<std::string> notes;
@@ -268,6 +276,9 @@ std::optional<std::array<uint32_t, 2>> look_texture_size(const LookEnvironment &
 // SOURCE: notes R17-VE-blend R4 c and its checker: the blended correction's LUT is built from the lerped floats and
 // the taken grading cube, cached by that key in the environment.
 int32_t look_lut_index(const LookEnvironment &p_env, const LookEnvState &p_state);
+// WHY: the active frame's slot must survive the next lookup so the texture bound to the Environment cannot be
+// replaced under the same index before the frame is applied.
+void look_lut_pin(const LookEnvironment &p_env, int32_t p_index);
 
 struct LookSkyLobe {
 	LookVec3 axis{ 0.0f, 1.0f, 0.0f };
