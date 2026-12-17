@@ -281,6 +281,10 @@ TEST_SUITE("ui-flow-session") {
 		REQUIRE_MESSAGE(cams.ok(), (cams.ok() ? std::string() : cams.error().message));
 		REQUIRE(cams->cameras.size() == 3);
 		REQUIRE(cams->first_person() == &cams->cameras[0]);
+		// SOURCE: notes R17-VG-cascades data fields: soldier camera data keeps ShadowViewDistanceScale 1.0.
+		for (const core::gameplay::SoldierCameraDef &c : cams->cameras) {
+			CHECK(c.shadow_view_distance_scale == 1.0f);
+		}
 		CHECK(cams->cameras[0].type == "VeniceFPSCameraData");
 		CHECK(cams->cameras[0].shake_factor == 1.0f);
 		CHECK(cams->cameras[1].kind == core::gameplay::SoldierCameraKind::Chase);

@@ -52,7 +52,7 @@ public:
 	const std::shared_ptr<const bf3::render::LevelScenePlan> &plan() const { return plan_; }
 	const std::optional<bf3::render::LookFrame> &frame() const { return applied_; }
 
-	void update(const LevelUpload &p_upload, const godot::Camera3D *p_camera);
+	void update(const LevelUpload &p_upload, const godot::Camera3D *p_camera, float p_camera_shadow_scale = 1.0f);
 	const std::vector<bf3::render::SunCascade> &sun_cascades() const { return cascades_; }
 	void cut();
 	void set_logic_environment(uint32_t p_node, std::string_view p_name, float p_weight);
@@ -67,7 +67,8 @@ public:
 
 private:
 	void apply(const bf3::render::LookFrame &p_frame, bool p_force);
-	void apply_shadows(const bf3::render::LookFrame &p_frame, const godot::Camera3D *p_camera);
+	void apply_shadows(
+			const bf3::render::LookFrame &p_frame, const godot::Camera3D *p_camera, float p_camera_shadow_scale);
 	void ensure_luts();
 	godot::RID look_texture(const std::string &p_name) const;
 	void apply_sky(const bf3::render::LookSkyPass &p_pass, bool p_first);

@@ -67,6 +67,9 @@ struct ViewCamera {
 	float far_plane = 10000.0f;
 };
 
+// SOURCE: notes R17-VG-cascades C3 and its data fields, checker-confirmed: the active camera's
+// CameraData.ShadowViewDistanceScale is copied each frame, taking 1.0 without a camera.
+float active_camera_shadow_scale(bool p_has_camera, float p_data_scale);
 float sun_shadow_distance(const WorldShadowSettings &p_settings, float p_environment_distance, float p_near,
 		float p_far, float p_camera_scale);
 bool sun_cascades_built(

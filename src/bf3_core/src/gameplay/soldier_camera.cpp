@@ -121,6 +121,7 @@ Result<SoldierCameras> read_soldier_cameras(const EbxResolver &p_db, std::string
 		SoldierCameraDef d;
 		d.type = std::string(cam->type_name());
 		const EbxStruct s = cam->data();
+		d.shadow_view_distance_scale = f.f32_or(s, "ShadowViewDistanceScale", 1.0f);
 		d.shake_factor = f.f32(s, "ShakeFactor");
 		d.fade_time = f.f32(s, "FadeTime");
 		if (cam->is_a("ChaseCameraData")) {

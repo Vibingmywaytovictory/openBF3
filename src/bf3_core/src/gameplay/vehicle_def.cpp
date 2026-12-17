@@ -255,6 +255,8 @@ Result<VehicleCameraDef> read_camera(WorkBudget &r_budget, const EbxResolver &p_
 	if (const std::optional<EbxInstance> camera = p_db.follow(c, "Camera"); camera && r_budget.take_type(camera->data())) {
 		out.camera_type = copy_text(r_budget, camera->type_name());
 		out.camera = partition_name(r_budget, p_db, *camera);
+		out.shadow_view_distance_scale =
+				static_cast<float>(number_or(camera->data(), "ShadowViewDistanceScale", 1.0));
 		out.sound_occlusion = static_cast<float>(number_or(camera->data(), "SoundOcclusion", 0));
 		if (const std::optional<EbxValue> hud = camera->get("Hud"); hud && hud->as_struct()) {
 			out.hud = read_vehicle_hud_flags(p_db, *hud->as_struct());

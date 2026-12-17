@@ -695,6 +695,7 @@ VehicleSeatView GameVehicles::seat_view(const OwnVehicleSeat &p_seat, uint32_t p
 	out.first_person = c.first_person;
 	out.camera_instance = c.instance;
 	out.hud_camera = c.hud_camera;
+	out.shadow_view_distance_scale = c.shadow_view_distance_scale;
 	if (own_camera_ != std::optional<std::pair<uint16_t, int>>(std::pair{ p_seat.spawner, c.hud_camera })) {
 		own_camera_ = std::pair{ p_seat.spawner, c.hud_camera };
 		show_parts(p_seat.spawner);

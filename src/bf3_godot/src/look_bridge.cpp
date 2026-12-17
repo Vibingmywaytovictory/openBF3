@@ -53,9 +53,6 @@ constexpr float kFilmicWhite = 4.0f;
 // STAND-IN: Godot has no three-split mode, so its first of four splits is 1 % of BF3's first cascade and the other
 // three are BF3's. Settle: a three-split directional shadow in Godot or the cascades drawn by openBF3.
 constexpr float kGodotFirstSplitShare = 0.01f;
-// STAND-IN: the active camera's CameraData.ShadowViewDistanceScale is not fed, so every view takes the soldier's 1.0
-// (notes R17-VG-cascades: 1.5 on jet and helicopter cameras). Settle: the vehicle cameras' CameraData read.
-constexpr float kCameraShadowScale = 1.0f;
 constexpr float kGlowLuminanceCap = 256.0f;
 
 // INFERRED: the radiance pass adds SkyBoxSunLightColor and SkyBoxBackLightColor lobes falling linearly in the cosine
@@ -386,7 +383,7 @@ void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelSceneP
 	apply(render::look_frame_of(env.base), true);
 }
 
-void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
+void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera, float p_camera_shadow_scale) {
 	if (plan_ == nullptr) {
 		return;
 	}
@@ -445,7 +442,7 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 			sky_envmap_ = envmap;
 		}
 	}
-	apply_shadows(*applied_, p_camera);
+	apply_shadows(*applied_, p_camera, p_camera_shadow_scale);
 	if (applied_) {
 		bind_sky_textures(applied_->sky_textures);
 		RenderingServer *rs = RenderingServer::get_singleton();
@@ -1000,10 +997,11 @@ void LookBridge::set_area_drive(std::string_view p_name, std::optional<float> p_
 	}
 }
 
-void LookBridge::apply_shadows(const render::LookFrame &p_frame, const Camera3D *p_camera) {
+void LookBridge::apply_shadows(
+		const render::LookFrame &p_frame, const Camera3D *p_camera, float p_camera_shadow_scale) {
 	const render::ViewCamera view = p_camera != nullptr ? view_camera(*p_camera) : render::ViewCamera{};
 	const float distance = render::sun_shadow_distance(
-			shadow_settings_, p_frame.sun_shadow_distance, view.near_plane, view.far_plane, kCameraShadowScale);
+			shadow_settings_, p_frame.sun_shadow_distance, view.near_plane, view.far_plane, p_camera_shadow_scale);
 	const render::LookVec3 &c = p_frame.sun_color;
 	const bool on = p_camera != nullptr &&
 			render::sun_cascades_built(shadow_settings_, p_frame.outdoor_light,

@@ -3,6 +3,7 @@
 #include "bf3/render/view_cull.h"
 
 #include <cmath>
+#include <limits>
 #include <vector>
 
 using bf3::core::Vec3;
@@ -44,6 +45,20 @@ TEST_SUITE("render-cull-unit") {
 		WorldShadowSettings unscaled;
 		unscaled.view_distance_scale_enable = false;
 		CHECK(sun_shadow_distance(unscaled, 100.0f, 0.1f, 5000.0f, 1.5f) == doctest::Approx(100.0f));
+	}
+
+	// SOURCE: notes R17-VG-cascades C3 and its data fields, checker-confirmed: the active camera's
+	// CameraData.ShadowViewDistanceScale is copied each frame, 1.0 without a camera.
+	TEST_CASE("render.cull.unit: the active camera shadow scale comes from CameraData and is 1.0 without a camera") {
+		CHECK(active_camera_shadow_scale(false, 1.5f) == doctest::Approx(1.0f));
+		CHECK(active_camera_shadow_scale(true, 1.5f) == doctest::Approx(1.5f));
+		CHECK(active_camera_shadow_scale(true, 1.0f) == doctest::Approx(1.0f));
+		CHECK(active_camera_shadow_scale(true, std::numeric_limits<float>::quiet_NaN()) == doctest::Approx(1.0f));
+		const WorldShadowSettings s;
+		CHECK(sun_shadow_distance(s, 100.0f, 1.0f, 5000.0f, active_camera_shadow_scale(true, 1.5f)) ==
+				doctest::Approx(150.0f));
+		CHECK(sun_shadow_distance(s, 100.0f, 1.0f, 5000.0f, active_camera_shadow_scale(false, 1.5f)) ==
+				doctest::Approx(100.0f));
 	}
 
 	// SOURCE: notes R17-VG-cascades C1 with its checker's correction (the sun colour, not the direction, is tested).

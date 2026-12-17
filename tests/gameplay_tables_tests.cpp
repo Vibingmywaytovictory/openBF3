@@ -2351,6 +2351,16 @@ TEST_SUITE("tables") {
 			CHECK(v.max_zone_health() == Approx(500));
 			CHECK(v.disabled_damage_threshold == Approx(170));
 			CHECK(v.emergency_repair_health == Approx(185));
+			// SOURCE: notes R17-VG-cascades data fields: camera ShadowViewDistanceScale is 1.5 on jet and helicopter
+			// chase and static cameras.
+			for (const VehicleSeatDef &seat : v.seats) {
+				for (const VehicleCameraDef &c : seat.cameras) {
+					if (c.camera_type == "ChaseCameraData" || c.camera_type == "StaticCameraData") {
+						CAPTURE(c.camera, c.camera_type);
+						CHECK(c.shadow_view_distance_scale == Approx(1.5));
+					}
+				}
+			}
 		}
 		for (const char *jet : { "vehicles/f18-f/f18", "vehicles/su-35bm-e/su-35bm-e" }) {
 			CAPTURE(jet);
@@ -2361,6 +2371,14 @@ TEST_SUITE("tables") {
 			CHECK(v.regeneration_rate == Approx(18));
 			CHECK(v.regeneration_delay == Approx(10));
 			REQUIRE(v.driver() != nullptr);
+			for (const VehicleSeatDef &seat : v.seats) {
+				for (const VehicleCameraDef &c : seat.cameras) {
+					if (c.camera_type == "ChaseCameraData" || c.camera_type == "StaticCameraData") {
+						CAPTURE(c.camera, c.camera_type);
+						CHECK(c.shadow_view_distance_scale == Approx(1.5));
+					}
+				}
+			}
 		}
 		const VehicleDef humvee = vehicle(*lib, "vehicles/humveearmored/humveearmored");
 		CHECK(humvee.body_mass == Approx(1500));
@@ -2376,6 +2394,9 @@ TEST_SUITE("tables") {
 		const VehicleSeatDef &driver = *growler.driver();
 		size_t chase_cameras = 0, first_person_cameras = 0;
 		for (const VehicleCameraDef &c : driver.cameras) {
+			// SOURCE: notes R17-VG-cascades data fields: ShadowViewDistanceScale is 1.0 outside jet and helicopter
+			// chase and static cameras.
+			CHECK(c.shadow_view_distance_scale == Approx(1.0));
 			std::printf("tables: Growler driver camera %s (%s) first person %d at (%.2f %.2f %.2f), chase %.1f m at "
 						"%.1f deg, %.1f m ahead\n",
 					c.camera.c_str(), c.camera_type.c_str(), int(c.first_person), double(c.transform.trans[0]),

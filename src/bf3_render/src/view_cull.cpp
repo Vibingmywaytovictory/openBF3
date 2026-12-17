@@ -34,6 +34,10 @@ float field_f32(const core::EbxInstance &p_instance, std::string_view p_field, f
 
 }
 
+float active_camera_shadow_scale(bool p_has_camera, float p_data_scale) {
+	return p_has_camera && std::isfinite(p_data_scale) ? p_data_scale : 1.0f;
+}
+
 // SOURCE: notes R17-VG-cascades C3 and its checker: d = max(A, min(ShadowmapViewDistance, far - near)) with A < 0
 // counted as 0, times the camera's ShadowViewDistanceScale; a negative ShadowmapViewDistance forces its size.
 float sun_shadow_distance(const WorldShadowSettings &p_settings, float p_environment_distance, float p_near,

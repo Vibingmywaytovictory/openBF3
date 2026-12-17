@@ -91,6 +91,7 @@ struct VehicleSeatView {
 	int hud_camera = -1;
 	float left_yaw = 0.0f, right_yaw = 0.0f, up_pitch = 0.0f, down_pitch = 0.0f;
 	float look_centre = 0.0f;
+	float shadow_view_distance_scale = 1.0f;
 };
 
 struct GameVehicleTurretPart {

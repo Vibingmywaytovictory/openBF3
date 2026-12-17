@@ -41,6 +41,7 @@ struct VehicleCameraDef {
 	uint32_t instance = kNoVehicleCamera;
 	std::string camera_type;
 	std::string camera;
+	float shadow_view_distance_scale = 1.0f;
 	float field_of_view = 0;
 	float regular_field_of_view = 0;
 	bool first_person = false;

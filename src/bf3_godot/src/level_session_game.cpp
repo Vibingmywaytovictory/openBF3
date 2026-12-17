@@ -1379,6 +1379,10 @@ void step_own_scope_sway(GameState &r_game, const host::PresentationFrame &p_fra
 	r_mapper.add_view(delta.yaw, delta.pitch);
 }
 
+float Bf3LevelSession::active_camera_shadow_scale() const {
+	return game_ != nullptr ? game_->shadow_view_distance_scale : 1.0f;
+}
+
 bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 	if (!game_) {
 		return false;
@@ -1659,6 +1663,7 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 	g.vehicle_black = 0.0f;
 	g.vehicle_view_camera = bf3::core::gameplay::kNoVehicleCamera;
 	g.vehicle_alternate_view = false;
+	g.shadow_view_distance_scale = 1.0f;
 	if (seat && camera != nullptr && !free_camera) {
 		const VehicleSeatView sv = g.vehicles->seat_view(*seat, g.vehicle_camera, view.yaw, view.pitch,
 				g.settings != nullptr ? g.settings->hip_fov_deg() : FpCamera::kFovDegrees,
@@ -1669,6 +1674,14 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 		g.vehicle_black = sv.black;
 		g.vehicle_view_camera = sv.camera_instance;
 		g.vehicle_alternate_view = sv.zoomed;
+		g.shadow_view_distance_scale =
+				render::active_camera_shadow_scale(true, sv.shadow_view_distance_scale);
+	} else if (!free_camera) {
+		const std::shared_ptr<const host::SharedLevel> shared = shared_level();
+		const bf3::core::gameplay::SoldierCameraDef *fps =
+				shared != nullptr && shared->cameras != nullptr ? shared->cameras->first_person() : nullptr;
+		g.shadow_view_distance_scale =
+				render::active_camera_shadow_scale(fps != nullptr, fps != nullptr ? fps->shadow_view_distance_scale : 1.0f);
 	}
 	g.ms_vm = ms_since(part_t0);
 	part_t0 = std::chrono::steady_clock::now();

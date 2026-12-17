@@ -50,6 +50,7 @@ struct ChaseCameraDef {
 struct SoldierCameraDef {
 	SoldierCameraKind kind = SoldierCameraKind::Other;
 	std::string type;
+	float shadow_view_distance_scale = 1.0f;
 	float shake_factor = 0.0f;
 	float fade_time = 0.0f;
 	ChaseCameraDef chase;

@@ -304,6 +304,7 @@ private:
 	void game_client_config(bf3::host::ClientSessionConfig &r_config) const;
 	void game_presented(double p_delta, uint64_t p_now_ns);
 	bool game_frame(double p_delta, uint64_t p_now_ns);
+	float active_camera_shadow_scale() const;
 	void game_tree_effects();
 	void game_shutdown();
 	bool tree_ram_pending() const;
