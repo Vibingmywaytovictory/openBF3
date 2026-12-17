@@ -1138,8 +1138,8 @@ void LevelUpload::create_instances(double p_deadline_us) {
 			const RID inst = rs->instance_create2(meshes_[mesh], scenario_);
 			rs->instance_set_transform(inst, instance_transform(plan.instances[list[next]].transform));
 			set_instance_surface_light(inst, plan, plan.instances[list[next]]);
-			// INFERRED: a casting level mesh casts the sun's shadow from both faces. Settle: the shadow pass's cull
-			// mode (notes R17-VG-casters S6, not found).
+			// INFERRED: casting level meshes draw both faces; R18-VG-shadcull's generic rule is back-face cull unless
+			// the solution is two-sided, conditional on the untraced shadow state word and solution. Settle: shadcull.
 			const bool casts = plan.instances[list[next]].casts_sun_shadow;
 			rs->instance_geometry_set_cast_shadows_setting(inst,
 					casts ? RenderingServer::SHADOW_CASTING_SETTING_DOUBLE_SIDED

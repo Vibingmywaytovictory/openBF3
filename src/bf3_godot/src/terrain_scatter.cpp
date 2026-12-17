@@ -149,8 +149,8 @@ void TerrainScatterDraw::upload(Cell &r_cell, const Result &p_result, float p_ce
 		rs->multimesh_set_buffer(multimesh, buffer);
 		const RID instance = rs->instance_create2(multimesh, scenario_);
 		rs->instance_set_transform(instance, terrain_);
-		// INFERRED: a casting scatter mesh casts the sun's shadow from both faces. Settle: the shadow pass's cull mode
-		// (notes R17-VG-casters S6, not found).
+		// INFERRED: casting scatter keeps both faces; R18-VG-shadcull's generic rule is back-face cull unless the
+		// solution is two-sided, conditional on the untraced shadow state word and solution. Settle: shadcull.
 		const bool casts = render::scatter_type_casts_shadow(type, p_cell_distance);
 		rs->instance_geometry_set_cast_shadows_setting(instance,
 				casts ? RenderingServer::SHADOW_CASTING_SETTING_DOUBLE_SIDED : RenderingServer::SHADOW_CASTING_SETTING_OFF);
