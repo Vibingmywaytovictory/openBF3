@@ -23,7 +23,7 @@ Ref<Shader> VehicleLooks::program_shader(const render::GraphProgram &p_program) 
 	Ref<Shader> &shader = program_shaders_[&p_program];
 	if (shader.is_null()) {
 		shader.instantiate();
-		shader->set_code(to_godot(p_program.translated.code));
+		shader->set_code(to_godot(level_shader_code(p_program.translated.code)));
 	}
 	return shader;
 }

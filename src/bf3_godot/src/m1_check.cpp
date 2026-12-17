@@ -830,6 +830,13 @@ bool ShotRunner::frame(uint64_t p_now_ns) {
 		session_.set_look_grain_off(false);
 		return finish_free(total);
 	}
+	// WHY: after the camera moves a free view's terrain detail, page and scatter build in the background; the settle
+	// wait starts once they are ready, so the capture and the exposure it measures see the settled terrain.
+	if (!session_.terrain_settled()) {
+		state_ns_ = p_now_ns;
+		last_ns_ = p_now_ns;
+		return false;
+	}
 	if (frames_ < 30 || seconds_between(state_ns_, p_now_ns) < settle_s_) {
 		last_ns_ = p_now_ns;
 		return false;

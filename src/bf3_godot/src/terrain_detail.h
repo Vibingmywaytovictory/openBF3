@@ -48,6 +48,7 @@ public:
 	bool begun() const { return source_ != nullptr; }
 
 	void update(const godot::Vector3 &p_camera);
+	bool settled(const godot::Vector3 &p_camera) const;
 	void free_all();
 
 	DetailDrawStats stats() const { return stats_; }

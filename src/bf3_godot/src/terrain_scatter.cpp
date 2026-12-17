@@ -119,6 +119,7 @@ void TerrainScatterDraw::free_all() {
 	mesh_ = nullptr;
 	stats_ = ScatterDrawStats();
 	reported_ = true;
+	settled_ = true;
 }
 
 void TerrainScatterDraw::upload(Cell &r_cell, const Result &p_result, float p_cell_distance) {
@@ -269,6 +270,15 @@ void TerrainScatterDraw::update(const Vector3 &p_camera, double p_budget_ms) {
 		upload(found->second, result, cell_distance);
 	}
 	stats_.upload_seconds += seconds_now() - start;
+	settled_ = true;
+	for (const auto &[key, want] : wanted) {
+		(void)want;
+		const auto found = cells_.find(key);
+		if (found == cells_.end() || !found->second.ready) {
+			settled_ = false;
+			break;
+		}
+	}
 	uint64_t pending = uploads_.size();
 	uint64_t drawn_cells = 0, drawn_instances = 0;
 	for (const auto &[key, cell] : cells_) {

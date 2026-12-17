@@ -9,6 +9,7 @@
 #include "bf3/render/terrain_page.h"
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <cmath>
 #include <cstring>
@@ -2604,6 +2605,28 @@ core::Result<TranslatedProgram> translate_program(const ProgramRequest &p_reques
 	}
 	base->gloss_refusal = glossy.error().message;
 	return base;
+}
+
+std::string hold_shader_time(std::string_view p_code, std::string_view p_held) {
+	constexpr std::string_view kTime = "TIME";
+	const auto word = [](char p_c) {
+		return std::isalnum(static_cast<unsigned char>(p_c)) != 0 || p_c == '_';
+	};
+	std::string out;
+	out.reserve(p_code.size());
+	size_t from = 0;
+	for (size_t at = p_code.find(kTime); at != std::string_view::npos;
+			at = p_code.find(kTime, at + kTime.size())) {
+		const size_t end = at + kTime.size();
+		if ((at > 0 && word(p_code[at - 1])) || (end < p_code.size() && word(p_code[end]))) {
+			continue;
+		}
+		out.append(p_code.substr(from, at - from));
+		out.append(p_held);
+		from = end;
+	}
+	out.append(p_code.substr(from));
+	return out;
 }
 
 }

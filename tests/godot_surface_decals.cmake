@@ -24,16 +24,19 @@ foreach(pass on lifted off)
         list(APPEND list "${shots}/${view}")
     endforeach()
     list(JOIN list "\;" shot_arg)
-    set(look_args "")
+    # WHY: the passes are compared pixel by pixel, so trees, program TIME, effect particles, the look clock and auto
+    # exposure are held; wind, scrolling clouds, particles and exposure adaptation otherwise change them between runs.
+    set(hold_args --hold-shader-time --hold-effects --hold-look-clock --hold-exposure)
+    set(look_args "--look-off=trees")
     if(pass STREQUAL "lifted")
-        set(look_args "--look-off=surface_decal_lift")
+        set(look_args "--look-off=surface_decal_lift,trees")
     elseif(pass STREQUAL "off")
-        set(look_args "--look-off=surface_decals")
+        set(look_args "--look-off=surface_decals,trees")
     endif()
     godot_run(QUIET SKIP_WITHOUT_INSTALL TIMEOUT 300 REMOVE_ON_SKIP "${root}"
         ARGS --path "${PROJECT_DIR}" --resolution 1280x720 res://scenes/m1_metro.tscn -- --level=MP_Subway --mode=ConquestLarge0
             "--bf3-cache=${root}" --no-hud --shot-settle=2 "--shots=${shot_arg}" "--shot-points=${points_arg}" ${look_args}
-            --quit-after=1)
+            ${hold_args} --quit-after=1)
     set(text "${out}\n${err}")
     string(REGEX MATCHALL "\\[m1\\] shot points [^\n]*" lines "${text}")
     list(LENGTH lines n)

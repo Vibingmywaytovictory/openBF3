@@ -225,6 +225,7 @@ public:
 	void keep_poses(bool p_keep) { keep_poses_ = p_keep; }
 	// WHY: a forest given no views counts every tree in range as seen, for callers that have no camera.
 	void set_views(std::optional<std::vector<TreeView>> p_views) { views_ = std::move(p_views); }
+	void set_hold_rest(bool p_on) { hold_rest_ = p_on; }
 	void set_cull_views(const ViewCamera &p_camera, std::span<const SunCascade> p_cascades);
 	void set_screen(std::optional<ViewCamera> p_camera, float p_scale = 1.0f) {
 		screen_camera_ = p_camera;
@@ -321,6 +322,7 @@ private:
 	float screen_scale_ = 1.0f;
 	std::vector<std::vector<Drive>> drives_;
 	std::vector<uint8_t> uprooted_;
+	bool hold_rest_ = false;
 	std::optional<std::vector<TreeView>> views_;
 	std::vector<uint32_t> queue_;
 	size_t simulation_bytes_ = 0;

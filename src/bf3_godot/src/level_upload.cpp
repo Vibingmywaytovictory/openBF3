@@ -6,6 +6,7 @@
 
 #include "bf3/render/light_pass.h"
 #include "bf3/render/look_shader.h"
+#include "bf3/render/shader_translate.h"
 #include "bf3/render/tree_skin.h"
 
 #include <godot_cpp/classes/camera3d.hpp>
@@ -165,6 +166,13 @@ std::string look_shader_code(int p_alpha_mode, bool p_double_sided, bool p_viewm
 
 int64_t look_uv(uint8_t p_channel) {
 	return int64_t(p_channel == render::kLookUvOverlay ? render::kLookUv0 : p_channel);
+}
+
+std::string level_shader_code(const std::string &p_code) {
+	// WHY: a checks build's --hold-shader-time holds TIME at 0 in the data's translated programs, generic and object
+	// look, tree skin, terrain and vehicle shaders, so capture TIME-driven motion (such as the light pass clouds) stops.
+	static const bool held = has_check_arg("hold-shader-time");
+	return held ? render::hold_shader_time(p_code, "0.0") : p_code;
 }
 
 void register_light_pass_globals() {
@@ -529,19 +537,19 @@ void LevelUpload::begin(std::shared_ptr<const render::LevelScenePlan> p_plan, co
 	if (plan.look == render::SceneLook::L1) {
 		for (size_t v = 0; v < render::kLookGenericShaders; ++v) {
 			const RID shader = rs->shader_create();
-			rs->shader_set_code(shader, to_godot(render::look_generic_code(v)));
+			rs->shader_set_code(shader, to_godot(level_shader_code(render::look_generic_code(v))));
 			shaders_.push_back(shader);
 		}
 		program_shaders_ = shaders_.size();
 		for (const std::shared_ptr<const render::GraphProgram> &program : plan.programs) {
 			const RID shader = rs->shader_create();
-			rs->shader_set_code(shader, to_godot(program->translated.code));
+			rs->shader_set_code(shader, to_godot(level_shader_code(program->translated.code)));
 			shaders_.push_back(shader);
 		}
 	} else {
 		for (int v = 0; v < 4; ++v) {
 			const RID shader = rs->shader_create();
-			rs->shader_set_code(shader, to_godot(shader_code((v & 2) != 0, (v & 1) != 0)));
+			rs->shader_set_code(shader, to_godot(level_shader_code(shader_code((v & 2) != 0, (v & 1) != 0))));
 			shaders_.push_back(shader);
 		}
 	}
@@ -1064,7 +1072,7 @@ RID LevelUpload::terrain_material_rid(
 		const render::TerrainMaterial &p_material, const std::vector<RID> &p_images, const std::string &p_code) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	const RID shader = rs->shader_create();
-	rs->shader_set_code(shader, to_godot(p_code));
+	rs->shader_set_code(shader, to_godot(level_shader_code(p_code)));
 	{
 		std::lock_guard lock(stats_mutex_);
 		stats_.terrain_materials += render::unshaded(p_code) ? 0 : 1;
@@ -1280,6 +1288,31 @@ double LevelUpload::pump(const Callable &p_task, double p_budget_ms) {
 	return ms;
 }
 
+bool LevelUpload::terrain_settled() const {
+	const std::optional<Vector3> camera =
+			detail_draws_.empty() && page_draws_.empty() ? std::nullopt : camera_position();
+	if (!camera) {
+		return true;
+	}
+	for (const std::unique_ptr<TerrainDetailDraw> &draw : detail_draws_) {
+		if (!draw->settled(*camera)) {
+			return false;
+		}
+	}
+	const uint64_t ground = detail_draws_.empty() ? 0 : detail_draws_.front()->stats().windows;
+	for (const std::unique_ptr<TerrainPageDraw> &draw : page_draws_) {
+		if (!draw->settled(*camera, ground)) {
+			return false;
+		}
+	}
+	for (const std::unique_ptr<TerrainScatterDraw> &draw : scatter_draws_) {
+		if (!draw->settled()) {
+			return false;
+		}
+	}
+	return true;
+}
+
 void LevelUpload::update_scatter() {
 	static const bool scatter_off = ("," + user_arg_value("look-off") + ",").find(",scatter,") != std::string::npos;
 	if (scatter_off) {
@@ -1405,7 +1438,7 @@ RID LevelUpload::material_shader(size_t p_material, size_t p_shader) {
 	if (skinned) {
 		RenderingServer *rs = RenderingServer::get_singleton();
 		shader = rs->shader_create();
-		rs->shader_set_code(shader, to_godot(*skinned));
+		rs->shader_set_code(shader, to_godot(level_shader_code(*skinned)));
 		shaders_.push_back(shader);
 	} else {
 		UtilityFunctions::push_error(

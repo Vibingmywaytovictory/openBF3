@@ -36,6 +36,7 @@ public:
 	bool begun() const { return scenario_.is_valid(); }
 
 	void update(const godot::Vector3 &p_camera, uint64_t p_ground);
+	bool settled(const godot::Vector3 &p_camera, uint64_t p_ground) const;
 	void free_all();
 
 	PageDrawStats stats() const { return stats_; }

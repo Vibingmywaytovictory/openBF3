@@ -172,6 +172,21 @@ void TerrainDetailDraw::update(const Vector3 &p_camera) {
 	});
 }
 
+bool TerrainDetailDraw::settled(const godot::Vector3 &p_camera) const {
+	if (source_ == nullptr) {
+		return true;
+	}
+	if (building_) {
+		return false;
+	}
+	if (!shown_) {
+		return stats_.failures > 0;
+	}
+	const godot::Vector3 local = terrain_.affine_inverse().xform(p_camera);
+	const float dx = local.x - shown_->centre[0], dz = local.z - shown_->centre[1];
+	return std::sqrt(dx * dx + dz * dz) <= kWindowRecentreFraction * window_side(*shown_);
+}
+
 void TerrainDetailDraw::apply(Built &r_built) {
 	stats_.build_seconds += r_built.seconds;
 	if (!r_built.error.empty()) {

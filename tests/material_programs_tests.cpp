@@ -669,6 +669,15 @@ TEST_SUITE("render-programs-unit") {
 		CHECK(forward.error().message.find("interpolant v1.w is not declared") != std::string::npos);
 	}
 
+	TEST_CASE("render.programs.unit: a held shader time replaces each read of TIME and no longer name") {
+		const std::string code = "\tvec4 cb2_0 = vec4(TIME, 0.0, 0.0, 0.0);\n"
+								 "\tfloat s = sin(TIME*2.0) + TIME_SCALE + MY_TIME + TIMEX;\nTIME";
+		CHECK(hold_shader_time(code, "0.0") ==
+				"\tvec4 cb2_0 = vec4(0.0, 0.0, 0.0, 0.0);\n"
+				"\tfloat s = sin(0.0*2.0) + TIME_SCALE + MY_TIME + TIMEX;\n0.0");
+		CHECK(hold_shader_time("vec4(0.0)", "0.0") == "vec4(0.0)");
+	}
+
 	TEST_CASE("render.programs.unit: an interpolant the vertex program computes is a varying of the translated vertex "
 			  "stage") {
 		const std::vector<uint8_t> ps_blob = world_pixel_program(), vs_blob = world_vertex_program();

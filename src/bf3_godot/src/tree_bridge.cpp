@@ -248,18 +248,24 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 		layer_data_.assign(layers_.size(), nullptr);
 		dirty_.assign(layers_.size(), 0);
 	}
+	// WHY: --look-off=trees holds every tree in its rest pose with no wind so look rows that compare separate runs
+	// pixel by pixel see the same leaves and leaf shadows; the forest still steps so trees are set up and posed.
+	static const bool held = ("," + user_arg_value("look-off") + ",").find(",trees,") != std::string::npos;
 	if (forest_ == nullptr) {
 		one_frame_.clear();
 		return;
 	}
-	// SOURCE: notes R13-VG-nodes L1: an explosion's source is offered for exactly one frame.
-	fed_now_.assign(p_sources.begin(), p_sources.end());
-	fed_now_.insert(fed_now_.end(), one_frame_.begin(), one_frame_.end());
-	one_frame_fed_ += one_frame_.size();
+	fed_now_.clear();
+	if (!held) {
+		// SOURCE: notes R13-VG-nodes L1: an explosion's source is offered for exactly one frame.
+		fed_now_.assign(p_sources.begin(), p_sources.end());
+		fed_now_.insert(fed_now_.end(), one_frame_.begin(), one_frame_.end());
+		one_frame_fed_ += one_frame_.size();
+	}
 	one_frame_.clear();
 	// SOURCE: notes R12-VG-wind W2 and W3: with a visual-environment manager the trees read its blended wind, the
 	// default block when no environment has a wind.
-	const std::optional<render::LevelWind> level = p_look != nullptr
+	const std::optional<render::LevelWind> level = !held && p_look != nullptr
 			? std::optional<render::LevelWind>(render::LevelWind{ p_look->wind_direction, p_look->wind_strength })
 			: std::nullopt;
 	fed_level_ = level.has_value();
@@ -271,16 +277,22 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 		layer_data_[l] = reinterpret_cast<float *>(layers_[l].ptrw());
 	}
 	const Vector3 camera = p_camera != nullptr ? p_camera->get_global_position() : Vector3();
-	breaks_.blend(float(p_delta), *forest_);
+	forest_->set_hold_rest(held);
+	if (!held) {
+		breaks_.blend(float(p_delta), *forest_);
+	}
 	forest_->frame(
-			float(p_delta), { float(camera.x), float(camera.y), float(camera.z) }, render::tree_wind({}, level),
+			float(p_delta), { float(camera.x), float(camera.y), float(camera.z) },
+			held ? render::TreeWind{} : render::tree_wind({}, level),
 			[&](size_t p_tree) {
 				if (first_bone_[p_tree] >= 0) {
 					pose(p_upload, p_tree);
 				}
 			},
 			fed_now_);
-	breaks_.forest_effects(*forest_);
+	if (!held) {
+		breaks_.forest_effects(*forest_);
+	}
 	sources_fed_ += fed_now_.size();
 	for (size_t t = 0; t < forest_->trees() && !fed_now_.empty(); ++t) {
 		records_taken_ += forest_->influences(t).size();

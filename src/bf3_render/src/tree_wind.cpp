@@ -806,7 +806,8 @@ void TreeForest::frame(float p_dt, const Vec3 &p_camera, const TreeWind &p_wind,
 	if (!settings_.draw) {
 		return;
 	}
-	const uint32_t budget = (settings_.job_count + 1) * settings_.max_pre_sims_per_job;
+	const uint32_t budget =
+			hold_rest_ ? uint32_t(trees_.size()) : (settings_.job_count + 1) * settings_.max_pre_sims_per_job;
 	// STAND-IN: one pre-simulation budget for the frame (MaxPreSimsPerJob x 8), not one per job call.
 	// Settle: how the job calls split the trees traced.
 	const uint32_t pre_simulations = settings_.max_pre_sims_per_job * kTreeJobsPerFrame;
@@ -833,7 +834,7 @@ void TreeForest::frame(float p_dt, const Vec3 &p_camera, const TreeWind &p_wind,
 			s.stamped_frame = frames_;
 		} else if (!s.queued && queue_.size() < budget) {
 			s.queued = true;
-			s.queued_on_jump = moved;
+			s.queued_on_jump = moved || hold_rest_;
 			queue_.push_back(uint32_t(t));
 		}
 	}
@@ -918,10 +919,14 @@ void TreeForest::frame(float p_dt, const Vec3 &p_camera, const TreeWind &p_wind,
 		}
 		// INFERRED: the influence gust reads the frame's wind clock, as the level gust does. Settle: the clock the
 		// push's t reads (notes R13-VG-nodes L3).
-		while (copy >= kTreeStep) {
-			s.sim->step(force, held, clock_);
-			copy -= kTreeStep;
-			++stepped[k];
+		if (hold_rest_) {
+			s.pre_simulation = 0.0f;
+		} else {
+			while (copy >= kTreeStep) {
+				s.sim->step(force, held, clock_);
+				copy -= kTreeStep;
+				++stepped[k];
+			}
 		}
 		s.moved_frame = frames_;
 		if (keep_poses_ && s.posed) {

@@ -19,7 +19,7 @@ Ref<Shader> LookShaders::shader(int p_alpha_mode, bool p_double_sided, bool p_vi
 	if (shader.is_null()) {
 		register_light_pass_globals();
 		shader.instantiate();
-		shader->set_code(to_godot(look_shader_code(p_alpha_mode, p_double_sided, p_viewmodel)));
+		shader->set_code(to_godot(level_shader_code(look_shader_code(p_alpha_mode, p_double_sided, p_viewmodel))));
 	}
 	return shader;
 }

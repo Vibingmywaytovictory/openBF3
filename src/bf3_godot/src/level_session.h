@@ -107,6 +107,7 @@ public:
 	void shutdown_level();
 
 	bool done() const { return done_; }
+	bool terrain_settled() const { return upload_.terrain_settled(); }
 	bool scene_enabled() const { return scene_; }
 	bool game_session() const { return game_ != nullptr; }
 	bool failed() const { return failed_; }

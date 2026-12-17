@@ -54,6 +54,7 @@ public:
 
 	void update(const godot::Vector3 &p_camera, double p_budget_ms);
 	void free_all();
+	bool settled() const { return settled_; }
 
 	ScatterDrawStats stats() const { return stats_; }
 
@@ -102,6 +103,7 @@ private:
 	std::map<Key, Cell> cells_;
 	ScatterDrawStats stats_;
 	bool reported_ = true;
+	bool settled_ = true;
 };
 
 }

@@ -16,13 +16,16 @@ foreach(view IN LISTS view_list)
 endforeach()
 list(LENGTH views view_count)
 string(REPLACE ";" "\\;" views_arg "${views}")
-set(look_args "")
-if(DEFINED LOOK_OFF)
-    set(look_args "--look-off=${LOOK_OFF}")
+set(look_args "--look-off=trees")
+if(DEFINED LOOK_OFF AND NOT LOOK_OFF STREQUAL "")
+    set(look_args "--look-off=trees,${LOOK_OFF}")
 endif()
+# WHY: the screen-pass check compares captures taken frames apart on still pixels only, so trees, program TIME, effect
+# particles, the look clock and auto exposure are held; leaves, clouds, particles and exposure otherwise move them.
 godot_run(SKIP_WITHOUT_INSTALL TIMEOUT 300 REMOVE_ON_SKIP "${cache}"
     ARGS --path "${PROJECT_DIR}" --resolution 1280x720 res://scenes/metro_tdm.tscn -- --level=${LEVEL} --mode=${MODE}
         --bots=0 --deploy-screen=0 --preround=0 --min-players=1 --no-hud --shot-settle=4 "--shots=${views_arg}" --shot-post-off
+        --hold-shader-time --hold-effects --hold-look-clock --hold-exposure
         ${look_args} --quit-after=1 "--bf3-cache=${cache}")
 file(REMOVE_RECURSE "${cache}")
 if(out MATCHES "SHADER ERROR" OR err MATCHES "SHADER ERROR")

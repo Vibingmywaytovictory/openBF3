@@ -169,6 +169,17 @@ void TerrainPageDraw::update(const Vector3 &p_camera, uint64_t p_ground) {
 	requested_frame_ = Engine::get_singleton()->get_frames_drawn();
 }
 
+bool TerrainPageDraw::settled(const Vector3 &p_camera, uint64_t p_ground) const {
+	if (!scenario_.is_valid()) {
+		return true;
+	}
+	if (far_pending_ || pending_ || !shown_ || !ground_ || *ground_ != p_ground) {
+		return false;
+	}
+	const float dx = p_camera.x - (*shown_)[0], dz = p_camera.z - (*shown_)[1];
+	return std::sqrt(dx * dx + dz * dz) <= kWindowRecentreFraction * near_side_;
+}
+
 void TerrainPageDraw::report(const Vector3 &p_camera) {
 	if (user_arg_value("shots").empty()) {
 		UtilityFunctions::print(to_godot(fmt("[pages] %s at (%.1f, %.1f): near %u texels at %.2f m, far %u texels at "

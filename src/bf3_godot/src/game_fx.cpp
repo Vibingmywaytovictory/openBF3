@@ -674,7 +674,10 @@ void Bf3GameFx::step(const GameFrame &p_frame) {
 	m.placed.step(*m.world, view, m.config.tier, m.start_seed);
 	m.stats.placed = m.placed.stats();
 	m.decals.step(p_frame.dt);
-	renderer->step_world(*m.world, p_frame.dt, view);
+	// WHY: a checks build's --hold-effects steps the effect world by 0 s, so no effect emits a particle and captures
+	// taken frames apart see none move between them.
+	static const bool held = has_check_arg("hold-effects");
+	renderer->step_world(*m.world, held ? 0.0 : p_frame.dt, view);
 	renderer->draw(*m.world, view, *m.atlas);
 	m.effect_cues.clear();
 	fx::effect_sound_cues(m.world->events(), m.effect_cues);

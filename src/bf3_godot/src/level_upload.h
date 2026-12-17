@@ -35,6 +35,8 @@ std::string look_shader_code(int p_alpha_mode, bool p_double_sided, bool p_viewm
 
 int64_t look_uv(uint8_t p_channel);
 
+std::string level_shader_code(const std::string &p_code);
+
 void register_light_pass_globals();
 void register_shader_param_globals(const std::vector<std::string> &p_names);
 
@@ -125,6 +127,7 @@ public:
 	void run_task();
 
 	bool finished() const;
+	bool terrain_settled() const;
 
 	void wait_tasks();
 

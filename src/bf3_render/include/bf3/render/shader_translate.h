@@ -174,4 +174,6 @@ inline constexpr uint32_t kDxgiB8G8R8A8Unorm = 87;
 
 core::Result<TranslatedProgram> translate_program(const ProgramRequest &p_request);
 
+std::string hold_shader_time(std::string_view p_code, std::string_view p_held);
+
 }

@@ -305,6 +305,13 @@ bool debug_off(const char *p_part) {
 	return off.find("," + std::string(p_part) + ",") != std::string::npos;
 }
 
+bool hold_look_clock() {
+	// WHY: a checks build's --hold-look-clock holds the sky cloud scroll and the screen effect clock at 0 s, so
+	// captures taken frames apart see a still sky and a still screen effect.
+	static const bool held = has_check_arg("hold-look-clock");
+	return held;
+}
+
 bool moved(float p_a, float p_b) {
 	return std::fabs(p_a - p_b) > 0.01f * std::fmax(std::fmax(std::fabs(p_a), std::fabs(p_b)), 0.01f);
 }
@@ -650,7 +657,10 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera, f
 		}
 	}
 	const render::LookVec3 camera_at{ float(camera.x), float(camera.y), float(camera.z) };
-	const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - sky_epoch_).count();
+	// WHY: a checks build's --hold-look-clock holds the sky cloud scroll and the cloud shadow clock at 0 s.
+	const double elapsed = hold_look_clock()
+			? 0.0
+			: std::chrono::duration<double>(std::chrono::steady_clock::now() - sky_epoch_).count();
 	const bool same_position = built_position_valid_ && float(camera.x) == built_position_[0] &&
 			float(camera.y) == built_position_[1] && float(camera.z) == built_position_[2];
 	// WHY: apply() resolves uploaded texture RIDs and envmap binding, so a late texture must dirty the skipped frame.
@@ -747,9 +757,10 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera, f
 				}
 			}
 		}
-		screen_effect_.apply(effect, program, effect_textures,
-				std::chrono::duration<float>(std::chrono::steady_clock::now() - screen_epoch_).count(), view_dir,
-				effect_pos);
+		const float effect_time = hold_look_clock()
+				? 0.0f
+				: std::chrono::duration<float>(std::chrono::steady_clock::now() - screen_epoch_).count();
+		screen_effect_.apply(effect, program, effect_textures, effect_time, view_dir, effect_pos);
 		const std::string described = screen_effect_.describe();
 		if (described != screen_effect_shown_) {
 			UtilityFunctions::print(to_godot("[look] " + described));
@@ -1172,7 +1183,10 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 			moved(s.max_exposure, p_f.max_exposure) || moved(s.exposure_time, p_f.exposure_time) ||
 			moved3(s.bloom, p_f.bloom) || moved(s.exposure, p_f.exposure)) {
 		static const std::string fixed = user_arg_value("look-exposure");
-		const bool automatic = fixed.empty() && !debug_off("exposure");
+		// WHY: a checks build's --hold-exposure disables auto exposure and fixes the tonemap exposure at the look's
+		// maximum, so captures taken frames apart get the same exposure and cannot vary with the metered luminance.
+		static const bool held = has_check_arg("hold-exposure");
+		const bool automatic = fixed.empty() && !debug_off("exposure") && !held;
 		const render::LookGlobalPostProcessSettings post_settings;
 		const render::LookBloomPlan plan = render::look_bloom_plan(p_f, post_settings, 1.0f);
 		render::LookBloomPlan effective = plan;
@@ -1184,10 +1198,10 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 				render::look_exposure_meter_source(effective, post_settings);
 		const render::LookExposure look_exposure = render::look_exposure_of(p_f, post_settings);
 		const bool metering_enabled = automatic && meter.metered;
-		float fixed_exposure = p_f.exposure;
+		float fixed_exposure = held ? p_f.max_exposure : p_f.exposure;
 		if (!fixed.empty()) {
 			fixed_exposure = float(std::atof(fixed.c_str()));
-		} else if (look_exposure.force_exposure != -1.0f) {
+		} else if (!held && look_exposure.force_exposure != -1.0f) {
 			fixed_exposure = look_exposure.force_exposure;
 		}
 		exposure_effect_->set_enabled(true);
