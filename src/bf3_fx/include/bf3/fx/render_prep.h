@@ -70,6 +70,8 @@ bool fx_emittable_drawn(EmittableType p_type);
 
 float fx_distance_scale(const EmitterTemplateDef &p_template, float p_distance);
 
+float fx_soft_fade_distance(float p_size_x, float p_size_y, float p_multiplier);
+
 struct FxViewAxes {
 	Vec3 right{ 1, 0, 0 };
 	Vec3 up{ 0, 1, 0 };

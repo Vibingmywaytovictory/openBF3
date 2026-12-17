@@ -60,7 +60,6 @@ void vertex() {
 	vec3 ay = MODEL_MATRIX[1].xyz;
 	vec3 az = MODEL_MATRIX[2].xyz;
 	vec3 origin = MODEL_MATRIX[3].xyz;
-	float extent = 0.0;
 	if (shader_class == 0) {
 
 		vec3 o = (VIEW_MATRIX * vec4(origin, 1.0)).xyz;
@@ -68,7 +67,6 @@ void vertex() {
 		NORMAL = vec3(0.0, 0.0, 1.0);
 		TANGENT = vec3(normalize(ax.xy + vec2(1e-9, 0.0)), 0.0);
 		BINORMAL = vec3(normalize(ay.xy + vec2(0.0, 1e-9)), 0.0);
-		extent = max(length(ax.xy), length(ay.xy));
 	} else if (shader_class == 1) {
 
 		vec3 o = (VIEW_MATRIX * vec4(origin, 1.0)).xyz;
@@ -79,16 +77,21 @@ void vertex() {
 		NORMAL = vec3(0.0, 0.0, 1.0);
 		TANGENT = vec3(n, 0.0);
 		BINORMAL = vec3(d, 0.0);
-		extent = max(abs(ax.x), abs(ay.y));
 	} else {
 
 		VERTEX = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 		NORMAL = normalize((MODELVIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 		TANGENT = normalize((MODELVIEW_MATRIX * vec4(TANGENT, 0.0)).xyz);
 		BINORMAL = normalize((MODELVIEW_MATRIX * vec4(BINORMAL, 0.0)).xyz);
-		extent = max(length(ax), length(ay));
 	}
-	v_light = vec4(lighting.x, clamp(lighting.y, 0.0, 1.0), lighting.z, abs(flip.w) * extent);
+	// SOURCE: notes R18-GD-smoke E1 and E2: s = 1 + f, squared when above 1, and the fade distance is sizeTerm / (2 s)
+	// with sizeTerm the mean side of the particle floored at 1e-4.
+	float soft = 1.0 + flip.w;
+	if (soft > 1.0) {
+		soft = soft * soft;
+	}
+	float soft_fade = max(0.5 * (length(ax) + length(ay)), 1e-4) / (2.0 * max(soft, 1e-4));
+	v_light = vec4(lighting.x, clamp(lighting.y, 0.0, 1.0), lighting.z, soft_fade);
 	if (first_person) {
 		if (!IN_SHADOW_PASS) {
 

@@ -134,6 +134,17 @@ float fx_distance_scale(const EmitterTemplateDef &p_template, float p_distance) 
 	return near_scale + (far_scale - near_scale) * t;
 }
 
+// SOURCE: notes R18-GD-smoke E1 and E2: s = 1 + f, squared when above 1; the fade distance is sizeTerm / (2 s),
+// with sizeTerm the mean of the particle's two size components floored at 1e-4.
+float fx_soft_fade_distance(float p_size_x, float p_size_y, float p_multiplier) {
+	float s = 1.0f + p_multiplier;
+	if (s > 1.0f) {
+		s *= s;
+	}
+	const float size_term = std::fmax(0.5f * (std::fabs(p_size_x) + std::fabs(p_size_y)), 1.0e-4f);
+	return size_term / (2.0f * std::fmax(s, 1.0e-4f));
+}
+
 FxViewAxes fx_view_axes(const Vec3 &p_forward) {
 	FxViewAxes axes;
 	const Vec3 forward = normalized(p_forward, Vec3{ 0, 0, 1 });

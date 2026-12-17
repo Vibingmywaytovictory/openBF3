@@ -644,6 +644,15 @@ TEST_CASE("fx draw: the distance scale runs from the near value to the far value
 	CHECK(fx_distance_scale(t, 1.0f) == doctest::Approx(1.0f));
 }
 
+TEST_CASE("fx draw: soft particles fade by sizeTerm / (2 s) with s = 1 + f, squared above 1") {
+	CHECK(fx_soft_fade_distance(7.0f, 7.0f, 0.0f) == doctest::Approx(3.5f));
+	CHECK(fx_soft_fade_distance(7.0f, 7.0f, 0.5f) == doctest::Approx(3.5f / 2.25f));
+	CHECK(fx_soft_fade_distance(7.0f, 7.0f, 1.0f) == doctest::Approx(3.5f / 4.0f));
+	CHECK(fx_soft_fade_distance(7.0f, 7.0f, -0.25f) == doctest::Approx(3.5f / 0.75f));
+	CHECK(fx_soft_fade_distance(7.0f, 7.0f, -0.458f) == doctest::Approx(3.5f / 0.542f));
+	CHECK(fx_soft_fade_distance(0.0f, 0.0f, 0.0f) == doctest::Approx(5.0e-5f));
+}
+
 TEST_CASE("fx draw: the size pivot puts the particle at that point of the quad, -1 and 1 its edges") {
 	ParticleVertex p;
 	p.position = { 10, 20, 30 };
