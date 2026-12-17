@@ -405,12 +405,85 @@ TEST_SUITE("render-sky-visibility-unit") {
 }
 
 TEST_SUITE("render-terrain-light-unit") {
-	TEST_CASE("render.terrain_light.unit: a terrain pixel with no tile of the terrain's database writes zero target 3 "
+	TEST_CASE("render.terrain_light.unit: a terrain patch picks the tile holding its AABB centre and every pixel of the "
+			  "patch uses that tile") {
+		// SOURCE: notes R17-EN-lm-decals D3 and R17-EN-lm-multi M5, checker-confirmed: the first tile whose x and
+		// z ranges hold the patch AABB centre (inclusive), else none, applies to every pixel of the patch.
+		LightMapSet set;
+		set.databases.push_back(database("terrain", true, 4, 4));
+		core::res::EnlightenTerrainTile left, right;
+		left.min = { -10.0f, 0.0f, -10.0f };
+		left.max = { 0.0f, 5.0f, 10.0f };
+		left.uv_transform = { 0.05f, 0.0f, 0.0f, 0.05f };
+		left.uv_translation = { 0.1f, 0.1f };
+		right.min = { 0.0f, 0.0f, -10.0f };
+		right.max = { 10.0f, 5.0f, 10.0f };
+		right.uv_transform = { 0.8f, 0.0f, 0.0f, 0.8f };
+		right.uv_translation = { 0.05f, 0.05f };
+		set.databases[0].tiles = { left, right };
+		set.terrain = 0;
+		CHECK(terrain_tile_at(set, -0.01f, 0.0f) == 0);
+		CHECK(terrain_tile_at(set, 0.0f, 0.0f) == 0);
+		CHECK(terrain_tile_at(set, 0.01f, 0.0f) == 1);
+		CHECK(terrain_tile_at(set, 10.0f, -10.0f) == 1);
+		CHECK(terrain_tile_at(set, 10.01f, 0.0f) == -1);
+		const std::vector<int16_t> straddle =
+				terrain_patch_tiles(set, { -2.0f, -2.0f }, 4.0f, 1, 1, core::level::LevelTransform{});
+		REQUIRE(straddle.size() == 1);
+		CHECK(straddle[0] == 0);
+		const std::vector<int16_t> inside = terrain_patch_tiles(
+				set, { 3.0f, -2.0f }, 4.0f, 1, 1, core::level::LevelTransform{});
+		REQUIRE(inside.size() == 1);
+		CHECK(inside[0] == 1);
+		core::level::LevelTransform moved;
+		moved.trans = { 10.0f, 0.0f, 0.0f };
+		moved.scale = 2.0f;
+		const std::vector<int16_t> shifted = terrain_patch_tiles(set, { -2.0f, -2.0f }, 4.0f, 2, 1, moved);
+		REQUIRE(shifted.size() == 2);
+		CHECK(shifted[0] == 1);
+		CHECK(shifted[1] == -1);
+		const TerrainPatchAxes axes = terrain_patch_local_axes(moved);
+		const core::Vec3 world = moved.transform_point({ 3.0f, 0.0f, 5.0f });
+		CHECK(core::vec::dot(core::Vec3{ axes.local_x[0], axes.local_x[1], axes.local_x[2] }, world) + axes.local_x[3] ==
+				doctest::Approx(3.0f));
+		CHECK(core::vec::dot(core::Vec3{ axes.local_z[0], axes.local_z[1], axes.local_z[2] }, world) + axes.local_z[3] ==
+				doctest::Approx(5.0f));
+		std::vector<LightMapImages> images(1);
+		images[0].luma = pattern(4, 4, 1);
+		images[0].chroma = pattern(4, 4, 2);
+		images[0].direction = pattern(4, 4, 3);
+		images[0].sky_visibility = pattern(4, 4, 4);
+		// WHY: the straddling patch's centre (0, 0) takes tile 0, so the pixel at (1.5, 1.5) in tile 1's range
+		// still lights through tile 0's transform with a, b outside tile 0's range.
+		const float a = (1.5f + 10.0f) / 10.0f, b = (1.5f + 10.0f) / 20.0f;
+		const float u = 0.05f * a + 0.1f, v = 0.05f * b + 0.1f;
+		const float luma = sample_light_map(images[0].luma, u, v)[0];
+		const std::array<float, 4> chroma = sample_light_map(images[0].chroma, u, v);
+		const std::array<float, 3> weight{ chroma[1], 1.0f - chroma[1] - chroma[0], chroma[0] };
+		const std::optional<std::array<float, 3>> got =
+				terrain_light_map_irradiance(set, images, straddle[0], 1.5f, 1.5f, 1.0f);
+		const std::optional<std::array<float, 3>> other =
+				terrain_light_map_irradiance(set, images, 1, 1.5f, 1.5f, 1.0f);
+		REQUIRE(got.has_value());
+		REQUIRE(other.has_value());
+		float difference = 0.0f;
+		for (size_t c = 0; c < 3; ++c) {
+			CHECK((*got)[c] == doctest::Approx(16.0f * luma * weight[c]).epsilon(1e-5));
+			difference = std::max(difference, std::fabs((*got)[c] - (*other)[c]));
+		}
+		CHECK(difference > 1e-3f);
+		CHECK_FALSE(terrain_light_map_irradiance(set, images, -1, 0.0f, 0.0f, 1.0f).has_value());
+	}
+	TEST_CASE("render.terrain_light.unit: a terrain patch with no tile of the terrain's database writes zero target 3 "
 			  "in the skyVis pass, not Godot's sky ambient") {
 		// SOURCE: notes R17-EN-lm-decals D3 and TV3: no containing tile, or no tile at all (MP_011), gives
 		// enlightenEnable off, target 3 (0, 0, 0, 1/255), and in the skyVis pass no ambient.
 		const std::string code = terrain_light_fragment("n");
-		CHECK(code.find("bool bf3_tl_hit = false;") != std::string::npos);
+		CHECK(code.find("bool bf3_tl_hit = bf3_tl_tile >= 0;") != std::string::npos);
+		CHECK(code.find(std::string("texelFetch(") + std::string(kTerrainPatchTilesUniform) + ", bf3_tl_ij, 0)") !=
+				std::string::npos);
+		CHECK(code.find("for (int i = 0; i <") == std::string::npos);
+		CHECK(code.find(std::string(kTerrainTilesGlobal) + ", ivec2(0, bf3_tl_i)") != std::string::npos);
 		CHECK(code.find("IRRADIANCE = vec4(bf3_target3(bf3_tl_e) * bf3_tl_on, max(bf3_tl_on, " +
 					  std::string(kSkyVisibilityPassGlobal) + "));") != std::string::npos);
 		CHECK(replaces_sky_ambient(code));

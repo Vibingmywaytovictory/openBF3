@@ -284,33 +284,92 @@ std::array<float, 4> sample_light_map_clamped(
 	return sample_light_map(p_image, std::clamp(p_u, p_clamp[0], p_clamp[2]), std::clamp(p_v, p_clamp[1], p_clamp[3]));
 }
 
-// SOURCE: notes R15-EN-surfaces S6 and checker C6: the first tile whose x and z ranges hold the point, its UV from the
-// tile-relative a, b through UvTransform and UvTranslation, E = 16 luma w (0.5 + 0.5 n_y).
-// INFERRED: the pixel's own position picks the tile, where the engine takes the patch's box centre (notes
-// R17-EN-lm-decals D3). Settle: whether a shipped terrain patch straddles two tiles (D3 left it unchecked).
-// INFERRED: the terrain's light maps take the meshes' linear clamp sampler.
-// Settle: the terrain solution's sampler slot 1 (notes R17-EN-lm-decals D5 Not found).
-std::optional<std::array<float, 3>> terrain_light_map_irradiance(
-		const LightMapSet &p_set, const std::vector<LightMapImages> &p_images, float p_x, float p_z, float p_normal_y) {
-	if (p_set.terrain < 0 || size_t(p_set.terrain) >= p_images.size()) {
-		return std::nullopt;
+// SOURCE: notes R17-EN-lm-decals D3 and R17-EN-lm-multi M5, checker-confirmed: a terrain tile is the first record
+// whose x and z ranges hold the patch AABB centre (x and z inclusive), else none.
+int32_t terrain_tile_at(const LightMapSet &p_set, float p_x, float p_z) {
+	if (p_set.terrain < 0 || size_t(p_set.terrain) >= p_set.databases.size()) {
+		return -1;
 	}
-	const LightMapImages &images = p_images[size_t(p_set.terrain)];
-	for (const EnlightenTerrainTile &t : p_set.databases[size_t(p_set.terrain)].tiles) {
+	const std::vector<EnlightenTerrainTile> &tiles = p_set.databases[size_t(p_set.terrain)].tiles;
+	for (size_t i = 0; i < tiles.size(); ++i) {
+		const EnlightenTerrainTile &t = tiles[i];
 		if (p_x < t.min.x || p_x > t.max.x || p_z < t.min.z || p_z > t.max.z) {
 			continue;
 		}
-		const float a = (p_x - t.min.x) / (t.max.x - t.min.x);
-		const float b = (p_z - t.min.z) / (t.max.z - t.min.z);
-		const float u = t.uv_transform[0] * a + t.uv_transform[1] * b + t.uv_translation[0];
-		const float v = t.uv_transform[2] * a + t.uv_transform[3] * b + t.uv_translation[1];
-		const float luma = sample_light_map(images.luma, u, v)[0];
-		const std::array<float, 3> w = weights(sample_light_map(images.chroma, u, v));
-		const float facing = 0.5f + 0.5f * p_normal_y;
-		return std::array<float, 3>{ kLumaScale * luma * w[0] * facing, kLumaScale * luma * w[1] * facing,
-			kLumaScale * luma * w[2] * facing };
+		return int32_t(i);
 	}
-	return std::nullopt;
+	return -1;
+}
+
+// SOURCE: notes R17-EN-lm-decals D3 and R17-EN-lm-multi M5, checker-confirmed: patch build takes the first tile of
+// the chosen terrain database holding the patch AABB centre (inclusive), else none, for every patch pixel.
+std::vector<int16_t> terrain_patch_tiles(const LightMapSet &p_set, const std::array<float, 2> &p_origin,
+		float p_patch, uint32_t p_columns, uint32_t p_rows, const core::level::LevelTransform &p_transform) {
+	if (!(p_patch > 0.0f) || p_columns == 0 || p_rows == 0) {
+		return {};
+	}
+	std::vector<int16_t> out(size_t(p_columns) * p_rows, -1);
+	for (uint32_t z = 0; z < p_rows; ++z) {
+		for (uint32_t x = 0; x < p_columns; ++x) {
+			const float cx = p_origin[0] + (float(x) + 0.5f) * p_patch;
+			const float cz = p_origin[1] + (float(z) + 0.5f) * p_patch;
+			const core::Vec3 centre = p_transform.transform_point({ cx, 0.0f, cz });
+			const int32_t tile = terrain_tile_at(p_set, centre.x, centre.z);
+			if (tile >= 0 && tile <= 32767) {
+				out[size_t(z) * p_columns + x] = int16_t(tile);
+			}
+		}
+	}
+	return out;
+}
+
+TerrainPatchAxes terrain_patch_local_axes(const core::level::LevelTransform &p_transform) {
+	using core::vec::cross;
+	using core::vec::dot;
+	using core::vec::scale;
+	const core::Vec3 c0 = scale(p_transform.right, p_transform.scale);
+	const core::Vec3 c1 = scale(p_transform.up, p_transform.scale);
+	const core::Vec3 c2 = scale(p_transform.forward, p_transform.scale);
+	const core::Vec3 r0 = cross(c1, c2);
+	const core::Vec3 r2 = cross(c0, c1);
+	const float det = dot(c0, r0);
+	TerrainPatchAxes out;
+	if (std::fabs(det) < 1e-12f) {
+		out.local_x = { 1.0f, 0.0f, 0.0f, -p_transform.trans.x };
+		out.local_z = { 0.0f, 0.0f, 1.0f, -p_transform.trans.z };
+		return out;
+	}
+	const core::Vec3 row0 = scale(r0, 1.0f / det);
+	const core::Vec3 row2 = scale(r2, 1.0f / det);
+	out.local_x = { row0.x, row0.y, row0.z, -dot(row0, p_transform.trans) };
+	out.local_z = { row2.x, row2.y, row2.z, -dot(row2, p_transform.trans) };
+	return out;
+}
+
+// SOURCE: notes R15-EN-surfaces S6 and checker C6: the chosen tile's UV from tile-relative a, b through UvTransform
+// and UvTranslation, E = 16 luma w (0.5 + 0.5 n_y); a tile selected by the patch centre applies to every patch pixel.
+// INFERRED: the terrain's light maps take the meshes' linear clamp sampler.
+// Settle: the terrain solution's sampler slot 1 (notes R17-EN-lm-decals D5 Not found).
+std::optional<std::array<float, 3>> terrain_light_map_irradiance(const LightMapSet &p_set,
+		const std::vector<LightMapImages> &p_images, int32_t p_tile, float p_x, float p_z, float p_normal_y) {
+	if (p_set.terrain < 0 || size_t(p_set.terrain) >= p_images.size() || p_tile < 0) {
+		return std::nullopt;
+	}
+	const std::vector<EnlightenTerrainTile> &tiles = p_set.databases[size_t(p_set.terrain)].tiles;
+	if (size_t(p_tile) >= tiles.size()) {
+		return std::nullopt;
+	}
+	const LightMapImages &images = p_images[size_t(p_set.terrain)];
+	const EnlightenTerrainTile &t = tiles[size_t(p_tile)];
+	const float a = (p_x - t.min.x) / (t.max.x - t.min.x);
+	const float b = (p_z - t.min.z) / (t.max.z - t.min.z);
+	const float u = t.uv_transform[0] * a + t.uv_transform[1] * b + t.uv_translation[0];
+	const float v = t.uv_transform[2] * a + t.uv_transform[3] * b + t.uv_translation[1];
+	const float luma = sample_light_map(images.luma, u, v)[0];
+	const std::array<float, 3> w = weights(sample_light_map(images.chroma, u, v));
+	const float facing = 0.5f + 0.5f * p_normal_y;
+	return std::array<float, 3>{ kLumaScale * luma * w[0] * facing, kLumaScale * luma * w[1] * facing,
+		kLumaScale * luma * w[2] * facing };
 }
 
 // SOURCE: notes R15-EN-surfaces S4: u' = T.x u + T.y v + Tr.x, v' = T.z u + T.w v + Tr.y on the RadiosityTexCoord.
@@ -446,6 +505,10 @@ std::string surface_light_head() {
 			std::string(kLightMapSkyGlobal) + " : filter_linear, repeat_disable;\nglobal uniform sampler2D " +
 			std::string(kTerrainTilesGlobal) + " : filter_nearest, repeat_disable;\nglobal uniform int " +
 			std::string(kTerrainTileCountGlobal) + ";\nglobal uniform vec4 " + std::string(kTerrainLightClampGlobal) +
+			";\nuniform sampler2D " + std::string(kTerrainPatchTilesUniform) +
+			" : filter_nearest, repeat_disable;\nuniform vec4 " + std::string(kTerrainPatchGridUniform) +
+			";\nuniform vec4 " + std::string(kTerrainPatchShapeUniform) + ";\nuniform vec4 " +
+			std::string(kTerrainPatchLocalXUniform) + ";\nuniform vec4 " + std::string(kTerrainPatchLocalZUniform) +
 			";\ninstance uniform vec4 " + std::string(kObjectProbeInstance[0]) + ";\ninstance uniform vec4 " +
 			std::string(kObjectProbeInstance[1]) + ";\ninstance uniform vec4 " + std::string(kObjectProbeInstance[2]) +
 			";\ninstance uniform vec4 " + std::string(kObjectProbeSkyInstance) + ";\ninstance uniform vec4 " +
@@ -524,37 +587,39 @@ std::string surface_light_fragment(
 			sky_visibility_radiance("bf3_sl_v", "bf3_target3(bf3_sl_e) * bf3_sl_w", "bf3_sl_n", "0.0");
 }
 
-// SOURCE: notes R17-EN-lm-decals D3 and TV3, checker-confirmed: a patch with no tile of the terrain's database, or a
-// level whose database has none, writes zero target 3, the whole ambient of the skyVis pass.
+// SOURCE: notes R17-EN-lm-decals D3 and TV3 and R17-EN-lm-multi M5, checker-confirmed: a patch takes the first tile
+// of the terrain database holding the patch AABB centre (inclusive), else none, and every patch pixel uses that tile.
+// SOURCE: notes R15-EN-surfaces S6: a patch with no tile, or a level whose database has none, writes zero target 3.
 std::string terrain_light_fragment(std::string_view p_world_normal) {
+	const std::string grid(kTerrainPatchGridUniform), shape(kTerrainPatchShapeUniform),
+			lx(kTerrainPatchLocalXUniform), lz(kTerrainPatchLocalZUniform), patch_tiles(kTerrainPatchTilesUniform);
 	return "\tvec3 bf3_tl_p = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;\n"
+		   "\tvec2 bf3_tl_local = vec2(dot(bf3_tl_p, " +
+			lx + ".xyz) + " + lx + ".w, dot(bf3_tl_p, " + lz + ".xyz) + " + lz + ".w);\n"
+		   "\tvec2 bf3_tl_cell = floor((bf3_tl_local - " +
+			grid + ".xy) * " + grid + ".z);\n"
+		   "\tivec2 bf3_tl_ij = ivec2(clamp(bf3_tl_cell, vec2(0.0), " +
+			shape + ".xy - vec2(1.0)));\n"
+		   "\tint bf3_tl_tile = int(texelFetch(" +
+			patch_tiles + ", bf3_tl_ij, 0).r + 0.5);\n"
+		   "\tbool bf3_tl_hit = bf3_tl_tile >= 0;\n"
 		   "\tvec3 bf3_tl_e = vec3(0.0);\n"
-		   "\tbool bf3_tl_hit = false;\n"
-		   "\tfor (int i = 0; i < " +
-			std::string(kTerrainTileCountGlobal) +
-			" && !bf3_tl_hit; ++i) {\n"
-			"\t\tvec4 box = texelFetch(" +
-			std::string(kTerrainTilesGlobal) +
-			", ivec2(0, i), 0);\n"
-			"\t\tif (bf3_tl_p.x < box.x || bf3_tl_p.x > box.z || bf3_tl_p.z < box.y || bf3_tl_p.z > box.w) {\n"
-			"\t\t\tcontinue;\n"
-			"\t\t}\n"
-			"\t\tvec4 t = texelFetch(" +
-			std::string(kTerrainTilesGlobal) + ", ivec2(1, i), 0);\n\t\tvec2 o = texelFetch(" +
-			std::string(kTerrainTilesGlobal) +
-			", ivec2(2, i), 0).xy;\n"
-			"\t\tvec2 ab = (bf3_tl_p.xz - box.xy) / (box.zw - box.xy);\n"
-			"\t\tvec2 bf3_tl_uv = clamp(vec2(dot(t.xy, ab), dot(t.zw, ab)) + o, " +
-			std::string(kTerrainLightClampGlobal) + ".xy, " + std::string(kTerrainLightClampGlobal) +
-			".zw);\n"
-			"\t\tbf3_tl_e = bf3_light_map_e(bf3_tl_uv, 0.5 + 0.5 * normalize(" +
-			std::string(p_world_normal) +
-			").y);\n"
-			"\t\tbf3_tl_hit = true;\n"
-			"\t}\n"
-			"\tfloat bf3_tl_on = bf3_tl_hit ? " +
-			std::string(kLightMapGlobal) +
-			" : 0.0;\n\tIRRADIANCE = vec4(bf3_target3(bf3_tl_e) * bf3_tl_on, max(bf3_tl_on, " +
+		   "\tif (bf3_tl_hit) {\n"
+		   "\t\tivec2 bf3_tl_i = ivec2(bf3_tl_tile);\n"
+		   "\t\tvec4 box = texelFetch(" +
+			std::string(kTerrainTilesGlobal) + ", ivec2(0, bf3_tl_i), 0);\n"
+		   "\t\tvec4 t = texelFetch(" +
+			std::string(kTerrainTilesGlobal) + ", ivec2(1, bf3_tl_i), 0);\n"
+		   "\t\tvec2 o = texelFetch(" +
+			std::string(kTerrainTilesGlobal) + ", ivec2(2, bf3_tl_i), 0).xy;\n"
+		   "\t\tvec2 ab = (bf3_tl_p.xz - box.xy) / (box.zw - box.xy);\n"
+		   "\t\tvec2 bf3_tl_uv = clamp(vec2(dot(t.xy, ab), dot(t.zw, ab)) + o, " +
+			std::string(kTerrainLightClampGlobal) + ".xy, " + std::string(kTerrainLightClampGlobal) + ".zw);\n"
+		   "\t\tbf3_tl_e = bf3_light_map_e(bf3_tl_uv, 0.5 + 0.5 * normalize(" +
+			std::string(p_world_normal) + ").y);\n"
+		   "\t}\n"
+		   "\tfloat bf3_tl_on = bf3_tl_hit ? " +
+			std::string(kLightMapGlobal) + " : 0.0;\n\tIRRADIANCE = vec4(bf3_target3(bf3_tl_e) * bf3_tl_on, max(bf3_tl_on, " +
 			std::string(kSkyVisibilityPassGlobal) + "));\n";
 }
 

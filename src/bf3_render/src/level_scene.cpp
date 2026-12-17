@@ -1433,6 +1433,8 @@ core::Result<PreparedTerrain> prepare_scene_terrain(const core::LevelMount &p_mo
 	}
 	out.mesh = std::move(*mesh);
 	out.look = std::move(*look);
+	out.look->patch_tile = terrain_patch_tiles(p_plan.light_maps, out.look->patch_origin, out.look->patch,
+			out.look->patch_columns, out.look->patch_rows, t);
 	if (!plan.scatter.types.empty()) {
 		TerrainScatter::Input scatter;
 		scatter.plan = &plan.scatter;

@@ -2482,8 +2482,8 @@ TEST_SUITE("render-programs") {
 			{ 89.3f, 413.5f, 0.70710678f, { 0.16735f, 0.17435f, 0.18134f } },
 			{ -100.0f, 700.0f, 1.0f, { 0.19096f, 0.19468f, 0.19865f } } };
 		for (const auto &t : terrain) {
-			const std::optional<std::array<float, 3>> e =
-					terrain_light_map_irradiance(light_maps, *all_images, t.x, t.z, t.n_y);
+			const std::optional<std::array<float, 3>> e = terrain_light_map_irradiance(
+					light_maps, *all_images, terrain_tile_at(light_maps, t.x, t.z), t.x, t.z, t.n_y);
 			REQUIRE(e.has_value());
 			std::printf("render.programs MP_007 terrain light map at (%.1f, %.1f) n_y %.4f: E (%.5f, %.5f, %.5f)\n",
 					double(t.x), double(t.z), double(t.n_y), double((*e)[0]), double((*e)[1]), double((*e)[2]));
@@ -2848,7 +2848,8 @@ TEST_SUITE("render-programs") {
 		const std::string terrain_code =
 				terrain_light_fragment("(MODEL_MATRIX * vec4(terrain_normal, 0.0)).xyz") + light_pass_hemisphere();
 		const auto terrain_e = [&](float p_n_y) {
-			return terrain_light_map_irradiance(light_maps, *all_images, 89.3f, 413.5f, p_n_y)
+			return terrain_light_map_irradiance(
+						   light_maps, *all_images, terrain_tile_at(light_maps, 89.3f, 413.5f), 89.3f, 413.5f, p_n_y)
 					.value_or(std::array<float, 3>{});
 		};
 		const std::array<float, 3> grey{ 0.2f, 0.2f, 0.2f };

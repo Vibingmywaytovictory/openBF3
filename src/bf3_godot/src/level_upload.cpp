@@ -985,6 +985,29 @@ void LevelUpload::create_terrain_look(const Done &p_done) {
 	const render::TerrainLook &look = *p_done.look;
 	static const bool surface_decal_lift =
 			("," + user_arg_value("look-off") + ",").find(",surface_decal_lift,") != std::string::npos;
+	RID patch_tiles;
+	if (!look.patch_tile.empty() && look.patch_columns > 0 && look.patch_rows > 0) {
+		const size_t count = look.patch_tile.size();
+		PackedByteArray bytes;
+		bytes.resize(int64_t(count * sizeof(float)));
+		float *dst = reinterpret_cast<float *>(bytes.ptrw());
+		for (size_t i = 0; i < count; ++i) {
+			dst[i] = look.patch_tile[i] < 0 ? -1.0f : float(look.patch_tile[i]);
+		}
+		const Ref<Image> image = Image::create_from_data(int32_t(look.patch_columns), int32_t(look.patch_rows),
+				false, Image::FORMAT_RF, bytes);
+		if (image.is_valid() && !image->is_empty()) {
+			patch_tiles = rs->texture_2d_create(image);
+			terrain_look_rids_.push_back(patch_tiles);
+		}
+	}
+	const render::TerrainPatchAxes axes =
+			render::terrain_patch_local_axes(plan_->terrains[p_done.index].transform);
+	const Vector4 patch_grid(look.patch_origin[0], look.patch_origin[1], look.patch > 0.0f ? 1.0f / look.patch : 0.0f,
+			0.0f);
+	const Vector4 patch_shape(float(look.patch_columns), float(look.patch_rows), 0.0f, 0.0f);
+	const Vector4 local_x(axes.local_x[0], axes.local_x[1], axes.local_x[2], axes.local_x[3]);
+	const Vector4 local_z(axes.local_z[0], axes.local_z[1], axes.local_z[2], axes.local_z[3]);
 	std::vector<RID> materials;
 	for (const render::TerrainMaterial &m : look.materials) {
 		const bool lifted = surface_decal_lift &&
@@ -1002,7 +1025,16 @@ void LevelUpload::create_terrain_look(const Done &p_done) {
 				code.insert(fragment, std::string(kVertex) + lift + "}\n");
 			}
 		}
-		materials.push_back(terrain_material_rid(m, p_done.images, code));
+		const RID material = terrain_material_rid(m, p_done.images, code);
+		if (material.is_valid() && patch_tiles.is_valid() &&
+				code.find(std::string(render::kTerrainPatchTilesUniform)) != std::string::npos) {
+			rs->material_set_param(material, to_godot(std::string(render::kTerrainPatchTilesUniform)), patch_tiles);
+			rs->material_set_param(material, to_godot(std::string(render::kTerrainPatchGridUniform)), patch_grid);
+			rs->material_set_param(material, to_godot(std::string(render::kTerrainPatchShapeUniform)), patch_shape);
+			rs->material_set_param(material, to_godot(std::string(render::kTerrainPatchLocalXUniform)), local_x);
+			rs->material_set_param(material, to_godot(std::string(render::kTerrainPatchLocalZUniform)), local_z);
+		}
+		materials.push_back(material);
 	}
 	for (size_t s = 0; s < p_done.surface_materials.size(); ++s) {
 		if (p_done.surface_materials[s] < materials.size()) {

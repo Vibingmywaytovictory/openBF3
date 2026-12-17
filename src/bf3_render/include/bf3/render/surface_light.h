@@ -38,6 +38,11 @@ inline constexpr std::string_view kLightMapUvInstance = "bf3_light_map_uv";
 inline constexpr std::string_view kLightMapOffsetInstance = "bf3_light_map_offset";
 inline constexpr std::string_view kLightMapClampInstance = "bf3_light_map_clamp";
 inline constexpr std::string_view kTerrainLightClampGlobal = "bf3_terrain_light_clamp";
+inline constexpr std::string_view kTerrainPatchTilesUniform = "bf3_terrain_patch_tiles";
+inline constexpr std::string_view kTerrainPatchGridUniform = "bf3_terrain_patch_grid";
+inline constexpr std::string_view kTerrainPatchShapeUniform = "bf3_terrain_patch_shape";
+inline constexpr std::string_view kTerrainPatchLocalXUniform = "bf3_terrain_patch_local_x";
+inline constexpr std::string_view kTerrainPatchLocalZUniform = "bf3_terrain_patch_local_z";
 inline constexpr uint32_t kTerrainTileTexels = 3;
 inline constexpr std::string_view kSurfaceLightNormal = "bf3_mapped_normal";
 inline constexpr std::string_view kLightMapLumaBinding = "texture_lightMapIrradianceLumaTexture";
@@ -137,8 +142,17 @@ std::array<float, 4> sample_light_map(const LightMapImage &p_image, float p_u, f
 std::array<float, 4> sample_light_map_clamped(
 		const LightMapImage &p_image, float p_u, float p_v, const std::array<float, 4> &p_clamp);
 
-std::optional<std::array<float, 3>> terrain_light_map_irradiance(
-		const LightMapSet &p_set, const std::vector<LightMapImages> &p_images, float p_x, float p_z, float p_normal_y);
+struct TerrainPatchAxes {
+	std::array<float, 4> local_x{};
+	std::array<float, 4> local_z{};
+};
+
+int32_t terrain_tile_at(const LightMapSet &p_set, float p_x, float p_z);
+std::vector<int16_t> terrain_patch_tiles(const LightMapSet &p_set, const std::array<float, 2> &p_origin,
+		float p_patch, uint32_t p_columns, uint32_t p_rows, const core::level::LevelTransform &p_transform);
+TerrainPatchAxes terrain_patch_local_axes(const core::level::LevelTransform &p_transform);
+std::optional<std::array<float, 3>> terrain_light_map_irradiance(const LightMapSet &p_set,
+		const std::vector<LightMapImages> &p_images, int32_t p_tile, float p_x, float p_z, float p_normal_y);
 
 std::array<float, 2> light_map_uv(const core::res::EnlightenMeshInstance &p_entry, float p_u, float p_v);
 

@@ -166,6 +166,7 @@ struct TerrainLook {
 	uint32_t patch_columns = 0;
 	uint32_t patch_rows = 0;
 	std::vector<uint16_t> patch_material;
+	std::vector<int16_t> patch_tile;
 	std::array<float, 4> height_uv{};
 	std::array<float, 4> height_pixel{};
 	TerrainLookStats stats;
