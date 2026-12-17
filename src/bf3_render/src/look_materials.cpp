@@ -790,7 +790,7 @@ LookResolver::ProgramInfo &LookResolver::program_info(const SurfaceShader &p_sha
 	}
 	const Clock::time_point start = Clock::now();
 	auto info = std::make_unique<ProgramInfo>();
-	// SOURCE: notes R17-EN-lm-decals D1 and TV1, checker-confirmed: a decal keeps the target 3 under it, so its
+	// SOURCE: notes R17-EN-lm-decals D1, D2 and TV1, checker-confirmed: a decal keeps the target 3 under it, so its
 	// translated program is a deferred decal lit by the instance's light map or probe instead of unshaded.
 	info->target = decal ? ProgramTarget::DeferredDecal
 						 : is_transparent(p_shader.surface_type) ? ProgramTarget::Forward : ProgramTarget::Deferred;
@@ -1100,8 +1100,13 @@ void LookResolver::attach_program(LookMaterial &r_out, const SurfaceShader &p_sh
 				: array && info.target == ProgramTarget::DeferredDecal ? core::res::TextureKind::Array2D
 																		 : core::res::TextureKind::Texture2D;
 		if (h == nullptr || h->kind != kind) {
-			r_out.graph_refusal = "texture " + (b.parameter.empty() ? name : b.parameter + " " + name) + " is not a " +
-					(cube ? "cube" : "2D") + " texture";
+			const auto kind_name = [](core::res::TextureKind p_kind) -> const char * {
+				return p_kind == core::res::TextureKind::Cube ? "cube"
+						: p_kind == core::res::TextureKind::Array2D ? "2D array"
+																  : "2D";
+			};
+			r_out.graph_refusal = "texture " + (b.parameter.empty() ? name : b.parameter + " " + name) + " is a " +
+					(h != nullptr ? kind_name(h->kind) : "missing") + " texture, not a " + kind_name(kind) + " texture";
 			return;
 		}
 		srgb |= h->srgb && srgb_views ? uint64_t(1) << i : 0;

@@ -539,7 +539,7 @@ TEST_SUITE("render-programs-unit") {
 		slot.shader = "levels/t/arraypane";
 		const LookMaterial forward = resolver.resolve(slot, "levels/t/arraypane_mesh", LookPrograms::Deferred);
 		CHECK(forward.graph == nullptr);
-		CHECK(forward.graph_refusal.find("is not a 2D texture") != std::string::npos);
+		CHECK(forward.graph_refusal.find("is a 2D array texture, not a 2D texture") != std::string::npos);
 	}
 
 	TEST_CASE("render.programs: a 2D array texture prepares its layers as an array and stays refused as a 2D one") {
