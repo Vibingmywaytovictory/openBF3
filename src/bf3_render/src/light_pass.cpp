@@ -202,14 +202,14 @@ core::Result<LightPassLobe> measure_light_pass(const dxbc::Program &p_program) {
 }
 
 std::string light_pass_head() {
-	return "varying float bf3_smoothness;\nvarying float bf3_specular;\nvarying float bf3_cloud;\nglobal uniform "
-		   "float " +
-			std::string(kSunSpecularScaleGlobal) + ";\nglobal uniform vec3 " + std::string(kHemisphereTopGlobal) +
-			";\nglobal uniform vec3 " + std::string(kHemisphereBottomGlobal) + ";\nglobal uniform vec3 " +
-			std::string(kHemisphereDirectionGlobal) + ";\nglobal uniform sampler2D " +
-			std::string(kCloudTextureGlobal) + ";\nglobal uniform vec4 " + std::string(kCloudScrollGlobal) +
-			";\nglobal uniform vec2 " + std::string(kCloudShapeGlobal) + ";\nglobal uniform vec3 " +
-			std::string(kCloudLightGlobal) + ";\n";
+	return "varying float bf3_smoothness;\nvarying float bf3_specular;\nvarying float bf3_cloud;\nuniform bool " +
+		   std::string(kSubsurfaceUniform) + " = false;\nglobal uniform float " +
+		   std::string(kSunSpecularScaleGlobal) + ";\nglobal uniform vec3 " + std::string(kHemisphereTopGlobal) +
+		   ";\nglobal uniform vec3 " + std::string(kHemisphereBottomGlobal) + ";\nglobal uniform vec3 " +
+		   std::string(kHemisphereDirectionGlobal) + ";\nglobal uniform sampler2D " +
+		   std::string(kCloudTextureGlobal) + ";\nglobal uniform vec4 " + std::string(kCloudScrollGlobal) +
+		   ";\nglobal uniform vec2 " + std::string(kCloudShapeGlobal) + ";\nglobal uniform vec3 " +
+		   std::string(kCloudLightGlobal) + ";\n";
 }
 
 // STAND-IN: Godot's sky reflection stands for the light pass's envmap term, at ROUGHNESS 1 - smoothness and SPECULAR
@@ -223,6 +223,9 @@ std::string light_pass_gloss(std::string_view p_smoothness, std::string_view p_s
 
 // SOURCE: bf3dump programs, DeferredOutdoorLight: Lambert N.L, and specular N.L x pow(N.H, power) x norm x specular x
 // g_keyColor.w, no Fresnel term; notes R5-VG1 3: g_keyColor.w is OutdoorLightComponentData.SunSpecularScale.
+// SOURCE: notes R17-EN-skyvis L5 and its checker: id in (1.5/255, 2.5/255) adds a saturated cubic in signed n . L x
+// g_subParams.rgb x shadow; notes R17-VE-sky-clouds S4 checker: the combined shadow x cloud factor scales this sun term.
+// SOURCE: notes R5-VG1 8: g_subParams.rgb = max(0, SunColor) x SubSurfaceColor; its default is (0.2, 0.1, 0.05).
 // STAND-IN: a point or spot light's specular scale is its Godot specular amount x 0.5.
 // Settle: the local light programs read.
 // STAND-IN: draws with no target 3 term (blended draws, effect particles) keep Godot's ambient.
@@ -237,7 +240,15 @@ std::string light_pass_code() {
 	return "void light() {\n"
 		   "\tfloat n_dot_l = clamp(dot(NORMAL, LIGHT), 0.0, 1.0);\n"
 		   "\tfloat cloud = LIGHT_IS_DIRECTIONAL ? bf3_cloud : 1.0;\n"
-		   "\tDIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * cloud * (n_dot_l / PI);\n" +
+		   "\tDIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * cloud * (n_dot_l / PI);\n"
+		   "\tif (" +
+			std::string(kSubsurfaceUniform) +
+		   " && LIGHT_IS_DIRECTIONAL) {\n"
+		   "\t\tfloat bf3_sub_x = dot(NORMAL, LIGHT);\n"
+		   "\t\tfloat bf3_sub = clamp(((1.14989 * bf3_sub_x - 2.14564) * bf3_sub_x + 0.841609) * bf3_sub_x + "
+		   "0.154141, 0.0, 1.0);\n"
+		   "\t\tDIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * cloud * (bf3_sub / PI) * vec3(0.2, 0.1, 0.05);\n"
+		   "\t}\n" +
 			std::string(lobe) +
 			"\tfloat n_dot_h = clamp(dot(NORMAL, normalize(LIGHT + VIEW)), 0.0, 1.0);\n"
 			"\tfloat scale = LIGHT_IS_DIRECTIONAL ? " +
@@ -251,10 +262,8 @@ std::string light_pass_translucency_head() {
 	return "global uniform vec3 " + std::string(kTranslucencyGlobal) + ";\n";
 }
 
-// SOURCE: notes R5-VG1 7 and R12-VG-leaf L3: albedo x keyColor x TranslucencyAmbient x T, unshadowed, with no N.L or
-// view term, the same on both faces.
-// SOURCE: notes R17-EN-skyvis L6, checker-confirmed: the skyVis trans = 1 pass adds it for leaf pixels, with the
-// amount from target 2 .z, the fixup's copy of target 0 .w.
+// SOURCE: notes R5-VG1 7, R12-VG-leaf L3 and R17-EN-skyvis L6 with its checker: the leaf translucency add is albedo
+// x keyColor x TranslucencyAmbient x T (target 2 .z = target 0 .w), unshadowed, with no N.L or view term.
 std::string light_pass_translucency(std::string_view p_amount) {
 	return "\tEMISSION = ALBEDO * " + std::string(kTranslucencyGlobal) + " * clamp(" + std::string(p_amount) +
 			", 0.0, 1.0);\n";

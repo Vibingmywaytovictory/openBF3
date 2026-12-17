@@ -857,6 +857,9 @@ void LevelUpload::create_materials(double p_deadline_us) {
 						rs->material_set_param(m, to_godot(constants[c].uniform), Vector4(v[0], v[1], v[2], v[3]));
 					}
 				}
+				rs->material_set_param(m, to_godot(std::string(render::kSubsurfaceUniform)),
+						program ? plan.programs[size_t(mp.program)]->translated.subsurface
+								: render::shader_writes_subsurface(mp.slot.shader));
 				rs->material_set_param(m, "albedo_uv", look_uv(mp.albedo_uv));
 				rs->material_set_param(m, "albedo_scale", mp.albedo_scale);
 				rs->material_set_param(m, "normal_uv", look_uv(mp.normal_uv));

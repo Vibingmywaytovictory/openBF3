@@ -152,9 +152,16 @@ struct TranslatedProgram {
 	std::string gloss_refusal;
 	bool translucent = false;
 	std::string translucency_refusal;
+	float lighting_model_id = 0.0f;
+	bool subsurface = false;
 	bool probe = false;
 	bool emissive = false;
 };
+
+// SOURCE: notes R17-EN-skyvis L5 and its checker: a full-surface G-buffer shader's lighting-model id is target 2 .w,
+// and ids in (1.5/255, 2.5/255) take the sun sub-surface add.
+float pixel_lighting_model_id(const dxbc::Program &p_program);
+bool lighting_model_is_subsurface(float p_id);
 
 inline constexpr uint32_t kDxgiR32G32B32A32Float = 2;
 inline constexpr uint32_t kDxgiR16G16B16A16Float = 10;

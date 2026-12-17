@@ -4,6 +4,7 @@
 #include "level_upload.h"
 
 #include "bf3/render/light_pass.h"
+#include "bf3/render/look_materials.h"
 #include "bf3/render/surface_light.h"
 
 #include <godot_cpp/classes/base_material3d.hpp>
@@ -41,6 +42,8 @@ Ref<ShaderMaterial> make_slot_look_material(LookShaders &r_shaders, const render
 	}
 	set_look_params(m->get_rid(), p_slot, albedo.is_valid(), false, std::nullopt, false);
 	m->set_shader_parameter("alpha_cut", p_look.alpha_cut);
+	m->set_shader_parameter(
+			to_godot(std::string(render::kSubsurfaceUniform)), render::shader_writes_subsurface(p_slot.shader));
 	if (p_look.no_specular) {
 		m->set_shader_parameter("specular_value", 0.0f);
 	}

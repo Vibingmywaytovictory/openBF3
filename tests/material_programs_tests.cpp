@@ -132,6 +132,19 @@ std::vector<uint8_t> world_pixel_program(uint32_t p_target = 1, uint32_t p_mask 
 									ins(75, { dst(kOutput, p_target, p_mask), src(kTemp, 0) }) }) } });
 }
 
+std::vector<uint8_t> subsurface_pixel_program() {
+	return container({ { "RDEF", rdef({}, nullptr, {}) },
+			{ "ISGN", signature({ { "SV_Position", 0, 1, 0, 0xF }, { "TEXCOORD", 0, 0, 1, 0xF } }) },
+			{ "OSGN",
+					signature({ { "SV_Target", 0, 0, 0, 0xF }, { "SV_Target", 1, 0, 1, 0xF },
+							{ "SV_Target", 2, 0, 2, 0xF } }) },
+			{ "SHDR",
+					code_chunk(0, 1,
+							{ ins(54, { dst(kOutput, 0, 0xF), src(kInput, 1) }),
+									ins(54, { dst(kOutput, 1, 0xF), src(kInput, 1) }),
+									ins(54, { dst(kOutput, 2, 0xF), imm(0, 0, 0, 2.0f / 255.0f) }) }) } });
+}
+
 std::vector<uint8_t> decal_pixel_program() {
 	return container({ { "RDEF", rdef({ { "texture_Texture", 2, 1 } }, nullptr, {}) },
 			{ "ISGN", signature({ { "SV_Position", 0, 1, 0, 0xF }, { "TEXCOORD", 0, 0, 1, 0xF } }) },
@@ -382,6 +395,51 @@ TEST_SUITE("render-programs-unit") {
 		CHECK(code.find("o0.") == std::string::npos);
 		CHECK(code.find("v1") == std::string::npos);
 		CHECK(code.find("//") == std::string::npos);
+	}
+
+	TEST_CASE("render.programs.unit: the sub-surface lighting-model id comes from target 2 .w and its sun term is "
+			  "scaled by the shadow x cloud factor") {
+		// SOURCE: notes R17-EN-skyvis L5 and its checker: id in (1.5/255, 2.5/255) takes the sub-surface add; notes
+		// R17-VE-sky-clouds S4 checker: the combined shadow x cloud factor scales the sun sub-surface term.
+		bf3::core::Result<dxbc::Program> ps = dxbc::parse(subsurface_pixel_program());
+		REQUIRE(ps.ok());
+		CHECK(pixel_lighting_model_id(*ps) == doctest::Approx(2.0f / 255.0f));
+		CHECK(lighting_model_is_subsurface(pixel_lighting_model_id(*ps)));
+		CHECK_FALSE(lighting_model_is_subsurface(0.0f));
+		CHECK_FALSE(lighting_model_is_subsurface(1.5f / 255.0f));
+		CHECK_FALSE(lighting_model_is_subsurface(4.0f / 255.0f));
+		bf3::core::Result<dxbc::Program> vs = dxbc::parse(world_vertex_program());
+		REQUIRE(vs.ok());
+		const std::vector<uint32_t> formats = { 10 };
+		const std::vector<VertexInputLanes> lanes = { { { { 1, 0 }, { 1, 1 }, { 1, 2 }, { 9, 0 } } } };
+		ProgramRequest request;
+		request.pixel = &*ps;
+		request.vertex = &*vs;
+		request.vertex_formats = formats;
+		request.vertex_lanes = lanes;
+		request.target = ProgramTarget::Deferred;
+		bf3::core::Result<TranslatedProgram> t = translate_program(request);
+		REQUIRE_MESSAGE(t.ok(), (t.ok() ? std::string() : t.error().message));
+		CHECK(t->subsurface);
+		CHECK(t->lighting_model_id == doctest::Approx(2.0f / 255.0f));
+		CHECK(t->code.find("uniform bool " + std::string(kSubsurfaceUniform) + " = false;") != std::string::npos);
+		CHECK(shader_writes_subsurface("shaders/root/characterroot_skin"));
+		CHECK(shader_writes_subsurface("shaders/root/characterroot_eye"));
+		CHECK(shader_writes_subsurface("shaders/root/characterroot_skin_xp4"));
+		CHECK_FALSE(shader_writes_subsurface("shaders/root/characterroot_lod"));
+		CHECK_FALSE(shader_writes_subsurface("shaders/root/characterroot"));
+		const std::string light = light_pass_code();
+		const size_t at = light.find("if (" + std::string(kSubsurfaceUniform) + " && LIGHT_IS_DIRECTIONAL)");
+		REQUIRE(at != std::string::npos);
+		const std::string branch = light.substr(at);
+		CHECK(branch.find("ATTENUATION * cloud") != std::string::npos);
+		CHECK(branch.find("1.14989") != std::string::npos);
+		CHECK(branch.find("- 2.14564") != std::string::npos);
+		CHECK(branch.find("0.841609") != std::string::npos);
+		CHECK(branch.find("0.154141") != std::string::npos);
+		CHECK(branch.find("vec3(0.2, 0.1, 0.05)") != std::string::npos);
+		CHECK(light_pass_translucency("o0.w").find("cloud") == std::string::npos);
+		CHECK(light_pass_translucency("o0.w").find("ATTENUATION") == std::string::npos);
 	}
 
 	TEST_CASE("render.programs.unit: a surface type 4 decal material translates as a deferred decal lit by its "

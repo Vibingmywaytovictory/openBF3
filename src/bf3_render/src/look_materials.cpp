@@ -567,6 +567,12 @@ bool mask_texture(std::string_view p_name) {
 			w.begin(), w.end(), [](const std::string &p_word) { return p_word.find("mask") != std::string::npos; });
 }
 
+bool shader_writes_subsurface(std::string_view p_shader) {
+	const std::string name = to_lower_ascii(p_shader);
+	return name.find("/characterroot_skin") != std::string::npos ||
+			name.find("/characterroot_eye") != std::string::npos;
+}
+
 std::unique_ptr<LookResolver> LookResolver::open(const core::LevelMount &p_mount) {
 	const Clock::time_point start = Clock::now();
 	std::unique_ptr<LookResolver> out(new LookResolver());

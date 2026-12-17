@@ -20,6 +20,7 @@ inline constexpr float kEnvmapMipScale = 10.0f;
 inline constexpr float kLookSpecular = 0.04f;
 inline constexpr std::string_view kSunSpecularScaleGlobal = "bf3_sun_specular_scale";
 inline constexpr std::string_view kTranslucencyGlobal = "bf3_translucency";
+inline constexpr std::string_view kSubsurfaceUniform = "bf3_subsurface";
 inline constexpr std::array<std::string_view, 3> kShProbeGlobals{ "bf3_sh_probe_r", "bf3_sh_probe_g",
 	"bf3_sh_probe_b" };
 inline constexpr std::string_view kHemisphereTopGlobal = "bf3_hemisphere_top";

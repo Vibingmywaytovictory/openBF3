@@ -200,5 +200,8 @@ std::optional<NameRole> suffix_role(std::string_view p_name);
 std::optional<NameRole> graph_role(std::string_view p_name);
 bool placeholder_texture(std::string_view p_name);
 bool mask_texture(std::string_view p_name);
+// SOURCE: bf3dump on the MP_007 and XP4_FD shader databases: the characterroot_skin and characterroot_eye programs
+// write target 2 .w = 2/255 (the sub-surface lighting-model id); characterroot and characterroot_lod write 0.
+bool shader_writes_subsurface(std::string_view p_shader);
 
 }

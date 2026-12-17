@@ -17,6 +17,30 @@
 
 namespace bf3::render {
 
+float pixel_lighting_model_id(const dxbc::Program &p_program) {
+	for (size_t i = p_program.code.size(); i-- > 0;) {
+		const dxbc::Instruction &ins = p_program.code[i];
+		if (ins.operands.empty() || !ins.operands[0].is(dxbc::OperandType::Output) ||
+				ins.operands[0].index[0] != 2 || ((ins.operands[0].write_mask() >> 3) & 1u) == 0) {
+			continue;
+		}
+		if (!ins.is(dxbc::Op::Mov) || ins.operands.size() < 2 ||
+				!ins.operands[1].is(dxbc::OperandType::Immediate32) || ins.operands[1].negate) {
+			return 0.0f;
+		}
+		const dxbc::Operand &s = ins.operands[1];
+		const uint32_t bits = s.imm[s.components == 1 ? 0 : 3];
+		float out = 0.0f;
+		std::memcpy(&out, &bits, sizeof out);
+		return out;
+	}
+	return 0.0f;
+}
+
+bool lighting_model_is_subsurface(float p_id) {
+	return p_id > 1.5f / 255.0f && p_id < 2.5f / 255.0f;
+}
+
 namespace {
 
 using dxbc::Instruction;
@@ -1593,6 +1617,8 @@ public:
 		out_.gloss = gloss_;
 		out_.emissive = emissive();
 		out_.translucent = translucent_;
+		out_.lighting_model_id = request_.pixel != nullptr ? pixel_lighting_model_id(*request_.pixel) : 0.0f;
+		out_.subsurface = lighting_model_is_subsurface(out_.lighting_model_id);
 		out_.probe = probe_;
 		return out_;
 	}
