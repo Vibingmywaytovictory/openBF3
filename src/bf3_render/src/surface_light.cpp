@@ -605,13 +605,12 @@ std::string terrain_light_fragment(std::string_view p_world_normal) {
 		   "\tbool bf3_tl_hit = bf3_tl_tile >= 0;\n"
 		   "\tvec3 bf3_tl_e = vec3(0.0);\n"
 		   "\tif (bf3_tl_hit) {\n"
-		   "\t\tivec2 bf3_tl_i = ivec2(bf3_tl_tile);\n"
 		   "\t\tvec4 box = texelFetch(" +
-			std::string(kTerrainTilesGlobal) + ", ivec2(0, bf3_tl_i), 0);\n"
+			std::string(kTerrainTilesGlobal) + ", ivec2(0, bf3_tl_tile), 0);\n"
 		   "\t\tvec4 t = texelFetch(" +
-			std::string(kTerrainTilesGlobal) + ", ivec2(1, bf3_tl_i), 0);\n"
+			std::string(kTerrainTilesGlobal) + ", ivec2(1, bf3_tl_tile), 0);\n"
 		   "\t\tvec2 o = texelFetch(" +
-			std::string(kTerrainTilesGlobal) + ", ivec2(2, bf3_tl_i), 0).xy;\n"
+			std::string(kTerrainTilesGlobal) + ", ivec2(2, bf3_tl_tile), 0).xy;\n"
 		   "\t\tvec2 ab = (bf3_tl_p.xz - box.xy) / (box.zw - box.xy);\n"
 		   "\t\tvec2 bf3_tl_uv = clamp(vec2(dot(t.xy, ab), dot(t.zw, ab)) + o, " +
 			std::string(kTerrainLightClampGlobal) + ".xy, " + std::string(kTerrainLightClampGlobal) + ".zw);\n"

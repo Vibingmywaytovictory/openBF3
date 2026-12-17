@@ -483,7 +483,7 @@ TEST_SUITE("render-terrain-light-unit") {
 		CHECK(code.find(std::string("texelFetch(") + std::string(kTerrainPatchTilesUniform) + ", bf3_tl_ij, 0)") !=
 				std::string::npos);
 		CHECK(code.find("for (int i = 0; i <") == std::string::npos);
-		CHECK(code.find(std::string(kTerrainTilesGlobal) + ", ivec2(0, bf3_tl_i)") != std::string::npos);
+		CHECK(code.find(std::string(kTerrainTilesGlobal) + ", ivec2(0, bf3_tl_tile)") != std::string::npos);
 		CHECK(code.find("IRRADIANCE = vec4(bf3_target3(bf3_tl_e) * bf3_tl_on, max(bf3_tl_on, " +
 					  std::string(kSkyVisibilityPassGlobal) + "));") != std::string::npos);
 		CHECK(replaces_sky_ambient(code));
