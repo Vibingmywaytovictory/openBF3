@@ -8,6 +8,7 @@
 #include "bf3/core/util/text.h"
 #include "bf3/render/dxbc.h"
 #include "bf3/render/shader_database.h"
+#include "bf3/render/sky_visibility.h"
 #include "bf3/render/surface_light.h"
 #include "bf3/render/terrain_page.h"
 #include "bf3/render/terrain_program.h"
@@ -405,7 +406,7 @@ core::Result<std::string> terrain_shader_code(
 	}
 	std::string code = std::move(*head) + light_pass_head() + surface_light_head();
 	code += detail->functions;
-	code += "void fragment() {\nvec4 v1 = vec4(UV.x, UV.y, 0.0, 0.0);\n";
+	code += "void fragment() {\n" + light_pass_cloud() + "vec4 v1 = vec4(UV.x, UV.y, 0.0, 0.0);\n";
 	code += terrain_shader_locals(p_translation, p_material);
 	code += detail->body;
 	// INFERRED: the combination's colour is (o0.y, o0.z, o2.x) and its world normal (o0.x, o1.z, o1.x) x 2 - 1, as the
@@ -417,7 +418,8 @@ core::Result<std::string> terrain_shader_code(
 	const std::string specular = terrain_lane_code(p_material.surface.specular, {});
 	code += light_pass_gloss(terrain_lane_code(p_material.surface.smoothness, {}),
 					terrain_page_camera() + " ? 0.0 : " + specular + " * " + specular) +
-			light_pass_hemisphere() + light_pass_cloud() + "}\n" + light_pass_code();
+			terrain_sky_envmap_radiance("(MODEL_MATRIX * vec4(terrain_normal, 0.0)).xyz") +
+			light_pass_hemisphere() + light_pass_envmap_no_sun() + "}\n" + light_pass_code(true);
 	return code;
 }
 

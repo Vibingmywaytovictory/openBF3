@@ -5,6 +5,7 @@
 #include "bf3/render/dxbc.h"
 #include "bf3/render/light_pass.h"
 #include "bf3/render/shader_database.h"
+#include "bf3/render/sky_visibility.h"
 #include "bf3/render/surface_light.h"
 #include "bf3/render/terrain_page.h"
 #include "bf3/render/terrain_program.h"
@@ -280,7 +281,7 @@ core::Result<std::string> terrain_decal_shader_code(
 			"BINORMAL = normalize((MODELVIEW_MATRIX * vec4(BINORMAL, 0.0)).xyz);\n}\n";
 	// INFERRED: v1 is the mask, v2 the terrain-local xz with z 0.9 and v3 the uv, as the decal vertex program passes them.
 	// Settle: that vertex program translated.
-	code += "void fragment() {\nvec4 v1 = COLOR;\nvec4 v2 = vec4(UV2.x, UV2.y, 0.9, 0.0);\nvec4 v3 = vec4(UV.x, UV.y, "
+	code += "void fragment() {\n" + light_pass_cloud() + "vec4 v1 = COLOR;\nvec4 v2 = vec4(UV2.x, UV2.y, 0.9, 0.0);\nvec4 v3 = vec4(UV.x, UV.y, "
 			"0.0, 0.0);\n";
 	code += terrain_shader_locals(p_translation, p_material);
 	code += p_translation.body;
@@ -295,7 +296,8 @@ core::Result<std::string> terrain_decal_shader_code(
 	const std::string specular = terrain_lane_code(p_material.surface.specular, "decal_cover");
 	code += light_pass_gloss(terrain_lane_code(p_material.surface.smoothness, "decal_cover"),
 					terrain_page_camera() + " ? 0.0 : " + specular + " * " + specular) +
-			light_pass_hemisphere() + light_pass_cloud() + "}\n" + light_pass_code();
+			terrain_sky_envmap_radiance("(MODEL_MATRIX * vec4(decal_normal, 0.0)).xyz") +
+			light_pass_hemisphere() + light_pass_envmap_no_sun() + "}\n" + light_pass_code(true);
 	return code;
 }
 

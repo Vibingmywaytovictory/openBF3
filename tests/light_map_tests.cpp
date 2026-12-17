@@ -8,6 +8,7 @@
 #include "bf3/render/edge_light_map.h"
 #include "bf3/render/light_pass.h"
 #include "bf3/render/light_probe.h"
+#include "bf3/render/shader_translate.h"
 #include "bf3/render/sky_visibility.h"
 #include "bf3/render/surface_light.h"
 #include "test_support.h"
@@ -397,10 +398,67 @@ TEST_SUITE("render-sky-visibility-unit") {
 		CHECK(surface.find("bf3_sl_own ? " + std::string(kObjectProbeSkyInstance) + " : " +
 					  std::string(kShProbeSkyGlobal) + ", bf3_sl_n1)") != std::string::npos);
 		const std::string radiance = sky_visibility_radiance("v", "e", "n", "k");
-		CHECK(radiance.find("RADIANCE = vec4((e + " + std::string(kEnvmapParamsGlobal) + ".y) * ") !=
-				std::string::npos);
-		CHECK(radiance.find("1.0 - bf3_sv_p);") != std::string::npos);
+		CHECK(radiance.find("RADIANCE = vec4(0.0, 0.0, 0.0, 1.0);") != std::string::npos);
+		CHECK(radiance.find("bf3_env_sky = vec3(bf3_specular) * (bf3_sv_p * " +
+					  std::string(kSkyEnvmapScaleGlobal) + ") * bf3_sv_sky;") != std::string::npos);
+		CHECK(radiance.find("bf3_env_custom = vec3(bf3_specular) * ((1.0 - bf3_sv_p) * (e + " +
+					  std::string(kEnvmapParamsGlobal) + ".y) * " + std::string(kEnvmapParamsGlobal) +
+					  ".x * bf3_sv_ch);") != std::string::npos);
+		CHECK(radiance.find("bf3_env_sky = vec3(bf3_specular) * " + std::string(kSkyEnvmapScaleGlobal) +
+					  " * bf3_sv_sky;") != std::string::npos);
 		CHECK(radiance.find(std::string(kSkyVisibilityPassGlobal) + " > 0.5") != std::string::npos);
+		// SOURCE: notes R18-EN-skyenvmap TV3: stored v = 92/255, p = 0.81555; sh = 0.5 and cloud factor 0.4 give
+		// f = 0.2 + 0.8 x 0.2 = 0.36 and weight p x f = 0.29360; cloud factor 1 gives f = 0.6 and 0.48933.
+		const float v92 = target2_store(0.3597f);
+		const SkyEnvmapWeights cloudy = sky_envmap_weights(v92, 0.5f, mp007, 0.4f);
+		CHECK(cloudy.sky == doctest::Approx(0.29360f * 4.0f).epsilon(2e-5));
+		CHECK(cloudy.custom == doctest::Approx(0.18445f).epsilon(1e-4));
+		CHECK(sky_envmap_weights(v92, 0.5f, mp007).sky == doctest::Approx(0.48933f * 4.0f).epsilon(2e-5));
+		const SkyEnvmapWeights terrain = sky_envmap_weights(1.0f, 0.5f, mp007, 0.4f);
+		CHECK(terrain.sky == doctest::Approx(0.36f * 4.0f).epsilon(2e-5));
+		CHECK(terrain.custom == 0.0f);
+		// SOURCE: notes R18-EN-skyenvmap TV4: XP2_Skybar's SkyEnvmapShadowScale 2.0 gives f = 1.8 unclamped; with
+		// p = 0.5 the sky weight is 0.9, and without skyVis f x inv scale carries no p or custom remainder.
+		EnvmapParams skybar = mp007;
+		skybar.shadow_scale = 2.0f;
+		skybar.exponent = 1.0f;
+		skybar.envmap_8bit_scale = 1.0f;
+		CHECK(sky_envmap_shadow_factor(0.5f, 0.4f, 2.0f) == doctest::Approx(1.8f).epsilon(1e-6));
+		CHECK(sky_envmap_weights(0.5f, 0.5f, skybar, 0.4f).sky == doctest::Approx(0.9f).epsilon(1e-6));
+		CHECK(sky_envmap_skyvis0_weight(0.5f, 0.4f, skybar) == doctest::Approx(1.8f).epsilon(1e-6));
+		CHECK(sky_envmap_inv_scale(0.25f) == 4.0f);
+		// SOURCE: notes R18-EN-skyenvmap TV7 and E4.4: the custom envmap binds only with Enlighten active,
+		// CustomEnvmapEnable and a named texture.
+		CHECK(custom_envmap_bindable(true, true, true));
+		CHECK(!custom_envmap_bindable(false, true, true));
+		CHECK(!custom_envmap_bindable(true, false, true));
+		CHECK(!custom_envmap_bindable(true, true, false));
+		// SOURCE: notes R18-EN-skyenvmap TV1 and TV2: the cube's size, format and mip descriptor and the capture
+		// cadence: all six faces in the first update, then none until the settings setter runs.
+		const SkyEnvmapDesc d128 = sky_envmap_desc(128, true);
+		CHECK(d128.size == 128);
+		CHECK(!d128.half_float);
+		CHECK(d128.mip_descriptor == 7);
+		const SkyEnvmapDesc d200 = sky_envmap_desc(200, false);
+		CHECK(d200.size == 256);
+		CHECK(d200.half_float);
+		CHECK(d200.mip_descriptor == 8);
+		CHECK(sky_envmap_desc(0, true).size == 0);
+		SkyEnvmapUpdater updater;
+		updater.settings_changed();
+		bool mip = false;
+		CHECK(updater.update(&mip) == 6);
+		CHECK(mip);
+		CHECK(updater.next_face == 0);
+		CHECK(!updater.force);
+		CHECK(updater.counter == 0);
+		CHECK(updater.update(&mip) == 0);
+		CHECK(!mip);
+		updater.force_update_enable = true;
+		CHECK(updater.update(&mip) == 0);
+		updater.force_update_enable = false;
+		updater.settings_changed();
+		CHECK(updater.update(&mip) == 6);
 	}
 }
 

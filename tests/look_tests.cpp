@@ -1970,12 +1970,28 @@ TEST_SUITE("render-look-unit") {
 	}
 
 	TEST_CASE("render.look.unit: cloud shadows run on the blended flag and texture and shape the texel") {
-		// SOURCE: notes R17-VE-sky-clouds TV5: MP_007 (coverage 0.198, exponent 3) and Metro subway_02 (0.757, 1.5).
-		CHECK(near(look_cloud_factor(0.5f, 0.198f, 3.0f), 0.340f, 1e-3f));
-		CHECK(near(look_cloud_factor(0.0f, 0.198f, 3.0f), 0.00776f, 1e-4f));
-		CHECK(look_cloud_factor(0.802f, 0.198f, 3.0f) == 1.0f);
-		CHECK(look_cloud_factor(0.95f, 0.198f, 3.0f) == 1.0f);
-		CHECK(near(look_cloud_factor(0.1f, 0.757f, 1.5f), 0.793f, 1e-3f));
+		// SOURCE: notes R18-EN-clouds TV1-TV3 and its checker: s = saturate(texel + 1 - Coverage)^Exponent.
+		CHECK(near(look_cloud_factor(0.0f, 0.198f, 3.0f), 0.51585f, 1e-4f));
+		CHECK(near(look_cloud_factor(0.1f, 0.198f, 3.0f), 0.73387f, 1e-4f));
+		CHECK(near(look_cloud_factor(0.198f, 0.198f, 3.0f), 1.0f));
+		CHECK(near(look_cloud_factor(0.95f, 0.198f, 3.0f), 1.0f));
+		CHECK(near(look_cloud_factor(0.1f, 0.757f, 1.5f), 0.20088f, 1e-4f));
+		CHECK(near(look_cloud_factor(0.0f, 0.4f, 10.0f), 0.00605f, 1e-5f));
+		CHECK(near(look_cloud_factor(0.2f, 0.4f, 10.0f), 0.10737f, 1e-4f));
+		// SOURCE: notes R18-EN-clouds TV1, TV2: O = (fmod(c + v t + 0.5 a, a)) / a and S = 1 / a.
+		const std::array<float, 3> o0 = look_cloud_offset_scale(1200.0f, { 6.0f, 6.0f }, { 0.0f, 0.0f, 0.0f }, 0.0);
+		CHECK(near(o0[0], 0.5f, 1e-6f));
+		CHECK(near(o0[1], 0.5f, 1e-6f));
+		CHECK(near(o0[2], 1.0f / 1200.0f, 1e-9f));
+		const std::array<float, 3> o10 = look_cloud_offset_scale(1200.0f, { 6.0f, 6.0f }, { 0.0f, 0.0f, 0.0f }, 10.0);
+		CHECK(near(o10[0], 0.55f, 1e-6f));
+		CHECK(near(o10[1], 0.55f, 1e-6f));
+		const std::array<float, 3> oc =
+				look_cloud_offset_scale(1200.0f, { 6.0f, 6.0f }, { 300.0f, 0.0f, -450.0f }, 0.0);
+		CHECK(near(oc[0], 0.75f, 1e-6f));
+		CHECK(near(oc[1], 0.125f, 1e-6f));
+		const std::array<float, 3> os = look_cloud_offset_scale(500.0f, { 2.0f, 2.0f }, { 0.0f, 0.0f, 0.0f }, 0.0);
+		CHECK(near(os[2], 0.002f, 1e-7f));
 		LookFrame f;
 		f.sun_direction = { 0.0f, -1.0f, 0.0f };
 		f.cloud_shadow.enable = true;
@@ -1984,17 +2000,93 @@ TEST_SUITE("render-look-unit") {
 		f.cloud_shadow.speed = { 6.0f, 6.0f };
 		f.cloud_shadow.coverage = 0.198f;
 		f.cloud_shadow.exponent = 3.0f;
-		const LookCloudPass on = look_cloud_pass(f);
+		const LookCloudPass on = look_cloud_pass(f, { 0.0f, 100.0f, 0.0f }, 10.0);
 		CHECK(on.on);
-		CHECK(near(on.scroll[2], 1.0f / 1200.0f));
-		CHECK(near(on.scroll[0], 6.0f));
-		CHECK(near(on.shape[0], 0.198f));
+		CHECK(near(on.offset_scale[2], 1.0f / 1200.0f));
+		CHECK(near(on.offset_scale[0], 0.55f, 1e-5f));
+		CHECK(near(on.offset_scale[1], 0.55f, 1e-5f));
+		CHECK(near(on.coverage_exponent[0], 0.802f, 1e-6f));
+		CHECK(near(on.coverage_exponent[1], 3.0f));
 		CHECK(near(on.light[1], 1.0f));
+		// SOURCE: notes R18-EN-clouds TV5: P = (10, 2, 5), camera y 100, L = (0.5, 0.6, -0.5), size 1200,
+		// O = (0.55, 0.55) gives uv (0.600833, 0.511667).
+		LookCloudPass tv5 = on;
+		tv5.offset_scale = { 0.55f, 0.55f, 1.0f / 1200.0f };
+		const std::array<float, 2> uv =
+				look_cloud_shadow_uv({ 10.0f, 2.0f, 5.0f }, 100.0f, { 0.5f, 0.6f, -0.5f }, tv5);
+		CHECK(near(uv[0], 0.600833f, 1e-5f));
+		CHECK(near(uv[1], 0.511667f, 1e-5f));
 		f.cloud_shadow.texture.clear();
-		CHECK(!look_cloud_pass(f).on);
+		CHECK(!look_cloud_pass(f, {}, 0.0).on);
 		f.cloud_shadow.texture = "textures/sky/cloudprojection";
 		f.cloud_shadow.enable = false;
-		CHECK(!look_cloud_pass(f).on);
+		CHECK(!look_cloud_pass(f, {}, 0.0).on);
+	}
+
+	TEST_CASE("render.look.unit: cloud layer transforms, gradient and panoramic UVs") {
+		// SOURCE: notes R18-EN-clouds TV6-TT9 and its checker: M = R(Rotation) T(Speed t) R(WindDirection) S(s).
+		LookCloudLayer synthetic;
+		synthetic.tile = 1.0f;
+		synthetic.altitude = 1.0f;
+		synthetic.speed = 1.0f;
+		synthetic.rotation = 90.0f;
+		const std::array<float, 2> tv6 = look_cloud_layer_uv(synthetic, 0.0f, 1.0, 0.2f, 0.1f);
+		CHECK(near(tv6[0], 0.1f, 1e-5f));
+		CHECK(near(tv6[1], -1.2f, 1e-5f));
+		synthetic.rotation = 0.0f;
+		synthetic.speed = 0.0f;
+		const std::array<float, 2> tv7 = look_cloud_layer_uv(synthetic, 90.0f, 0.0, 0.2f, 0.1f);
+		CHECK(near(tv7[0], 0.1f, 1e-5f));
+		CHECK(near(tv7[1], -0.2f, 1e-5f));
+		LookCloudLayer skybar1;
+		skybar1.rotation = 124.364f;
+		skybar1.tile = 0.16f;
+		skybar1.altitude = 100000.0f;
+		skybar1.speed = 0.004f;
+		const std::array<float, 2> tv8a = look_cloud_layer_uv(skybar1, 202.5f, 10.0, 10.0f, 5.0f);
+		CHECK(near(tv8a[0], -0.0225689f, 2e-5f));
+		CHECK(near(tv8a[1], -0.0330033f, 2e-5f));
+		LookCloudLayer skybar2;
+		skybar2.rotation = 128.727f;
+		skybar2.tile = 0.1f;
+		skybar2.altitude = 1000.0f;
+		skybar2.speed = 0.004f;
+		const std::array<float, 2> tv8b = look_cloud_layer_uv(skybar2, 202.5f, 10.0, 10.0f, 5.0f);
+		CHECK(near(tv8b[0], -0.0243886f, 2e-5f));
+		CHECK(near(tv8b[1], -0.0302858f, 2e-5f));
+		LookCloudLayer mp001;
+		mp001.rotation = 148.475f;
+		mp001.tile = 0.1f;
+		mp001.altitude = 300.0f;
+		mp001.speed = -0.005f;
+		const std::array<float, 2> tv9 = look_cloud_layer_uv(mp001, 37.593f, 10.0, 10.0f, 5.0f);
+		CHECK(near(tv9[0], 0.0391298f, 2e-5f));
+		CHECK(near(tv9[1], 0.0248386f, 2e-5f));
+		// SOURCE: notes R18-EN-clouds C2.7, C3.1 and its checker: gradient at (azimuth + PanoramicRotation,
+		// 1 - acos LUT); panorama and mask UV from the ranges and the doubled elevation input.
+		const std::array<float, 2> grad = look_sky_gradient_uv(0.25f, 0.5f, 0.25f);
+		CHECK(near(grad[0], 0.75f, 1e-6f));
+		CHECK(near(grad[1], 0.75f, 1e-6f));
+		const std::array<float, 4> ranges = look_sky_uv_ranges(-0.25f, 0.75f, 0.1f, 0.9f);
+		CHECK(near(ranges[0], 1.0f, 1e-6f));
+		CHECK(near(ranges[1], -0.25f, 1e-6f));
+		CHECK(near(ranges[2], 0.8f, 1e-6f));
+		CHECK(near(ranges[3], 0.1f, 1e-6f));
+		const std::array<float, 2> pano = look_sky_panorama_uv(0.25f, 0.75f, 0.5f, 2.0f, ranges);
+		CHECK(near(pano[0], 1.0f, 1e-5f));
+		CHECK(near(pano[1], 0.5f, 1e-5f));
+		LookFrame f;
+		f.uv_min_x = -0.25f;
+		f.uv_max_x = 0.75f;
+		f.uv_min_y = 0.1f;
+		f.uv_max_y = 0.9f;
+		f.panoramic_tile = 2.0f;
+		const LookSkyPass pass = look_sky_pass(f);
+		CHECK(near(pass.uv_ranges[0], 1.0f, 1e-6f));
+		CHECK(near(pass.uv_ranges[1], -0.25f, 1e-6f));
+		CHECK(near(pass.uv_ranges[2], 0.8f, 1e-6f));
+		CHECK(near(pass.uv_ranges[3], 0.1f, 1e-6f));
+		CHECK(near(pass.tile_factor, 2.0f));
 	}
 
 	TEST_CASE("render.look.unit: the sky's sun disc and cloud layers") {
@@ -2363,16 +2455,16 @@ TEST_SUITE("render-look") {
 		CHECK(near(inside.dynamic_ao.hbao_contrast, 0.3f));
 		CHECK(near(inside.dynamic_ao.hbao_power, 5.0f));
 		CHECK(near(look_ao(inside).footprint, 0.05f));
-		// SOURCE: notes R17-VE-sky-clouds TV6 and its checker: park_01's cloud shadows (cloudprojection, 0.4, 10,
+		// SOURCE: notes R18-EN-clouds TV3 and its checker: park_01's cloud shadows (cloudprojection, 0.4, 10,
 		// 200 m) are off inside city_01 and in its band, which take its CloudShadowEnable false and its empty texture.
-		const LookCloudPass park_cloud = look_cloud_pass(park);
+		const LookCloudPass park_cloud = look_cloud_pass(park, {}, 0.0);
 		CHECK(park_cloud.on);
 		CHECK(park_cloud.texture == "textures/sky/cloudprojection");
-		CHECK(near(park_cloud.shape[0], 0.4f));
-		CHECK(near(park_cloud.shape[1], 10.0f));
-		CHECK(near(park_cloud.scroll[2], 1.0f / 200.0f));
-		CHECK(!look_cloud_pass(inside).on);
-		CHECK(!look_cloud_pass(edge).on);
+		CHECK(near(park_cloud.coverage_exponent[0], 0.6f));
+		CHECK(near(park_cloud.coverage_exponent[1], 10.0f));
+		CHECK(near(park_cloud.offset_scale[2], 1.0f / 200.0f));
+		CHECK(!look_cloud_pass(inside, {}, 0.0).on);
+		CHECK(!look_cloud_pass(edge, {}, 0.0).on);
 		CHECK(inside.cloud_shadow.texture.empty());
 		// SOURCE: notes R17-VE-sky-clouds TV1: Metro's sun disc is SunSize 0.007 at SunScale 1; no layer is drawn
 		// (layer 1 at AlphaMul 0, layer 2 without a texture).
@@ -2440,14 +2532,14 @@ TEST_SUITE("render-look") {
 		const LookFrame station = look_frame(*env, subway_02->volume.centre());
 		std::printf("render.look Metro subway_02 centre weight %.3f, sun x %.3f\n",
 				double(look_area_weight(*subway_02, subway_02->volume.centre())), double(station.sun_energy));
-		// SOURCE: notes R17-VE-sky-clouds TV6: inside subway_02 cloud shadows are on again (0.757, 1.5, 500 m) with
-		// the sun at (0, 0, 0).
+		// SOURCE: notes R18-EN-clouds TV2: inside subway_02 cloud shadows are on again (0.757, 1.5, 500 m, C =
+		// 1 - 0.757) with the sun at (0, 0, 0).
 		REQUIRE(look_area_weight(*subway_02, subway_02->volume.centre()) == 1.0f);
-		const LookCloudPass station_cloud = look_cloud_pass(station);
+		const LookCloudPass station_cloud = look_cloud_pass(station, {}, 0.0);
 		CHECK(station_cloud.on);
-		CHECK(near(station_cloud.shape[0], 0.757f));
-		CHECK(near(station_cloud.shape[1], 1.5f));
-		CHECK(near(station_cloud.scroll[2], 1.0f / 500.0f));
+		CHECK(near(station_cloud.coverage_exponent[0], 0.243f));
+		CHECK(near(station_cloud.coverage_exponent[1], 1.5f));
+		CHECK(near(station_cloud.offset_scale[2], 1.0f / 500.0f));
 		CHECK(station.sun_energy == 0.0f);
 		const std::optional<size_t> showroom =
 				look_logic_index(*env, "levels/frontend/lighting/visualenvironment_frontendcustomize");
@@ -3147,9 +3239,9 @@ TEST_SUITE("render-level-gloss") {
 	}
 
 
-	// SOURCE: notes R17-VE-blend R4 c and its checker: water samples the Sky.StaticEnvmapTexture of the last visible
-	// VE through one shared global sampler and takes StaticEnvmapScale from the blend; the plan binds neither per area.
-	TEST_CASE("render.look: Metro's water samples the per-area sky envmap through the shared global") {
+	// SOURCE: notes R18-EN-skyenvmap E3.1-E3.3 and C12: the forward water program samples the runtime sky envmap
+	// global and its inverse 8-bit scale; the blended StaticEnvmapTexture is composited into that cube.
+	TEST_CASE("render.look: Metro's water samples the runtime sky envmap through the shared global") {
 		InstallReader reader;
 		if (!reader.locate({})) {
 			bf3::test::skip_install_case(reader.describe().c_str());

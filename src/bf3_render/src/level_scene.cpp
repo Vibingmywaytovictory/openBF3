@@ -1128,8 +1128,8 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 			bind_engine_globals(plan, base);
 			const auto sky_texture = [&](const std::string &p_name) { return p_name.empty() ? -1 : int32_t(builder.texture(p_name, TextureRole::Color)); };
 			std::map<std::string, bool> envmap_srgb;
-			// INFERRED: the light pass's custom envmap is SkyComponentData.CustomEnvmapTexture (notes R17-EN-skyvis C).
-			// Settle: the caller's argument to the custom-envmap bind traced.
+			// SOURCE: notes R18-EN-skyenvmap E4.4 and its checker: g_customEnvmap is the blended VE's
+			// SkyComponentData.CustomEnvmapTexture; the sRGB view for a flagged DXT5 cube is Not found. Settle: that read.
 			if (!base.custom_envmap.empty()) {
 				plan.custom_envmap = plan_terrain_texture(
 						*p_options.mount, 0, base.custom_envmap,
@@ -1179,8 +1179,9 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 					look_texture(p_state.panorama_alpha, TextureRole::Color);
 					look_texture(p_state.gradient, TextureRole::Color);
 					// SOURCE: notes R17-VE-blend R4 c and its checker: the Sky's StaticEnvmapTexture is taken from
-					// the last visible VE with a Sky component, so water follows the blended take.
+					// the last visible VE with a Sky component, so the captured envmap follows the blended take.
 					look_texture(p_state.static_envmap, TextureRole::Color);
+					look_texture(p_state.custom_envmap, TextureRole::Color);
 				}
 				look_texture(p_state.cloud_shadow.texture, TextureRole::Data);
 				look_texture(p_state.sky_clouds.mask, TextureRole::Data);

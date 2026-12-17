@@ -2,6 +2,7 @@
 
 #include "bf3/render/level_scene.h"
 #include "bf3/render/light_pass.h"
+#include "bf3/render/sky_visibility.h"
 #include "bf3/render/surface_light.h"
 
 #include <string>
@@ -81,7 +82,7 @@ vec2 look_uv(int p_set, float p_scale, vec2 p_uv0, vec2 p_uv1) {
 	return p_uv0 * p_scale;
 }
 void fragment() {
-	vec4 c = has_albedo ? texture(albedo_tex, look_uv(albedo_uv, albedo_scale, UV, UV2)) : vec4(1.0);
+)" + light_pass_cloud() + R"(	vec4 c = has_albedo ? texture(albedo_tex, look_uv(albedo_uv, albedo_scale, UV, UV2)) : vec4(1.0);
 	ALBEDO = c.rgb * albedo_tint;
 )" + light_pass_gloss("1.0 - roughness_value", "specular_value") +
 			"\tEMISSION = emission_value;\n";
@@ -103,7 +104,8 @@ void fragment() {
 	if (target3) {
 		code += surface_light_fragment(kSurfaceLightNormal, p_surface_light, kLookLightMapVariant, p_object_probe);
 	}
-	code += light_pass_hemisphere() + light_pass_cloud() + "}\n" + light_pass_code();
+	code += light_pass_hemisphere() + (target3 ? light_pass_envmap_no_sun() : std::string()) + "}\n" +
+			light_pass_code(target3);
 	return code;
 }
 

@@ -168,7 +168,8 @@ struct LookEnvState {
 	// Settle: the engine defaults of those fields read.
 	float custom_envmap_scale = 1.0f, custom_envmap_ambient = 0.0f, sky_visibility_exponent = 1.0f;
 	float sky_envmap_8bit_scale = 1.0f, sky_envmap_shadow_scale = 1.0f;
-	float sky_brightness = 1.0f, sky_rotation = 0.0f, uv_min_y = 0.0f, uv_max_y = 1.0f;
+	float sky_brightness = 1.0f, sky_rotation = 0.0f, uv_min_x = 0.0f, uv_max_x = 1.0f, uv_min_y = 0.0f,
+			uv_max_y = 1.0f, panoramic_tile = 1.0f;
 	LookSkyClouds sky_clouds;
 	LookVec3 horizon{ 0.5f, 0.55f, 0.6f };
 	bool horizon_decoded = false;
@@ -301,9 +302,10 @@ struct LookFrame {
 	LookVec3 hemisphere_top{}, hemisphere_bottom{}, hemisphere_direction{ 0.0f, 1.0f, 0.0f };
 	LookVec3 ambient_up{}, ambient_horizon{}, ambient_down{};
 	LookSkyLobe sun_lobe, back_lobe;
-	float sky_brightness = 1.0f, sky_rotation = 0.0f, uv_min_y = 0.0f, uv_max_y = 1.0f;
+	float sky_brightness = 1.0f, sky_rotation = 0.0f, uv_min_x = 0.0f, uv_max_x = 1.0f, uv_min_y = 0.0f,
+			uv_max_y = 1.0f, panoramic_tile = 1.0f;
 	std::array<std::string, 3> sky_textures;
-	std::string static_envmap;
+	std::string static_envmap, custom_envmap;
 	float static_envmap_scale = 1.0f;
 	LookVec3 horizon{};
 	// STAND-IN: unit scales, zero ambient and exponent 1 where a level has no SkyComponentData or OutdoorLight data.
@@ -385,16 +387,38 @@ struct LookAo {
 
 LookAo look_ao(const LookFrame &p_frame);
 
+// SOURCE: notes R18-EN-clouds C1.3, C1.4 and its checker: g_cloudOffsetAndScale = (O.x, O.y, S, 0) and
+// g_cloudCoverageAndExponent = (1 - CloudShadowCoverage, CloudShadowExponent, 0, 0); light is toward the sun.
 struct LookCloudPass {
 	bool on = false;
 	std::string texture;
-	std::array<float, 4> scroll{};
-	std::array<float, 2> shape{};
+	std::array<float, 3> offset_scale{};
+	std::array<float, 2> coverage_exponent{};
 	LookVec3 light{};
 };
 
-LookCloudPass look_cloud_pass(const LookFrame &p_frame);
+// SOURCE: notes R18-EN-clouds C1.3 and its checker: S = 1 / a, O.x = fmod(c.x + v.x t + 0.5 a, a) / a, O.y =
+// fmod(c.z + v.y t + 0.5 a, a) / a, with a = CloudShadowSize, v = CloudShadowSpeed and t the frame time in seconds.
+std::array<float, 3> look_cloud_offset_scale(
+		float p_size, const std::array<float, 2> &p_speed, const LookVec3 &p_camera, double p_time);
+// SOURCE: notes R18-EN-clouds C1.4 and its checker: uv = ((P.x + L.x H) S + O.x, (P.z + L.z H) S + O.y), H = P.y +
+// camera.y, P the camera-relative world position and L the light direction toward the sun.
+std::array<float, 2> look_cloud_shadow_uv(
+		const LookVec3 &p_position, float p_camera_y, const LookVec3 &p_light, const LookCloudPass &p_pass);
+LookCloudPass look_cloud_pass(const LookFrame &p_frame, const LookVec3 &p_camera, double p_time);
 float look_cloud_factor(float p_texel, float p_coverage, float p_exponent);
+// SOURCE: notes R18-EN-clouds C2.2-C2.4 and its checker: the layer matrix M = R(Rotation) T(Speed t)
+// R(WindDirection) S(TileFactor / Altitude) is applied to the horizontal shell hit (X, Z) as a column vector.
+std::array<float, 2> look_cloud_layer_uv(const LookCloudLayer &p_layer, float p_wind_direction, double p_time,
+		float p_hit_x, float p_hit_z);
+// INFERRED: the four PanoramicUV ranges map azimuth [0, 1] and the doubled elevation into [Min, Max] with
+// (MaxX - MinX, MinX, MaxY - MinY, MinY). Settle: the UVRanges order (notes R18-EN-clouds Not found).
+std::array<float, 4> look_sky_uv_ranges(float p_min_x, float p_max_x, float p_min_y, float p_max_y);
+// SOURCE: notes R18-EN-clouds C3.1 and its checker: the gradient UV is azimuth + PanoramicRotation (wrapped) and
+// 1 - acos LUT; the panorama and mask UV use saturate(a * UVRanges.x + UVRanges.y) and the doubled elevation.
+std::array<float, 2> look_sky_gradient_uv(float p_azimuth, float p_rotation, float p_acos_lut);
+std::array<float, 2> look_sky_panorama_uv(float p_azimuth, float p_acos_lut, float p_rotation, float p_tile_factor,
+		const std::array<float, 4> &p_uv_ranges);
 
 // INFERRED: the global film grain texture, named in notes R17-VE-post P2 and present in Globals. Settle: the
 // renderer's load of it (R17-VE-bloom-ao checker, inferred-strong).
@@ -451,6 +475,8 @@ struct LookSkyPass {
 	LookVec3 cloud_sun_color{};
 	std::string mask;
 	float wind_direction = 0.0f;
+	std::array<float, 4> uv_ranges{ 1.0f, 0.0f, 1.0f, 0.0f };
+	float tile_factor = 1.0f;
 };
 
 LookSkyPass look_sky_pass(const LookFrame &p_frame);

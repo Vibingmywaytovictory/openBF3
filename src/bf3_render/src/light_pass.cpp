@@ -202,14 +202,15 @@ core::Result<LightPassLobe> measure_light_pass(const dxbc::Program &p_program) {
 }
 
 std::string light_pass_head() {
-	return "varying float bf3_smoothness;\nvarying float bf3_specular;\nvarying float bf3_cloud;\nuniform bool " +
+	return "varying float bf3_smoothness;\nvarying float bf3_specular;\nvarying float bf3_cloud;\nvarying vec3 "
+		   "bf3_env_sky;\nvarying vec3 bf3_env_custom;\nuniform bool " +
 		   std::string(kSubsurfaceUniform) + " = false;\nglobal uniform float " +
 		   std::string(kSunSpecularScaleGlobal) + ";\nglobal uniform vec3 " + std::string(kHemisphereTopGlobal) +
 		   ";\nglobal uniform vec3 " + std::string(kHemisphereBottomGlobal) + ";\nglobal uniform vec3 " +
 		   std::string(kHemisphereDirectionGlobal) + ";\nglobal uniform sampler2D " +
-		   std::string(kCloudTextureGlobal) + ";\nglobal uniform vec4 " + std::string(kCloudScrollGlobal) +
-		   ";\nglobal uniform vec2 " + std::string(kCloudShapeGlobal) + ";\nglobal uniform vec3 " +
-		   std::string(kCloudLightGlobal) + ";\n";
+		   std::string(kCloudTextureGlobal) + " : filter_linear, repeat_enable;\nglobal uniform vec4 " +
+		   std::string(kCloudScrollGlobal) + ";\nglobal uniform vec2 " + std::string(kCloudShapeGlobal) +
+		   ";\nglobal uniform vec3 " + std::string(kCloudLightGlobal) + ";\n";
 }
 
 // STAND-IN: Godot's sky reflection stands for the light pass's envmap term, at ROUGHNESS 1 - smoothness and SPECULAR
@@ -232,13 +233,21 @@ std::string light_pass_gloss(std::string_view p_smoothness, std::string_view p_s
 // STAND-IN: draws with no target 3 term (blended draws, effect particles) keep Godot's ambient.
 // Settle: the forward and particle programs read (notes R17-EN-dynprobe-shading S6).
 // INFERRED: Godot's LIGHT_COLOR carries a factor of pi, which / PI takes back. Settle: a lit frame against the program.
-std::string light_pass_code() {
+// SOURCE: notes R18-EN-skyenvmap E5.1-E5.2 and its checker: the sun's shadow factor scales only the sky envmap
+// term, lerp(SkyEnvmapShadowScale, 1, sh x s_cloud); the custom remainder is added unshadowed.
+std::string light_pass_code(bool p_envmap) {
 	char lobe[256];
 	std::snprintf(lobe, sizeof(lobe),
 			"\tfloat power = exp2(%#.9g * bf3_smoothness + %#.9g);\n\tfloat norm = (power + %#.9g) * %#.9g;\n",
 			double(kSpecularPowerScale), double(kSpecularPowerBias), double(kSpecularNormAdd),
 			double(kSpecularNormScale));
-	return "void light() {\n"
+	const std::string params(kEnvmapParamsGlobal);
+	const std::string envmap = p_envmap ? "\tif (LIGHT_IS_DIRECTIONAL) {\n\t\tfloat bf3_env_f = " + params +
+												  ".w + (1.0 - " + params +
+												  ".w) * ATTENUATION * bf3_cloud;\n\t\tSPECULAR_LIGHT += bf3_env_sky * "
+												  "bf3_env_f + bf3_env_custom;\n\t}\n"
+										: std::string();
+	return "void light() {\n" + envmap +
 		   "\tfloat n_dot_l = clamp(dot(NORMAL, LIGHT), 0.0, 1.0);\n"
 		   "\tfloat cloud = LIGHT_IS_DIRECTIONAL ? bf3_cloud : 1.0;\n"
 		   "\tDIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * cloud * (n_dot_l / PI);\n"
@@ -250,14 +259,14 @@ std::string light_pass_code() {
 		   "0.154141, 0.0, 1.0);\n"
 		   "\t\tDIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * cloud * (bf3_sub / PI) * vec3(0.2, 0.1, 0.05);\n"
 		   "\t}\n" +
-			std::string(lobe) +
-			"\tfloat n_dot_h = clamp(dot(NORMAL, normalize(LIGHT + VIEW)), 0.0, 1.0);\n"
-			"\tfloat scale = LIGHT_IS_DIRECTIONAL ? " +
-			std::string(kSunSpecularScaleGlobal) +
-			" : SPECULAR_AMOUNT * 0.5;\n"
-			"\tSPECULAR_LIGHT += LIGHT_COLOR * ATTENUATION * cloud * (n_dot_l * pow(n_dot_h, power) * norm * "
-			"bf3_specular * scale / PI);\n"
-			"}\n";
+		   std::string(lobe) +
+		   "\tfloat n_dot_h = clamp(dot(NORMAL, normalize(LIGHT + VIEW)), 0.0, 1.0);\n"
+		   "\tfloat scale = LIGHT_IS_DIRECTIONAL ? " +
+		   std::string(kSunSpecularScaleGlobal) +
+		   " : SPECULAR_AMOUNT * 0.5;\n"
+		   "\tSPECULAR_LIGHT += LIGHT_COLOR * ATTENUATION * cloud * (n_dot_l * pow(n_dot_h, power) * norm * "
+		   "bf3_specular * scale / PI);\n"
+		   "}\n";
 }
 std::string light_pass_translucency_head() {
 	return "global uniform vec3 " + std::string(kTranslucencyGlobal) + ";\n";
@@ -322,18 +331,23 @@ std::string light_pass_hemisphere() {
 			std::string(kHemisphereDirectionGlobal) + "));\n";
 }
 
-// SOURCE: notes R17-VE-sky-clouds S4 and its checker: uv = (P.x + L.x H, P.z + L.z H) x S + O, H the world height,
-// L toward the sun, s = saturate(tex(uv).x + C)^E multiplied into the sun's shadow factor.
-// INFERRED: the world-anchored form of O (CloudShadowSpeed x TIME) and S = 1 / CloudShadowSize, repeat addressing.
-// Settle: the CPU writer of g_cloudOffsetAndScale (R17-VE-sky-clouds S4, not traced).
+// SOURCE: notes R18-EN-clouds C1.3, C1.4 and its checker: uv = ((P.x + L.x H) S + O.x, (P.z + L.z H) S + O.y),
+// H = P.y + camera.y, red lod-0 sample, s = saturate(tex + C)^E, C = 1 - CloudShadowCoverage; factor = sh x s.
 std::string light_pass_cloud() {
 	const std::string scroll(kCloudScrollGlobal), light(kCloudLightGlobal), shape(kCloudShapeGlobal);
-	return "\tvec3 bf3_cloud_world = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;\n\tvec2 bf3_cloud_uv = "
-		   "(bf3_cloud_world.xz + " +
-			light + ".xz * bf3_cloud_world.y + " + scroll + ".xy * TIME) * " + scroll + ".z;\n\tbf3_cloud = " + scroll +
-			".w > 0.5 ? pow(clamp(textureGrad(" + std::string(kCloudTextureGlobal) +
-			", fract(bf3_cloud_uv), dFdx(bf3_cloud_uv), dFdy(bf3_cloud_uv)).x + " + shape + ".x, 0.0, 1.0), " + shape +
-			".y) : 1.0;\n";
+	return "\tvec3 bf3_cloud_world = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;\n"
+		   "\tvec3 bf3_cloud_p = bf3_cloud_world - CAMERA_POSITION_WORLD;\n"
+		   "\tvec2 bf3_cloud_uv = (bf3_cloud_p.xz + " +
+		   light + ".xz * bf3_cloud_world.y) * " + scroll + ".z + " + scroll + ".xy;\n\tbf3_cloud = " + scroll +
+		   ".w > 0.5 ? pow(clamp(textureLod(" + std::string(kCloudTextureGlobal) +
+		   ", bf3_cloud_uv, 0.0).x + " + shape + ".x, 0.0, 1.0), " + shape + ".y) : 1.0;\n";
+}
+
+std::string light_pass_envmap_no_sun() {
+	const std::string params(kEnvmapParamsGlobal);
+	return "\tif (" + std::string(kSunPresentGlobal) + " < 0.5) {\n\t\tfloat bf3_env_f = " + params +
+			".w + (1.0 - " + params + ".w) * bf3_cloud;\n\t\tEMISSION += bf3_env_sky * bf3_env_f + "
+			"bf3_env_custom;\n\t}\n";
 }
 
 bool unshaded(std::string_view p_code) {

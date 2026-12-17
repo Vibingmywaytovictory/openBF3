@@ -26,6 +26,7 @@
 #include <godot_cpp/classes/shader.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
 #include <godot_cpp/classes/sky.hpp>
+#include <godot_cpp/classes/sub_viewport.hpp>
 #include <godot_cpp/classes/texture.hpp>
 #include <godot_cpp/classes/viewport.hpp>
 #include <godot_cpp/classes/world_environment.hpp>
@@ -38,6 +39,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <bit>
 #include <cstring>
 #include <numbers>
 
@@ -59,23 +61,75 @@ constexpr float kGlowLuminanceCap = 256.0f;
 // INFERRED: the radiance pass adds SkyBoxSunLightColor and SkyBoxBackLightColor lobes falling linearly in the cosine
 // to a cap of half-angle Size radians. Settle: a note on the Enlighten sky box lobes.
 // STAND-IN: the smoothstep blends (0..0.7 up, 0..0.5 down) between the ambient bands. Settle: a note on the sky box.
-// SOURCE: notes R17-VE-sky-clouds S3 and its checker: the sun phase is added to the gradient, then layers 0 and 1 lerp
-// over it by alpha, lit by exp(I p^P) - 1 toward the sun plus their ambient.
-// WHY: the disc and layers are left out of the radiance pass, as the ambient comes from the sky box lobes instead.
-// INFERRED: rotate by Rotation + WindDirection, scale by TileFactor / Altitude, scroll Speed x seconds along u, alpha
-// in the first channel. Settle: the transform's product order and the layer program's channel (R17-VE-sky-clouds S2).
-const char *kSkyShader = R"(shader_type sky;
+// SOURCE: notes R18-EN-clouds C2.2-C2.7, C3.1-C3.5 and its checker: cloud-layer matrix order, raw red channels,
+// below-horizon (0, 0) sampling, gradient and panoramic UVs, and the gradient/panorama/sun/layer compositing order.
+const char *kSkyRadianceUniforms = R"(
 uniform sampler2D panorama : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D panorama_alpha : filter_linear_mipmap, repeat_enable;
 uniform sampler2D gradient : source_color, filter_linear, repeat_disable;
+uniform sampler2D cloud0 : filter_linear_mipmap, repeat_enable;
+uniform sampler2D cloud1 : filter_linear_mipmap, repeat_enable;
+uniform sampler2D cloud_mask : filter_linear_mipmap, repeat_enable;
 uniform bool has_panorama = false;
 uniform bool has_alpha = false;
 uniform bool has_gradient = false;
 uniform float brightness = 1.0;
 uniform float rotation = 0.0;
-uniform float uv_min_y = 0.0;
-uniform float uv_max_y = 1.0;
+uniform vec4 uv_ranges = vec4(1.0, 0.0, 1.0, 0.0);
+uniform float uv_tile = 1.0;
 uniform vec3 horizon = vec3(0.5);
+uniform bool has_sun = false;
+uniform vec3 sun_axis = vec3(0.0, 1.0, 0.0);
+uniform vec3 sun_color = vec3(0.0);
+uniform float sun_size = 0.0;
+uniform int cloud_layers = 0;
+uniform bool has_mask = false;
+uniform vec4 cloud_shape0 = vec4(0.0);
+uniform vec4 cloud_shape1 = vec4(0.0);
+uniform vec4 cloud_move0 = vec4(1.0, 0.0, 0.0, 0.0);
+uniform vec4 cloud_move1 = vec4(1.0, 0.0, 0.0, 0.0);
+uniform vec2 cloud_wind = vec2(1.0, 0.0);
+uniform vec4 cloud_tint0 = vec4(1.0, 1.0, 1.0, 0.0);
+uniform vec4 cloud_tint1 = vec4(1.0, 1.0, 1.0, 0.0);
+uniform vec3 cloud_sun_color = vec3(0.0);
+)";
+
+const char *kSkyRadianceFunctions = R"(
+global uniform float bf3_sky_clock;
+float sun_phase(float c) {
+	float g = 1.0 - sun_size;
+	float top = max(0.0, 1.0 - g * g);
+	return min(1.0, top * top / (12.5663706 * pow(clamp(1.0 + g * g - 2.0 * g * c, 0.0, 1.0), 1.5)));
+}
+vec2 sky_panorama_uv(float azimuth, float acos_lut) {
+	float b = clamp(2.0 * (1.0 - acos_lut), 0.0, 1.0);
+	float u = (clamp(azimuth * uv_ranges.x + uv_ranges.y, 0.0, 1.0) + rotation) * uv_tile;
+	float v = 1.0 - clamp(b * uv_ranges.z + uv_ranges.w, 0.0, 1.0);
+	return vec2(u, v);
+}
+vec2 cloud_uv(vec3 d, vec4 shape, vec4 move) {
+	if (d.y <= 0.0) {
+		return vec2(0.0);
+	}
+	float r = 6371000.0;
+	float t = sqrt(r * r * d.y * d.y + (r + shape.x) * (r + shape.x) - r * r) - r * d.y;
+	vec2 hit = t * d.xz * move.z;
+	vec2 q = vec2(cloud_wind.x * hit.x + cloud_wind.y * hit.y, -cloud_wind.y * hit.x + cloud_wind.x * hit.y);
+	q.x += move.w * bf3_sky_clock;
+	return vec2(move.x * q.x + move.y * q.y, -move.y * q.x + move.x * q.y);
+}
+vec4 cloud_layer(sampler2D tex, vec3 d, vec4 shape, vec4 move, vec4 tint, float c, float mask) {
+	vec2 uv = cloud_uv(d, shape, move);
+	float a = clamp(textureLod(tex, uv, 0.0).r * shape.y, 0.0, 1.0) * mask;
+	float p = clamp(0.5 * c + 0.5, 0.0, 1.0);
+	float light = exp(shape.z * pow(p, shape.w)) - 1.0;
+	return vec4((light * cloud_sun_color + tint.w) * tint.rgb, a);
+}
+)";
+
+// WHY: the disc and layers are left out of the radiance pass, as the ambient comes from the sky box lobes instead.
+std::string sky_shader_code() {
+	return std::string("shader_type sky;\n") + kSkyRadianceUniforms + R"(
 uniform vec3 ambient_up = vec3(0.1);
 uniform vec3 ambient_horizon = vec3(0.1);
 uniform vec3 ambient_down = vec3(0.1);
@@ -85,39 +139,7 @@ uniform float sun_lobe_size = 0.0;
 uniform vec3 back_lobe_axis = vec3(0.0, 1.0, 0.0);
 uniform vec3 back_lobe_color = vec3(0.0);
 uniform float back_lobe_size = 0.0;
-uniform bool has_sun = false;
-uniform vec3 sun_axis = vec3(0.0, 1.0, 0.0);
-uniform vec3 sun_color = vec3(0.0);
-uniform float sun_size = 0.0;
-uniform int cloud_layers = 0;
-uniform sampler2D cloud0 : filter_linear_mipmap, repeat_enable;
-uniform sampler2D cloud1 : filter_linear_mipmap, repeat_enable;
-uniform sampler2D cloud_mask : filter_linear_mipmap, repeat_enable;
-uniform bool has_mask = false;
-uniform vec4 cloud_shape0 = vec4(0.0);
-uniform vec4 cloud_shape1 = vec4(0.0);
-uniform vec4 cloud_move0 = vec4(0.0);
-uniform vec4 cloud_move1 = vec4(0.0);
-uniform vec4 cloud_tint0 = vec4(1.0, 1.0, 1.0, 0.0);
-uniform vec4 cloud_tint1 = vec4(1.0, 1.0, 1.0, 0.0);
-uniform vec3 cloud_sun_color = vec3(0.0);
-uniform float cloud_clock = 0.0;
-float sun_phase(float c) {
-	float g = 1.0 - sun_size;
-	float top = max(0.0, 1.0 - g * g);
-	return min(1.0, top * top / (12.5663706 * pow(clamp(1.0 + g * g - 2.0 * g * c, 0.0, 1.0), 1.5)));
-}
-vec4 cloud_layer(sampler2D tex, vec3 d, vec4 shape, vec4 move, vec4 tint, float c, float mask) {
-	float up = d.y;
-	float r = 6371000.0;
-	float t = sqrt(r * r * up * up + (r + shape.x) * (r + shape.x) - r * r) - r * up;
-	vec2 hit = t * d.xz * move.z;
-	vec2 uv = vec2(move.x * hit.x - move.y * hit.y, move.y * hit.x + move.x * hit.y) + vec2(move.w * cloud_clock, 0.0);
-	float a = clamp(texture(tex, uv).r * shape.y, 0.0, 1.0) * mask;
-	float p = clamp(0.5 * c + 0.5, 0.0, 1.0);
-	float light = exp(shape.z * pow(p, shape.w)) - 1.0;
-	return vec4((light * cloud_sun_color + tint.w) * tint.rgb, a);
-}
+)" + kSkyRadianceFunctions + R"(
 float lobe(vec3 d, vec3 axis, float size) {
 	float edge = cos(size);
 	return size > 0.0 ? clamp((dot(d, axis) - edge) / max(1.0 - edge, 0.0001), 0.0, 1.0) : 0.0;
@@ -128,22 +150,22 @@ void sky() {
 		vec3 bands = d.y >= 0.0 ? mix(ambient_horizon, ambient_up, smoothstep(0.0, 0.7, d.y)) : mix(ambient_horizon, ambient_down, smoothstep(0.0, 0.5, -d.y));
 		COLOR = bands + sun_lobe_color * lobe(d, sun_lobe_axis, sun_lobe_size) + back_lobe_color * lobe(d, back_lobe_axis, back_lobe_size);
 	} else {
-		float vs = acos(clamp(d.y, -1.0, 1.0)) / PI;
-		vec3 c = has_gradient ? textureLod(gradient, vec2(0.5, vs), 0.0).rgb * brightness : horizon;
-		float v = (vs - uv_min_y) / max(uv_max_y - uv_min_y, 0.001);
-		if (has_panorama && v >= 0.0 && v <= 1.0) {
-			vec2 uv = vec2(fract(rotation - atan(d.x, d.z) / TAU), v);
-			vec3 p = textureLod(panorama, uv, 0.0).rgb * brightness;
-			float a = has_alpha ? textureLod(panorama_alpha, uv, 0.0).r : 1.0;
+		float acos_lut = acos(clamp(d.y, -1.0, 1.0)) / PI;
+		float azimuth = fract(-atan(d.x, d.z) / TAU);
+		vec3 c = has_gradient ? textureLod(gradient, vec2(fract(azimuth + rotation), 1.0 - acos_lut), 0.0).rgb : horizon;
+		vec2 uv_p = sky_panorama_uv(azimuth, acos_lut);
+		if (has_panorama) {
+			vec3 p = textureLod(panorama, uv_p, 0.0).rgb;
+			float a = has_alpha ? textureLod(panorama_alpha, uv_p, 0.0).r : 1.0;
 			c = mix(c, p, a);
 		}
+		c *= brightness;
 		float to_sun = dot(sun_axis, d);
 		if (has_sun) {
 			c += sun_phase(to_sun) * sun_color;
 		}
-		if (cloud_layers > 0 && d.y > 0.0) {
-			vec2 muv = vec2(fract(rotation - atan(d.x, d.z) / TAU), v);
-			float mask = has_mask ? textureLod(cloud_mask, muv, 0.0).r : 1.0;
+		if (cloud_layers > 0) {
+			float mask = has_mask ? textureLod(cloud_mask, uv_p, 0.0).r : 1.0;
 			vec4 l0 = cloud_layer(cloud0, d, cloud_shape0, cloud_move0, cloud_tint0, to_sun, mask);
 			c = mix(c, l0.rgb, l0.a);
 			if (cloud_layers > 1) {
@@ -155,6 +177,119 @@ void sky() {
 	}
 }
 )";
+}
+
+// SOURCE: notes R18-EN-skyenvmap E3.1-E3.2 and R17-EN-forward-params C12: the captured cube holds the sky radiance
+// composited with StaticEnvmapTexture x StaticEnvmapScale by its alpha, all x SkyEnvmap8BitTexScale.
+std::string sky_capture_shader_code() {
+	return std::string("shader_type sky;\n") + kSkyRadianceUniforms + R"(
+uniform samplerCube static_envmap_cube : filter_linear;
+uniform float static_envmap_scale = 1.0;
+uniform float envmap_scale = 1.0;
+)" + kSkyRadianceFunctions + R"(
+void sky() {
+	vec3 d = normalize(EYEDIR);
+	float acos_lut = acos(clamp(d.y, -1.0, 1.0)) / PI;
+	float azimuth = fract(-atan(d.x, d.z) / TAU);
+	vec3 c = has_gradient ? textureLod(gradient, vec2(fract(azimuth + rotation), 1.0 - acos_lut), 0.0).rgb : horizon;
+	vec2 uv_p = sky_panorama_uv(azimuth, acos_lut);
+	if (has_panorama) {
+		vec3 p = textureLod(panorama, uv_p, 0.0).rgb;
+		float a = has_alpha ? textureLod(panorama_alpha, uv_p, 0.0).r : 1.0;
+		c = mix(c, p, a);
+	}
+	c *= brightness;
+	float to_sun = dot(sun_axis, d);
+	if (has_sun) {
+		c += sun_phase(to_sun) * sun_color;
+	}
+	if (cloud_layers > 0) {
+		float mask = has_mask ? textureLod(cloud_mask, uv_p, 0.0).r : 1.0;
+		vec4 l0 = cloud_layer(cloud0, d, cloud_shape0, cloud_move0, cloud_tint0, to_sun, mask);
+		c = mix(c, l0.rgb, l0.a);
+		if (cloud_layers > 1) {
+			vec4 l1 = cloud_layer(cloud1, d, cloud_shape1, cloud_move1, cloud_tint1, to_sun, mask);
+			c = mix(c, l1.rgb, l1.a);
+		}
+	}
+	vec4 se = textureLod(static_envmap_cube, d, 0.0);
+	c = mix(c, se.rgb * static_envmap_scale, se.a);
+	COLOR = c * envmap_scale;
+}
+)";
+}
+
+// WHY: Godot's Sky radiance cubemap is internal and refreshes on any sky parameter change, so the runtime sky
+// envmap is captured through a separate Sky once per VE or settings change (notes R18-EN-skyenvmap E2).
+uint16_t half_bits(float p_value) {
+	const uint32_t bits = std::bit_cast<uint32_t>(p_value);
+	const uint32_t sign = (bits >> 16) & 0x8000u;
+	const int32_t exponent = int32_t((bits >> 23) & 0xFFu) - 127;
+	const uint32_t mantissa = bits & 0x7FFFFFu;
+	if (exponent > 15) {
+		return uint16_t(sign | 0x7C00u);
+	}
+	if (exponent >= -14) {
+		return uint16_t(sign | (uint32_t(exponent + 15) << 10) | (mantissa >> 13));
+	}
+	if (exponent >= -24) {
+		return uint16_t(sign | ((mantissa | 0x800000u) >> uint32_t(-14 - exponent + 13)));
+	}
+	return uint16_t(sign);
+}
+
+// INFERRED: the panorama Image uses Godot's copy mapping (u from atan2(x, -z), v from acos(y)) and the Cubemap
+// faces the Vulkan cube convention (+X, -X, +Y, -Y, +Z, -Z). Settle: a reflection compared against the visible sky.
+std::vector<uint8_t> sky_cube_faces(const Image &p_panorama, int32_t p_size, bool p_half_float) {
+	const int32_t width = p_panorama.get_width(), height = p_panorama.get_height();
+	const size_t bytes = p_half_float ? 8 : 4;
+	std::vector<uint8_t> out(size_t(6) * size_t(p_size) * size_t(p_size) * bytes);
+	const float pi = 3.14159265358979f;
+	const auto sample = [&](float p_u, float p_v) {
+		const float fx = p_u * float(width) - 0.5f, fy = p_v * float(height) - 0.5f;
+		const int32_t x0 = int32_t(std::floor(fx)), y0 = int32_t(std::floor(fy));
+		const float tx = fx - float(x0), ty = fy - float(y0);
+		const int32_t xa = ((x0 % width) + width) % width, xb = ((x0 + 1) % width + width) % width;
+		const int32_t ya = std::clamp(y0, 0, height - 1), yb = std::clamp(y0 + 1, 0, height - 1);
+		const Color top = p_panorama.get_pixel(xa, ya).lerp(p_panorama.get_pixel(xb, ya), tx);
+		const Color bottom = p_panorama.get_pixel(xa, yb).lerp(p_panorama.get_pixel(xb, yb), tx);
+		return top.lerp(bottom, ty);
+	};
+	for (int32_t face = 0; face < 6; ++face) {
+		for (int32_t py = 0; py < p_size; ++py) {
+			for (int32_t px = 0; px < p_size; ++px) {
+				const float sc = 2.0f * (float(px) + 0.5f) / float(p_size) - 1.0f;
+				const float tc = 2.0f * (float(py) + 0.5f) / float(p_size) - 1.0f;
+				Vector3 dir;
+				switch (face) {
+					case 0: dir = Vector3(1.0f, -tc, -sc); break;
+					case 1: dir = Vector3(-1.0f, -tc, sc); break;
+					case 2: dir = Vector3(sc, 1.0f, tc); break;
+					case 3: dir = Vector3(sc, -1.0f, -tc); break;
+					case 4: dir = Vector3(sc, -tc, 1.0f); break;
+					default: dir = Vector3(-sc, -tc, -1.0f); break;
+				}
+				dir = dir.normalized();
+				float phi = std::atan2(dir.x, -dir.z);
+				if (phi < 0.0f) {
+					phi += 2.0f * pi;
+				}
+				const Color col = sample(phi / (2.0f * pi), std::acos(std::clamp(dir.y, -1.0f, 1.0f)) / pi);
+				const size_t at = ((size_t(face) * size_t(p_size) + size_t(py)) * size_t(p_size) + size_t(px)) * bytes;
+				if (p_half_float) {
+					const uint16_t lanes[4] = { half_bits(col.r), half_bits(col.g), half_bits(col.b), half_bits(1.0f) };
+					std::memcpy(out.data() + at, lanes, 8);
+				} else {
+					out[at] = uint8_t(std::lround(std::clamp(col.r, 0.0f, 1.0f) * 255.0f));
+					out[at + 1] = uint8_t(std::lround(std::clamp(col.g, 0.0f, 1.0f) * 255.0f));
+					out[at + 2] = uint8_t(std::lround(std::clamp(col.b, 0.0f, 1.0f) * 255.0f));
+					out[at + 3] = 255;
+				}
+			}
+		}
+	}
+	return out;
+}
 
 Color color3(const render::LookVec3 &p_c) {
 	return Color(p_c[0], p_c[1], p_c[2]);
@@ -179,6 +314,34 @@ bool moved3(const render::LookVec3 &p_a, const render::LookVec3 &p_b) {
 
 bool moved_lobe(const render::LookSkyLobe &p_a, const render::LookSkyLobe &p_b) {
 	return moved3(p_a.axis, p_b.axis) || moved3(p_a.color, p_b.color) || moved(p_a.size, p_b.size);
+}
+
+bool same_capture_state(const render::LookFrame &p_a, const render::LookFrame &p_b) {
+	if (p_a.static_envmap != p_b.static_envmap || p_a.sky_textures != p_b.sky_textures ||
+			p_a.sky_clouds.layers.size() != p_b.sky_clouds.layers.size() ||
+			p_a.sky_clouds.mask != p_b.sky_clouds.mask || moved(p_a.static_envmap_scale, p_b.static_envmap_scale) ||
+			moved(p_a.sky_envmap_8bit_scale, p_b.sky_envmap_8bit_scale) ||
+			moved(p_a.sky_brightness, p_b.sky_brightness) || moved(p_a.sky_rotation, p_b.sky_rotation) ||
+			moved(p_a.uv_min_x, p_b.uv_min_x) || moved(p_a.uv_max_x, p_b.uv_max_x) ||
+			moved(p_a.uv_min_y, p_b.uv_min_y) || moved(p_a.uv_max_y, p_b.uv_max_y) ||
+			moved(p_a.panoramic_tile, p_b.panoramic_tile) || moved3(p_a.horizon, p_b.horizon) ||
+			moved3(p_a.sun_key, p_b.sun_key) || moved3(p_a.sun_direction, p_b.sun_direction) ||
+			moved(p_a.sky_clouds.sun_size, p_b.sky_clouds.sun_size) ||
+			moved(p_a.sky_clouds.sun_scale, p_b.sky_clouds.sun_scale) ||
+			moved3(p_a.sky_clouds.sun_color, p_b.sky_clouds.sun_color) ||
+			moved(p_a.wind_direction, p_b.wind_direction)) {
+		return false;
+	}
+	for (size_t k = 0; k < p_a.sky_clouds.layers.size(); ++k) {
+		const render::LookCloudLayer &a = p_a.sky_clouds.layers[k], &b = p_b.sky_clouds.layers[k];
+		if (a.texture != b.texture || moved(a.alpha_mul, b.alpha_mul) || moved(a.altitude, b.altitude) ||
+				moved(a.tile, b.tile) || moved(a.rotation, b.rotation) || moved(a.speed, b.speed) ||
+				moved(a.sun_intensity, b.sun_intensity) || moved(a.sun_power, b.sun_power) ||
+				moved(a.ambient, b.ambient) || moved3(a.color, b.color)) {
+			return false;
+		}
+	}
+	return true;
 }
 
 Ref<Image> tint_image(const render::LookVec3 &p_tint) {
@@ -269,8 +432,10 @@ LookBridge::~LookBridge() {
 	if (exposure_effect_.is_valid()) {
 		exposure_effect_->release();
 	}
-	if (RenderingServer *rs = RenderingServer::get_singleton(); rs != nullptr && custom_envmap_bound_) {
+	if (RenderingServer *rs = RenderingServer::get_singleton(); rs != nullptr) {
 		rs->global_shader_parameter_set(to_godot(std::string(render::kCustomEnvmapGlobal)), RID());
+		rs->global_shader_parameter_set(to_godot(std::string(render::kSkyEnvmapGlobal)), RID());
+		rs->global_shader_parameter_set(to_godot(std::string(render::kSkyEnvmapSrgbGlobal)), RID());
 		custom_envmap_bound_ = false;
 	}
 	if (ao_effect_.is_valid()) {
@@ -281,10 +446,9 @@ LookBridge::~LookBridge() {
 void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelScenePlan> p_plan) {
 	register_light_pass_globals();
 	plan_ = std::move(p_plan);
-	sky_envmap_.reset();
 	release_luts();
 	// STAND-IN: a black cube where no environment names a StaticEnvmapTexture; the engine's default texture is
-	// not known. Settle: notes R17-EN-forward-params "Not found", the default sky envmap texture.
+	// not known. Settle: notes R18-EN-skyenvmap Not found, the default cube texture's content.
 	if (unset_envmap_.is_null()) {
 		PackedByteArray black;
 		black.resize(4);
@@ -295,6 +459,48 @@ void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelSceneP
 		}
 		unset_envmap_.instantiate();
 		unset_envmap_->create_from_images(faces);
+	}
+	{
+		RenderingServer *rs = RenderingServer::get_singleton();
+		const RID black = unset_envmap_.is_valid() ? unset_envmap_->get_rid() : RID();
+		rs->global_shader_parameter_set(to_godot(std::string(render::kSkyEnvmapGlobal)), black);
+		rs->global_shader_parameter_set(to_godot(std::string(render::kSkyEnvmapSrgbGlobal)), black);
+		rs->global_shader_parameter_set(to_godot(std::string(render::kSkyEnvmapSrgbWeightGlobal)), 0.0f);
+		rs->global_shader_parameter_set(to_godot(std::string(render::kSkyEnvmapScaleGlobal)),
+				render::sky_envmap_inv_scale(plan_->look_environment.base.sky_envmap_8bit_scale));
+		rs->global_shader_parameter_set(to_godot(std::string(render::kCustomEnvmapGlobal)), black);
+		custom_envmap_rid_ = black;
+	}
+	{
+		Ref<Shader> capture_shader;
+		capture_shader.instantiate();
+		capture_shader->set_code(to_godot(sky_capture_shader_code()));
+		capture_material_.instantiate();
+		capture_material_->set_shader(capture_shader);
+		capture_sky_.instantiate();
+		capture_sky_->set_material(capture_material_);
+		capture_sky_->set_radiance_size(Sky::RADIANCE_SIZE_128);
+		// WHY: QUALITY builds the capture cube's radiance map in one frame, as the engine renders six faces at once.
+		capture_sky_->set_process_mode(Sky::PROCESS_MODE_QUALITY);
+		capture_viewport_ = memnew(SubViewport);
+		capture_viewport_->set_size(Vector2i(8, 8));
+		capture_viewport_->set_use_own_world_3d(true);
+		capture_viewport_->set_update_mode(SubViewport::UPDATE_DISABLED);
+		p_parent->add_child(capture_viewport_);
+		Ref<Environment> capture_environment;
+		capture_environment.instantiate();
+		capture_environment->set_background(Environment::BG_SKY);
+		capture_environment->set_sky(capture_sky_);
+		capture_environment->set_ambient_source(Environment::AMBIENT_SOURCE_DISABLED);
+		capture_environment->set_tonemapper(Environment::TONE_MAPPER_LINEAR);
+		capture_environment->set_glow_enabled(false);
+		capture_world_ = memnew(WorldEnvironment);
+		capture_world_->set_environment(capture_environment);
+		capture_viewport_->add_child(capture_world_);
+		capture_camera_ = memnew(Camera3D);
+		capture_viewport_->add_child(capture_camera_);
+		capture_camera_->set_current(true);
+		capture_camera_->set_fov(90.0f);
 	}
 	set_probe(plan_->probe);
 	RenderingServer::get_singleton()->global_shader_parameter_set(
@@ -322,7 +528,7 @@ void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelSceneP
 
 	Ref<Shader> shader;
 	shader.instantiate();
-	shader->set_code(to_godot(kSkyShader));
+	shader->set_code(to_godot(sky_shader_code()));
 	sky_material_.instantiate();
 	sky_material_->set_shader(shader);
 	sky_.instantiate();
@@ -406,12 +612,31 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera, f
 	}
 	const Vector3 camera = p_camera != nullptr ? p_camera->get_global_position() : Vector3();
 	upload_ = &p_upload;
-	if (!custom_envmap_bound_ && plan_->custom_envmap.texture >= 0) {
-		const RID texture = p_upload.texture_rid(uint32_t(plan_->custom_envmap.texture));
-		if (texture.is_valid()) {
-			RenderingServer::get_singleton()->global_shader_parameter_set(
-					to_godot(std::string(render::kCustomEnvmapGlobal)), texture);
-			custom_envmap_bound_ = true;
+	// SOURCE: notes R18-EN-skyenvmap E4.4 and its checker: g_customEnvmap is the blended VE's CustomEnvmapTexture
+	// when Enlighten is active and CustomEnvmapEnable holds, else the engine default cube (black stand-in).
+	if (custom_envmap_dirty_ || custom_envmap_waiting_) {
+		const std::string wanted = applied_ ? applied_->custom_envmap
+				: core::to_lower_ascii(plan_->look_environment.base.custom_envmap);
+		const bool gate = render::custom_envmap_bindable(plan_->probe.sky_visibility_pass,
+				render::kCustomEnvmapEnable, !wanted.empty());
+		RID cube = unset_envmap_.is_valid() ? unset_envmap_->get_rid() : RID();
+		bool bound = false;
+		if (gate) {
+			const RID texture = look_texture(wanted);
+			if (texture.is_valid()) {
+				cube = texture;
+				bound = true;
+			}
+		}
+		custom_envmap_waiting_ = gate && !bound;
+		custom_envmap_dirty_ = false;
+		if (cube != custom_envmap_rid_ || bound != custom_envmap_bound_) {
+			if (cube != custom_envmap_rid_) {
+				RenderingServer::get_singleton()->global_shader_parameter_set(
+						to_godot(std::string(render::kCustomEnvmapGlobal)), cube);
+				custom_envmap_rid_ = cube;
+			}
+			custom_envmap_bound_ = bound;
 			envmap_dirty_ = true;
 			frame_dirty_ = true;
 		}
@@ -428,6 +653,8 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera, f
 			}
 		}
 	}
+	const render::LookVec3 camera_at{ float(camera.x), float(camera.y), float(camera.z) };
+	const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - sky_epoch_).count();
 	const bool same_position = built_position_valid_ && float(camera.x) == built_position_[0] &&
 			float(camera.y) == built_position_[1] && float(camera.z) == built_position_[2];
 	// WHY: apply() resolves uploaded texture RIDs and envmap binding, so a late texture must dirty the skipped frame.
@@ -442,46 +669,30 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera, f
 		ensure_luts();
 		apply(*built_frame_, false);
 	}
-	const std::string envmap = applied_ ? applied_->static_envmap : std::string();
-	if (!sky_envmap_ || *sky_envmap_ != envmap) {
-		RID cube = unset_envmap_.is_valid() ? unset_envmap_->get_rid() : RID();
-		bool srgb = false;
-		for (const render::SceneSkyEnvmap &e : plan_->sky_envmaps) {
-			if (e.name == envmap && e.texture >= 0) {
-				cube = p_upload.texture_rid(uint32_t(e.texture));
-				srgb = e.srgb;
-			}
+	if (applied_) {
+		const render::LookCloudPass cloud = render::look_cloud_pass(*applied_, camera_at, elapsed);
+		const bool cloud_on = cloud.on && cloud_texture_.is_valid() && !debug_off("cloud");
+		const float on = cloud_on ? 1.0f : 0.0f;
+		RenderingServer *rs = RenderingServer::get_singleton();
+		if (!cloud_scroll_sent_ || on != cloud_sent_on_ || cloud.offset_scale != cloud_scroll_sent) {
+			rs->global_shader_parameter_set(to_godot(std::string(render::kCloudScrollGlobal)),
+					Vector4(cloud.offset_scale[0], cloud.offset_scale[1], cloud.offset_scale[2], on));
+			cloud_scroll_sent = cloud.offset_scale;
+			cloud_scroll_sent_ = true;
+			cloud_sent_on_ = on;
 		}
-		if (cube.is_valid()) {
-			RenderingServer *rs = RenderingServer::get_singleton();
-			rs->global_shader_parameter_set(to_godot(std::string(render::kSkyEnvmapGlobal)), cube);
-			rs->global_shader_parameter_set(to_godot(std::string(render::kSkyEnvmapSrgbGlobal)), cube);
-			rs->global_shader_parameter_set(
-					to_godot(std::string(render::kSkyEnvmapSrgbWeightGlobal)), srgb ? 1.0f : 0.0f);
-			sky_envmap_ = envmap;
+		if (!cloud_globals_sent_ || cloud.coverage_exponent != cloud_shape_sent_ || cloud.light != cloud_light_sent_) {
+			rs->global_shader_parameter_set(to_godot(std::string(render::kCloudShapeGlobal)),
+					Vector2(cloud.coverage_exponent[0], cloud.coverage_exponent[1]));
+			rs->global_shader_parameter_set(to_godot(std::string(render::kCloudLightGlobal)), vector3(cloud.light));
+			cloud_shape_sent_ = cloud.coverage_exponent;
+			cloud_light_sent_ = cloud.light;
+			cloud_globals_sent_ = true;
 		}
 	}
 	apply_shadows(*applied_, p_camera, p_camera_shadow_scale);
 	if (applied_) {
 		bind_sky_textures(applied_->sky_textures);
-		RenderingServer *rs = RenderingServer::get_singleton();
-		if (rs != nullptr) {
-			const std::string &name = applied_->static_envmap;
-			const RID envmap = name.empty() ? RID() : look_texture(name);
-			const bool ready = name.empty() || envmap.is_valid();
-			if (ready && (name != envmap_shown_ || applied_->static_envmap_scale != envmap_scale_shown_ ||
-								 envmap != envmap_bound_rid_)) {
-				rs->global_shader_parameter_set(to_godot(std::string(render::kSkyEnvmapGlobal)), envmap);
-				rs->global_shader_parameter_set(
-						to_godot(std::string(render::kSkyEnvmapScaleGlobal)), applied_->static_envmap_scale);
-				UtilityFunctions::print(to_godot(core::fmt("[look] static envmap: %s scale %.2f, %s",
-						name.empty() ? "none" : name.c_str(), double(applied_->static_envmap_scale),
-						name.empty() ? "water global cleared" : "water global bound after upload")));
-				envmap_shown_ = name;
-				envmap_scale_shown_ = applied_->static_envmap_scale;
-				envmap_bound_rid_ = envmap;
-			}
-		}
 		render::LookShaderParamSource::shared()->set(applied_->shader_params, shader_param_names_);
 		if (RenderingServer *rs = RenderingServer::get_singleton()) {
 			for (const std::string &name : shader_param_names_) {
@@ -549,10 +760,39 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera, f
 			screen_effect_shown_ = described;
 		}
 	}
-	// WHY: the clock moves only skies with a cloud layer, as a changed sky parameter refreshes Godot's radiance.
-	if (sky_layers_ > 0) {
-		sky_material_->set_shader_parameter(
-				"cloud_clock", std::chrono::duration<float>(std::chrono::steady_clock::now() - sky_epoch_).count());
+	// SOURCE: notes R18-EN-clouds C2.1 and R18-EN-skyenvmap E2.5-E2.6: the main sky reads the renderer clock through
+	// the global uniform each draw, so the captured radiance is not refreshed on cloud-clock changes.
+	{
+		RenderingServer *rs = RenderingServer::get_singleton();
+		if (sky_layers_ > 0) {
+			rs->global_shader_parameter_set(to_godot(std::string(render::kSkyCloudClockGlobal)), float(elapsed));
+		}
+		const float present = applied_ && applied_->sun_energy > 0.0f ? 1.0f : 0.0f;
+		if (present != sun_present_sent_) {
+			rs->global_shader_parameter_set(to_godot(std::string(render::kSunPresentGlobal)), present);
+			sun_present_sent_ = present;
+		}
+	}
+	if (applied_) {
+		if (capture_stage_ == 0 && capture_requested_) {
+			capture_requested_ = false;
+			if (!capture_source_ || !same_capture_state(*capture_source_, *applied_)) {
+				capture_source_ = *applied_;
+				capture_stage_ = 1;
+			}
+		}
+		if (capture_stage_ == 1) {
+			if (configure_capture_material()) {
+				capture_viewport_->set_update_mode(SubViewport::UPDATE_ONCE);
+				capture_stage_ = 2;
+			}
+		} else if (capture_stage_ == 2) {
+			if (settle_sky_envmap()) {
+				capture_stage_ = 0;
+			} else {
+				capture_viewport_->set_update_mode(SubViewport::UPDATE_ONCE);
+			}
+		}
 	}
 	if (cut_pending_) {
 		cut_pending_ = false;
@@ -574,6 +814,132 @@ void LookBridge::release_luts() {
 	luts_.clear();
 	lut_keys_.clear();
 	applied_lut_.unref();
+}
+
+bool LookBridge::configure_capture_material() {
+	if (!applied_ || capture_material_.is_null() || unset_envmap_.is_null()) {
+		return false;
+	}
+	const render::LookFrame &f = *applied_;
+	const render::LookSkyPass pass = render::look_sky_pass(f);
+	auto ready = [&](const std::string &p_name) { return p_name.empty() || look_texture(p_name).is_valid(); };
+	for (const std::string &name : f.sky_textures) {
+		if (!ready(name)) {
+			return false;
+		}
+	}
+	for (const render::LookCloudLayer &layer : f.sky_clouds.layers) {
+		if (!ready(layer.texture)) {
+			return false;
+		}
+	}
+	if (!ready(f.sky_clouds.mask) || !ready(f.static_envmap)) {
+		return false;
+	}
+	const bool clouds_on = !debug_off("sky-clouds");
+	const RID panorama = f.sky_textures[0].empty() ? RID() : look_texture(f.sky_textures[0]);
+	const RID alpha = f.sky_textures[1].empty() ? RID() : look_texture(f.sky_textures[1]);
+	const RID gradient = f.sky_textures[2].empty() ? RID() : look_texture(f.sky_textures[2]);
+	if (panorama.is_valid()) {
+		capture_material_->set_shader_parameter("panorama", panorama);
+	}
+	if (alpha.is_valid()) {
+		capture_material_->set_shader_parameter("panorama_alpha", alpha);
+	}
+	if (gradient.is_valid()) {
+		capture_material_->set_shader_parameter("gradient", gradient);
+	}
+	capture_material_->set_shader_parameter("has_panorama", panorama.is_valid());
+	capture_material_->set_shader_parameter("has_alpha", alpha.is_valid());
+	capture_material_->set_shader_parameter("has_gradient", gradient.is_valid());
+	capture_material_->set_shader_parameter("brightness", f.sky_brightness);
+	capture_material_->set_shader_parameter("rotation", f.sky_rotation);
+	capture_material_->set_shader_parameter("uv_ranges",
+			Vector4(f.uv_max_x - f.uv_min_x, f.uv_min_x, f.uv_max_y - f.uv_min_y, f.uv_min_y));
+	capture_material_->set_shader_parameter("uv_tile", f.panoramic_tile);
+	capture_material_->set_shader_parameter("horizon", color3(f.horizon));
+	capture_material_->set_shader_parameter("has_sun", pass.sun);
+	capture_material_->set_shader_parameter("sun_axis", vector3(pass.sun_axis));
+	capture_material_->set_shader_parameter("sun_color", color3(pass.sun_color));
+	capture_material_->set_shader_parameter("sun_size", pass.sun_size);
+	capture_material_->set_shader_parameter("cloud_sun_color", color3(pass.cloud_sun_color));
+	const RID cloud0 = clouds_on && pass.layers > 0 ? look_texture(pass.slots[0].texture) : RID();
+	const RID cloud1 = clouds_on && pass.layers > 1 ? look_texture(pass.slots[1].texture) : RID();
+	const RID mask = cloud0.is_valid() && !pass.mask.empty() ? look_texture(pass.mask) : RID();
+	const int32_t layers = cloud0.is_valid() ? (cloud1.is_valid() ? 2 : 1) : 0;
+	capture_material_->set_shader_parameter("cloud_layers", layers);
+	capture_material_->set_shader_parameter("has_mask", mask.is_valid());
+	if (mask.is_valid()) {
+		capture_material_->set_shader_parameter("cloud_mask", mask);
+	}
+	const RID textures[2] = { cloud0, cloud1 };
+	for (size_t k = 0; k < 2; ++k) {
+		const render::LookCloudLayer &l = pass.slots[k];
+		const std::string slot = std::to_string(k);
+		if (textures[k].is_valid()) {
+			capture_material_->set_shader_parameter(to_godot("cloud" + slot), textures[k]);
+		}
+		const float rotation_rad = float(double(l.rotation) * double(std::numbers::pi_v<float>) / 180.0);
+		const float wind_rad = float(double(pass.wind_direction) * double(std::numbers::pi_v<float>) / 180.0);
+		const float scale = l.altitude > 0.0f ? float(double(l.tile) / double(l.altitude)) : 0.0f;
+		capture_material_->set_shader_parameter(
+				to_godot("cloud_shape" + slot), Vector4(l.altitude, l.alpha_mul, l.sun_intensity, l.sun_power));
+		capture_material_->set_shader_parameter(to_godot("cloud_move" + slot),
+				Vector4(std::cos(rotation_rad), std::sin(rotation_rad), scale, l.speed));
+		capture_material_->set_shader_parameter("cloud_wind", Vector2(std::cos(wind_rad), std::sin(wind_rad)));
+		capture_material_->set_shader_parameter(
+				to_godot("cloud_tint" + slot), Vector4(l.color[0], l.color[1], l.color[2], l.ambient));
+	}
+	capture_material_->set_shader_parameter("static_envmap_cube",
+			f.static_envmap.empty() ? unset_envmap_->get_rid() : look_texture(f.static_envmap));
+	capture_material_->set_shader_parameter("static_envmap_scale", f.static_envmap_scale);
+	capture_material_->set_shader_parameter("envmap_scale", f.sky_envmap_8bit_scale);
+	return true;
+}
+
+bool LookBridge::settle_sky_envmap() {
+	if (!applied_ || capture_sky_.is_null()) {
+		return false;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	Ref<Image> panorama = rs->sky_bake_panorama(capture_sky_->get_rid(), 1.0f, false, Vector2i(512, 256));
+	if (panorama.is_null() || panorama->is_empty()) {
+		return false;
+	}
+	const render::SkyEnvmapDesc desc =
+			render::sky_envmap_desc(render::kReflectionEnvmapSize, render::kSkyEnvmapUse8BitTexture);
+	if (desc.size <= 0) {
+		return true;
+	}
+	const std::vector<uint8_t> face_bytes = sky_cube_faces(**panorama, desc.size, desc.half_float);
+	const size_t bytes = desc.half_float ? 8 : 4;
+	const size_t face_size = size_t(desc.size) * size_t(desc.size) * bytes;
+	const Image::Format format = desc.half_float ? Image::FORMAT_RGBAH : Image::FORMAT_RGBA8;
+	TypedArray<Image> faces;
+	for (uint32_t face = 0; face < render::kCubeFaces; ++face) {
+		PackedByteArray data;
+		data.resize(int64_t(face_size));
+		std::memcpy(data.ptrw(), face_bytes.data() + size_t(face) * face_size, face_size);
+		faces.push_back(Image::create_from_data(desc.size, desc.size, false, format, data));
+	}
+	Ref<Cubemap> cube;
+	cube.instantiate();
+	if (cube->create_from_images(faces) != OK) {
+		UtilityFunctions::print("[look] sky envmap capture failed: cube creation");
+		return true;
+	}
+	captured_envmap_ = cube;
+	const RID rid = captured_envmap_->get_rid();
+	rs->global_shader_parameter_set(to_godot(std::string(render::kSkyEnvmapGlobal)), rid);
+	rs->global_shader_parameter_set(to_godot(std::string(render::kSkyEnvmapSrgbGlobal)), rid);
+	rs->global_shader_parameter_set(to_godot(std::string(render::kSkyEnvmapSrgbWeightGlobal)), 0.0f);
+	rs->global_shader_parameter_set(to_godot(std::string(render::kSkyEnvmapScaleGlobal)),
+			render::sky_envmap_inv_scale(applied_->sky_envmap_8bit_scale));
+	UtilityFunctions::print(to_godot(core::fmt("[look] sky envmap captured: %d px %s, static envmap %s x %.2f",
+			int(desc.size), desc.half_float ? "16-bit float" : "8-bit linear",
+			applied_->static_envmap.empty() ? "none" : applied_->static_envmap.c_str(),
+			double(applied_->static_envmap_scale))));
+	return true;
 }
 
 void LookBridge::ensure_luts() {
@@ -687,7 +1053,7 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 			moved(s.sky_visibility_exponent, p_f.sky_visibility_exponent) ||
 			moved(s.sky_envmap_shadow_scale, p_f.sky_envmap_shadow_scale)) {
 		render::EnvmapParams params;
-		params.custom_scale = custom_envmap_bound_ ? p_f.custom_envmap_scale : 0.0f;
+		params.custom_scale = p_f.custom_envmap_scale;
 		params.custom_ambient = p_f.custom_envmap_ambient;
 		params.exponent = p_f.sky_visibility_exponent;
 		params.shadow_scale = p_f.sky_envmap_shadow_scale;
@@ -753,8 +1119,9 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 
 	if (first || moved3(s.ambient_up, p_f.ambient_up) || moved3(s.ambient_horizon, p_f.ambient_horizon) ||
 			moved3(s.ambient_down, p_f.ambient_down) || moved(s.sky_brightness, p_f.sky_brightness) ||
-			moved3(s.horizon, p_f.horizon) || s.sky_rotation != p_f.sky_rotation || s.uv_min_y != p_f.uv_min_y ||
-			s.uv_max_y != p_f.uv_max_y || moved_lobe(s.sun_lobe, p_f.sun_lobe) ||
+			moved3(s.horizon, p_f.horizon) || s.sky_rotation != p_f.sky_rotation || s.uv_min_x != p_f.uv_min_x ||
+			s.uv_max_x != p_f.uv_max_x || s.uv_min_y != p_f.uv_min_y || s.uv_max_y != p_f.uv_max_y ||
+			moved(s.panoramic_tile, p_f.panoramic_tile) || moved_lobe(s.sun_lobe, p_f.sun_lobe) ||
 			moved_lobe(s.back_lobe, p_f.back_lobe)) {
 		sky_material_->set_shader_parameter("ambient_up", color3(p_f.ambient_up));
 		sky_material_->set_shader_parameter("ambient_horizon", color3(p_f.ambient_horizon));
@@ -767,8 +1134,8 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 		sky_material_->set_shader_parameter("back_lobe_size", p_f.back_lobe.size);
 		sky_material_->set_shader_parameter("brightness", p_f.sky_brightness);
 		sky_material_->set_shader_parameter("rotation", p_f.sky_rotation);
-		sky_material_->set_shader_parameter("uv_min_y", p_f.uv_min_y);
-		sky_material_->set_shader_parameter("uv_max_y", p_f.uv_max_y);
+		sky_material_->set_shader_parameter("uv_ranges", Vector4(p_f.uv_max_x - p_f.uv_min_x, p_f.uv_min_x, p_f.uv_max_y - p_f.uv_min_y, p_f.uv_min_y));
+		sky_material_->set_shader_parameter("uv_tile", p_f.panoramic_tile);
 		sky_material_->set_shader_parameter("horizon", color3(p_f.horizon));
 		s.ambient_up = p_f.ambient_up;
 		s.ambient_horizon = p_f.ambient_horizon;
@@ -777,8 +1144,11 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 		s.back_lobe = p_f.back_lobe;
 		s.sky_brightness = p_f.sky_brightness;
 		s.sky_rotation = p_f.sky_rotation;
+		s.uv_min_x = p_f.uv_min_x;
+		s.uv_max_x = p_f.uv_max_x;
 		s.uv_min_y = p_f.uv_min_y;
 		s.uv_max_y = p_f.uv_max_y;
+		s.panoramic_tile = p_f.panoramic_tile;
 		s.horizon = p_f.horizon;
 	}
 
@@ -845,7 +1215,8 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 
 	apply_sky(render::look_sky_pass(p_f), first);
 
-	const render::LookCloudPass cloud = render::look_cloud_pass(p_f);
+	const render::LookVec3 cloud_camera{ built_position_[0], built_position_[1], built_position_[2] };
+	const render::LookCloudPass cloud = render::look_cloud_pass(p_f, cloud_camera, 0.0);
 	const RID cloud_texture = cloud.on && !debug_off("cloud") ? look_texture(cloud.texture) : RID();
 	if (first || cloud_texture != cloud_texture_ || (cloud_texture.is_valid() && moved3(cloud_light_, cloud.light)) ||
 			moved(s.cloud_shadow.size, p_f.cloud_shadow.size) ||
@@ -857,15 +1228,15 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 		const bool on = cloud_texture.is_valid();
 		rs->global_shader_parameter_set(to_godot(std::string(render::kCloudTextureGlobal)), cloud_texture);
 		rs->global_shader_parameter_set(to_godot(std::string(render::kCloudScrollGlobal)),
-				Vector4(cloud.scroll[0], cloud.scroll[1], cloud.scroll[2], on ? 1.0f : 0.0f));
-		rs->global_shader_parameter_set(
-				to_godot(std::string(render::kCloudShapeGlobal)), Vector2(cloud.shape[0], cloud.shape[1]));
+				Vector4(cloud.offset_scale[0], cloud.offset_scale[1], cloud.offset_scale[2], on ? 1.0f : 0.0f));
+		rs->global_shader_parameter_set(to_godot(std::string(render::kCloudShapeGlobal)),
+				Vector2(cloud.coverage_exponent[0], cloud.coverage_exponent[1]));
 		rs->global_shader_parameter_set(to_godot(std::string(render::kCloudLightGlobal)), vector3(cloud.light));
 		if (first || on != cloud_texture_.is_valid()) {
 			UtilityFunctions::print(
 					to_godot(core::fmt("[look] cloud shadows %s: %s size %.1f coverage %.3f exponent %.3f",
 							on ? "on" : "off", cloud.texture.c_str(), double(p_f.cloud_shadow.size),
-							double(cloud.shape[0]), double(cloud.shape[1]))));
+							double(p_f.cloud_shadow.coverage), double(cloud.coverage_exponent[1]))));
 		}
 		cloud_texture_ = cloud_texture;
 		cloud_light_ = cloud.light;
@@ -894,7 +1265,11 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 		applied_lut_ = target;
 		s.lut = p_f.lut;
 	}
+	if (!applied_ || applied_->custom_envmap != p_f.custom_envmap) {
+		custom_envmap_dirty_ = true;
+	}
 	applied_ = p_f;
+	capture_requested_ = true;
 }
 
 void LookBridge::apply_sky(const render::LookSkyPass &p_pass, bool p_first) {
@@ -924,12 +1299,14 @@ void LookBridge::apply_sky(const render::LookSkyPass &p_pass, bool p_first) {
 		if (textures[k].is_valid()) {
 			sky_material_->set_shader_parameter(to_godot("cloud" + slot), textures[k]);
 		}
-		const float angle = (l.rotation + p_pass.wind_direction) * std::numbers::pi_v<float> / 180.0f;
-		const float scale = l.altitude > 0.0f ? l.tile / l.altitude : 0.0f;
+		const float rotation_rad = float(double(l.rotation) * double(std::numbers::pi_v<float>) / 180.0);
+		const float wind_rad = float(double(p_pass.wind_direction) * double(std::numbers::pi_v<float>) / 180.0);
+		const float scale = l.altitude > 0.0f ? float(double(l.tile) / double(l.altitude)) : 0.0f;
 		sky_material_->set_shader_parameter(
 				to_godot("cloud_shape" + slot), Vector4(l.altitude, l.alpha_mul, l.sun_intensity, l.sun_power));
-		sky_material_->set_shader_parameter(
-				to_godot("cloud_move" + slot), Vector4(std::cos(angle), std::sin(angle), scale, l.speed));
+		sky_material_->set_shader_parameter(to_godot("cloud_move" + slot),
+				Vector4(std::cos(rotation_rad), std::sin(rotation_rad), scale, l.speed));
+		sky_material_->set_shader_parameter("cloud_wind", Vector2(std::cos(wind_rad), std::sin(wind_rad)));
 		sky_material_->set_shader_parameter(
 				to_godot("cloud_tint" + slot), Vector4(l.color[0], l.color[1], l.color[2], l.ambient));
 	}
@@ -958,7 +1335,7 @@ bool LookBridge::frame_textures_changed() const {
 	if (cloud0 != sky_cloud_rids_[0] || cloud1 != sky_cloud_rids_[1] || mask != sky_mask_rid_) {
 		return true;
 	}
-	const render::LookCloudPass cloud = render::look_cloud_pass(*applied_);
+	const render::LookCloudPass cloud = render::look_cloud_pass(*applied_, render::LookVec3{}, 0.0);
 	const RID cloud_texture = cloud.on && !debug_off("cloud") ? look_texture(cloud.texture) : RID();
 	return cloud_texture != cloud_texture_;
 }

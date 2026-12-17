@@ -4,6 +4,7 @@
 #include "bf3/render/light_pass.h"
 #include "bf3/render/look_shader.h"
 #include "bf3/render/shader_database.h"
+#include "bf3/render/sky_visibility.h"
 #include "bf3/render/surface_light.h"
 #include "bf3/render/terrain_page.h"
 
@@ -1611,9 +1612,16 @@ public:
 		}
 		out_.code = header() + head + common_uniforms() + *vertex + "void fragment() {\n" +
 				(face_blind() ? std::string(kFaceBlindNormal) : std::string()) +
-				(request_.page_hidden ? terrain_page_hidden() : std::string()) + locals + body + tail() +
-				(lit() ? light_pass_hemisphere() + light_pass_cloud() : std::string()) + "}\n" +
-				(lit() ? light_pass_code() : std::string());
+				(request_.page_hidden ? terrain_page_hidden() : std::string()) +
+				(lit() ? light_pass_cloud() : std::string()) + locals + body + tail() +
+				(lit() ? light_pass_hemisphere() : std::string()) +
+				(lit() && (request_.target != ProgramTarget::DeferredDecal || terrain_decal_target3() ||
+						 request_.decal_surface_light)
+						? light_pass_envmap_no_sun()
+						: std::string()) +
+				"}\n" +
+				(lit() ? light_pass_code(request_.target != ProgramTarget::DeferredDecal || terrain_decal_target3() ||
+					request_.decal_surface_light) : std::string());
 		out_.gloss = gloss_;
 		out_.emissive = emissive();
 		out_.translucent = translucent_;
@@ -2433,6 +2441,9 @@ uniform float roughness_value = 0.6;
 			}
 			if (terrain_decal_target3()) {
 				code += terrain_light_fragment("bf3_decal_terrain_n");
+				if (!request_.decal_surface_light) {
+					code += terrain_sky_envmap_radiance("bf3_decal_terrain_n");
+				}
 			}
 			if (request_.decal_surface_light) {
 				code += surface_light_fragment("bf3_decal_surface_n", true, "");

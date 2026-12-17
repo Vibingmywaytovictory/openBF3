@@ -808,6 +808,7 @@ TEST_SUITE("render-programs-unit") {
 		state.sun_color = { 1.0f, 2.0f, 3.0f };
 		state.sun_specular_scale = 2.0f;
 		state.static_envmap_scale = 4.0f;
+		state.sky_envmap_8bit_scale = 0.25f;
 		const std::optional<std::array<float, 4>> to_sun = look_engine_global(state, "outdoorLightDir");
 		REQUIRE(to_sun.has_value());
 		CHECK((*to_sun)[0] == doctest::Approx(1.0f));
@@ -815,6 +816,8 @@ TEST_SUITE("render-programs-unit") {
 		CHECK((*to_sun)[2] == doctest::Approx(0.0f).epsilon(1e-6));
 		CHECK(look_engine_global(state, "outdoorLightKeySpecularColorAndHemisphereVisibility") ==
 				std::array<float, 4>{ 1.0f, 2.0f, 3.0f, 1.0f });
+		// SOURCE: notes R18-EN-skyenvmap E4.2 and TV3: the inverse is 1 / SkyEnvmap8BitTexScale, not the static
+		// envmap scale.
 		CHECK(look_engine_global(state, "outdoorLightSkyEnvmap8BitTexInvScale") ==
 				std::array<float, 4>{ 4.0f, 0.0f, 0.0f, 0.0f });
 		// SOURCE: notes R17-EN-forward-params P3 and checker C3: a transparent-list draw reads the light pass's
@@ -1613,10 +1616,10 @@ TEST_SUITE("render-programs") {
 					}
 				}
 			}
-			// SOURCE: notes R17-EN-forward-params P3, P4 and checker C4, C6: hemisphere visibility 1.0, and the inverse
-			// scale that turns the bound cube into sky radiance.
+			// SOURCE: notes R17-EN-forward-params P3, P4 and checker C4, C6 and R18-EN-skyenvmap E3.3, TV3:
+			// hemisphere visibility 1.0 and the inverse 8-bit scale 1 / 0.25 = 4.0 that turns the cube into radiance.
 			CHECK_MESSAGE(hemisphere_visibility == 1.0f, w.name);
-			CHECK_MESSAGE(inv_scale == doctest::Approx(base.static_envmap_scale), w.name);
+			CHECK_MESSAGE(inv_scale == doctest::Approx(4.0f), w.name);
 			const float sky_weight = vis * hemisphere_visibility * w.fresnel;
 			CHECK_MESSAGE(std::fabs(sky_weight - w.sky_weight) <= 2e-5f, w.name, " weight on the sky radiance");
 			std::printf("render.programs %s: %s through its program, slot (%.3f, %.3f, %.3f), E (%.5f, %.5f, %.5f), "

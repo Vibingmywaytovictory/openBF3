@@ -244,6 +244,18 @@ TEST_SUITE("render-light-pass") {
 		CHECK(code.find("LIGHT_IS_DIRECTIONAL ? bf3_cloud : 1.0") != std::string::npos);
 		CHECK(render::light_pass_head().find("varying float bf3_cloud;") != std::string::npos);
 		CHECK(render::light_pass_cloud().find("bf3_cloud = ") != std::string::npos);
+		// SOURCE: notes R18-EN-clouds C1.4, C1.5 and R18-EN-skyenvmap E5.1: camera-relative cloud projection, red
+		// lod-0 texel; the sun shadow factor also weights the sky envmap term, never the custom remainder.
+		const std::string cloud = render::light_pass_cloud();
+		CHECK(cloud.find("bf3_cloud_world - CAMERA_POSITION_WORLD") != std::string::npos);
+		CHECK(cloud.find("* bf3_cloud_world.y) * ") != std::string::npos);
+		CHECK(cloud.find("textureLod(") != std::string::npos);
+		const std::string env_code = render::light_pass_code(true);
+		CHECK(env_code.find("ATTENUATION * bf3_cloud") != std::string::npos);
+		CHECK(env_code.find("SPECULAR_LIGHT += bf3_env_sky * bf3_env_f + bf3_env_custom;") != std::string::npos);
+		CHECK(render::light_pass_code().find("bf3_env_sky") == std::string::npos);
+		CHECK(render::light_pass_envmap_no_sun().find("EMISSION += bf3_env_sky * bf3_env_f + bf3_env_custom;") !=
+				std::string::npos);
 
 		core::Result<render::dxbc::Program> page_a =
 				db->program("Dx11/TerrainEncodeSurface_A", render::dxbc::kPixelProgram);

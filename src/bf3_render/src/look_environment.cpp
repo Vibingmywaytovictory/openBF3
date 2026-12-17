@@ -8,6 +8,7 @@
 #include "bf3/core/util/finite.h"
 #include "bf3/core/util/text.h"
 #include "bf3/render/look_materials.h"
+#include "bf3/render/sky_visibility.h"
 #include "bf3/render/texture_prep.h"
 
 #include <algorithm>
@@ -314,8 +315,15 @@ bool read_component(const EbxResolver &p_db, const EbxInstance &p_c, const std::
 			layer.ambient = number(p_c, field + "AmbientLightIntensity").value_or(layer.ambient);
 			layer.color = vec3(p_c, field + "Color").value_or(layer.color);
 		}
+		r_state.uv_min_x = number(p_c, "PanoramicUVMinX").value_or(0.0f);
+		r_state.uv_max_x = number(p_c, "PanoramicUVMaxX").value_or(1.0f);
 		r_state.uv_min_y = number(p_c, "PanoramicUVMinY").value_or(0.0f);
 		r_state.uv_max_y = number(p_c, "PanoramicUVMaxY").value_or(1.0f);
+		r_state.panoramic_tile = number(p_c, "PanoramicTileFactor").value_or(1.0f);
+		if (!(r_state.uv_max_x > r_state.uv_min_x + 1e-3f)) {
+			r_state.uv_min_x = 0.0f;
+			r_state.uv_max_x = 1.0f;
+		}
 		if (!(r_state.uv_max_y > r_state.uv_min_y + 1e-3f)) {
 			r_state.uv_min_y = 0.0f;
 			r_state.uv_max_y = 1.0f;
@@ -686,6 +694,8 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 			r_state.panorama = p_a.panorama;
 			r_state.panorama_alpha = p_a.panorama_alpha;
 			r_state.gradient = p_a.gradient;
+			r_state.uv_min_x = p_a.uv_min_x;
+			r_state.uv_max_x = p_a.uv_max_x;
 			r_state.uv_min_y = p_a.uv_min_y;
 			r_state.uv_max_y = p_a.uv_max_y;
 			r_state.sky_rotation = p_a.sky_rotation;
@@ -715,7 +725,8 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 			a.sun_power = lerp1(a.sun_power, b.sun_power, p_w);
 			a.ambient = lerp1(a.ambient, b.ambient, p_w);
 			a.color = lerp3(a.color, b.color, p_w);
-		}		r_state.sky_brightness = lerp1(r_state.sky_brightness, p_a.sky_brightness, p_w);
+		}		r_state.panoramic_tile = lerp1(r_state.panoramic_tile, p_a.panoramic_tile, p_w);
+		r_state.sky_brightness = lerp1(r_state.sky_brightness, p_a.sky_brightness, p_w);
 		r_state.static_envmap_scale = lerp1(r_state.static_envmap_scale, p_a.static_envmap_scale, p_w);
 		r_state.horizon = lerp3(r_state.horizon, p_a.horizon, p_w);
 	}
@@ -1030,11 +1041,10 @@ std::optional<std::array<float, 4>> engine_global_of(
 		return std::array<float, 4>{ std::max(0.0f, p_state.sun_color[0]), std::max(0.0f, p_state.sun_color[1]),
 			std::max(0.0f, p_state.sun_color[2]), 1.0f };
 	}
-	// SOURCE: notes R17-EN-forward-params P4 and C12: x is 1 / SkyEnvmap8BitTexScale over a cube that stores
-	// StaticEnvmapTexture x StaticEnvmapScale x SkyEnvmap8BitTexScale where the static texture's alpha is 1.
-	// STAND-IN: the static texture stands for that cube, so x is StaticEnvmapScale. Settle: the sky cubemap pass built.
+	// SOURCE: notes R18-EN-skyenvmap E3.3, E4.2 and R17-EN-forward-params C12: x is 1 / SkyEnvmap8BitTexScale,
+	// computed as a double reciprocal, over a cube that stores the sky radiance x SkyEnvmap8BitTexScale.
 	if (p_name == "outdoorLightSkyEnvmap8BitTexInvScale") {
-		return std::array<float, 4>{ p_state.static_envmap_scale, 0.0f, 0.0f, 0.0f };
+		return std::array<float, 4>{ sky_envmap_inv_scale(p_state.sky_envmap_8bit_scale), 0.0f, 0.0f, 0.0f };
 	}
 	return std::nullopt;
 }
@@ -1538,12 +1548,30 @@ LookAo look_ao(const LookFrame &p_frame) {
 	return out;
 }
 
-// SOURCE: notes R17-VE-sky-clouds S4 and its checker: the cloud variant runs iff WorldRenderSettings.CloudShadowEnable,
-// the blended CloudShadowEnable and a cloud-shadow texture; coverage and exponent shape the texel.
-// INFERRED: WorldRenderSettings.CloudShadowEnable is true, no bundle holding an instance. Settle: its constructor read.
-// INFERRED: scale 1 / CloudShadowSize per metre, a world-anchored scroll of CloudShadowSpeed m/s on the renderer clock.
-// Settle: the CPU writer of g_cloudOffsetAndScale (R17-VE-sky-clouds S4, not traced).
-LookCloudPass look_cloud_pass(const LookFrame &p_frame) {
+// SOURCE: notes R18-EN-clouds C1.3 and its checker: S = 1 / a, O.x = fmod(c.x + v.x t + 0.5 a, a) / a, O.y =
+// fmod(c.z + v.y t + 0.5 a, a) / a, with a = CloudShadowSize, v = CloudShadowSpeed and t the frame time in seconds.
+std::array<float, 3> look_cloud_offset_scale(
+		float p_size, const std::array<float, 2> &p_speed, const LookVec3 &p_camera, double p_time) {
+	const double a = double(p_size);
+	const float scale = float(1.0 / a);
+	const double ox = std::fmod(double(p_camera[0]) + double(p_speed[0]) * p_time + 0.5 * a, a);
+	const double oy = std::fmod(double(p_camera[2]) + double(p_speed[1]) * p_time + 0.5 * a, a);
+	return { float(ox) * scale, float(oy) * scale, scale };
+}
+
+// SOURCE: notes R18-EN-clouds C1.4 and its checker: uv = ((P.x + L.x H) S + O.x, (P.z + L.z H) S + O.y), H = P.y +
+// camera.y, P the camera-relative world position and L the light direction toward the sun.
+std::array<float, 2> look_cloud_shadow_uv(
+		const LookVec3 &p_position, float p_camera_y, const LookVec3 &p_light, const LookCloudPass &p_pass) {
+	const float h = p_position[1] + p_camera_y;
+	const float s = p_pass.offset_scale[2];
+	return { (p_position[0] + p_light[0] * h) * s + p_pass.offset_scale[0],
+		(p_position[2] + p_light[2] * h) * s + p_pass.offset_scale[1] };
+}
+
+// SOURCE: notes R18-EN-clouds C1.2, C1.3 and its checker: the cloud variant runs iff WorldRenderSettings.CloudShadowEnable
+// (constructor default true, no data instance), the blended CloudShadowEnable and a cloud-shadow texture.
+LookCloudPass look_cloud_pass(const LookFrame &p_frame, const LookVec3 &p_camera, double p_time) {
 	LookCloudPass out;
 	const LookCloudShadow &c = p_frame.cloud_shadow;
 	// WHY: a zero or negative CloudShadowSize has no 1 / size scale to project the texture with.
@@ -1553,19 +1581,58 @@ LookCloudPass look_cloud_pass(const LookFrame &p_frame) {
 		return out;
 	}
 	out.texture = c.texture;
-	out.scroll = { c.speed[0], c.speed[1], 1.0f / c.size, 1.0f };
-	out.shape = { c.coverage, c.exponent };
+	out.offset_scale = look_cloud_offset_scale(c.size, c.speed, p_camera, p_time);
+	out.coverage_exponent = { 1.0f - c.coverage, c.exponent };
 	out.light = scaled(p_frame.sun_direction, -1.0f);
 	return out;
 }
 
-// SOURCE: notes R17-VE-sky-clouds S4 and its checker: s = saturate(texel + CloudShadowCoverage)^CloudShadowExponent.
+// SOURCE: notes R18-EN-clouds C1 and its checker: s = saturate(texel + 1 - CloudShadowCoverage)^CloudShadowExponent.
 float look_cloud_factor(float p_texel, float p_coverage, float p_exponent) {
-	return std::pow(std::clamp(p_texel + p_coverage, 0.0f, 1.0f), p_exponent);
+	return std::pow(std::clamp(p_texel + (1.0f - p_coverage), 0.0f, 1.0f), p_exponent);
 }
 
-// SOURCE: notes R17-VE-sky-clouds S1, S2 and its checker: a sun disc iff SunSize and SunScale != 0, max(0, SunColor x
-// SunScale); layer k iff its texture is set and AlphaMul != 0, a lone layer 2 in slot 0 with its own values.
+// SOURCE: notes R18-EN-clouds C2.2-C2.4 and its checker: M = R(Rotation) T(Speed t) R(WindDirection) S(s) with
+// s = TileFactor / Altitude; angles convert degrees to radians as float(double(deg) x double(pi) / 180).
+std::array<float, 2> look_cloud_layer_uv(const LookCloudLayer &p_layer, float p_wind_direction, double p_time,
+		float p_hit_x, float p_hit_z) {
+	const double pi = double(kPi);
+	const float rot = float(double(p_layer.rotation) * pi / 180.0);
+	const float wind = float(double(p_wind_direction) * pi / 180.0);
+	const float s = p_layer.altitude != 0.0f ? float(double(p_layer.tile) / double(p_layer.altitude)) : 0.0f;
+	const float cr = std::cos(rot), sr = std::sin(rot), cw = std::cos(wind), sw = std::sin(wind);
+	const float x = p_hit_x * s, z = p_hit_z * s;
+	const float wx = cw * x + sw * z, wz = -sw * x + cw * z;
+	const float tx = wx + float(double(p_layer.speed) * p_time), tz = wz;
+	return { cr * tx + sr * tz, -sr * tx + cr * tz };
+}
+
+// INFERRED: the UV ranges pack as (MaxX - MinX, MinX, MaxY - MinY, MinY) so saturate(a * x + y) spans [MinX, MaxX]
+// and saturate(b * z + w) spans [MinY, MaxY]. Settle: the UVRanges order (notes R18-EN-clouds Not found).
+std::array<float, 4> look_sky_uv_ranges(float p_min_x, float p_max_x, float p_min_y, float p_max_y) {
+	return { p_max_x - p_min_x, p_min_x, p_max_y - p_min_y, p_min_y };
+}
+
+// SOURCE: notes R18-EN-clouds C3.1 and its checker: gradient at (azimuth + PanoramicRotation, 1 - acos LUT) with no
+// UV ranges or tile factor; panorama and mask at the panoramic UV with the doubled elevation input.
+std::array<float, 2> look_sky_gradient_uv(float p_azimuth, float p_rotation, float p_acos_lut) {
+	const float u = p_azimuth + p_rotation;
+	return { u - std::floor(u), 1.0f - p_acos_lut };
+}
+
+// INFERRED: the azimuth input is fract(-atan(d.x, d.z) / TAU) as the earlier reader mapped it. Settle: the azimuth
+// remap constant (notes R18-EN-clouds Not found).
+std::array<float, 2> look_sky_panorama_uv(float p_azimuth, float p_acos_lut, float p_rotation, float p_tile_factor,
+		const std::array<float, 4> &p_uv_ranges) {
+	const float b = std::clamp(2.0f * (1.0f - p_acos_lut), 0.0f, 1.0f);
+	const float u =
+			(std::clamp(p_azimuth * p_uv_ranges[0] + p_uv_ranges[1], 0.0f, 1.0f) + p_rotation) * p_tile_factor;
+	const float v = 1.0f - std::clamp(b * p_uv_ranges[2] + p_uv_ranges[3], 0.0f, 1.0f);
+	return { u, v };
+}
+
+// SOURCE: notes R17-VE-sky-clouds S1, S2 and R18-EN-clouds C2.7, C3.1 with their checkers: a sun disc iff SunSize
+// and SunScale != 0; layer k iff its texture is set and AlphaMul != 0, a lone layer 2 in slot 0 with its values.
 LookSkyPass look_sky_pass(const LookFrame &p_frame) {
 	LookSkyPass out;
 	const LookSkyClouds &c = p_frame.sky_clouds;
@@ -1583,6 +1650,8 @@ LookSkyPass look_sky_pass(const LookFrame &p_frame) {
 	out.cloud_sun_color = c.sun_color;
 	out.mask = c.mask;
 	out.wind_direction = p_frame.wind_direction;
+	out.uv_ranges = look_sky_uv_ranges(p_frame.uv_min_x, p_frame.uv_max_x, p_frame.uv_min_y, p_frame.uv_max_y);
+	out.tile_factor = p_frame.panoramic_tile;
 	return out;
 }
 
@@ -1753,8 +1822,11 @@ LookFrame look_frame_of(const LookEnvState &p_s) {
 	f.ambient_down = ground;
 	f.sky_brightness = p_s.sky_brightness;
 	f.sky_rotation = p_s.sky_rotation;
+	f.uv_min_x = p_s.uv_min_x;
+	f.uv_max_x = p_s.uv_max_x;
 	f.uv_min_y = p_s.uv_min_y;
 	f.uv_max_y = p_s.uv_max_y;
+	f.panoramic_tile = p_s.panoramic_tile;
 	if (p_s.sky) {
 		f.sky_textures = { p_s.panorama, p_s.panorama_alpha, p_s.gradient };
 		f.static_envmap = p_s.static_envmap;
@@ -1789,6 +1861,7 @@ LookFrame look_frame_of(const LookEnvState &p_s) {
 	// STAND-IN: the blended StaticEnvmapTexture stands for the sky envmap, which composites it with the sky's radiance.
 	// Settle: the sky cubemap pass built (notes R17-EN-forward-params P5, checker C12).
 	f.static_envmap = core::to_lower_ascii(p_s.static_envmap);
+	f.custom_envmap = core::to_lower_ascii(p_s.custom_envmap);
 	f.middle_gray = p_s.middle_gray;
 	f.min_exposure = p_s.min_exposure;
 	f.max_exposure = p_s.max_exposure;
