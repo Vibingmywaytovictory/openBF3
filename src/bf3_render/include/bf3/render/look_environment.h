@@ -467,8 +467,8 @@ struct LookViewFeatures {
 	bool fxaa_enable = true;
 };
 
-// SOURCE: notes R18-VE-ao A1.3 and its checker: base gate is manager AND DynamicAOEnable AND the view AO-capable
-// flag AND OverrideDynamicAO, with the blended DynamicAO block Enable kept as the wave 63 gate extension.
+// INFERRED: R18-VE-ao A1.3's gate is manager AND DynamicAOEnable AND the view AO-capable flag AND OverrideDynamicAO,
+// with the blended DynamicAO Enable and look_ao's p_view_ao_capable=true kept as extensions. Settle: both read.
 LookViewFeatures look_view_features(const LookGlobalPostProcessSettings &p_post, const LookWorldRenderSettings &p_world,
 		bool p_post_manager, bool p_view_ao_capable, bool p_dynamic_ao_component_enable = true);
 std::string look_world_view_mode_name(int32_t p_view_mode);
@@ -512,6 +512,8 @@ struct LookAo {
 	float ssao_max_distance_outer = 1.0f;
 };
 
+// INFERRED: p_view_ao_capable defaults true until the per-view AO-capable flag is read (notes R18-VE-ao A1.3).
+// Settle: the caller's per-view AO-capable flag read.
 LookAo look_ao(const LookFrame &p_frame, const LookGlobalPostProcessSettings &p_post = LookGlobalPostProcessSettings{},
 		const LookWorldRenderSettings &p_world = LookWorldRenderSettings{}, bool p_post_manager = true,
 		bool p_view_ao_capable = true);

@@ -168,7 +168,7 @@ void EorShowroom::place_light(Node *p_parent, const core::level::EorSpotLight &p
 	light_->set_param(Light3D::PARAM_RANGE, p_light.radius);
 	light_->set_param(Light3D::PARAM_SPOT_ANGLE, render::spot_light_half_angle_deg(p_light));
 	// SOURCE: notes R18-VG-spotshadows S1 and S6: spot shadow views exist only with SpotLightShadowmapEnable on,
-	// which is off by default, so the showroom spot casts no shadow unless a caller enables the switch.
+	// which is off by default, so the showroom spot casts no shadow under the default WorldShadowSettings.
 	light_->set_shadow(render::spot_light_shadow_eligible(render::WorldShadowSettings{}, p_light));
 	light_->set_visible(false);
 	p_parent->add_child(light_);

@@ -1163,6 +1163,8 @@ void LevelUpload::create_instances(double p_deadline_us) {
 			const render::TerrainMaterial &decal = plan.placed_decals.materials[p_decal];
 			std::string receiver_code;
 			bool receiver_glossed = false;
+			// STAND-IN: a receiver without a gloss program falls back to smoothness 0.4, kLookSpecular and squared
+			// grey-0.55 albedo 0.3025 (the uniform values below). Settle: that receiver material's own lanes read.
 			float fallback_smooth = 0.4f;
 			float fallback_spec = render::kLookSpecular;
 			const render::SceneMaterialPlan *receiver =
@@ -1224,7 +1226,7 @@ void LevelUpload::create_instances(double p_deadline_us) {
 			rs->instance_set_transform(inst, instance_transform(plan.instances[list[next]].transform));
 			set_instance_surface_light(inst, plan, plan.instances[list[next]]);
 			// INFERRED: casting level meshes draw both faces; R18-VG-shadcull's generic rule is back-face cull unless
-			// the solution is two-sided, conditional on the untraced shadow state word and solution. Settle: shadcull.
+			// the solution is two-sided; the shadow-pass state word and solution flags are untraced. Settle: those read.
 			const bool casts = plan.instances[list[next]].casts_sun_shadow;
 			rs->instance_geometry_set_cast_shadows_setting(inst,
 					casts ? RenderingServer::SHADOW_CASTING_SETTING_DOUBLE_SIDED

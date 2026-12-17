@@ -60,6 +60,8 @@ private:
 	godot::RID blur_h_shader_, blur_h_pipeline_;
 	godot::RID blur_apply_shader_, blur_apply_pipeline_;
 	godot::RID temporal_shader_, temporal_pipeline_;
+	// STAND-IN: no SSAO blur shader exists here; retail's two post-compute 1D blur/dilate draws are omitted
+	// (R18-VE-ao A3.2, Not found), a remaining blocker. Settle: the mode-4 blur/dilate draws and weights read.
 	godot::RID ssao_shader_, ssao_pipeline_;
 	godot::RID ssao_apply_shader_, ssao_apply_pipeline_;
 	godot::RID clear_shader_, clear_pipeline_;

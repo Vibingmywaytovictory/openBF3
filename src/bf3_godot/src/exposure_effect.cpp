@@ -207,8 +207,8 @@ void main() {
 }
 )";
 
-// INFERRED: the GPU reduces the 256x128 pass-0 image to its 1x1 mean in one 32x32 workgroup instead of eight tiny
-// box dispatches, keeping the CPU-tested per-pass 16-bit rounding as reference. Settle: a 9-dispatch GPU reduction.
+// STAND-IN: one 32x32 workgroup reduces the 256x128 pass-0 image to its 1x1 mean instead of retail's nine half-float
+// box passes; the CPU-tested per-pass 16-bit rounding stays reference. Settle: a 9-dispatch GPU reduction.
 const char *kReduceBoxMain = R"(#version 450
 layout(local_size_x = 32, local_size_y = 32, local_size_z = 1) in;
 layout(rgba16f, set = 0, binding = 0) uniform restrict readonly image2D src_image;
@@ -742,6 +742,8 @@ void Bf3ExposureEffect::_render_callback(int32_t p_effect_callback_type, RenderD
 		skip("no bloom texture of the internal size");
 		return;
 	}
+	// STAND-IN: the steady-clock frame delta stands in for the writer adding frame dt to retail's per-view elapsed
+	// accumulator, which was not found (notes R18-VE-bloom-exposure Not found). Settle: that writer read.
 	const auto now = std::chrono::steady_clock::now();
 	float dt = 0.0f;
 	{
@@ -818,6 +820,8 @@ void Bf3ExposureEffect::_render_callback(int32_t p_effect_callback_type, RenderD
 			rd->compute_list_dispatch(list, p_x, p_y, 1);
 			rd->compute_list_add_barrier(list);
 		};
+		// STAND-IN: a fresh ring's four slots are cleared to zero, so the first finishes read L = exp(0) = 1.0; retail's
+		// initial ring contents were not found (notes R18-VE-bloom-exposure Not found). Settle: that allocation read.
 		if (metering && ring_clear_pending_) {
 			ClearPush clear;
 			clear.width = 1;
@@ -828,6 +832,8 @@ void Bf3ExposureEffect::_render_callback(int32_t p_effect_callback_type, RenderD
 			}
 			ring_clear_pending_ = false;
 		}
+		// STAND-IN: pass 0 reduces the full frame; retail's per-view metering-window fraction (clamped 0.02, a centred
+		// square when below 1) is untraced (notes R18-VE-bloom-exposure P6, Not found). Settle: that fraction read.
 		const auto run_reduction = [&](const RID &p_set0, float p_scale) {
 			pass0.scale = p_scale;
 			const PackedByteArray pass0_bytes = push_bytes(pass0);

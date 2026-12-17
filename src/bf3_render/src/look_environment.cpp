@@ -1624,6 +1624,8 @@ LookViewFeatures look_view_features(const LookGlobalPostProcessSettings &p_post,
 		bool p_post_manager, bool p_view_ao_capable, bool p_dynamic_ao_component_enable) {
 	LookViewFeatures out;
 	out.method = p_post.dynamic_ao_method;
+	// INFERRED: the blended DynamicAO Enable (p_dynamic_ao_component_enable) extends the base gate, whose view
+	// AO-capable flag arrives from callers (notes R18-VE-ao A1.3). Settle: the gate call site and blended gate read.
 	const bool base_ao = p_post_manager && p_post.dynamic_ao_enable && p_view_ao_capable &&
 			p_world.override_dynamic_ao && p_dynamic_ao_component_enable;
 	const int32_t mode = p_world.view_mode;
@@ -2061,8 +2063,8 @@ LookFrame look_frame_of(const LookEnvState &p_s) {
 	for (size_t i = 0; i < kOutdoorBlockGlobals.size(); ++i) {
 		f.outdoor_block[i] = engine_global_of(f, p_s, kOutdoorBlockGlobals[i].first).value_or(std::array<float, 4>{});
 	}
-	// STAND-IN: the blended StaticEnvmapTexture stands for the sky envmap, which composites it with the sky's radiance.
-	// Settle: the sky cubemap pass built (notes R17-EN-forward-params P5, checker C12).
+	// SOURCE: notes R18-EN-skyenvmap E3.1-E3.2 and checker C12: the frame keeps the blended StaticEnvmapTexture and
+	// custom envmap names; the capture pass composites the static cube with the sky radiance by its alpha.
 	f.static_envmap = core::to_lower_ascii(p_s.static_envmap);
 	f.custom_envmap = core::to_lower_ascii(p_s.custom_envmap);
 	f.middle_gray = p_s.middle_gray;

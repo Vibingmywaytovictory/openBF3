@@ -213,8 +213,8 @@ std::string light_pass_head() {
 		   ";\nglobal uniform vec3 " + std::string(kCloudLightGlobal) + ";\n";
 }
 
-// STAND-IN: Godot's sky reflection stands for the light pass's envmap term, at ROUGHNESS 1 - smoothness and SPECULAR
-// sqrt(specular) / 0.4. Settle: the envmap term drawn from the sky cube at the program's mip.
+// WHY: the light pass's envmap term and lobes read bf3_smoothness and bf3_specular; Godot's material slots take
+// ROUGHNESS 1 - smoothness and SPECULAR sqrt(specular) / 0.4, and the envmap term samples the captured sky cube.
 std::string light_pass_gloss(std::string_view p_smoothness, std::string_view p_specular) {
 	return "\tbf3_smoothness = clamp(" + std::string(p_smoothness) + ", 0.0, 1.0);\n\tbf3_specular = max(" +
 			std::string(p_specular) +

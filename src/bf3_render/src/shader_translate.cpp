@@ -2337,6 +2337,8 @@ private:
 	// STAND-IN: roughness 0.6 where a program's lanes do not slice. Settle: every G-buffer program's lanes translated.
 	std::string common_uniforms() const {
 		if (request_.target == ProgramTarget::DeferredDecal) {
+			// STAND-IN: fallback receiver gloss and stored-squared albedo defaults for a decal without a translated
+			// receiver program. Settle: each receiver material's gloss and albedo lanes bound for its decal.
 			return light_pass_head() +
 					(terrain_decal_target3() || request_.decal_surface_light ? surface_light_head() : std::string()) +
 					(placed_decal() ? "uniform float decal_receiver_fallback_smoothness = 0.4;\n"

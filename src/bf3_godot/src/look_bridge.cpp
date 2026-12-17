@@ -921,6 +921,8 @@ bool LookBridge::configure_capture_material() {
 		capture_material_->set_shader_parameter(
 				to_godot("cloud_tint" + slot), Vector4(l.color[0], l.color[1], l.color[2], l.ambient));
 	}
+	// INFERRED: the capture samples StaticEnvmapTexture linearly (no sRGB decode); the MP_007 static cube header sets
+	// sRGB while the custom DXT5 envmap's bound view was not traced (R18-EN-skyenvmap E3/Not found). Settle: both read.
 	capture_material_->set_shader_parameter("static_envmap_cube",
 			f.static_envmap.empty() ? unset_envmap_->get_rid() : look_texture(f.static_envmap));
 	capture_material_->set_shader_parameter("static_envmap_scale", f.static_envmap_scale);

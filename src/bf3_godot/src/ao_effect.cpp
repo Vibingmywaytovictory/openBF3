@@ -985,6 +985,8 @@ void Bf3AoEffect::_render_callback(int32_t p_effect_callback_type, RenderData *p
 				dispatch(blur_apply_pipeline_, set_blur_apply_, groups_full_x, groups_full_y);
 			}
 		} else if (ao.ssao_compute) {
+			// STAND-IN: the 4-tap-min apply reads the raw compute target and omits retail's two post-compute 1D
+			// blur/dilate draws (mode-4 weights undecoded; R18-VE-ao A3.2, Not found), a blocker. Settle: those read.
 			dispatch(ssao_pipeline_, set_ssao_, groups_ssao_x, groups_ssao_y);
 			dispatch(ssao_apply_pipeline_, set_ssao_apply_, groups_full_x, groups_full_y);
 		}

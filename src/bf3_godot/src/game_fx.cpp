@@ -804,8 +804,8 @@ void Bf3GameFx::logic_effects(const core::gameplay::LogicGraph &p_graph, const h
 	m.logic_cursor = p_feed.end();
 }
 
-// SOURCE: notes R18-VG-treerem effect-matrix checker: the manager's cull radius r is read from the object the
-// effect resolves to (EffectEntityData.CullDistance, openBF3's EffectDef.cull_distance).
+// SOURCE: notes R18-VG-treerem effect-matrix checker and R18-VE-effectve data fields: the manager's cull radius r is
+// read from the object the effect resolves to (EffectEntityData.CullDistance, openBF3's EffectDef.cull_distance).
 float Bf3GameFx::effect_radius(std::string_view p_blueprint) {
 	Impl &m = *impl_;
 	if (!m.loaded) {
