@@ -652,7 +652,7 @@ float Bf3Viewmodel::applied_arms_fov() const {
 }
 
 void Bf3Viewmodel::present(const ViewmodelFrame &p_frame, std::span<const bf3::anim::VmCue> p_cues, Camera3D *p_camera) {
-	if (!set_ || item_ < 0 || !animator_) {
+	if (!set_ || item_ < 0 || size_t(item_) >= items_.size() || !animator_) {
 		return;
 	}
 	const uint64_t t0 = Time::get_singleton()->get_ticks_usec();
@@ -677,8 +677,10 @@ void Bf3Viewmodel::present(const ViewmodelFrame &p_frame, std::span<const bf3::a
 	in.vault = p_frame.vault;
 	in.vault_seconds = p_frame.vault_seconds;
 	// SOURCE: notes R16-WH-lag B (the LagData by IsZoomed, isSupported and the weapon type's bit).
-	in.lag = set_->lag_table
-			? set_->lag_table->pick(ads_frame_.zoomed, p_frame.supported, set_->items[size_t(item_)].lag_weapon_type)
+	const ItemNodes &selected = items_[size_t(item_)];
+	const bf3::render::ViewmodelSet *item_set = selected.set;
+	in.lag = item_set != nullptr && item_set->lag_table
+			? item_set->lag_table->pick(ads_frame_.zoomed, p_frame.supported, selected.item->lag_weapon_type)
 			: nullptr;
 	animator_->step(in, p_cues, pose_, output_);
 	bf3::anim::model_pose(set_->rig, pose_, model_);
