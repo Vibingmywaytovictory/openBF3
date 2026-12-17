@@ -1212,8 +1212,9 @@ TEST_SUITE("render-look-unit") {
 		CHECK(near(exposure_luminance({ 0, 1, 0 }), 0.59f));
 		CHECK(near(exposure_luminance({ 0, 0, 1 }), 0.11f));
 		CHECK(near(exposure_luminance({ 1, 1, 1 }), 1.0f));
-		// SOURCE: notes R17-VE-bloom-ao B5 and its checker: DownsampleLogAverageEnable true -> exp2 of the mean
-		// log2 luminance; black floors at kExposureMinLuminance.
+		// SOURCE: notes R17-VE-bloom-ao B5 and its checker: DownsampleLogAverageEnable defaults true -> exp2 of the
+		// mean log2 luminance; the validity guard is 1e-5 <= L <= 1e4.
+		// STAND-IN: black floors at kExposureMinLuminance. Settle: the averaging routine's floor read (B5).
 		const LookVec3 black_white[] = { { 0, 0, 0 }, { 1, 1, 1 } };
 		CHECK(near(exposure_log_average(black_white), std::sqrt(kExposureMinLuminance), 1e-5f));
 		CHECK(near(exposure_log_luminance({ 0, 0, 0 }), std::log2(kExposureMinLuminance)));
@@ -1593,7 +1594,7 @@ TEST_SUITE("render-look-unit") {
 		}
 		const size_t cached = env.luts.size();
 		std::printf("render.look.unit fire fade: 61 frames built %zu LUTs, 0..1 sweep cached %zu LUTs of %zu bytes\n", built,
-				cached, kGradeLutSide * kGradeLutSide * kGradeLutSide * 4);
+				cached, static_cast<size_t>(kGradeLutSide) * kGradeLutSide * kGradeLutSide * 4);
 		CHECK(cached <= 120);
 		const std::vector<int32_t> again = fade(60);
 		CHECK(env.luts.size() == cached);
