@@ -225,7 +225,8 @@ std::string light_pass_gloss(std::string_view p_smoothness, std::string_view p_s
 // g_keyColor.w, no Fresnel term; notes R5-VG1 3: g_keyColor.w is OutdoorLightComponentData.SunSpecularScale.
 // SOURCE: notes R17-EN-skyvis L5 and its checker: id in (1.5/255, 2.5/255) adds a saturated cubic in signed n . L x
 // g_subParams.rgb x shadow; notes R17-VE-sky-clouds S4 checker: the combined shadow x cloud factor scales this sun term.
-// SOURCE: notes R5-VG1 8: g_subParams.rgb = max(0, SunColor) x SubSurfaceColor; its default is (0.2, 0.1, 0.05).
+// SOURCE: notes R5-VG1 8: g_subParams.rgb = max(0, SunColor) x SubSurfaceColor.
+// SOURCE: R5-VG1 8 work creation (wrs_ctor lines 492-509): SubSurfaceColor defaults to (0.2, 0.1, 0.05).
 // STAND-IN: a point or spot light's specular scale is its Godot specular amount x 0.5.
 // Settle: the local light programs read.
 // STAND-IN: draws with no target 3 term (blended draws, effect particles) keep Godot's ambient.

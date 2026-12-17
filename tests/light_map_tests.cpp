@@ -520,6 +520,15 @@ TEST_SUITE("render-terrain-light-unit") {
 		const float stored_none = none[0] < 0 ? -1.0f : float(none[0]);
 		CHECK(stored_none == -1.0f);
 		CHECK(terrain_patch_tile_decode(stored_none) == -1);
+		std::vector<LightMapImages> images(1);
+		images[0].luma = pattern(4, 4, 1);
+		images[0].chroma = pattern(4, 4, 2);
+		const std::optional<std::array<float, 3>> lit = terrain_light_map_irradiance(
+				set, images, terrain_patch_tile_decode(stored_tile0), 1.5f, 1.5f, 1.0f);
+		CHECK(lit.has_value());
+		CHECK_FALSE(terrain_light_map_irradiance(
+							set, images, terrain_patch_tile_decode(stored_none), 1.5f, 1.5f, 1.0f)
+							.has_value());
 		const std::string code = terrain_light_fragment("n");
 		CHECK(code.find("int(floor(texelFetch(" + std::string(kTerrainPatchTilesUniform) +
 					  ", bf3_tl_ij, 0).r + 0.5))") != std::string::npos);

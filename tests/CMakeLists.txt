@@ -557,20 +557,20 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
     openbf3_godot_row(godot.look_environment.metro godot_look_environment.cmake WINDOW TIMEOUT 400
         ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DLEVEL=MP_Subway -DMODE=TeamDeathMatchC0
         "-DVIEWS=street@-196.14,61.47,-568.25,-136.6,0|station@-167.76,66.2,-475.19,-150.8,0|sun@-40,110,-230,200,35"
-        "-DEXPECT=[look] dynamic AO on: radius 1.577|[look] bloom on at 0.002 0.046 0.068|[look] cloud shadows on: textures/sky/cloudprojection size 200.0 coverage 0.400 exponent 10.000|[look] sky sun disc on (size 0.0070), 0 cloud layer(s)|dynamic AO ran over|[look] sky textures: panorama levels/mp_subway/sky/sky_subway_02_d, alpha levels/mp_subway/sky/sky_subway_02_ma_d, gradient levels/mp_subway/sky/sky_subway_02_g_d|grain on:|[look] static envmap: levels/mp_subway/lighting/mp_subway_envmap_park_01 scale 3.00, water global bound after upload")
+        "-DEXPECT=[look] dynamic AO on: radius 1.577|[look] bloom on at 0.002 0.046 0.068|[look] cloud shadows on: textures/sky/cloudprojection size 200.0 coverage 0.400 exponent 10.000|[look] sky sun disc on (size 0.0070), 0 cloud layer(s)|dynamic AO ran over|[look] sky textures: panorama levels/mp_subway/sky/sky_subway_02_d, alpha levels/mp_subway/sky/sky_subway_02_ma_d, gradient levels/mp_subway/sky/sky_subway_02_g_d|grain on:|[look] static envmap: levels/mp_subway/lighting/mp_subway_envmap_park_01 scale 3.00, water global bound after upload|(custom envmap bound)")
     set_tests_properties(godot.look_environment.metro PROPERTIES RUN_SERIAL TRUE)
     # SOURCE: notes R17-VE-sky-clouds TV1 and TV5: MP_007's sun disc (0.007) and cloud shadows (1200 m, 0.198, 3).
     # WHY: the screen pass is checked on the sun view alone; tree sway and cloud shadows move most of ground and down.
     openbf3_godot_row(godot.look_environment.mp007 godot_look_environment.cmake WINDOW TIMEOUT 400
         ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DLEVEL=MP_007 -DMODE=TeamDeathMatchC0 -DPOST_VIEWS=sun
         "-DVIEWS=sun@-120,150,780,135,24|ground@-120,160,780,135,-35|down@-120,220,780,135,-80"
-        "-DEXPECT=[look] dynamic AO on: radius 10.000|[look] bloom on at 0.032 0.029 0.025|[look] cloud shadows on: levels/mp_007/lighting/mp07_cloudlayer_d size 1200.0 coverage 0.198 exponent 3.000|[look] sky sun disc on (size 0.0070), 0 cloud layer(s)|dynamic AO ran over|grain on:")
+        "-DEXPECT=[look] dynamic AO on: radius 10.000|[look] bloom on at 0.032 0.029 0.025|[look] cloud shadows on: levels/mp_007/lighting/mp07_cloudlayer_d size 1200.0 coverage 0.198 exponent 3.000|[look] sky sun disc on (size 0.0070), 0 cloud layer(s)|dynamic AO ran over|grain on:|(custom envmap bound)")
     set_tests_properties(godot.look_environment.mp007 PROPERTIES RUN_SERIAL TRUE)
     # SOURCE: notes R17-VE-sky-clouds S1 and its checker: MP_003's dusk draws its star and cloud layers under its mask.
     openbf3_godot_row(godot.look_environment.mp003 godot_look_environment.cmake WINDOW TIMEOUT 400
         ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DLEVEL=MP_003 -DMODE=TeamDeathMatch0
         "-DVIEWS=sky_n@-372,262,-400,0,35|sky_e@-372,262,-400,90,35|sky_s@-372,262,-400,180,35|sky_w@-372,262,-400,270,35"
-        "-DEXPECT=[look] sky sun disc on (size 0.0010), 2 cloud layer(s) under the mask|[look] dynamic AO on: radius 1.000|dynamic AO ran over|grain on:")
+        "-DEXPECT=[look] sky sun disc on (size 0.0010), 2 cloud layer(s) under the mask|[look] dynamic AO on: radius 1.000|dynamic AO ran over|grain on:|(custom envmap bound)")
     set_tests_properties(godot.look_environment.mp003 PROPERTIES RUN_SERIAL TRUE)
     # SOURCE: notes R17-VE-post P6 and its checker: MP_001's ve_mp_001_lensrain_01 supplies the ScreenEffect shader
     # levels/mp_001/lighting/ve_mp001_screenraindrops_01; the overlay is captured with it and with --look-off=screen-effect.

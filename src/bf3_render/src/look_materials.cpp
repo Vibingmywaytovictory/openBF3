@@ -1101,9 +1101,23 @@ void LookResolver::attach_program(LookMaterial &r_out, const SurfaceShader &p_sh
 																		 : core::res::TextureKind::Texture2D;
 		if (h == nullptr || h->kind != kind) {
 			const auto kind_name = [](core::res::TextureKind p_kind) -> const char * {
-				return p_kind == core::res::TextureKind::Cube ? "cube"
-						: p_kind == core::res::TextureKind::Array2D ? "2D array"
-																  : "2D";
+				switch (p_kind) {
+				case core::res::TextureKind::Cube:
+					return "cube";
+				case core::res::TextureKind::Volume:
+					return "3D volume";
+				case core::res::TextureKind::Array2D:
+					return "2D array";
+				case core::res::TextureKind::Array1D:
+					return "1D array";
+				case core::res::TextureKind::Texture1D:
+					return "1D";
+				case core::res::TextureKind::CubeArray:
+					return "cube array";
+				case core::res::TextureKind::Texture2D:
+					break;
+				}
+				return "2D";
 			};
 			r_out.graph_refusal = "texture " + (b.parameter.empty() ? name : b.parameter + " " + name) + " is a " +
 					(h != nullptr ? kind_name(h->kind) : "missing") + " texture, not a " + kind_name(kind) + " texture";
