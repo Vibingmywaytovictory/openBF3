@@ -399,6 +399,7 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 					to_godot(std::string(render::kCustomEnvmapGlobal)), texture);
 			custom_envmap_bound_ = true;
 			envmap_dirty_ = true;
+			frame_dirty_ = true;
 		}
 	}
 	// SOURCE: notes R17-VE-blend R1: an effect-spawned VE blends at the maximum visibility of its live instances.
@@ -415,7 +416,8 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera) {
 	}
 	const bool same_position = built_position_valid_ && float(camera.x) == built_position_[0] &&
 			float(camera.y) == built_position_[1] && float(camera.z) == built_position_[2];
-	if (frame_dirty_ || !built_frame_ || !same_position) {
+	// WHY: apply() resolves uploaded texture RIDs and envmap binding, so a late texture must dirty the skipped frame.
+	if (frame_dirty_ || !built_frame_ || !same_position || frame_textures_changed()) {
 		built_frame_ = render::look_frame(plan_->look_environment, { float(camera.x), float(camera.y), float(camera.z) },
 				logic_, area_drives_, effects);
 		built_position_ = { float(camera.x), float(camera.y), float(camera.z) };
@@ -881,6 +883,26 @@ void LookBridge::apply_sky(const render::LookSkyPass &p_pass, bool p_first) {
 	sky_layers_ = layers;
 	sky_sun_ = sun;
 	sky_mask_ = mask;
+	sky_cloud_rids_[0] = cloud0;
+	sky_cloud_rids_[1] = cloud1;
+	sky_mask_rid_ = mask;
+}
+
+bool LookBridge::frame_textures_changed() const {
+	if (!applied_ || plan_ == nullptr || upload_ == nullptr) {
+		return false;
+	}
+	const render::LookSkyPass pass = render::look_sky_pass(*applied_);
+	const bool clouds_on = !debug_off("sky-clouds");
+	const RID cloud0 = clouds_on && pass.layers > 0 ? look_texture(pass.slots[0].texture) : RID();
+	const RID cloud1 = clouds_on && pass.layers > 1 ? look_texture(pass.slots[1].texture) : RID();
+	const RID mask = cloud0.is_valid() && !pass.mask.empty() ? look_texture(pass.mask) : RID();
+	if (cloud0 != sky_cloud_rids_[0] || cloud1 != sky_cloud_rids_[1] || mask != sky_mask_rid_) {
+		return true;
+	}
+	const render::LookCloudPass cloud = render::look_cloud_pass(*applied_);
+	const RID cloud_texture = cloud.on && !debug_off("cloud") ? look_texture(cloud.texture) : RID();
+	return cloud_texture != cloud_texture_;
 }
 
 // SOURCE: notes R17-VE-blend R4 c and its checker: the sky's textures are taken from the last visible environment

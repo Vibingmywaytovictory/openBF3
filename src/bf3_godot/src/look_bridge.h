@@ -72,6 +72,7 @@ private:
 	godot::RID look_texture(const std::string &p_name) const;
 	void apply_sky(const bf3::render::LookSkyPass &p_pass, bool p_first);
 	void bind_sky_textures(const std::array<std::string, 3> &p_names);
+	bool frame_textures_changed() const;
 	std::shared_ptr<const bf3::render::LevelScenePlan> plan_;
 	godot::DirectionalLight3D *sun_ = nullptr;
 	godot::WorldEnvironment *world_ = nullptr;
@@ -94,6 +95,8 @@ private:
 	std::array<std::string, 3> sky_names_;
 	const LevelUpload *upload_ = nullptr;
 	godot::RID cloud_texture_;
+	std::array<godot::RID, 2> sky_cloud_rids_{};
+	godot::RID sky_mask_rid_;
 	bf3::render::LookVec3 cloud_light_{};
 	bf3::render::LookSkyPass sky_pass_;
 	int32_t sky_layers_ = -1;
