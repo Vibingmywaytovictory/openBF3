@@ -406,8 +406,8 @@ TreeBreakEffect tree_break_effect(const TreeRig &p_rig, uint32_t p_node, std::sp
 	return p_node <= second ? TreeBreakEffect::TreeFall : TreeBreakEffect::StemRip;
 }
 
-// SOURCE: notes R17-VG-hinge H2 and H3 and its checker: the joint holds the falling box at (0, -h - 0.15 s, 0); its
-// twist axis is the world's up, its plane axis the world's +X, its planes limits rad(FallDirectionStart/End).
+// SOURCE: notes R17-VG-hinge H2 and H3, R18-VG-treerem H1 and their checkers: the joint holds the falling box at
+// (0, -h - 0.15 s, 0); twist axis world up, plane axis world +X, planes limits rad(FallDirectionStart/End).
 std::optional<TreeHinge> tree_break_hinge(
 		const TreeBreakParts &p_parts, const TreeBreakData &p_data, const level::LevelTransform &p_placement) {
 	if (!p_parts.hinge) {
@@ -448,6 +448,71 @@ TreeSplitParts tree_split_parts(const TreeRig &p_rig, const TreeBreakData &p_dat
 		b->spin = kTreePartSpin;
 	}
 	return out;
+}
+
+TreeHingeAngle tree_hinge_angle(const Vec3 &p_a, const Vec3 &p_b, bool p_perpendicular) {
+	TreeHingeAngle out;
+	const Vec3 cr = vec::cross(p_a, p_b);
+	const float s2 = vec::dot(cr, cr);
+	if (s2 < kTreeHingeAngleEps) {
+		return out;
+	}
+	const float root = std::sqrt(s2);
+	const float theta = std::atan2(root, vec::dot(p_a, p_b));
+	out.skipped = false;
+	out.phi = p_perpendicular ? kTreeHingePerpendicularOffset - theta : theta;
+	const Vec3 unit = vec::scale(cr, 1.0f / root);
+	out.axis = p_perpendicular ? unit : vec::scale(unit, -1.0f);
+	return out;
+}
+
+float tree_stabilise_factor(float p_max_inertia, float p_inverse_mass, float p_pivot_distance) {
+	const float x = kTreeStabiliseAmount * p_max_inertia * p_pivot_distance;
+	if (x <= kTreeStabiliseEps) {
+		return 1.0f;
+	}
+	return std::min(1.0f, p_inverse_mass / x);
+}
+
+Vec3 tree_stabilise_inertia(const Vec3 &p_diagonal, float p_factor) {
+	if (!(double(p_factor) < kTreeStabiliseThreshold)) {
+		return p_diagonal;
+	}
+	const float highest = std::max({ p_diagonal.x, p_diagonal.y, p_diagonal.z });
+	const float limit = highest > kTreeStabiliseEps ? highest * p_factor : kTreeStabiliseEps;
+	return Vec3{ std::min(p_diagonal.x, limit), std::min(p_diagonal.y, limit), std::min(p_diagonal.z, limit) };
+}
+
+uint8_t tree_dirty_sections(uint8_t p_record_bits) {
+	uint8_t out = 0;
+	if ((p_record_bits & kTreeDirtyBreak) != 0) {
+		out |= kTreeSectionBreaks;
+	}
+	if ((p_record_bits & kTreeDirtyPose) != 0) {
+		out |= kTreeSectionPoses;
+	}
+	if ((p_record_bits & kTreeDirtyRip) != 0) {
+		out |= kTreeSectionRip;
+	}
+	if ((p_record_bits & kTreeDirtyUproot) != 0) {
+		out |= kTreeSectionUproot;
+	}
+	if ((p_record_bits & kTreeDirtySplit) != 0) {
+		out |= kTreeSectionSplits;
+	}
+	return out;
+}
+
+uint8_t tree_dirty_flush(uint8_t &r_record_bits, std::span<uint32_t> r_dirty_words, uint32_t p_slice_offset) {
+	const uint8_t marks = tree_dirty_sections(r_record_bits);
+	if (marks != 0 && p_slice_offset < 32) {
+		const uint32_t slice = (uint32_t(marks) & 0x1Fu) << p_slice_offset;
+		for (uint32_t &word : r_dirty_words) {
+			word |= slice;
+		}
+	}
+	r_record_bits = 0;
+	return marks;
 }
 
 // SOURCE: notes R15-VG-split S1h: the driven node's frame is its part's pose with the stored offset removed, less the

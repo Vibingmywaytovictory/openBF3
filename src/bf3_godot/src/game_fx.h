@@ -84,6 +84,7 @@ public:
 
 	core::Result<fx::EffectHandle> start_effect(std::string_view p_blueprint, const fx::Transform &p_transform,
 			float p_start_age = 0.0f, const fx::EmitterParams &p_params = {});
+	float effect_radius(std::string_view p_blueprint);
 	void stop_effect(fx::EffectHandle p_effect);
 	void move_effect(fx::EffectHandle p_effect, const fx::Transform &p_transform, const fx::Vec3 &p_velocity);
 	const fx::FxWorld *world() const;

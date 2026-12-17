@@ -39,6 +39,9 @@ struct TreePartHinge {
 	float twist_min = 0.0f;
 	float twist_max = 0.0f;
 	float cone_max = 0.0f;
+	// SOURCE: notes R17-VG-hinge HV1 and R18-VG-treerem H1: MP planes limits are rad(0)..rad(360) = [0, 6.2831855].
+	float planes_min = 0.0f;
+	float planes_max = 6.2831855f;
 };
 
 struct TreePartPose {
@@ -91,6 +94,7 @@ public:
 	size_t count() const;
 	core::Status step(float p_dt);
 	std::optional<TreePartPose> pose(uint32_t p_id) const;
+	std::optional<core::Vec3> inertia(uint32_t p_id) const;
 
 	void set_drops(std::shared_ptr<const StaticDrops> p_drops);
 	core::Status set_mover(

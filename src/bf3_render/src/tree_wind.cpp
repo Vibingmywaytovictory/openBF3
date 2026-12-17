@@ -96,8 +96,10 @@ TreeInfluence explosion_influence(const Vec3 &p_position, float p_shockwave_radi
 		kTreeExplosionRadiusScale * p_shockwave_radius + kTreeExplosionRadiusAdd, p_position };
 }
 
-TreeInfluence missile_influence(const Vec3 &p_position) {
-	return TreeInfluence{ TreeInfluenceKind::Missile, kTreeMissileStrength, kTreeMissileRadius, p_position };
+// SOURCE: notes R18-VG-treerem H4 and its checker: the client missile's kind-2 record is made once at the origin
+// with strength 1 and radius 0 and never updated, so radius 0 gives zero push.
+TreeInfluence missile_influence() {
+	return TreeInfluence{ TreeInfluenceKind::Missile, kTreeMissileStrength, kTreeMissileRadius, Vec3{} };
 }
 
 // SOURCE: notes R13-VG-nodes L3: g = max(0, 0.7 x sum of w (sin(rate x 3.9 t) + offset)).
@@ -548,7 +550,7 @@ void TreeForest::uproot_tree(size_t p_tree) {
 }
 
 // INFERRED: a restored tree is whole, its simulation set up afresh, as only re-created trees are whole (notes
-// R17-VG-reset R1). Settle: notes R17-VG-reset Not found (a BF3 restart reloads or resets in place).
+// R17-VG-reset R1). Settle: notes R18-VG-treerem not found (a BF3 restart reloads or resets in place).
 void TreeForest::restore() {
 	for (size_t t = 0; t < trees_.size(); ++t) {
 		if (drives_[t].empty() && uprooted_[t] == 0) {

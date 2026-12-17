@@ -64,6 +64,26 @@ inline constexpr float kTreeHingePartMassShift = 0.7f;
 // cone maximum 3.14 rad.
 inline constexpr float kTreeHingeTwistRange = 0.2f;
 inline constexpr float kTreeHingeConeMax = 3.14f;
+// SOURCE: notes R18-VG-treerem H1 and its checker: a squared cross product below this value is a parallel pair whose
+// angular limit atom is skipped; the perpendicular mode's offset is pi/2 as float 1.5707964.
+inline constexpr float kTreeHingeAngleEps = 1.19e-7f;
+inline constexpr float kTreeHingePerpendicularOffset = 1.5707964f;
+// SOURCE: notes R18-VG-treerem H2 and its checker: the 0.9 stabilisation amount, its epsilon and the lower threshold.
+inline constexpr float kTreeStabiliseAmount = 0.9f;
+inline constexpr float kTreeStabiliseEps = 1.19e-7f;
+inline constexpr double kTreeStabiliseThreshold = 0.99999988;
+// SOURCE: notes R18-VG-treerem H3 and its checker: record byte-0 dirty bits and the five replicated section marks.
+inline constexpr uint8_t kTreeDirtyBreak = 1u << 0;
+inline constexpr uint8_t kTreeDirtyPose = 1u << 1;
+inline constexpr uint8_t kTreeDirtyRip = 1u << 3;
+inline constexpr uint8_t kTreeDirtyUproot = 1u << 4;
+inline constexpr uint8_t kTreeDirtySplit = 1u << 5;
+inline constexpr uint8_t kTreeSectionBreaks = 1u << 0;
+inline constexpr uint8_t kTreeSectionSplits = 1u << 1;
+inline constexpr uint8_t kTreeSectionPoses = 1u << 2;
+inline constexpr uint8_t kTreeSectionRip = 1u << 3;
+inline constexpr uint8_t kTreeSectionUproot = 1u << 4;
+inline constexpr uint32_t kTreeDirtySliceBits = 5;
 // SOURCE: notes R13-VG-nodes N6 checker: a collision splits or rips a falling piece only above M 3, and a rip needs
 // a body of 0.01 or more and fewer than 5 stem positions above the piece.
 inline constexpr float kTreeSplitMagnitude = 3.0f;
@@ -194,6 +214,26 @@ struct TreeHinge {
 	float planes_min = 0.0f;
 	float planes_max = 0.0f;
 };
+
+struct TreeHingeAngle {
+	bool skipped = true;
+	float phi = 0.0f;
+	Vec3 axis;
+};
+
+// SOURCE: notes R18-VG-treerem H1 and its checker: cr = a x b, theta = atan2(|cr|, a . b) in [0, pi]; aligned mode
+// phi = theta with axis -cr/|cr|, perpendicular phi = pi/2 - theta with axis +cr/|cr|, s^2 < 1.19e-7 skipped.
+TreeHingeAngle tree_hinge_angle(const Vec3 &p_a, const Vec3 &p_b, bool p_perpendicular);
+
+// SOURCE: notes R18-VG-treerem H2 and its checker: x = 0.9 x max(I) x |pivot - com| of the same body; f = 1 when
+// x <= 1.19e-7 else min(1, invMass / x); each diagonal clamps to at most max(I) x f, never rising, floor 1.19e-7.
+float tree_stabilise_factor(float p_max_inertia, float p_inverse_mass, float p_pivot_distance);
+Vec3 tree_stabilise_inertia(const Vec3 &p_diagonal, float p_factor);
+
+// SOURCE: notes R18-VG-treerem H3 and its checker: bit0 -> 1 breaks, bit1 -> 4 poses, bit3 -> 8 rip, bit4 -> 0x10
+// uproot, bit5 -> 2 splits; a flush ORs the marks into every connection's dirty word at the 5-bit slice, clears bits.
+uint8_t tree_dirty_sections(uint8_t p_record_bits);
+uint8_t tree_dirty_flush(uint8_t &r_record_bits, std::span<uint32_t> r_dirty_words, uint32_t p_slice_offset);
 
 std::optional<TreeHinge> tree_break_hinge(
 		const TreeBreakParts &p_parts, const TreeBreakData &p_data, const level::LevelTransform &p_placement);

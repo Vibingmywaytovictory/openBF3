@@ -1030,6 +1030,8 @@ size_t vehicle_states_bits(const VehicleStates &p_message);
 inline constexpr size_t kMaxTreeBreaksPerMessage = 20;
 inline constexpr size_t kMaxTreePartsPerMessage = 16;
 
+// SOURCE: notes R18-VG-treerem H3 and its checker: BF3's tree record dirty bits select the five replicated
+// sections (breaks 1, splits 2, poses 4, rip 8, uproot 16); openBF3's TreeStates carries each section's records.
 enum class TreeBreakKind : uint8_t { Break = 0, Rip = 1, Split = 2, Uproot = 3 };
 
 struct TreeBreakWire {

@@ -89,8 +89,8 @@ std::string TreeBreaks::describe_effects() const {
 	return out;
 }
 
-// SOURCE: notes R17-VG-effects transforms and its checker: the tree's placement transform, its rows carrying the
-// instance scale.
+// SOURCE: notes R17-VG-effects transforms, R18-VG-treerem checker: the tree's placement matrix reaches the effect
+// spawn queue verbatim with its rows carrying the instance scale, never decomposed or normalised.
 Transform TreeBreaks::placement(size_t p_tree) const {
 	const bf3::core::level::LevelTransform &t = trees_->trees[p_tree].transform;
 	return Transform{ vec::scale(t.right, t.scale), vec::scale(t.up, t.scale), vec::scale(t.forward, t.scale),
@@ -131,8 +131,8 @@ TreeBreaks::Part *TreeBreaks::find(uint32_t p_object, uint32_t p_node) {
 // rip or uproot with the same flags and moves its parts only by the server's poses.
 // SOURCE: notes R17-VG-effects E5 to E8 and R17-VG-reset R4, checker-confirmed: a live break spawns TreeFallEffect or
 // StemRipEffect at the node, a split and a collision rip StemRipEffect; a joiner's replay spawns only the splits'.
-// INFERRED: a replayed uproot spawns its effect, as the per-update reader applies it. Settle: notes R17-VG-reset Not
-// found (the change bits of a new ghost's first per-update message).
+// INFERRED: a replayed uproot spawns its effect, as the per-update reader applies it. Settle: notes R17-VG-reset and
+// R18-VG-treerem not found (the change bits a new ghost's first per-update message carries).
 void TreeBreaks::apply(const bf3::net::TreeBreakWire &p_wire, bool p_replay, render::TreeForest &r_forest) {
 	const auto it = tree_of_object_.find(uint64_t(p_wire.object));
 	if (it == tree_of_object_.end() || trees_ == nullptr) {
@@ -214,7 +214,7 @@ void TreeBreaks::apply(const bf3::net::TreeBreakWire &p_wire, bool p_replay, ren
 }
 
 // INFERRED: a new tree epoch, a round restart, stands every tree whole again, as only re-created trees are whole
-// (notes R17-VG-reset R1). Settle: notes R17-VG-reset Not found (a BF3 restart reloads or resets in place).
+// (notes R17-VG-reset R1). Settle: notes R18-VG-treerem not found (a BF3 restart reloads or resets in place).
 void TreeBreaks::restore(render::TreeForest &r_forest) {
 	r_forest.restore();
 	nodes_.clear();
@@ -263,7 +263,7 @@ void TreeBreaks::take(const bf3::host::PresentationFrame &p_frame, render::TreeF
 // SOURCE: notes R13-VG-nodes N2 and N3 and their checker: every instance bends its subtree, stem nodes skipped
 // when a physics body came with the impact.
 // STAND-IN: only the own predicted vehicle's contacts reach a client's trees. Settle: client bodies for other
-// vehicles and debris.
+// vehicles and debris (notes R17-VG-effects E1; R18-VG-treerem not found).
 void TreeBreaks::contact(const bf3::host::PresentedTreeContact &p_contact, render::TreeForest &r_forest) {
 	const auto it = tree_of_object_.find(uint64_t(p_contact.object));
 	if (it == tree_of_object_.end() || trees_ == nullptr) {
@@ -373,56 +373,34 @@ std::optional<Transform> TreeBreaks::pose(uint32_t p_object, uint32_t p_node) co
 	return std::nullopt;
 }
 
-// SOURCE: notes R13-VG-nodes N1 and N3: a client tree bends from node 1 by min(8, 0.01 ImpactImpulse) for a bullet,
-// 0.005 ImpactImpulse above 50 for a missile and 0.15 ShockwaveImpulse above 50 for an explosion.
-// SOURCE: notes R17-VG-effects E2 and its checker: a client bullet hit on a tree with no live parts spawns its
+// SOURCE: notes R13-VG-nodes N1 and N3, R18-VG-treerem H4 and their checkers: a client bullet hit bends by
+// min(8, 0.01 ImpactImpulse); missiles never bend a client tree and explosions only through the kind-4 record.
+// SOURCE: notes R17-VG-effects E1, E2 and their checkers: a client bullet hit on a tree with no live parts spawns its
 // BulletImpactEffect at the placement.
 // STAND-IN: a bullet's direction is taken against its impact's surface normal, as presented impacts carry no travel
 // direction. Settle: the impact event carrying the bullet's velocity.
-// INFERRED: an explosion bends every tree within its largest radius, as on the server. Settle: the explosion's tree
-// query (notes R15-VG-break-vectors Not found).
 void TreeBreaks::bend(std::span<const bf3::present::PresentEvent> p_events, std::span<const gp::WeaponDef> p_defs,
 		std::span<const gp::WeaponDef> p_vehicle_defs, render::TreeForest &r_forest) {
 	for (const bf3::present::PresentEvent &e : p_events) {
+		if (e.kind != bf3::present::PresentKind::Impact) {
+			continue;
+		}
 		const gp::WeaponDef *def = tree_weapon_def(e.def, p_defs, p_vehicle_defs);
-		if (def == nullptr) {
+		if (def == nullptr || def->projectile.kind != gp::ProjectileKind::Bullet) {
 			continue;
 		}
 		const Vec3 at{ e.pos[0], e.pos[1], e.pos[2] };
-		if (e.kind == bf3::present::PresentKind::Impact) {
-			const std::optional<size_t> t = r_forest.tree_at(at);
-			const Vec3 normal{ e.dir[0], e.dir[1], e.dir[2] };
-			if (!t || !(vec::length(normal) > 0.0f)) {
-				continue;
-			}
-			if (def->projectile.kind == gp::ProjectileKind::Bullet && !live_parts(*t)) {
-				spawn(*t, &gp::TreeEffects::bullet_impact, placement(*t));
-			}
-			const std::optional<float> m = def->projectile.kind == gp::ProjectileKind::Missile
-					? gp::tree_missile_magnitude(def->projectile.impact_impulse)
-					: std::optional<float>(gp::tree_bullet_magnitude(def->projectile.impact_impulse));
-			if (m) {
-				r_forest.bend_tree(*t, *m, vec::scale(vec::normalize(normal), -1.0f));
-				++stats_.bends;
-			}
-		} else if (e.kind == bf3::present::PresentKind::Detonation) {
-			const bool dud = (e.flags & bf3::present::flags::kDud) != 0;
-			const gp::Explosion &x = dud ? def->projectile.dud_explosion : def->projectile.explosion;
-			const float reach = std::max({ x.inner_blast_radius, x.blast_radius, x.shockwave_radius });
-			if (!x.present) {
-				continue;
-			}
-			for (size_t t = 0; t < r_forest.trees(); ++t) {
-				const Vec3 &tree = r_forest.placement(t).transform.trans;
-				if (vec::length(vec::sub(tree, at)) > reach) {
-					continue;
-				}
-				if (const std::optional<gp::TreeImpact> i = gp::tree_explosion_impact(at, tree, x.shockwave_impulse)) {
-					r_forest.bend_tree(t, i->magnitude, i->direction);
-					++stats_.bends;
-				}
-			}
+		const std::optional<size_t> t = r_forest.tree_at(at);
+		const Vec3 normal{ e.dir[0], e.dir[1], e.dir[2] };
+		if (!t || !(vec::length(normal) > 0.0f)) {
+			continue;
 		}
+		if (!live_parts(*t)) {
+			spawn(*t, &gp::TreeEffects::bullet_impact, placement(*t));
+		}
+		r_forest.bend_tree(*t, gp::tree_bullet_magnitude(def->projectile.impact_impulse),
+				vec::scale(vec::normalize(normal), -1.0f));
+		++stats_.bends;
 	}
 }
 

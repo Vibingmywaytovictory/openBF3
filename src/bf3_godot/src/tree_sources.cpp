@@ -47,22 +47,8 @@ const core::gameplay::WeaponDef *tree_weapon_def(size_t p_index, std::span<const
 															  : nullptr;
 }
 
-// SOURCE: notes R15-VG-missile M1 to M3: every client missile in flight is a kind-2 record at its position.
-// INFERRED: the record follows the presented missile each frame. Settle: the missile transform update's cadence.
-void tree_missile_sources(const host::PresentationFrame *p_frame, std::span<const core::gameplay::WeaponDef> p_defs,
-		std::span<const core::gameplay::WeaponDef> p_vehicle_defs, std::vector<render::TreeInfluence> &r_out) {
-	if (p_frame == nullptr || !p_frame->valid) {
-		return;
-	}
-	for (size_t i = 0; i < p_frame->bullet_count && i < p_frame->bullets.size(); ++i) {
-		const present::PresentedBullet &b = p_frame->bullets[i];
-		const core::gameplay::WeaponDef *def = tree_weapon_def(b.def, p_defs, p_vehicle_defs);
-		if (!b.ended && def != nullptr && def->projectile.kind == core::gameplay::ProjectileKind::Missile) {
-			r_out.push_back(render::missile_influence(core::Vec3{ b.position[0], b.position[1], b.position[2] }));
-		}
-	}
-}
-
+// SOURCE: notes R18-VG-treerem H4 and its checker: client trees bend from an explosion only through this one-frame
+// kind-4 record, never from the server's explosion or missile impact path; a missile's record stays inert.
 // INFERRED: a dud's source is its DudExplosion's, as the server blasts that one. Settle: whether a dud's explosion
 // registers a vegetation source (notes R13-VG-nodes L1 read the explosion's).
 void tree_detonation_sources(std::span<const present::PresentEvent> p_events,

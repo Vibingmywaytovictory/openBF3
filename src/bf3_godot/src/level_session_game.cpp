@@ -847,10 +847,6 @@ void Bf3LevelSession::game_presented(double p_delta, uint64_t p_now_ns) {
 				level->vehicles != nullptr ? std::span<const bf3::core::gameplay::WeaponDef>(level->vehicles->weapons)
 										   : std::span<const bf3::core::gameplay::WeaponDef>(),
 				blasts);
-		tree_missile_sources(&f, level->gunplay->defs,
-				level->vehicles != nullptr ? std::span<const bf3::core::gameplay::WeaponDef>(level->vehicles->weapons)
-										   : std::span<const bf3::core::gameplay::WeaponDef>(),
-				blasts);
 		trees_.add_one_frame_sources(blasts);
 		trees_.bend(g.events, level->gunplay->defs,
 				level->vehicles != nullptr ? std::span<const bf3::core::gameplay::WeaponDef>(level->vehicles->weapons)
@@ -2264,26 +2260,37 @@ Bf3UiAssets *Bf3LevelSession::ui_assets() const {
 	return game_ ? Bf3UiAssets::current() : nullptr;
 }
 
-// SOURCE: notes R17-VG-effects E10 and its checker: after the vegetation update the client spawns the queued tree
-// effects last in first out, each with EmitterParameter1 = 1.0.
-void Bf3LevelSession::game_tree_effects() {
+// SOURCE: notes R17-VG-effects E10, R18-VG-treerem effect-matrix checker: tree effects spawn last in first out with
+// their matrices verbatim; r != 0 defers beyond r^2 + 10 m^2 from the viewer and r = 0 spawns, parameter1 1.0.
+void Bf3LevelSession::game_tree_effects(const bf3::core::Vec3 &p_viewer) {
 	Game &g = *game_;
 	if (g.fx == nullptr || !g.fx->built() || g.fx_off) {
+		pending_tree_effects_.clear();
 		return;
 	}
 	bf3::fx::EmitterParams params;
 	// STAND-IN: the fx simulator reads no emitter parameter, so EmitterParameter1 changes nothing yet (MP_007's
 	// treefall_m emitters use none, bf3dump). Settle: the fx evaluators that take EmitterParameter1.
 	params.param1 = 1.0f;
+	std::vector<TreeEffect> pending;
+	pending.swap(pending_tree_effects_);
 	const std::span<const TreeEffect> queued = trees_.effects();
 	for (auto it = queued.rbegin(); it != queued.rend(); ++it) {
+		pending.push_back(*it);
+	}
+	for (const TreeEffect &effect : pending) {
+		const float radius = g.fx->effect_radius(effect.blueprint);
+		if (!bf3::fx::fx_effect_in_range(radius, p_viewer, effect.transform.trans)) {
+			pending_tree_effects_.push_back(effect);
+			continue;
+		}
 		const bf3::core::Result<bf3::fx::EffectHandle> started =
-				g.fx->start_effect(it->blueprint, it->transform, 0.0f, params);
-		trees_.effect_started(*it, started.ok());
+				g.fx->start_effect(effect.blueprint, effect.transform, 0.0f, params);
+		trees_.effect_started(effect, started.ok());
 		if (!started.ok() && !g.tree_effect_failure_told) {
 			g.tree_effect_failure_told = true;
 			UtilityFunctions::print(to_godot(
-					"[trees] effect " + std::string(it->blueprint) + " did not start: " + started.error().message));
+					"[trees] effect " + std::string(effect.blueprint) + " did not start: " + started.error().message));
 		}
 	}
 }

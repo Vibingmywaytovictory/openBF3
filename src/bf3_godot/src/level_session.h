@@ -241,6 +241,7 @@ private:
 	SurfaceLightBridge surface_light_;
 	DynamicProbes probes_;
 	TreeBridge trees_;
+	std::vector<TreeEffect> pending_tree_effects_;
 	std::optional<MemoryReport> memory_report_;
 	godot::Ref<godot::CapsuleMesh> capsule_;
 	std::vector<godot::RID> other_instances_;
@@ -305,7 +306,7 @@ private:
 	void game_presented(double p_delta, uint64_t p_now_ns);
 	bool game_frame(double p_delta, uint64_t p_now_ns);
 	float active_camera_shadow_scale() const;
-	void game_tree_effects();
+	void game_tree_effects(const bf3::core::Vec3 &p_viewer);
 	void game_shutdown();
 	bool tree_ram_pending() const;
 	bool tree_ram_passed() const;

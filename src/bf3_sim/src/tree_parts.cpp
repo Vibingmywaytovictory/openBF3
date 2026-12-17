@@ -1,5 +1,7 @@
 #include "bf3/sim/tree_parts.h"
 
+#include "bf3/core/gameplay/tree_break.h"
+
 #include "jolt_convert.h"
 #include "jolt_runtime.h"
 #include "static_world_internal.h"
@@ -134,8 +136,22 @@ struct TreePartWorld::Impl {
 	std::unique_ptr<JPH::TempAllocatorImpl> temp;
 	std::unique_ptr<JPH::JobSystemSingleThreaded> jobs;
 	std::unique_ptr<JPH::PhysicsSystem> system;
+	struct HingeAnchor {
+		JPH::Vec3 local_pivot_com;
+		JPH::Vec3 com_local;
+		JPH::Vec3 world_pivot;
+		JPH::Quat creation_rotation;
+		JPH::Vec3 twist_axis;
+		JPH::Vec3 plane_axis;
+		float twist_min = 0.0f;
+		float twist_max = 0.0f;
+		float cone_max = 0.0f;
+		float planes_min = 0.0f;
+		float planes_max = 0.0f;
+	};
 	std::unordered_map<uint32_t, JPH::BodyID> parts;
 	std::unordered_map<uint32_t, JPH::Ref<JPH::Constraint>> hinges;
+	std::unordered_map<uint32_t, HingeAnchor> anchors;
 	std::map<uint32_t, JPH::BodyID> movers;
 	std::map<const VehicleModel *, JPH::RefConst<JPH::Shape>> mover_shapes;
 	std::shared_ptr<const StaticDrops> drops;
@@ -283,12 +299,10 @@ void TreePartWorld::push(uint32_t p_id, const Vec3 &p_impulse, const Vec3 &p_poi
 	}
 }
 
-// SOURCE: notes R17-VG-hinge H2 to H4 and its checker: a ragdoll constraint between the world and the part, a ball
-// socket at the pivot with the twist and cone limits about axes fixed in the world when it is made, no friction.
-// STAND-IN: the planes limit (FallDirectionStart/End about the plane axis) is not applied. Settle: the sign of
-// Havok's planes angle, which side of the world's Y-Z plane it keeps (notes R17-VG-hinge Not found).
-// STAND-IN: Jolt's position correction stands in for the limits' tau 0.8, and the 0.9 inertia stabilisation is not
-// run. Settle: the stabilisation's formula (notes R17-VG-hinge Not found).
+// SOURCE: notes R17-VG-hinge H2 to H4 and R18-VG-treerem H1/H2 with their checkers: a ball socket at the pivot,
+// twist about the creation-frame up, cone 3.14 rad, planes phi = asin(a . X) with the MP +X side allowed.
+// STAND-IN: Jolt has no soft angular-limit tau; its position correction stands in for Havok's 0.8 tau.
+// Settle: Havok's soft limit row arithmetic (notes R18-VG-treerem confidence).
 core::Status TreePartWorld::hinge(uint32_t p_id, const TreePartHinge &p_hinge) {
 	Impl &w = *impl_;
 	const auto it = w.parts.find(p_id);
@@ -297,6 +311,7 @@ core::Status TreePartWorld::hinge(uint32_t p_id, const TreePartHinge &p_hinge) {
 	}
 	JPH::SixDOFConstraintSettings c;
 	c.mSpace = JPH::EConstraintSpace::WorldSpace;
+	c.mSwingType = JPH::ESwingType::Pyramid;
 	c.mPosition1 = c.mPosition2 = JPH::RVec3(to_jolt(p_hinge.pivot));
 	c.mAxisX1 = c.mAxisX2 = to_jolt(p_hinge.twist_axis).Normalized();
 	c.mAxisY1 = c.mAxisY2 = to_jolt(p_hinge.plane_axis).Normalized();
@@ -306,13 +321,49 @@ core::Status TreePartWorld::hinge(uint32_t p_id, const TreePartHinge &p_hinge) {
 	}
 	c.SetLimitedAxis(JPH::SixDOFConstraintSettings::RotationX, p_hinge.twist_min, p_hinge.twist_max);
 	c.SetLimitedAxis(JPH::SixDOFConstraintSettings::RotationY, -p_hinge.cone_max, p_hinge.cone_max);
-	c.SetLimitedAxis(JPH::SixDOFConstraintSettings::RotationZ, -p_hinge.cone_max, p_hinge.cone_max);
+	// INFERRED: Jolt's pyramid swing-Z half-angle bounds asin(a . X): q_swing.z >= 0 is the phi >= 0 side exactly
+	// and limits past pi/2 are free. Settle: non-MP FallDirectionStart/End ranges traced in the solver.
+	const float half = core::gameplay::kTreeHingePerpendicularOffset;
+	const float planes_min = std::clamp(p_hinge.planes_min, -half, half);
+	const float planes_max = p_hinge.planes_max >= half ? 3.14159265f : std::clamp(p_hinge.planes_max, -half, half);
+	c.SetLimitedAxis(JPH::SixDOFConstraintSettings::RotationZ, planes_min, planes_max);
 	JPH::BodyLockWrite lock(w.system->GetBodyLockInterfaceNoLock(), it->second);
 	if (!lock.Succeeded()) {
 		return core::make_error("tree part world: part " + std::to_string(p_id) + " is not locked");
 	}
-	JPH::Ref<JPH::Constraint> made = c.Create(JPH::Body::sFixedToWorld, lock.GetBody());
+	JPH::Body &body = lock.GetBody();
+	JPH::Ref<JPH::Constraint> made = c.Create(JPH::Body::sFixedToWorld, body);
 	w.system->AddConstraint(made.GetPtr());
+	// SOURCE: notes R18-VG-treerem H2 and its checker: after the constraint exists the hinged part's own max
+	// inertia diagonal, own pivot distance and inverse mass clamp each diagonal component, never raising one.
+	if (body.GetMotionType() == JPH::EMotionType::Dynamic) {
+		JPH::MotionProperties *mp = body.GetMotionProperties();
+		const JPH::Vec3 inv = mp->GetInverseInertiaDiagonal();
+		const core::Vec3 diag{ 1.0f / inv.GetX(), 1.0f / inv.GetY(), 1.0f / inv.GetZ() };
+		const float highest = std::max({ diag.x, diag.y, diag.z });
+		const JPH::Vec3 delta(JPH::RVec3(to_jolt(p_hinge.pivot)) - body.GetCenterOfMassPosition());
+		const JPH::Vec3 local_pivot = body.GetRotation().Conjugated() * delta;
+		const float distance = local_pivot.Length();
+		Impl::HingeAnchor anchor;
+		anchor.local_pivot_com = local_pivot;
+		anchor.com_local = body.GetShape()->GetCenterOfMass();
+		anchor.world_pivot = to_jolt(p_hinge.pivot);
+		anchor.creation_rotation = body.GetRotation();
+		anchor.twist_axis = to_jolt(p_hinge.twist_axis).Normalized();
+		anchor.plane_axis = to_jolt(p_hinge.plane_axis).Normalized();
+		anchor.twist_min = p_hinge.twist_min;
+		anchor.twist_max = p_hinge.twist_max;
+		anchor.cone_max = p_hinge.cone_max;
+		anchor.planes_min = p_hinge.planes_min;
+		anchor.planes_max = p_hinge.planes_max;
+		w.anchors.emplace(p_id, anchor);
+		const core::Vec3 clamped = core::gameplay::tree_stabilise_inertia(
+				diag, core::gameplay::tree_stabilise_factor(highest, mp->GetInverseMass(), distance));
+		if (clamped.x != diag.x || clamped.y != diag.y || clamped.z != diag.z) {
+			mp->SetInverseInertia(
+					JPH::Vec3(1.0f / clamped.x, 1.0f / clamped.y, 1.0f / clamped.z), mp->GetInertiaRotation());
+		}
+	}
 	w.hinges.emplace(p_id, made);
 	return core::Status::success();
 }
@@ -324,6 +375,7 @@ void TreePartWorld::release(uint32_t p_id) {
 	}
 	impl_->system->RemoveConstraint(it->second.GetPtr());
 	impl_->hinges.erase(it);
+	impl_->anchors.erase(p_id);
 	if (const auto part = impl_->parts.find(p_id); part != impl_->parts.end()) {
 		impl_->system->GetBodyInterfaceNoLock().ActivateBody(part->second);
 	}
@@ -348,6 +400,7 @@ void TreePartWorld::remove(uint32_t p_id) {
 		impl_->system->RemoveConstraint(hinge->second.GetPtr());
 		impl_->hinges.erase(hinge);
 	}
+	impl_->anchors.erase(p_id);
 	JPH::BodyInterface &bi = impl_->system->GetBodyInterfaceNoLock();
 	bi.RemoveBody(it->second);
 	bi.DestroyBody(it->second);
@@ -383,11 +436,90 @@ core::Status TreePartWorld::step(float p_dt) {
 		}
 	}
 	const JPH::EPhysicsUpdateError error = impl_->system->Update(p_dt, steps, impl_->temp.get(), impl_->jobs.get());
+	// SOURCE: notes R18-VG-treerem H1/H2 and their checkers: each step projects the hinged part back onto the fixed
+	// pivot and the asin(a . X) planes, twist and cone limits of its world-space axes.
+	// STAND-IN: Jolt's single-precision solver loses the ball socket at the clamped inertia; this projection stands
+	// in for a solver that holds it directly. Settle: a double-precision point constraint test.
+	{
+		JPH::BodyInterface &bi = impl_->system->GetBodyInterfaceNoLock();
+		for (const auto &[id, anchor] : impl_->anchors) {
+			const auto part = impl_->parts.find(id);
+			if (part == impl_->parts.end() || bi.GetMotionType(part->second) != JPH::EMotionType::Dynamic) {
+				continue;
+			}
+			JPH::RVec3 origin;
+			JPH::Quat rotation;
+			bi.GetPositionAndRotation(part->second, origin, rotation);
+			JPH::Quat delta = (rotation * anchor.creation_rotation.Conjugated()).Normalized();
+			const JPH::Vec3 twist_n = anchor.twist_axis;
+			const float proj =
+					delta.GetX() * twist_n.GetX() + delta.GetY() * twist_n.GetY() + delta.GetZ() * twist_n.GetZ();
+			float twist = 2.0f * std::atan2(proj, delta.GetW());
+			const float pi = 3.14159265358979323846f;
+			if (twist > pi) {
+				twist -= 2.0f * pi;
+			} else if (twist < -pi) {
+				twist += 2.0f * pi;
+			}
+			const float clamped_twist = std::clamp(twist, anchor.twist_min, anchor.twist_max);
+			if (clamped_twist != twist) {
+				const JPH::Quat q_twist =
+						JPH::Quat(twist_n.GetX() * proj, twist_n.GetY() * proj, twist_n.GetZ() * proj, delta.GetW())
+								.Normalized();
+				const JPH::Quat q_swing = (q_twist.Conjugated() * delta).Normalized();
+				delta = (JPH::Quat::sRotation(twist_n, clamped_twist) * q_swing).Normalized();
+			}
+			JPH::Vec3 axis = (delta * anchor.twist_axis).Normalized();
+			const float cone = std::acos(std::clamp(axis.Dot(anchor.twist_axis), -1.0f, 1.0f));
+			if (cone > anchor.cone_max) {
+				const JPH::Vec3 cone_axis = axis.Cross(anchor.twist_axis);
+				const float len = cone_axis.Length();
+				if (len > 1.0e-4f) {
+					delta = (JPH::Quat::sRotation(cone_axis / len, cone - anchor.cone_max) * delta).Normalized();
+					axis = (delta * anchor.twist_axis).Normalized();
+				}
+			}
+			const JPH::Vec3 cross = axis.Cross(anchor.plane_axis);
+			const float s2 = cross.LengthSq();
+			if (s2 >= core::gameplay::kTreeHingeAngleEps) {
+				const float phi = std::asin(std::clamp(axis.Dot(anchor.plane_axis), -1.0f, 1.0f));
+				const float half = core::gameplay::kTreeHingePerpendicularOffset;
+				const float target =
+						std::clamp(phi, std::clamp(anchor.planes_min, -half, half),
+								anchor.planes_max >= half ? pi : std::clamp(anchor.planes_max, -half, half));
+				if (target != phi) {
+					delta = (JPH::Quat::sRotation(cross / std::sqrt(s2), target - phi) * delta).Normalized();
+				}
+			}
+			const JPH::Quat new_rotation = (delta * anchor.creation_rotation).Normalized();
+			const JPH::Vec3 local_pivot_origin = anchor.com_local + anchor.local_pivot_com;
+			const JPH::RVec3 new_origin =
+					JPH::RVec3(anchor.world_pivot) - new_rotation * local_pivot_origin;
+			const JPH::Vec3 new_com = JPH::Vec3(new_origin) + new_rotation * anchor.com_local;
+			const JPH::Vec3 omega = bi.GetAngularVelocity(part->second);
+			bi.SetLinearVelocity(part->second, omega.Cross(new_com - anchor.world_pivot));
+			bi.SetPositionAndRotation(part->second, new_origin, new_rotation, JPH::EActivation::Activate);
+		}
+	}
 	impl_->touched = impl_->contacts->touches;
 	if (error != JPH::EPhysicsUpdateError::None) {
 		return core::make_error("tree part world: Jolt update error " + std::to_string(uint32_t(error)));
 	}
 	return core::Status::success();
+}
+
+std::optional<core::Vec3> TreePartWorld::inertia(uint32_t p_id) const {
+	const auto it = impl_->parts.find(p_id);
+	if (it == impl_->parts.end()) {
+		return std::nullopt;
+	}
+	JPH::BodyLockRead lock(impl_->system->GetBodyLockInterfaceNoLock(), it->second);
+	if (!lock.Succeeded() || lock.GetBody().GetMotionType() != JPH::EMotionType::Dynamic) {
+		return std::nullopt;
+	}
+	const JPH::Vec3 inv = lock.GetBody().GetMotionProperties()->GetInverseInertiaDiagonal();
+	return core::Vec3{ inv.GetX() > 0.0f ? 1.0f / inv.GetX() : 0.0f, inv.GetY() > 0.0f ? 1.0f / inv.GetY() : 0.0f,
+		inv.GetZ() > 0.0f ? 1.0f / inv.GetZ() : 0.0f };
 }
 
 // INFERRED: a part is settled when Jolt puts its body to sleep. Settle: the body query behind the settled bit (notes

@@ -79,9 +79,10 @@ inline constexpr float kTreeExplosionRadiusScale = 2.0f;
 inline constexpr float kTreeExplosionRadiusAdd = 10.0f;
 inline constexpr float kTreeExplosionImpulseScale = 1.0f / 40.0f;
 inline constexpr float kTreeExplosionStrengthAdd = 0.3f;
-// SOURCE: notes R15-VG-missile M2 and its checker: a flying missile's record is 25 m around it at strength 4.
-inline constexpr float kTreeMissileRadius = 25.0f;
-inline constexpr float kTreeMissileStrength = 4.0f;
+// SOURCE: notes R18-VG-treerem H4 and its checker: the client missile's kind-2 record is created once with strength
+// 1, radius 0 at the origin and never updated, so it is inert (notes R15-VG-missile M2 is refuted).
+inline constexpr float kTreeMissileRadius = 0.0f;
+inline constexpr float kTreeMissileStrength = 1.0f;
 
 // SOURCE: notes R13-VG-nodes N3 and N4 with its checker: the bend's subtree share 0.5, and a stem break's K of 1 at the
 // broken node before W and K scale by 0.85.
@@ -110,7 +111,7 @@ enum class TreeInfluenceEvent : uint8_t { None, LocalWind, SplashNear, SplashDis
 TreeInfluence soldier_influence(const core::Vec3 &p_position);
 TreeInfluence rotor_influence(const core::Vec3 &p_position, float p_speed_ratio);
 TreeInfluence explosion_influence(const core::Vec3 &p_position, float p_shockwave_radius, float p_shockwave_impulse);
-TreeInfluence missile_influence(const core::Vec3 &p_position);
+TreeInfluence missile_influence();
 float tree_influence_gust(float p_clock);
 TreeInfluenceEvent tree_influence_event(const TreeInfluence &p_record, const core::Vec3 &p_tree_position);
 

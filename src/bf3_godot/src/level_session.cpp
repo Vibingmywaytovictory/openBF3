@@ -184,6 +184,7 @@ void Bf3LevelSession::shutdown() {
 		UtilityFunctions::print(to_godot(trees_.describe()));
 		UtilityFunctions::print(to_godot(probes_.describe()));
 		probes_.clear();
+		pending_tree_effects_.clear();
 		trees_.free_all();
 		upload_.free_all();
 		nav_draw_.free_all();
@@ -1195,7 +1196,8 @@ void Bf3LevelSession::_process(double p_delta) {
 		trees_.update(upload_, look_.plan(), look_.frame() ? &*look_.frame() : nullptr, look_.sun_cascades(), camera,
 				p_delta, tree_soldier_sources(frame_.get(), now_ns));
 		if (game_session()) {
-			game_tree_effects();
+			const Vector3 eye = camera != nullptr ? camera->get_global_position() : Vector3();
+			game_tree_effects(bf3::core::Vec3{ float(eye.x), float(eye.y), float(eye.z) });
 		}
 		trees_.clear_effects();
 		if (drawn_diagonal_ > 0.0f) {

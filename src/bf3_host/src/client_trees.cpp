@@ -62,7 +62,7 @@ void ClientTreeCollision::attach(sim::CollisionWorld *p_world, sim::VehicleWorld
 }
 
 // INFERRED: a new tree epoch, a round restart, stands every tree whole again (notes R17-VG-reset R1). Settle: notes
-// R17-VG-reset Not found (a BF3 restart reloads or resets in place).
+// R18-VG-treerem not found (a BF3 restart reloads or resets in place).
 void ClientTreeCollision::apply(std::span<const net::TreeBreakWire> p_breaks, uint32_t p_epoch) {
 	if (p_epoch != epoch_) {
 		epoch_ = p_epoch;

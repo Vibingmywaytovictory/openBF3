@@ -524,6 +524,20 @@ TEST_CASE("sim: alpha scale is capped at the erosion fraction 1, so a clear texe
 	CHECK(a == 0.0f);
 }
 
+// SOURCE: notes R18-VG-treerem effect-matrix checker: the manager culls a pending spawn at viewer squared distance
+// above r^2 + 10 (r the effect's radius), keeps the boundary in range and spawns r = 0 at once.
+TEST_CASE("sim: the effect manager's radius-squared-plus-10 cull band") {
+	using bf3::fx::fx_effect_in_range;
+	const Vec3 viewer{ 10.0f, 2.0f, -3.0f };
+	CHECK(fx_effect_in_range(0.0f, viewer, Vec3{ 1000.0f, 1000.0f, 1000.0f }));
+	CHECK(fx_effect_in_range(3.0f, viewer, Vec3{ 10.0f, 2.0f, -3.0f }));
+	CHECK(fx_effect_in_range(3.0f, viewer, Vec3{ 14.0f, 2.0f, -3.0f }));
+	CHECK(fx_effect_in_range(3.0f, viewer, Vec3{ 10.0f, 2.0f, 1.3588f }));
+	CHECK(!fx_effect_in_range(3.0f, viewer, Vec3{ 10.0f, 2.0f, 1.37f }));
+	CHECK(fx_effect_in_range(0.75f, viewer, Vec3{ 12.0f, 2.0f, -3.0f }));
+	CHECK(!fx_effect_in_range(0.75f, viewer, Vec3{ 10.0f, 2.0f, 1.0f }));
+}
+
 TEST_CASE("sim: effect x component transform order, start_age") {
 	FxWorld w;
 	auto d = std::make_shared<EffectDef>(*fxt::effect_def("xf", { fxt::emitter_def("e", 4, 10, 10) }));

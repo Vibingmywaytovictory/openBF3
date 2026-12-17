@@ -242,9 +242,10 @@ void ServerTrees::detonation(const sw::DetonationEvent &p_detonation, const sw::
 // along the other body's velocity, uncapped on the server, with the collision flag.
 // INFERRED: s and D are the vehicle's velocity at the contact point, the tree being static. Settle: the velocities
 // N1's relative speed reads.
-// STAND-IN: no vehicle carries the physics-entity flag of N1's 1 m drop and quarter rule. Settle: which entities
-// carry it (notes R17-VG-impact Not found).
-// INFERRED: an intact tree's body has its origin at the tree's base. Settle: notes R17-VG-impact Not found.
+// STAND-IN: no vehicle carries physics-entity creation flag bit 19 of N1's 1 m drop and quarter rule; its setter has
+// no callers and testers skip flagged bodies. Settle: which bodies carry it (notes R18-VG-treerem not found).
+// INFERRED: an intact tree's body has its origin at the tree's base. Settle: notes R17-VG-impact / R18-VG-treerem
+// not found.
 std::optional<gp::TreeImpact> ServerTrees::collision_impact(
 		const sim::VehicleObjectContact &p_contact, size_t p_tree) const {
 	gp::TreeContact c;
@@ -406,7 +407,8 @@ std::optional<gp::TreeBreak> ServerTrees::hit(size_t p_tree, const gp::TreeImpac
 	if (!parts_->add(id, spec(parts.falling)).ok()) {
 		++stats_.part_failures;
 	}
-	// SOURCE: notes R17-VG-hinge H1 and its checker: the hinge is made after the falling part and before the impulse.
+	// SOURCE: notes R17-VG-hinge H1 and R18-VG-treerem H1 with their checkers: the hinge is made after the falling
+	// part and before the impulse, with the planes limits rad(FallDirectionStart/End).
 	bool hinged = false;
 	if (const std::optional<gp::TreeHinge> h = gp::tree_break_hinge(parts, tree.data(), tree.placement())) {
 		sim::TreePartHinge joint;
@@ -416,6 +418,8 @@ std::optional<gp::TreeBreak> ServerTrees::hit(size_t p_tree, const gp::TreeImpac
 		joint.twist_min = h->twist_min;
 		joint.twist_max = h->twist_max;
 		joint.cone_max = h->cone_max;
+		joint.planes_min = h->planes_min;
+		joint.planes_max = h->planes_max;
 		hinged = parts_->hinge(id, joint).ok();
 		stats_.part_failures += hinged ? 0 : 1;
 	}
@@ -574,7 +578,7 @@ void ServerTrees::reset(size_t p_slot) {
 }
 
 // INFERRED: a round restart stands every tree whole again, as BF3 repairs no live tree and only re-created trees are
-// whole (notes R17-VG-reset R1). Settle: notes R17-VG-reset Not found (a BF3 restart reloads or resets in place).
+// whole (notes R17-VG-reset R1). Settle: notes R18-VG-treerem not found (a BF3 restart reloads or resets in place).
 void ServerTrees::restart() {
 	if (!on()) {
 		return;

@@ -1278,33 +1278,88 @@ TEST_SUITE("render-trees-unit") {
 		CHECK(vec::length(light->direction) == 0.0f);
 	}
 
-	TEST_CASE("render.trees.unit: R15-VG-missile's record: 25 m at strength 4, a gusted kind-2 push that never caps, "
-			  "and a presented missile in flight feeds it") {
-		const render::TreeInfluence missile = render::missile_influence(Vec3{ 10.0f, 2.0f, 0.0f });
+	// SOURCE: notes R18-VG-treerem H4 and its checker: the missile's kind-2 record is made once at the origin with
+	// strength 1, radius 0 and never updated; client trees bend from bullets and the kind-4 record, not impacts.
+	TEST_CASE("render.trees.unit: R18-VG-treerem H4's inert missile record and client bending from bullets only") {
+		const render::TreeInfluence missile = render::missile_influence();
 		CHECK(missile.kind == render::TreeInfluenceKind::Missile);
 		CHECK(uint8_t(missile.kind) == 2);
-		CHECK(missile.radius == 25.0f);
-		CHECK(missile.strength == 4.0f);
+		CHECK(missile.strength == 1.0f);
+		CHECK(missile.radius == 0.0f);
+		CHECK(vec::length(missile.centre) == 0.0f);
 		CHECK(render::tree_influence_event(missile, Vec3{}) == render::TreeInfluenceEvent::LocalWind);
-		// SOURCE: notes R15-VG-missile MV1 and MV4: s' = (25 - d) x 4 x g, 67.577 at 10 m and t 0.015 s, 3.517 at 0.5
-		// s.
-		CHECK(15.0f * missile.strength * render::tree_influence_gust(0.015f) == doctest::Approx(67.577f).epsilon(1e-4));
-		CHECK(15.0f * missile.strength * render::tree_influence_gust(0.5f) == doctest::Approx(3.517f).epsilon(1e-3));
+		render::TreeSim inert_sim(chain_rig());
+		const render::TreeInfluence inert_record = missile;
+		inert_sim.push_influences(std::span<const render::TreeInfluence>(&inert_record, 1), 0.015f);
+		for (const Vec3 &v : inert_sim.velocities()) {
+			CHECK(vec::length(v) == 0.0f);
+		}
+		core::level::LevelTransform far_tree;
+		far_tree.trans = Vec3{ 40.0f, 0.0f, 0.0f };
+		render::TreeForest far_forest({ chain_rig() }, { render::TreePlacement{ 0, far_tree } });
+		const render::TreeWind calm{};
+		far_forest.frame(render::kTreeStep, Vec3{ 40.0f, 0.0f, 0.0f }, calm);
+		REQUIRE(far_forest.sim(0) != nullptr);
+		far_forest.frame(render::kTreeStep, Vec3{ 40.0f, 0.0f, 0.0f }, calm, {},
+				std::span<const render::TreeInfluence>(&inert_record, 1));
+		CHECK(far_forest.influences(0).empty());
+		CHECK(far_forest.events().empty());
 
-		const std::unique_ptr<host::PresentationFrame> frame = std::make_unique<host::PresentationFrame>();
-		frame->valid = true;
-		frame->bullet_count = 2;
-		frame->bullets[0].def = 0;
-		frame->bullets[0].position = { 3.0f, 4.0f, 5.0f };
-		frame->bullets[1].def = 1;
+		render::LevelTrees trees;
+		trees.rigs = { chain_rig() };
+		core::level::LevelTransform at;
+		trees.trees = { render::TreePlacement{ 0, at } };
+		trees.objects = { 10 };
+		trees.breaks = { std::nullopt };
+		trees.effects = { core::gameplay::TreeEffects{} };
+		render::TreeForest forest(trees.rigs, trees.trees);
+		forest.frame(render::kTreeStep, Vec3{}, calm);
+		REQUIRE(forest.sim(0) != nullptr);
+		godot_side::TreeBreaks breaks;
+		breaks.reset(&trees);
 		std::vector<core::gameplay::WeaponDef> defs(2);
 		defs[0].projectile.kind = core::gameplay::ProjectileKind::Missile;
+		defs[0].projectile.impact_impulse = 5000.0f;
 		defs[1].projectile.kind = core::gameplay::ProjectileKind::Bullet;
-		std::vector<render::TreeInfluence> sources;
-		godot_side::tree_missile_sources(frame.get(), defs, {}, sources);
-		REQUIRE(sources.size() == 1);
-		CHECK(vec::length(vec::sub(sources[0].centre, Vec3{ 3.0f, 4.0f, 5.0f })) == 0.0f);
-		CHECK(sources[0].radius == 25.0f);
+		defs[1].projectile.impact_impulse = 100.0f;
+		defs[1].projectile.explosion = core::gameplay::Explosion{ .present = true };
+		defs[1].projectile.explosion.shockwave_radius = 5.0f;
+		defs[1].projectile.explosion.shockwave_impulse = 200.0f;
+		const auto impact = [](uint16_t p_def) {
+			present::PresentEvent e;
+			e.kind = present::PresentKind::Impact;
+			e.def = p_def;
+			e.pos[0] = 0.0f;
+			e.pos[1] = 1.0f;
+			e.pos[2] = 0.0f;
+			e.dir[0] = 1.0f;
+			return e;
+		};
+		present::PresentEvent blast;
+		blast.kind = present::PresentKind::Detonation;
+		blast.def = 1;
+		blast.pos[0] = 2.0f;
+		const std::vector<Vec3> before = forest.sim(0)->velocities();
+		const std::vector<present::PresentEvent> missile_events = { impact(0) };
+		breaks.bend(missile_events, defs, {}, forest);
+		CHECK(breaks.stats().bends == 0);
+		for (size_t i = 0; i < before.size(); ++i) {
+			CHECK(vec::length(vec::sub(forest.sim(0)->velocities()[i], before[i])) == 0.0f);
+		}
+		const std::vector<present::PresentEvent> blast_events = { blast };
+		breaks.bend(blast_events, defs, {}, forest);
+		CHECK(breaks.stats().bends == 0);
+		for (size_t i = 0; i < before.size(); ++i) {
+			CHECK(vec::length(vec::sub(forest.sim(0)->velocities()[i], before[i])) == 0.0f);
+		}
+		const std::vector<present::PresentEvent> bullet_events = { impact(1) };
+		breaks.bend(bullet_events, defs, {}, forest);
+		CHECK(breaks.stats().bends == 1);
+		const TreeRig &rig = *trees.rigs[0];
+		const float share =
+				render::kTreeBendShare * (rig.height[4] - rig.height[1] + 1.0f) / forest.sim(0)->stiffness()[4];
+		const Vec3 want = vec::scale(Vec3{ -1.0f, 0.0f, 0.0f }, 1.0f * share);
+		CHECK(vec::length(vec::sub(vec::sub(forest.sim(0)->velocities()[4], before[4]), want)) < 1e-4f);
 	}
 
 	TEST_CASE(
@@ -1319,6 +1374,173 @@ TEST_SUITE("render-trees-unit") {
 		CHECK(broken.rigid()[3] == rig.rigid[3]);
 		CHECK(broken.rigid()[4] == rig.rigid[4]);
 		CHECK(rig.rigid[1] == 0);
+	}
+
+	// SOURCE: notes R18-VG-treerem H1 and HV1/HV2 with its checker: planes phi = asin(a . X) in [-pi/2, pi/2] with
+	// the +X side allowed for the MP [0, 2 pi] limits; cone theta = atan2(|a x b|, a . b); anti-parallel is a skip.
+	TEST_CASE("render.trees.unit: R18-VG-treerem H1's hinge angle: HV1's planes side, HV2's cone and the anti-parallel "
+			  "skip with the near-antiparallel band") {
+		namespace gp = core::gameplay;
+		const Vec3 x{ 1.0f, 0.0f, 0.0f };
+		const Vec3 up{ 0.0f, 1.0f, 0.0f };
+		struct Case {
+			Vec3 a;
+			float phi;
+			bool skipped;
+		};
+		const Case cases[] = {
+			{ Vec3{ 0.5f, 0.8660254f, 0.0f }, 0.5235988f, false },
+			{ Vec3{ -0.5f, 0.8660254f, 0.0f }, -0.5235988f, false },
+			{ Vec3{ 0.0f, 0.8660254f, 0.5f }, 0.0f, false },
+			{ Vec3{ 1.0f, 0.0f, 0.0f }, 0.0f, true },
+			{ Vec3{ 0.70710678f, 0.0f, -0.70710678f }, 0.7853982f, false },
+			{ Vec3{ -1.0f, 0.0f, 0.0f }, 0.0f, true },
+			{ Vec3{ 0.98480775f, -0.17364818f, 0.0f }, 1.3962634f, false },
+		};
+		for (const Case &c : cases) {
+			const gp::TreeHingeAngle r = gp::tree_hinge_angle(c.a, x, true);
+			CHECK(r.skipped == c.skipped);
+			if (!c.skipped) {
+				CHECK(r.phi == doctest::Approx(c.phi).epsilon(1e-4));
+				CHECK((r.phi >= 0.0f) == (c.phi >= 0.0f));
+				CHECK(vec::length(r.axis) == doctest::Approx(1.0f));
+			}
+		}
+		const gp::TreeHingeAngle positive = gp::tree_hinge_angle(Vec3{ 0.5f, 0.8660254f, 0.0f }, x, true);
+		CHECK(vec::length(vec::sub(positive.axis, Vec3{ 0.0f, 0.0f, -1.0f })) < 1e-4f);
+		const gp::TreeHingeAngle negative = gp::tree_hinge_angle(Vec3{ -0.5f, 0.8660254f, 0.0f }, x, true);
+		CHECK(vec::length(vec::sub(negative.axis, Vec3{ 0.0f, 0.0f, -1.0f })) < 1e-4f);
+		CHECK(gp::tree_hinge_angle(Vec3{ 0.5f, 0.8660254f, 0.0f }, up, false).phi ==
+				doctest::Approx(0.5235988f).epsilon(1e-4));
+		CHECK(gp::tree_hinge_angle(Vec3{ -0.5f, 0.8660254f, 0.0f }, up, false).phi ==
+				doctest::Approx(0.5235988f).epsilon(1e-4));
+		CHECK(gp::tree_hinge_angle(Vec3{ -0.8660254f, -0.5f, 0.0f }, up, false).phi ==
+				doctest::Approx(2.0943951f).epsilon(1e-4));
+		// SOURCE: notes R18-VG-treerem checker: exact anti-parallel is the parallel skip, not a pi cone violation.
+		CHECK(gp::tree_hinge_angle(Vec3{ 0.0f, -1.0f, 0.0f }, up, false).skipped);
+		const gp::TreeHingeAngle band = gp::tree_hinge_angle(Vec3{ 0.0f, -0.9999995f, 0.001f }, up, false);
+		REQUIRE(!band.skipped);
+		CHECK(band.phi == doctest::Approx(3.1405927f).epsilon(1e-4));
+		CHECK(band.phi > gp::kTreeHingeConeMax);
+		CHECK(gp::tree_hinge_angle(Vec3{ 0.0f, -1.0f, 0.0001f }, up, false).skipped);
+	}
+
+	// SOURCE: notes R18-VG-treerem H2 and its checker with corrected HV3/HV4: x = 0.9 max(I) |pivot - com| of the
+	// same body, f = 1 if x <= 1.19e-7 else min(1, invMass / x); each diagonal clamps never rising, floor 1.19e-7.
+	TEST_CASE("render.trees.unit: R18-VG-treerem H2's 0.9 inertia stabilisation: HV3 aspen, HV4, the floor and no raise") {
+		namespace gp = core::gameplay;
+		CHECK(0.9f * 206.85f * 0.8876f == doctest::Approx(165.24f).epsilon(1e-3));
+		const float aspen_factor = gp::tree_stabilise_factor(206.85f, 0.0025f, 0.8876f);
+		CHECK(aspen_factor == doctest::Approx(0.0025f / 165.24f).epsilon(1e-3));
+		const Vec3 aspen = gp::tree_stabilise_inertia(Vec3{ 206.85f, 10.67f, 206.85f }, aspen_factor);
+		CHECK(aspen.x == doctest::Approx(0.00313f).epsilon(2e-3));
+		CHECK(aspen.y == doctest::Approx(0.00313f).epsilon(2e-3));
+		CHECK(aspen.z == doctest::Approx(0.00313f).epsilon(2e-3));
+		CHECK(aspen.x == doctest::Approx(aspen.y));
+		CHECK(aspen.y == doctest::Approx(aspen.z));
+		const Vec3 hv4 = gp::tree_stabilise_inertia(Vec3{ 0.2f, 2.0f, 2.0f }, 0.1f / 0.9f);
+		CHECK(hv4.x == 0.2f);
+		CHECK(hv4.y == doctest::Approx(0.2222222f).epsilon(1e-4));
+		CHECK(hv4.z == doctest::Approx(0.2222222f).epsilon(1e-4));
+		CHECK(gp::tree_stabilise_factor(2.0f, 0.9f, 0.5f) == 1.0f);
+		CHECK(gp::tree_stabilise_factor(0.0f, 0.0025f, 1.0f) == 1.0f);
+		const Vec3 untouched = gp::tree_stabilise_inertia(Vec3{ 0.2f, 2.0f, 2.0f }, 1.0f);
+		CHECK(untouched.x == 0.2f);
+		CHECK(untouched.y == 2.0f);
+		CHECK(untouched.z == 2.0f);
+		const Vec3 floor_case = gp::tree_stabilise_inertia(Vec3{ 1e-8f, 2e-8f, 5e-8f }, 0.1f);
+		CHECK(floor_case.x == 1e-8f);
+		CHECK(floor_case.y == 2e-8f);
+		CHECK(floor_case.z == 5e-8f);
+		const float a_factor = gp::tree_stabilise_factor(2.0f, 0.1f, 0.5f);
+		const float b_factor = gp::tree_stabilise_factor(4.0f, 0.05f, 1.0f);
+		CHECK(a_factor == doctest::Approx(0.1f / 0.9f));
+		CHECK(b_factor == doctest::Approx(0.05f / 3.6f));
+	}
+
+	// SOURCE: notes R18-VG-treerem H3/HV5 and its checker: record byte-0 bit0/bit1/bit3/bit4/bit5 flush to section
+	// marks 1/4/8/0x10/2 on every connection's 5-bit dirty slice and clear the record bits.
+	TEST_CASE("render.trees.unit: R18-VG-treerem HV5's dirty-bit flush marks every connection's slice and clears") {
+		namespace gp = core::gameplay;
+		CHECK(gp::kTreeDirtyBreak == 0x01u);
+		CHECK(gp::kTreeDirtyPose == 0x02u);
+		CHECK(gp::kTreeDirtyRip == 0x08u);
+		CHECK(gp::kTreeDirtyUproot == 0x10u);
+		CHECK(gp::kTreeDirtySplit == 0x20u);
+		CHECK(gp::tree_dirty_sections(gp::kTreeDirtyBreak) == 1u);
+		CHECK(gp::tree_dirty_sections(gp::kTreeDirtyPose) == 4u);
+		CHECK(gp::tree_dirty_sections(gp::kTreeDirtyRip) == 8u);
+		CHECK(gp::tree_dirty_sections(gp::kTreeDirtyUproot) == 0x10u);
+		CHECK(gp::tree_dirty_sections(gp::kTreeDirtySplit) == 2u);
+		uint8_t record = gp::kTreeDirtyBreak;
+		uint32_t words[3] = { 0x3u, 0x0u, 0xA5A5A500u };
+		CHECK(gp::tree_dirty_flush(record, words, 7) == 1u);
+		CHECK(record == 0u);
+		CHECK(words[0] == (0x3u | (1u << 7)));
+		CHECK(words[1] == (1u << 7));
+		CHECK(words[2] == (0xA5A5A500u | (1u << 7)));
+		CHECK(gp::tree_dirty_flush(record, words, 7) == 0u);
+		CHECK(words[0] == (0x3u | (1u << 7)));
+		for (const std::pair<uint8_t, uint8_t> &c : { std::pair<uint8_t, uint8_t>{ gp::kTreeDirtyUproot, 0x10u },
+					 std::pair<uint8_t, uint8_t>{ gp::kTreeDirtySplit, 2u },
+					 std::pair<uint8_t, uint8_t>{ gp::kTreeDirtyRip, 8u },
+					 std::pair<uint8_t, uint8_t>{ gp::kTreeDirtyPose, 4u } }) {
+			uint8_t bits = c.first;
+			uint32_t one[2] = { 0u, 0u };
+			CHECK(gp::tree_dirty_flush(bits, one, 11) == c.second);
+			CHECK(bits == 0u);
+			CHECK(one[0] == (uint32_t(c.second) << 11));
+			CHECK(one[1] == (uint32_t(c.second) << 11));
+		}
+		uint8_t both = gp::kTreeDirtyBreak | gp::kTreeDirtySplit | gp::kTreeDirtyUproot;
+		uint32_t slice[1] = { 0u };
+		CHECK(gp::tree_dirty_flush(both, slice, 0) == (1u | 2u | 0x10u));
+		CHECK(both == 0u);
+		CHECK(slice[0] == (1u | 2u | 0x10u));
+		uint8_t unknown = 0x44u;
+		uint32_t zero[1] = { 0u };
+		CHECK(gp::tree_dirty_flush(unknown, zero, 3) == 0u);
+		CHECK(unknown == 0u);
+		CHECK(zero[0] == 0u);
+	}
+
+	// SOURCE: notes R18-VG-treerem checker (effect matrix): the placement matrix reaches the effect spawn queue
+	// verbatim with its rows carrying the instance scale, never decomposed or normalised.
+	TEST_CASE("render.trees.unit: a tree effect carries the scaled placement rows verbatim") {
+		const std::shared_ptr<const TreeRig> rig = chain_rig();
+		render::LevelTrees trees;
+		trees.rigs = { rig };
+		core::level::LevelTransform placed;
+		placed.right = Vec3{ 0.0f, 0.0f, -1.0f };
+		placed.up = Vec3{ 0.0f, 1.0f, 0.0f };
+		placed.forward = Vec3{ 1.0f, 0.0f, 0.0f };
+		placed.trans = Vec3{ 100.0f, 20.0f, -50.0f };
+		placed.scale = 1.5f;
+		trees.trees = { render::TreePlacement{ 0, placed } };
+		trees.objects = { 10 };
+		trees.breaks = { std::nullopt };
+		core::gameplay::TreeEffects names;
+		names.collision = "cs";
+		trees.effects = { names };
+		render::TreeForest forest(trees.rigs, trees.trees);
+		const render::TreeWind calm{};
+		forest.frame(render::kTreeStep, Vec3{}, calm);
+		REQUIRE(forest.sim(0) != nullptr);
+		godot_side::TreeBreaks breaks;
+		breaks.reset(&trees);
+		host::PresentationFrame frame;
+		frame.valid = true;
+		frame.tree_contacts[0] =
+				host::PresentedTreeContact{ 10, Vec3{ 100.0f, 21.0f, -50.0f }, Vec3{ 8.0f, 0.0f, 0.0f }, 2000.0f };
+		frame.tree_contact_total = 1;
+		breaks.take(frame, forest);
+		REQUIRE(breaks.effects().size() == 1);
+		const core::Transform &t = breaks.effects()[0].transform;
+		CHECK(vec::length(vec::sub(t.right, Vec3{ 0.0f, 0.0f, -1.5f })) < 1e-5f);
+		CHECK(vec::length(vec::sub(t.up, Vec3{ 0.0f, 1.5f, 0.0f })) < 1e-5f);
+		CHECK(vec::length(vec::sub(t.forward, Vec3{ 1.5f, 0.0f, 0.0f })) < 1e-5f);
+		CHECK(vec::length(vec::sub(t.trans, Vec3{ 100.0f, 20.0f, -50.0f })) < 1e-5f);
+		CHECK(t.determinant() == doctest::Approx(1.5f * 1.5f * 1.5f));
 	}
 }
 
@@ -2842,8 +3064,8 @@ TEST_SUITE("host-trees") {
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 	}
 
-	// SOURCE: notes R17-VG-hinge H1 to H3 and its checker: a treelinden_l_01 broken at node 3 (ConstraintStemB1, below
-	// node 4) holds its falling box on a ball socket at (0, -h - 0.15 s, 0) in the box, with twist held to 0.1 rad.
+	// SOURCE: notes R17-VG-hinge H1 to H3 and R18-VG-treerem H1/H2 with their checkers: a treelinden_l_01 broken at
+	// node 3 (ConstraintStemB1, below node 4) holds its falling box on a ball socket at (0, -h - 0.15 s, 0).
 	TEST_CASE("host.trees.replicate: a treelinden_l_01 broken at node 3 swings about R17-VG-hinge's ball socket, its "
 			  "twist held to 0.1 rad, takes no second stem break and lets go when uprooted") {
 		namespace gp = core::gameplay;

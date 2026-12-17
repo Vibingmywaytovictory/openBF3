@@ -22,9 +22,6 @@ std::optional<bf3::render::TreeInfluence> tree_explosion_source(
 const bf3::core::gameplay::WeaponDef *tree_weapon_def(size_t p_index,
 		std::span<const bf3::core::gameplay::WeaponDef> p_defs,
 		std::span<const bf3::core::gameplay::WeaponDef> p_vehicle_defs);
-void tree_missile_sources(const bf3::host::PresentationFrame *p_frame,
-		std::span<const bf3::core::gameplay::WeaponDef> p_defs,
-		std::span<const bf3::core::gameplay::WeaponDef> p_vehicle_defs, std::vector<bf3::render::TreeInfluence> &r_out);
 void tree_detonation_sources(std::span<const bf3::present::PresentEvent> p_events,
 		std::span<const bf3::core::gameplay::WeaponDef> p_defs,
 		std::span<const bf3::core::gameplay::WeaponDef> p_vehicle_defs, std::vector<bf3::render::TreeInfluence> &r_out);

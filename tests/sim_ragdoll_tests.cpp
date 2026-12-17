@@ -1,4 +1,5 @@
 #include "bf3/core/gameplay/death_body.h"
+#include "bf3/core/gameplay/tree_break.h"
 #include "bf3/core/res/havok_ragdoll.h"
 #include "bf3/core/superbundle_mount.h"
 #include "bf3/sim/ragdoll_world.h"
@@ -9,6 +10,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -254,11 +256,11 @@ TEST_SUITE("sim-tree-parts") {
 		CHECK(!world.set_mover(8, nullptr, mover).ok());
 	}
 
-	// SOURCE: notes R17-VG-hinge H2 to H4 and its checker: a ball socket at the box's lower end, twist held to +-0.1
-	// rad about the world's up, the cone free, released only on demand.
+	// SOURCE: notes R17-VG-hinge H2 to H4, R18-VG-treerem H1/H2 and their checkers: a ball socket at the box's lower
+	// end, twist held to +-0.1 rad about the world's up, planes [0, 2 pi] keeping the +X side, 0.9 inertia clamp.
 	TEST_CASE(
-			"sim.tree_parts: R17-VG-hinge's joint holds a pushed box on its pivot with its twist held, and a released "
-			"box falls free") {
+			"sim.tree_parts: R17-VG-hinge's joint holds a pushed box on its pivot with its twist held, the R18-VG-treerem "
+			"H2 clamp on its inertia, and a released box falls free") {
 		std::vector<StaticTriangle> ground;
 		add_floor(ground, -200.0f, -200.0f, 200.0f, 200.0f, 0.0f);
 		core::Result<std::shared_ptr<const StaticWorldShapes>> shapes = build_static_world(ground);
@@ -266,27 +268,52 @@ TEST_SUITE("sim-tree-parts") {
 		core::Result<std::unique_ptr<TreePartWorld>> made = TreePartWorld::create(*shapes);
 		REQUIRE(made.ok());
 		TreePartWorld &world = **made;
+		// SOURCE: notes R15-VG-split SV1 and R18-VG-treerem H2 checker: the aspen falling box, h 2.4588, r 0.1,
+		// inertia 206.85 / 10.67 / 206.85 kg m^2 and a 0.8876 m pivot distance.
+		const float h = 2.4588f;
 		TreePartSpec box;
-		box.frame.trans = Vec3{ 0.0f, 1.0f + 3.0f, 0.0f };
-		box.half_extents = Vec3{ 0.1f, 3.0f, 0.1f };
+		box.frame.trans = Vec3{ 0.0f, 1.0f + h, 0.0f };
+		box.half_extents = Vec3{ 0.1f, h, 0.1f };
 		box.mass = 400.0f;
-		box.centre_of_mass = Vec3{ 0.0f, -0.7f * 3.0f, 0.0f };
-		box.max_angular_velocity = 4.0f / 3.0f;
+		box.centre_of_mass = Vec3{ 0.0f, -0.7f * h, 0.0f };
+		box.max_angular_velocity = 4.0f / h;
 		box.linear_damping = 0.05f;
 		box.angular_damping = 0.85f;
 		box.simulated = true;
 		REQUIRE(world.add(1, box).ok());
+		const std::optional<core::Vec3> raw = world.inertia(1);
+		REQUIRE(raw);
+		// SOURCE: notes R15-VG-split S1f: box inertia mass / 12 x (h^2 + 16 r^2, 32 r^2, h^2 + 16 r^2).
+		const float w2 = 16.0f * 0.1f * 0.1f;
+		std::array<float, 3> raw_sorted{ raw->x, raw->y, raw->z };
+		std::sort(raw_sorted.begin(), raw_sorted.end());
+		CHECK(raw_sorted[0] == doctest::Approx(400.0f / 12.0f * 2.0f * w2).epsilon(1e-4));
+		CHECK(raw_sorted[1] == doctest::Approx(400.0f / 12.0f * (h * h + w2)).epsilon(1e-4));
+		CHECK(raw_sorted[2] == doctest::Approx(400.0f / 12.0f * (h * h + w2)).epsilon(1e-4));
 		TreePartHinge hinge;
 		hinge.pivot = Vec3{ 0.0f, 0.85f, 0.0f };
 		hinge.twist_min = -0.1f;
 		hinge.twist_max = 0.1f;
 		hinge.cone_max = 3.14f;
+		hinge.planes_min = 0.0f;
+		hinge.planes_max = 6.2831855f;
 		REQUIRE(world.hinge(1, hinge).ok());
 		CHECK(!world.hinge(1, hinge).ok());
 		CHECK(!world.hinge(9, hinge).ok());
 		CHECK(world.hinged(1));
-		world.push(1, Vec3{ 4000.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 6.0f, 0.3f });
-		const Vec3 local{ 0.0f, -3.15f, 0.0f };
+		// SOURCE: notes R18-VG-treerem H2 and its checker: the SV1 aspen pivot distance is 0.3 h + 0.15 s = 0.8876 m,
+		// so the clamp is 1 / (0.9 x 400 x 0.8876) = 0.00313 kg m^2 on all three axes.
+		const std::optional<core::Vec3> clamped = world.inertia(1);
+		REQUIRE(clamped);
+		const float pivot_distance = 0.3f * h + 0.15f;
+		const float limit = 1.0f / (0.9f * 400.0f * pivot_distance);
+		CHECK(pivot_distance == doctest::Approx(0.88764f).epsilon(2e-4));
+		CHECK(limit == doctest::Approx(0.0031295f).epsilon(1e-3));
+		CHECK(clamped->x == doctest::Approx(limit).epsilon(2e-3));
+		CHECK(clamped->y == doctest::Approx(limit).epsilon(2e-3));
+		CHECK(clamped->z == doctest::Approx(limit).epsilon(2e-3));
+		world.push(1, Vec3{ 4000.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 1.0f + h + h - 0.6f, 0.3f });
+		const Vec3 local{ 0.0f, -h - 0.15f, 0.0f };
 		float peak = 0.0f, drift = 0.0f, twist = 0.0f, tilt = 0.0f;
 		for (int k = 0; k < 600; ++k) {
 			REQUIRE(world.step(1.0f / 60.0f).ok());
@@ -322,5 +349,72 @@ TEST_SUITE("sim-tree-parts") {
 		CHECK(!world.hinged(2));
 		CHECK(!world.has(2));
 		REQUIRE(world.step(1.0f / 60.0f).ok());
+	}
+
+	// SOURCE: notes R18-VG-treerem H1 and HV1 with its checker: phi = asin(a . X) in [-pi/2, pi/2] with the MP
+	// [0, 2 pi] limits allowing a . X >= 0 (+X side) and the boundary in the world Y-Z plane; -X is pushed back.
+	TEST_CASE("sim.tree_parts: R18-VG-treerem H1's hinge planes hold the falling box on the +X side of the Y-Z plane") {
+		std::vector<StaticTriangle> ground;
+		add_floor(ground, -200.0f, -200.0f, 200.0f, 200.0f, 0.0f);
+		core::Result<std::shared_ptr<const StaticWorldShapes>> shapes = build_static_world(ground);
+		REQUIRE(shapes.ok());
+		TreePartSpec box;
+		box.frame.trans = Vec3{ 0.0f, 4.0f, 0.0f };
+		box.half_extents = Vec3{ 0.1f, 3.0f, 0.1f };
+		box.mass = 400.0f;
+		box.centre_of_mass = Vec3{ 0.0f, -0.7f * 3.0f, 0.0f };
+		box.max_angular_velocity = 4.0f / 3.0f;
+		box.linear_damping = 0.05f;
+		box.angular_damping = 0.85f;
+		box.simulated = true;
+		TreePartHinge hinge;
+		hinge.pivot = Vec3{ 0.0f, 0.85f, 0.0f };
+		hinge.twist_min = -0.1f;
+		hinge.twist_max = 0.1f;
+		hinge.cone_max = 3.14f;
+		hinge.planes_min = 0.0f;
+		hinge.planes_max = 6.2831855f;
+		const auto run = [&](int p_id, const Vec3 &p_push, int p_steps, float &r_min_x, float &r_max_x, float &r_max_z,
+								 float &r_min_dot) {
+			core::Result<std::unique_ptr<TreePartWorld>> made = TreePartWorld::create(*shapes);
+			REQUIRE(made.ok());
+			TreePartWorld &w = **made;
+			REQUIRE(w.add(p_id, box).ok());
+			REQUIRE(w.hinge(p_id, hinge).ok());
+			w.push(p_id, p_push, Vec3{ 0.0f, 6.5f, 0.0f });
+			r_min_x = 10.0f;
+			r_max_x = -10.0f;
+			r_max_z = -10.0f;
+			r_min_dot = 10.0f;
+			for (int k = 0; k < p_steps; ++k) {
+				REQUIRE(w.step(1.0f / 60.0f).ok());
+				const std::optional<TreePartPose> p = w.pose(p_id);
+				REQUIRE(p);
+				const core::Transform t = core::Transform::from_rotation_translation(p->rotation, p->position);
+				r_min_x = std::min(r_min_x, t.up.x);
+				r_max_x = std::max(r_max_x, t.up.x);
+				r_max_z = std::max(r_max_z, t.up.z);
+				const core::Vec3 cr = core::vec::cross(t.up, hinge.plane_axis);
+				const float s2 = core::vec::dot(cr, cr);
+				const float dot = core::vec::dot(t.up, hinge.plane_axis);
+				r_min_dot = std::min(r_min_dot, s2 < core::gameplay::kTreeHingeAngleEps
+								? 10.0f
+								: core::gameplay::tree_hinge_angle(t.up, hinge.plane_axis, true).phi);
+				CHECK((s2 < core::gameplay::kTreeHingeAngleEps || dot >= -0.03f));
+			}
+		};
+		float min_x = 0.0f, max_x = 0.0f, max_z = 0.0f, min_phi = 0.0f;
+		run(1, Vec3{ -2000.0f, 0.0f, 0.0f }, 180, min_x, max_x, max_z, min_phi);
+		std::printf("sim.tree_parts: the -X push reached a . X %.4f, phi %.4f rad\n", double(max_x), double(min_phi));
+		CHECK(min_x >= -0.03f);
+		CHECK(min_phi >= -0.03f);
+		run(2, Vec3{ 2000.0f, 0.0f, 0.0f }, 90, min_x, max_x, max_z, min_phi);
+		std::printf("sim.tree_parts: the +X push reached a . X %.4f, phi %.4f rad\n", double(max_x), double(min_phi));
+		CHECK(max_x > 0.3f);
+		run(3, Vec3{ 0.0f, 0.0f, 2000.0f }, 90, min_x, max_x, max_z, min_phi);
+		std::printf("sim.tree_parts: the +Z push reached a . X %.4f, a . Z %.4f\n", double(max_x), double(max_z));
+		CHECK(max_z > 0.3f);
+		CHECK(max_x < 0.05f);
+		CHECK(min_x > -0.05f);
 	}
 }

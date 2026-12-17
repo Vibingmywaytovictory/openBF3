@@ -1462,6 +1462,10 @@ core::Result<EffectHandle> FxWorld::start(std::shared_ptr<const EffectDef> p_def
 	s.def = std::move(p_def);
 	s.start = p_start;
 	s.start.start_age = std::isfinite(p_start.start_age) ? clampf(p_start.start_age, 0.0f, kMaxStartAge) : 0.0f;
+	// SOURCE: notes R18-VG-treerem effect-matrix checker: the spawn handler receives the record's matrix verbatim,
+	// and this handler composes its rows (scale included) without decomposing or normalising them.
+	// INFERRED: the handler applies the rows' scale to emitter-local points; BF3's handler internals were not traced.
+	// Settle: a note on how BF3's effect spawn handlers apply the matrix scale.
 	s.base = compose(s.start.transform, s.def->transform);
 	s.age = s.start.start_age;
 	s.sequence = ++w.sequence;

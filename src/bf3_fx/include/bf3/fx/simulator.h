@@ -133,6 +133,16 @@ struct EffectEnvironmentVisibility {
 float effect_environment_visibility(const EffectComponentDef &p_component, float p_age, const Vec3 &p_position,
 		const FxView &p_view);
 
+// SOURCE: notes R18-VG-treerem effect-matrix checker: a pending spawn is deferred while the effect's radius is
+// non-zero and the viewer's squared distance to the record's row-3 translation exceeds r^2 + 10; r = 0 spawns.
+inline bool fx_effect_in_range(float p_radius, const Vec3 &p_viewer, const Vec3 &p_at) {
+	if (p_radius == 0.0f) {
+		return true;
+	}
+	const float dx = p_at.x - p_viewer.x, dy = p_at.y - p_viewer.y, dz = p_at.z - p_viewer.z;
+	return dx * dx + dy * dy + dz * dz <= p_radius * p_radius + 10.0f;
+}
+
 inline bool fx_component_selected(const EffectDef &p_def, uint32_t p_component, uint64_t p_start_seed, uint8_t p_tier) {
 	if (p_component >= p_def.components.size()) {
 		return false;
