@@ -4,6 +4,7 @@
 
 #include "bf3/anim/viewmodel_anim.h"
 #include "bf3/render/viewmodel_set.h"
+#include "bf3/render/view_cull.h"
 
 #include <godot_cpp/classes/node3d.hpp>
 #include <godot_cpp/classes/skin.hpp>
@@ -124,7 +125,7 @@ public:
 	void set_hip_fov(float p_hip_fov_deg) { hip_fov_deg_ = p_hip_fov_deg; }
 	void set_weapon_light(bool p_on) { weapon_light_ = p_on; }
 	bool weapon_light() const { return weapon_light_; }
-	void set_shadow_quality(uint8_t p_quality) { shadow_quality_ = p_quality; }
+	void set_shadow_settings(const bf3::render::WorldShadowSettings &p_settings) { shadow_settings_ = p_settings; }
 	float world_fov() const { return ads_frame_.world_fov; }
 
 	float applied_weapon_fov() const;
@@ -195,7 +196,7 @@ private:
 	float hip_fov_deg_ = 0.0f;
 	// INFERRED: the own weapon light is on at the spawn. Settle: retail footage of a fresh spawn with a flashlight.
 	bool weapon_light_ = true;
-	uint8_t shadow_quality_ = 0;
+	bf3::render::WorldShadowSettings shadow_settings_;
 	double last_present_us_ = 0;
 };
 

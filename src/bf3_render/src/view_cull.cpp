@@ -186,14 +186,242 @@ TreeView main_view(const ViewCamera &p_camera) {
 	return view;
 }
 
-// SOURCE: notes R15-VG-cull R2 and K12 and notes R17-VG-casters S5: the main view and the sun cascades, with no
-// spot-light shadow view while SpotLightShadowmapEnable keeps its code default.
+// SOURCE: notes R15-VG-cull R2, K12 and R18-VG-spotshadows S1: the main view and the sun cascades; no spot view is
+// added while SpotLightShadowmapEnable keeps its code default of off.
 std::vector<TreeView> cull_views(const ViewCamera &p_camera, std::span<const SunCascade> p_cascades) {
 	std::vector<TreeView> views{ main_view(p_camera) };
 	for (const SunCascade &c : p_cascades) {
 		views.push_back(c.view);
 	}
 	return views;
+}
+
+// SOURCE: notes R18-VG-shadbias B1 and its checker: the two 10-entry depth-bias tables and DepthBiasClamp 0.
+DepthBiasState depth_bias_group(ShaderDepthBiasGroup p_group) {
+	static constexpr std::array<int32_t, 10> kDepthBias{ 0, -2500, 0, 150, -100, -200, 4, 1000, 1000, -1 };
+	static constexpr std::array<float, 10> kSlopeScaled{ 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 2.4f, 2.4f, 1.0f, 0.0f };
+	const size_t index = size_t(p_group);
+	if (index >= kDepthBias.size()) {
+		return DepthBiasState{};
+	}
+	return DepthBiasState{ kDepthBias[index], kSlopeScaled[index], 0.0f };
+}
+
+ShaderDepthBiasGroup shadow_bias_group(const WorldShadowSettings &p_settings, ShadowPass p_pass) {
+	switch (p_pass) {
+	case ShadowPass::SunCascade:
+		return p_settings.sixteen_bit ? ShaderDepthBiasGroup::Shadow16Bit : ShaderDepthBiasGroup::Shadow24Bit;
+	case ShadowPass::Spot:
+		return p_settings.dx_spot_light_shadowmap_16bit_enable ? ShaderDepthBiasGroup::Shadow16Bit
+																: ShaderDepthBiasGroup::Shadow24Bit;
+	case ShadowPass::TransparentSun:
+		return ShaderDepthBiasGroup::Default;
+	}
+	return ShaderDepthBiasGroup::Default;
+}
+
+DepthBiasState shadow_depth_bias(const WorldShadowSettings &p_settings, ShadowPass p_pass) {
+	return depth_bias_group(shadow_bias_group(p_settings, p_pass));
+}
+
+float rasterizer_depth_offset(const DepthBiasState &p_bias, float p_depth_increment, float p_max_depth_slope) {
+	return float(p_bias.depth_bias) * p_depth_increment + p_bias.slope_scaled * p_max_depth_slope;
+}
+
+ShadowFilter sun_shadow_filter(const WorldShadowSettings &p_settings) {
+	return ShadowFilter{ p_settings.shadowmap_quality, p_settings.shadowmap_poisson_filter_scale };
+}
+
+ShadowFilter spot_shadow_filter(const WorldShadowSettings &p_settings) {
+	return ShadowFilter{ p_settings.spot_light_shadowmap_quality, p_settings.spot_light_shadowmap_poisson_filter_scale };
+}
+
+int godot_soft_shadow_filter_quality(ShaderShadowmapQuality p_quality) {
+	switch (p_quality) {
+	case ShaderShadowmapQuality::Pcf2x2:
+		return 2;
+	case ShaderShadowmapQuality::Pcf4x4:
+		return 3;
+	case ShaderShadowmapQuality::Gaussian:
+		return 5;
+	}
+	return 2;
+}
+
+bool spot_light_cast_cut(core::level::SpotLightShape p_shape, float p_cone_outer_deg, float p_frustum_fov_deg) {
+	if (p_shape == core::level::SpotLightShape::Cone) {
+		return p_cone_outer_deg > kSpotShadowCastAngleCutDeg;
+	}
+	if (p_shape == core::level::SpotLightShape::Frustum) {
+		return p_frustum_fov_deg > kSpotShadowCastAngleCutDeg;
+	}
+	return false;
+}
+
+float spot_light_screen_metric(float p_radius, float p_distance, float p_lod_radius_factor, float p_vertical_fov_rad) {
+	const float half_tan = std::tan(0.5f * p_vertical_fov_rad);
+	if (!(half_tan > 0.0f)) {
+		return 0.0f;
+	}
+	const float projection_scale = 1.0f / (2.0f * half_tan);
+	return ((p_radius * p_lod_radius_factor + (1.0f - p_lod_radius_factor)) * projection_scale) / (p_distance + 0.001f);
+}
+
+uint32_t spot_light_flag_byte(const WorldShadowSettings &p_settings, const SpotShadowLight &p_light, bool p_casts) {
+	uint32_t flags = p_light.shape == core::level::SpotLightShape::Cone ? 0u : 0x10u;
+	if (p_casts && p_light.cast_shadows_min_level <= p_settings.spot_light_shadomap_level) {
+		flags |= 8u;
+	}
+	if (p_light.near_volume) {
+		flags |= 4u;
+	}
+	if (p_light.specular) {
+		flags |= 1u;
+	}
+	return flags;
+}
+
+SpotShadowProjection spot_shadow_projection(core::level::SpotLightShape p_shape, bool p_cast_flag,
+		float p_cone_outer_deg, float p_frustum_fov_deg, float p_frustum_aspect, float p_ortho_width, float p_ortho_height,
+		float p_radius) {
+	SpotShadowProjection out;
+	const float radius = std::max(p_radius, 0.0f);
+	if (p_cast_flag) {
+		out.near_plane = kSpotShadowCastNear;
+		out.far_plane = std::max(radius, kSpotShadowCastFarFloor);
+	} else {
+		out.near_plane = std::min(0.001f * radius, 0.1f);
+		out.far_plane = radius;
+	}
+	if (p_shape == core::level::SpotLightShape::Cone) {
+		if (p_cone_outer_deg >= kSpotShadowConeOrthoMinDeg && !p_cast_flag) {
+			out.orthographic = true;
+			out.width = 2.0f * radius * std::sin(0.5f * p_cone_outer_deg * core::kDegToRadF);
+			out.height = out.width;
+		} else {
+			out.fov_y_rad = std::clamp(p_cone_outer_deg * core::kDegToRadF, kSpotShadowFovMin, kSpotShadowFovMax);
+			out.aspect = 1.0f;
+		}
+	} else if (p_shape == core::level::SpotLightShape::Frustum) {
+		out.fov_y_rad = std::clamp(p_frustum_fov_deg * core::kDegToRadF, kSpotShadowFovMin, kSpotShadowFovMax);
+		out.aspect = p_frustum_aspect;
+	} else {
+		out.orthographic = true;
+		out.width = p_ortho_width;
+		out.height = p_ortho_height;
+	}
+	return out;
+}
+
+uint32_t spot_shadow_slot_count(const WorldShadowSettings &p_settings) {
+	if (!p_settings.spot_light_shadowmap_enable) {
+		return 0;
+	}
+	return std::min<uint32_t>(p_settings.max_spot_light_shadow_count, kMaxSpotLightShadowSlots);
+}
+
+uint8_t spot_shadow_depth_format(const WorldShadowSettings &p_settings) {
+	return p_settings.dx_spot_light_shadowmap_16bit_enable ? 0x18u : 0x19u;
+}
+
+std::vector<SpotShadowView> select_spot_shadows(const WorldShadowSettings &p_settings, const ViewCamera &p_camera,
+		std::span<const SpotShadowLight> p_lights) {
+	std::vector<SpotShadowView> out;
+	const uint32_t cap = spot_shadow_slot_count(p_settings);
+	if (cap == 0) {
+		return out;
+	}
+	struct Candidate {
+		uint32_t index = 0;
+		uint32_t flags = 0;
+		float metric = 0.0f;
+		SpotShadowProjection projection;
+	};
+	const TreeView main = main_view(p_camera);
+	std::vector<Candidate> ranked;
+	const size_t count = std::min<size_t>(p_lights.size(), kMaxSpotLightCullRecords);
+	ranked.reserve(count);
+	for (size_t i = 0; i < count; ++i) {
+		const SpotShadowLight &light = p_lights[i];
+		if (!light.visible || !tree_view_sees(main, light.position, light.radius)) {
+			continue;
+		}
+		const float distance = vec::length(vec::sub(light.position, p_camera.position));
+		const float metric = spot_light_screen_metric(
+				light.radius, distance, p_settings.light_lod_radius_factor, p_camera.fov_y);
+		if (!(metric >= p_settings.light_lod_fade_area)) {
+			continue;
+		}
+		const bool casts = light.cast_shadows &&
+				!spot_light_cast_cut(light.shape, light.cone_outer_deg, light.frustum_fov_deg);
+		Candidate c;
+		c.index = uint32_t(i);
+		c.flags = spot_light_flag_byte(p_settings, light, casts);
+		c.metric = metric;
+		c.projection = spot_shadow_projection(light.shape, casts, light.cone_outer_deg, light.frustum_fov_deg,
+				light.frustum_aspect, light.ortho_width, light.ortho_height, light.radius);
+		ranked.push_back(c);
+	}
+	std::stable_sort(ranked.begin(), ranked.end(), [](const Candidate &p_a, const Candidate &p_b) {
+		if (p_a.flags != p_b.flags) {
+			return p_a.flags > p_b.flags;
+		}
+		return p_a.metric > p_b.metric;
+	});
+	uint32_t used = 0;
+	for (const Candidate &c : ranked) {
+		if ((c.flags & 8u) == 0u) {
+			continue;
+		}
+		if (used >= cap) {
+			break;
+		}
+		SpotShadowView view;
+		view.light = c.index;
+		view.slot = used;
+		view.flag_byte = c.flags;
+		view.metric = c.metric;
+		view.projection = c.projection;
+		out.push_back(view);
+		++used;
+	}
+	return out;
+}
+
+bool spot_light_shadow_eligible(const WorldShadowSettings &p_settings, const core::level::SpotLight &p_light) {
+	if (!p_settings.spot_light_shadowmap_enable || !p_light.cast_shadows) {
+		return false;
+	}
+	if (spot_light_cast_cut(p_light.shape, p_light.cone_outer_deg, p_light.frustum_fov_deg)) {
+		return false;
+	}
+	return p_light.cast_shadows_min_level <= p_settings.spot_light_shadomap_level;
+}
+
+ShadowViewport shadow_viewport(uint32_t p_width, uint32_t p_height, float p_scale, bool p_scissor) {
+	const double width = double(p_width);
+	const double height = double(p_height);
+	const double scale = double(p_scale);
+	const long half_x = std::lround(0.5 * width);
+	const long half_y = std::lround(0.5 * height);
+	ShadowViewport out;
+	out.x = int32_t(half_x - std::lround(0.5 * width * scale)) + (p_scissor ? 1 : 0);
+	out.y = int32_t(half_y - std::lround(0.5 * height * scale)) + (p_scissor ? 1 : 0);
+	out.width = int32_t(std::lround(width * scale)) - (p_scissor ? 2 : 0);
+	out.height = int32_t(std::lround(height * scale)) - (p_scissor ? 2 : 0);
+	return out;
+}
+
+RasterizerCullMode rasterizer_cull_mode(bool p_solution_two_sided, uint32_t p_state_word) {
+	if (p_solution_two_sided) {
+		return RasterizerCullMode::None;
+	}
+	const bool back = ((p_state_word & 1u) != 0u) != ((p_state_word & 4u) != 0u);
+	return back ? RasterizerCullMode::Back : RasterizerCullMode::Front;
+}
+
+bool rasterizer_wireframe(uint32_t p_state_word) {
+	return (p_state_word & 2u) != 0u;
 }
 
 // SOURCE: notes R17-VG-lod data fields: MeshAsset.LodGroup's Lod1Distance to Lod5Distance, ShadowDistance and

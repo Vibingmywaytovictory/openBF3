@@ -4,6 +4,7 @@
 #include "level_upload.h"
 
 #include "bf3/render/viewmodel_set.h"
+#include "bf3/render/view_cull.h"
 
 #include <godot_cpp/classes/camera3d.hpp>
 #include <godot_cpp/classes/node.hpp>
@@ -166,7 +167,9 @@ void EorShowroom::place_light(Node *p_parent, const core::level::EorSpotLight &p
 	light_->set_param(Light3D::PARAM_ENERGY, p_light.intensity / (offset * offset));
 	light_->set_param(Light3D::PARAM_RANGE, p_light.radius);
 	light_->set_param(Light3D::PARAM_SPOT_ANGLE, render::spot_light_half_angle_deg(p_light));
-	light_->set_shadow(p_light.cast_shadows);
+	// SOURCE: notes R18-VG-spotshadows S1 and S6: spot shadow views exist only with SpotLightShadowmapEnable on,
+	// which is off by default, so the showroom spot casts no shadow unless a caller enables the switch.
+	light_->set_shadow(render::spot_light_shadow_eligible(render::WorldShadowSettings{}, p_light));
 	light_->set_visible(false);
 	p_parent->add_child(light_);
 	light_->set_global_transform(instance_transform(p_light.transform));

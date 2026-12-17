@@ -7,6 +7,7 @@
 #include <span>
 
 #include "bf3/render/level_lights.h"
+#include "bf3/render/view_cull.h"
 
 #include <godot_cpp/variant/rid.hpp>
 #include <godot_cpp/variant/vector3.hpp>
@@ -37,13 +38,14 @@ public:
 	void build(const bf3::render::SceneLightPlan &p_plan, const godot::RID &p_scenario);
 	void logic(const bf3::core::gameplay::LogicGraph &p_graph, const bf3::host::LogicEffectFeed &p_feed,
 			std::span<const std::optional<bf3::sim::logic::PlacedLogicKey>> p_keys);
-	void update(const godot::Vector3 &p_camera);
-	void set_shadow_quality(uint8_t p_quality);
+	void update(const godot::Vector3 &p_camera, const bf3::render::ViewCamera *p_view = nullptr);
+	void set_shadow_settings(const bf3::render::WorldShadowSettings &p_settings);
 	void free_all();
 
 	std::string describe() const;
 
 private:
+	void apply_spot_shadows(const bf3::render::ViewCamera &p_view);
 	struct Light {
 		godot::RID light;
 		godot::RID instance;
@@ -66,8 +68,8 @@ private:
 	bool selected_ = false;
 	size_t budget_ = 0;
 	size_t points_ = 0, spots_ = 0, shadowed_ = 0;
-	uint8_t shadow_quality_ = 0;
-	bool shadows_applied_ = false;
+	bf3::render::WorldShadowSettings shadow_settings_;
+	std::vector<uint8_t> shadow_on_;
 };
 
 }

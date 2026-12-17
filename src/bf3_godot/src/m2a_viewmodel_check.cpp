@@ -4,6 +4,7 @@
 #include "godot_util.h"
 #include "viewmodel.h"
 
+#include "bf3/render/view_cull.h"
 #include "bf3/core/util/format.h"
 #include "bf3/sim/weapons/sim_time.h"
 #include "bf3/sim/weapons/weapon_sim.h"
@@ -503,9 +504,9 @@ struct LightToggleState {
 	size_t others_shown = 0;
 };
 
-LightToggleState present_light(Bf3Viewmodel &r_vm, Camera3D *p_camera, bool p_on, uint8_t p_quality, double &r_t) {
+LightToggleState present_light(Bf3Viewmodel &r_vm, Camera3D *p_camera, bool p_on, const bf3::render::WorldShadowSettings &p_settings, double &r_t) {
 	r_vm.set_weapon_light(p_on);
-	r_vm.set_shadow_quality(p_quality);
+	r_vm.set_shadow_settings(p_settings);
 	ViewmodelFrame frame;
 	frame.dt = 1.0f / 60.0f;
 	frame.phase = uint8_t(sw::WeaponPhase::Ready);
@@ -826,21 +827,29 @@ int run_m2a_viewmodel_check(Bf3M2aViewmodelDemo &p_demo) {
 		} else {
 			const uint8_t level = light->cast_shadows_min_level;
 			double t = 0.0;
-			const LightToggleState below = present_light(*vm, p_demo.camera(), true, uint8_t(level - 1), t);
-			const LightToggleState at = present_light(*vm, p_demo.camera(), true, level, t);
-			const LightToggleState off = present_light(*vm, p_demo.camera(), false, level, t);
-			const LightToggleState back = present_light(*vm, p_demo.camera(), true, uint8_t(level - 1), t);
+			const bf3::render::WorldShadowSettings off_switch;
+			bf3::render::WorldShadowSettings below_settings = off_switch;
+			below_settings.spot_light_shadowmap_enable = true;
+			below_settings.spot_light_shadomap_level = uint8_t(level - 1);
+			bf3::render::WorldShadowSettings at_settings = below_settings;
+			at_settings.spot_light_shadomap_level = level;
+			const LightToggleState shadow_off = present_light(*vm, p_demo.camera(), true, off_switch, t);
+			const LightToggleState below = present_light(*vm, p_demo.camera(), true, below_settings, t);
+			const LightToggleState at = present_light(*vm, p_demo.camera(), true, at_settings, t);
+			const LightToggleState off = present_light(*vm, p_demo.camera(), false, at_settings, t);
+			const LightToggleState back = present_light(*vm, p_demo.camera(), true, below_settings, t);
 			const auto lit = [](const LightToggleState &p_s, uint32_t p_shadowed) {
 				return p_s.nodes.lights == 1 && p_s.nodes.lights_shown == 1 &&
 						p_s.nodes.lights_shadowed == p_shadowed && p_s.nodes.toggled >= 1 &&
 						p_s.nodes.toggled_shown == p_s.nodes.toggled && p_s.others_shown >= 1;
 			};
-			row("vm.weapon_light.on", lit(below, 0) && lit(back, 0),
-					fmt("%s with the flashlight on at ShadowQuality %u (below its CastShadowsMinLevel %u): ",
-							short_unlock(it->unlock).c_str(), unsigned(level - 1), unsigned(level)) +
-							light_state_text(below) + "; on again: " + light_state_text(back));
+			row("vm.weapon_light.on", lit(shadow_off, 0) && lit(below, 0) && lit(back, 0),
+					fmt("%s with the flashlight on, spot shadow map switch off (CastShadowsMinLevel %u): ",
+							short_unlock(it->unlock).c_str(), unsigned(level)) + light_state_text(shadow_off) +
+							"; switch on below its level: " + light_state_text(below) + "; on again: " + light_state_text(back));
+			row("vm.weapon_light.shadow_off", lit(shadow_off, 0), "SpotLightShadowmapEnable off by default: " + light_state_text(shadow_off));
 			row("vm.weapon_light.shadow", lit(at, 1),
-					fmt("at ShadowQuality %u: ", unsigned(level)) + light_state_text(at));
+					fmt("with SpotLightShadowmapEnable on at SpotLightShadomapLevel %u: ", unsigned(level)) + light_state_text(at));
 			row("vm.weapon_light.off",
 					off.nodes.lights == 1 && off.nodes.lights_shown == 0 && off.nodes.lights_shadowed == 0 &&
 							off.nodes.toggled >= 1 && off.nodes.toggled_shown == 0 &&

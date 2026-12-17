@@ -1208,7 +1208,12 @@ void Bf3LevelSession::_process(double p_delta) {
 	}
 	if (upload_.begun()) {
 		const Camera3D *camera = get_viewport() != nullptr ? get_viewport()->get_camera_3d() : nullptr;
-		lights_.update(camera != nullptr ? camera->get_global_position() : Vector3());
+		if (camera != nullptr) {
+			const render::ViewCamera view = view_camera(*camera);
+			lights_.update(camera->get_global_position(), &view);
+		} else {
+			lights_.update(Vector3());
+		}
 	}
 	report_load();
 	if (session_ready_.load(std::memory_order_acquire) && client_ != nullptr) {

@@ -304,10 +304,20 @@ void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelSceneP
 	sun_->set_name("Sun");
 	sun_->set_shadow(false);
 	sun_->set_shadow_mode(DirectionalLight3D::SHADOW_PARALLEL_4_SPLITS);
-	// SOURCE: notes R17-VG-cascades C7: one ShadowmapResolution square map per cascade.
-	// INFERRED: DxShadowmap16BitEnable means 16-bit depth, from its name. Settle: notes R17-VG-cascades C7.
+	// SOURCE: notes R17-VG-cascades C7: one ShadowmapResolution square map per cascade; notes R18-VG-shadbias
+	// data fields: DxShadowmap16BitEnable on by default picks the 16-bit depth format and bias group 6.
+
+	// INFERRED: Godot's 16-bit atlas maps that switch; the exact DXGI format is not read. Settle: R18-VG-shadbias.
 	RenderingServer::get_singleton()->directional_shadow_atlas_set_size(
 			int32_t(2 * shadow_settings_.resolution), shadow_settings_.sixteen_bit);
+	// SOURCE: notes R18-VG-shadbias B4: sun lookup defaults Pcf2x2 and spot Pcf4x4, Poisson scales 3.0.
+	RenderingServer::get_singleton()->directional_soft_shadow_filter_set_quality(RenderingServer::ShadowQuality(
+			render::godot_soft_shadow_filter_quality(render::sun_shadow_filter(shadow_settings_).quality)));
+	// WHY: spot shadow maps are off by default, so the positional filter quality is set only when the switch is on.
+	if (shadow_settings_.spot_light_shadowmap_enable) {
+		RenderingServer::get_singleton()->positional_soft_shadow_filter_set_quality(RenderingServer::ShadowQuality(
+				render::godot_soft_shadow_filter_quality(render::spot_shadow_filter(shadow_settings_).quality)));
+	}
 	p_parent->add_child(sun_);
 
 	Ref<Shader> shader;
@@ -1078,6 +1088,10 @@ void LookBridge::apply_shadows(
 	shadows_on_ = on;
 	shadow_distance_ = distance;
 	shadow_splits_ = splits;
+	// SOURCE: notes R18-VG-shadbias B2: the sun cascades use group 6 by default, DepthBias 4, slope 2.4, clamp 0.
+
+	// STAND-IN: Godot's shadow_bias and shadow_normal_bias cannot express D3D rasterizer bias units or slope-scaled
+	// bias, so Godot's light defaults stay. Settle: a note matching Godot's shadow bias formula to group 6.
 	sun_->set_shadow(on);
 	if (!on || splits.size() != 4) {
 		return;

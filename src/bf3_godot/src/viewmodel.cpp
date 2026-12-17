@@ -734,7 +734,7 @@ void Bf3Viewmodel::present(const ViewmodelFrame &p_frame, std::span<const bf3::a
 	for (const ItemNodes::Light &l : shown.lights) {
 		const bool on = weapon_light_ && size_t(l.bone) < model_.size();
 		l.node->set_visible(on);
-		l.node->set_shadow(on && bf3::core::level::spot_light_shadows(*l.light, shadow_quality_));
+		l.node->set_shadow(on && bf3::render::spot_light_shadow_eligible(shadow_settings_, *l.light));
 		if (on) {
 			l.node->set_transform(xform_to_godot(model_[size_t(l.bone)]) * l.xform);
 		}

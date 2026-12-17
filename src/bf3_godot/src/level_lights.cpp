@@ -73,49 +73,101 @@ void LevelLights::build(const render::SceneLightPlan &p_plan, const RID &p_scena
 		rs->instance_set_visible(made.instance, false);
 		lights_.push_back(made);
 	}
-	shadows_applied_ = false;
-	set_shadow_quality(shadow_quality_);
+	shadow_on_.assign(plan_.size(), 0);
 }
 
-void LevelLights::set_shadow_quality(uint8_t p_quality) {
-	if (shadows_applied_ && shadow_quality_ == p_quality) {
+// SOURCE: notes R18-VG-spotshadows S1, S3 and S5: spot shadow views exist only with SpotLightShadowmapEnable on,
+// off by code default; no PC option maps to it, so Godot spot shadows stay off unless a caller enables the switch.
+
+// INFERRED: Godot draws spot shadows from its positional shadow atlas, not BF3's per-slot 512 maps, so only the
+// selected lights' shadow_enabled is mapped. Settle: notes R18-VG-spotshadows S5 and Not found.
+void LevelLights::apply_spot_shadows(const render::ViewCamera &p_view) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!shadow_settings_.spot_light_shadowmap_enable) {
+		if (shadowed_ == 0) {
+			return;
+		}
+		for (size_t i = 0; i < lights_.size() && i < shadow_on_.size(); ++i) {
+			if (shadow_on_[i] != 0 && lights_[i].light.is_valid()) {
+				rs->light_set_shadow(lights_[i].light, false);
+				shadow_on_[i] = 0;
+			}
+		}
+		shadowed_ = 0;
 		return;
 	}
-	shadows_applied_ = true;
-	shadow_quality_ = p_quality;
-	RenderingServer *rs = RenderingServer::get_singleton();
-	shadowed_ = 0;
-	for (size_t i = 0; i < lights_.size(); ++i) {
-		if (!plan_[i].spot) {
+	std::vector<render::SpotShadowLight> inputs;
+	std::vector<size_t> plan_index;
+	inputs.reserve(spots_);
+	plan_index.reserve(spots_);
+	for (size_t i = 0; i < lights_.size() && i < plan_.size(); ++i) {
+		if (!plan_[i].spot || !lights_[i].light.is_valid()) {
 			continue;
 		}
-		if (!lights_[i].light.is_valid()) {
+		const bf3::core::level::SpotLight &sp = *plan_[i].spot;
+		render::SpotShadowLight light;
+		light.position = plan_[i].transform.trans;
+		light.radius = sp.radius;
+		light.shape = sp.shape;
+		light.cone_outer_deg = sp.cone_outer_deg;
+		light.frustum_fov_deg = sp.frustum_fov_deg;
+		light.frustum_aspect = sp.frustum_aspect;
+		light.ortho_width = sp.ortho_width;
+		light.ortho_height = sp.ortho_height;
+		light.cast_shadows = sp.cast_shadows;
+		light.cast_shadows_min_level = sp.cast_shadows_min_level;
+		light.specular = sp.specular;
+		light.visible = plan_[i].visible;
+		inputs.push_back(light);
+		plan_index.push_back(i);
+	}
+	const std::vector<render::SpotShadowView> views = render::select_spot_shadows(shadow_settings_, p_view, inputs);
+	std::vector<uint8_t> want(lights_.size(), 0);
+	for (const render::SpotShadowView &v : views) {
+		if (v.light < plan_index.size()) {
+			want[plan_index[v.light]] = 1;
+		}
+	}
+	size_t count = 0;
+	for (size_t i = 0; i < lights_.size() && i < shadow_on_.size(); ++i) {
+		if (!plan_[i].spot || !lights_[i].light.is_valid()) {
 			continue;
 		}
-		const bool shadows = bf3::core::level::spot_light_shadows(*plan_[i].spot, p_quality);
-		rs->light_set_shadow(lights_[i].light, shadows);
-		shadowed_ += shadows ? 1 : 0;
+		const uint8_t on = want[i];
+		count += on;
+		if (shadow_on_[i] != on) {
+			shadow_on_[i] = on;
+			rs->light_set_shadow(lights_[i].light, on != 0);
+		}
+	}
+	shadowed_ = count;
+}
+
+void LevelLights::set_shadow_settings(const bf3::render::WorldShadowSettings &p_settings) {
+	shadow_settings_ = p_settings;
+}
+
+void LevelLights::update(const Vector3 &p_camera, const render::ViewCamera *p_view) {
+	if (!lights_.empty() && (!selected_ || p_camera.distance_to(selected_at_) >= kLevelLightReselectDistance)) {
+		selected_ = true;
+		selected_at_ = p_camera;
+		render::nearest_lights(plan_, { float(p_camera.x), float(p_camera.y), float(p_camera.z) }, budget_, shown_);
+		RenderingServer *rs = RenderingServer::get_singleton();
+		size_t next = 0;
+		for (uint32_t i = 0; i < lights_.size(); ++i) {
+			const bool show = next < shown_.size() && shown_[next] == i;
+			next += show ? 1 : 0;
+			if (lights_[i].shown != show && lights_[i].instance.is_valid()) {
+				rs->instance_set_visible(lights_[i].instance, show);
+				lights_[i].shown = show;
+			}
+		}
+	}
+	if (p_view != nullptr) {
+		apply_spot_shadows(*p_view);
 	}
 }
 
-void LevelLights::update(const Vector3 &p_camera) {
-	if (lights_.empty() || (selected_ && p_camera.distance_to(selected_at_) < kLevelLightReselectDistance)) {
-		return;
-	}
-	selected_ = true;
-	selected_at_ = p_camera;
-	render::nearest_lights(plan_, { float(p_camera.x), float(p_camera.y), float(p_camera.z) }, budget_, shown_);
-	RenderingServer *rs = RenderingServer::get_singleton();
-	size_t next = 0;
-	for (uint32_t i = 0; i < lights_.size(); ++i) {
-		const bool show = next < shown_.size() && shown_[next] == i;
-		next += show ? 1 : 0;
-		if (lights_[i].shown != show && lights_[i].instance.is_valid()) {
-			rs->instance_set_visible(lights_[i].instance, show);
-			lights_[i].shown = show;
-		}
-	}
-}
 
 void LevelLights::logic(const bf3::core::gameplay::LogicGraph &p_graph, const bf3::host::LogicEffectFeed &p_feed,
 		std::span<const std::optional<bf3::sim::logic::PlacedLogicKey>> p_keys) {
@@ -165,6 +217,7 @@ void LevelLights::free_all() {
 	lights_.clear();
 	plan_.clear();
 	shown_.clear();
+	shadow_on_.clear();
 	selected_ = false;
 	logic_graph_ = nullptr;
 	logic_switches_ = 0;

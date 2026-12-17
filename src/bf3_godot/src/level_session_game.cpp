@@ -1603,10 +1603,6 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 	g.prev_view_valid = true;
 	if (own_vm != nullptr && g.settings != nullptr) {
 		own_vm->set_hip_fov(g.settings->hip_fov_deg());
-		own_vm->set_shadow_quality(g.settings->shadow_quality());
-	}
-	if (g.settings != nullptr) {
-		lights_.set_shadow_quality(g.settings->shadow_quality());
 	}
 	float zoom_look = 1.0f;
 	if (own_vm != nullptr) {
