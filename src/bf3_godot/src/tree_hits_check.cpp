@@ -282,6 +282,32 @@ bool TreeRamRun::pick(Bf3LevelSession &r_session, const host::PresentationFrame 
 					!ram_lane_clear(*world, v.com_position, base, uint32_t(trees.objects[t]), others)) {
 				continue;
 			}
+			// WHY: the scripted throttle is frame-timed, so a tree beside the target can be clipped on some runs. The aim is
+			// shifted away from the nearest side tree, and both sides must clear the hull by 2.4 m.
+			const float dir_x = (base[0] - v.com_position[0]) / r;
+			const float dir_z = (base[2] - v.com_position[2]) / r;
+			float left = 1.0e9f, right = 1.0e9f;
+			for (size_t o = 0; o < trees.trees.size(); ++o) {
+				if (o == t) {
+					continue;
+				}
+				const sim::Vec3 &other = trees.trees[o].transform.trans;
+				const float dx = other[0] - v.com_position[0], dz = other[2] - v.com_position[2];
+				const float along = dx * dir_x + dz * dir_z;
+				if (along < r - 4.0f || along > r + 8.0f) {
+					continue;
+				}
+				const float side = dx * dir_z - dz * dir_x;
+				if (side >= 0.0f) {
+					left = std::min(left, side);
+				} else {
+					right = std::min(right, -side);
+				}
+			}
+			const float shift = left > 1.0e8f && right > 1.0e8f ? 0.0f : (left <= right ? -0.9f : 0.9f);
+			if (left - shift < 2.4f || right + shift < 2.4f) {
+				continue;
+			}
 			const float score = std::fabs(bearing) * 57.3f + r * 0.1f + (tracked ? 0.0f : 200.0f);
 			if (score < best_score) {
 				best_score = score;
@@ -289,8 +315,9 @@ bool TreeRamRun::pick(Bf3LevelSession &r_session, const host::PresentationFrame 
 				tree_ = t;
 				tree_object_ = uint32_t(trees.objects[t]);
 				target_ = base;
+				aim_ = sim::Vec3{ base[0] + dir_z * shift, base[1], base[2] - dir_x * shift };
 				lane_reach_ = r;
-				lane_dir_ = sim::Vec3{ (base[0] - v.com_position[0]) / r, 0.0f, (base[2] - v.com_position[2]) / r };
+				lane_dir_ = sim::Vec3{ dir_x, 0.0f, dir_z };
 				beside_ = sim::Vec3{ v.com_position[0] + 0.6f * kind.entry_radius, v.com_position[1] + 0.5f,
 					v.com_position[2] };
 			}
@@ -403,6 +430,7 @@ void TreeRamRun::step(Bf3LevelSession &r_session, const TreeRamInputs &p_in, dou
 				contacts_on_tree_ = 0;
 				break_seen_ = false;
 				drive_time_ = 0.0;
+				aligned_ = false;
 				phase_ = Phase::Drive;
 				phase_t_ = 0.0;
 				return;
@@ -427,11 +455,18 @@ void TreeRamRun::step(Bf3LevelSession &r_session, const TreeRamInputs &p_in, dou
 				fail("the soldier left the vehicle while driving");
 				return;
 			}
-			const float err = ram_angle(std::atan2(target_[0] - v->com_position[0], target_[2] - v->com_position[2]) -
+			// WHY: the ram pivots on the spot until aimed at its aim point, then drives the lane; a curved drive from
+			// the parked heading otherwise sweeps wide enough to clip a tree beside the target on some runs.
+			const float err = ram_angle(std::atan2(aim_[0] - v->com_position[0], aim_[2] - v->com_position[2]) -
 					ram_yaw(v->rotation));
-			mapper.script_hold(InputMapper::VehicleAction::Throttle, true);
-			mapper.script_hold(InputMapper::VehicleAction::SteerLeft, err > 0.04f);
-			mapper.script_hold(InputMapper::VehicleAction::SteerRight, err < -0.04f);
+			if (!aligned_ && std::fabs(err) < 0.08f) {
+				aligned_ = true;
+			} else if (aligned_ && std::fabs(err) > 0.2f) {
+				aligned_ = false;
+			}
+			mapper.script_hold(InputMapper::VehicleAction::Throttle, aligned_);
+			mapper.script_hold(InputMapper::VehicleAction::SteerLeft, err > 0.02f);
+			mapper.script_hold(InputMapper::VehicleAction::SteerRight, err < -0.02f);
 			const uint64_t ct = f.tree_contact_total;
 			if (ct > contacts_seen_) {
 				const uint64_t held = std::min<uint64_t>(ct, host::kMaxPresentedTreeContacts);

@@ -57,6 +57,7 @@ private:
 	size_t tree_ = 0;
 	uint32_t tree_object_ = 0;
 	bf3::sim::Vec3 target_{};
+	bf3::sim::Vec3 aim_{};
 	bf3::sim::Vec3 beside_{};
 	bf3::sim::Vec3 lane_dir_{};
 	float lane_reach_ = 0.0f;
@@ -69,6 +70,7 @@ private:
 	uint64_t breaks_before_ = 0;
 	bool break_seen_ = false;
 	bool shot_saved_ = false;
+	bool aligned_ = false;
 	float contact_speed_ = 0.0f;
 	uint32_t capture_frames_ = 0;
 	double capture_time_ = 0.0;
