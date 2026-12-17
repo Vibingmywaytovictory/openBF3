@@ -488,6 +488,44 @@ TEST_SUITE("render-terrain-light-unit") {
 					  std::string(kSkyVisibilityPassGlobal) + "));") != std::string::npos);
 		CHECK(replaces_sky_ambient(code));
 	}
+	TEST_CASE("render.terrain_light.unit: the patch tile table decodes the no-tile sentinel -1 as no hit, not tile 0") {
+		// SOURCE: notes R17-EN-lm-decals D3 and R17-EN-lm-multi M5: a patch with no containing tile stores -1 in the
+		// float table; the shader's floor(x + 0.5) decode keeps it negative and takes the zero target 3 branch.
+		CHECK(terrain_patch_tile_decode(-1.0f) == -1);
+		CHECK(terrain_patch_tile_decode(-1.0f) < 0);
+		for (const int32_t tile : { 0, 1, 2, 17, 32767 }) {
+			CHECK(terrain_patch_tile_decode(float(tile)) == tile);
+			CHECK(terrain_patch_tile_decode(float(tile)) >= 0);
+		}
+		LightMapSet set;
+		set.databases.push_back(database("terrain", true, 4, 4));
+		core::res::EnlightenTerrainTile left;
+		left.min = { -10.0f, 0.0f, -10.0f };
+		left.max = { 0.0f, 5.0f, 10.0f };
+		left.uv_transform = { 0.05f, 0.0f, 0.0f, 0.05f };
+		left.uv_translation = { 0.1f, 0.1f };
+		set.databases[0].tiles = { left };
+		set.terrain = 0;
+		const std::vector<int16_t> hit =
+				terrain_patch_tiles(set, { -2.0f, -2.0f }, 4.0f, 1, 1, core::level::LevelTransform{});
+		REQUIRE(hit.size() == 1);
+		CHECK(hit[0] == 0);
+		const float stored_tile0 = hit[0] < 0 ? -1.0f : float(hit[0]);
+		CHECK(stored_tile0 == 0.0f);
+		CHECK(terrain_patch_tile_decode(stored_tile0) == 0);
+		const std::vector<int16_t> none =
+				terrain_patch_tiles(set, { 20.0f, 20.0f }, 4.0f, 1, 1, core::level::LevelTransform{});
+		REQUIRE(none.size() == 1);
+		CHECK(none[0] == -1);
+		const float stored_none = none[0] < 0 ? -1.0f : float(none[0]);
+		CHECK(stored_none == -1.0f);
+		CHECK(terrain_patch_tile_decode(stored_none) == -1);
+		const std::string code = terrain_light_fragment("n");
+		CHECK(code.find("int(floor(texelFetch(" + std::string(kTerrainPatchTilesUniform) +
+					  ", bf3_tl_ij, 0).r + 0.5))") != std::string::npos);
+		CHECK(code.find("int(texelFetch(" + std::string(kTerrainPatchTilesUniform) + ", bf3_tl_ij, 0).r + 0.5)") ==
+				std::string::npos);
+	}
 	TEST_CASE(
 			"render.terrain_light.unit: every target 3 term reaches Godot as IRRADIANCE, which takes the albedo after "
 			"decals, not as EMISSION of the surface's own albedo") {

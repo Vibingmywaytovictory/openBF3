@@ -301,6 +301,12 @@ int32_t terrain_tile_at(const LightMapSet &p_set, float p_x, float p_z) {
 	return -1;
 }
 
+// SOURCE: notes R17-EN-lm-decals D3 and R17-EN-lm-multi M5: the patch-tile table holds a tile index or -1 for none.
+// The shader decodes the float texel with floor(x + 0.5), so -1 stays negative (no hit) and a tile k stays k.
+int32_t terrain_patch_tile_decode(float p_stored) {
+	return int32_t(std::floor(p_stored + 0.5f));
+}
+
 // SOURCE: notes R17-EN-lm-decals D3 and R17-EN-lm-multi M5, checker-confirmed: patch build takes the first tile of
 // the chosen terrain database holding the patch AABB centre (inclusive), else none, for every patch pixel.
 std::vector<int16_t> terrain_patch_tiles(const LightMapSet &p_set, const std::array<float, 2> &p_origin,
@@ -600,8 +606,8 @@ std::string terrain_light_fragment(std::string_view p_world_normal) {
 			grid + ".xy) * " + grid + ".z);\n"
 		   "\tivec2 bf3_tl_ij = ivec2(clamp(bf3_tl_cell, vec2(0.0), " +
 			shape + ".xy - vec2(1.0)));\n"
-		   "\tint bf3_tl_tile = int(texelFetch(" +
-			patch_tiles + ", bf3_tl_ij, 0).r + 0.5);\n"
+		   "\tint bf3_tl_tile = int(floor(texelFetch(" +
+			patch_tiles + ", bf3_tl_ij, 0).r + 0.5));\n"
 		   "\tbool bf3_tl_hit = bf3_tl_tile >= 0;\n"
 		   "\tvec3 bf3_tl_e = vec3(0.0);\n"
 		   "\tif (bf3_tl_hit) {\n"

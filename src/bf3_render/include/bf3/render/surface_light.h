@@ -148,6 +148,9 @@ struct TerrainPatchAxes {
 };
 
 int32_t terrain_tile_at(const LightMapSet &p_set, float p_x, float p_z);
+// SOURCE: notes R17-EN-lm-decals D3 and R17-EN-lm-multi M5: the patch-tile table holds a tile index or -1 for none.
+// The shader decodes the float texel with floor(x + 0.5), so -1 stays negative (no hit) and a tile k stays k.
+int32_t terrain_patch_tile_decode(float p_stored);
 std::vector<int16_t> terrain_patch_tiles(const LightMapSet &p_set, const std::array<float, 2> &p_origin,
 		float p_patch, uint32_t p_columns, uint32_t p_rows, const core::level::LevelTransform &p_transform);
 TerrainPatchAxes terrain_patch_local_axes(const core::level::LevelTransform &p_transform);
