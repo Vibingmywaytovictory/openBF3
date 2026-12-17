@@ -51,6 +51,65 @@ struct LookDynamicAo {
 	float hbao_footprint = 0.1f;
 	float ssao_fade = 1.0f;
 	float ssao_radius = 1.0f;
+	float ssao_max_distance_inner = 1.0f;
+	float ssao_max_distance_outer = 1.0f;
+};
+
+// SOURCE: notes R18-VE-ao and R17-VE-bloom-ao and their checkers: the GlobalPostProcessSettings constructor values
+// used by the AO, bloom and exposure passes (no bundle holds an instance).
+struct LookGlobalPostProcessSettings {
+	bool dynamic_ao_enable = true;
+	int32_t dynamic_ao_method = 1;
+	bool hbao_half_res_enable = true;
+	bool hbao_half_res_depth_enable = true;
+	bool hbao_vectorized_enable = true;
+	int32_t hbao_quality = 1;
+	float hbao_step_count = 3.0f;
+	float hbao_dir_count = 6.0f;
+	int32_t hbao_random_texture_width = 4;
+	float hbao_max_footprint_radius = 0.05f;
+	int32_t hbao_random_dir_variation_count = 1;
+	int32_t hbao_force_vendor = -1;
+	bool hbao_bilateral_blur_enable = true;
+	int32_t hbao_bilateral_blur_radius = 8;
+	float hbao_bilateral_blur_sharpness = 8.0f;
+	bool hbao_bilateral_blur_cs_enable = false;
+	bool hbao_temporal_filter_enable = true;
+	float hbao_temporal_filter_threshold = 0.1f;
+	float hbao_temporal_filter_threshold2 = 0.05f;
+	int32_t hbao_temporal_filter_max_num_frames = 8;
+	int32_t hbao_temporal_filter_debug_mode = 0;
+	bool hbao_gaussian_blur_enable = false;
+	bool hbao_gaussian_blur_half_res_enable = true;
+	int32_t hbao_gaussian_blur_size = 4;
+	bool bloom_enable = true;
+	bool bloom_blur_enable = true;
+	int32_t bloom_blur_filter = 5;
+	int32_t bloom_blur_iteration_count = 1;
+	bool bloom_pyramid_enable = true;
+	int32_t bloom_pyramid_level_count = 6;
+	int32_t bloom_pyramid_final_level = 0;
+	bool bloom_pyramid_attenuate_enable = true;
+	bool bloom_quarter_res_enable = false;
+	bool hdr_bloom_enable = true;
+	bool ldr_16_bit_bloom_enable = true;
+	float ldr_bloom_range = 0.05f;
+	std::array<float, 4> force_bloom_scale{ -1.0f, -1.0f, -1.0f, 0.0f };
+	bool downsample_average_from_bloom_enable = true;
+	bool downsample_log_average_enable = true;
+	bool exposure_clamp_enable = true;
+	bool direct_exposure_enable = false;
+	float force_exposure = -1.0f;
+	// STAND-IN: a non-positive default keeps the ForceMiddleGray > 0 override off. Settle: its constructor value.
+	float force_middle_gray = 0.0f;
+};
+
+// SOURCE: notes R18-VE-ao A1.3 and its checker: WorldRenderSettings constructor defaults.
+struct LookWorldRenderSettings {
+	int32_t view_mode = 0;
+	bool override_dynamic_ao = true;
+	bool bilateral_half_res_composite_enable = true;
+	int32_t gbuffer_layout = 0;
 };
 
 // SOURCE: notes R17-VE-blend R6 and its checker: the manager's default Vignette, FilmGrain and Dof blocks.
@@ -370,10 +429,49 @@ struct LookGlow {
 	std::array<float, kLookGlowLevels> levels{};
 };
 
+// SOURCE: notes R18-VE-bloom-pyramid P1/P3 and its checker: the bloom gate is BloomEnable and |BloomScale_eff|^2 > 0,
+// the pyramid spans six half-resolution levels each carrying the 1 / 6 weight before the additive combine.
 LookGlow look_glow(const LookFrame &p_frame);
+
+inline constexpr int32_t kDynamicAOMethodSsao = 0;
+inline constexpr int32_t kDynamicAOMethodHbao = 1;
+
+// SOURCE: notes R18-VE-ao A1.3 and its checker: the per-view feature flags after the WorldRenderSettings.ViewMode
+// masking; mode 18/20-22 clear eleven scene flags, keep motion blur, unlit and FXAA, and set render_scene from mode 18.
+struct LookViewFeatures {
+	bool ao = false;
+	int32_t method = kDynamicAOMethodHbao;
+	bool ao_multiply_scene = true;
+	bool draw_transparent = true;
+	bool draw_transparent_decal = true;
+	bool half_res_enable = true;
+	bool light_pass = true;
+	bool shadowmaps_enable = true;
+	bool dynamic_envmap = true;
+	bool planar_reflection = true;
+	bool render_scene = true;
+	bool z_pass_enable = true;
+	bool foreground_transparent = true;
+	bool unlit_enable = true;
+	bool emissive_enable = true;
+	bool sky_enable = true;
+	bool motion_blur_enable = true;
+	bool fxaa_enable = true;
+};
+
+// SOURCE: notes R18-VE-ao A1.3 and its checker: base gate is manager AND DynamicAOEnable AND the view AO-capable
+// flag AND OverrideDynamicAO, with the blended DynamicAO block Enable kept as the wave 63 gate extension.
+LookViewFeatures look_view_features(const LookGlobalPostProcessSettings &p_post, const LookWorldRenderSettings &p_world,
+		bool p_post_manager, bool p_view_ao_capable, bool p_dynamic_ao_component_enable = true);
+std::string look_world_view_mode_name(int32_t p_view_mode);
 
 struct LookAo {
 	bool on = false;
+	int32_t method = kDynamicAOMethodHbao;
+	bool hbao = false;
+	bool ssao_compute = false;
+	bool ssao_apply = false;
+	bool multiply_scene = true;
 	float radius = 0.0f;
 	float attenuation = 0.0f;
 	float angle_bias = 0.0f;
@@ -383,9 +481,44 @@ struct LookAo {
 	uint32_t directions = 0;
 	uint32_t steps = 0;
 	uint32_t random_width = 0;
+	int32_t quality = 1;
+	float step_count = 3.0f;
+	float dir_count = 6.0f;
+	bool vectorized = true;
+	bool half_res = true;
+	bool half_res_depth = true;
+	bool bilateral_blur = true;
+	int32_t blur_radius = 8;
+	float blur_sharpness = 8.0f;
+	bool temporal = true;
+	float temporal_threshold = 0.1f;
+	float temporal_threshold2 = 0.05f;
+	int32_t temporal_max_frames = 8;
+	int32_t temporal_debug_mode = 0;
+	bool gaussian_blur = false;
+	bool gaussian_blur_half_res = true;
+	int32_t gaussian_blur_size = 4;
+	float ssao_fade = 1.0f;
+	float ssao_radius = 1.0f;
+	float ssao_max_distance_inner = 1.0f;
+	float ssao_max_distance_outer = 1.0f;
 };
 
-LookAo look_ao(const LookFrame &p_frame);
+LookAo look_ao(const LookFrame &p_frame, const LookGlobalPostProcessSettings &p_post = LookGlobalPostProcessSettings{},
+		const LookWorldRenderSettings &p_world = LookWorldRenderSettings{}, bool p_post_manager = true,
+		bool p_view_ao_capable = true);
+
+enum class LookAoFramePass : uint8_t {
+	SharedDepthPrepass,
+	SsaoCompute,
+	LightPass,
+	HbaoApply,
+	SsaoApply,
+};
+
+// SOURCE: notes R18-VE-ao A1.4/A3.1 and its checker: the shared depth pre-pass runs when the post chain needs it or
+// AO is on with method 0; SSAO computes before the light pass when method 0 and SsaoFade > 0, apply after; HBAO after.
+std::vector<LookAoFramePass> look_ao_frame_passes(const LookAo &p_ao, bool p_shared_depth_prepass_needed);
 
 // SOURCE: notes R18-EN-clouds C1.3, C1.4 and its checker: g_cloudOffsetAndScale = (O.x, O.y, S, 0) and
 // g_cloudCoverageAndExponent = (1 - CloudShadowCoverage, CloudShadowExponent, 0, 0); light is toward the sun.

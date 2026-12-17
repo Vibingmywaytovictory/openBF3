@@ -202,6 +202,8 @@ bool read_component(const EbxResolver &p_db, const EbxInstance &p_c, const std::
 		a.hbao_footprint = number(p_c, "HbaoMaxFootprintRadius").value_or(a.hbao_footprint);
 		a.ssao_fade = number(p_c, "SsaoFade").value_or(a.ssao_fade);
 		a.ssao_radius = number(p_c, "SsaoRadius").value_or(a.ssao_radius);
+		a.ssao_max_distance_inner = number(p_c, "SsaoMaxDistanceInner").value_or(a.ssao_max_distance_inner);
+		a.ssao_max_distance_outer = number(p_c, "SsaoMaxDistanceOuter").value_or(a.ssao_max_distance_outer);
 		r_state.source += (r_state.source.empty() ? "" : " ") + std::string(p_c.type_name()) + "<" + p_source;
 		return true;
 	}
@@ -675,6 +677,8 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 		a.hbao_footprint = lerp1(a.hbao_footprint, b.hbao_footprint, p_w);
 		a.ssao_fade = lerp1(a.ssao_fade, b.ssao_fade, p_w);
 		a.ssao_radius = lerp1(a.ssao_radius, b.ssao_radius, p_w);
+		a.ssao_max_distance_inner = lerp1(a.ssao_max_distance_inner, b.ssao_max_distance_inner, p_w);
+		a.ssao_max_distance_outer = lerp1(a.ssao_max_distance_outer, b.ssao_max_distance_outer, p_w);
 	}
 	if (p_a.enlighten) {
 		r_state.enlighten = true;
@@ -1497,12 +1501,8 @@ LightPassHemisphere light_pass_hemisphere_of(const LookFrame &p_frame, bool p_sk
 	return out;
 }
 
-// SOURCE: notes R17-VE-bloom-ao B1 and its checker: bloom runs iff GlobalPostProcessSettings.BloomEnable (constructor
-// true, no data instance) and |BloomScale|^2 > 0; ForceBloomScale is (-1, -1, -1), no override.
-// SOURCE: notes R17-VE-bloom-ao B4: the tonemap adds the bloom texture x BloomScale per channel, unclamped.
-// SOURCE: notes R17-VE-bloom-ao B3 and its checker: BloomPyramidLevelCount 6 from level 0, each level holding the
-// scene x 1 / 6 progressively downsampled.
-// INFERRED: the levels add up, as the 1 / 6 weight implies. Settle: the pyramid's combine blend decoded (B3).
+// SOURCE: notes R18-VE-bloom-pyramid P1/P3 and its checker: BloomEnable true, six levels from level 0, each holding
+// the scene x 1 / 6 before the additive ONE/ONE combine; ForceBloomScale is (-1, -1, -1), no override.
 LookGlow look_glow(const LookFrame &p_frame) {
 	LookGlow out;
 	const LookVec3 &s = p_frame.bloom;
@@ -1522,29 +1522,165 @@ LookGlow look_glow(const LookFrame &p_frame) {
 	return out;
 }
 
-// SOURCE: notes R17-VE-bloom-ao A2 and its checker: radius, attenuation, angle bias, power and contrast come from the
-// blended DynamicAO block, the footprint is min(its HbaoMaxFootprintRadius, the global 0.05).
-// INFERRED: AO runs iff the blended Enable, GlobalPostProcessSettings.DynamicAOEnable (true) and method HBAO, with no
-// user option in openBF3. Settle: the writer of the frame's AO flag and method (R17-VE-bloom-ao A1, not found).
-LookAo look_ao(const LookFrame &p_frame) {
+std::string look_world_view_mode_name(int32_t p_view_mode) {
+	switch (p_view_mode) {
+	case 0: return "Default";
+	case 1: return "RawLinear";
+	case 2: return "RawLinearAlpha";
+	case 3: return "Diffuse";
+	case 4: return "Specular";
+	case 5: return "Emissive";
+	case 6: return "Normal";
+	case 7: return "Smoothness";
+	case 8: return "Material";
+	case 9: return "Light";
+	case 10: return "LightDiffuse";
+	case 11: return "LightSpecular";
+	case 12: return "LightIndirect";
+	case 13: return "LightTranslucency";
+	case 14: return "LightOverdraw";
+	case 15: return "SkyVisibility";
+	case 16: return "SkyVisibilityRaw";
+	case 17: return "Overdraw";
+	case 18: return "DynamicAO";
+	case 19: return "Occluders";
+	case 20: return "RadiosityLightMaps";
+	case 21: return "RadiosityDiffuseColor";
+	case 22: return "RadiosityTargetUV";
+	case 23: return "VelocityVector";
+	case 24: return "DistortionVector";
+	default: return "Unlisted";
+	}
+}
+
+LookViewFeatures look_view_features(const LookGlobalPostProcessSettings &p_post, const LookWorldRenderSettings &p_world,
+		bool p_post_manager, bool p_view_ao_capable, bool p_dynamic_ao_component_enable) {
+	LookViewFeatures out;
+	out.method = p_post.dynamic_ao_method;
+	const bool base_ao = p_post_manager && p_post.dynamic_ao_enable && p_view_ao_capable &&
+			p_world.override_dynamic_ao && p_dynamic_ao_component_enable;
+	const int32_t mode = p_world.view_mode;
+	const auto clear_mode_scene_flags = [&out]() {
+		out.draw_transparent = false;
+		out.draw_transparent_decal = false;
+		out.half_res_enable = false;
+		out.light_pass = false;
+		out.shadowmaps_enable = false;
+		out.dynamic_envmap = false;
+		out.planar_reflection = false;
+		out.z_pass_enable = false;
+		out.foreground_transparent = false;
+		out.emissive_enable = false;
+		out.sky_enable = false;
+	};
+	if (mode == 18) {
+		clear_mode_scene_flags();
+		out.ao = p_post.dynamic_ao_enable;
+		out.render_scene = out.ao;
+		out.ao_multiply_scene = false;
+	} else if (mode == 20 || mode == 21 || mode == 22) {
+		clear_mode_scene_flags();
+		out.ao = false;
+		out.render_scene = false;
+		out.ao_multiply_scene = true;
+	} else if (mode == 17) {
+		out.ao = false;
+	} else if (mode >= 9 && mode <= 13) {
+		out.ao = base_ao;
+		out.draw_transparent = false;
+		out.emissive_enable = false;
+		out.foreground_transparent = false;
+		out.sky_enable = false;
+		if (mode == 12) {
+			out.shadowmaps_enable = false;
+		}
+	} else if (mode == 5) {
+		out.ao = false;
+		out.draw_transparent = false;
+		out.draw_transparent_decal = false;
+		out.half_res_enable = false;
+		out.light_pass = false;
+		out.shadowmaps_enable = false;
+		out.dynamic_envmap = false;
+		out.planar_reflection = false;
+	} else if (mode == 3 || mode == 4 || mode == 6 || mode == 7) {
+		out.ao = false;
+	} else {
+		out.ao = base_ao;
+		if (p_world.gbuffer_layout == 1) {
+			out.emissive_enable = false;
+		}
+	}
+	return out;
+}
+
+// SOURCE: notes R18-VE-ao A1/A2/A3 and their checkers: parameters come from the blended DynamicAO block and the
+// GlobalPostProcessSettings defaults; method 0 SSAO gated by SsaoFade > 0, method 1 HBAO, mode 18 no multiply.
+LookAo look_ao(const LookFrame &p_frame, const LookGlobalPostProcessSettings &p_post,
+		const LookWorldRenderSettings &p_world, bool p_post_manager, bool p_view_ao_capable) {
 	LookAo out;
 	const LookDynamicAo &a = p_frame.dynamic_ao;
+	const LookViewFeatures gate =
+			look_view_features(p_post, p_world, p_post_manager, p_view_ao_capable, a.enable);
 	const bool finite_block = std::isfinite(a.hbao_radius) && std::isfinite(a.hbao_attenuation) &&
 			std::isfinite(a.hbao_angle_bias) && std::isfinite(a.hbao_power) && std::isfinite(a.hbao_contrast) &&
-			std::isfinite(a.hbao_footprint);
-	out.on = a.enable && finite_block && a.hbao_radius > 0.0f;
-	if (!out.on) {
-		return out;
-	}
+			std::isfinite(a.hbao_footprint) && std::isfinite(a.ssao_fade) && std::isfinite(a.ssao_radius) &&
+			std::isfinite(a.ssao_max_distance_inner) && std::isfinite(a.ssao_max_distance_outer);
+	out.method = p_post.dynamic_ao_method;
+	out.multiply_scene = gate.ao_multiply_scene;
+	out.on = gate.ao && finite_block &&
+			(out.method == kDynamicAOMethodHbao ? a.hbao_radius > 0.0f : true);
+	out.hbao = gate.ao && finite_block && out.method == kDynamicAOMethodHbao && a.hbao_radius > 0.0f;
+	out.ssao_compute = gate.ao && finite_block && out.method == kDynamicAOMethodSsao && a.ssao_fade > 0.0f;
+	out.ssao_apply = out.ssao_compute;
 	out.radius = a.hbao_radius;
 	out.attenuation = a.hbao_attenuation;
 	out.angle_bias = a.hbao_angle_bias;
 	out.power = a.hbao_power;
 	out.contrast = a.hbao_contrast;
-	out.footprint = std::fmin(a.hbao_footprint, kHbaoGlobalFootprint);
-	out.directions = kHbaoDirections;
-	out.steps = kHbaoSteps;
-	out.random_width = kHbaoRandomWidth;
+	out.footprint = std::fmin(a.hbao_footprint, p_post.hbao_max_footprint_radius);
+	out.directions = uint32_t(std::max(p_post.hbao_dir_count, 0.0f));
+	out.steps = uint32_t(std::max(p_post.hbao_step_count, 0.0f));
+	out.random_width = uint32_t(std::max(p_post.hbao_random_texture_width, 1));
+	out.quality = p_post.hbao_quality;
+	out.step_count = p_post.hbao_step_count;
+	out.dir_count = p_post.hbao_dir_count;
+	out.vectorized = p_post.hbao_vectorized_enable;
+	out.half_res = p_post.hbao_half_res_enable;
+	out.half_res_depth = p_post.hbao_half_res_depth_enable;
+	out.bilateral_blur = p_post.hbao_bilateral_blur_enable;
+	out.blur_radius = p_post.hbao_bilateral_blur_radius;
+	out.blur_sharpness = p_post.hbao_bilateral_blur_sharpness;
+	out.temporal = p_post.hbao_temporal_filter_enable;
+	out.temporal_threshold = p_post.hbao_temporal_filter_threshold;
+	out.temporal_threshold2 = p_post.hbao_temporal_filter_threshold2;
+	out.temporal_max_frames = p_post.hbao_temporal_filter_max_num_frames;
+	out.temporal_debug_mode = p_post.hbao_temporal_filter_debug_mode;
+	out.gaussian_blur = p_post.hbao_gaussian_blur_enable;
+	out.gaussian_blur_half_res = p_post.hbao_gaussian_blur_half_res_enable;
+	out.gaussian_blur_size = p_post.hbao_gaussian_blur_size;
+	out.ssao_fade = a.ssao_fade;
+	out.ssao_radius = a.ssao_radius;
+	out.ssao_max_distance_inner = a.ssao_max_distance_inner;
+	out.ssao_max_distance_outer = a.ssao_max_distance_outer;
+	return out;
+}
+
+std::vector<LookAoFramePass> look_ao_frame_passes(const LookAo &p_ao, bool p_shared_depth_prepass_needed) {
+	std::vector<LookAoFramePass> out;
+	if (p_shared_depth_prepass_needed || (p_ao.on && p_ao.method == kDynamicAOMethodSsao)) {
+		out.push_back(LookAoFramePass::SharedDepthPrepass);
+	}
+	if (p_ao.ssao_compute) {
+		out.push_back(LookAoFramePass::SsaoCompute);
+	}
+	out.push_back(LookAoFramePass::LightPass);
+	if (p_ao.hbao) {
+		out.push_back(LookAoFramePass::HbaoApply);
+	}
+	if (p_ao.ssao_apply) {
+		out.push_back(LookAoFramePass::SsaoApply);
+	}
 	return out;
 }
 

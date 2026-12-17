@@ -87,7 +87,6 @@ private:
 	godot::Ref<godot::Sky> sky_;
 	godot::Ref<godot::CameraAttributesPractical> attributes_;
 	godot::Ref<godot::Compositor> compositor_;
-	godot::Ref<godot::ImageTexture> glow_map_;
 	godot::Ref<Bf3ExposureEffect> exposure_effect_;
 	godot::Ref<Bf3AoEffect> ao_effect_;
 	LookScreenPass screen_pass_;

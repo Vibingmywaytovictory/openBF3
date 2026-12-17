@@ -14,6 +14,8 @@
 #include "bf3/render/dxbc.h"
 #include "bf3/render/level_scene.h"
 #include "bf3/render/light_pass.h"
+#include "bf3/render/look_ao.h"
+#include "bf3/render/look_bloom.h"
 #include "bf3/render/look_environment.h"
 #include "bf3/render/look_exposure.h"
 #include "bf3/render/look_materials.h"
@@ -1224,23 +1226,25 @@ TEST_SUITE("render-look-unit") {
 		CHECK(near(exposure_luminance({ 0, 1, 0 }), 0.59f));
 		CHECK(near(exposure_luminance({ 0, 0, 1 }), 0.11f));
 		CHECK(near(exposure_luminance({ 1, 1, 1 }), 1.0f));
-		// SOURCE: notes R17-VE-bloom-ao B5 and its checker: DownsampleLogAverageEnable defaults true -> exp2 of the
-		// mean log2 luminance; the validity guard is 1e-5 <= L <= 1e4.
-		// STAND-IN: black floors at kExposureMinLuminance. Settle: the averaging routine's floor read (B5).
+		// SOURCE: notes R18-VE-bloom-exposure P2-P4 and its checker: log input is ln(lum + 1e-5), the CPU takes
+		// natural exp, guards are 1e-5 <= L <= 10000.0098.
 		const LookVec3 black_white[] = { { 0, 0, 0 }, { 1, 1, 1 } };
-		CHECK(near(exposure_log_average(black_white), std::sqrt(kExposureMinLuminance), 1e-5f));
-		CHECK(near(exposure_log_luminance({ 0, 0, 0 }), std::log2(kExposureMinLuminance)));
-		CHECK(near(exposure_log_luminance({ 0.5f, 0.5f, 0.5f }), std::log2(0.5f)));
+		CHECK(near(exposure_log_average(black_white),
+				std::sqrt(kExposureLogOffset * (1.0f + kExposureLogOffset)), 1e-6f));
+		CHECK(near(exposure_log_luminance({ 0, 0, 0 }), std::log(kExposureLogOffset), 1e-6f));
+		CHECK(near(exposure_log_luminance({ 0.5f, 0.5f, 0.5f }), std::log(0.5f + kExposureLogOffset), 1e-6f));
 		const LookVec3 reds[] = { { 1, 0, 0 }, { 1, 0, 0 } };
-		CHECK(near(exposure_log_average(reds), 0.30f));
+		CHECK(near(exposure_log_average(reds), 0.30f + kExposureLogOffset, 1e-6f));
 		const LookVec3 red_green[] = { { 1, 0, 0 }, { 0, 1, 0 } };
-		CHECK(near(exposure_log_average(red_green), std::sqrt(0.30f * 0.59f), 1e-4f));
+		CHECK(near(exposure_log_average(red_green), std::sqrt(0.30001f * 0.59001f), 1e-5f));
 		CHECK(near(exposure_log_average(std::span<const LookVec3>()), 0.0f));
 		CHECK(!exposure_luminance_valid(0.000005f));
 		CHECK(!exposure_luminance_valid(20000.0f));
+		CHECK(!exposure_luminance_valid(10000.02f));
 		CHECK(!exposure_luminance_valid(std::numeric_limits<float>::quiet_NaN()));
 		CHECK(exposure_luminance_valid(0.00001f));
 		CHECK(exposure_luminance_valid(10000.0f));
+		CHECK(exposure_luminance_valid(kExposureMaxLuminance));
 		const LookExposure open{ 0.18f, 0.01f, 100.0f, 0.8f };
 		CHECK(near(exposure_target(0.179f, open), 1.0f));
 		CHECK(near(exposure_target(0.0f, open), 100.0f));
@@ -1967,6 +1971,710 @@ TEST_SUITE("render-look-unit") {
 		CHECK(!look_ao(band).on);
 		CHECK(near(band.dynamic_ao.hbao_radius, 2.0f));
 		CHECK(look_ao(look_frame(env, { 10.0f, 0, 0 })).on);
+	}
+
+	TEST_CASE("render.look.unit: AO gate, method selector and frame pass order follow notes R18-VE-ao A1/A3") {
+		// SOURCE: notes R18-VE-ao TV1-TV4 and its checker: gate is manager, DynamicAOEnable, view flag,
+		// OverrideDynamicAO; method 1 HBAO default, 0 SSAO; mode 18 forces AO from DynamicAOEnable alone.
+		const LookGlobalPostProcessSettings post{};
+		const LookWorldRenderSettings world{};
+		CHECK(post.dynamic_ao_enable);
+		CHECK(post.dynamic_ao_method == kDynamicAOMethodHbao);
+		CHECK(post.hbao_half_res_enable);
+		CHECK(post.hbao_half_res_depth_enable);
+		CHECK(world.view_mode == 0);
+		CHECK(world.override_dynamic_ao);
+		CHECK(world.bilateral_half_res_composite_enable);
+		const LookViewFeatures base = look_view_features(post, world, true, true);
+		CHECK(base.ao);
+		CHECK(base.method == kDynamicAOMethodHbao);
+		CHECK(base.ao_multiply_scene);
+		CHECK(!look_view_features(post, world, true, false).ao);
+		CHECK(!look_view_features(post, world, false, true).ao);
+		LookGlobalPostProcessSettings no_enable = post;
+		no_enable.dynamic_ao_enable = false;
+		CHECK(!look_view_features(no_enable, world, true, true).ao);
+		LookWorldRenderSettings no_override = world;
+		no_override.override_dynamic_ao = false;
+		CHECK(!look_view_features(post, no_override, true, true).ao);
+
+		const LookFrame frame = look_frame_of(LookEnvState{});
+		const LookAo hbao = look_ao(frame);
+		CHECK(hbao.on);
+		CHECK(hbao.hbao);
+		CHECK(!hbao.ssao_compute);
+		CHECK(!hbao.ssao_apply);
+		CHECK(hbao.method == kDynamicAOMethodHbao);
+		CHECK(hbao.multiply_scene);
+		const std::vector<LookAoFramePass> hbao_passes = look_ao_frame_passes(hbao, false);
+		CHECK(hbao_passes == std::vector<LookAoFramePass>{ LookAoFramePass::LightPass, LookAoFramePass::HbaoApply });
+		const std::vector<LookAoFramePass> shared_passes = look_ao_frame_passes(hbao, true);
+		CHECK(shared_passes == std::vector<LookAoFramePass>{ LookAoFramePass::SharedDepthPrepass,
+			LookAoFramePass::LightPass, LookAoFramePass::HbaoApply });
+
+		LookGlobalPostProcessSettings ssao_post = post;
+		ssao_post.dynamic_ao_method = kDynamicAOMethodSsao;
+		const LookAo ssao = look_ao(frame, ssao_post, world);
+		CHECK(ssao.on);
+		CHECK(!ssao.hbao);
+		CHECK(ssao.ssao_compute);
+		CHECK(ssao.ssao_apply);
+		CHECK(ssao.method == kDynamicAOMethodSsao);
+		CHECK(look_ao_frame_passes(ssao, false) ==
+				std::vector<LookAoFramePass>{ LookAoFramePass::SharedDepthPrepass, LookAoFramePass::SsaoCompute,
+					LookAoFramePass::LightPass, LookAoFramePass::SsaoApply });
+		LookFrame ssao_off = frame;
+		ssao_off.dynamic_ao.ssao_fade = 0.0f;
+		const LookAo faded = look_ao(ssao_off, ssao_post, world);
+		CHECK(faded.on);
+		CHECK(!faded.hbao);
+		CHECK(!faded.ssao_compute);
+		CHECK(!faded.ssao_apply);
+		CHECK(look_ao_frame_passes(faded, false) ==
+				std::vector<LookAoFramePass>{ LookAoFramePass::SharedDepthPrepass, LookAoFramePass::LightPass });
+		ssao_post.dynamic_ao_method = kDynamicAOMethodHbao;
+		CHECK(look_ao(ssao_off, ssao_post, world).hbao);
+
+		LookWorldRenderSettings mode = world;
+		mode.view_mode = 18;
+		mode.override_dynamic_ao = false;
+		const auto eleven_cleared = [](const LookViewFeatures &f) {
+			return !f.draw_transparent && !f.draw_transparent_decal && !f.half_res_enable && !f.light_pass &&
+					!f.shadowmaps_enable && !f.dynamic_envmap && !f.planar_reflection && !f.z_pass_enable &&
+					!f.foreground_transparent && !f.emissive_enable && !f.sky_enable;
+		};
+		const auto keeps_fxaa_blur_unlit = [](const LookViewFeatures &f) {
+			return f.motion_blur_enable && f.unlit_enable && f.fxaa_enable;
+		};
+		const LookViewFeatures debug_ao = look_view_features(post, mode, true, false);
+		CHECK(debug_ao.ao);
+		CHECK(debug_ao.method == kDynamicAOMethodHbao);
+		CHECK(debug_ao.render_scene);
+		CHECK(!debug_ao.ao_multiply_scene);
+		CHECK(eleven_cleared(debug_ao));
+		CHECK(keeps_fxaa_blur_unlit(debug_ao));
+		const LookViewFeatures debug_off_ao = look_view_features(no_enable, mode, true, false);
+		CHECK(!debug_off_ao.ao);
+		CHECK(!debug_off_ao.render_scene);
+		CHECK(keeps_fxaa_blur_unlit(debug_off_ao));
+		CHECK(eleven_cleared(debug_off_ao));
+		CHECK(!look_ao(frame, post, mode).multiply_scene);
+		CHECK(look_ao(frame, post, mode).on);
+		for (int32_t radiosity = 20; radiosity <= 22; ++radiosity) {
+			mode.view_mode = radiosity;
+			const LookViewFeatures off = look_view_features(post, mode, true, false);
+			CHECK(!off.ao);
+			CHECK(!off.render_scene);
+			CHECK(eleven_cleared(off));
+			CHECK(keeps_fxaa_blur_unlit(off));
+		}
+		for (const int32_t off_mode : { 17, 5, 3, 4, 6, 7 }) {
+			mode.view_mode = off_mode;
+			CHECK(!look_view_features(post, mode, true, true).ao);
+		}
+		mode.override_dynamic_ao = true;
+		mode.view_mode = 5;
+		const LookViewFeatures emissive = look_view_features(post, mode, true, true);
+		CHECK(!emissive.draw_transparent);
+		CHECK(!emissive.draw_transparent_decal);
+		CHECK(!emissive.half_res_enable);
+		CHECK(!emissive.light_pass);
+		CHECK(!emissive.shadowmaps_enable);
+		CHECK(!emissive.dynamic_envmap);
+		CHECK(!emissive.planar_reflection);
+		mode.view_mode = 12;
+		const LookViewFeatures light_indirect = look_view_features(post, mode, true, true);
+		CHECK(light_indirect.ao);
+		CHECK(!light_indirect.draw_transparent);
+		CHECK(!light_indirect.emissive_enable);
+		CHECK(!light_indirect.foreground_transparent);
+		CHECK(!light_indirect.sky_enable);
+		CHECK(!light_indirect.shadowmaps_enable);
+		for (const int32_t keep_mode : { 9, 10, 11, 13 }) {
+			mode.view_mode = keep_mode;
+			const LookViewFeatures keep = look_view_features(post, mode, true, true);
+			CHECK(keep.ao);
+			CHECK(!keep.draw_transparent);
+			CHECK(!keep.emissive_enable);
+			CHECK(!keep.foreground_transparent);
+			CHECK(!keep.sky_enable);
+			CHECK(keep.shadowmaps_enable);
+			CHECK(!look_view_features(post, mode, true, false).ao);
+		}
+		mode = world;
+		mode.gbuffer_layout = 1;
+		CHECK(!look_view_features(post, mode, true, true).emissive_enable);
+		mode.gbuffer_layout = 0;
+		CHECK(look_view_features(post, mode, true, true).emissive_enable);
+		CHECK(look_world_view_mode_name(18) == "DynamicAO");
+		CHECK(look_world_view_mode_name(12) == "LightIndirect");
+		CHECK(look_world_view_mode_name(0) == "Default");
+	}
+
+	TEST_CASE("render.look.unit: HBAO step plan, basis, quality 1 and 2 horizon accumulation match R18-VE-ao TVs") {
+		// SOURCE: notes R18-VE-ao A2.4, TV5-TV9 and its checker: pixel-rounded steps, true elevations, tangent
+		// pre-loop for quality 1, telescoping diff for quality 2, contrast C / (1 - sin(bias)).
+		const float focal_y = 1.0f / std::tan(30.0f * kDegToRadF);
+		const float focal_x = focal_y * 720.0f / 1280.0f;
+		CHECK(near(focal_y, 1.73205f, 1e-4f));
+		CHECK(near(focal_x, 0.97428f, 1e-4f));
+		const float s100 = hbao_screen_radius(focal_x, 1.0f, 1280, 100.0f);
+		CHECK(near(s100, 6.235f, 2e-3f));
+		const float s700 = hbao_screen_radius(focal_x, 1.0f, 1280, 700.0f);
+		CHECK(near(s700, 0.891f, 2e-3f));
+		CHECK(hbao_step_plan(s700, 3.0f, 0.05f, 1280, 0.5f).early_out);
+		const HbaoStepPlan far_plan = hbao_step_plan(s100, 3.0f, 0.05f, 1280, 0.5f);
+		CHECK(!far_plan.early_out);
+		CHECK(near(far_plan.n, 3.0f));
+		CHECK(near(far_plan.step_px, s100 / 4.0f, 1e-4f));
+		const float s5 = hbao_screen_radius(focal_x, 1.0f, 1280, 5.0f);
+		CHECK(near(s5, 124.707f, 1e-2f));
+		const HbaoStepPlan near_a = hbao_step_plan(s5, 3.0f, 0.05f, 1280, 0.2f);
+		const HbaoStepPlan near_b = hbao_step_plan(s5, 3.0f, 0.05f, 1280, 0.8f);
+		CHECK(near(near_a.n, 2.0f));
+		CHECK(near(near_a.step_px, 32.0f, 1e-3f));
+		CHECK(near(near_b.n, 3.0f));
+		CHECK(near(near_b.step_px, 64.0f / 3.0f, 1e-3f));
+
+		const HbaoBasis flat = hbao_basis({ 0, 0, 2 }, { -0.1f, 0, 2 }, { 0.1f, 0, 2 }, { 0, 0.1f, 2 }, { 0, -0.1f, 2 }, 1.0f);
+		CHECK(near(hbao_basis_length(flat), 0.1f, 1e-5f));
+		CHECK(near(hbao_tangent_tan(flat, 1.0f, 0.0f), 0.0f, 1e-6f));
+		CHECK(near(hbao_tan_bias(0.0f), 1e-5f, 1e-7f));
+		CHECK(near(hbao_contrast_factor(1.4f, 0.0f), 1.4f, 1e-6f));
+		CHECK(near(hbao_contrast_factor(1.4f, 30.0f), 1.4f / (1.0f - 0.5f), 1e-4f));
+		CHECK(near(hbao_sin_from_tan(1.0f), 0.70710678f, 1e-5f));
+		CHECK(near(hbao_tan_elevation(2.0f, 1.5f, 0.5f), 1.0f, 1e-6f));
+
+		const HbaoSample flat_samples[2] = { HbaoSample{ true, 0.0f, 0.65f, 1, 0 },
+			HbaoSample{ true, 0.0f, 0.65f, 2, 0 } };
+		CHECK(near(hbao_direction_quality1(flat, 1, 0, std::span<const HbaoSample>(flat_samples), 0.0f), 0.0f, 1e-6f));
+		CHECK(near(hbao_direction_quality1(flat, 1, 0, std::span<const HbaoSample>(flat_samples), hbao_tan_bias(20.0f)),
+				0.0f, 1e-6f));
+		const HbaoSample occluder = HbaoSample{ true, 1.0f, 0.65f, 1, 0 };
+		const float acc_dir = hbao_direction_quality1(flat, 1, 0, std::span<const HbaoSample>(&occluder, 1), 0.0f);
+		CHECK(near(acc_dir, 0.4596194f, 1e-4f));
+		CHECK(near(hbao_ao_quality12(6.0f * acc_dir, 1.4f, 0.0f), 0.35653f, 1e-4f));
+
+		const auto q2_tan = [](float p_sin) { return p_sin / std::sqrt(1.0f - p_sin * p_sin); };
+		const HbaoQuality2Sample q2_samples[2] = { HbaoQuality2Sample{ true, q2_tan(0.5f), 0.0f, 0.8f },
+			HbaoQuality2Sample{ true, q2_tan(0.7f), 0.0f, 0.5f } };
+		CHECK(near(hbao_direction_quality2(flat, 1, 0, std::span<const HbaoQuality2Sample>(q2_samples), 0.0f),
+				0.5f, 1e-5f));
+
+		CHECK(near(hbao_pack_depth(1.5f, 8.0f), 48.0f, 1e-4f));
+		CHECK(near(hbao_pack_depth(2.5f, 8.0f), 50.0f, 1e-4f));
+		CHECK(near(hbao_pack_depth(10.0f, 8.0f), 80.0f, 1e-4f));
+
+		const std::vector<HbaoBlurTap> taps = hbao_blur_taps(4);
+		REQUIRE(taps.size() == 6);
+		const float expected_offsets[6] = { 1.0f, 2.0f, 3.0f, 4.0f, 5.5f, 7.5f };
+		const int expected_m[6] = { 1, 2, 3, 4, 5, 7 };
+		for (size_t i = 0; i < taps.size(); ++i) {
+			CHECK(near(taps[i].offset, expected_offsets[i], 1e-5f));
+			CHECK(taps[i].m == expected_m[i]);
+		}
+		CHECK(hbao_blur_taps(3).size() == 5);
+		CHECK(near(hbao_blur_taps(3)[4].offset, 6.5f, 1e-5f));
+		CHECK(near(hbao_blur_taps(7).back().offset, 14.5f, 1e-5f));
+
+		CHECK(near(hbao_blur_k(1, 4), 0.024691f, 1e-6f));
+		CHECK(near(hbao_blur_k(2, 4), 0.098765f, 1e-6f));
+		CHECK(near(hbao_blur_k(3, 4), 0.222222f, 1e-6f));
+		CHECK(near(hbao_blur_k(4, 4), 0.395062f, 1e-6f));
+		CHECK(near(hbao_blur_k(5, 4), 0.617284f, 1e-6f));
+		CHECK(near(hbao_blur_k(7, 4), 1.209877f, 1e-6f));
+		const float expected_w[6] = { 0.975610f, 0.905988f, 0.800737f, 0.673600f, 0.539271f, 0.298194f };
+		float sum_w = 1.0f;
+		for (int i = 0; i < 6; ++i) {
+			CHECK(near(hbao_blur_weight(0.0f, expected_m[i], 4), expected_w[i], 2e-4f));
+			sum_w += 2.0f * hbao_blur_weight(0.0f, expected_m[i], 4);
+		}
+		CHECK(near(sum_w, 9.38680f, 1e-3f));
+		CHECK(near(1.0f / sum_w, 0.106533f, 1e-4f));
+		CHECK(near(hbao_blur_weight(0.5f, 1, 4), std::exp(-0.25f - hbao_blur_k(1, 4)), 1e-6f));
+		CHECK(near(hbao_vertical_power(0.106533f, 1.0f), 0.106533f, 1e-5f));
+		CHECK(near(hbao_vertical_power(0.25f, 2.0f), 0.0625f, 1e-6f));
+
+		const float low_ao[9] = { 0.04f, 0.04f, 0.04f, 0.04f, 0.04f, 0.04f, 0.04f, 0.04f, 0.04f };
+		CHECK(hbao_noise_mask(low_ao, 0.05f));
+		const float high_ao[9] = { 0.04f, 0.04f, 0.04f, 0.04f, 0.05f, 0.04f, 0.04f, 0.04f, 0.04f };
+		CHECK(!hbao_noise_mask(high_ao, 0.05f));
+
+		const HbaoTemporalBlend blend =
+				hbao_temporal_blend(0.8f, 3.0f / 255.0f, 0.6f, true, 8);
+		CHECK(near(blend.ao, 0.75f, 1e-6f));
+		CHECK(near(blend.count, 4.0f, 1e-5f));
+		CHECK(near(blend.count / 255.0f, 0.015686f, 1e-5f));
+		const HbaoTemporalBlend capped = hbao_temporal_blend(0.8f, 8.0f / 255.0f, 0.6f, true, 8);
+		CHECK(near(capped.ao, (8.0f * 0.8f + 0.6f) / 9.0f, 1e-6f));
+		CHECK(near(capped.count, 8.0f, 1e-5f));
+		const HbaoTemporalBlend rejected = hbao_temporal_blend(0.8f, 5.0f / 255.0f, 0.6f, false, 8);
+		CHECK(near(rejected.ao, 0.6f, 1e-6f));
+		CHECK(rejected.count == 0.0f);
+		CHECK(near(hbao_temporal_depth_error(10.5f, 10.0f), -0.05f, 1e-5f));
+		CHECK(near(hbao_temporal_depth_error(8.5f, 10.0f), 0.15f, 1e-5f));
+		CHECK(hbao_temporal_accept(0.0f, 10.5f, 10.0f, 0.1f));
+		CHECK(!hbao_temporal_accept(0.0f, 8.5f, 10.0f, 0.1f));
+		CHECK(!hbao_temporal_accept(1.0f, 10.5f, 10.0f, 0.1f));
+		CHECK(!hbao_temporal_accept(0.0f, 10.5f, 0.0f, 0.1f));
+		CHECK(near(hbao_reprojected_uv_x(0.5f, 1.0f), 0.75f, 1e-6f));
+		CHECK(near(hbao_reprojected_uv_y(0.5f, 1.0f), 0.25f, 1e-6f));
+		CHECK(near(hbao_reprojected_transform_depth(10.0f, 2.0f), 5.0f, 1e-6f));
+
+		const std::vector<HbaoRandomTexel> random = hbao_random_texture(6.0f);
+		REQUIRE(random.size() == 4096);
+		for (const HbaoRandomTexel &texel : random) {
+			const float x = hbao_texel_to_unit(texel.x);
+			const float y = hbao_texel_to_unit(texel.y);
+			const float z = hbao_texel_to_unit(texel.z);
+			CHECK(texel.w == 0);
+			CHECK(z >= 0.0f);
+			CHECK(z <= 1.0f);
+			CHECK(near(x * x + y * y, 1.0f, 2e-3f));
+			const float angle = std::atan2(y, x);
+			CHECK(angle >= -1e-3f);
+			CHECK(angle <= 1.04719755f + 1e-3f);
+			CHECK(std::fabs(x - std::cos(angle)) < 2e-3f);
+			CHECK(std::fabs(y - std::sin(angle)) < 2e-3f);
+		}
+		CHECK(near(hbao_random_angle(1.0f, 6.0f), 1.04719755f, 1e-6f));
+	}
+
+	TEST_CASE("render.look.unit: SSAO fixed random table, crossed pair, offsets, AO and apply match R18-VE-ao TVs") {
+		// SOURCE: notes R18-VE-ao A3 and its checker: angle multiplier 3.14/16, perm table, offsets as screen-height
+		// fractions, crossed nested-lerp pair (TV15 pair sum 0.755), AO = sat(0.5 + min(acc0, acc1) / 6), apply m^3.
+		const std::array<std::array<uint8_t, 4>, 16> table = ssao_random_texture();
+		CHECK(table[0] == std::array<uint8_t, 4>{ 218, 218, 0, 0 });
+		CHECK(table[5] == std::array<uint8_t, 4>{ 234, 58, 0, 0 });
+		CHECK(table[8] == std::array<uint8_t, 4>{ 245, 80, 0, 0 });
+		CHECK(table[9] == std::array<uint8_t, 4>{ 177, 245, 0, 0 });
+		CHECK(near(kSsaoAngleStep, 3.14f / 16.0f, 1e-7f));
+		CHECK(ssao_random_texel(11) == std::array<uint8_t, 4>{ 234, 58, 0, 0 });
+		CHECK(ssao_random_texel(4) == std::array<uint8_t, 4>{ 218, 218, 0, 0 });
+		const std::array<float, 2> v0 = ssao_random_vector(table[0]);
+		CHECK(near(v0[0], 0.7098f, 1e-4f));
+		CHECK(near(v0[1], 0.7098f, 1e-4f));
+		const std::array<float, 2> zero_texel = ssao_random_vector({ 128, 128, 0, 0 });
+		CHECK(near(zero_texel[0], 0.00392f, 1e-5f));
+
+		const std::array<SsaoKernelOffset, 3> offsets = ssao_kernel_offsets();
+		CHECK(offsets[0].x == 0.0f);
+		CHECK(offsets[0].y == 0.0390625f);
+		CHECK(offsets[1].x == 0.05f);
+		CHECK(offsets[1].y == 0.0296875f);
+		CHECK(offsets[2].x == 0.015625f);
+		CHECK(offsets[2].y == -0.0078125f);
+		const std::array<float, 2> slots = ssao_radius_slots(1.0f);
+		CHECK(near(slots[0], 5.0f));
+		CHECK(near(slots[1], kSsaoSecondRadiusScale));
+		CHECK(near(kSsaoPaddingRadiusScale, 2.0f));
+		CHECK(near(ssao_radius_scale(0.5f, 0.5f, slots[0]), 1.5f));
+		CHECK(near(ssao_radius_scale(0.5f, 0.5f, slots[1]), 0.0f));
+		CHECK(near(ssao_max_distance(0.5f, 1.0f), 0.5f));
+		const std::array<float, 2> v_tv16{ 0.00392157f, 1.0f };
+		const std::array<float, 2> off0 = ssao_pixel_offset(v_tv16, offsets[0], 1.5f, 720.0f);
+		const std::array<float, 2> off1 = ssao_pixel_offset(v_tv16, offsets[1], 1.5f, 720.0f);
+		const std::array<float, 2> off2 = ssao_pixel_offset(v_tv16, offsets[2], 1.5f, 720.0f);
+		CHECK(near(off0[0], 0.17f, 0.05f));
+		CHECK(near(off0[1], 42.19f, 0.05f));
+		CHECK(near(off1[0], 54.13f, 0.05f));
+		CHECK(near(off1[1], 31.85f, 0.05f));
+		CHECK(near(off2[0], 16.84f, 0.05f));
+		CHECK(near(off2[1], -8.50f, 0.05f));
+
+		const std::array<float, 2> st = ssao_st_from_d(-0.01f, 0.5f);
+		CHECK(near(st[0], 0.25f, 1e-6f));
+		CHECK(near(st[1], 0.98f, 1e-5f));
+		CHECK(near(ssao_pair_from_st(0.25f, 0.98f, 0.5f, 1.0f), 0.755f, 1e-5f));
+		CHECK(near(ssao_sample_pair(-0.01f, 0.0f, 0.5f), 0.755f, 1e-5f));
+		CHECK(near(ssao_sample_pair(0.0f, 0.0f, 0.5f), 1.0f, 1e-6f));
+		float acc0 = 0.0f;
+		for (int i = 0; i < 3; ++i) {
+			acc0 += ssao_sample_pair(0.0f, 0.0f, 0.5f);
+		}
+		CHECK(near(acc0, 3.0f, 1e-5f));
+		CHECK(near(ssao_ao(acc0, 3.0f), 1.0f, 1e-6f));
+		CHECK(near(ssao_ao(0.0f, 3.0f), 0.5f, 1e-6f));
+		CHECK(near(ssao_ao(2.4f, 3.0f), 0.9f, 1e-5f));
+		CHECK(near(ssao_ao(6.0f, 6.0f), 1.0f, 1e-6f));
+
+		CHECK(near(ssao_apply_from_min(0.5f, 1.0f), 0.125f, 1e-6f));
+		CHECK(near(ssao_apply_from_min(0.5f, 0.5f), 0.5625f, 1e-6f));
+		CHECK(near(ssao_apply_from_min(1.0f, 1.0f), 1.0f, 1e-6f));
+		CHECK(near(ssao_apply_from_values(0.5f, 0.6f, 0.8f, 0.9f, 1.0f), 0.125f, 1e-6f));
+		const std::array<int, 2> taps4 = ssao_apply_half_taps(4);
+		const std::array<int, 2> taps0 = ssao_apply_half_taps(0);
+		const std::array<int, 2> taps2 = ssao_apply_half_taps(2);
+		CHECK(taps4 == std::array<int, 2>{ 2, 1 });
+		CHECK(taps0 == std::array<int, 2>{ 0, -1 });
+		CHECK(taps2 == std::array<int, 2>{ 1, 0 });
+	}
+
+	TEST_CASE("render.look.unit: bloom pyramid plan, downsample, combine, blur and composite match R18 TVs") {
+		// SOURCE: notes R18-VE-bloom-pyramid P1-P8, TV1-TV6 and its checker: first weight 1/(N-s), single bilinear
+		// Tex2d downsample, quarter exact 4x4 box, additive combine, Gaussian 15 sigma 3 zero-border blur, final level.
+		LookFrame frame;
+		frame.bloom = { 0.032f, 0.029f, 0.025f };
+		const LookGlobalPostProcessSettings post{};
+		const LookBloomPlan plan = look_bloom_plan(frame, post);
+		CHECK(plan.on);
+		CHECK(plan.pyramid);
+		CHECK(!plan.quarter_res);
+		CHECK(plan.level_count == 6);
+		CHECK(plan.first_level == 0);
+		CHECK(plan.final_level == 0);
+		CHECK(plan.blur_on);
+		CHECK(plan.blur_iterations == 1);
+		CHECK(near(plan.frame_factor, 1.0f));
+		CHECK(near(plan.first_weight, 1.0f / 6.0f, 1e-6f));
+		for (size_t c = 0; c < 3; ++c) {
+			CHECK(near(plan.composite_scale[c], frame.bloom[c], 1e-6f));
+		}
+		LookFrame zero_bloom = frame;
+		zero_bloom.bloom = { 0.0f, 0.0f, 0.0f };
+		CHECK(!look_bloom_plan(zero_bloom, post).on);
+		LookGlobalPostProcessSettings post_force = post;
+		post_force.force_bloom_scale = { 0.1f, 0.2f, 0.3f, 0.0f };
+		const LookBloomPlan forced = look_bloom_plan(frame, post_force);
+		CHECK(forced.on);
+		CHECK(near(forced.bloom_scale[0], 0.1f));
+		CHECK(near(forced.composite_scale[2], 0.3f, 1e-6f));
+		LookGlobalPostProcessSettings post_off = post;
+		post_off.bloom_enable = false;
+		CHECK(!look_bloom_plan(frame, post_off).on);
+		const LookBloomPlan factor_two = look_bloom_plan(frame, post, 2.0f);
+		CHECK(near(factor_two.first_weight, 2.0f / 6.0f, 1e-6f));
+		for (size_t c = 0; c < 3; ++c) {
+			CHECK(near(factor_two.first_weight * factor_two.composite_scale[c],
+					plan.first_weight * plan.composite_scale[c], 1e-6f));
+		}
+		LookGlobalPostProcessSettings post_quarter = post;
+		post_quarter.bloom_quarter_res_enable = true;
+		const LookBloomPlan quarter = look_bloom_plan(frame, post_quarter);
+		CHECK(quarter.first_level == 1);
+		CHECK(quarter.final_level == 1);
+		CHECK(near(quarter.first_weight, 1.0f / 5.0f, 1e-6f));
+		post_quarter.bloom_pyramid_final_level = 2;
+		CHECK(look_bloom_plan(frame, post_quarter).final_level == 2);
+		LookGlobalPostProcessSettings post_hdr_off = post;
+		post_hdr_off.hdr_bloom_enable = false;
+		const LookBloomPlan hdr_off = look_bloom_plan(frame, post_hdr_off);
+		CHECK(near(hdr_off.first_weight, 1.0f / (6.0f * post.ldr_bloom_range), 1e-4f));
+		CHECK(near(hdr_off.composite_scale[0], frame.bloom[0] * post.ldr_bloom_range, 1e-6f));
+
+		BloomImage two = bloom_image(2, 2, 0.0f);
+		two.at(0, 0) = 1.0f;
+		two.at(1, 0) = 2.0f;
+		two.at(0, 1) = 3.0f;
+		two.at(1, 1) = 4.0f;
+		const BloomImage two_mean = bloom_downsample_tex2d(two, 1, 1, 1.0f);
+		CHECK(near(two_mean.at(0, 0), 2.5f, 1e-6f));
+		BloomImage bright = bloom_image(4, 4, 0.0f);
+		bright.at(0, 0) = 4.0f;
+		const BloomImage level0 = bloom_downsample_tex2d(bright, 2, 2, 1.0f / 6.0f);
+		CHECK(near(level0.at(0, 0), 1.0f / 6.0f, 1e-6f));
+		CHECK(level0.at(1, 0) == 0.0f);
+		CHECK(level0.at(0, 1) == 0.0f);
+		CHECK(level0.at(1, 1) == 0.0f);
+		const BloomImage quarter_cell = bloom_downsample_quarter(bright, 1, 1, 1.0f / 5.0f);
+		CHECK(near(quarter_cell.at(0, 0), 4.0f / 16.0f / 5.0f, 1e-6f));
+
+		BloomImage combine_dst = bloom_image(2, 2, 0.10f);
+		const BloomImage combine_src = bloom_image(1, 2, 0.05f);
+		bloom_upsample_add(combine_dst, combine_src);
+		CHECK(near(combine_dst.at(0, 0), 0.15f, 1e-6f));
+		CHECK(near(combine_dst.at(1, 1), 0.15f, 1e-6f));
+		BloomImage nonuniform = bloom_image(2, 2, 0.0f);
+		nonuniform.at(0, 0) = 1.0f;
+		nonuniform.at(1, 0) = 2.0f;
+		nonuniform.at(0, 1) = 3.0f;
+		nonuniform.at(1, 1) = 4.0f;
+		bloom_upsample_add(nonuniform, bloom_image(1, 1, 10.0f));
+		CHECK(nonuniform.at(0, 0) == 11.0f);
+		CHECK(nonuniform.at(1, 0) == 12.0f);
+		CHECK(nonuniform.at(0, 1) == 13.0f);
+		CHECK(nonuniform.at(1, 1) == 14.0f);
+		BloomImage mismatch = bloom_image(4, 1, 0.0f);
+		BloomImage pair_src = bloom_image(2, 1, 0.0f);
+		pair_src.at(0, 0) = 3.0f;
+		pair_src.at(1, 0) = 5.0f;
+		bloom_upsample_add(mismatch, pair_src);
+		CHECK(near(mismatch.at(0, 0), 3.0f, 1e-5f));
+		CHECK(near(mismatch.at(1, 0), 3.5f, 1e-5f));
+		CHECK(near(mismatch.at(2, 0), 4.5f, 1e-5f));
+		CHECK(near(mismatch.at(3, 0), 5.0f, 1e-5f));
+
+		const std::array<float, kBloomBlurTaps> gw = bloom_gaussian_weights();
+		const float expected_g[15] = { 0.008847f, 0.018216f, 0.033562f, 0.055335f, 0.081638f, 0.107778f,
+			0.127325f, 0.134598f, 0.127325f, 0.107778f, 0.081638f, 0.055335f, 0.033562f, 0.018216f, 0.008847f };
+		for (size_t i = 0; i < 15; ++i) {
+			CHECK(near(gw[i], expected_g[i], 2e-6f));
+		}
+		const std::array<BloomFoldedTap, 8> folded = bloom_folded_taps();
+		const float expected_fold_off[8] = { -6.32690f, -4.37754f, -2.43100f, -0.48611f, 1.45843f, 3.40398f,
+			5.35181f, 7.0f };
+		const float expected_fold_w[8] = { 0.027063f, 0.088897f, 0.189416f, 0.261923f, 0.235103f, 0.136973f,
+			0.051778f, 0.008847f };
+		float fold_sum = 0.0f;
+		float fold_moment = 0.0f;
+		float fold_var = 0.0f;
+		for (size_t i = 0; i < 8; ++i) {
+			CHECK(near(folded[i].offset, expected_fold_off[i], 5e-4f));
+			CHECK(near(folded[i].weight, expected_fold_w[i], 5e-6f));
+			fold_sum += folded[i].weight;
+			fold_moment += folded[i].offset * folded[i].weight;
+			fold_var += folded[i].offset * folded[i].offset * folded[i].weight;
+		}
+		CHECK(near(fold_sum, 1.0f, 1e-5f));
+		CHECK(near(fold_moment, 0.0f, 1e-4f));
+		CHECK(near(fold_var, 7.97186f, 2e-3f));
+		BloomImage fold_src = bloom_image(2, 2, 0.0f);
+		fold_src.at(0, 0) = 1.0f;
+		fold_src.at(1, 0) = 2.0f;
+		(void)fold_src;
+
+		BloomImage row = bloom_image(32, 1, 0.0f);
+		row.at(16, 0) = 1.0f;
+		bloom_blur_1d(row, true);
+		CHECK(near(row.at(16, 0), 0.134598f, 1e-5f));
+		CHECK(near(row.at(17, 0), 0.127325f, 1e-5f));
+		CHECK(near(row.at(9, 0), 0.008847f, 1e-5f));
+		CHECK(near(row.at(8, 0), 0.0f, 1e-6f));
+		CHECK(near(row.at(23, 0), 0.008847f, 1e-5f));
+
+		BloomImage impulse = bloom_image(32, 32, 0.0f);
+		impulse.at(16, 16) = 4.0f;
+		bloom_blur(impulse);
+		CHECK(near(impulse.at(16, 16), 4.0f * 0.134598f * 0.134598f, 5e-5f));
+		CHECK(near(impulse.at(17, 16), 4.0f * 0.134598f * 0.127325f, 5e-5f));
+		CHECK(near(impulse.at(23, 23), 4.0f * 0.008847f * 0.008847f, 5e-6f));
+		CHECK(impulse.at(24, 24) == 0.0f);
+
+		BloomImage constant = bloom_image(32, 32, 1.0f);
+		bloom_blur(constant);
+		CHECK(near(constant.at(16, 16), 1.0f, 1e-5f));
+		CHECK(near(constant.at(16, 0), 0.567299f, 2e-4f));
+		CHECK(near(constant.at(0, 16), 0.567299f, 2e-4f));
+		CHECK(near(constant.at(0, 0), 0.321828f, 3e-4f));
+		BloomImage negative = bloom_image(16, 16, 0.0f);
+		negative.at(8, 8) = -1.0f;
+		bloom_blur(negative);
+		float max_negative = 0.0f;
+		for (float v : negative.data) {
+			max_negative = std::max(max_negative, v);
+		}
+		CHECK(max_negative == 0.0f);
+
+		LookBloomParams params;
+		params.blur_enable = false;
+		BloomImage flat_scene = bloom_image(64, 64, 0.5f);
+		const std::vector<BloomImage> flat_levels = bloom_build_pyramid(flat_scene, params);
+		REQUIRE(flat_levels.size() == 6);
+		CHECK(flat_levels[0].width == 32);
+		CHECK(flat_levels[1].width == 16);
+		CHECK(flat_levels[2].width == 8);
+		CHECK(flat_levels[3].width == 4);
+		CHECK(flat_levels[4].width == 2);
+		CHECK(flat_levels[5].width == 1);
+		CHECK(near(flat_levels[5].at(0, 0), 0.5f / 6.0f, 1e-6f));
+		CHECK(near(flat_levels[4].at(0, 0), 0.5f / 3.0f, 1e-6f));
+		CHECK(near(flat_levels[3].at(0, 0), 0.25f, 1e-6f));
+		CHECK(near(flat_levels[2].at(0, 0), 1.0f / 3.0f, 1e-6f));
+		CHECK(near(flat_levels[1].at(0, 0), 5.0f / 12.0f, 1e-6f));
+		CHECK(near(flat_levels[0].at(8, 8), 0.5f, 1e-6f));
+		LookBloomParams no_attenuate = params;
+		no_attenuate.attenuate_enable = false;
+		const std::vector<BloomImage> bright_levels = bloom_build_pyramid(flat_scene, no_attenuate);
+		CHECK(near(bright_levels[5].at(0, 0), 0.5f, 1e-6f));
+		CHECK(near(bright_levels[4].at(0, 0), 1.0f, 1e-6f));
+		CHECK(near(bright_levels[0].at(8, 8), 3.0f, 1e-6f));
+		LookBloomParams quarter_params = params;
+		quarter_params.quarter_res_enable = true;
+		const std::vector<BloomImage> quarter_levels = bloom_build_pyramid(flat_scene, quarter_params);
+		REQUIRE(quarter_levels.size() == 6);
+		CHECK(quarter_levels[0].width == 0);
+		CHECK(quarter_levels[1].width == 16);
+		CHECK(near(quarter_levels[1].at(8, 8), 0.5f, 1e-6f));
+
+		BloomImage scene_bright = bloom_image(64, 64, 0.0f);
+		scene_bright.at(0, 0) = 4.0f;
+		const std::vector<BloomImage> chain = bloom_build_pyramid(scene_bright, params);
+		const float expected_chain[6] = { 1365.0f / 6144.0f, 341.0f / 6144.0f, 85.0f / 6144.0f, 21.0f / 6144.0f,
+			5.0f / 6144.0f, 1.0f / 6144.0f };
+		for (int l = 0; l < 6; ++l) {
+			CHECK(near(chain[size_t(l)].at(0, 0), expected_chain[l], 2e-5f));
+		}
+		const float bloom_texel = bloom_sample_bilinear(chain[0], 0.5f / 64.0f, 0.5f / 64.0f);
+		CHECK(near(bloom_texel, 1365.0f / 6144.0f, 2e-5f));
+		CHECK(near(bloom_composite_channel(0.2f, 3.0f, plan.composite_scale[0], 2.0f), 0.592f, 1e-5f));
+		CHECK(near(bloom_composite_channel(0.2f, 3.0f, plan.composite_scale[1], 2.0f), 0.574f, 1e-5f));
+		CHECK(near(bloom_composite_channel(0.2f, 3.0f, plan.composite_scale[2], 2.0f), 0.550f, 1e-5f));
+
+		BloomImage constant_scene = bloom_image(64, 64, 0.4f);
+		LookBloomParams on_params = params;
+		const std::vector<BloomImage> on_levels = bloom_build_pyramid(constant_scene, on_params);
+		LookBloomParams off_params = params;
+		off_params.hdr_bloom_enable = false;
+		off_params.ldr_bloom_range = post.ldr_bloom_range;
+		const std::vector<BloomImage> off_levels = bloom_build_pyramid(constant_scene, off_params);
+		const float on_out = bloom_composite_channel(0.4f, on_levels[0].at(0, 0), plan.composite_scale[0], 1.0f);
+		const float off_out = bloom_composite_channel(0.4f, off_levels[0].at(0, 0), hdr_off.composite_scale[0], 1.0f);
+		CHECK(near(on_out, off_out, 1e-4f));
+		BloomImage scene_flat = bloom_image(8, 8, 0.5f);
+		const BloomImage non_pyramid = bloom_build_non_pyramid(scene_flat, params);
+		CHECK(non_pyramid.width == 4);
+		CHECK(non_pyramid.height == 4);
+		CHECK(near(non_pyramid.at(2, 2), 0.5f, 1e-6f));
+	}
+
+	TEST_CASE("render.look.unit: exposure bloom source, single-tap pass 0, geometric mean, ring latency and overrides") {
+		// SOURCE: notes R18-VE-bloom-exposure P1-P7, TV1-TV7 and its checker: single bilinear pass 0 at 256x128
+		// centres, add 1e-5 before natural log, 4-slot ring, ForceMiddleGray/Direct/Clamp/ForceExposure overrides.
+		LookFrame frame;
+		frame.bloom = { 0.032f, 0.029f, 0.025f };
+		LookGlobalPostProcessSettings post{};
+		const LookBloomPlan plan = look_bloom_plan(frame, post);
+		const LookExposureMeterSource source = look_exposure_meter_source(plan, post);
+		CHECK(source.metered);
+		CHECK(source.from_bloom);
+		CHECK(source.bloom_level == 0);
+		CHECK(near(source.luminance_scale, 1.0f));
+		CHECK(source.log_mode);
+		LookFrame no_bloom = frame;
+		no_bloom.bloom = { 0.0f, 0.0f, 0.0f };
+		const LookBloomPlan off_plan = look_bloom_plan(no_bloom, post);
+		const LookExposureMeterSource off_source = look_exposure_meter_source(off_plan, post);
+		CHECK(!off_source.from_bloom);
+		CHECK(near(off_source.luminance_scale, 1.0f));
+		LookGlobalPostProcessSettings post_scene = post;
+		post_scene.downsample_average_from_bloom_enable = false;
+		CHECK(!look_exposure_meter_source(plan, post_scene).from_bloom);
+		LookGlobalPostProcessSettings post_hdr_off = post;
+		post_hdr_off.hdr_bloom_enable = false;
+		const LookBloomPlan hdr_off_plan = look_bloom_plan(frame, post_hdr_off);
+		const LookExposureMeterSource hdr_off_source = look_exposure_meter_source(hdr_off_plan, post_hdr_off);
+		CHECK(hdr_off_source.from_bloom);
+		CHECK(near(hdr_off_source.luminance_scale, post_hdr_off.ldr_bloom_range));
+		LookGlobalPostProcessSettings post_non_pyramid = post;
+		post_non_pyramid.bloom_pyramid_enable = false;
+		post_non_pyramid.hdr_bloom_enable = false;
+		const LookExposureMeterSource non_pyramid_source =
+				look_exposure_meter_source(look_bloom_plan(frame, post_non_pyramid), post_non_pyramid);
+		CHECK(non_pyramid_source.from_bloom);
+		CHECK(near(non_pyramid_source.luminance_scale, 1.0f));
+		LookGlobalPostProcessSettings post_quarter = post;
+		post_quarter.bloom_quarter_res_enable = true;
+		const LookExposureMeterSource quarter_source =
+				look_exposure_meter_source(look_bloom_plan(frame, post_quarter), post_quarter);
+		CHECK(quarter_source.from_bloom);
+		CHECK(quarter_source.bloom_level == 1);
+		LookGlobalPostProcessSettings post_force = post;
+		post_force.force_exposure = 0.7f;
+		CHECK(!look_exposure_meter_source(plan, post_force).metered);
+
+		const LookVec3 grey{ 0.5f, 0.5f, 0.5f };
+		const std::array<LookVec3, 1> grey_one{ grey };
+		CHECK(near(exposure_log_luminance({ 0, 0, 0 }), std::log(1e-5f), 1e-6f));
+		CHECK(near(exposure_log_average(grey_one), std::exp(std::log(0.5f + 1e-5f)), 1e-6f));
+		CHECK(near(exposure_half_round(std::log(0.50001f)), -0.693359f, 1e-5f));
+		CHECK(near(std::exp(exposure_half_round(std::log(0.50001f))), 0.499894f, 2e-5f));
+		CHECK(near(exposure_half_round(std::log(0.18001f)), -1.714844f, 1e-5f));
+		CHECK(near(std::exp(exposure_half_round(std::log(0.18001f))), 0.179992f, 2e-5f));
+		CHECK(near(std::exp(exposure_half_round(std::log(0.00101f))), 0.00100936f, 1e-6f));
+		const float black_half = exposure_half_round(std::log(1e-5f));
+		CHECK(std::exp(black_half) < 1e-5f);
+		const LookVec3 dark{ 1e-6f, 1e-6f, 1e-6f };
+		CHECK(near(std::exp(exposure_log_luminance(dark)), 1.1e-5f, 1e-7f));
+		const LookVec3 two_pixels[2] = { { 0.2f, 0.2f, 0.2f }, { 0.4f, 0.4f, 0.4f } };
+		CHECK(near(exposure_log_average(two_pixels), std::sqrt(0.20001f * 0.40001f), 1e-5f));
+		const LookVec3 mixed[2] = { { 1, 0, 0 }, { 0, 1, 0 } };
+		CHECK(near(exposure_plain_average(mixed), 0.3f * 0.5f + 0.59f * 0.5f, 1e-5f));
+		const LookVec3 flat_plain[1] = { { 0.5f, 0.25f, 0.75f } };
+		CHECK(near(exposure_plain_average(flat_plain), 0.38f, 1e-5f));
+		CHECK(near(exposure_plain_average(std::span<const LookVec3>()), 0.0f));
+
+		ExposureImage strip = exposure_image(2, 1);
+		strip.at(0, 0) = { 0, 0, 0 };
+		strip.at(1, 0) = { 1, 1, 1 };
+		const std::vector<LookVec3> pass0 = exposure_pass0_values(strip, true);
+		REQUIRE(pass0.size() == 256u * 128u);
+		CHECK(near(pass0[0][0], std::log(1e-5f), 1e-5f));
+		CHECK(near(pass0[0][1], pass0[0][0], 1e-7f));
+		const std::vector<LookVec3> pass0_plain = exposure_pass0_values(strip, false);
+		CHECK(near(pass0_plain[0][0], 0.0f, 1e-6f));
+		ExposureImage constant_source = exposure_image(4, 4, grey);
+		const std::vector<LookVec3> constant_pass0 = exposure_pass0_values(constant_source, true, 1.0f);
+		CHECK(near(constant_pass0[0][0], std::log(0.50001f), 1e-5f));
+		CHECK(near(exposure_reduce_chain_luminance(constant_pass0, true), 0.50001f, 1e-4f));
+		std::vector<LookVec3> single(256u * 128u, LookVec3{ 0.0f, 0.0f, 0.0f });
+		single[10u * 256u + 20u] = LookVec3{ std::log(4.0f), std::log(4.0f), std::log(4.0f) };
+		CHECK(near(exposure_reduce_chain_luminance(single, true),
+				float(std::exp(std::log(4.0f) / double(256 * 128))), 1e-5f));
+		std::vector<LookVec3> plain_constant(256u * 128u, LookVec3{ 0.5f, 0.25f, 0.75f });
+		CHECK(near(exposure_reduce_chain_luminance(plain_constant, false), 0.38f, 1e-5f));
+		CHECK(near(exposure_box_average_2x2(1, 2, 3, 4), 2.5f));
+		CHECK(near(exposure_box_average_2x1(2, 4), 3.0f));
+
+		ExposureRing ring;
+		for (int f = 0; f < 8; ++f) {
+			const std::array<float, 3> produced{ float(f + 1), float(f + 2), float(f + 3) };
+			const std::array<float, 3> read = exposure_ring_step(ring, produced);
+			if (f < 4) {
+				CHECK(read == std::array<float, 3>{ 0.0f, 0.0f, 0.0f });
+			} else {
+				CHECK(read == std::array<float, 3>{ float(f - 3), float(f - 2), float(f - 1) });
+			}
+		}
+		CHECK(ring.index == 0);
+		CHECK(near(exposure_readback_luminance({ std::log(0.5f), 0.0f, 0.0f }, true), 0.5f, 1e-6f));
+		CHECK(near(exposure_readback_luminance({ 0.5f, 0.25f, 0.75f }, false), 0.38f, 1e-6f));
+
+		LookExposure exp{ 0.25f, 0.3f, 3.0f, 2.0f };
+		CHECK(near(exposure_target_raw(0.499894f, exp), 0.25f / 0.500894f, 1e-5f));
+		CHECK(near(exposure_target(0.499894f, exp), 0.499108f, 2e-5f));
+		CHECK(near(exposure_target(0.9f, exp), 0.3f, 1e-5f));
+		const ExposureState first = exposure_step(ExposureState{}, 0.499894f, exp, 1.0f / 60.0f, false);
+		CHECK(first.measured);
+		CHECK(near(first.exposure, 0.499108f, 2e-5f));
+		CHECK(near(first.smoothed_target, 0.499108f, 2e-5f));
+		const ExposureState same = exposure_step(first, 0.499894f, exp, 1.0f / 60.0f, false);
+		CHECK(near(same.exposure, first.exposure, 1e-5f));
+		const ExposureState moved = exposure_step(first, 0.9f, exp, 1.0f / 60.0f, false);
+		CHECK(near(moved.exposure, 0.499108f * (119.0f / 120.0f) + 0.3f / 120.0f, 1e-4f));
+		const float raw_09 = exposure_target_raw(0.9f, exp);
+		CHECK(near(moved.smoothed_target, 0.499108f * (119.0f / 120.0f) + raw_09 / 120.0f, 1e-4f));
+		LookExposure direct = exp;
+		direct.direct_exposure_enable = true;
+		CHECK(near(exposure_step(first, 0.9f, direct, 1.0f / 60.0f, false).exposure, 0.3f, 1e-6f));
+		LookExposure instant = exp;
+		instant.adjust_time = 0.005f;
+		CHECK(near(exposure_step(first, 0.9f, instant, 1e-4f, false).exposure, 0.3f, 1e-6f));
+		LookExposure no_clamp = exp;
+		no_clamp.exposure_clamp_enable = false;
+		CHECK(near(exposure_target(0.9f, no_clamp), 0.25f / 0.901f, 1e-5f));
+		LookExposure force_mg = exp;
+		force_mg.force_middle_gray = 0.15f;
+		CHECK(near(exposure_target_raw(0.499894f, force_mg), 0.15f / 0.500894f, 2e-5f));
+		CHECK(near(exposure_target(0.499894f, force_mg), 0.3f, 1e-6f));
+		LookExposure force_mg_open = force_mg;
+		force_mg_open.exposure_clamp_enable = false;
+		CHECK(near(exposure_target(0.499894f, force_mg_open), 0.15f / 0.500894f, 2e-5f));
+		LookExposure force_exp = exp;
+		force_exp.force_exposure = 0.7f;
+		const ExposureState forced = exposure_step(first, 0.0f, force_exp, 1.0f / 60.0f, false);
+		CHECK(near(forced.exposure, 0.7f, 1e-6f));
+		CHECK(near(forced.smoothed_target, 0.7f, 1e-6f));
+		ExposureState low_prev;
+		low_prev.exposure = 0.1f;
+		low_prev.luminance = 0.05f;
+		low_prev.measured = true;
+		low_prev.smoothed_target = 0.1f;
+		const ExposureState held = exposure_step(low_prev, 0.0f, exp, 1.0f / 60.0f, false);
+		CHECK(near(held.exposure, 0.3f, 1e-6f));
+		CHECK(near(held.luminance, 0.05f));
+		CHECK(held.measured);
+		CHECK(near(exposure_step(low_prev, 0.0f, no_clamp, 1.0f / 60.0f, false).exposure, 0.1f, 1e-6f));
+		CHECK(near(exposure_step(first, 0.9f, exp, 0.01f, true).exposure, 0.3f, 1e-6f));
 	}
 
 	TEST_CASE("render.look.unit: cloud shadows run on the blended flag and texture and shape the texel") {

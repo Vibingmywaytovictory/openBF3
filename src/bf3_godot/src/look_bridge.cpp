@@ -10,6 +10,8 @@
 #include "bf3/core/util/text.h"
 #include "bf3/render/light_pass.h"
 #include "bf3/render/light_probe.h"
+#include "bf3/render/look_bloom.h"
+#include "bf3/render/look_exposure.h"
 #include "bf3/render/sky_visibility.h"
 
 #include <godot_cpp/classes/camera3d.hpp>
@@ -56,7 +58,6 @@ constexpr float kFilmicWhite = 4.0f;
 // STAND-IN: Godot has no three-split mode, so its first of four splits is 1 % of BF3's first cascade and the other
 // three are BF3's. Settle: a three-split directional shadow in Godot or the cascades drawn by openBF3.
 constexpr float kGodotFirstSplitShare = 0.01f;
-constexpr float kGlowLuminanceCap = 256.0f;
 
 // INFERRED: the radiance pass adds SkyBoxSunLightColor and SkyBoxBackLightColor lobes falling linearly in the cosine
 // to a cap of half-angle Size radians. Settle: a note on the Enlighten sky box lobes.
@@ -344,12 +345,6 @@ bool same_capture_state(const render::LookFrame &p_a, const render::LookFrame &p
 	return true;
 }
 
-Ref<Image> tint_image(const render::LookVec3 &p_tint) {
-	Ref<Image> image = Image::create_empty(1, 1, false, Image::FORMAT_RGBF);
-	image->set_pixel(0, 0, Color(p_tint[0], p_tint[1], p_tint[2]));
-	return image;
-}
-
 bool same_sky(const render::LookSkyPass &p_a, const render::LookSkyPass &p_b) {
 	if (p_a.sun != p_b.sun || p_a.layers != p_b.layers || p_a.mask != p_b.mask ||
 			moved3(p_a.sun_color, p_b.sun_color) || moved(p_a.sun_size, p_b.sun_size) ||
@@ -370,9 +365,19 @@ bool same_sky(const render::LookSkyPass &p_a, const render::LookSkyPass &p_b) {
 }
 
 bool same_ao(const render::LookAo &p_a, const render::LookAo &p_b) {
-	return p_a.on == p_b.on && !moved(p_a.radius, p_b.radius) && !moved(p_a.attenuation, p_b.attenuation) &&
-			!moved(p_a.angle_bias, p_b.angle_bias) && !moved(p_a.power, p_b.power) &&
-			!moved(p_a.contrast, p_b.contrast) && !moved(p_a.footprint, p_b.footprint);
+	return p_a.on == p_b.on && p_a.method == p_b.method && p_a.hbao == p_b.hbao &&
+			p_a.ssao_compute == p_b.ssao_compute && p_a.ssao_apply == p_b.ssao_apply &&
+			p_a.multiply_scene == p_b.multiply_scene && !moved(p_a.radius, p_b.radius) &&
+			!moved(p_a.attenuation, p_b.attenuation) && !moved(p_a.angle_bias, p_b.angle_bias) &&
+			!moved(p_a.power, p_b.power) && !moved(p_a.contrast, p_b.contrast) &&
+			!moved(p_a.footprint, p_b.footprint) && !moved(p_a.ssao_fade, p_b.ssao_fade) &&
+			!moved(p_a.ssao_radius, p_b.ssao_radius) &&
+			!moved(p_a.ssao_max_distance_inner, p_b.ssao_max_distance_inner) &&
+			!moved(p_a.ssao_max_distance_outer, p_b.ssao_max_distance_outer) &&
+			p_a.quality == p_b.quality && p_a.half_res == p_b.half_res &&
+			p_a.half_res_depth == p_b.half_res_depth && p_a.temporal == p_b.temporal &&
+			p_a.bilateral_blur == p_b.bilateral_blur && p_a.blur_radius == p_b.blur_radius &&
+			p_a.temporal_max_frames == p_b.temporal_max_frames;
 }
 
 Vector3 vector3(const render::LookVec3 &p_v) {
@@ -549,18 +554,8 @@ void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelSceneP
 	environment_->set_reflection_source(Environment::REFLECTION_SOURCE_SKY);
 	environment_->set_tonemapper(Environment::TONE_MAPPER_FILMIC);
 	environment_->set_tonemap_white(kFilmicWhite);
-	environment_->set_glow_blend_mode(Environment::GLOW_BLEND_MODE_ADDITIVE);
-	// SOURCE: notes R17-VE-bloom-ao B2 and its checker: no bright pass, the bloom source is the whole lit image, so
-	// Godot's glow takes every pixel at weight 1.
-	environment_->set_glow_hdr_bleed_threshold(0.0f);
-	environment_->set_glow_bloom(1.0f);
-	// STAND-IN: Godot's highest luminance cap, as BF3 caps none. Settle: Godot's glow with no cap.
-	environment_->set_glow_hdr_luminance_cap(kGlowLuminanceCap);
-	environment_->set_glow_normalized(false);
-	environment_->set_glow_strength(1.0f);
-	environment_->set_glow_map_strength(1.0f);
-
-	RenderingServer::get_singleton()->environment_glow_set_use_bicubic_upscale(false);
+	// WHY: BF3's bloom pyramid and exposure ring run in the post compositor effect; Godot's glow is not used.
+	environment_->set_glow_enabled(false);
 	environment_->set_fog_mode(Environment::FOG_MODE_DEPTH);
 	environment_->set_fog_sky_affect(0.0f);
 	environment_->set_fog_aerial_perspective(0.0f);
@@ -589,6 +584,7 @@ void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelSceneP
 	attributes_->set_auto_exposure_enabled(false);
 	world_->set_camera_attributes(attributes_);
 	exposure_effect_.instantiate();
+	exposure_effect_->set_enabled(true);
 	ao_effect_.instantiate();
 	compositor_.instantiate();
 	TypedArray<CompositorEffect> effects;
@@ -1174,43 +1170,39 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 
 	if (first || moved(s.middle_gray, p_f.middle_gray) || moved(s.min_exposure, p_f.min_exposure) ||
 			moved(s.max_exposure, p_f.max_exposure) || moved(s.exposure_time, p_f.exposure_time) ||
-			moved(s.exposure, p_f.exposure)) {
+			moved3(s.bloom, p_f.bloom) || moved(s.exposure, p_f.exposure)) {
 		static const std::string fixed = user_arg_value("look-exposure");
 		const bool automatic = fixed.empty() && !debug_off("exposure");
-		exposure_effect_->set_enabled(automatic);
-		exposure_effect_->set_exposure(render::look_exposure_of(p_f));
-		float exposure = 1.0f;
-		if (!automatic) {
-			exposure = fixed.empty() ? p_f.exposure : float(std::atof(fixed.c_str()));
+		const render::LookGlobalPostProcessSettings post_settings;
+		const render::LookBloomPlan plan = render::look_bloom_plan(p_f, post_settings, 1.0f);
+		render::LookBloomPlan effective = plan;
+		if (debug_off("bloom")) {
+			effective.on = false;
+			effective.composite_scale = {};
 		}
-		environment_->set_tonemap_exposure(exposure);
+		const render::LookExposureMeterSource meter =
+				render::look_exposure_meter_source(effective, post_settings);
+		const render::LookExposure look_exposure = render::look_exposure_of(p_f, post_settings);
+		const bool metering_enabled = automatic && meter.metered;
+		float fixed_exposure = p_f.exposure;
+		if (!fixed.empty()) {
+			fixed_exposure = float(std::atof(fixed.c_str()));
+		} else if (look_exposure.force_exposure != -1.0f) {
+			fixed_exposure = look_exposure.force_exposure;
+		}
+		exposure_effect_->set_enabled(true);
+		exposure_effect_->set_post(look_exposure, effective, meter, metering_enabled, fixed_exposure);
+		environment_->set_tonemap_exposure(1.0f);
 		s.middle_gray = p_f.middle_gray;
 		s.min_exposure = p_f.min_exposure;
 		s.max_exposure = p_f.max_exposure;
 		s.exposure_time = p_f.exposure_time;
 		s.exposure = p_f.exposure;
-	}
-
-	if (first || moved3(s.bloom, p_f.bloom)) {
-		// STAND-IN: Godot's additive glow chain (its blur, half-resolution first level, 7 level slots) for BF3's
-		// Gaussian15 pyramid; a 1x1 glow map carries BloomScale's colour. Settle: the pyramid's combine decoded (B3).
-		const render::LookGlow glow = render::look_glow(p_f);
-		environment_->set_glow_enabled(glow.on && !debug_off("bloom"));
-		environment_->set_glow_intensity(glow.intensity);
-		for (size_t level = 0; level < glow.levels.size(); ++level) {
-			environment_->set_glow_level(int32_t(level), glow.levels[level]);
-		}
-		if (glow_map_.is_null()) {
-			glow_map_ = ImageTexture::create_from_image(tint_image(glow.tint));
-			environment_->set_glow_map(glow_map_);
-		} else {
-			glow_map_->update(tint_image(glow.tint));
-		}
+		s.bloom = p_f.bloom;
 		if (first) {
-			UtilityFunctions::print(to_godot(core::fmt("[look] bloom %s at %.3f %.3f %.3f", glow.on ? "on" : "off",
+			UtilityFunctions::print(to_godot(core::fmt("[look] bloom %s at %.3f %.3f %.3f", plan.on ? "on" : "off",
 					double(p_f.bloom[0]), double(p_f.bloom[1]), double(p_f.bloom[2]))));
 		}
-		s.bloom = p_f.bloom;
 	}
 
 	apply_sky(render::look_sky_pass(p_f), first);
@@ -1249,9 +1241,10 @@ void LookBridge::apply(const render::LookFrame &p_f, bool p_force) {
 		s.dynamic_ao = p_f.dynamic_ao;
 		if (first) {
 			UtilityFunctions::print(to_godot(core::fmt("[look] dynamic AO %s: radius %.3f attenuation %.3f angle bias "
-													   "%.3f power %.3f contrast %.3f footprint %.3f",
+													   "%.3f power %.3f contrast %.3f footprint %.3f method %s",
 					ao.on ? "on" : "off", double(ao.radius), double(ao.attenuation), double(ao.angle_bias),
-					double(ao.power), double(ao.contrast), double(ao.footprint))));
+					double(ao.power), double(ao.contrast), double(ao.footprint),
+					ao.method == render::kDynamicAOMethodSsao ? "SSAO" : "HBAO")));
 		}
 	}
 
