@@ -546,6 +546,293 @@ std::string strip_cloud_lines(const std::string &p_body) {
 	return out;
 }
 
+struct SliceLine {
+	enum class Kind : uint8_t { Declaration, Assign, Discard, Other };
+	Kind kind = Kind::Other;
+	std::string raw;
+	std::string name;
+	std::string rhs;
+	uint8_t mask = 0xF;
+	bool keep = false;
+};
+
+uint8_t swizzle_lanes(const std::string &p_swizzle) {
+	uint8_t mask = 0;
+	for (const char c : p_swizzle) {
+		mask |= c == 'x' ? 1u : c == 'y' ? 2u : c == 'z' ? 4u : c == 'w' ? 8u : 0u;
+	}
+	return mask;
+}
+
+bool identifier_char(unsigned char p_c) {
+	return std::isalnum(p_c) != 0 || p_c == '_';
+}
+
+std::optional<SliceLine> parse_slice_line(const std::string &p_line) {
+	size_t first = 0;
+	while (first < p_line.size() && (p_line[first] == ' ' || p_line[first] == '\t' || p_line[first] == '\r')) {
+		++first;
+	}
+	size_t last = p_line.size();
+	while (last > first && (p_line[last - 1] == ' ' || p_line[last - 1] == '\t' || p_line[last - 1] == '\r')) {
+		--last;
+	}
+	SliceLine out;
+	out.raw = p_line.substr(0, last);
+	const std::string text = p_line.substr(first, last - first);
+	if (text.empty() || text.rfind("//", 0) == 0) {
+		out.kind = SliceLine::Kind::Other;
+		return out;
+	}
+	if (text.rfind("if ", 0) == 0 && text.find("discard") != std::string::npos) {
+		out.kind = SliceLine::Kind::Discard;
+		out.rhs = text;
+		return out;
+	}
+	const size_t space = text.find(' ');
+	if (space != std::string::npos) {
+		const std::string type = text.substr(0, space);
+		const bool declaration = type == "vec2" || type == "vec3" || type == "vec4" || type == "float" ||
+				type == "int" || type == "bool";
+		if (declaration) {
+			size_t pos = space;
+			while (pos < text.size() && text[pos] == ' ') {
+				++pos;
+			}
+			const size_t name_start = pos;
+			if (pos >= text.size() || !(std::isalpha(static_cast<unsigned char>(text[pos])) != 0 || text[pos] == '_')) {
+				return std::nullopt;
+			}
+			++pos;
+			while (pos < text.size() && identifier_char(static_cast<unsigned char>(text[pos]))) {
+				++pos;
+			}
+			out.name = text.substr(name_start, pos - name_start);
+			while (pos < text.size() && text[pos] == ' ') {
+				++pos;
+			}
+			const size_t semi = text.rfind(';');
+			if (pos >= text.size() || text[pos] != '=' || semi == std::string::npos || semi < pos) {
+				return std::nullopt;
+			}
+			out.kind = SliceLine::Kind::Declaration;
+			out.rhs = text.substr(pos + 1, semi - pos - 1);
+			out.mask = 0xF;
+			return out;
+		}
+	}
+	if (!(std::isalpha(static_cast<unsigned char>(text[0])) != 0 || text[0] == '_')) {
+		return std::nullopt;
+	}
+	size_t pos = 0;
+	while (pos < text.size() && identifier_char(static_cast<unsigned char>(text[pos]))) {
+		++pos;
+	}
+	out.name = text.substr(0, pos);
+	if (pos < text.size() && text[pos] == '.') {
+		++pos;
+		const size_t sw_start = pos;
+		while (pos < text.size() && (text[pos] == 'x' || text[pos] == 'y' || text[pos] == 'z' || text[pos] == 'w')) {
+			++pos;
+		}
+		if (pos == sw_start) {
+			return std::nullopt;
+		}
+		out.mask = swizzle_lanes(text.substr(sw_start, pos - sw_start));
+		if (out.mask == 0) {
+			return std::nullopt;
+		}
+	}
+	while (pos < text.size() && text[pos] == ' ') {
+		++pos;
+	}
+	const size_t semi = text.rfind(';');
+	if (pos >= text.size() || text[pos] != '=' || semi == std::string::npos || semi < pos) {
+		return std::nullopt;
+	}
+	out.kind = SliceLine::Kind::Assign;
+	out.rhs = text.substr(pos + 1, semi - pos - 1);
+	return out;
+}
+
+void add_stage_reads(const std::string &p_text, const std::set<std::string> &p_locals,
+		std::map<std::string, uint8_t> &r_live) {
+	size_t at = 0;
+	while (at < p_text.size()) {
+		const unsigned char c = static_cast<unsigned char>(p_text[at]);
+		if (!(std::isalpha(c) != 0 || c == '_')) {
+			++at;
+			continue;
+		}
+		const size_t start = at++;
+		while (at < p_text.size() && identifier_char(static_cast<unsigned char>(p_text[at]))) {
+			++at;
+		}
+		const std::string token = p_text.substr(start, at - start);
+		if (p_locals.count(token) == 0) {
+			continue;
+		}
+		uint8_t mask = 0xF;
+		if (at < p_text.size() && p_text[at] == '.') {
+			size_t k = at + 1;
+			const size_t sw_start = k;
+			while (k < p_text.size() && (p_text[k] == 'x' || p_text[k] == 'y' || p_text[k] == 'z' || p_text[k] == 'w')) {
+				++k;
+			}
+			const uint8_t lanes = swizzle_lanes(p_text.substr(sw_start, k - sw_start));
+			if (lanes != 0) {
+				mask = lanes;
+				at = k;
+			}
+		}
+		r_live[token] |= mask;
+	}
+}
+
+std::set<std::string> identifier_tokens(const std::string &p_text) {
+	std::set<std::string> out;
+	size_t at = 0;
+	while (at < p_text.size()) {
+		const unsigned char c = static_cast<unsigned char>(p_text[at]);
+		if (!(std::isalpha(c) != 0 || c == '_')) {
+			++at;
+			continue;
+		}
+		const size_t start = at++;
+		while (at < p_text.size() && identifier_char(static_cast<unsigned char>(p_text[at]))) {
+			++at;
+		}
+		out.insert(p_text.substr(start, at - start));
+	}
+	return out;
+}
+
+struct StageSlice {
+	std::string code;
+	std::set<std::string> tokens;
+};
+
+std::optional<StageSlice> slice_receiver_stage(
+		const std::string &p_code, const std::map<std::string, uint8_t> &p_live, bool p_discard_side_effect) {
+	std::vector<SliceLine> lines;
+	std::set<std::string> locals;
+	std::map<std::string, size_t> declaration_at;
+	{
+		size_t start = 0;
+		while (start <= p_code.size()) {
+			const size_t end = p_code.find('\n', start);
+			const std::string raw = p_code.substr(start, end == std::string::npos ? std::string::npos : end - start);
+			start = end == std::string::npos ? p_code.size() + 1 : end + 1;
+			std::optional<SliceLine> line = parse_slice_line(raw);
+			if (!line) {
+				return std::nullopt;
+			}
+			if (line->kind == SliceLine::Kind::Other && !line->raw.empty() && line->raw.find("//") == std::string::npos) {
+				return std::nullopt;
+			}
+			if (line->kind == SliceLine::Kind::Declaration) {
+				locals.insert(line->name);
+				declaration_at[line->name] = lines.size();
+			}
+			lines.push_back(std::move(*line));
+			if (end == std::string::npos) {
+				break;
+			}
+		}
+	}
+	std::map<std::string, uint8_t> live = p_live;
+	for (size_t i = lines.size(); i-- > 0;) {
+		SliceLine &line = lines[i];
+		if (line.kind == SliceLine::Kind::Discard) {
+			if (!p_discard_side_effect) {
+				return std::nullopt;
+			}
+			line.keep = true;
+			add_stage_reads(line.rhs, locals, live);
+			continue;
+		}
+		if (line.kind == SliceLine::Kind::Assign && (live[line.name] & line.mask) != 0) {
+			line.keep = true;
+			live[line.name] &= uint8_t(~line.mask);
+			add_stage_reads(line.rhs, locals, live);
+		}
+	}
+	std::set<std::string> used;
+	for (const auto &[name, lanes] : p_live) {
+		(void)lanes;
+		if (declaration_at.count(name) != 0) {
+			used.insert(name);
+		}
+	}
+	for (const SliceLine &line : lines) {
+		if (line.kind == SliceLine::Kind::Declaration || line.kind == SliceLine::Kind::Other) {
+			continue;
+		}
+		if (!line.keep) {
+			continue;
+		}
+		for (const std::string &token : identifier_tokens(line.raw)) {
+			if (locals.count(token) != 0) {
+				used.insert(token);
+			}
+		}
+	}
+	bool changed = true;
+	while (changed) {
+		changed = false;
+		for (const std::string &name : std::set<std::string>(used.begin(), used.end())) {
+			const auto found = declaration_at.find(name);
+			if (found == declaration_at.end()) {
+				continue;
+			}
+			for (const std::string &token : identifier_tokens(lines[found->second].rhs)) {
+				if (locals.count(token) != 0 && used.insert(token).second) {
+					changed = true;
+				}
+			}
+		}
+	}
+	StageSlice out;
+	for (const SliceLine &line : lines) {
+		bool emit = false;
+		if (line.kind == SliceLine::Kind::Declaration) {
+			emit = used.count(line.name) != 0;
+		} else if (line.kind == SliceLine::Kind::Assign || line.kind == SliceLine::Kind::Discard) {
+			emit = line.keep;
+		}
+		if (!emit) {
+			continue;
+		}
+		out.code += line.raw;
+		out.code += '\n';
+		for (const std::string &token : identifier_tokens(line.raw)) {
+			out.tokens.insert(token);
+		}
+	}
+	return out;
+}
+
+std::string declared_receiver_name(const std::string &p_line) {
+	size_t pos = p_line.find(' ');
+	if (pos == std::string::npos) {
+		return std::string();
+	}
+	while (pos < p_line.size() && p_line[pos] == ' ') {
+		++pos;
+	}
+	while (pos < p_line.size() && identifier_char(static_cast<unsigned char>(p_line[pos]))) {
+		++pos;
+	}
+	while (pos < p_line.size() && p_line[pos] == ' ') {
+		++pos;
+	}
+	const size_t start = pos;
+	while (pos < p_line.size() && identifier_char(static_cast<unsigned char>(p_line[pos]))) {
+		++pos;
+	}
+	return p_line.substr(start, pos - start);
+}
+
 }
 
 std::string placed_decal_combined_code(
@@ -568,6 +855,67 @@ std::string placed_decal_combined_code(
 	if (!receiver_fragment) {
 		return p_decal_code;
 	}
+	std::string cleaned_vertex;
+	if (receiver_vertex) {
+		const std::string &body = *receiver_vertex;
+		size_t start = 0;
+		while (start <= body.size()) {
+			const size_t end = body.find('\n', start);
+			const std::string line = body.substr(start, end == std::string::npos ? std::string::npos : end - start);
+			start = end == std::string::npos ? body.size() + 1 : end + 1;
+			if (line.find("bf3_radiosity_uv") != std::string::npos) {
+				continue;
+			}
+			cleaned_vertex += line;
+			cleaned_vertex += '\n';
+		}
+	}
+	const std::string stripped = strip_cloud_lines(*receiver_fragment);
+	std::string prefix;
+	{
+		size_t start = 0;
+		while (start < stripped.size()) {
+			const size_t end = stripped.find('\n', start);
+			const std::string line = stripped.substr(start, end == std::string::npos ? std::string::npos : end - start);
+			start = end == std::string::npos ? stripped.size() : end + 1;
+			const size_t first = line.find_first_not_of(" \t");
+			if (first != std::string::npos && line.compare(first, 8, "ALBEDO =") == 0) {
+				break;
+			}
+			prefix += line;
+			prefix += '\n';
+		}
+	}
+	size_t receiver_albedo_uses = 0;
+	for (size_t at = p_decal_code.find("decal_receiver_albedo"); at != std::string::npos;
+			at = p_decal_code.find("decal_receiver_albedo", at + 1)) {
+		++receiver_albedo_uses;
+	}
+	std::map<std::string, uint8_t> fragment_live{ { "o0", 8 }, { "o1", 8 } };
+	if (receiver_albedo_uses > 1) {
+		fragment_live["o1"] |= 7;
+	}
+	// WHY: the clipped receiver copy only needs its gloss lanes, so the receiver's dead fragment and vertex
+	// statements, textures and varyings are folded out instead of paying for the whole material graph per decal.
+	const std::optional<StageSlice> fragment_slice = slice_receiver_stage(prefix, fragment_live, true);
+	if (!fragment_slice) {
+		return p_decal_code;
+	}
+	std::map<std::string, uint8_t> vertex_live;
+	for (const std::string &token : fragment_slice->tokens) {
+		const bool varying = token.size() > 3 && token.rfind("vso", 0) == 0 &&
+				std::isdigit(static_cast<unsigned char>(token[3])) != 0;
+		if (varying) {
+			vertex_live[token] |= 0xF;
+		}
+	}
+	const std::optional<StageSlice> vertex_slice =
+			slice_receiver_stage(cleaned_vertex, vertex_live, false);
+	if (!vertex_slice) {
+		return p_decal_code;
+	}
+	std::set<std::string> needed = fragment_slice->tokens;
+	needed.insert(vertex_slice->tokens.begin(), vertex_slice->tokens.end());
 	std::string decls;
 	{
 		size_t start = 0;
@@ -598,28 +946,18 @@ std::string placed_decal_combined_code(
 								   line.find("alpha_cut") != std::string::npos)) {
 				continue;
 			}
+			const std::string name = declared_receiver_name(line);
+			if (name.empty() || needed.count(name) == 0) {
+				continue;
+			}
 			decls += rename_receiver_tokens(line) + '\n';
 		}
 	}
 	decls += "varying vec4 rcv_fUV12;\n";
 	std::string vertex_out;
 	{
-		std::string cleaned;
-		if (receiver_vertex) {
-			const std::string &body = *receiver_vertex;
-			size_t start = 0;
-			while (start <= body.size()) {
-				const size_t end = body.find('\n', start);
-				const std::string line = body.substr(start, end == std::string::npos ? std::string::npos : end - start);
-				start = end == std::string::npos ? body.size() + 1 : end + 1;
-				if (line.find("bf3_radiosity_uv") != std::string::npos) {
-					continue;
-				}
-				cleaned += line;
-				cleaned += '\n';
-			}
-		}
-		const std::string renamed = replace_tokens(rename_receiver_tokens(cleaned), receiver_vertex_inputs());
+		const std::string renamed =
+				replace_tokens(rename_receiver_tokens(vertex_slice->code), receiver_vertex_inputs());
 		vertex_out = "\tvec3 rcv_VERTEX = VERTEX;\n\tvec3 rcv_NORMAL = NORMAL;\n\tvec3 rcv_TANGENT = CUSTOM3.xyz;\n"
 					 "\tvec3 rcv_BINORMAL = cross(rcv_NORMAL, rcv_TANGENT) * (CUSTOM3.w < 0.0 ? -1.0 : 1.0);\n"
 					 "\tvec2 rcv_UV = UV2;\n\tvec2 rcv_UV2 = CUSTOM0.xy;\n\tvec2 rcv_CUSTOM0 = CUSTOM2.xy;\n"
@@ -629,21 +967,7 @@ std::string placed_decal_combined_code(
 	}
 	std::string fragment_out;
 	{
-		const std::string stripped = strip_cloud_lines(*receiver_fragment);
-		std::string prefix;
-		size_t start = 0;
-		while (start < stripped.size()) {
-			const size_t end = stripped.find('\n', start);
-			const std::string line = stripped.substr(start, end == std::string::npos ? std::string::npos : end - start);
-			start = end == std::string::npos ? stripped.size() : end + 1;
-			const size_t first = line.find_first_not_of(" \t");
-			if (first != std::string::npos && line.compare(first, 8, "ALBEDO =") == 0) {
-				break;
-			}
-			prefix += line;
-			prefix += '\n';
-		}
-		const std::string renamed = replace_tokens(rename_receiver_tokens(prefix), receiver_fragment_inputs());
+		const std::string renamed = replace_tokens(rename_receiver_tokens(fragment_slice->code), receiver_fragment_inputs());
 		fragment_out = fragment_begin + renamed +
 				"\tfloat decal_receiver_smoothness = clamp(rcv_o0.w, 0.0, 1.0);\n"
 				"\tfloat decal_receiver_specular = max(rcv_o1.w * rcv_o1.w, 0.0);\n"

@@ -37,6 +37,8 @@ inline constexpr std::string_view kObjectProbeVisibilityInstance = "bf3_object_p
 inline constexpr std::string_view kLightMapUvInstance = "bf3_light_map_uv";
 inline constexpr std::string_view kLightMapOffsetInstance = "bf3_light_map_offset";
 inline constexpr std::string_view kLightMapClampInstance = "bf3_light_map_clamp";
+inline constexpr std::string_view kDecalSurfaceLightGlobal = "bf3_decal_surface_light";
+inline constexpr std::string_view kDecalSurfaceLightBase = "decal_light_base";
 inline constexpr std::string_view kTerrainLightClampGlobal = "bf3_terrain_light_clamp";
 inline constexpr std::string_view kTerrainPatchTilesUniform = "bf3_terrain_patch_tiles";
 inline constexpr std::string_view kTerrainPatchGridUniform = "bf3_terrain_patch_grid";
@@ -187,7 +189,9 @@ core::Vec3 instance_probe_position(const LevelScenePlan &p_plan, const SceneInst
 
 ObjectSurfaceLight instance_surface_light(const LevelScenePlan &p_plan, const SceneInstancePlan &p_instance);
 
-std::string surface_light_head();
+std::string surface_light_head(bool p_decal_rows = false);
+
+std::string decal_surface_light_fragment();
 
 std::string surface_light_vertex();
 

@@ -1155,7 +1155,7 @@ void LevelUpload::create_instances(double p_deadline_us) {
 		instances_.push_back(inst);
 		++made;
 	}
-	if (placed_decals_on_) {
+	if (placed_decals_on_ && meshes_done_ >= meshes_.size() + terrain_meshes_.size() && placed_decals_.pending()) {
 		placed_decals_.create(plan, scenario_, instance_visible_, [&](uint32_t p_decal, uint32_t p_receiver) -> RID {
 			if (p_decal >= plan.placed_decals.materials.size()) {
 				return RID();

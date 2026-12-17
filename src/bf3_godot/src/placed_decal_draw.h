@@ -43,13 +43,28 @@ private:
 		bf3::render::PreparedSurface surface;
 	};
 
+	struct Group {
+		uint32_t material = 0;
+		uint32_t receiver_material = 0;
+		uint32_t light_base = 0;
+		godot::RID material_rid;
+		godot::RID mesh;
+		godot::RID inst;
+		std::vector<Piece> pieces;
+	};
+
+	bf3::render::PreparedSurface merged_surface(const Group &p_group) const;
+	void update_group(const Group &p_group);
+
 	std::vector<std::vector<std::pair<uint32_t, uint32_t>>> by_mesh_;
 	mutable std::mutex mutex_;
 	std::vector<Piece> pending_;
 	bool materials_made_ = false;
-	std::map<std::pair<uint32_t, uint32_t>, godot::RID> materials_;
 	std::vector<godot::RID> rids_;
-	std::multimap<uint32_t, godot::RID> by_instance_;
+	godot::RID decal_light_texture_;
+	std::vector<Group> groups_;
+	std::map<uint32_t, std::vector<size_t>> groups_by_instance_;
+	std::map<uint32_t, bool> instance_visible_;
 	PlacedDecalDrawStats stats_;
 };
 

@@ -755,6 +755,7 @@ TEST_SUITE("terrain-decals-draw-unit") {
 		const std::string receiver_uv =
 				"shader_type spatial;\n"
 				"uniform sampler2D t1 : source_color, filter_linear_mipmap_anisotropic, repeat_enable;\n"
+				"uniform sampler2D t2 : source_color, filter_linear_mipmap_anisotropic, repeat_enable;\n"
 				"void vertex() {\n"
 				"\tvec4 v0 = vec4(0.0);\n"
 				"\tvec4 o0 = v0;\n"
@@ -764,10 +765,12 @@ TEST_SUITE("terrain-decals-draw-unit") {
 				"\tvec4 v2 = vec4((UV2.x * 1.0 + 0.0), (UV2.y * 1.0 + 0.0), 0.0, 0.0);\n"
 				"\tvec4 v3 = vec4((CUSTOM0.x * 1.0 + 0.0), (CUSTOM0.y * 1.0 + 0.0), 0.0, 0.0);\n"
 				"\tvec4 r0 = vec4((texture(t1, (v1.xyxx).xy).xyzw).xyzw);\n"
+				"\tvec4 r1 = vec4((texture(t2, (v2.xyxx).xy).xyzw).xyzw);\n"
 				"\tvec4 o0 = vec4(0.0);\n"
-				"\tvec4 o1 = r0;\n"
-				"\to0.w = (r0.xxxx);\n"
-				"\to1.w = (r0.yyyy);\n"
+				"\tvec4 o1 = vec4(0.0);\n"
+				"\to0.w = ((r0.xxxx) * (v2.xxxx)).w;\n"
+				"\to1.w = ((r0.yyyy) * (v3.xxxx)).w;\n"
+				"\to1.xyz = ((r1.xyzx) * vec4(3.0, 3.0, 3.0, 0.0)).xyz;\n"
 				"\tALBEDO = o1.xyz * o1.xyz;\n"
 				"}\n";
 		const auto tail_gloss = [](bool p_no_spec) {
@@ -787,7 +790,13 @@ TEST_SUITE("terrain-decals-draw-unit") {
 			REQUIRE_MESSAGE(decal.ok(), (decal.ok() ? std::string() : decal.error().message));
 			CHECK(decal->code.find("//BF3_DECAL_RECEIVER_DECLS") != std::string::npos);
 			CHECK(decal->code.find("uniform float decal_receiver_fallback_smoothness") != std::string::npos);
+			CHECK(decal->code.find("global uniform sampler2D bf3_decal_surface_light : filter_nearest, "
+								   "repeat_disable;") != std::string::npos);
+			CHECK(decal->code.find("uniform float decal_light_base = 0.0;") != std::string::npos);
+			CHECK(decal->code.find("instance uniform vec4 bf3_object_probe_r;") == std::string::npos);
 			const std::string combined = render::placed_decal_combined_code(decal->code, receiver_uv, true);
+			CHECK(combined.find("texelFetch(bf3_decal_surface_light, bf3_dsl_row + ivec2(0, 0), 0)") !=
+					std::string::npos);
 			REQUIRE(combined != decal->code);
 			CHECK(combined.find("uniform sampler2D rcv_t1 : source_color,") != std::string::npos);
 			CHECK(combined.find("varying vec4 rcv_fUV12;") != std::string::npos);
@@ -799,6 +808,9 @@ TEST_SUITE("terrain-decals-draw-unit") {
 			CHECK(combined.find("vec4 rcv_v3 = vec4((rcv_fUV12.zw.x * 1.0 + 0.0), (rcv_fUV12.zw.y * 1.0 + 0.0), "
 								"0.0, 0.0);") != std::string::npos);
 			CHECK(combined.find("(texture(rcv_t1, (rcv_v1.xyxx).xy).xyzw)") != std::string::npos);
+			const bool need_albedo = mode == 5 || mode == 6;
+			CHECK((combined.find("uniform sampler2D rcv_t2 : source_color,") != std::string::npos) == need_albedo);
+			CHECK((combined.find("vec4 rcv_r1 = vec4((texture(rcv_t2,") != std::string::npos) == need_albedo);
 			CHECK(combined.find("float decal_receiver_smoothness = clamp(rcv_o0.w, 0.0, 1.0);") != std::string::npos);
 			CHECK(combined.find("float decal_receiver_specular = max(rcv_o1.w * rcv_o1.w, 0.0);") != std::string::npos);
 			CHECK(combined.find("vec3 decal_receiver_albedo = rcv_o1.xyz * rcv_o1.xyz;") != std::string::npos);
@@ -869,6 +881,10 @@ TEST_SUITE("terrain-decals-draw-unit") {
 			CHECK(code.find("//BF3_DECAL_RECEIVER_DECLS") != std::string::npos);
 			CHECK(code.find("uniform float decal_receiver_fallback_smoothness = 0.4;") != std::string::npos);
 			CHECK(code.find("uniform float decal_receiver_fallback_specular = 0.04;") != std::string::npos);
+			CHECK(code.find("global uniform sampler2D bf3_decal_surface_light : filter_nearest, "
+							"repeat_disable;") != std::string::npos);
+			CHECK(code.find("uniform float decal_light_base = 0.0;") != std::string::npos);
+			CHECK(code.find("instance uniform vec4 bf3_object_probe_r;") == std::string::npos);
 			CHECK(code.find("float decal_receiver_smoothness = clamp(decal_receiver_fallback_smoothness, 0.0, 1.0);") !=
 					std::string::npos);
 			CHECK(code.find("float decal_receiver_specular = max(decal_receiver_fallback_specular, 0.0);") !=

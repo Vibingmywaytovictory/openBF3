@@ -502,7 +502,19 @@ std::array<float, 4> terrain_light_clamp(const LightMapSet &p_set) {
 	return atlas_clamp(*p_set.atlas.rects[size_t(p_set.terrain)], p_set.atlas);
 }
 
-std::string surface_light_head() {
+std::string surface_light_head(bool p_decal_rows) {
+	std::string rows;
+	if (p_decal_rows) {
+		rows = "global uniform sampler2D " + std::string(kDecalSurfaceLightGlobal) +
+				" : filter_nearest, repeat_disable;\n";
+	} else {
+		rows = "instance uniform vec4 " + std::string(kObjectProbeInstance[0]) + ";\ninstance uniform vec4 " +
+				std::string(kObjectProbeInstance[1]) + ";\ninstance uniform vec4 " +
+				std::string(kObjectProbeInstance[2]) + ";\ninstance uniform vec4 " +
+				std::string(kObjectProbeSkyInstance) + ";\ninstance uniform vec4 " + std::string(kLightMapUvInstance) +
+				";\ninstance uniform vec4 " + std::string(kLightMapOffsetInstance) + ";\ninstance uniform vec4 " +
+				std::string(kLightMapClampInstance) + ";\n";
+	}
 	return light_pass_probe_head() + "global uniform float " + std::string(kSurfaceLightGlobal) +
 			";\nglobal uniform float " + std::string(kLightMapGlobal) + ";\nglobal uniform sampler2D " +
 			std::string(kLightMapLumaGlobal) + " : filter_linear, repeat_disable;\nglobal uniform sampler2D " +
@@ -515,18 +527,27 @@ std::string surface_light_head() {
 			" : filter_nearest, repeat_disable;\nuniform vec4 " + std::string(kTerrainPatchGridUniform) +
 			";\nuniform vec4 " + std::string(kTerrainPatchShapeUniform) + ";\nuniform vec4 " +
 			std::string(kTerrainPatchLocalXUniform) + ";\nuniform vec4 " + std::string(kTerrainPatchLocalZUniform) +
-			";\ninstance uniform vec4 " + std::string(kObjectProbeInstance[0]) + ";\ninstance uniform vec4 " +
-			std::string(kObjectProbeInstance[1]) + ";\ninstance uniform vec4 " + std::string(kObjectProbeInstance[2]) +
-			";\ninstance uniform vec4 " + std::string(kObjectProbeSkyInstance) + ";\ninstance uniform vec4 " +
-			std::string(kLightMapUvInstance) + ";\ninstance uniform vec4 " + std::string(kLightMapOffsetInstance) +
-			";\ninstance uniform vec4 " + std::string(kLightMapClampInstance) +
-			";\nvarying vec2 bf3_radiosity_uv;\n"
+			";\n" + rows + "varying vec2 bf3_radiosity_uv;\n"
 			"vec3 bf3_light_map_e(vec2 uv, float facing) {\n"
 			"\tfloat luma = texture(" +
 			std::string(kLightMapLumaGlobal) + ", uv).r;\n\tvec2 c = texture(" + std::string(kLightMapChromaGlobal) +
-			", uv).rg;\n"
-			"\treturn 16.0 * luma * vec3(c.g, 1.0 - c.g - c.r, c.r) * facing;\n"
-			"}\n";
+			", uv).rg;\n" + "\treturn 16.0 * luma * vec3(c.g, 1.0 - c.g - c.r, c.r) * facing;\n" + "}\n";
+}
+
+// SOURCE: notes R17-EN-lm-decals D1 and its checker: a decal pixel keeps the target 3 under it, so each merged
+// placed-decal piece carries its source instance's probe and light-map rows in a global texel grid.
+std::string decal_surface_light_fragment() {
+	const std::string fetch("texelFetch(" + std::string(kDecalSurfaceLightGlobal) + ", bf3_dsl_row + ivec2(");
+	return "\tint bf3_dsl_i = int(" + std::string(kDecalSurfaceLightBase) +
+			" + 0.5) + int(COLOR.a * 255.0 + 0.5);\n"
+			"\tivec2 bf3_dsl_row = ivec2((bf3_dsl_i & 63) * 8, bf3_dsl_i >> 6);\n"
+			"\tvec4 " + std::string(kObjectProbeInstance[0]) + " = " + fetch + "0, 0), 0);\n"
+			"\tvec4 " + std::string(kObjectProbeInstance[1]) + " = " + fetch + "1, 0), 0);\n"
+			"\tvec4 " + std::string(kObjectProbeInstance[2]) + " = " + fetch + "2, 0), 0);\n"
+			"\tvec4 " + std::string(kObjectProbeVisibilityInstance) + " = " + fetch + "3, 0), 0);\n"
+			"\tvec4 " + std::string(kLightMapUvInstance) + " = " + fetch + "4, 0), 0);\n"
+			"\tvec4 " + std::string(kLightMapOffsetInstance) + " = " + fetch + "5, 0), 0);\n"
+			"\tvec4 " + std::string(kLightMapClampInstance) + " = " + fetch + "6, 0), 0);\n";
 }
 
 std::string surface_light_vertex() {

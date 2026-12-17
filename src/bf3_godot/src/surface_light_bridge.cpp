@@ -73,6 +73,8 @@ void register_surface_light_globals() {
 			global_name(render::kTerrainTileCountGlobal), RenderingServer::GLOBAL_VAR_TYPE_INT, 0);
 	rs->global_shader_parameter_add(
 			global_name(render::kTerrainLightClampGlobal), RenderingServer::GLOBAL_VAR_TYPE_VEC4, Vector4());
+	rs->global_shader_parameter_add(
+			global_name(render::kDecalSurfaceLightGlobal), RenderingServer::GLOBAL_VAR_TYPE_SAMPLER2D, RID());
 }
 
 void set_instance_surface_light(
