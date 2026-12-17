@@ -8,6 +8,7 @@
 #include "bf3/render/light_pass.h"
 #include "bf3/render/placed_decals.h"
 #include "bf3/render/roads.h"
+#include "bf3/render/shader_translate.h"
 #include "bf3/render/surface_light.h"
 #include "bf3/render/terrain_page.h"
 #include "bf3/render/terrain_program.h"
@@ -22,6 +23,7 @@
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -520,6 +522,32 @@ double decal_area(const render::PreparedSurface &p_s) {
 	}
 	return area;
 }
+
+std::vector<uint8_t> d7_world_vertex() {
+	using namespace dxbct;
+	return container({ { "RDEF", rdef({ { "$Globals", 0, 0 } }, "$Globals", { { "worldMatrix", 0, 64 } }) },
+			{ "ISGN", signature({ { "TEXCOORD", 0, 0, 0, 0xF } }) },
+			{ "OSGN", signature({ { "SV_Position", 0, 1, 0, 0xF }, { "TEXCOORD", 0, 0, 1, 0xF } }) },
+			{ "SHDR", code_chunk(1, 1,
+							{ ins(54, { dst(kTemp, 0, 0x7), src(kInput, 0) }),
+									ins(54, { dst(kTemp, 0, 0x8), imm(1, 1, 1, 1) }),
+									ins(17, { dst(kOutput, 1, 0x1), src(kTemp, 0), cb(0, 0, kIdentity) }),
+									ins(17, { dst(kOutput, 1, 0x2), src(kTemp, 0), cb(0, 1, kIdentity) }),
+									ins(17, { dst(kOutput, 1, 0x4), src(kTemp, 0), cb(0, 2, kIdentity) }),
+									ins(54, { dst(kOutput, 0, 0xF), src(kTemp, 0) }) }) } });
+}
+
+std::vector<uint8_t> d7_glossy_pixel() {
+	using namespace dxbct;
+	return container({ { "RDEF", rdef({ { "texture_Texture", 2, 1 } }, nullptr, {}) },
+			{ "ISGN", signature({ { "SV_Position", 0, 1, 0, 0xF }, { "TEXCOORD", 0, 0, 1, 0xF } }) },
+			{ "OSGN", signature({ { "SV_Target", 0, 0, 0, 0xF }, { "SV_Target", 1, 0, 1, 0xF } }) },
+			{ "SHDR", code_chunk(0, 1,
+							{ ins(69, { dst(kTemp, 0, 0xF), src(kInput, 1, swz(0, 1, 0, 0)), src(kResource, 1),
+											  sampler(0) }),
+									ins(54, { dst(kOutput, 0, 0xF), src(kTemp, 0) }),
+									ins(54, { dst(kOutput, 1, 0xF), src(kTemp, 0) }) }) } });
+}
 }
 
 TEST_SUITE("terrain-decals-draw-unit") {
@@ -705,6 +733,164 @@ TEST_SUITE("terrain-decals-draw-unit") {
 			CHECK(flipped.uv0[v * 2] == doctest::Approx(1.0f - out.uv0[v * 2]));
 		}
 	}
+	TEST_CASE("placed decals: blend modes fold the receiver's pixel gloss and specular per the D7 table") {
+		Result<render::dxbc::Program> vs = render::dxbc::parse(d7_world_vertex());
+		Result<render::dxbc::Program> ps = render::dxbc::parse(d7_glossy_pixel());
+		REQUIRE(vs.ok());
+		REQUIRE(ps.ok());
+		const std::vector<uint32_t> formats = { 10 };
+		const std::vector<render::VertexInputLanes> lanes = { { { { 1, 0 }, { 1, 1 }, { 1, 2 }, { 9, 0 } } } };
+		const std::vector<uint32_t> bound = { 1 };
+		render::ProgramRequest receiver_request;
+		receiver_request.pixel = &*ps;
+		receiver_request.vertex = &*vs;
+		receiver_request.vertex_formats = formats;
+		receiver_request.vertex_lanes = lanes;
+		receiver_request.bound_textures = bound;
+		Result<render::TranslatedProgram> receiver = render::translate_program(receiver_request);
+		REQUIRE_MESSAGE(receiver.ok(), (receiver.ok() ? std::string() : receiver.error().message));
+		CHECK(receiver->gloss);
+		CHECK(receiver->code.find("bf3_smoothness = clamp(o0.w, 0.0, 1.0);") != std::string::npos);
+		CHECK(receiver->code.find("bf3_specular = max(o1.w * o1.w, 0.0);") != std::string::npos);
+		const std::string receiver_uv =
+				"shader_type spatial;\n"
+				"uniform sampler2D t1 : source_color, filter_linear_mipmap_anisotropic, repeat_enable;\n"
+				"void vertex() {\n"
+				"\tvec4 v0 = vec4(0.0);\n"
+				"\tvec4 o0 = v0;\n"
+				"}\n"
+				"void fragment() {\n"
+				"\tvec4 v1 = vec4((UV.x * 1.0 + 0.0), (UV.y * 1.0 + 0.0), 0.0, 0.0);\n"
+				"\tvec4 v2 = vec4((UV2.x * 1.0 + 0.0), (UV2.y * 1.0 + 0.0), 0.0, 0.0);\n"
+				"\tvec4 v3 = vec4((CUSTOM0.x * 1.0 + 0.0), (CUSTOM0.y * 1.0 + 0.0), 0.0, 0.0);\n"
+				"\tvec4 r0 = vec4((texture(t1, (v1.xyxx).xy).xyzw).xyzw);\n"
+				"\tvec4 o0 = vec4(0.0);\n"
+				"\tvec4 o1 = r0;\n"
+				"\to0.w = (r0.xxxx);\n"
+				"\to1.w = (r0.yyyy);\n"
+				"\tALBEDO = o1.xyz * o1.xyz;\n"
+				"}\n";
+		const auto tail_gloss = [](bool p_no_spec) {
+			return std::string("\tbf3_smoothness = clamp(") +
+					(p_no_spec ? "(decal_receiver_smoothness * (1.0 - decal_alpha))" : "decal_receiver_smoothness") +
+					", 0.0, 1.0);\n\tbf3_specular = max(" +
+					(p_no_spec ? "(decal_receiver_specular * (1.0 - decal_alpha))" : "decal_receiver_specular") +
+					", 0.0);\n";
+		};
+		for (const uint8_t mode : { uint8_t(0), uint8_t(4), uint8_t(5), uint8_t(6), uint8_t(7), uint8_t(8) }) {
+			render::ProgramRequest decal_request = receiver_request;
+			decal_request.target = render::ProgramTarget::DeferredDecal;
+			decal_request.decal_surface_light = true;
+			decal_request.decal_writes_normal = mode != 7 && mode != 8;
+			decal_request.decal_blend_mode = mode;
+			Result<render::TranslatedProgram> decal = render::translate_program(decal_request);
+			REQUIRE_MESSAGE(decal.ok(), (decal.ok() ? std::string() : decal.error().message));
+			CHECK(decal->code.find("//BF3_DECAL_RECEIVER_DECLS") != std::string::npos);
+			CHECK(decal->code.find("uniform float decal_receiver_fallback_smoothness") != std::string::npos);
+			const std::string combined = render::placed_decal_combined_code(decal->code, receiver_uv, true);
+			REQUIRE(combined != decal->code);
+			CHECK(combined.find("uniform sampler2D rcv_t1 : source_color,") != std::string::npos);
+			CHECK(combined.find("varying vec4 rcv_fUV12;") != std::string::npos);
+			CHECK(combined.find("rcv_fUV12 = vec4(rcv_UV2, rcv_CUSTOM0);") != std::string::npos);
+			CHECK(combined.find("vec4 rcv_v1 = vec4((UV2.x * 1.0 + 0.0), (UV2.y * 1.0 + 0.0), 0.0, 0.0);") !=
+					std::string::npos);
+			CHECK(combined.find("vec4 rcv_v2 = vec4((rcv_fUV12.xy.x * 1.0 + 0.0), (rcv_fUV12.xy.y * 1.0 + 0.0), "
+								"0.0, 0.0);") != std::string::npos);
+			CHECK(combined.find("vec4 rcv_v3 = vec4((rcv_fUV12.zw.x * 1.0 + 0.0), (rcv_fUV12.zw.y * 1.0 + 0.0), "
+								"0.0, 0.0);") != std::string::npos);
+			CHECK(combined.find("(texture(rcv_t1, (rcv_v1.xyxx).xy).xyzw)") != std::string::npos);
+			CHECK(combined.find("float decal_receiver_smoothness = clamp(rcv_o0.w, 0.0, 1.0);") != std::string::npos);
+			CHECK(combined.find("float decal_receiver_specular = max(rcv_o1.w * rcv_o1.w, 0.0);") != std::string::npos);
+			CHECK(combined.find("vec3 decal_receiver_albedo = rcv_o1.xyz * rcv_o1.xyz;") != std::string::npos);
+			CHECK(combined.find(tail_gloss(mode == 4 || mode == 8)) != std::string::npos);
+			if (mode == 5) {
+				CHECK(combined.find("\tALBEDO = decal_receiver_albedo;\n\tALPHA = 1.0;\n") != std::string::npos);
+			} else if (mode == 6) {
+				CHECK(combined.find("\tALBEDO = decal_receiver_albedo * decal_colour * decal_colour;\n\tALPHA = 1.0;\n") !=
+						std::string::npos);
+			} else {
+				CHECK(combined.find("\tALBEDO = decal_colour * decal_colour;\n\tALPHA = decal_alpha;\n") !=
+						std::string::npos);
+			}
+			if (mode == 7) {
+				// SOURCE: notes R17-MT-decals D7 and its checker: the placed-decal tail keeps the surface lit at the
+				// receiver's gloss through the same envmap and target 3 path.
+				const size_t gloss_at = combined.find("bf3_smoothness = clamp(decal_receiver_smoothness, 0.0, 1.0);");
+				const size_t sky_at = combined.find("textureLod(bf3_sky_envmap");
+				REQUIRE(gloss_at != std::string::npos);
+				REQUIRE(sky_at != std::string::npos);
+				CHECK(gloss_at < sky_at);
+				CHECK(combined.find("textureLod(bf3_custom_envmap") != std::string::npos);
+			}
+			CHECK(render::placed_decal_combined_code(decal->code, receiver_uv, false) == decal->code);
+		}
+		for (const render::DecalBlend keep : { render::DecalBlend::Lerp, render::DecalBlend::LerpNormal,
+					 render::DecalBlend::LerpNormalMultiplyDiffuse, render::DecalBlend::LerpDiffuse }) {
+			const render::DecalGloss g = render::decal_receiver_gloss(keep, 0.72f, 0.16f, 0.3f);
+			CHECK(g.smoothness == doctest::Approx(0.72f));
+			CHECK(g.specular == doctest::Approx(0.16f));
+		}
+		for (const render::DecalBlend fade : { render::DecalBlend::LerpNoSpec, render::DecalBlend::LerpDiffuseNoSpec }) {
+			const render::DecalGloss g = render::decal_receiver_gloss(fade, 0.72f, 0.16f, 0.3f);
+			CHECK(g.smoothness == doctest::Approx(0.72f * 0.7f));
+			CHECK(g.specular == doctest::Approx(0.16f * 0.7f));
+		}
+	}
+	TEST_CASE("placed decals: placed_decal_material translates modes 0, 4, 5, 6, 7 and 8 with the D7 gloss tails") {
+		Result<render::dxbc::Program> vs = render::dxbc::parse(d7_world_vertex());
+		Result<render::dxbc::Program> ps = render::dxbc::parse(d7_glossy_pixel());
+		REQUIRE(vs.ok());
+		REQUIRE(ps.ok());
+		const std::vector<uint32_t> formats = { 10 };
+		const std::vector<render::VertexInputLanes> lanes = { { { { 1, 0 }, { 1, 1 }, { 1, 2 }, { 9, 0 } } } };
+		const render::LookEnvState look;
+		for (const uint8_t mode : { uint8_t(0), uint8_t(4), uint8_t(5), uint8_t(6), uint8_t(7), uint8_t(8) }) {
+			render::SceneWaterShader shader;
+			shader.shader = "levels/t/decal";
+			render::ShaderSolution solution;
+			solution.surface_type = render::SurfaceShaderType::TransparentDecal;
+			solution.blend_mode = mode;
+			solution.pixel_program = std::make_shared<const std::vector<uint8_t>>(d7_glossy_pixel());
+			auto vertex = std::make_shared<render::ShaderVertexProgram>();
+			vertex->bytes = d7_world_vertex();
+			vertex->element_formats = formats;
+			vertex->element_lanes = lanes;
+			solution.vertex_program = vertex;
+			auto constants = std::make_shared<render::ShaderConstants>();
+			constants->textures = { { 1, "levels/t/decal_d" } };
+			solution.pixel_constants = constants;
+			shader.solutions.push_back(solution);
+			shader.textures.push_back(render::SceneTerrainTexture{ 1, 0, false });
+			Result<render::TerrainMaterial> material = render::placed_decal_material(shader, look, 0);
+			const std::string detail =
+					"mode " + std::to_string(mode) + ": " + (material.ok() ? std::string() : material.error().message);
+			REQUIRE_MESSAGE(material.ok(), detail);
+			const std::string &code = material->code;
+			CHECK(code.find("//BF3_DECAL_RECEIVER_DECLS") != std::string::npos);
+			CHECK(code.find("uniform float decal_receiver_fallback_smoothness = 0.4;") != std::string::npos);
+			CHECK(code.find("uniform float decal_receiver_fallback_specular = 0.04;") != std::string::npos);
+			CHECK(code.find("float decal_receiver_smoothness = clamp(decal_receiver_fallback_smoothness, 0.0, 1.0);") !=
+					std::string::npos);
+			CHECK(code.find("float decal_receiver_specular = max(decal_receiver_fallback_specular, 0.0);") !=
+					std::string::npos);
+			const bool no_spec = mode == 4 || mode == 8;
+			CHECK(code.find(std::string("\tbf3_smoothness = clamp(") +
+							(no_spec ? "(decal_receiver_smoothness * (1.0 - decal_alpha))" : "decal_receiver_smoothness") +
+							", 0.0, 1.0);\n\tbf3_specular = max(" +
+							(no_spec ? "(decal_receiver_specular * (1.0 - decal_alpha))" : "decal_receiver_specular") +
+							", 0.0);\n") != std::string::npos);
+			if (mode == 5) {
+				CHECK(code.find("\tALBEDO = decal_receiver_albedo;\n\tALPHA = 1.0;\n") != std::string::npos);
+			} else if (mode == 6) {
+				CHECK(code.find("\tALBEDO = decal_receiver_albedo * decal_colour * decal_colour;\n\tALPHA = 1.0;\n") !=
+						std::string::npos);
+			} else {
+				CHECK(code.find("\tALBEDO = decal_colour * decal_colour;\n\tALPHA = decal_alpha;\n") != std::string::npos);
+			}
+			CHECK(render::replaces_sky_ambient(code));
+			CHECK(code.find("bf3_sky_envmap") != std::string::npos);
+		}
+	}
 }
 
 TEST_SUITE("terrain-decals-draw") {
@@ -757,10 +943,27 @@ TEST_SUITE("terrain-decals-draw") {
 		CHECK(p.stats.projected == data);
 		CHECK(p.stats.drawn_shaders > 0);
 		CHECK(p.materials.size() == p.stats.drawn_shaders);
+		size_t blend_counts[9] = {};
 		for (const render::TerrainMaterial &mat : p.materials) {
-			CHECK(mat.code.find("ALBEDO = decal_colour * decal_colour;") != std::string::npos);
+			REQUIRE(mat.decal_blend <= 8);
+			CHECK(mat.decal_blend != 255);
+			++blend_counts[mat.decal_blend];
+			CHECK(mat.code.find("//BF3_DECAL_RECEIVER_DECLS") != std::string::npos);
+			CHECK(mat.code.find("uniform float decal_receiver_fallback_smoothness") != std::string::npos);
 			CHECK(render::replaces_sky_ambient(mat.code));
+			if (mat.decal_blend == uint8_t(render::DecalBlend::LerpNormal)) {
+				CHECK(mat.code.find("ALBEDO = decal_receiver_albedo;") != std::string::npos);
+			} else if (mat.decal_blend == uint8_t(render::DecalBlend::LerpNormalMultiplyDiffuse)) {
+				CHECK(mat.code.find("ALBEDO = decal_receiver_albedo * decal_colour * decal_colour;") !=
+						std::string::npos);
+			} else {
+				CHECK(mat.code.find("ALBEDO = decal_colour * decal_colour;") != std::string::npos);
+			}
 		}
+		std::printf("placed decals MP_Subway blends: 0:%zu 4:%zu 5:%zu 6:%zu 7:%zu 8:%zu\n", blend_counts[0],
+				blend_counts[4], blend_counts[5], blend_counts[6], blend_counts[7], blend_counts[8]);
+		CHECK(blend_counts[7] > 0);
+		CHECK(blend_counts[8] > 0);
 		// SOURCE: notes R17-MT-decals TV1: the crossing decal of layer35_decals_03.
 		const render::PlacedDecal *crossing = nullptr;
 		for (const render::PlacedDecal &d : p.decals) {
@@ -776,6 +979,7 @@ TEST_SUITE("terrain-decals-draw") {
 		REQUIRE(crossing->material >= 0);
 		CHECK_FALSE(crossing->instances.empty());
 		size_t triangles = 0;
+		std::vector<uint32_t> crossing_receivers;
 		for (const uint32_t i : crossing->instances) {
 			const render::SceneInstancePlan &inst = plan->instances[i];
 			Result<render::CachedMesh> cached =
@@ -784,9 +988,21 @@ TEST_SUITE("terrain-decals-draw") {
 			Result<render::PreparedSceneMesh> mesh =
 					render::prepare_scene_mesh(nullptr, lvl.mount(), *plan, inst.mesh, cached->mesh);
 			REQUIRE_MESSAGE(mesh.ok(), (mesh.ok() ? std::string() : mesh.error().message));
+			const std::vector<bool> receives = render::decal_receivers(*plan, inst.mesh, mesh->lod0);
+			const std::vector<uint32_t> &slots = plan->meshes[inst.mesh].surface_materials;
+			for (size_t s = 0; s < mesh->lod0.surfaces.size() && s < receives.size(); ++s) {
+				if (!receives[s]) {
+					continue;
+				}
+				const uint32_t slot = mesh->lod0.surfaces[s].material_index;
+				if (slot < slots.size() && slots[slot] < plan->materials.size() &&
+						std::find(crossing_receivers.begin(), crossing_receivers.end(), slots[slot]) ==
+								crossing_receivers.end()) {
+					crossing_receivers.push_back(slots[slot]);
+				}
+			}
 			render::PreparedSurface out;
-			render::clip_decal(
-					*crossing, mesh->lod0, inst.transform, render::decal_receivers(*plan, inst.mesh, mesh->lod0), out);
+			render::clip_decal(*crossing, mesh->lod0, inst.transform, receives, out);
 			triangles += out.indices.size() / 3;
 			for (size_t v = 0; v < out.vertex_count(); ++v) {
 				const std::array<float, 2> lo = render::decal_atlas_uv(crossing->tile, 0.0f, 0.0f);
@@ -795,8 +1011,91 @@ TEST_SUITE("terrain-decals-draw") {
 				CHECK(out.uv0[v * 2] <= std::max(lo[0], hi[0]) + 1e-4f);
 			}
 		}
-		std::printf("placed decals MP_Subway crossing: %zu instances hit, %zu triangles\n", crossing->instances.size(),
-				triangles);
+		const render::TerrainMaterial &crossing_material = p.materials[size_t(crossing->material)];
+		CHECK(crossing_material.decal_blend == uint8_t(render::DecalBlend::LerpDiffuse));
+		size_t crossing_glossy = 0;
+		for (const uint32_t recv : crossing_receivers) {
+			const render::SceneMaterialPlan &rm = plan->materials[recv];
+			if (rm.program < 0) {
+				continue;
+			}
+			const render::GraphProgram &prog = *plan->programs[size_t(rm.program)];
+			if (!prog.translated.gloss) {
+				continue;
+			}
+			const std::string combined =
+					render::placed_decal_combined_code(crossing_material.code, prog.translated.code, true);
+			REQUIRE(combined != crossing_material.code);
+			CHECK(combined.find("float decal_receiver_smoothness = clamp(rcv_o0.w, 0.0, 1.0);") != std::string::npos);
+			CHECK(combined.find("float decal_receiver_specular = max(rcv_o1.w * rcv_o1.w, 0.0);") != std::string::npos);
+			CHECK(combined.find("bf3_smoothness = clamp(decal_receiver_smoothness, 0.0, 1.0);") != std::string::npos);
+			CHECK(combined.find("bf3_specular = max(decal_receiver_specular, 0.0);") != std::string::npos);
+			CHECK(combined.find("(decal_receiver_smoothness * (1.0 - decal_alpha))") == std::string::npos);
+			CHECK(combined.find("bf3_sky_envmap") != std::string::npos);
+			CHECK(combined.find("bf3_custom_envmap") != std::string::npos);
+			++crossing_glossy;
+		}
+		CHECK(crossing_glossy > 0);
+		std::printf("placed decals MP_Subway crossing: %zu instances hit, %zu triangles, %zu of %zu receivers glossy\n",
+				crossing->instances.size(), triangles, crossing_glossy, crossing_receivers.size());
 		CHECK(triangles > 0);
+		size_t mode8_checks = 0;
+		for (size_t d = 0; d < p.decals.size() && mode8_checks == 0; ++d) {
+			const render::PlacedDecal &decal = p.decals[d];
+			if (decal.material < 0 || size_t(decal.material) >= p.materials.size() ||
+					p.materials[size_t(decal.material)].decal_blend !=
+							uint8_t(render::DecalBlend::LerpDiffuseNoSpec)) {
+				continue;
+			}
+			const render::TerrainMaterial &decal_material = p.materials[size_t(decal.material)];
+			for (const uint32_t i : decal.instances) {
+				if (mode8_checks > 0) {
+					break;
+				}
+				const render::SceneInstancePlan &inst = plan->instances[i];
+				Result<render::CachedMesh> cached =
+						render::load_scene_request(nullptr, lvl.mount(), *plan, plan->meshes[inst.mesh].request);
+				if (!cached) {
+					continue;
+				}
+				Result<render::PreparedSceneMesh> mesh =
+						render::prepare_scene_mesh(nullptr, lvl.mount(), *plan, inst.mesh, cached->mesh);
+				if (!mesh) {
+					continue;
+				}
+				const std::vector<bool> receives = render::decal_receivers(*plan, inst.mesh, mesh->lod0);
+				const std::vector<uint32_t> &slots = plan->meshes[inst.mesh].surface_materials;
+				for (size_t s = 0; s < mesh->lod0.surfaces.size() && s < receives.size() && mode8_checks == 0; ++s) {
+					if (!receives[s]) {
+						continue;
+					}
+					const uint32_t slot = mesh->lod0.surfaces[s].material_index;
+					if (slot >= slots.size() || slots[slot] >= plan->materials.size()) {
+						continue;
+					}
+					const render::SceneMaterialPlan &rm = plan->materials[slots[slot]];
+					if (rm.program < 0) {
+						continue;
+					}
+					const render::GraphProgram &prog = *plan->programs[size_t(rm.program)];
+					if (!prog.translated.gloss) {
+						continue;
+					}
+					const std::string combined =
+							render::placed_decal_combined_code(decal_material.code, prog.translated.code, true);
+					REQUIRE(combined != decal_material.code);
+					CHECK(combined.find("float decal_receiver_smoothness = clamp(rcv_o0.w, 0.0, 1.0);") !=
+							std::string::npos);
+					CHECK(combined.find("bf3_smoothness = clamp((decal_receiver_smoothness * (1.0 - decal_alpha)), "
+										"0.0, 1.0);") != std::string::npos);
+					CHECK(combined.find("bf3_specular = max((decal_receiver_specular * (1.0 - decal_alpha)), 0.0);") !=
+							std::string::npos);
+					CHECK(combined.find("ALBEDO = decal_colour * decal_colour;") != std::string::npos);
+					++mode8_checks;
+				}
+			}
+		}
+		CHECK(mode8_checks > 0);
+		std::printf("placed decals MP_Subway mode 8: %zu combined receiver gloss check\n", mode8_checks);
 	}
 }

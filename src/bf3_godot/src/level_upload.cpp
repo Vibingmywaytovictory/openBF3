@@ -295,6 +295,8 @@ Dictionary encode_rs_surface(const render::PreparedSurface &p_surface, const RID
 	const bool uv1 = uv0 && p_surface.uv1.size() == size_t(vc) * 2;
 	const bool uv2 = p_surface.uv2.size() == size_t(vc) * 2 && vc > 0;
 	const bool radiosity = p_surface.uv_radiosity.size() == size_t(vc) * 2 && vc > 0;
+	const bool receiver_uv2 = p_surface.receiver_uv2.size() == size_t(vc) * 2 && vc > 0;
+	const bool receiver_tangent = p_surface.receiver_tangent.size() == size_t(vc) * 4 && vc > 0;
 	const bool colors = p_surface.colors.size() == size_t(vc) * 4 && vc > 0;
 	const bool skin = p_surface.bones.size() == size_t(vc) * 4 && p_surface.weights.size() == size_t(vc) * 4 && vc > 0;
 	uint64_t format = RenderingServer::ARRAY_FORMAT_VERTEX | RenderingServer::ARRAY_FORMAT_INDEX | RenderingServer::ARRAY_FLAG_FORMAT_CURRENT_VERSION;
@@ -318,6 +320,14 @@ Dictionary encode_rs_surface(const render::PreparedSurface &p_surface, const RID
 		format |= RenderingServer::ARRAY_FORMAT_CUSTOM1 |
 				(uint64_t(RenderingServer::ARRAY_CUSTOM_RG_FLOAT) << RenderingServer::ARRAY_FORMAT_CUSTOM1_SHIFT);
 	}
+	if (receiver_uv2) {
+		format |= RenderingServer::ARRAY_FORMAT_CUSTOM2 |
+				(uint64_t(RenderingServer::ARRAY_CUSTOM_RG_FLOAT) << RenderingServer::ARRAY_FORMAT_CUSTOM2_SHIFT);
+	}
+	if (receiver_tangent) {
+		format |= RenderingServer::ARRAY_FORMAT_CUSTOM3 |
+				(uint64_t(RenderingServer::ARRAY_CUSTOM_RGBA_FLOAT) << RenderingServer::ARRAY_FORMAT_CUSTOM3_SHIFT);
+	}
 	if (skin) {
 		format |= RenderingServer::ARRAY_FORMAT_BONES | RenderingServer::ARRAY_FORMAT_WEIGHTS;
 	}
@@ -334,6 +344,10 @@ Dictionary encode_rs_surface(const render::PreparedSurface &p_surface, const RID
 	const int64_t off_uv2 = uv2 ? rs->mesh_surface_get_format_offset(f, vc32, RenderingServer::ARRAY_CUSTOM0) : 0;
 	const int64_t off_radiosity =
 			radiosity ? rs->mesh_surface_get_format_offset(f, vc32, RenderingServer::ARRAY_CUSTOM1) : 0;
+	const int64_t off_receiver_uv2 =
+			receiver_uv2 ? rs->mesh_surface_get_format_offset(f, vc32, RenderingServer::ARRAY_CUSTOM2) : 0;
+	const int64_t off_receiver_tangent =
+			receiver_tangent ? rs->mesh_surface_get_format_offset(f, vc32, RenderingServer::ARRAY_CUSTOM3) : 0;
 
 	PackedByteArray vertex;
 	vertex.resize(vc * (vstride + (normals ? nstride : 0)));
@@ -390,6 +404,12 @@ Dictionary encode_rs_surface(const render::PreparedSurface &p_surface, const RID
 			}
 			if (radiosity) {
 				std::memcpy(aw + off_radiosity + i * astride, &p_surface.uv_radiosity[size_t(i) * 2], 8);
+			}
+			if (receiver_uv2) {
+				std::memcpy(aw + off_receiver_uv2 + i * astride, &p_surface.receiver_uv2[size_t(i) * 2], 8);
+			}
+			if (receiver_tangent) {
+				std::memcpy(aw + off_receiver_tangent + i * astride, &p_surface.receiver_tangent[size_t(i) * 4], 16);
 			}
 		}
 	}
@@ -1095,7 +1115,7 @@ RID LevelUpload::terrain_material_rid(
 		rs->material_set_param(material, StringName(name.c_str()), Vector4(value[0], value[1], value[2], value[3]));
 	}
 	for (const render::TerrainTextureBinding &b : p_material.textures) {
-		const std::string param = "t" + std::to_string(b.slot);
+		const std::string param = b.param.empty() ? "t" + std::to_string(b.slot) : b.param;
 		if (b.image >= 0) {
 			if (size_t(b.image) < p_images.size()) {
 				rs->material_set_param(material, StringName(param.c_str()), p_images[size_t(b.image)]);
@@ -1136,8 +1156,63 @@ void LevelUpload::create_instances(double p_deadline_us) {
 		++made;
 	}
 	if (placed_decals_on_) {
-		placed_decals_.create(plan, scenario_, instance_visible_, [&](const render::TerrainMaterial &p_material) {
-			return terrain_material_rid(p_material, {}, p_material.code);
+		placed_decals_.create(plan, scenario_, instance_visible_, [&](uint32_t p_decal, uint32_t p_receiver) -> RID {
+			if (p_decal >= plan.placed_decals.materials.size()) {
+				return RID();
+			}
+			const render::TerrainMaterial &decal = plan.placed_decals.materials[p_decal];
+			std::string receiver_code;
+			bool receiver_glossed = false;
+			float fallback_smooth = 0.4f;
+			float fallback_spec = render::kLookSpecular;
+			const render::SceneMaterialPlan *receiver =
+					p_receiver < plan.materials.size() ? &plan.materials[p_receiver] : nullptr;
+			if (receiver != nullptr) {
+				float roughness = 0.6f;
+				if (const std::array<float, 4> *smooth = receiver->slot.vector("SmoothnessRegular")) {
+					roughness = std::clamp(1.0f - (*smooth)[0], 0.05f, 1.0f);
+				}
+				fallback_smooth = 1.0f - roughness;
+				const bool skinned = p_receiver < tree_materials_.size() && tree_materials_[p_receiver] != 0;
+				// STAND-IN: a skinned tree receiver's gloss lanes are not carried by the clipped copy; its material
+				// smoothness and kLookSpecular stand in. Settle: notes R17-MT-decals D3 per-bone record gloss read.
+				if (!skinned && receiver->program >= 0 && !graph_programs_off()) {
+					const render::GraphProgram &program = *plan.programs[size_t(receiver->program)];
+					if (program.translated.gloss) {
+						receiver_code = program.translated.code;
+						receiver_glossed = true;
+					}
+				}
+			}
+			render::TerrainMaterial variant = decal;
+			variant.code = render::placed_decal_combined_code(decal.code, receiver_code, receiver_glossed);
+			if (receiver_glossed && receiver != nullptr) {
+				const render::GraphProgram &program = *plan.programs[size_t(receiver->program)];
+				for (size_t i = 0; i < program.translated.textures.size(); ++i) {
+					const uint32_t reg = program.translated.textures[i];
+					if (i >= receiver->program_textures.size() || receiver->program_textures[i] < 0) {
+						continue;
+					}
+					render::TerrainTextureBinding binding;
+					binding.slot = reg;
+					binding.texture = receiver->program_textures[i];
+					binding.param = "rcv_t" + std::to_string(reg);
+					variant.textures.push_back(binding);
+				}
+				for (size_t i = 0; i < program.translated.constants.size(); ++i) {
+					if (receiver->look && i < receiver->look->graph_constants.size()) {
+						variant.uniforms.emplace_back(
+								"rcv_" + program.translated.constants[i].uniform, receiver->look->graph_constants[i]);
+					}
+				}
+			}
+			variant.uniforms.emplace_back(
+					"decal_receiver_fallback_smoothness", std::array<float, 4>{ fallback_smooth, 0.0f, 0.0f, 0.0f });
+			variant.uniforms.emplace_back(
+					"decal_receiver_fallback_specular", std::array<float, 4>{ fallback_spec, 0.0f, 0.0f, 0.0f });
+			variant.uniforms.emplace_back("decal_receiver_fallback_albedo",
+					std::array<float, 4>{ 0.3025f, 0.3025f, 0.3025f, 0.0f });
+			return terrain_material_rid(variant, {}, variant.code);
 		});
 	}
 	while (!pending_instances_.empty() && double(now_us()) < p_deadline_us) {

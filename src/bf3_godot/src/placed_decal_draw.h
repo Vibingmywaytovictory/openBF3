@@ -23,7 +23,7 @@ struct PlacedDecalDrawStats {
 
 class PlacedDecalDraw {
 public:
-	using MaterialFactory = std::function<godot::RID(const bf3::render::TerrainMaterial &)>;
+	using MaterialFactory = std::function<godot::RID(uint32_t p_decal_material, uint32_t p_receiver_material)>;
 
 	void begin(const bf3::render::LevelScenePlan &p_plan);
 	void collect(const bf3::render::LevelScenePlan &p_plan, const bf3::render::PreparedSceneMesh &p_mesh);
@@ -39,6 +39,7 @@ private:
 	struct Piece {
 		uint32_t decal = 0;
 		uint32_t instance = 0;
+		uint32_t receiver_material = 0;
 		bf3::render::PreparedSurface surface;
 	};
 
@@ -46,7 +47,7 @@ private:
 	mutable std::mutex mutex_;
 	std::vector<Piece> pending_;
 	bool materials_made_ = false;
-	std::vector<godot::RID> materials_;
+	std::map<std::pair<uint32_t, uint32_t>, godot::RID> materials_;
 	std::vector<godot::RID> rids_;
 	std::multimap<uint32_t, godot::RID> by_instance_;
 	PlacedDecalDrawStats stats_;

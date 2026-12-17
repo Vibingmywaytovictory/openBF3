@@ -35,18 +35,34 @@ void PlacedDecalDraw::collect(const render::LevelScenePlan &p_plan, const render
 		return;
 	}
 	const std::vector<bool> receives = render::decal_receivers(p_plan, p_mesh.mesh, p_mesh.lod0);
+	const std::vector<uint32_t> &slots = p_plan.meshes[p_mesh.mesh].surface_materials;
+	std::map<uint32_t, std::vector<bool>> by_receiver;
+	for (size_t s = 0; s < p_mesh.lod0.surfaces.size() && s < receives.size(); ++s) {
+		if (!receives[s]) {
+			continue;
+		}
+		const uint32_t slot = p_mesh.lod0.surfaces[s].material_index;
+		if (slot >= slots.size() || slots[slot] >= p_plan.materials.size()) {
+			continue;
+		}
+		by_receiver[slots[slot]].resize(p_mesh.lod0.surfaces.size(), false);
+		by_receiver[slots[slot]][s] = true;
+	}
 	std::vector<Piece> made;
 	size_t back_facing = 0;
 	for (const auto &[d, i] : by_mesh_[p_mesh.mesh]) {
-		Piece piece;
-		piece.decal = d;
-		piece.instance = i;
-		const render::DecalClipStats clip = render::clip_decal(
-				p_plan.placed_decals.decals[d], p_mesh.lod0, p_plan.instances[i].transform, receives, piece.surface);
-		back_facing += clip.back_facing;
-		if (!piece.surface.indices.empty()) {
-			piece.surface.material_index = uint32_t(p_plan.placed_decals.decals[d].material);
-			made.push_back(std::move(piece));
+		for (const auto &[receiver, mask] : by_receiver) {
+			Piece piece;
+			piece.decal = d;
+			piece.instance = i;
+			piece.receiver_material = receiver;
+			const render::DecalClipStats clip = render::clip_decal(
+					p_plan.placed_decals.decals[d], p_mesh.lod0, p_plan.instances[i].transform, mask, piece.surface);
+			back_facing += clip.back_facing;
+			if (!piece.surface.indices.empty()) {
+				piece.surface.material_index = uint32_t(p_plan.placed_decals.decals[d].material);
+				made.push_back(std::move(piece));
+			}
 		}
 	}
 	std::lock_guard lock(mutex_);
@@ -61,11 +77,7 @@ void PlacedDecalDraw::create(const render::LevelScenePlan &p_plan, const RID &p_
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (!materials_made_) {
 		materials_made_ = true;
-		for (const render::TerrainMaterial &m : p_plan.placed_decals.materials) {
-			materials_.push_back(p_material(m));
-		}
 		std::lock_guard lock(mutex_);
-		stats_.materials = materials_.size();
 		stats_.refused_materials = p_plan.placed_decals.refused.size();
 	}
 	std::vector<Piece> pieces;
@@ -75,11 +87,23 @@ void PlacedDecalDraw::create(const render::LevelScenePlan &p_plan, const RID &p_
 	}
 	for (Piece &p : pieces) {
 		const uint32_t material = p.surface.material_index;
-		if (material >= materials_.size() || !materials_[material].is_valid()) {
+		if (material >= p_plan.placed_decals.materials.size()) {
+			continue;
+		}
+		const auto key = std::make_pair(material, p.receiver_material);
+		auto known = materials_.find(key);
+		if (known == materials_.end()) {
+			known = materials_.emplace(key, p_material(material, p.receiver_material)).first;
+			if (known->second.is_valid()) {
+				std::lock_guard lock(mutex_);
+				++stats_.materials;
+			}
+		}
+		if (!known->second.is_valid()) {
 			continue;
 		}
 		const RID mesh = rs->mesh_create();
-		rs->mesh_add_surface(mesh, encode_rs_surface(p.surface, materials_[material]));
+		rs->mesh_add_surface(mesh, encode_rs_surface(p.surface, known->second));
 		const RID inst = rs->instance_create2(mesh, p_scenario);
 		set_instance_surface_light(inst, p_plan, p_plan.instances[p.instance]);
 		rs->instance_geometry_set_cast_shadows_setting(inst, RenderingServer::SHADOW_CASTING_SETTING_OFF);

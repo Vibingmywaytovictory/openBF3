@@ -114,4 +114,18 @@ void plan_placed_decals(const core::EbxResolver &p_db, const core::level::World 
 core::Result<TerrainMaterial> placed_decal_material(
 		const SceneWaterShader &p_shader, const LookEnvState &p_look, uint8_t p_sorting_priority);
 
+struct DecalGloss {
+	float smoothness = 0.0f;
+	float specular = 0.0f;
+};
+
+// SOURCE: notes R17-MT-decals D7 and its checker: modes 0/5/6/7 keep the receiver's smoothness and specular; modes
+// 4 and 8 scale both by (1 - a), where a is the decal's cover alpha.
+DecalGloss decal_receiver_gloss(DecalBlend p_blend, float p_receiver_smoothness, float p_receiver_specular, float p_alpha);
+
+// SOURCE: notes R17-MT-decals D7 and its checker: folds the receiver material's gloss lanes into a placed-decal
+// shader; empty receiver code keeps the fallback receiver gloss uniforms.
+std::string placed_decal_combined_code(
+		const std::string &p_decal_code, const std::string &p_receiver_code, bool p_receiver_glossed);
+
 }

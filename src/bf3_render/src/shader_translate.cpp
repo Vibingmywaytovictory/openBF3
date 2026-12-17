@@ -1611,10 +1611,18 @@ public:
 		if (!vertex) {
 			return vertex.error();
 		}
-		out_.code = header() + head + common_uniforms() + *vertex + "void fragment() {\n" +
+		const std::string receiver_decls = placed_decal() ? "//BF3_DECAL_RECEIVER_DECLS\n" : std::string();
+		const std::string receiver_fragment = placed_decal()
+				? "//BF3_DECAL_RECEIVER_FRAGMENT_BEGIN\n"
+				  "\tfloat decal_receiver_smoothness = clamp(decal_receiver_fallback_smoothness, 0.0, 1.0);\n"
+				  "\tfloat decal_receiver_specular = max(decal_receiver_fallback_specular, 0.0);\n"
+				  "\tvec3 decal_receiver_albedo = decal_receiver_fallback_albedo;\n"
+				  "//BF3_DECAL_RECEIVER_FRAGMENT_END\n"
+				: std::string();
+		out_.code = header() + receiver_decls + head + common_uniforms() + *vertex + "void fragment() {\n" +
 				(face_blind() ? std::string(kFaceBlindNormal) : std::string()) +
 				(request_.page_hidden ? terrain_page_hidden() : std::string()) +
-				(lit() ? light_pass_cloud() : std::string()) + locals + body + tail() +
+				(lit() ? light_pass_cloud() : std::string()) + receiver_fragment + locals + body + tail() +
 				(lit() ? light_pass_hemisphere() : std::string()) +
 				(lit() && (request_.target != ProgramTarget::DeferredDecal || terrain_decal_target3() ||
 						 request_.decal_surface_light)
@@ -2290,6 +2298,10 @@ private:
 				(request_.target == ProgramTarget::Deferred || request_.target == ProgramTarget::DeferredDecal);
 	}
 
+	bool placed_decal() const {
+		return request_.target == ProgramTarget::DeferredDecal && request_.decal_blend_mode != 255;
+	}
+
 	// SOURCE: notes R15-EN-surfaces S3 and checker C1: every full (four-target) mesh program has the probe variant
 	// and the light-map-capable ones the light map too; simple surfaces take the fixup's global probe instead.
 	bool full_surface() const {
@@ -2326,7 +2338,11 @@ private:
 	std::string common_uniforms() const {
 		if (request_.target == ProgramTarget::DeferredDecal) {
 			return light_pass_head() +
-					(terrain_decal_target3() || request_.decal_surface_light ? surface_light_head() : std::string());
+					(terrain_decal_target3() || request_.decal_surface_light ? surface_light_head() : std::string()) +
+					(placed_decal() ? "uniform float decal_receiver_fallback_smoothness = 0.4;\n"
+									  "uniform float decal_receiver_fallback_specular = 0.04;\n"
+									  "uniform vec3 decal_receiver_fallback_albedo = vec3(0.3025);\n"
+									: std::string());
 		}
 		if (request_.target != ProgramTarget::Deferred || emissive()) {
 			return std::string();
@@ -2344,6 +2360,9 @@ uniform float roughness_value = 0.6;
 
 	core::Result<std::string> vertex_stage() {
 		std::string declarations, body;
+		if (placed_decal()) {
+			body += "\t//BF3_DECAL_RECEIVER_VERTEX\n";
+		}
 		if (full_surface() || page_surface() ||
 				(request_.target == ProgramTarget::DeferredDecal && request_.decal_surface_light)) {
 			body += surface_light_vertex();
@@ -2418,12 +2437,32 @@ uniform float roughness_value = 0.6;
 	}
 )";
 		}
-		// INFERRED: a deferred decal's o1 is its colour times its cover o1.w and o0 its normal, at smoothness and specular 0.
-		// Settle: the decal solutions' blend states read.
+		// SOURCE: notes R17-MT-decals D7 and its checker: a decal's o1 is its colour times its cover o1.w and o0 its
+		// normal; the target alpha channels carry the receiver's smoothness and specular as the blend mode specifies.
 		if (request_.target == ProgramTarget::DeferredDecal) {
-			std::string code = "\tfloat decal_cover = max(o1.w, 0.0001);\n\tvec3 decal_colour = o1.xyz / decal_cover;\n"
-							   "\tALBEDO = decal_colour * decal_colour;\n\tALPHA = clamp(o1.w, 0.0, 1.0);\n" +
-					light_pass_gloss("0.0", "0.0");
+			std::string code;
+			if (placed_decal()) {
+				const uint8_t mode = request_.decal_blend_mode;
+				const bool no_spec = mode == 4 || mode == 8;
+				const std::string smooth =
+						no_spec ? "(decal_receiver_smoothness * (1.0 - decal_alpha))" : "decal_receiver_smoothness";
+				const std::string spec =
+						no_spec ? "(decal_receiver_specular * (1.0 - decal_alpha))" : "decal_receiver_specular";
+				code = "\tfloat decal_cover = max(o1.w, 0.0001);\n\tvec3 decal_colour = o1.xyz / decal_cover;\n"
+					   "\tfloat decal_alpha = clamp(o1.w, 0.0, 1.0);\n";
+				if (mode == 5) {
+					code += "\tALBEDO = decal_receiver_albedo;\n\tALPHA = 1.0;\n";
+				} else if (mode == 6) {
+					code += "\tALBEDO = decal_receiver_albedo * decal_colour * decal_colour;\n\tALPHA = 1.0;\n";
+				} else {
+					code += "\tALBEDO = decal_colour * decal_colour;\n\tALPHA = decal_alpha;\n";
+				}
+				code += light_pass_gloss(smooth, spec);
+			} else {
+				code = "\tfloat decal_cover = max(o1.w, 0.0001);\n\tvec3 decal_colour = o1.xyz / decal_cover;\n"
+					   "\tALBEDO = decal_colour * decal_colour;\n\tALPHA = clamp(o1.w, 0.0, 1.0);\n" +
+						light_pass_gloss("0.0", "0.0");
+			}
 			// INFERRED: the decal mesh's own normal, draped on the terrain, stands for the terrain normal under it.
 			// Settle: the terrain's per-pixel normal at a surface decal read.
 			if (terrain_decal_target3()) {

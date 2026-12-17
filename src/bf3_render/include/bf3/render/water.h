@@ -54,6 +54,7 @@ struct SolutionBinding {
 	bool decal_on_terrain = false;
 	bool decal_writes_normal = true;
 	bool decal_surface_light = false;
+	uint8_t decal_blend_mode = 255;
 	bool shader_defaults = false;
 };
 

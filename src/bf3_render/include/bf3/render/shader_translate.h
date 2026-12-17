@@ -120,6 +120,9 @@ struct ProgramRequest {
 	bool decal_on_terrain = false;
 	bool decal_writes_normal = true;
 	bool decal_surface_light = false;
+	// SOURCE: notes R17-MT-decals D7 and its checker: a placed-decal solution's ShaderBlendMode (0, 4, 5, 6, 7, 8).
+	// 255 is a terrain or surface decal outside the placed-decal blend table.
+	uint8_t decal_blend_mode = 255;
 	bool emissive = false;
 	std::function<bool(uint32_t)> srgb;
 	std::function<uint32_t(uint32_t)> texture_usage;

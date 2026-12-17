@@ -25,6 +25,10 @@ struct PreparedSurface {
 	std::vector<float> uv1;
 	std::vector<float> uv2;
 	std::vector<float> uv_radiosity;
+	// SOURCE: notes R17-MT-decals D7 and its checker: a placed-decal pixel keeps its receiver's gloss, so the clipped
+	// copy carries the receiver's second UV set and tangent frame for the receiver's gloss lanes.
+	std::vector<float> receiver_uv2;
+	std::vector<float> receiver_tangent;
 	std::vector<uint8_t> colors;
 	std::vector<int32_t> bones;
 	std::vector<float> weights;

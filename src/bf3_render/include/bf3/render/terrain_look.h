@@ -113,6 +113,8 @@ struct TerrainTextureBinding {
 	bool srgb = false;
 	// WHY: a binding sampled through a shared global sampler is not set per material (the water's sky envmap).
 	bool global = false;
+	// WHY: a placed-decal receiver gloss texture binds under its prefixed uniform name; empty binds t<slot>.
+	std::string param;
 };
 
 struct TerrainMaterial {
@@ -125,6 +127,8 @@ struct TerrainMaterial {
 	std::vector<std::pair<std::string, std::array<float, 4>>> uniforms;
 	int32_t render_priority = 0;
 	TerrainSurfaceLanes surface;
+	// SOURCE: notes R17-MT-decals D7 and its checker: a placed-decal material's solution blend mode; 255 elsewhere.
+	uint8_t decal_blend = 255;
 };
 
 enum class TerrainChoice : uint8_t {

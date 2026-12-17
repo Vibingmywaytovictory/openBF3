@@ -8,8 +8,11 @@
 #include "bf3/render/shader_database.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <map>
+#include <optional>
+#include <set>
 
 namespace bf3::render {
 
@@ -67,6 +70,11 @@ struct ClipVertex {
 	Vec3 box{};
 	Vec3 normal{};
 	std::array<float, 2> radiosity{};
+	std::array<float, 2> uv0{};
+	std::array<float, 2> uv1{};
+	std::array<float, 2> uv2{};
+	std::array<float, 4> color{ 1.0f, 1.0f, 1.0f, 1.0f };
+	std::array<float, 4> tangent{ 1.0f, 0.0f, 0.0f, 1.0f };
 };
 
 ClipVertex lerp_vertex(const ClipVertex &p_a, const ClipVertex &p_b, float p_t) {
@@ -78,6 +86,13 @@ ClipVertex lerp_vertex(const ClipVertex &p_a, const ClipVertex &p_b, float p_t) 
 	}
 	for (size_t i = 0; i < 2; ++i) {
 		v.radiosity[i] = p_a.radiosity[i] + (p_b.radiosity[i] - p_a.radiosity[i]) * p_t;
+		v.uv0[i] = p_a.uv0[i] + (p_b.uv0[i] - p_a.uv0[i]) * p_t;
+		v.uv1[i] = p_a.uv1[i] + (p_b.uv1[i] - p_a.uv1[i]) * p_t;
+		v.uv2[i] = p_a.uv2[i] + (p_b.uv2[i] - p_a.uv2[i]) * p_t;
+	}
+	for (size_t i = 0; i < 4; ++i) {
+		v.color[i] = p_a.color[i] + (p_b.color[i] - p_a.color[i]) * p_t;
+		v.tangent[i] = p_a.tangent[i] + (p_b.tangent[i] - p_a.tangent[i]) * p_t;
 	}
 	return v;
 }
@@ -254,6 +269,11 @@ DecalClipStats clip_decal(const PlacedDecal &p_decal, const PreparedMesh &p_mesh
 		const size_t vc = surface.vertex_count();
 		const bool normals = surface.normals.size() == vc * 3;
 		const bool radiosity = surface.uv_radiosity.size() == vc * 2;
+		const bool receiver_uv0 = surface.uv0.size() == vc * 2;
+		const bool receiver_uv1 = surface.uv1.size() == vc * 2;
+		const bool receiver_uv2 = surface.uv2.size() == vc * 2;
+		const bool receiver_color = surface.colors.size() == vc * 4;
+		const bool receiver_tangents = surface.tangents.size() == vc * 4;
 		std::vector<std::optional<ClipVertex>> moved(vc);
 		const auto vertex = [&](int32_t p_index) -> const ClipVertex & {
 			std::optional<ClipVertex> &v = moved[size_t(p_index)];
@@ -270,6 +290,29 @@ DecalClipStats clip_decal(const PlacedDecal &p_decal, const PreparedMesh &p_mesh
 				}
 				if (radiosity) {
 					c.radiosity = { surface.uv_radiosity[i * 2], surface.uv_radiosity[i * 2 + 1] };
+				}
+				if (receiver_uv0) {
+					c.uv0 = { surface.uv0[i * 2], surface.uv0[i * 2 + 1] };
+				}
+				if (receiver_uv1) {
+					c.uv1 = { surface.uv1[i * 2], surface.uv1[i * 2 + 1] };
+				}
+				if (receiver_uv2) {
+					c.uv2 = { surface.uv2[i * 2], surface.uv2[i * 2 + 1] };
+				}
+				if (receiver_color) {
+					for (size_t k = 0; k < 4; ++k) {
+						c.color[k] = float(surface.colors[i * 4 + k]) / 255.0f;
+					}
+				}
+				if (receiver_tangents) {
+					const Vec3 t = p_instance.rotate(
+							{ surface.tangents[i * 4], surface.tangents[i * 4 + 1], surface.tangents[i * 4 + 2] });
+					c.tangent = { t[0], t[1], t[2], surface.tangents[i * 4 + 3] < 0.0f ? -1.0f : 1.0f };
+				} else {
+					const Vec3 n = normalize_or(normalize_or(c.normal, up_dir), up_dir);
+					const Vec3 t = normalize_or(cross({ n[2], -n[0], n[1] }, n), right_dir);
+					c.tangent = { t[0], t[1], t[2], 1.0f };
 				}
 				v = c;
 			}
@@ -331,6 +374,13 @@ DecalClipStats clip_decal(const PlacedDecal &p_decal, const PreparedMesh &p_mesh
 						decal_atlas_uv(p_decal.tile, 0.5f * (v.box[0] + 1.0f), 0.5f * (v.box[2] + 1.0f));
 				r_out.uv0.insert(r_out.uv0.end(), { uv[0], uv[1] });
 				r_out.uv_radiosity.insert(r_out.uv_radiosity.end(), { v.radiosity[0], v.radiosity[1] });
+				r_out.uv1.insert(r_out.uv1.end(), { v.uv0[0], v.uv0[1] });
+				r_out.uv2.insert(r_out.uv2.end(), { v.uv1[0], v.uv1[1] });
+				r_out.receiver_uv2.insert(r_out.receiver_uv2.end(), { v.uv2[0], v.uv2[1] });
+				r_out.receiver_tangent.insert(r_out.receiver_tangent.end(), v.tangent.begin(), v.tangent.end());
+				for (size_t k = 0; k < 4; ++k) {
+					r_out.colors.push_back(uint8_t(std::lround(std::clamp(v.color[k], 0.0f, 1.0f) * 255.0f)));
+				}
 			}
 			// WHY: the copy is in world space, so a mirrored instance's flipped winding is undone here.
 			for (size_t k = 1; k + 1 < poly.size(); ++k) {
@@ -343,6 +393,275 @@ DecalClipStats clip_decal(const PlacedDecal &p_decal, const PreparedMesh &p_mesh
 	return stats;
 }
 
+DecalGloss decal_receiver_gloss(DecalBlend p_blend, float p_receiver_smoothness, float p_receiver_specular, float p_alpha) {
+	// SOURCE: notes R17-MT-decals D7 and its checker: modes 4 and 8 write the target alpha channels and scale the
+	// receiver's smoothness and specular by (1 - a); the other placed-decal modes keep the receiver's values.
+	const bool scale = p_blend == DecalBlend::LerpNoSpec || p_blend == DecalBlend::LerpDiffuseNoSpec;
+	const float factor = scale ? 1.0f - p_alpha : 1.0f;
+	return DecalGloss{ p_receiver_smoothness * factor, p_receiver_specular * factor };
+}
+
+namespace {
+
+bool receiver_symbol(const std::string &p_token) {
+	const auto digit_at = [&](size_t p_at) {
+		return p_at < p_token.size() && std::isdigit(static_cast<unsigned char>(p_token[p_at])) != 0;
+	};
+	if (p_token.size() >= 2 && (p_token[0] == 't' || p_token[0] == 'x' || p_token[0] == 'r' || p_token[0] == 'o' ||
+									   p_token[0] == 'v') &&
+			digit_at(1)) {
+		return true;
+	}
+	if (p_token.size() > 2 && p_token.rfind("cb", 0) == 0 && digit_at(2)) {
+		return true;
+	}
+	return p_token.size() > 3 && p_token.rfind("vso", 0) == 0 && digit_at(3);
+}
+
+std::string rename_receiver_tokens(const std::string &p_code) {
+	std::string out;
+	out.reserve(p_code.size() + 64);
+	size_t at = 0;
+	while (at < p_code.size()) {
+		const unsigned char c = static_cast<unsigned char>(p_code[at]);
+		if (std::isalpha(c) == 0 && c != '_') {
+			out.push_back(p_code[at++]);
+			continue;
+		}
+		const size_t start = at;
+		while (at < p_code.size()) {
+			const unsigned char d = static_cast<unsigned char>(p_code[at]);
+			if (std::isalnum(d) == 0 && d != '_') {
+				break;
+			}
+			++at;
+		}
+		const std::string token = p_code.substr(start, at - start);
+		if (receiver_symbol(token)) {
+			out += "rcv_";
+		}
+		out += token;
+	}
+	return out;
+}
+
+std::string replace_tokens(const std::string &p_code, const std::map<std::string, std::string> &p_map) {
+	std::string out;
+	out.reserve(p_code.size() + 64);
+	size_t at = 0;
+	while (at < p_code.size()) {
+		const unsigned char c = static_cast<unsigned char>(p_code[at]);
+		if (std::isalpha(c) == 0 && c != '_') {
+			out.push_back(p_code[at++]);
+			continue;
+		}
+		const size_t start = at;
+		while (at < p_code.size()) {
+			const unsigned char d = static_cast<unsigned char>(p_code[at]);
+			if (std::isalnum(d) == 0 && d != '_') {
+				break;
+			}
+			++at;
+		}
+		const std::string token = p_code.substr(start, at - start);
+		const auto found = p_map.find(token);
+		out += found == p_map.end() ? token : found->second;
+	}
+	return out;
+}
+
+std::optional<std::string> function_body(const std::string &p_code, const std::string &p_head) {
+	const size_t head = p_code.find(p_head);
+	if (head == std::string::npos) {
+		return std::nullopt;
+	}
+	const size_t open = p_code.find('{', head + p_head.size());
+	if (open == std::string::npos) {
+		return std::nullopt;
+	}
+	int depth = 0;
+	for (size_t i = open; i < p_code.size(); ++i) {
+		if (p_code[i] == '{') {
+			++depth;
+		} else if (p_code[i] == '}') {
+			--depth;
+			if (depth == 0) {
+				return p_code.substr(open + 1, i - open - 1);
+			}
+		}
+	}
+	return std::nullopt;
+}
+
+// WHY: the clipped decal mesh stores the receiver's uv0 in its UV2 attribute and uv1/uv2 in the rcv_fUV12 varying, so
+// the receiver fragment's UV, UV2 and CUSTOM0 read those.
+const std::map<std::string, std::string> &receiver_fragment_inputs() {
+	static const std::map<std::string, std::string> kInputs{
+		{ "UV", "UV2" },
+		{ "UV2", "rcv_fUV12.xy" },
+		{ "CUSTOM0", "rcv_fUV12.zw" },
+	};
+	return kInputs;
+}
+
+const std::map<std::string, std::string> &receiver_vertex_inputs() {
+	static const std::map<std::string, std::string> kInputs{
+		{ "VERTEX", "rcv_VERTEX" }, { "NORMAL", "rcv_NORMAL" }, { "TANGENT", "rcv_TANGENT" },
+		{ "BINORMAL", "rcv_BINORMAL" }, { "UV2", "rcv_UV2" }, { "UV", "rcv_UV" },
+		{ "CUSTOM0", "rcv_CUSTOM0" }, { "CUSTOM1", "rcv_CUSTOM1" }, { "COLOR", "rcv_COLOR" },
+	};
+	return kInputs;
+}
+
+std::string strip_cloud_lines(const std::string &p_body) {
+	const std::vector<std::string> lines = [&]() {
+		std::vector<std::string> out;
+		size_t start = 0;
+		while (start <= p_body.size()) {
+			const size_t end = p_body.find('\n', start);
+			if (end == std::string::npos) {
+				out.push_back(p_body.substr(start));
+				break;
+			}
+			out.push_back(p_body.substr(start, end - start));
+			start = end + 1;
+		}
+		return out;
+	}();
+	std::string out;
+	bool cloud = false;
+	for (const std::string &line : lines) {
+		if (line.find("bf3_cloud_world") != std::string::npos) {
+			cloud = true;
+		}
+		if (cloud) {
+			if (line.find("bf3_cloud =") != std::string::npos) {
+				cloud = false;
+			}
+			continue;
+		}
+		out += line;
+		out += '\n';
+	}
+	return out;
+}
+
+}
+
+std::string placed_decal_combined_code(
+		const std::string &p_decal_code, const std::string &p_receiver_code, bool p_receiver_glossed) {
+	// SOURCE: notes R17-MT-decals D7 and its checker: the receiver material's gloss lanes are evaluated in the
+	// placed-decal draw so modes 0/4/5/6/7/8 inherit the surface's smoothness and specular.
+	const std::string decl_marker = "//BF3_DECAL_RECEIVER_DECLS\n";
+	const std::string vertex_marker = "\t//BF3_DECAL_RECEIVER_VERTEX\n";
+	const std::string fragment_begin = "//BF3_DECAL_RECEIVER_FRAGMENT_BEGIN\n";
+	const std::string fragment_end = "//BF3_DECAL_RECEIVER_FRAGMENT_END\n";
+	if (p_receiver_code.empty() || !p_receiver_glossed ||
+			p_decal_code.find(decl_marker) == std::string::npos ||
+			p_decal_code.find(vertex_marker) == std::string::npos ||
+			p_decal_code.find(fragment_begin) == std::string::npos ||
+			p_decal_code.find(fragment_end) == std::string::npos) {
+		return p_decal_code;
+	}
+	const std::optional<std::string> receiver_vertex = function_body(p_receiver_code, "void vertex()");
+	const std::optional<std::string> receiver_fragment = function_body(p_receiver_code, "void fragment()");
+	if (!receiver_fragment) {
+		return p_decal_code;
+	}
+	std::string decls;
+	{
+		size_t start = 0;
+		while (start < p_receiver_code.size()) {
+			const size_t end = p_receiver_code.find('\n', start);
+			const std::string line = p_receiver_code.substr(start, end == std::string::npos ? std::string::npos : end - start);
+			start = end == std::string::npos ? p_receiver_code.size() : end + 1;
+			const bool uniform = line.rfind("uniform ", 0) == 0;
+			const bool varying = line.rfind("varying ", 0) == 0;
+			if (!uniform && !varying) {
+				if (line.rfind("void ", 0) == 0) {
+					break;
+				}
+				continue;
+			}
+			if (line.find("bf3_") != std::string::npos) {
+				continue;
+			}
+			if (uniform && (line.find("normal_tex") != std::string::npos ||
+								   line.find("has_normal") != std::string::npos ||
+								   line.find("normal_uv ") != std::string::npos ||
+								   line.find("normal_scale") != std::string::npos ||
+								   line.find("roughness_value") != std::string::npos ||
+								   line.find("albedo_") != std::string::npos ||
+								   line.find("specular_value") != std::string::npos ||
+								   line.find("emission_value") != std::string::npos ||
+								   line.find("glass_opacity") != std::string::npos ||
+								   line.find("alpha_cut") != std::string::npos)) {
+				continue;
+			}
+			decls += rename_receiver_tokens(line) + '\n';
+		}
+	}
+	decls += "varying vec4 rcv_fUV12;\n";
+	std::string vertex_out;
+	{
+		std::string cleaned;
+		if (receiver_vertex) {
+			const std::string &body = *receiver_vertex;
+			size_t start = 0;
+			while (start <= body.size()) {
+				const size_t end = body.find('\n', start);
+				const std::string line = body.substr(start, end == std::string::npos ? std::string::npos : end - start);
+				start = end == std::string::npos ? body.size() + 1 : end + 1;
+				if (line.find("bf3_radiosity_uv") != std::string::npos) {
+					continue;
+				}
+				cleaned += line;
+				cleaned += '\n';
+			}
+		}
+		const std::string renamed = replace_tokens(rename_receiver_tokens(cleaned), receiver_vertex_inputs());
+		vertex_out = "\tvec3 rcv_VERTEX = VERTEX;\n\tvec3 rcv_NORMAL = NORMAL;\n\tvec3 rcv_TANGENT = CUSTOM3.xyz;\n"
+					 "\tvec3 rcv_BINORMAL = cross(rcv_NORMAL, rcv_TANGENT) * (CUSTOM3.w < 0.0 ? -1.0 : 1.0);\n"
+					 "\tvec2 rcv_UV = UV2;\n\tvec2 rcv_UV2 = CUSTOM0.xy;\n\tvec2 rcv_CUSTOM0 = CUSTOM2.xy;\n"
+					 "\tvec2 rcv_CUSTOM1 = CUSTOM1.xy;\n\tvec4 rcv_COLOR = COLOR;\n"
+					 "\trcv_fUV12 = vec4(rcv_UV2, rcv_CUSTOM0);\n" +
+				renamed;
+	}
+	std::string fragment_out;
+	{
+		const std::string stripped = strip_cloud_lines(*receiver_fragment);
+		std::string prefix;
+		size_t start = 0;
+		while (start < stripped.size()) {
+			const size_t end = stripped.find('\n', start);
+			const std::string line = stripped.substr(start, end == std::string::npos ? std::string::npos : end - start);
+			start = end == std::string::npos ? stripped.size() : end + 1;
+			const size_t first = line.find_first_not_of(" \t");
+			if (first != std::string::npos && line.compare(first, 8, "ALBEDO =") == 0) {
+				break;
+			}
+			prefix += line;
+			prefix += '\n';
+		}
+		const std::string renamed = replace_tokens(rename_receiver_tokens(prefix), receiver_fragment_inputs());
+		fragment_out = fragment_begin + renamed +
+				"\tfloat decal_receiver_smoothness = clamp(rcv_o0.w, 0.0, 1.0);\n"
+				"\tfloat decal_receiver_specular = max(rcv_o1.w * rcv_o1.w, 0.0);\n"
+				"\tvec3 decal_receiver_albedo = rcv_o1.xyz * rcv_o1.xyz;\n" +
+				fragment_end;
+	}
+	std::string out = p_decal_code;
+	out.replace(out.find(decl_marker), decl_marker.size(), decls);
+	out.replace(out.find(vertex_marker), vertex_marker.size(), vertex_out);
+	const size_t begin = out.find(fragment_begin);
+	const size_t end = out.find(fragment_end, begin);
+	if (begin == std::string::npos || end == std::string::npos) {
+		return p_decal_code;
+	}
+	out.replace(begin, end + fragment_end.size() - begin, fragment_out);
+	return out;
+}
+
 core::Result<TerrainMaterial> placed_decal_material(
 		const SceneWaterShader &p_shader, const LookEnvState &p_look, uint8_t p_sorting_priority) {
 	std::string refused;
@@ -352,10 +671,10 @@ core::Result<TerrainMaterial> placed_decal_material(
 		const ShaderSolution &solution = p_shader.solutions[i];
 		const DecalBlend blend = DecalBlend(solution.blend_mode);
 		std::string why;
-		// SOURCE: notes R17-MT-decals D7 and its checker: these modes keep the albedo target or multiply it, which a
-		// forward draw over the lit surface cannot express.
-		if (blend == DecalBlend::Additive || blend == DecalBlend::Multiply || blend == DecalBlend::LerpNormal ||
-				blend == DecalBlend::LerpNormalMultiplyDiffuse || solution.blend_mode > 8 || solution.blend_mode == 3) {
+		// SOURCE: notes R17-MT-decals D7 and its checker: additive, multiplicative and the undefined mode 3 stay out.
+		// Modes 0, 4, 5, 6, 7 and 8 translate as placed-decal blend modes.
+		if (solution.blend_mode == 1 || solution.blend_mode == 2 || solution.blend_mode == 3 ||
+				solution.blend_mode > 8) {
 			why = "blend mode " + std::to_string(solution.blend_mode);
 		} else {
 			SolutionBinding binding;
@@ -369,9 +688,11 @@ core::Result<TerrainMaterial> placed_decal_material(
 			// normal target alone.
 			binding.decal_writes_normal = blend != DecalBlend::LerpDiffuse && blend != DecalBlend::LerpDiffuseNoSpec;
 			binding.decal_surface_light = true;
+			binding.decal_blend_mode = solution.blend_mode;
 			binding.shader_defaults = true;
 			core::Result<TerrainMaterial> m = terrain_solution_material(p_shader, solution, p_look, binding);
 			if (m) {
+				m->decal_blend = solution.blend_mode;
 				return m;
 			}
 			why = m.error().message;

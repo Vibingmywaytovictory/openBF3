@@ -91,6 +91,7 @@ core::Result<TerrainMaterial> terrain_solution_material(const SceneWaterShader &
 	request.decal_on_terrain = p_binding.decal_on_terrain;
 	request.decal_writes_normal = p_binding.decal_writes_normal;
 	request.decal_surface_light = p_binding.decal_surface_light;
+	request.decal_blend_mode = p_binding.decal_blend_mode;
 	request.double_sided = (p_solution.flags & 1u) != 0;
 	request.srgb = [&](uint32_t p_reg) {
 		const auto b = std::find_if(
