@@ -1115,6 +1115,9 @@ void LevelUpload::create_instances(double p_deadline_us) {
 		pending_terrains_.pop_front();
 		const RID inst = rs->instance_create2(terrain_meshes_[t], scenario_);
 		rs->instance_set_transform(inst, instance_transform(plan.terrains[t].transform));
+		// SOURCE: notes R17-VG-casters S4 and data: VisualTerrainSettings.CastShadowsEnable defaults off, so the
+		// terrain heightfield does not cast sun shadows.
+		rs->instance_geometry_set_cast_shadows_setting(inst, RenderingServer::SHADOW_CASTING_SETTING_OFF);
 		add_world_bounds(terrain_bounds_[t], instance_transform(plan.terrains[t].transform));
 		instances_.push_back(inst);
 		++made;

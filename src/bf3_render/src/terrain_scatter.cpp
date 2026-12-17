@@ -269,6 +269,8 @@ core::Result<std::shared_ptr<const TerrainScatter>> TerrainScatter::build(
 		type.candidates = uint32_t(std::clamp(std::round(double(type.density) * area), 0.0, cap));
 		type.footprint = type.candidates > 0 ? float(std::sqrt(area / double(type.candidates))) : 0.0f;
 		type.upright = source.data.record[kUprightByte] != 0;
+		type.casts_shadow = source.data.casts_shadow;
+		type.shadow_distance = source.data.shadow_distance;
 		out->types_.push_back(type);
 		if (type.mesh >= 0 && type.candidates > 0 && type.layer < out->masks_.layers() &&
 				std::find(out->levels_.begin(), out->levels_.end(), type.tree_level) == out->levels_.end()) {
@@ -277,6 +279,10 @@ core::Result<std::shared_ptr<const TerrainScatter>> TerrainScatter::build(
 	}
 	std::sort(out->levels_.begin(), out->levels_.end());
 	return std::shared_ptr<const TerrainScatter>(std::move(out));
+}
+
+bool scatter_type_casts_shadow(const ScatterType &p_type, float p_cell_distance) {
+	return p_type.casts_shadow && p_cell_distance <= p_type.shadow_distance;
 }
 
 float TerrainScatter::cell_size(uint8_t p_level) const {

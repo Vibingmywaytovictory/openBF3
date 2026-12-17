@@ -121,7 +121,7 @@ void TerrainScatterDraw::free_all() {
 	reported_ = true;
 }
 
-void TerrainScatterDraw::upload(Cell &r_cell, const Result &p_result) {
+void TerrainScatterDraw::upload(Cell &r_cell, const Result &p_result, float p_cell_distance) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	for (const render::ScatterBatch &batch : p_result.batches) {
 		const render::ScatterType &type = scatter_->types()[batch.type];
@@ -149,13 +149,16 @@ void TerrainScatterDraw::upload(Cell &r_cell, const Result &p_result) {
 		rs->multimesh_set_buffer(multimesh, buffer);
 		const RID instance = rs->instance_create2(multimesh, scenario_);
 		rs->instance_set_transform(instance, terrain_);
-		// STAND-IN: no type casts a shadow; notes R5-VG2 B5 draw types with record byte 61 set into the shadow pass within
-		// their bytes 62..65 distance. Settle: VisualTerrainSettings.MeshScatteringCastShadowsEnable's value found.
-		rs->instance_geometry_set_cast_shadows_setting(instance, RenderingServer::SHADOW_CASTING_SETTING_OFF);
+		// INFERRED: a casting scatter mesh casts the sun's shadow from both faces. Settle: the shadow pass's cull mode
+		// (notes R17-VG-casters S6, not found).
+		const bool casts = render::scatter_type_casts_shadow(type, p_cell_distance);
+		rs->instance_geometry_set_cast_shadows_setting(instance,
+				casts ? RenderingServer::SHADOW_CASTING_SETTING_DOUBLE_SIDED : RenderingServer::SHADOW_CASTING_SETTING_OFF);
 		rs->instance_set_visible(instance, r_cell.visible);
 		r_cell.multimeshes.push_back(multimesh);
 		r_cell.instances.push_back(instance);
-		r_cell.types.push_back(Cell::TypeCount{ batch.type, uint32_t(batch.instances.size()), batch.coverage, tilted });
+		r_cell.types.push_back(Cell::TypeCount{ batch.type, uint32_t(batch.instances.size()), batch.coverage, tilted,
+				instance, casts });
 		++stats_.multimeshes;
 		stats_.instances += batch.instances.size();
 	}
@@ -236,6 +239,22 @@ void TerrainScatterDraw::update(const Vector3 &p_camera, double p_budget_ms) {
 				rs->instance_set_visible(rid, want);
 			}
 		}
+		// INFERRED: R5-VG2 B5's cell distance value is the camera's distance to the cell rect, as the note names
+		// the value without its formula (B3). Settle: the scattering-tree cell distance code.
+		const float cell_distance = rect_distance(scatter_->cell_rect(cell.id), local.x, local.z);
+		for (Cell::TypeCount &t : cell.types) {
+			if (!t.instance.is_valid() || t.type >= scatter_->types().size()) {
+				continue;
+			}
+			const bool casts = render::scatter_type_casts_shadow(scatter_->types()[t.type], cell_distance);
+			if (t.casts_shadow == casts) {
+				continue;
+			}
+			rs->instance_geometry_set_cast_shadows_setting(t.instance,
+					casts ? RenderingServer::SHADOW_CASTING_SETTING_DOUBLE_SIDED
+						  : RenderingServer::SHADOW_CASTING_SETTING_OFF);
+			t.casts_shadow = casts;
+		}
 		++it;
 	}
 	while (!uploads_.empty() && (seconds_now() - start) * 1000.0 < p_budget_ms) {
@@ -245,7 +264,9 @@ void TerrainScatterDraw::update(const Vector3 &p_camera, double p_budget_ms) {
 		if (found == cells_.end() || found->second.ready) {
 			continue;
 		}
-		upload(found->second, result);
+		const float cell_distance =
+				rect_distance(scatter_->cell_rect(result.id), local.x, local.z);
+		upload(found->second, result, cell_distance);
 	}
 	stats_.upload_seconds += seconds_now() - start;
 	uint64_t pending = uploads_.size();

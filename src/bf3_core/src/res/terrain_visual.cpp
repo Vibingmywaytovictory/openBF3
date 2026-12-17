@@ -15,6 +15,9 @@ constexpr size_t kMaxMeshName = 512;
 constexpr size_t kDensityAt = 4;
 constexpr size_t kScaleAt = 21;
 constexpr size_t kTreeLevelAt = 53;
+// SOURCE: notes R5-VG2 B5 and C: record byte 61 is the shadow-pass bool, bytes 62..65 the shadow distance float.
+constexpr size_t kCastsShadowAt = 61;
+constexpr size_t kShadowDistanceAt = 62;
 
 float record_float(const std::array<uint8_t, kTerrainScatterRecordBytes> &p_record, size_t p_at) {
 	float f;
@@ -80,6 +83,8 @@ ResError TerrainVisual::parse(Bytes p_res, TerrainVisual &r_visual) {
 			type.scale_min = { record_float(type.record, kScaleAt), record_float(type.record, kScaleAt + 4) };
 			type.scale_max = { record_float(type.record, kScaleAt + 8), record_float(type.record, kScaleAt + 12) };
 			type.tree_level = type.record[kTreeLevelAt];
+			type.casts_shadow = type.record[kCastsShadowAt] != 0;
+			type.shadow_distance = record_float(type.record, kShadowDistanceAt);
 			if (!positive(type.density) || !positive(type.scale_min[0]) || !positive(type.scale_min[1]) ||
 					!(type.scale_max[0] >= type.scale_min[0]) || !(type.scale_max[1] >= type.scale_min[1]) ||
 					!std::isfinite(type.scale_max[0]) || !std::isfinite(type.scale_max[1])) {

@@ -77,12 +77,14 @@ private:
 			uint32_t instances = 0;
 			double coverage = 0.0;
 			uint32_t tilted = 0;
+			godot::RID instance;
+			bool casts_shadow = false;
 		};
 		std::vector<TypeCount> types;
 		bf3::render::ScatterCellStats stats;
 	};
 
-	void upload(Cell &r_cell, const Result &p_result);
+	void upload(Cell &r_cell, const Result &p_result, float p_cell_distance);
 	void release(Cell &r_cell);
 	void report(const godot::Vector3 &p_local);
 

@@ -147,7 +147,13 @@ struct ScatterType {
 	uint32_t candidates = 0;
 	float footprint = 0.0f;
 	bool upright = false;
+	bool casts_shadow = false;
+	float shadow_distance = 0.0f;
 };
+
+// SOURCE: notes R5-VG2 B5, checker-confirmed: a type draws into the shadow pass only when record byte 61 is set and
+// the cell's distance value is within its shadow-distance float (record bytes 62..65).
+bool scatter_type_casts_shadow(const ScatterType &p_type, float p_cell_distance);
 
 struct ScatterInstance {
 	std::array<float, 3> position{};

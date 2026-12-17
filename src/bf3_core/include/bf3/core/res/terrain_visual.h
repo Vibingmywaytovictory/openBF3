@@ -29,8 +29,11 @@ struct TerrainScatterType {
 	std::array<float, 2> scale_min{};
 	std::array<float, 2> scale_max{};
 	uint8_t tree_level = 0;
-	// STAND-IN: the record's other fields stay unread, R5-VG2 C's wind amount @49, shadow flag and distance @61 and @62,
-	// billboard @67 and instance data mode @68 among them. Settle: read those fields into the scatter.
+	// SOURCE: notes R5-VG2 B5 and C: record byte 61 is the shadow-pass flag and bytes 62..65 its distance in metres.
+	bool casts_shadow = false;
+	float shadow_distance = 0.0f;
+	// STAND-IN: the record's other fields stay unread, R5-VG2 C's wind amount @49, billboard @67 and instance data mode
+	// @68 among them. Settle: read those fields into the scatter.
 	std::array<uint8_t, kTerrainScatterRecordBytes> record{};
 };
 

@@ -59,6 +59,8 @@ std::vector<uint8_t> visual_with_one_type() {
 	put_float(record, 29, 1.0f);
 	put_float(record, 33, 1.5f);
 	record[53] = 7;
+	record[61] = 1;
+	put_float(record, 62, 12.5f);
 	out.insert(out.end(), record.begin(), record.end());
 	append_text(out, "Levels/T/Terrain.StreamingTree");
 	return out;
@@ -231,6 +233,9 @@ TEST_SUITE("render-scatter-unit") {
 		CHECK(type.scale_min == std::array<float, 2>{ 0.2f, 0.3f });
 		CHECK(type.scale_max == std::array<float, 2>{ 1.0f, 1.5f });
 		CHECK(type.tree_level == 7);
+		// SOURCE: notes R5-VG2 B5 and C: record byte 61 is the shadow-pass bool and bytes 62..65 its distance in metres.
+		CHECK(type.casts_shadow);
+		CHECK(type.shadow_distance == 12.5f);
 		CHECK(visual.streaming_tree == "Levels/T/Terrain.StreamingTree");
 		CHECK(core::res::terrain_visual_name("Levels/T/Terrain") == "levels/t/terrain.visual");
 		for (size_t len = 0; len < bytes.size(); ++len) {
@@ -254,6 +259,20 @@ TEST_SUITE("render-scatter-unit") {
 		CHECK_FALSE(terrain_scatter_combo("levels/a/t__1m_5m__maskscale2d__0", "levels/a/t").has_value());
 		CHECK_FALSE(terrain_scatter_combo("levels/a/t__1ms_1m__maskscale2d__0", "levels/a/t").has_value());
 		CHECK_FALSE(terrain_scatter_combo("levels/b/t__1ms__maskscale2d__0", "levels/a/t").has_value());
+	}
+
+	TEST_CASE("scatter: only a byte-61 type casts inside its shadow distance") {
+		// SOURCE: notes R5-VG2 B5, checker-confirmed: a type draws into the shadow pass only when record byte 61 is
+		// set and the cell's distance value is <= the type's shadow-distance float (record bytes 62..65).
+		ScatterType type;
+		CHECK_FALSE(scatter_type_casts_shadow(type, 0.0f));
+		type.casts_shadow = true;
+		type.shadow_distance = 5.0f;
+		CHECK(scatter_type_casts_shadow(type, 0.0f));
+		CHECK(scatter_type_casts_shadow(type, 5.0f));
+		CHECK_FALSE(scatter_type_casts_shadow(type, 5.01f));
+		type.casts_shadow = false;
+		CHECK_FALSE(scatter_type_casts_shadow(type, 1.0f));
 	}
 
 	TEST_CASE("scatter: the mask field reads a record's tile at the data's texel centres and a full record as 255") {
@@ -495,6 +514,30 @@ TEST_SUITE("render-scatter") {
 		CHECK(scatter.masks().coverage(4, -12.3f, 51.7f) == doctest::Approx(220.0).epsilon(0.02));
 		CHECK(scatter.masks().coverage(5, 500.0f, 200.0f) == 255.0f);
 
+		// SOURCE: notes R5-VG2 B5, C and its MP_007 examples: grass, flowers, small rocks and billboard trees have
+		// byte 61 clear; dead branches cast within 5 m, medium rocks and one bush01 within 10 m.
+		size_t casting = 0;
+		for (const ScatterType &type : scatter.types()) {
+			const std::string &mesh = plan.types[type.source].data.mesh;
+			CAPTURE(mesh);
+			if (mesh.find("deadbranch") != std::string::npos) {
+				CHECK(type.casts_shadow);
+				CHECK(type.shadow_distance == doctest::Approx(5.0f));
+			} else if (mesh.find("rocksmedium") != std::string::npos) {
+				CHECK(type.casts_shadow);
+				CHECK(type.shadow_distance == doctest::Approx(10.0f));
+			} else if (mesh.find("billboardtree") != std::string::npos) {
+				CHECK_FALSE(type.casts_shadow);
+				CHECK(type.shadow_distance == doctest::Approx(30.0f));
+			}
+			if (mesh.find("moorlandgrass") != std::string::npos || mesh.find("flower") != std::string::npos ||
+					mesh.find("rockssmall") != std::string::npos) {
+				CHECK_FALSE(type.casts_shadow);
+			}
+			casting += type.casts_shadow ? 1 : 0;
+		}
+		CHECK(casting == 6);
+
 		const std::array<float, 2> places[] = { { -236.9f, -87.7f }, { -12.3f, 51.7f }, { -383.1f, 245.3f },
 			{ 500.0f, 200.0f } };
 		std::vector<uint64_t> instances(scatter.types().size(), 0);
@@ -551,11 +594,12 @@ TEST_SUITE("render-scatter") {
 		size_t covered = 0, drawn = 0;
 		for (size_t t = 0; t < instances.size(); ++t) {
 			const ScatterType &type = scatter.types()[t];
-			std::printf("  scatter type %2zu layer %u level %2u %-34s density %-7g candidates %6u: mask sum %9.1f, "
-						"%7llu instances\n",
+			std::printf("  scatter type %2zu layer %u level %2u %-34s density %-7g candidates %6u casts %d distance "
+						"%-5g: mask sum %9.1f, %7llu instances\n",
 					t, unsigned(type.layer), unsigned(type.tree_level),
 					plan.types[type.source].data.mesh.substr(plan.types[type.source].data.mesh.rfind('/') + 1).c_str(),
-					double(type.density), type.candidates, coverage[t], static_cast<unsigned long long>(instances[t]));
+					double(type.density), type.candidates, type.casts_shadow ? 1 : 0, double(type.shadow_distance),
+					coverage[t], static_cast<unsigned long long>(instances[t]));
 			CAPTURE(t);
 			if (coverage[t] >= 8.0) {
 				++covered;
