@@ -145,6 +145,23 @@ float fx_soft_fade_distance(float p_size_x, float p_size_y, float p_multiplier) 
 	return size_term / (2.0f * std::fmax(s, 1.0e-4f));
 }
 
+// SOURCE: notes R18-GD-smoke E1 and its checker C5: s is 1 + SoftParticlesFadeDistanceMultiplier, squared when above 1.
+// A zero multiplier is the neutral baseline s of 1.
+float fx_soft_particle_scale(float p_multiplier) {
+	const double f = std::isfinite(p_multiplier) ? double(p_multiplier) : 0.0;
+	double s = 1.0 + f;
+	if (s > 1.0) {
+		s = s * s;
+	}
+	return float(s);
+}
+
+// SOURCE: notes R18-GD-smoke E2 and its checker C5: stream world-position .w = 2s / max(0.5 (sx + sy), 1e-4).
+float fx_soft_particle_stream_w(float p_scale, float p_size_x, float p_size_y) {
+	const float size_term = 0.5f * (p_size_x + p_size_y);
+	return float(2.0 * double(p_scale) / double(std::max(size_term, 1e-4f)));
+}
+
 FxViewAxes fx_view_axes(const Vec3 &p_forward) {
 	FxViewAxes axes;
 	const Vec3 forward = normalized(p_forward, Vec3{ 0, 0, 1 });
@@ -348,7 +365,7 @@ void RenderPrep::prepare(const FxWorld &p_world, const FxView &p_view, const Emi
 		row.flipbook[0] = float(std::max<uint16_t>(1, e.texture.frame_count));
 		row.flipbook[1] = float(std::clamp<uint16_t>(e.texture.frame_columns, 1, std::max<uint16_t>(1, e.texture.frame_count)));
 		row.flipbook[2] = e.params.alpha_exponent;
-		row.flipbook[3] = e.tmpl.soft_particles_fade;
+		row.flipbook[3] = fx_soft_particle_scale(e.tmpl.soft_particles_fade);
 		if (r.normal != nullptr) {
 			row.normal_rect[0] = r.normal->min_uv.x;
 			row.normal_rect[1] = r.normal->min_uv.y;

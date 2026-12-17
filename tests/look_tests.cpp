@@ -926,6 +926,8 @@ TEST_SUITE("render-look-unit") {
 		high.priority = kLogicEnvironmentKey + 5;
 		high.state.correction = true;
 		high.state.brightness = { 1.1f, 1.0f, 1.0f };
+		high.state.tonemap = true;
+		high.state.middle_gray = 0.7f;
 		LookLogicEnvironment low;
 		low.name = "levels/x/ve_low";
 		low.priority = kLogicEnvironmentKey + 1;
@@ -941,7 +943,11 @@ TEST_SUITE("render-look-unit") {
 		env.logic = { high, low };
 		const LookLogicWeight both[] = { { 0, 1.0f }, { 1, 1.0f } };
 		const LookLogicWeight twice[] = { { 1, 0.5f }, { 1, 0.5f } };
-		CHECK(look_frame(env, { 0, 0, 0 }, both).lut == high.state.lut);
+		const LookFrame both_frame = look_frame(env, { 0, 0, 0 }, both);
+		CHECK(both_frame.lut == high.state.lut);
+		CHECK(near(both_frame.middle_gray, 0.7f));
+		REQUIRE(both_frame.lut >= 0);
+		CHECK(size_t(both_frame.lut) < env.luts.size());
 		CHECK(near(look_frame(env, { 0, 0, 0 }, twice).middle_gray, 0.9f));
 	}
 
@@ -978,7 +984,8 @@ TEST_SUITE("render-look-unit") {
 		CHECK(near(look_frame(env, { 0, 0, 0 }, {}, {}, live).middle_gray, 0.8f));
 	}
 
-	// SOURCE: notes R17-VE-blend R4 c: the grading LUT is taken from every visible VE, so any positive weight swaps it.
+	// SOURCE: notes R18-VE-effectve R2, R8 and the checker: a visible effect VE blends its floats by its weight; outside
+	// CullDistance (d > CullDistance) or past Lifetime (t > 1) it contributes nothing.
 	TEST_CASE("render.look.unit: an effect-spawned environment outside CullDistance or past Lifetime gives no grading swap") {
 		fx::EffectComponentDef c;
 		c.kind = fx::ComponentKind::VisualEnvironment;
@@ -989,6 +996,9 @@ TEST_SUITE("render-look-unit") {
 		c.cull_angle_curve = { 0, 0, 0, 1 };
 		LookEnvironment env;
 		env.base.correction = true;
+		env.base.brightness = { 1.0f, 1.0f, 1.0f };
+		env.base.lut = look_lut_index(env, env.base);
+		CHECK(env.base.lut == 0);
 		env.base.tonemap = true;
 		env.base.middle_gray = 0.2f;
 		env.grade_cubes["levels/x/cube_effect"] =
@@ -1002,6 +1012,7 @@ TEST_SUITE("render-look-unit") {
 		effect.state.correction = true;
 		effect.state.grading_enable = true;
 		effect.state.grade_cube = "levels/x/cube_effect";
+		effect.state.brightness = { 0.5f, 0.5f, 0.5f };
 		effect.state.lut = look_lut_index(env, effect.state);
 		REQUIRE(effect.state.lut >= 0);
 		CHECK(effect.state.lut != env.base.lut);
@@ -1019,14 +1030,25 @@ TEST_SUITE("render-look-unit") {
 		};
 		const std::vector<LookLogicWeight> near_w = weights({ 0, 0, 5 }, 0.0f);
 		REQUIRE(near_w.size() == 1);
+		const LookEnvState near_state = look_state(env, { 0, 0, 0 }, {}, {}, near_w);
 		const LookFrame near_frame = look_frame(env, { 0, 0, 0 }, {}, {}, near_w);
-		CHECK(near_frame.lut == effect.state.lut);
-		const std::vector<LookLogicWeight> far_w = weights({ 0, 0, 10 }, 0.0f);
+		CHECK(near_frame.lut != env.base.lut);
+		REQUIRE(near_frame.lut >= 0);
+		REQUIRE(size_t(near_frame.lut) < env.luts.size());
+		const LookVec3 near_probe{ 16.5f / float(kGradeLutSide), 16.5f / float(kGradeLutSide),
+			16.5f / float(kGradeLutSide) };
+		const LookVec3 near_want = look_grade_state(env, near_state, near_probe);
+		const size_t near_at = ((size_t(16) * kGradeLutSide + 16) * kGradeLutSide + 16) * 4;
+		for (size_t k = 0; k < 3; ++k) {
+			const uint8_t byte = env.luts[size_t(near_frame.lut)][near_at + k];
+			CHECK(std::abs(int(byte) - int(std::lround(std::clamp(near_want[k], 0.0f, 1.0f) * 255.0f))) <= 1);
+		}
+		const std::vector<LookLogicWeight> far_w = weights({ 0, 0, 10.01f }, 0.0f);
 		CHECK(far_w.empty());
 		const LookFrame far_frame = look_frame(env, { 0, 0, 0 }, {}, {}, far_w);
 		CHECK(far_frame.lut == env.base.lut);
 		CHECK(near(far_frame.middle_gray, 0.2f));
-		const std::vector<LookLogicWeight> expired_w = weights({ 0, 0, 5 }, 1.0f);
+		const std::vector<LookLogicWeight> expired_w = weights({ 0, 0, 5 }, 1.01f);
 		CHECK(expired_w.empty());
 		const LookFrame expired_frame = look_frame(env, { 0, 0, 0 }, {}, {}, expired_w);
 		CHECK(expired_frame.lut == env.base.lut);
@@ -1356,8 +1378,8 @@ TEST_SUITE("render-look-unit") {
 		CHECK(near(look_frame_of(high).sun_direction[2], look_frame_of(top).sun_direction[2]));
 	}
 
-	// SOURCE: notes R17-VE-blend R4 c and its checker: ColorCorrection's Brightness, Contrast and Saturation are floats
-	// and lerp by weight; the grading texture is not blended and comes only from a VE with ColorGradingEnable set.
+	// SOURCE: notes R18-VE-effectve R8 and its checker: ColorCorrection's Brightness, Contrast and Saturation lerp by
+	// weight; Enable, ColorGradingEnable and ColorGradingTexture take the VE's value; grading pairs blend by weight.
 	TEST_CASE("render.look.unit: color correction lerps its floats and takes the grading texture only when enabled") {
 		const size_t n = kGradeLutSide;
 		const auto cube_of = [&](uint8_t p_add) {
@@ -1382,6 +1404,7 @@ TEST_SUITE("render-look-unit") {
 		env.base.saturation = { 1.0f, 0.5f, 0.25f };
 		env.base.grading_enable = true;
 		env.base.grade_cube = "levels/x/cube_night";
+		env.base.grade_pairs = { LookGradePair{ 1.0f, "levels/x/cube_night" } };
 		env.grade_cubes["levels/x/cube_night"] = cube_of(0);
 		env.base.lut = look_lut_index(env, env.base);
 		CHECK(env.base.lut == 0);
@@ -1402,13 +1425,15 @@ TEST_SUITE("render-look-unit") {
 		CHECK(near(half.brightness[2], 0.4f));
 		CHECK(near(half.contrast[0], 0.95f));
 		CHECK(near(half.saturation[0], 1.0f));
-		CHECK(half.grade_cube == "levels/x/cube_night");
+		CHECK(half.grade_cube.empty());
+		REQUIRE(half.grade_pairs.size() == 1);
+		CHECK(half.grade_pairs[0].cube == "levels/x/cube_night");
 		const LookFrame half_frame = look_frame(env, { 2.0f, 0.0f, 0.0f });
 		REQUIRE(half_frame.lut >= 0);
 		CHECK(half_frame.lut != env.base.lut);
 		REQUIRE(size_t(half_frame.lut) < env.luts.size());
 		const LookVec3 display{ (15.5f) / float(n), (7.5f) / float(n), (23.5f) / float(n) };
-		const LookVec3 want = look_grade(half, env.grade_cubes.at("levels/x/cube_night"), display);
+		const LookVec3 want = look_grade_state(env, half, display);
 		const size_t cell = ((23 * n + 7) * n + 15) * 4;
 		for (size_t k = 0; k < 3; ++k) {
 			const uint8_t byte = env.luts[size_t(half_frame.lut)][cell + k];
@@ -1422,11 +1447,15 @@ TEST_SUITE("render-look-unit") {
 		REQUIRE(lit.correction);
 		CHECK(near(lit.brightness[0], 0.6f));
 		CHECK(lit.grade_cube == "levels/x/cube_fire");
+		REQUIRE(lit.grade_pairs.size() == 2);
+		CHECK(lit.grade_pairs[0].cube == "levels/x/cube_night");
+		CHECK(near(lit.grade_pairs[1].weight, 0.5f));
+		CHECK(lit.grade_pairs[1].cube == "levels/x/cube_fire");
 		const LookFrame lit_frame = look_frame(env, { 2.0f, 0.0f, 0.0f });
 		REQUIRE(lit_frame.lut >= 0);
 		REQUIRE(size_t(lit_frame.lut) < env.luts.size());
 		CHECK(lit_frame.lut != half_frame.lut);
-		const LookVec3 lit_want = look_grade(lit, env.grade_cubes.at("levels/x/cube_fire"), display);
+		const LookVec3 lit_want = look_grade_state(env, lit, display);
 		for (size_t k = 0; k < 3; ++k) {
 			const uint8_t byte = env.luts[size_t(lit_frame.lut)][cell + k];
 			CHECK(std::abs(int(byte) - int(std::lround(std::clamp(lit_want[k], 0.0f, 1.0f) * 255.0f))) <= 1);
@@ -1438,7 +1467,9 @@ TEST_SUITE("render-look-unit") {
 		fire.state.saturation = env.base.saturation;
 		env.areas = { fire };
 		const LookEnvState same = look_state(env, { 2.0f, 0.0f, 0.0f });
-		CHECK(same.grade_cube == env.base.grade_cube);
+		CHECK(same.grade_cube.empty());
+		REQUIRE(same.grade_pairs.size() == 1);
+		CHECK(same.grade_pairs[0].cube == "levels/x/cube_night");
 		CHECK(look_frame(env, { 2.0f, 0.0f, 0.0f }).lut == env.base.lut);
 	}
 
@@ -1464,6 +1495,7 @@ TEST_SUITE("render-look-unit") {
 		env.base.saturation = { 0.85f, 0.85f, 0.85f };
 		env.base.grading_enable = true;
 		env.base.grade_cube = forest;
+		env.base.grade_pairs = { LookGradePair{ 1.0f, forest } };
 		env.grade_cubes.emplace(forest, identity);
 		env.base.lut = look_lut_index(env, env.base);
 		CHECK(env.base.lut == 0);
@@ -1500,8 +1532,13 @@ TEST_SUITE("render-look-unit") {
 		CHECK(near(full_state.brightness[1], 0.521f));
 		CHECK(near(full_state.contrast[0], 1.5f));
 		CHECK(near(full_state.saturation[0], 1.25f));
-		// SOURCE: notes R17-VE-blend R4 c: the grading texture is not blended and a gated VE keeps the previous cube.
-		CHECK(full_state.grade_cube == forest);
+		// SOURCE: notes R18-VE-effectve R8 and its checker: the fire VE takes the CC fields (grading disabled, no
+		// texture) while the base VE's grading pair stays in the weighted blend list.
+		CHECK(full_state.grade_cube.empty());
+		CHECK(!full_state.grading_enable);
+		REQUIRE(full_state.grade_pairs.size() == 1);
+		CHECK(full_state.grade_pairs[0].cube == forest);
+		CHECK(near(full_state.grade_pairs[0].weight, 1.0f));
 		CHECK(near(state_at(0.25f).brightness[1], 1.0f + (0.521f - 1.0f) * 0.25f));
 		CHECK(near(state_at(0.5f).contrast[0], 1.25f));
 		CHECK(near(state_at(0.5f).saturation[0], 0.85f + (1.25f - 0.85f) * 0.5f));
@@ -1511,7 +1548,7 @@ TEST_SUITE("render-look-unit") {
 		for (const float w : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f }) {
 			const LookFrame f = frame_at(w);
 			const LookEnvState st = state_at(w);
-			const LookVec3 expected = look_grade(st, identity, probe);
+			const LookVec3 expected = look_grade_state(env, st, probe);
 			for (size_t k = 0; k < 3; ++k) {
 				const int got = value_at(f, k);
 				CHECK(std::abs(got - int(std::lround(expected[k] * 255.0f))) <= 1);
@@ -1542,7 +1579,8 @@ TEST_SUITE("render-look-unit") {
 				[((size_t(16) * n + size_t(16)) * n + size_t(16)) * 4 + 1]);
 		CHECK(bare_green < int(std::lround((16.5f / 32.0f) * 255.0f)));
 		CHECK(bare_green > value_at(full_frame, 1));
-		// SOURCE: notes R17-VE-blend R4 c: a grading-enabled VE's cube is taken whole, over the lerped floats.
+		// SOURCE: notes R18-VE-effectve R8 and its checker: a grading-enabled VE at fractional weight appends its pair,
+		// so the cube blends with the base VE's cube by quantised weight instead of snapping whole.
 		std::vector<uint8_t> shifted(n * n * n * 4);
 		for (size_t i = 0; i < n * n * n; ++i) {
 			shifted[i * 4 + 0] = uint8_t((i % 240) + 10);
@@ -1557,18 +1595,20 @@ TEST_SUITE("render-look-unit") {
 		const LookLogicWeight half_effect[] = { { 0, 0.5f } };
 		const LookEnvState cube_state = look_state(env, { 0, 0, 0 }, {}, {}, half_effect);
 		CHECK(cube_state.grade_cube == "levels/x/cube_fire");
+		REQUIRE(cube_state.grade_pairs.size() == 2);
+		CHECK(near(cube_state.grade_pairs[1].weight, 0.5f));
 		const LookFrame cube_frame = frame_at(0.5f);
 		REQUIRE(cube_frame.lut >= 0);
 		REQUIRE(size_t(cube_frame.lut) < env.luts.size());
-		const LookVec3 cube_want = look_grade(cube_state, env.grade_cubes.at("levels/x/cube_fire"), probe);
+		const LookVec3 cube_want = look_grade_state(env, cube_state, probe);
 		for (size_t k = 0; k < 3; ++k) {
 			const int got = value_at(cube_frame, k);
 			CHECK(std::abs(got - int(std::lround(cube_want[k] * 255.0f))) <= 1);
 		}
 	}
 
-	// WHY: notes R17-VE-blend R4 c lerps the floats, so an exact float key would build a new 32^3 LUT every frame
-	// of a fire fade; the 1/64 key reuses LUTs within a step and the 64-slot cache evicts LRU beyond that.
+	// WHY: notes R17-VE-blend R4 c lerps floats and R18-VE-effectve R8 quantises pairs, so the 1/64 float key plus
+	// round(w*256) pair key reuses LUTs within a step and the 64-slot cache evicts LRU beyond that.
 	TEST_CASE("render.look.unit: a fire fade caches its blended LUTs in 1/64 steps and reuses them") {
 		const std::string forest = "levels/mp_007/lighting/colorcube_linear_forest";
 		LookEnvironment env;
@@ -1576,6 +1616,7 @@ TEST_SUITE("render-look-unit") {
 		env.base.saturation = { 0.85f, 0.85f, 0.85f };
 		env.base.grading_enable = true;
 		env.base.grade_cube = forest;
+		env.base.grade_pairs = { LookGradePair{ 1.0f, forest } };
 		env.grade_cubes.emplace(forest, std::vector<uint8_t>(kGradeLutSide * kGradeLutSide * kGradeLutSide * 4, 128));
 		env.base.lut = look_lut_index(env, env.base);
 		LookEffectEnvironment fire;
@@ -1917,6 +1958,117 @@ TEST_SUITE("render-look-unit") {
 		CHECK(keys.size() > kLookLutCacheCap);
 		CHECK(env.luts.size() == kLookLutCacheCap);
 		CHECK(env.lut_evictions > 0);
+	}
+
+	// SOURCE: notes R18-VE-effectve R8 and its checker: up to 8 (w, texture) pairs in blend order, cleared by a
+	// grading-enabled VE with no texture or w 1.0; cubes blend by weight round(w * 256), empty list is default.
+	TEST_CASE("render.look.unit: grading-enabled VEs blend their cubes by quantised weight and clear on w 1 or no texture") {
+		const size_t n = kGradeLutSide;
+		const auto solid_cube = [&](int p_r, int p_g, int p_b) {
+			std::vector<uint8_t> cube(n * n * n * 4);
+			for (size_t i = 0; i < n * n * n; ++i) {
+				cube[i * 4 + 0] = uint8_t(p_r);
+				cube[i * 4 + 1] = uint8_t(p_g);
+				cube[i * 4 + 2] = uint8_t(p_b);
+				cube[i * 4 + 3] = 255;
+			}
+			return cube;
+		};
+		LookEnvironment env;
+		env.base.correction = true;
+		env.base.grading_enable = true;
+		env.base.grade_cube = "levels/x/cube_base";
+		env.base.grade_pairs = { LookGradePair{ 1.0f, "levels/x/cube_base" } };
+		env.grade_cubes["levels/x/cube_base"] = solid_cube(10, 20, 30);
+		env.grade_cubes["levels/x/cube_a"] = solid_cube(240, 30, 60);
+		env.grade_cubes["levels/x/cube_b"] = solid_cube(20, 220, 100);
+		env.base.lut = look_lut_index(env, env.base);
+		REQUIRE(env.base.lut == 0);
+		const size_t cell = ((size_t(10) * n + size_t(12)) * n + size_t(14)) * 4;
+		const LookVec3 probe{ 14.5f / float(n), 12.5f / float(n), 10.5f / float(n) };
+		const auto bytes_of = [&](int32_t p_lut) {
+			std::array<int, 3> out{};
+			for (size_t k = 0; k < 3; ++k) {
+				out[k] = int(env.luts[size_t(p_lut)][cell + k]);
+			}
+			return out;
+		};
+		const auto close_bytes = [](const std::array<int, 3> &p_got, const LookVec3 &p_want) {
+			for (size_t k = 0; k < 3; ++k) {
+				CHECK(std::abs(p_got[k] - int(std::lround(std::clamp(p_want[k], 0.0f, 1.0f) * 255.0f))) <= 1);
+			}
+		};
+		const LookVec3 cube_base{ 10.0f / 255.0f, 20.0f / 255.0f, 30.0f / 255.0f };
+		const LookVec3 cube_a{ 240.0f / 255.0f, 30.0f / 255.0f, 60.0f / 255.0f };
+		const LookVec3 cube_b{ 20.0f / 255.0f, 220.0f / 255.0f, 100.0f / 255.0f };
+		close_bytes(bytes_of(env.base.lut), cube_base);
+		LookEffectEnvironment a;
+		a.name = "fx/visualenviroments/test/ve_a";
+		a.source = "fx/a";
+		a.priority = kLogicEnvironmentKey + 1;
+		a.state.correction = true;
+		a.state.grading_enable = true;
+		a.state.grade_cube = "levels/x/cube_a";
+		env.effects = { a };
+		const LookLogicWeight wa[] = { { 0, 0.5f } };
+		const LookEnvState state_a = look_state(env, { 0, 0, 0 }, {}, {}, wa);
+		REQUIRE(state_a.grade_pairs.size() == 2);
+		CHECK(state_a.grade_pairs[0].cube == "levels/x/cube_base");
+		CHECK(state_a.grade_pairs[1].cube == "levels/x/cube_a");
+		CHECK(near(state_a.grade_pairs[1].weight, 0.5f));
+		const LookFrame frame_a = look_frame(env, { 0, 0, 0 }, {}, {}, wa);
+		REQUIRE(frame_a.lut >= 0);
+		REQUIRE(frame_a.lut != env.base.lut);
+		close_bytes(bytes_of(frame_a.lut), look_grade_state(env, state_a, probe));
+		const std::array<int, 3> base_bytes = bytes_of(env.base.lut);
+		const std::array<int, 3> a_bytes = bytes_of(frame_a.lut);
+		CHECK(a_bytes[0] > base_bytes[0]);
+		CHECK(a_bytes[1] > base_bytes[1]);
+		CHECK(a_bytes[0] < int(std::lround(cube_a[0] * 255.0f)));
+		const LookLogicWeight wa_same[] = { { 0, 0.501f } };
+		CHECK(look_frame(env, { 0, 0, 0 }, {}, {}, wa_same).lut == frame_a.lut);
+		const LookLogicWeight wa_next[] = { { 0, 0.503f } };
+		const LookFrame frame_next = look_frame(env, { 0, 0, 0 }, {}, {}, wa_next);
+		CHECK(frame_next.lut != frame_a.lut);
+		close_bytes(bytes_of(frame_next.lut), look_grade_state(env, look_state(env, { 0, 0, 0 }, {}, {}, wa_next), probe));
+		LookEffectEnvironment b = a;
+		b.name = "fx/visualenviroments/test/ve_b";
+		b.source = "fx/b";
+		b.priority = kLogicEnvironmentKey + 2;
+		b.state.grade_cube = "levels/x/cube_b";
+		env.effects = { a, b };
+		const LookLogicWeight wab[] = { { 0, 0.5f }, { 1, 0.25f } };
+		const LookEnvState state_ab = look_state(env, { 0, 0, 0 }, {}, {}, wab);
+		REQUIRE(state_ab.grade_pairs.size() == 3);
+		CHECK(state_ab.grade_pairs[0].cube == "levels/x/cube_base");
+		CHECK(state_ab.grade_pairs[1].cube == "levels/x/cube_a");
+		CHECK(state_ab.grade_pairs[2].cube == "levels/x/cube_b");
+		CHECK(near(state_ab.grade_pairs[2].weight, 0.25f));
+		const LookFrame frame_ab = look_frame(env, { 0, 0, 0 }, {}, {}, wab);
+		REQUIRE(frame_ab.lut >= 0);
+		close_bytes(bytes_of(frame_ab.lut), look_grade_state(env, state_ab, probe));
+		for (size_t k = 0; k < 3; ++k) {
+			const int lo_between = std::min({ base_bytes[k], int(std::lround(cube_a[k] * 255.0f)),
+					int(std::lround(cube_b[k] * 255.0f)) });
+			const int hi_between = std::max({ base_bytes[k], int(std::lround(cube_a[k] * 255.0f)),
+					int(std::lround(cube_b[k] * 255.0f)) });
+			CHECK(bytes_of(frame_ab.lut)[k] >= lo_between - 1);
+			CHECK(bytes_of(frame_ab.lut)[k] <= hi_between + 1);
+		}
+		const LookLogicWeight wfull[] = { { 0, 0.5f }, { 1, 1.0f } };
+		const LookEnvState state_full = look_state(env, { 0, 0, 0 }, {}, {}, wfull);
+		REQUIRE(state_full.grade_pairs.size() == 1);
+		CHECK(state_full.grade_pairs[0].cube == "levels/x/cube_b");
+		CHECK(state_full.grade_pairs[0].weight == 1.0f);
+		const LookFrame frame_full = look_frame(env, { 0, 0, 0 }, {}, {}, wfull);
+		REQUIRE(frame_full.lut >= 0);
+		close_bytes(bytes_of(frame_full.lut), cube_b);
+		env.effects[1].state.grade_cube.clear();
+		const LookEnvState state_clear = look_state(env, { 0, 0, 0 }, {}, {}, wab);
+		CHECK(state_clear.grade_pairs.empty());
+		const LookFrame frame_clear = look_frame(env, { 0, 0, 0 }, {}, {}, wab);
+		REQUIRE(frame_clear.lut >= 0);
+		close_bytes(bytes_of(frame_clear.lut), probe);
 	}
 
 	TEST_CASE("render.look.unit: bloom runs on BloomScale alone, per channel, over six levels") {
@@ -3207,8 +3359,8 @@ TEST_SUITE("render-look") {
 		CHECK(near(edge.max_exposure, 5.6f));
 		CHECK(near(park.max_exposure, 5.0f));
 		CHECK(near(park.min_exposure, 0.1f));
-		// SOURCE: notes R17-VE-blend R4 c and its checker: city_01's grading texture is taken unchanged by every
-		// visible weight while Brightness, Contrast and Saturation lerp between park_01 and city_01.
+		// SOURCE: notes R18-VE-effectve R8 and its checker: city_01 appends its grading pair at its fractional weight
+		// while Brightness, Contrast and Saturation lerp between park_01 and city_01.
 		const float band_w = look_area_weight(*city, beside_city(0.4f));
 		const float edge_w = look_area_weight(*city, beside_city(0.7f));
 		REQUIRE(near(band_w, 0.6f));
@@ -3231,7 +3383,7 @@ TEST_SUITE("render-look") {
 		REQUIRE(size_t(band.lut) < env->luts.size());
 		const LookVec3 band_cell{ 15.5f / float(kGradeLutSide), 15.5f / float(kGradeLutSide),
 			15.5f / float(kGradeLutSide) };
-		const LookVec3 band_graded = look_grade(band_state, env->grade_cubes.at(city->state.grade_cube), band_cell);
+		const LookVec3 band_graded = look_grade_state(*env, band_state, band_cell);
 		const size_t band_at = ((15 * kGradeLutSide + 15) * kGradeLutSide + 15) * 4;
 		for (size_t k = 0; k < 3; ++k) {
 			const uint8_t byte = env->luts[size_t(band.lut)][band_at + k];
@@ -3383,7 +3535,13 @@ TEST_SUITE("render-look") {
 			CHECK(near(blended.contrast[k], 0.5f * (env->base.contrast[k] + fire->state.contrast[k])));
 			CHECK(near(blended.saturation[k], 0.5f * (env->base.saturation[k] + fire->state.saturation[k])));
 		}
-		CHECK(blended.grade_cube == env->base.grade_cube);
+		CHECK(blended.grade_cube.empty());
+		REQUIRE(!env->base.grade_pairs.empty());
+		REQUIRE(blended.grade_pairs.size() == env->base.grade_pairs.size());
+		for (size_t i = 0; i < blended.grade_pairs.size(); ++i) {
+			CHECK(blended.grade_pairs[i].cube == env->base.grade_pairs[i].cube);
+			CHECK(blended.grade_pairs[i].weight == env->base.grade_pairs[i].weight);
+		}
 		const LookFrame frame = look_frame(*env, spawn, {}, {}, half);
 		std::printf("render.look MP_003 night: fire lut %d over the night cube at half weight: blended lut %d, brightness "
 					"%.3f %.3f %.3f, base %.3f %.3f %.3f, fire %.3f %.3f %.3f\n",
@@ -3396,7 +3554,7 @@ TEST_SUITE("render-look") {
 		CHECK(frame.lut != fire->state.lut);
 		const LookVec3 cell{ 15.5f / float(kGradeLutSide), 15.5f / float(kGradeLutSide),
 			15.5f / float(kGradeLutSide) };
-		const LookVec3 want = look_grade(blended, env->grade_cubes.at(blended.grade_cube), cell);
+		const LookVec3 want = look_grade_state(*env, blended, cell);
 		const size_t at = ((15 * kGradeLutSide + 15) * kGradeLutSide + 15) * 4;
 		for (size_t k = 0; k < 3; ++k) {
 			const uint8_t byte = env->luts[size_t(frame.lut)][at + k];

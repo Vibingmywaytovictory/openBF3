@@ -2,6 +2,7 @@
 
 #include "bf3/core/thread_pool.h"
 #include "bf3/core/util/finite.h"
+#include "bf3/core/util/text.h"
 #include "fx_internal.h"
 
 #include <algorithm>
@@ -170,68 +171,81 @@ Vec4 eval_one(const EmitterDef &p_e, const EvaluatorDef &p_ev, uint32_t p_slot, 
 	return p_defaults;
 }
 
-// INFERRED: the curve Vec4 is (x, y, z, w) = (t^3, t^2, t, 1) clamped to [0, 1]; fire's constant 1, fire's 1 - t^2
-// and the sand/blast curves ending near 0 at t = 1 support it. Settle: the analyst's read of the curve evaluator.
+// SOURCE: notes R18-VE-effectve R3 and its checker: the cubic uses double intermediates with t^2 and t^3 rounded to
+// float before the coefficient products, clamped to [0, 1].
 float environment_curve(const Vec4 &p_c, float p_t) {
-	const float v = ((p_c.x * p_t + p_c.y) * p_t + p_c.z) * p_t + p_c.w;
-	return std::isfinite(v) ? clampf(v, 0.0f, 1.0f) : 0.0f;
+	const float t2 = float(double(p_t) * double(p_t));
+	const float t3 = float(double(t2) * double(p_t));
+	const double v = double(p_c.x) * double(t3) + double(p_c.y) * double(t2) + double(p_c.z) * double(p_t) +
+			double(p_c.w);
+	return std::isfinite(v) ? clampf(float(v), 0.0f, 1.0f) : 0.0f;
 }
 
-// INFERRED: Lifetime normalises age and a negative Lifetime never expires (fire has Lifetime -1 and a constant 1
-// curve); at or past Lifetime the visibility is exactly 0. Settle: the analyst's read of the effect-VE evaluator.
+// SOURCE: notes R18-VE-effectve R2, R5 and the checker: Lifetime <= 0 skips the factor; t_L = (age - StartDelay) /
+// Lifetime in double rounded to float; t_L < 0 or > 1 gives 0, t_L = 0 and 1 are evaluated.
 float environment_lifetime_factor(const EffectComponentDef &p_c, float p_age) {
-	if (p_c.lifetime < 0.0f) {
+	if (!(p_c.lifetime > 0.0f)) {
 		return 1.0f;
 	}
-	if (p_age >= p_c.lifetime) {
+	const float t = float((double(p_age) - double(p_c.start_delay)) / double(p_c.lifetime));
+	if (!(t >= 0.0f) || t > 1.0f) {
 		return 0.0f;
 	}
-	return environment_curve(p_c.lifetime_curve, p_c.lifetime > 0.0f ? p_age / p_c.lifetime : 0.0f);
+	return environment_curve(p_c.lifetime_curve, t);
 }
 
-// INFERRED: CullDistance normalises the camera distance and at or beyond it the visibility is exactly 0.
-// Settle: the analyst's read of the effect-VE evaluator (notes R17-VE-blend R1).
+// SOURCE: notes R18-VE-effectve R2 and the checker: CullDistance <= 0 skips the factor; d is the 3-component Euclidean
+// distance with a double square root rounded to float; only d > CullDistance gives 0, d == CullDistance is evaluated.
 float environment_distance_factor(const EffectComponentDef &p_c, const Vec3 &p_position, const Vec3 &p_camera) {
-	if (p_c.cull_distance <= 0.0f) {
+	if (!(p_c.cull_distance > 0.0f)) {
 		return 1.0f;
 	}
-	const Vec3 to{ p_position.x - p_camera.x, p_position.y - p_camera.y, p_position.z - p_camera.z };
-	const float distance = length(to);
-	if (distance >= p_c.cull_distance) {
+	const double dx = double(p_position.x) - double(p_camera.x);
+	const double dy = double(p_position.y) - double(p_camera.y);
+	const double dz = double(p_position.z) - double(p_camera.z);
+	const float distance = float(std::sqrt(dx * dx + dy * dy + dz * dz));
+	if (distance > p_c.cull_distance) {
 		return 0.0f;
 	}
 	return environment_curve(p_c.cull_distance_curve, distance / p_c.cull_distance);
 }
 
-// STAND-IN: the CullAngleCurve input is the angle between the camera forward and the direction to the component divided
-// by pi. Settle: the analyst's read of the curve evaluator (notes R17-VE-blend R1 cites the missing R13 reference).
+// INFERRED: the camera's third basis vector is its backward axis (negated view direction), so x = 1 - acos(dot) / pi is
+// theta / pi, the angle from the view direction; dot is not clamped before acos. Settle: notes R18-VE-effectve R2.
 float environment_angle_factor(const EffectComponentDef &p_c, const Vec3 &p_position, const FxView &p_view) {
-	const Vec3 to{ p_position.x - p_view.camera_position.x, p_position.y - p_view.camera_position.y,
-		p_position.z - p_view.camera_position.z };
-	const float l = length(to);
-	if (l <= 1e-12f) {
+	const double dx = double(p_position.x) - double(p_view.camera_position.x);
+	const double dy = double(p_position.y) - double(p_view.camera_position.y);
+	const double dz = double(p_position.z) - double(p_view.camera_position.z);
+	const double l = std::sqrt(dx * dx + dy * dy + dz * dz);
+	if (!(l > 1e-12)) {
 		return environment_curve(p_c.cull_angle_curve, 0.0f);
 	}
-	const Vec3 forward = normalize_or_zero(p_view.camera_forward);
-	const float c = clampf(dot(to, forward) / l, -1.0f, 1.0f);
-	return environment_curve(p_c.cull_angle_curve, std::acos(c) / kPi);
+	const Vec3 backward{ -p_view.camera_forward.x, -p_view.camera_forward.y, -p_view.camera_forward.z };
+	const double bl = std::sqrt(double(backward.x) * double(backward.x) + double(backward.y) * double(backward.y) +
+			double(backward.z) * double(backward.z));
+	if (!(bl > 1e-12)) {
+		return environment_curve(p_c.cull_angle_curve, 0.0f);
+	}
+	const double c = (dx * double(backward.x) + dy * double(backward.y) + dz * double(backward.z)) / (l * bl);
+	const double x = 1.0 - std::acos(c) / std::numbers::pi;
+	const float t = std::isfinite(x) ? float(std::clamp(x, 0.0, 1.0)) : std::numeric_limits<float>::quiet_NaN();
+	return environment_curve(p_c.cull_angle_curve, t);
 }
 
-// STAND-IN: the three curve factors multiply. Settle: the analyst's read of the curve evaluator (notes R17-VE-blend R1).
+// SOURCE: notes R18-VE-effectve R2 and R4: the three factors multiply with the base value, with no minimum.
 float environment_visibility(const EffectComponentDef &p_component, float p_age, const Transform &p_world, const FxView &p_view,
 		const float *p_sampled_distance, const float *p_sampled_angle) {
 	const float life = environment_lifetime_factor(p_component, p_age);
 	if (!(life > 0.0f)) {
 		return 0.0f;
 	}
+	float v = life;
 	const float distance = p_sampled_distance != nullptr ? *p_sampled_distance
 														 : environment_distance_factor(p_component, p_world.trans, p_view.camera_position);
-	if (!(distance > 0.0f)) {
-		return 0.0f;
-	}
 	const float angle = p_sampled_angle != nullptr ? *p_sampled_angle : environment_angle_factor(p_component, p_world.trans, p_view);
-	const float visibility = life * distance * angle;
-	return std::isfinite(visibility) ? clampf(visibility, 0.0f, 1.0f) : 0.0f;
+	v *= angle;
+	v *= distance;
+	return std::isfinite(v) ? clampf(v, 0.0f, 1.0f) : 0.0f;
 }
 
 struct Soa {
@@ -267,6 +281,13 @@ enum SoaField : size_t { kPx, kPy, kPz, kVx, kVy, kVz, kSx, kSy, kSz, kRot, kRsp
 }
 
 struct FxWorld::Impl {
+	struct VeInstance {
+		bool registered = false;
+		bool active = false;
+		float base = 1.0f;
+		float value = 0.0f;
+		std::string key;
+	};
 	struct EffectSlot {
 		uint32_t generation = 0;
 		bool active = false;
@@ -281,9 +302,15 @@ struct FxWorld::Impl {
 		uint64_t sequence = 0;
 		std::array<uint64_t, 4> selected{};
 		std::array<uint64_t, 4> started{};
-		std::vector<float> ve_sample_distance;
-		std::vector<float> ve_sample_angle;
+		std::vector<VeInstance> ve;
 		uint32_t live_emitters = 0;
+	};
+	struct VeRecord {
+		std::string environment;
+		float visibility = 0.0f;
+		Vec4 position{};
+		float cached_max = 0.0f;
+		bool valid = false;
 	};
 	struct EmitterInstance {
 		uint32_t generation = 0;
@@ -352,6 +379,8 @@ struct FxWorld::Impl {
 	uint64_t sequence = 0;
 	uint32_t live_particles = 0;
 	FxView view;
+	std::map<std::string, VeRecord> ve_records;
+	bool ve_dirty = false;
 
 	uint32_t substeps = 0, substep = 0;
 	float sub_dt = 0;
@@ -396,6 +425,218 @@ struct FxWorld::Impl {
 
 	static bool bit(const std::array<uint64_t, 4> &p_bits, uint32_t p_i) { return (p_bits[p_i >> 6] >> (p_i & 63)) & 1u; }
 	static void set_bit(std::array<uint64_t, 4> &r_bits, uint32_t p_i) { r_bits[p_i >> 6] |= uint64_t(1) << (p_i & 63); }
+	static std::string ve_key(const std::string &p_asset) { return core::to_lower_ascii(p_asset); }
+
+	// SOURCE: notes R18-VE-effectve R1 and its checker: one VE record per VisualEnvironment asset, created on first
+	// use at visibility 0, requesting a re-blend.
+	VeRecord *ve_record_for(const std::string &p_asset) {
+		const std::string key = ve_key(p_asset);
+		auto found = ve_records.find(key);
+		if (found == ve_records.end()) {
+			VeRecord r;
+			r.environment = p_asset;
+			r.valid = true;
+			found = ve_records.emplace(key, std::move(r)).first;
+			ve_dirty = true;
+		}
+		return &found->second;
+	}
+
+	// SOURCE: notes R18-VE-effectve R7 and its checker: the manager takes the maximum over live instances of the same
+	// VE with floor 0 and writes the record and its position only when the maximum changes.
+	void ve_manager_call(const std::string &p_key, uint32_t p_slot, uint32_t p_component, float p_value, const Vec4 &p_position) {
+		EffectSlot &changed = effects[p_slot];
+		if (p_component >= changed.ve.size()) {
+			return;
+		}
+		changed.ve[p_component].value = p_value;
+		float new_max = 0.0f;
+		for (const uint32_t slot : effect_list) {
+			const EffectSlot &fx = effects[slot];
+			if (!fx.active || fx.killed || !fx.def) {
+				continue;
+			}
+			for (size_t c = 0; c < fx.ve.size() && c < fx.def->components.size(); ++c) {
+				const VeInstance &v = fx.ve[c];
+				if (!v.registered || v.key != p_key) {
+					continue;
+				}
+				if (new_max <= v.value) {
+					new_max = v.value;
+				}
+			}
+		}
+		const auto found = ve_records.find(p_key);
+		if (found == ve_records.end()) {
+			return;
+		}
+		VeRecord &record = found->second;
+		if (record.valid && new_max != record.cached_max) {
+			record.cached_max = new_max;
+			record.visibility = new_max;
+			record.position = p_position;
+			ve_dirty = true;
+		}
+	}
+
+	void ve_register_slot(uint32_t p_slot) {
+		EffectSlot &s = effects[p_slot];
+		if (!s.def) {
+			return;
+		}
+		const EffectDef &d = *s.def;
+		s.ve.assign(d.components.size(), VeInstance{});
+		for (uint32_t c = 0; c < d.components.size(); ++c) {
+			const EffectComponentDef &comp = d.components[c];
+			if (comp.kind == ComponentKind::VisualEnvironment && bit(s.selected, c) && !comp.asset.empty()) {
+				ve_record_for(comp.asset);
+				VeInstance &v = s.ve[c];
+				v.registered = true;
+				v.key = ve_key(comp.asset);
+				v.active = false;
+				v.base = 1.0f;
+				v.value = 0.0f;
+			}
+		}
+	}
+
+	// SOURCE: notes R18-VE-effectve R4 and the checker: Start resets B to 1; SampleOnStartOnly always samples the angle
+	// and samples distance only when CullDistance > 0; active = (B > 0); lifetime is never sampled.
+	void ve_start(uint32_t p_slot, uint32_t p_component, const FxView &p_view) {
+		EffectSlot &s = effects[p_slot];
+		const EffectDef &d = *s.def;
+		const EffectComponentDef &comp = d.components[p_component];
+		if (p_component >= s.ve.size()) {
+			s.ve.resize(d.components.size());
+		}
+		VeInstance &v = s.ve[p_component];
+		if (!v.registered) {
+			if (comp.asset.empty()) {
+				return;
+			}
+			ve_record_for(comp.asset);
+			v.registered = true;
+			v.key = ve_key(comp.asset);
+		}
+		float base = 1.0f;
+		bool active = true;
+		if (comp.sample_on_start_only) {
+			const Transform world = compose(s.base, comp.transform);
+			const float angle = environment_angle_factor(comp, world.trans, p_view);
+			const float distance = comp.cull_distance > 0.0f
+					? environment_distance_factor(comp, world.trans, p_view.camera_position)
+					: 1.0f;
+			base = std::isfinite(angle * distance) ? clampf(angle * distance, 0.0f, 1.0f) : 0.0f;
+			active = base > 0.0f;
+		}
+		v.base = base;
+		v.active = active;
+	}
+
+	// SOURCE: notes R18-VE-effectve R2, R4 and R5 and the checker: per-frame writer; SampleOnStartOnly multiplies the
+	// frozen B by the lifetime factor only, and the current composed position rides a value change.
+	void ve_update_slot(uint32_t p_slot, const FxView &p_view) {
+		EffectSlot &s = effects[p_slot];
+		if (!s.active || s.killed || !s.def || s.ve.empty()) {
+			return;
+		}
+		const EffectDef &d = *s.def;
+		for (uint32_t c = 0; c < d.components.size() && c < s.ve.size(); ++c) {
+			const EffectComponentDef &comp = d.components[c];
+			if (comp.kind != ComponentKind::VisualEnvironment || !bit(s.selected, c) || !bit(s.started, c)) {
+				continue;
+			}
+			VeInstance &v = s.ve[c];
+			if (!v.registered || !v.active) {
+				continue;
+			}
+			float out = v.base;
+			if (comp.lifetime > 0.0f) {
+				const float t = float((double(s.age) - double(d.start_delay) - double(comp.start_delay)) /
+						double(comp.lifetime));
+				if (!(t >= 0.0f) || t > 1.0f) {
+					out = 0.0f;
+				} else {
+					out *= environment_curve(comp.lifetime_curve, t);
+				}
+			}
+			const Transform world = compose(s.base, comp.transform);
+			if (out > 0.0f && !comp.sample_on_start_only) {
+				out *= environment_angle_factor(comp, world.trans, p_view);
+				if (out > 0.0f && comp.cull_distance > 0.0f) {
+					out *= environment_distance_factor(comp, world.trans, p_view.camera_position);
+				}
+			}
+			out = std::isfinite(out) ? clampf(out, 0.0f, 1.0f) : 0.0f;
+			if (out != v.value) {
+				const Vec4 position{ world.trans.x, world.trans.y, world.trans.z, 1.0f };
+				ve_manager_call(v.key, p_slot, c, out, position);
+			}
+		}
+	}
+
+	// SOURCE: notes R18-VE-effectve R5 and the checker: Stop zeroes the value with an all-zero position only when the
+	// last-written value is non-zero, and always clears active.
+	void ve_stop_slot(uint32_t p_slot) {
+		EffectSlot &s = effects[p_slot];
+		if (!s.def) {
+			return;
+		}
+		for (uint32_t c = 0; c < s.ve.size(); ++c) {
+			VeInstance &v = s.ve[c];
+			if (!v.registered) {
+				continue;
+			}
+			if (v.value != 0.0f) {
+				ve_manager_call(v.key, p_slot, c, 0.0f, Vec4{ 0.0f, 0.0f, 0.0f, 0.0f });
+			} else {
+				v.value = 0.0f;
+			}
+			v.active = false;
+		}
+	}
+
+	// SOURCE: notes R18-VE-effectve R1 and its checker: component destruction calls the manager with value 0 and an
+	// all-zero position and invalidates the instance; the VE record stays.
+	void ve_destroy_slot(uint32_t p_slot) {
+		EffectSlot &s = effects[p_slot];
+		for (uint32_t c = 0; c < s.ve.size(); ++c) {
+			VeInstance &v = s.ve[c];
+			if (!v.registered) {
+				continue;
+			}
+			ve_manager_call(v.key, p_slot, c, 0.0f, Vec4{ 0.0f, 0.0f, 0.0f, 0.0f });
+			v.registered = false;
+			v.active = false;
+			v.base = 1.0f;
+			v.value = 0.0f;
+		}
+	}
+
+	// WHY: a VE component never finishes itself (notes R18-VE-effectve R5): with no emitters an effect stays alive
+	// while a finite VE lifetime window can still change value; a non-expiring VE leaves removal to the emitter bound.
+	bool ve_pending(const EffectSlot &s) const {
+		if (!s.def) {
+			return false;
+		}
+		const EffectDef &d = *s.def;
+		for (uint32_t c = 0; c < d.components.size() && c < s.ve.size(); ++c) {
+			const EffectComponentDef &comp = d.components[c];
+			const VeInstance &v = s.ve[c];
+			if (comp.kind != ComponentKind::VisualEnvironment || !v.registered || !v.active || !bit(s.started, c)) {
+				continue;
+			}
+			if (!(comp.lifetime > 0.0f)) {
+				continue;
+			}
+			const double t = (double(s.age) - double(d.start_delay) - double(comp.start_delay)) /
+					double(comp.lifetime);
+			if (t <= 1.0) {
+				return true;
+			}
+		}
+		return false;
+	}
 
 	void event(FxEvent::Kind p_kind, uint32_t p_effect, uint32_t p_component) {
 		if (events.size() >= events.capacity()) {
@@ -462,9 +703,11 @@ struct FxWorld::Impl {
 				}
 			}
 		}
+		ve_destroy_slot(p_slot);
 		s.active = false;
 		s.killed = false;
 		s.def.reset();
+		s.ve.clear();
 		free_effects.push_back(p_slot);
 	}
 
@@ -481,7 +724,7 @@ struct FxWorld::Impl {
 		for (size_t i = 0; i < effect_list.size(); ++i) {
 			const uint32_t slot = effect_list[i];
 			EffectSlot &s = effects[slot];
-			if (s.active && !s.killed && s.live_emitters == 0 && all_started(s)) {
+			if (s.active && !s.killed && s.live_emitters == 0 && all_started(s) && !ve_pending(s)) {
 				retire_effect(slot);
 			}
 			if (s.active) {
@@ -565,17 +808,7 @@ struct FxWorld::Impl {
 					continue;
 				}
 				if (comp.kind == ComponentKind::VisualEnvironment) {
-					// INFERRED: SampleOnStartOnly samples the distance and angle factors once, when the component starts.
-					// Settle: the analyst's read of the effect-VE evaluator (notes R17-VE-blend R1).
-					if (comp.sample_on_start_only) {
-						if (s.ve_sample_distance.size() != d.components.size()) {
-							s.ve_sample_distance.assign(d.components.size(), -1.0f);
-							s.ve_sample_angle.assign(d.components.size(), -1.0f);
-						}
-						const Transform world = compose(s.base, comp.transform);
-						s.ve_sample_distance[c] = environment_distance_factor(comp, world.trans, view.camera_position);
-						s.ve_sample_angle[c] = environment_angle_factor(comp, world.trans, view);
-					}
+					ve_start(p_slot, c, view);
 					event(FxEvent::Kind::VisualEnvironmentStart, p_slot, c);
 					continue;
 				}
@@ -607,6 +840,7 @@ struct FxWorld::Impl {
 			}
 		}
 		s.age += p_dt;
+		ve_update_slot(p_slot, view);
 	}
 
 	Vec4 slot_value(const EmitterDef &p_e, ProcessorType p_type, float p_input, uint64_t p_seed, uint32_t p_serial) const {
@@ -1438,6 +1672,7 @@ core::Result<EffectHandle> FxWorld::start(std::shared_ptr<const EffectDef> p_def
 		Impl::EffectSlot &old = w.effects[oldest];
 		old.stopping = true;
 		old.reset = true;
+		w.ve_stop_slot(oldest);
 		++w.stats.stolen_instances;
 		for (const uint32_t id : w.emitter_list) {
 			const Impl::EmitterInstance &e = w.emitters[id];
@@ -1475,6 +1710,7 @@ core::Result<EffectHandle> FxWorld::start(std::shared_ptr<const EffectDef> p_def
 		}
 	}
 	w.effect_list.push_back(slot);
+	w.ve_register_slot(slot);
 	return EffectHandle{ slot, gen };
 }
 
@@ -1489,6 +1725,7 @@ void FxWorld::stop(EffectHandle p_effect, StopMode p_mode) {
 	} else {
 		s.stopping = true;
 	}
+	w.ve_stop_slot(p_effect.slot);
 }
 
 void FxWorld::clear() {
@@ -1496,8 +1733,11 @@ void FxWorld::clear() {
 	for (Impl::EffectSlot &s : w.effects) {
 		s.active = false;
 		s.killed = false;
+		s.ve.clear();
 		s.def.reset();
 	}
+	w.ve_records.clear();
+	w.ve_dirty = false;
 	for (Impl::EmitterInstance &e : w.emitters) {
 		e.active = false;
 	}
@@ -1629,45 +1869,54 @@ float effect_environment_visibility(const EffectComponentDef &p_component, float
 	return environment_visibility(p_component, p_age, world, p_view, nullptr, nullptr);
 }
 
+// SOURCE: notes R18-VE-effectve R7 and its checker: each VE record holds the maximum over its live instances, and
+// weights still reach LookBridge paired with the source effect blueprint of each live component.
 std::vector<EffectEnvironmentVisibility> FxWorld::active_effect_environments(const FxView &p_view) const {
-	const Impl &w = *impl_;
-	std::map<std::pair<std::string, std::string>, float> best;
+	Impl &w = *impl_;
+	for (const uint32_t slot : w.effect_list) {
+		w.ve_update_slot(slot, p_view);
+	}
+	if (w.ve_dirty) {
+		w.ve_dirty = false;
+		++w.stats.ve_reblends;
+	}
+	std::map<std::pair<std::string, std::string>, EffectEnvironmentVisibility> out;
 	for (const uint32_t slot : w.effect_list) {
 		const Impl::EffectSlot &s = w.effects[slot];
-		if (!s.active || s.killed || !s.def) {
+		if (!s.active || s.killed || s.stopping || !s.def) {
 			continue;
 		}
 		const EffectDef &d = *s.def;
-		for (uint32_t c = 0; c < d.components.size(); ++c) {
+		for (uint32_t c = 0; c < d.components.size() && c < s.ve.size(); ++c) {
 			const EffectComponentDef &comp = d.components[c];
-			if (comp.kind != ComponentKind::VisualEnvironment || !Impl::bit(s.started, c) || !Impl::bit(s.selected, c)) {
+			const Impl::VeInstance &v = s.ve[c];
+			if (comp.kind != ComponentKind::VisualEnvironment || !v.registered || !Impl::bit(s.started, c) ||
+					!Impl::bit(s.selected, c)) {
 				continue;
 			}
-			const float age = std::max(0.0f, s.age - (d.start_delay + comp.start_delay));
-			const Transform world = compose(s.base, comp.transform);
-			const float *sampled_distance = nullptr;
-			const float *sampled_angle = nullptr;
-			if (comp.sample_on_start_only && c < s.ve_sample_distance.size() && s.ve_sample_distance[c] >= 0.0f) {
-				sampled_distance = &s.ve_sample_distance[c];
-				sampled_angle = &s.ve_sample_angle[c];
-			}
-			const float visibility = environment_visibility(comp, age, world, p_view, sampled_distance, sampled_angle);
-			if (!(visibility > 0.0f)) {
+			const auto found = w.ve_records.find(v.key);
+			if (found == w.ve_records.end() || !(found->second.visibility > 0.0f)) {
 				continue;
 			}
-			const auto key = std::make_pair(d.name, comp.asset);
-			const auto known = best.find(key);
-			if (known == best.end() || known->second < visibility) {
-				best[key] = visibility;
+			const Impl::VeRecord &record = found->second;
+			const auto key = std::make_pair(d.name, record.environment);
+			const auto known = out.find(key);
+			if (known == out.end() || known->second.visibility < record.visibility) {
+				EffectEnvironmentVisibility entry;
+				entry.source = key.first;
+				entry.environment = key.second;
+				entry.visibility = record.visibility;
+				entry.position = { record.position.x, record.position.y, record.position.z, record.position.w };
+				out[key] = std::move(entry);
 			}
 		}
 	}
-	std::vector<EffectEnvironmentVisibility> out;
-	out.reserve(best.size());
-	for (const auto &[key, visibility] : best) {
-		out.push_back(EffectEnvironmentVisibility{ key.first, key.second, visibility });
+	std::vector<EffectEnvironmentVisibility> result;
+	result.reserve(out.size());
+	for (const auto &[key, entry] : out) {
+		result.push_back(entry);
 	}
-	return out;
+	return result;
 }
 
 }

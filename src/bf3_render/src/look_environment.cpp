@@ -430,11 +430,10 @@ bool read_component(const EbxResolver &p_db, const EbxInstance &p_c, const std::
 		r_state.brightness = vec3(p_c, "Brightness").value_or(LookVec3{ 1.0f, 1.0f, 1.0f });
 		r_state.contrast = vec3(p_c, "Contrast").value_or(LookVec3{ 1.0f, 1.0f, 1.0f });
 		r_state.saturation = vec3(p_c, "Saturation").value_or(LookVec3{ 1.0f, 1.0f, 1.0f });
-		// SOURCE: notes R17-VE-blend R4 c and its checker: a visible environment supplies the grading texture only when
-		// its flag is set.
-		// INFERRED: that flag is ColorGradingEnable. Settle: the flag field read (R17-VE-blend checker, unconfirmed).
+		// SOURCE: notes R18-VE-effectve R8 and its checker: ColorGradingEnable gates the grading pair list, and
+		// ColorGradingTexture is a take field read by any visible VE's ColorCorrection block.
 		r_state.grading_enable = flag(p_c, "ColorGradingEnable", false);
-		r_state.grade_cube = r_state.grading_enable ? texture_name(p_db, p_c, "ColorGradingTexture") : std::string();
+		r_state.grade_cube = texture_name(p_db, p_c, "ColorGradingTexture");
 	} else {
 		return false;
 	}
@@ -777,28 +776,24 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 		}
 		r_state.bloom = lerp3(r_state.bloom, p_a.bloom, p_w);
 	}
-	// SOURCE: notes R17-VE-blend R4 c and its checker: Brightness, Contrast and Saturation are floats and lerp by
-	// weight; the grading texture is not blended and is taken only from a VE whose ColorGradingEnable is set.
+	// SOURCE: notes R18-VE-effectve R8 and its checker: Brightness, Contrast and Saturation lerp by weight; Enable,
+	// ColorGradingEnable, Realm and ColorGradingTexture take the VE's value; a grading-enabled VE feeds the pair list.
 	if (p_a.correction && take) {
 		r_state.correction = true;
 		r_state.brightness = lerp3(r_state.brightness, p_a.brightness, p_w);
 		r_state.contrast = lerp3(r_state.contrast, p_a.contrast, p_w);
 		r_state.saturation = lerp3(r_state.saturation, p_a.saturation, p_w);
+		r_state.grading_enable = p_a.grading_enable;
+		r_state.grade_cube = p_a.grade_cube;
 		if (p_a.grading_enable) {
-			r_state.grading_enable = true;
-			r_state.grade_cube = p_a.grade_cube;
-		}
-		const auto same3 = [](const LookVec3 &p_a3, const LookVec3 &p_b3) {
-			for (size_t k = 0; k < 3; ++k) {
-				if (std::fabs(p_a3[k] - p_b3[k]) > 1e-5f * std::fmax(1.0f, std::fabs(p_b3[k]))) {
-					return false;
-				}
+			if (p_a.grade_cube.empty() || p_w == 1.0f) {
+				r_state.grade_pairs.clear();
 			}
-			return true;
-		};
-		const bool same_state = same3(r_state.brightness, p_a.brightness) && same3(r_state.contrast, p_a.contrast) &&
-				same3(r_state.saturation, p_a.saturation) && r_state.grade_cube == p_a.grade_cube && p_a.lut >= 0;
-		r_state.lut = same_state ? p_a.lut : kLookLutNeedsBuild;
+			if (!p_a.grade_cube.empty() && r_state.grade_pairs.size() < 8) {
+				r_state.grade_pairs.push_back(LookGradePair{ p_w, p_a.grade_cube });
+			}
+		}
+		r_state.lut = kLookLutNeedsBuild;
 	}
 	if (p_a.camera) {
 		r_state.sun_shadow_distance = r_state.camera ? lerp1(r_state.sun_shadow_distance, p_a.sun_shadow_distance, p_w)
@@ -814,15 +809,29 @@ void blend_state(LookEnvState &r_state, const LookEnvState &p_a, float p_w) {
 
 // STAND-IN: the LUT cache key rounds Brightness, Contrast and Saturation to 1/64, so a blended state within half
 // a step reuses the cached 32^3 LUT. Settle: the retail blended-VE LUT precision read.
-// WHY: notes R17-VE-blend R4 c lerps the floats, so an exact float key builds and uploads a new 32^3 LUT on every
-// frame of an effect VE fade.
+// WHY: notes R17-VE-blend R4 c lerps floats and R18-VE-effectve R8 quantises pairs to round(w * 256), so the
+// 1/64 float key and pair list join the cache key to reuse a LUT within a step instead of rebuilding every frame.
 std::string lut_key(const LookEnvState &p_s) {
 	const auto q = [](float p_v) { return std::llround(double(std::isfinite(p_v) ? p_v : 1.0f) * 64.0); };
+	const auto wq = [](float p_v) {
+		const long long value = std::llround(double(std::isfinite(p_v) ? p_v : 0.0f) * 256.0);
+		return std::clamp<long long>(value, 0, 256);
+	};
 	char buf[256];
 	std::snprintf(buf, sizeof(buf), "%lld %lld %lld|%lld %lld %lld|%lld %lld %lld|", q(p_s.brightness[0]),
 			q(p_s.brightness[1]), q(p_s.brightness[2]), q(p_s.contrast[0]), q(p_s.contrast[1]),
 			q(p_s.contrast[2]), q(p_s.saturation[0]), q(p_s.saturation[1]), q(p_s.saturation[2]));
-	return std::string(buf) + p_s.grade_cube;
+	std::string key(buf);
+	key += '|';
+	const size_t count = std::min<size_t>(p_s.grade_pairs.size(), 8);
+	for (size_t i = 0; i < count; ++i) {
+		const long long weight = wq(p_s.grade_pairs[i].weight);
+		if (weight <= 0) {
+			continue;
+		}
+		key += std::to_string(weight) + ':' + p_s.grade_pairs[i].cube + ',';
+	}
+	return key;
 }
 
 }
@@ -946,6 +955,64 @@ void look_lut_pin(const LookEnvironment &p_env, int32_t p_index) {
 	p_env.lut_pinned = p_index >= 0 && size_t(p_index) < p_env.luts.size() ? p_index : -1;
 }
 
+// INFERRED: the consumer blends the grading pair cubes as a weighted average with weights round(w * 256), normalised
+// by their sum; an empty list keeps the default (identity) grading texture. Settle: retail colour-cube blend shader read.
+LookVec3 look_grade_state(const LookEnvironment &p_env, const LookEnvState &p_state, const LookVec3 &p_display) {
+	LookVec3 c{};
+	for (size_t k = 0; k < 3; ++k) {
+		c[k] = std::clamp(((p_display[k] - 0.5f) * p_state.contrast[k] + 0.5f) * p_state.brightness[k], 0.0f, 1.0f);
+	}
+	const float luma = c[0] * 0.299f + c[1] * 0.587f + c[2] * 0.114f;
+	for (size_t k = 0; k < 3; ++k) {
+		c[k] = std::clamp(luma + (c[k] - luma) * p_state.saturation[k], 0.0f, 1.0f);
+	}
+	static const std::vector<uint8_t> kNoCube;
+	const size_t count = std::min<size_t>(p_state.grade_pairs.size(), 8);
+	const size_t n = kGradeLutSide;
+	LookVec3 sum{};
+	long long total = 0;
+	for (size_t i = 0; i < count; ++i) {
+		const LookGradePair &pair = p_state.grade_pairs[i];
+		const long long q = std::llround(double(std::isfinite(pair.weight) ? pair.weight : 0.0f) * 256.0);
+		const long long quantised = std::clamp<long long>(q, 0, 256);
+		if (quantised <= 0) {
+			continue;
+		}
+		const auto known = p_env.grade_cubes.find(pair.cube);
+		const std::vector<uint8_t> &cube = known != p_env.grade_cubes.end() ? known->second : kNoCube;
+		if (cube.size() != n * n * n * 4) {
+			continue;
+		}
+		size_t lo[3], hi[3];
+		float f[3];
+		for (size_t a = 0; a < 3; ++a) {
+			const float at = c[a] * float(n - 1);
+			lo[a] = std::min(size_t(at), n - 1);
+			hi[a] = std::min(lo[a] + 1, n - 1);
+			f[a] = at - float(lo[a]);
+		}
+		for (int corner = 0; corner < 8; ++corner) {
+			const size_t r = (corner & 1) ? hi[0] : lo[0], g = (corner & 2) ? hi[1] : lo[1],
+						 b = (corner & 4) ? hi[2] : lo[2];
+			const float weight = ((corner & 1) ? f[0] : 1.0f - f[0]) * ((corner & 2) ? f[1] : 1.0f - f[1]) *
+					((corner & 4) ? f[2] : 1.0f - f[2]);
+			const size_t at = ((b * n + g) * n + r) * 4;
+			for (size_t k = 0; k < 3; ++k) {
+				sum[k] += float(quantised) * weight * float(cube[at + k]) / 255.0f;
+			}
+		}
+		total += quantised;
+	}
+	if (total <= 0) {
+		return c;
+	}
+	LookVec3 out{};
+	for (size_t k = 0; k < 3; ++k) {
+		out[k] = sum[k] / float(total);
+	}
+	return out;
+}
+
 int32_t look_lut_index(const LookEnvironment &p_env, const LookEnvState &p_state) {
 	if (!p_state.correction) {
 		return -1;
@@ -957,9 +1024,6 @@ int32_t look_lut_index(const LookEnvironment &p_env, const LookEnvState &p_state
 			return int32_t(i);
 		}
 	}
-	static const std::vector<uint8_t> kNoCube;
-	const auto known = p_env.grade_cubes.find(p_state.grade_cube);
-	const std::vector<uint8_t> &cube = known != p_env.grade_cubes.end() ? known->second : kNoCube;
 	const size_t n = kGradeLutSide;
 	std::vector<uint8_t> lut(n * n * n * 4);
 	for (size_t b = 0; b < n; ++b) {
@@ -967,7 +1031,7 @@ int32_t look_lut_index(const LookEnvironment &p_env, const LookEnvState &p_state
 			for (size_t r = 0; r < n; ++r) {
 				const LookVec3 in = { (float(r) + 0.5f) / float(n), (float(g) + 0.5f) / float(n),
 					(float(b) + 0.5f) / float(n) };
-				const LookVec3 out = look_grade(p_state, cube, in);
+				const LookVec3 out = look_grade_state(p_env, p_state, in);
 				const size_t at = ((b * n + g) * n + r) * 4;
 				for (size_t k = 0; k < 3; ++k) {
 					lut[at + k] = uint8_t(std::lround(std::clamp(out[k], 0.0f, 1.0f) * 255.0f));
@@ -1401,6 +1465,9 @@ void decode_look_textures(const core::LevelMount &p_mount, LookEnvironment &r_en
 			return;
 		}
 		decode_cube(r_state.grade_cube);
+		for (const LookGradePair &pair : r_state.grade_pairs) {
+			decode_cube(pair.cube);
+		}
 		r_state.lut = look_lut_index(r_env, r_state);
 	};
 	decode(r_env.base);

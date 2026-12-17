@@ -12,6 +12,7 @@
 #include "test_support.h"
 
 #include <windows.h>
+#undef near
 
 #include <cmath>
 #include <cstring>
@@ -31,6 +32,10 @@ using fxt::v3;
 using fxt::v4;
 
 namespace {
+
+bool near_value(float p_a, float p_b, float p_eps = 1e-4f) {
+	return std::fabs(p_a - p_b) <= p_eps;
+}
 
 constexpr uint32_t kNormTime = 1, kEmitterNormTime = 2, kOne = 3;
 
@@ -828,15 +833,15 @@ TEST_CASE("effect environment visibility: lifetime, cull distance and angle curv
 	c.cull_distance_curve = { 0, -1, 0, 1 };
 	c.cull_angle_curve = { 0, 0, 0, 1 };
 	const FxView at{ { 0, 0, 0 }, { 0, 0, 1 } };
-	CHECK(near(effect_environment_visibility(c, 0.0f, { 0, 0, 0 }, at), 1.0f));
-	CHECK(near(effect_environment_visibility(c, 0.5f, { 0, 0, 0 }, at), 0.5f));
+	CHECK(near_value(effect_environment_visibility(c, 0.0f, { 0, 0, 0 }, at), 1.0f));
+	CHECK(near_value(effect_environment_visibility(c, 0.5f, { 0, 0, 0 }, at), 0.5f));
 	CHECK(effect_environment_visibility(c, 1.0f, { 0, 0, 0 }, at) == 0.0f);
 	CHECK(effect_environment_visibility(c, 2.0f, { 0, 0, 0 }, at) == 0.0f);
-	CHECK(near(effect_environment_visibility(c, 0.0f, { 5, 0, 0 }, at), 0.75f));
+	CHECK(near_value(effect_environment_visibility(c, 0.0f, { 5, 0, 0 }, at), 0.75f));
 	CHECK(effect_environment_visibility(c, 0.0f, { 10, 0, 0 }, at) == 0.0f);
 	CHECK(effect_environment_visibility(c, 0.0f, { 20, 0, 0 }, at) == 0.0f);
 	c.cull_angle_curve = { 0, 0, -2.0f, 1.0f };
-	CHECK(near(effect_environment_visibility(c, 0.0f, { 0, 0, 5 }, at), 1.0f));
+	CHECK(near_value(effect_environment_visibility(c, 0.0f, { 0, 0, 5 }, at), 0.75f));
 	CHECK(effect_environment_visibility(c, 0.0f, { 0, 5, 0 }, at) == 0.0f);
 	CHECK(effect_environment_visibility(c, 0.0f, { 0, 0, -5 }, at) == 0.0f);
 	EffectComponentDef fire;
@@ -845,8 +850,71 @@ TEST_CASE("effect environment visibility: lifetime, cull distance and angle curv
 	fire.cull_distance = 10.0f;
 	fire.cull_distance_curve = { 0, -1, 0, 1 };
 	fire.cull_angle_curve = { 0, 0, 0, 1 };
-	CHECK(near(effect_environment_visibility(fire, 1000.0f, { 5, 0, 0 }, at), 0.75f));
+	CHECK(near_value(effect_environment_visibility(fire, 1000.0f, { 5, 0, 0 }, at), 0.75f));
 	CHECK(effect_environment_visibility(fire, 0.0f, { 10, 0, 0 }, at) == 0.0f);
+
+	// SOURCE: notes R18-VE-effectve R2, R3 and the checker: t_L = 0 and 1 and d = CullDistance are evaluated, only
+	// outside gives 0; Lifetime <= 0 and CullDistance <= 0 skip their factors; curve vectors from the note.
+	EffectComponentDef edge;
+	edge.kind = ComponentKind::VisualEnvironment;
+	edge.lifetime = 0.0f;
+	edge.cull_distance = 0.0f;
+	edge.lifetime_curve = { 0, 0, -2.0f, 1.0f };
+	edge.cull_distance_curve = { 0, 0, -2.0f, 1.0f };
+	edge.cull_angle_curve = { 0, 0, 0, 1 };
+	CHECK(near_value(effect_environment_visibility(edge, 123.0f, { 100, 0, 0 }, at), 1.0f));
+	edge.lifetime = 1.0f;
+	edge.lifetime_curve = { 0, 0, 0, 1 };
+	edge.cull_distance = 10.0f;
+	edge.cull_distance_curve = { 0, 0, 0, 1 };
+	CHECK(near_value(effect_environment_visibility(edge, 1.0f, { 0, 0, 10 }, at), 1.0f));
+	CHECK(effect_environment_visibility(edge, 1.0001f, { 0, 0, 10 }, at) == 0.0f);
+	CHECK(effect_environment_visibility(edge, 0.5f, { 0, 0, 10.0001f }, at) == 0.0f);
+	CHECK(effect_environment_visibility(edge, -0.0001f, { 0, 0, 5 }, at) == 0.0f);
+	CHECK(effect_environment_visibility(edge, 0.0f, { 0, 0, 10 }, at) == 1.0f);
+	EffectComponentDef delayed = edge;
+	delayed.start_delay = 0.25f;
+	delayed.lifetime_curve = { 0, 0, -1, 1 };
+	CHECK(near_value(effect_environment_visibility(delayed, 0.5f, { 0, 0, 5 }, at), 0.75f));
+	CHECK(near_value(effect_environment_visibility(delayed, 1.0f, { 0, 0, 5 }, at), 0.25f));
+	CHECK(near_value(effect_environment_visibility(delayed, 1.25f, { 0, 0, 5 }, at), 0.0f));
+	const Vec4 c4_curve{ -1.92927f, 4.70738f, -3.91889f, 1.13435f };
+	EffectComponentDef curve = edge;
+	curve.cull_distance = 0.0f;
+	curve.lifetime = 1.0f;
+	curve.lifetime_curve = c4_curve;
+	CHECK(near_value(effect_environment_visibility(curve, 0.0f, { 0, 0, 1 }, at), 1.0f, 2e-4f));
+	CHECK(near_value(effect_environment_visibility(curve, 0.25f, { 0, 0, 1 }, at), 0.41869f, 2e-4f));
+	CHECK(near_value(effect_environment_visibility(curve, 0.5f, { 0, 0, 1 }, at), 0.11059f, 2e-4f));
+	CHECK(near_value(effect_environment_visibility(curve, 0.75f, { 0, 0, 1 }, at), 0.02917f, 2e-4f));
+	CHECK(effect_environment_visibility(curve, 1.0f, { 0, 0, 1 }, at) == 0.0f);
+	EffectComponentDef tv1;
+	tv1.kind = ComponentKind::VisualEnvironment;
+	tv1.lifetime = -1.0f;
+	tv1.cull_distance = 5.0f;
+	tv1.lifetime_curve = { 0, 0, 0, 1 };
+	tv1.cull_distance_curve = { 0, -1, 0, 1 };
+	tv1.cull_angle_curve = { 0, 0, -2.56962f, 1.27481f };
+	const auto polar = [](float p_distance, float p_degrees) {
+		const float radians = p_degrees * 3.14159265358979f / 180.0f;
+		return Vec3{ p_distance * std::sin(radians), 0.0f, p_distance * std::cos(radians) };
+	};
+	CHECK(near_value(effect_environment_visibility(tv1, 0.0f, polar(2.5f, 45.0f), at), 0.47430f, 2e-4f));
+	CHECK(near_value(effect_environment_visibility(tv1, 0.0f, polar(1.25f, 60.0f), at), 0.39213f, 2e-4f));
+	CHECK(near_value(effect_environment_visibility(tv1, 0.0f, { 0, 0, 1.25f }, at), 0.9375f));
+	CHECK(effect_environment_visibility(tv1, 0.0f, { 0, 0, 5 }, at) == 0.0f);
+	CHECK(effect_environment_visibility(tv1, 0.0f, { 2.5f, 0, 0 }, at) == 0.0f);
+	EffectComponentDef tv2;
+	tv2.kind = ComponentKind::VisualEnvironment;
+	tv2.lifetime = 0.5f;
+	tv2.cull_distance = 5.0f;
+	tv2.lifetime_curve = { 0, 0, -0.970149f, 0.990149f };
+	tv2.cull_distance_curve = { 0, 0, -2.02062f, 2.03052f };
+	tv2.cull_angle_curve = { 0, 0, 0, 1 };
+	CHECK(near_value(effect_environment_visibility(tv2, 0.25f, { 0, 0, 1 }, at), 0.50507f, 2e-4f));
+	CHECK(near_value(effect_environment_visibility(tv2, 0.25f, { 0, 0, 3.75f }, at), 0.26014f, 2e-4f));
+	CHECK(near_value(effect_environment_visibility(tv2, 0.5f, { 0, 0, 1 }, at), 0.02f, 2e-4f));
+	CHECK(effect_environment_visibility(tv2, 0.5001f, { 0, 0, 1 }, at) == 0.0f);
 }
 
 TEST_CASE("effect environment visibility: FxWorld reports live components and SampleOnStartOnly holds its start sample") {
@@ -876,17 +944,170 @@ TEST_CASE("effect environment visibility: FxWorld reports live components and Sa
 		REQUIRE(near_list.size() == 1);
 		CHECK(near_list[0].source == "fx/test/ve_fire");
 		CHECK(near_list[0].environment == "fx/visualenviroments/test/ve_fire_screenintensity");
-		CHECK(near(near_list[0].visibility, 0.99f, 1e-3f));
+		CHECK(near_value(near_list[0].visibility, 0.99f, 1e-3f));
 		world.begin_frame(0.1f, far_view);
 		world.begin_step();
 		const std::vector<EffectEnvironmentVisibility> far_list = world.active_effect_environments(far_view);
 		if (sample) {
 			REQUIRE(far_list.size() == 1);
-			CHECK(near(far_list[0].visibility, 0.99f, 1e-3f));
+			CHECK(near_value(far_list[0].visibility, 0.99f, 1e-3f));
 		} else {
 			CHECK(far_list.empty());
 		}
 	}
+}
+
+TEST_CASE("effect environment visibility: FxWorld samples on Start, freezes the sample and runs lifetime on the boundary") {
+	auto def = std::make_shared<EffectDef>();
+	def->name = "fx/test/ve_sample";
+	EffectComponentDef c;
+	c.kind = ComponentKind::VisualEnvironment;
+	c.asset = "fx/visualenviroments/test/ve_sample";
+	c.lifetime = 2.0f;
+	c.lifetime_curve = { 0, 0, -0.5f, 1.0f };
+	c.cull_distance = 10.0f;
+	c.cull_distance_curve = { 0, 0, -1.0f, 1.0f };
+	c.cull_angle_curve = { 0, 0, -2.0f, 1.0f };
+	c.sample_on_start_only = true;
+	def->components.push_back(c);
+	FxWorld world;
+	EffectStart start;
+	start.tier = kTierHigh;
+	start.seed = 1;
+	const float radians60 = 60.0f * 3.14159265f / 180.0f;
+	start.transform.trans = Vec3{ 5.0f * std::sin(radians60), 0.0f, 5.0f * std::cos(radians60) };
+	REQUIRE(world.start(def, start).ok());
+	const FxView near_view{ { 0, 0, 0 }, { 0, 0, 1 } };
+	const FxView far_view{ { 0, 0, 100 }, { 0, 0, 1 } };
+	world.step(0.5f, near_view);
+	const float sample_b = (1.0f - 2.0f * (1.0f / 3.0f)) * (1.0f - 0.5f);
+	REQUIRE(near_value(sample_b, 1.0f / 6.0f));
+	std::vector<EffectEnvironmentVisibility> list = world.active_effect_environments(near_view);
+	REQUIRE(list.size() == 1);
+	CHECK(near_value(list[0].visibility, sample_b * (1.0f - 0.5f * 0.25f), 1e-4f));
+	list = world.active_effect_environments(far_view);
+	REQUIRE(list.size() == 1);
+	CHECK(near_value(list[0].visibility, sample_b * (1.0f - 0.5f * 0.25f), 1e-4f));
+	world.step(0.5f, far_view);
+	list = world.active_effect_environments(far_view);
+	REQUIRE(list.size() == 1);
+	CHECK(near_value(list[0].visibility, sample_b * 0.75f, 1e-4f));
+	world.step(1.0f, far_view);
+	list = world.active_effect_environments(far_view);
+	REQUIRE(list.size() == 1);
+	CHECK(near_value(list[0].visibility, sample_b * 0.5f, 1e-4f));
+	world.step(0.25f, far_view);
+	CHECK(world.active_effect_environments(far_view).empty());
+
+	auto skip_def = std::make_shared<EffectDef>();
+	skip_def->name = "fx/test/ve_skip";
+	EffectComponentDef skip = c;
+	skip.lifetime = 2.0f;
+	skip.lifetime_curve = { 0, 0, 0, 1 };
+	skip.cull_distance = 0.0f;
+	skip_def->components.push_back(skip);
+	FxWorld skip_world;
+	start.transform.trans = Vec3{ 5.0f * std::sin(radians60), 0.0f, 5.0f * std::cos(radians60) };
+	REQUIRE(skip_world.start(skip_def, start).ok());
+	skip_world.step(0.25f, near_view);
+	const std::vector<EffectEnvironmentVisibility> skip_list = skip_world.active_effect_environments(far_view);
+	REQUIRE(skip_list.size() == 1);
+	CHECK(near_value(skip_list[0].visibility, 1.0f / 3.0f, 1e-4f));
+}
+
+TEST_CASE("effect environment visibility: restarts re-sample, shared VE takes the max and Stop writes zero") {
+	auto sample_def = [] {
+		auto def = std::make_shared<EffectDef>();
+		def->name = "fx/test/ve_restart";
+		def->max_instance_count = 1;
+		def->reset_instance_when_started = true;
+		EffectComponentDef c;
+		c.kind = ComponentKind::VisualEnvironment;
+		c.asset = "fx/visualenviroments/test/ve_restart";
+		c.lifetime = 2.0f;
+		c.lifetime_curve = { 0, 0, -0.5f, 1.0f };
+		c.cull_distance = 10.0f;
+		c.cull_distance_curve = { 0, 0, -1.0f, 1.0f };
+		c.cull_angle_curve = { 0, 0, -2.0f, 1.0f };
+		c.sample_on_start_only = true;
+		def->components.push_back(c);
+		return def;
+	};
+	const auto restart = sample_def();
+	FxWorld world;
+	EffectStart start;
+	start.tier = kTierHigh;
+	start.seed = 1;
+	start.transform.trans = Vec3{ 0, 0, 5 };
+	const FxView cam1{ { 0, 0, 0 }, { 0, 0, 1 } };
+	REQUIRE(world.start(restart, start).ok());
+	world.step(0.5f, cam1);
+	std::vector<EffectEnvironmentVisibility> list = world.active_effect_environments(cam1);
+	REQUIRE(list.size() == 1);
+	CHECK(near_value(list[0].visibility, 0.5f * (1.0f - 0.5f * 0.25f), 1e-4f));
+	start.transform.trans = Vec3{ 5, 0, 0 };
+	REQUIRE(world.start(restart, start).ok());
+	CHECK(world.stats().stolen_instances == 1);
+	world.step(0.25f, cam1);
+	CHECK(world.active_effect_environments(cam1).empty());
+	start.transform.trans = Vec3{ 0, 0, 5 };
+	const FxView cam2{ { 0, 0, 8 }, { 0, 0, -1 } };
+	REQUIRE(world.start(restart, start).ok());
+	world.step(0.5f, cam2);
+	list = world.active_effect_environments(cam2);
+	REQUIRE(list.size() == 1);
+	CHECK(near_value(list[0].visibility, 0.7f * (1.0f - 0.5f * 0.25f), 1e-4f));
+
+	const auto shared_def = [](const std::string &p_name) {
+		auto def = std::make_shared<EffectDef>();
+		def->name = p_name;
+		EffectComponentDef c;
+		c.kind = ComponentKind::VisualEnvironment;
+		c.asset = "fx/visualenviroments/test/ve_shared";
+		c.lifetime = 2.0f;
+		c.lifetime_curve = { 0, 0, 0, 1 };
+		c.cull_distance = 10.0f;
+		c.cull_distance_curve = { 0, -1, 0, 1 };
+		c.cull_angle_curve = { 0, 0, 0, 1 };
+		def->components.push_back(c);
+		return def;
+	};
+	FxWorld shared;
+	EffectStart sa;
+	sa.tier = kTierHigh;
+	sa.seed = 1;
+	sa.transform.trans = Vec3{ 2, 0, 0 };
+	EffectStart sb = sa;
+	sb.seed = 2;
+	sb.transform.trans = Vec3{ 5, 0, 0 };
+	const auto ha = shared.start(shared_def("fx/ve/a"), sa);
+	const auto hb = shared.start(shared_def("fx/ve/b"), sb);
+	REQUIRE(ha.ok());
+	REQUIRE(hb.ok());
+	const EffectHandle handle_a = *ha;
+	const EffectHandle handle_b = *hb;
+	const FxView view{ { 0, 0, 0 }, { 0, 0, 1 } };
+	const uint64_t reb0 = shared.stats().ve_reblends;
+	shared.step(0.1f, view);
+	list = shared.active_effect_environments(view);
+	CHECK(shared.stats().ve_reblends - reb0 == 1);
+	REQUIRE(list.size() == 2);
+	for (const EffectEnvironmentVisibility &e : list) {
+		CHECK(near_value(e.visibility, 0.96f, 1e-4f));
+		CHECK(near_value(e.position[0], 2.0f));
+		CHECK(near_value(e.position[3], 1.0f));
+	}
+	const uint64_t reb1 = shared.stats().ve_reblends;
+	shared.stop(handle_a);
+	list = shared.active_effect_environments(view);
+	CHECK(shared.stats().ve_reblends - reb1 == 1);
+	REQUIRE(list.size() == 1);
+	CHECK(list[0].source == "fx/ve/b");
+	CHECK(near_value(list[0].visibility, 0.75f, 1e-4f));
+	CHECK(list[0].position[0] == 0.0f);
+	CHECK(list[0].position[3] == 0.0f);
+	shared.stop(handle_b);
+	CHECK(shared.active_effect_environments(view).empty());
 }
 
 }

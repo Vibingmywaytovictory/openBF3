@@ -173,6 +173,51 @@ TEST_CASE("alpha levels: packing exact on the 10-bit grid, clamped, finite") {
 	CHECK(fx_pack_alpha_levels(1.0f, 1.0f) == float(kFxAlphaLevelSteps * (kFxAlphaLevelSteps + 1) + kFxAlphaLevelSteps));
 }
 
+TEST_CASE("soft particle fade: multiplier to runtime scale and stream w arithmetic") {
+	CHECK(fx_soft_particle_scale(0.0f) == doctest::Approx(1.0f));
+	CHECK(fx_soft_particle_scale(0.5f) == doctest::Approx(2.25f));
+	CHECK(fx_soft_particle_scale(1.0f) == doctest::Approx(4.0f));
+	CHECK(fx_soft_particle_scale(-0.25f) == doctest::Approx(0.75f));
+	CHECK(fx_soft_particle_scale(-0.458f) == doctest::Approx(0.542f));
+	const float w0 = fx_soft_particle_stream_w(fx_soft_particle_scale(0.0f), 7.0f, 7.0f);
+	const float w_plus = fx_soft_particle_stream_w(fx_soft_particle_scale(0.5f), 7.0f, 7.0f);
+	const float w_minus = fx_soft_particle_stream_w(fx_soft_particle_scale(-0.25f), 7.0f, 7.0f);
+	CHECK(w0 == doctest::Approx(2.0f / 7.0f));
+	CHECK(w_plus == doctest::Approx(4.5f / 7.0f));
+	CHECK(w_minus == doctest::Approx(1.5f / 7.0f));
+	CHECK(1.0f / w0 == doctest::Approx(3.5f));
+	CHECK(1.0f / w_plus == doctest::Approx(1.5555556f));
+	CHECK(1.0f / w_minus == doctest::Approx(4.6666667f));
+	CHECK(fx_soft_particle_stream_w(1.0f, 4.0f, 10.0f) == doctest::Approx(w0));
+	CHECK(fx_soft_particle_stream_w(1.0f, 0.0f, 0.0f) == doctest::Approx(20000.0f));
+}
+
+TEST_CASE("prepare: SoftParticlesFadeDistanceMultiplier becomes the runtime soft scale s") {
+	const EmitterAtlas atlas = make_atlas();
+	FxWorld w;
+	EmitterDef e0 = burst("soft0", 1), e1 = burst("soft1", 1), e2 = burst("soft2", 1);
+	e0.tmpl.soft_particles_fade = 0.0f;
+	e1.tmpl.soft_particles_fade = 0.5f;
+	e2.tmpl.soft_particles_fade = -0.25f;
+	REQUIRE(w.start(fxt::effect_def("soft", { e0, e1, e2 }, { 0, 1, 2 }), at(0, 0, 5)).ok());
+	fx_step_frame(w, 1.0f / 60.0f);
+	RenderPrep prep;
+	prep.prepare(w, view_along_z(), atlas);
+	REQUIRE(prep.emitter_params().size() == 3);
+	const auto found = [&](uint32_t p_emitter) {
+		const auto outs = w.outputs();
+		for (size_t i = 0; i < outs.size(); ++i) {
+			if (outs[i].emitter == p_emitter) {
+				return prep.emitter_params()[i].flipbook[3];
+			}
+		}
+		return -1.0f;
+	};
+	CHECK(found(0) == doctest::Approx(1.0f));
+	CHECK(found(1) == doctest::Approx(2.25f));
+	CHECK(found(2) == doctest::Approx(0.75f));
+}
+
 TEST_CASE("prepare: instance count, batch order, back-to-front sort, rows and params") {
 	const EmitterAtlas atlas = make_atlas();
 	FxWorld w;

@@ -195,6 +195,13 @@ struct LookScreenEffect {
 	float visibility = 0.0f;
 };
 
+// SOURCE: notes R18-VE-effectve R8 and its checker: the grading texture arrives as up to 8 (weight, texture) pairs in
+// blend order, weights quantised to round(w * 256) by the consumer.
+struct LookGradePair {
+	float weight = 0.0f;
+	std::string cube;
+};
+
 // STAND-IN: the member defaults below stand where a level's environment lacks the component or field (sun rotation,
 // sky light angle, sky, ground and horizon colours, exposure). Settle: the engine's defaults for those components read.
 struct LookEnvState {
@@ -250,6 +257,7 @@ struct LookEnvState {
 	LookVec3 brightness{ 1.0f, 1.0f, 1.0f }, contrast{ 1.0f, 1.0f, 1.0f }, saturation{ 1.0f, 1.0f, 1.0f };
 	bool grading_enable = false;
 	std::string grade_cube;
+	std::vector<LookGradePair> grade_pairs;
 	int32_t lut = -1;
 	float sun_shadow_distance = 0.0f;
 	float view_distance = 0.0f, view_share = 0.0f;
@@ -333,8 +341,8 @@ core::Result<LookEnvironment> read_look_environment(const core::EbxResolver &p_d
 
 void decode_look_textures(const core::LevelMount &p_mount, LookEnvironment &r_env);
 std::optional<std::array<uint32_t, 2>> look_texture_size(const LookEnvironment &p_env, std::string_view p_name);
-// SOURCE: notes R17-VE-blend R4 c and its checker: the blended correction's LUT is built from the lerped floats and
-// the taken grading cube, cached by that key in the environment.
+// SOURCE: notes R18-VE-effectve R8 and its checker: the blended correction's LUT is built from the lerped floats and
+// the weighted grading cube pair list, cached by that key in the environment.
 int32_t look_lut_index(const LookEnvironment &p_env, const LookEnvState &p_state);
 // WHY: the active frame's slot must survive the next lookup so the texture bound to the Environment cannot be
 // replaced under the same index before the frame is applied.
@@ -625,6 +633,7 @@ void fog_fit(const LookCubic &p_curve, float p_reach, float &r_density, float &r
 float look_cubic(const LookCubic &p_c, float p_t);
 
 LookVec3 look_grade(const LookEnvState &p_state, const std::vector<uint8_t> &p_cube, const LookVec3 &p_display);
+LookVec3 look_grade_state(const LookEnvironment &p_env, const LookEnvState &p_state, const LookVec3 &p_display);
 
 std::optional<std::array<float, 4>> look_engine_global(const LookEnvState &p_state, std::string_view p_name);
 

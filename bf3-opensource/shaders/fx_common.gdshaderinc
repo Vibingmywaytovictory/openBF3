@@ -60,6 +60,9 @@ void vertex() {
 	vec3 ay = MODEL_MATRIX[1].xyz;
 	vec3 az = MODEL_MATRIX[2].xyz;
 	vec3 origin = MODEL_MATRIX[3].xyz;
+	// SOURCE: notes R18-GD-smoke E1-E2 and checker C5: flip.w is the runtime soft scale, 1 plus f squared when above 1.
+	// The stream world-position w (carried in v_light.w) is twice that scale over max(0.5 * (sx + sy), 1e-4).
+	float soft_w = 2.0 * flip.w / max(0.5 * (length(ax) + length(ay)), 1e-4);
 	if (shader_class == 0) {
 
 		vec3 o = (VIEW_MATRIX * vec4(origin, 1.0)).xyz;
@@ -84,14 +87,7 @@ void vertex() {
 		TANGENT = normalize((MODELVIEW_MATRIX * vec4(TANGENT, 0.0)).xyz);
 		BINORMAL = normalize((MODELVIEW_MATRIX * vec4(BINORMAL, 0.0)).xyz);
 	}
-	// SOURCE: notes R18-GD-smoke E1 and E2: s = 1 + f, squared when above 1, and the fade distance is sizeTerm / (2 s)
-	// with sizeTerm the mean side of the particle floored at 1e-4.
-	float soft = 1.0 + flip.w;
-	if (soft > 1.0) {
-		soft = soft * soft;
-	}
-	float soft_fade = max(0.5 * (length(ax) + length(ay)), 1e-4) / (2.0 * max(soft, 1e-4));
-	v_light = vec4(lighting.x, clamp(lighting.y, 0.0, 1.0), lighting.z, soft_fade);
+	v_light = vec4(lighting.x, clamp(lighting.y, 0.0, 1.0), lighting.z, soft_w);
 	if (first_person) {
 		if (!IN_SHADOW_PASS) {
 
@@ -102,7 +98,6 @@ void vertex() {
 			PROJECTION_MATRIX[1][1] = fov_f;
 		}
 		Z_CLIP_SCALE = fp_z_clip_scale;
-		v_light.w = 0.0;
 	}
 }
 
@@ -113,11 +108,13 @@ void fragment() {
 	float a1 = span > 0.0005 ? clamp((tex.a - v_alpha.x) / span, 0.0, 1.0) : step(v_alpha.x + 0.0005, tex.a);
 	float a = clamp((a1 - 1.0 + v_alpha.z) * max(v_alpha.w, 1.0), 0.0, 1.0) * clamp(COLOR.a, 0.0, 1.0);
 #ifndef FX_OPAQUE
-	if (soft_enabled && v_light.w > 0.0) {
+	// SOURCE: notes R18-GD-smoke A2, E2 and checker C5: soft = sat((d_scene - d_vertex) * w); VERTEX.z - scene_z
+	// is d_scene - d_vertex in the view-space depth Godot gives both sides.
+	if (soft_enabled) {
 		float depth = texture(fx_depth, SCREEN_UV).r;
 		vec4 view = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth, 1.0);
 		float scene_z = view.z / view.w;
-		a *= clamp((VERTEX.z - scene_z) / v_light.w, 0.0, 1.0);
+		a *= clamp((VERTEX.z - scene_z) * v_light.w, 0.0, 1.0);
 	}
 #endif
 	if (a < 0.002) {

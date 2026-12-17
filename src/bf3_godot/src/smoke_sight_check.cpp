@@ -236,6 +236,8 @@ bool SmokeSightRun::bots_in_place(Bf3LevelSession &r_session, std::string &r_det
 	return ok;
 }
 
+// SOURCE: notes R18-GD-smoke A3, C6, C8 and checker C1: retail MP has no smoke sight or LOS test; the only smoke
+// volume registry is the single-player BFAI 4-slot firing filter, never filled in MP, so bots seeing through is retail.
 void SmokeSightRun::capture(Bf3LevelSession &r_session, const SmokeSightInputs &p_in, size_t p_index) {
 	const sim::Vec3 eye = p_in.camera_eye ? p_in.camera_eye() : sim::Vec3{ feet_[0], feet_[1] + kEyeHeight, feet_[2] };
 	const SmokeCloud c = cloud(p_in, eye);

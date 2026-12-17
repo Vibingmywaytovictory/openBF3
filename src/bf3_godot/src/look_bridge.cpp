@@ -644,15 +644,39 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera, f
 			frame_dirty_ = true;
 		}
 	}
-	// SOURCE: notes R17-VE-blend R1: an effect-spawned VE blends at the maximum visibility of its live instances.
+	// SOURCE: notes R18-VE-effectve R1, R7 and its checker: one VE record per VisualEnvironment asset blends once at
+	// the maximum weight over its live instances and every effect blueprint source that carries them.
 	std::vector<render::LookLogicWeight> effects;
 	if (!effect_weights_.empty()) {
+		std::map<std::string, float> best;
+		for (const render::LookEffectEnvironment &e : plan_->look_environment.effects) {
+			const auto known = effect_weights_.find(
+					{ core::to_lower_ascii(e.source), core::to_lower_ascii(e.name) });
+			if (known == effect_weights_.end() || !(known->second > 1e-6f)) {
+				continue;
+			}
+			const std::string key = core::to_lower_ascii(e.name);
+			const auto already = best.find(key);
+			if (already == best.end() || already->second < known->second) {
+				best[key] = known->second;
+			}
+		}
+		std::map<std::string, bool> emitted;
 		for (size_t index = 0; index < plan_->look_environment.effects.size(); ++index) {
 			const render::LookEffectEnvironment &e = plan_->look_environment.effects[index];
 			const auto known = effect_weights_.find(
 					{ core::to_lower_ascii(e.source), core::to_lower_ascii(e.name) });
-			if (known != effect_weights_.end() && known->second > 1e-6f) {
-				effects.push_back(render::LookLogicWeight{ index, known->second });
+			if (known == effect_weights_.end() || !(known->second > 1e-6f)) {
+				continue;
+			}
+			const std::string key = core::to_lower_ascii(e.name);
+			if (emitted[key]) {
+				continue;
+			}
+			emitted[key] = true;
+			const auto weight = best.find(key);
+			if (weight != best.end() && weight->second > 1e-6f) {
+				effects.push_back(render::LookLogicWeight{ index, weight->second });
 			}
 		}
 	}

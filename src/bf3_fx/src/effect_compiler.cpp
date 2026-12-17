@@ -1084,6 +1084,11 @@ EffectExtent effect_extent(const EffectDef &p_def) {
 		const float start = p_def.start_delay + c.start_delay;
 		out.spawn_end = std::fmax(out.spawn_end, start);
 		out.end = std::fmax(out.end, start);
+		// SOURCE: notes R18-VE-effectve R2 and R5 and the checker: a VE component's Lifetime is the curve window.
+		// Past t_L 1 it contributes 0.
+		if (c.kind == ComponentKind::VisualEnvironment && c.lifetime > 0.0f) {
+			out.end = std::fmax(out.end, start + c.lifetime);
+		}
 		if (c.kind == ComponentKind::Emitter) {
 			visit(c.emitter, start, 0);
 		}

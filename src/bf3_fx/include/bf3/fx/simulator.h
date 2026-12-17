@@ -101,6 +101,7 @@ struct FxStats {
 	uint64_t reset_lit_instances = 0;
 	uint64_t refused_starts = 0;
 	uint64_t events_dropped = 0;
+	uint64_t ve_reblends = 0;
 };
 
 struct EmitterOutput {
@@ -128,6 +129,7 @@ struct EffectEnvironmentVisibility {
 	std::string source;
 	std::string environment;
 	float visibility = 0.0f;
+	std::array<float, 4> position{};
 };
 
 float effect_environment_visibility(const EffectComponentDef &p_component, float p_age, const Vec3 &p_position,

@@ -135,7 +135,7 @@ std::shared_ptr<const fx::EffectDef> vfx2_def() {
 	e.name = "fx2/synthetic/ref16k";
 	e.tmpl.max_count = kFxRefPerEffect;
 	e.tmpl.lifetime = 0.01f;
-	e.tmpl.soft_particles_fade = -1.0f;
+	e.tmpl.soft_particles_fade = -0.5f;
 	e.tmpl.light_multiplier = 1.0f;
 	e.tmpl.light_wrap_around = 0.0f;
 	e.slots[size_t(fx::ProcessorType::SpawnRate)].present = true;

@@ -69,6 +69,8 @@ FxBatchKey fx_batch_key(const EmitterDef &p_emitter, bool p_first_person);
 bool fx_emittable_drawn(EmittableType p_type);
 
 float fx_distance_scale(const EmitterTemplateDef &p_template, float p_distance);
+float fx_soft_particle_scale(float p_multiplier);
+float fx_soft_particle_stream_w(float p_scale, float p_size_x, float p_size_y);
 
 float fx_soft_fade_distance(float p_size_x, float p_size_y, float p_multiplier);
 
