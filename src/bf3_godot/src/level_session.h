@@ -242,7 +242,6 @@ private:
 	SurfaceLightBridge surface_light_;
 	DynamicProbes probes_;
 	TreeBridge trees_;
-	std::vector<TreeEffect> pending_tree_effects_;
 	std::optional<MemoryReport> memory_report_;
 	godot::Ref<godot::CapsuleMesh> capsule_;
 	std::vector<godot::RID> other_instances_;

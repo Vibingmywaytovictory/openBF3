@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <span>
@@ -48,7 +49,7 @@ struct TreeEffect {
 class TreeBreaks {
 public:
 	void reset(const bf3::render::LevelTrees *p_trees);
-	void take(const bf3::host::PresentationFrame &p_frame, bf3::render::TreeForest &r_forest);
+	bool take(const bf3::host::PresentationFrame &p_frame, bf3::render::TreeForest &r_forest);
 	void blend(float p_dt, bf3::render::TreeForest &r_forest);
 	void bend(std::span<const bf3::present::PresentEvent> p_events,
 			std::span<const bf3::core::gameplay::WeaponDef> p_defs,
@@ -61,6 +62,10 @@ public:
 	std::string describe_parts() const;
 	std::span<const TreeEffect> effects() const { return effects_; }
 	void clear_effects() { effects_.clear(); }
+	void drain_effects(const std::function<bool(const TreeEffect &)> &p_in_range,
+			const std::function<void(const TreeEffect &)> &p_spawn);
+	size_t pending_effects() const { return pending_.size(); }
+	void clear_pending_effects() { pending_.clear(); }
 	void started(const TreeEffect &p_effect, bool p_ok);
 	std::string describe_effects() const;
 
@@ -93,6 +98,7 @@ private:
 	std::vector<Part> parts_;
 	std::vector<uint8_t> uprooted_;
 	std::vector<TreeEffect> effects_;
+	std::vector<TreeEffect> pending_;
 	std::map<std::string, uint64_t, std::less<>> started_by_name_;
 	uint32_t breaks_taken_ = 0;
 	uint64_t poses_taken_ = 0;

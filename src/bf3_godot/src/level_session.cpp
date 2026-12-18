@@ -184,7 +184,6 @@ void Bf3LevelSession::shutdown() {
 		UtilityFunctions::print(to_godot(trees_.describe()));
 		UtilityFunctions::print(to_godot(probes_.describe()));
 		probes_.clear();
-		pending_tree_effects_.clear();
 		trees_.free_all();
 		upload_.free_all();
 		nav_draw_.free_all();
@@ -710,6 +709,8 @@ bool Bf3LevelSession::restart_client(const std::string &p_netsim, uint64_t p_see
 	}
 	client_ = std::make_shared<host::ClientSession>();
 	*frame_ = host::PresentationFrame();
+	trees_.clear_pending_effects();
+	trees_.clear_effects();
 	mapper_.reset_life();
 	mapper_.release_all();
 	const bf3::core::Status s = client_->start(client_config(p_netsim, p_seed), shared_level());

@@ -417,4 +417,61 @@ TEST_SUITE("sim-tree-parts") {
 		CHECK(max_x < 0.05f);
 		CHECK(min_x > -0.05f);
 	}
+
+	TEST_CASE("sim.tree_parts: a hinged part hanging at rest sleeps and reports settled, and a push wakes it") {
+		std::vector<StaticTriangle> ground;
+		add_floor(ground, -200.0f, -200.0f, 200.0f, 200.0f, -20.0f);
+		core::Result<std::shared_ptr<const StaticWorldShapes>> shapes = build_static_world(ground);
+		REQUIRE(shapes.ok());
+		core::Result<std::unique_ptr<TreePartWorld>> made = TreePartWorld::create(*shapes);
+		REQUIRE(made.ok());
+		TreePartWorld &world = **made;
+		TreePartSpec box;
+		box.frame.trans = Vec3{ 0.0f, 3.0f, 0.0f };
+		box.half_extents = Vec3{ 0.1f, 2.0f, 0.1f };
+		box.mass = 400.0f;
+		box.centre_of_mass = Vec3{ 0.0f, -1.0f, 0.0f };
+		box.max_angular_velocity = 2.0f;
+		box.linear_damping = 0.05f;
+		box.angular_damping = 0.85f;
+		box.simulated = true;
+		REQUIRE(world.add(1, box).ok());
+		TreePartHinge hinge;
+		hinge.pivot = Vec3{ 0.0f, 5.0f, 0.0f };
+		hinge.twist_min = -0.1f;
+		hinge.twist_max = 0.1f;
+		hinge.cone_max = 3.14f;
+		hinge.planes_min = 0.0f;
+		hinge.planes_max = 6.2831855f;
+		REQUIRE(world.hinge(1, hinge).ok());
+		int settled_at = -1;
+		float drift = 0.0f;
+		for (int k = 0; k < 240; ++k) {
+			REQUIRE(world.step(1.0f / 60.0f).ok());
+			const std::optional<TreePartPose> p = world.pose(1);
+			REQUIRE(p);
+			const core::Transform t = core::Transform::from_rotation_translation(p->rotation, p->position);
+			drift = std::max(
+					drift, core::vec::length(core::vec::sub(t.transform_point(Vec3{ 0.0f, 2.0f, 0.0f }), hinge.pivot)));
+			if (p->settled && settled_at < 0) {
+				settled_at = k;
+			}
+		}
+		std::printf("sim.tree_parts: the resting hinged part settled at step %d, its pivot moved %.4f m\n", settled_at,
+				double(drift));
+		CHECK(settled_at >= 0);
+		CHECK(world.pose(1)->settled);
+		CHECK(drift < 0.01f);
+		world.push(1, Vec3{ -4000.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 2.0f, 0.0f });
+		REQUIRE(world.step(1.0f / 60.0f).ok());
+		CHECK(!world.pose(1)->settled);
+		float tilt = 0.0f;
+		for (int k = 0; k < 60; ++k) {
+			REQUIRE(world.step(1.0f / 60.0f).ok());
+			const core::Transform t =
+					core::Transform::from_rotation_translation(world.pose(1)->rotation, world.pose(1)->position);
+			tilt = std::max(tilt, std::acos(std::clamp(t.up.y, -1.0f, 1.0f)) * 57.29578f);
+		}
+		CHECK(tilt > 5.0f);
+	}
 }

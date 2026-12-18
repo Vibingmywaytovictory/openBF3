@@ -13,6 +13,7 @@
 #include <godot_cpp/variant/vector3.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -39,13 +40,18 @@ public:
 			const godot::Camera3D *p_camera, double p_delta,
 			std::span<const bf3::render::TreeInfluence> p_sources = {});
 	void add_one_frame_sources(std::span<const bf3::render::TreeInfluence> p_sources);
-	void take_breaks(const bf3::host::PresentationFrame *p_frame);
+	bool take_breaks(const bf3::host::PresentationFrame *p_frame);
 	void bend(std::span<const bf3::present::PresentEvent> p_events,
 			std::span<const bf3::core::gameplay::WeaponDef> p_defs,
 			std::span<const bf3::core::gameplay::WeaponDef> p_vehicle_defs);
 	const TreeBreaks &breaks() const { return breaks_; }
 	std::span<const TreeEffect> effects() const { return breaks_.effects(); }
 	void clear_effects() { breaks_.clear_effects(); }
+	void drain_effects(const std::function<bool(const TreeEffect &)> &p_in_range,
+			const std::function<void(const TreeEffect &)> &p_spawn) {
+		breaks_.drain_effects(p_in_range, p_spawn);
+	}
+	void clear_pending_effects() { breaks_.clear_pending_effects(); }
 	void effect_started(const TreeEffect &p_effect, bool p_ok) { breaks_.started(p_effect, p_ok); }
 	void free_all();
 

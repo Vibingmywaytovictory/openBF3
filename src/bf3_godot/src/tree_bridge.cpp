@@ -82,10 +82,11 @@ void TreeBridge::add_one_frame_sources(std::span<const render::TreeInfluence> p_
 	one_frame_.insert(one_frame_.end(), p_sources.begin(), p_sources.end());
 }
 
-void TreeBridge::take_breaks(const bf3::host::PresentationFrame *p_frame) {
+bool TreeBridge::take_breaks(const bf3::host::PresentationFrame *p_frame) {
 	if (forest_ != nullptr && p_frame != nullptr && p_frame->valid) {
-		breaks_.take(*p_frame, *forest_);
+		return breaks_.take(*p_frame, *forest_);
 	}
+	return false;
 }
 
 void TreeBridge::bend(std::span<const bf3::present::PresentEvent> p_events,

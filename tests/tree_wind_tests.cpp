@@ -1542,6 +1542,74 @@ TEST_SUITE("render-trees-unit") {
 		CHECK(vec::length(vec::sub(t.trans, Vec3{ 100.0f, 20.0f, -50.0f })) < 1e-5f);
 		CHECK(t.determinant() == doctest::Approx(1.5f * 1.5f * 1.5f));
 	}
+
+	// SOURCE: notes R17-VG-effects E10 and its checker: an out-of-range tree effect stays queued and an epoch's
+	// restore drops the queue, so no stale deferred effect spawns after a round restart.
+	TEST_CASE("render.trees.unit: a deferred tree effect waits for its viewer and an epoch restore drops it") {
+		const std::shared_ptr<const TreeRig> rig = chain_rig();
+		render::LevelTrees trees;
+		trees.rigs = { rig };
+		core::level::LevelTransform at;
+		trees.trees = { render::TreePlacement{ 0, at } };
+		trees.objects = { 10 };
+		trees.breaks = { std::nullopt };
+		core::gameplay::TreeEffects names;
+		names.collision = "cs";
+		trees.effects = { names };
+		render::TreeForest forest(trees.rigs, trees.trees);
+		const render::TreeWind calm{};
+		forest.frame(render::kTreeStep, Vec3{}, calm);
+		REQUIRE(forest.sim(0) != nullptr);
+		godot_side::TreeBreaks breaks;
+		breaks.reset(&trees);
+		host::PresentationFrame frame;
+		frame.valid = true;
+		frame.tree_contacts[0] = host::PresentedTreeContact{ 10, Vec3{ 0.0f, 1.0f, 0.0f }, Vec3{ 8.0f, 0.0f, 0.0f }, 2000.0f };
+		frame.tree_contact_total = 1;
+		CHECK_FALSE(breaks.take(frame, forest));
+		REQUIRE(breaks.effects().size() == 1);
+		std::vector<std::string> spawned;
+		const auto drain = [&](const Vec3 &p_viewer, float p_radius) {
+			breaks.drain_effects(
+					[&](const godot_side::TreeEffect &e) {
+						return vec::length(vec::sub(e.transform.trans, p_viewer)) <= p_radius;
+					},
+					[&](const godot_side::TreeEffect &e) { spawned.push_back(std::string(e.blueprint)); });
+			breaks.clear_effects();
+		};
+		const Vec3 far{ 1000.0f, 0.0f, 0.0f };
+		drain(far, 1.0f);
+		CHECK(spawned.empty());
+		CHECK(breaks.pending_effects() == 1);
+		drain(Vec3{}, 1.0f);
+		REQUIRE(spawned.size() == 1);
+		CHECK(spawned[0] == "cs");
+		CHECK(breaks.pending_effects() == 0);
+		spawned.clear();
+		frame.tree_contacts[1] = host::PresentedTreeContact{ 10, Vec3{ 0.0f, 1.0f, 0.0f }, Vec3{ 8.0f, 0.0f, 0.0f }, 2000.0f };
+		frame.tree_contact_total = 2;
+		CHECK_FALSE(breaks.take(frame, forest));
+		REQUIRE(breaks.effects().size() == 1);
+		drain(far, 1.0f);
+		CHECK(breaks.pending_effects() == 1);
+		frame.tree_epoch = 1;
+		frame.tree_contact_total = 0;
+		CHECK(breaks.take(frame, forest));
+		CHECK(breaks.pending_effects() == 0);
+		CHECK(breaks.effects().empty());
+		drain(Vec3{}, 1000.0f);
+		CHECK(spawned.empty());
+		frame.tree_epoch = 2;
+		frame.tree_contact_total = 1;
+		CHECK(breaks.take(frame, forest));
+		REQUIRE(breaks.effects().size() == 1);
+		drain(far, 1.0f);
+		CHECK(breaks.pending_effects() == 1);
+		breaks.reset(&trees);
+		CHECK(breaks.pending_effects() == 0);
+		drain(Vec3{}, 1000.0f);
+		CHECK(spawned.empty());
+	}
 }
 
 TEST_SUITE("render-trees") {
@@ -3112,9 +3180,26 @@ TEST_SUITE("host-trees") {
 		const std::optional<sim::TreePartPose> first = server.node_pose(*linden, 3);
 		REQUIRE(first);
 		const std::array<float, 4> q0 = first->rotation;
-		float peak = 0.0f, drift = 0.0f, twist = 0.0f, tilt = 0.0f;
+		host::ClientEvents events(0);
+		host::ClientMatch match(events, 0);
+		render::TreeForest client_forest(trees->rigs, trees->trees);
+		godot_side::TreeBreaks client_breaks;
+		client_breaks.reset(trees.get());
+		const std::unique_ptr<host::PresentationFrame> frame = std::make_unique<host::PresentationFrame>();
+		frame->valid = true;
+		float peak = 0.0f, drift = 0.0f, twist = 0.0f, tilt = 0.0f, snap_error = -1.0f;
+		int settled_at = -1;
 		for (sim::Tick tick = 1; tick <= 600; ++tick) {
 			server.step(tick);
+			for (host::TreeMessage &msg : server.messages(0, tick)) {
+				net::NetSim::Datagram d;
+				d.bytes = std::move(msg.bytes);
+				CHECK(match.datagram(net::MessageType::TreeStates, d));
+			}
+			match.publish(*frame, false, 0);
+			client_breaks.take(*frame, client_forest);
+			client_breaks.blend(1.0f / 60.0f, client_forest);
+			client_forest.frame(1.0f / 60.0f, at, render::tree_wind({}, std::nullopt));
 			const std::optional<sim::TreePartPose> p = server.node_pose(*linden, 3);
 			REQUIRE(p);
 			const core::Transform pose = core::Transform::from_rotation_translation(p->rotation, p->position);
@@ -3128,17 +3213,34 @@ TEST_SUITE("host-trees") {
 			angle = angle > 3.14159265f ? angle - 6.2831853f : angle < -3.14159265f ? angle + 6.2831853f : angle;
 			twist = std::max(twist, std::fabs(angle));
 			tilt = std::acos(std::clamp(vec::normalize(pose.up).y, -1.0f, 1.0f)) / core::kDegToRadF;
+			if (p->settled && settled_at < 0) {
+				settled_at = int(tick);
+				const std::optional<core::Transform> client_pose =
+						client_breaks.pose(uint32_t(trees->objects[*linden]), 3);
+				REQUIRE(client_pose);
+				snap_error = vec::length(vec::sub(client_pose->trans, pose.trans));
+			}
 		}
+		const std::optional<sim::TreePartPose> rest = server.node_pose(*linden, 3);
+		REQUIRE(rest);
+		const std::optional<core::Transform> client_rest = client_breaks.pose(uint32_t(trees->objects[*linden]), 3);
+		REQUIRE(client_rest);
 		std::printf("host.trees.replicate: treelinden_l_01 %zu (scale %.2f) broken at node 3, box half length %.2f: "
 					"the pivot moved at most %.3f m, %.4f m in the last 2 s, the twist reached %.3f rad, the piece "
-					"tilts %.0f "
-					"degrees\n",
+					"tilts %.0f degrees, settled at tick %d, the client snapped %.4f m from it in %llu poses\n",
 				*linden, double(s), double(parts.falling.half_extents.y), double(peak), double(drift), double(twist),
-				double(tilt));
+				double(tilt), settled_at, double(snap_error), (unsigned long long)client_breaks.stats().poses);
 		CHECK(peak < 0.1f);
 		CHECK(drift < 0.01f);
 		CHECK(twist <= 0.11f);
 		CHECK(tilt > 30.0f);
+		CHECK(settled_at > 0);
+		CHECK(rest->settled);
+		CHECK(snap_error >= 0.0f);
+		CHECK(snap_error < 1e-4f);
+		CHECK(client_breaks.stats().poses <= uint64_t(settled_at + 2));
+		CHECK(vec::length(vec::sub(client_rest->trans, core::Transform::from_rotation_translation(rest->rotation,
+				rest->position).trans)) < 1e-4f);
 		CHECK_FALSE(server.hit(*linden, gp::TreeImpact{ high, Vec3{ 1.0f, 0.0f, 0.0f }, 10.0f, 10000.0f, true }));
 		// SOURCE: notes R17-VG-hinge H6 and its checker: uprooting releases the hinge.
 		CHECK(server.hinged(*linden));

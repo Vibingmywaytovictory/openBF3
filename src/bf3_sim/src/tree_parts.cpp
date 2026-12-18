@@ -440,11 +440,18 @@ core::Status TreePartWorld::step(float p_dt) {
 	// pivot and the asin(a . X) planes, twist and cone limits of its world-space axes.
 	// STAND-IN: Jolt's single-precision solver loses the ball socket at the clamped inertia; this projection stands
 	// in for a solver that holds it directly. Settle: a double-precision point constraint test.
+	// STAND-IN: the correction above which the projection goes through BodyInterface to update Jolt's broadphase is
+	// hand-picked. Settle: the engine hinge projection's resting tolerance (notes R17-VG-hinge Not found).
 	{
+		constexpr float kHingeSyncDrift = 1.0e-2f;
+		constexpr float kHingeSyncTurnSin = 5.0e-3f;
 		JPH::BodyInterface &bi = impl_->system->GetBodyInterfaceNoLock();
 		for (const auto &[id, anchor] : impl_->anchors) {
 			const auto part = impl_->parts.find(id);
 			if (part == impl_->parts.end() || bi.GetMotionType(part->second) != JPH::EMotionType::Dynamic) {
+				continue;
+			}
+			if (!bi.IsActive(part->second)) {
 				continue;
 			}
 			JPH::RVec3 origin;
@@ -493,12 +500,29 @@ core::Status TreePartWorld::step(float p_dt) {
 			}
 			const JPH::Quat new_rotation = (delta * anchor.creation_rotation).Normalized();
 			const JPH::Vec3 local_pivot_origin = anchor.com_local + anchor.local_pivot_com;
-			const JPH::RVec3 new_origin =
-					JPH::RVec3(anchor.world_pivot) - new_rotation * local_pivot_origin;
+			const JPH::RVec3 new_origin = JPH::RVec3(anchor.world_pivot) - new_rotation * local_pivot_origin;
 			const JPH::Vec3 new_com = JPH::Vec3(new_origin) + new_rotation * anchor.com_local;
 			const JPH::Vec3 omega = bi.GetAngularVelocity(part->second);
-			bi.SetLinearVelocity(part->second, omega.Cross(new_com - anchor.world_pivot));
-			bi.SetPositionAndRotation(part->second, new_origin, new_rotation, JPH::EActivation::Activate);
+			const JPH::Vec3 linear = omega.Cross(new_com - anchor.world_pivot);
+			const float drift_sq = JPH::Vec3(new_origin - origin).LengthSq();
+			const float turn_sin = (new_rotation * rotation.Conjugated()).GetXYZ().Length();
+			if (drift_sq > kHingeSyncDrift * kHingeSyncDrift || turn_sin > kHingeSyncTurnSin) {
+				bi.SetLinearVelocity(part->second, linear);
+				bi.SetPositionAndRotation(part->second, new_origin, new_rotation, JPH::EActivation::Activate);
+				continue;
+			}
+			// WHY: Jolt's SetPositionAndRotation resets the sleep timer even without activating, so a small projection
+			// is written through the locked body without a timer reset.
+			JPH::BodyLockWrite lock(impl_->system->GetBodyLockInterfaceNoLock(), part->second);
+			if (!lock.Succeeded()) {
+				continue;
+			}
+			JPH::Body &body = lock.GetBody();
+			if (!body.IsActive()) {
+				continue;
+			}
+			body.SetLinearVelocityClamped(linear);
+			body.SetPositionAndRotationInternal(new_origin, new_rotation, false);
 		}
 	}
 	impl_->touched = impl_->contacts->touches;

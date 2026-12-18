@@ -26,6 +26,7 @@ void TreeBreaks::reset(const render::LevelTrees *p_trees) {
 	nodes_.clear();
 	parts_.clear();
 	effects_.clear();
+	pending_.clear();
 	breaks_taken_ = 0;
 	poses_taken_ = 0;
 	contacts_taken_ = 0;
@@ -219,15 +220,19 @@ void TreeBreaks::restore(render::TreeForest &r_forest) {
 	r_forest.restore();
 	nodes_.clear();
 	parts_.clear();
+	effects_.clear();
+	pending_.clear();
 	std::fill(uprooted_.begin(), uprooted_.end(), uint8_t(0));
 	breaks_taken_ = 0;
 	++stats_.restores;
 }
 
-void TreeBreaks::take(const bf3::host::PresentationFrame &p_frame, render::TreeForest &r_forest) {
+bool TreeBreaks::take(const bf3::host::PresentationFrame &p_frame, render::TreeForest &r_forest) {
+	bool restored = false;
 	if (p_frame.tree_epoch != epoch_) {
 		restore(r_forest);
 		epoch_ = p_frame.tree_epoch;
+		restored = true;
 	}
 	const uint32_t total = p_frame.tree_break_total;
 	const uint32_t oldest =
@@ -256,6 +261,25 @@ void TreeBreaks::take(const bf3::host::PresentationFrame &p_frame, render::TreeF
 		contact(p_frame.tree_contacts[i % bf3::host::kMaxPresentedTreeContacts], r_forest);
 	}
 	contacts_taken_ = contacts;
+	return restored;
+}
+
+// SOURCE: notes R17-VG-effects E10 and its checker: the client queues each effect with its transform, defers one out
+// of range and spawns the frame's newly queued effects last in first out.
+void TreeBreaks::drain_effects(const std::function<bool(const TreeEffect &)> &p_in_range,
+		const std::function<void(const TreeEffect &)> &p_spawn) {
+	std::vector<TreeEffect> pending;
+	pending.swap(pending_);
+	for (auto it = effects_.rbegin(); it != effects_.rend(); ++it) {
+		pending.push_back(*it);
+	}
+	for (const TreeEffect &effect : pending) {
+		if (!p_in_range(effect)) {
+			pending_.push_back(effect);
+			continue;
+		}
+		p_spawn(effect);
+	}
 }
 
 // SOURCE: notes R17-VG-impact I1 and R17-VG-effects E1 with their checkers: a client tree's physics contact above
