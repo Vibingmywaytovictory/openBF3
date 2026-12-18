@@ -78,12 +78,12 @@ private:
 	godot::RID clear_shader_, clear_pipeline_;
 	godot::RID state_buf_, linear_sampler_;
 	godot::RID bloom_tex_[8], bloom_scratch_[8];
-	godot::RID reduce_tex_[8];
+	godot::RID reduce_tex_;
 	godot::RID reduce_state_, ring_tex_[4];
 	godot::RID set_down_color_, set_quarter_color_;
 	godot::RID set_down_level_[8], set_combine_[8], set_blur_h_[8], set_blur_v_[8], set_fused_[8];
 	godot::RID set_comp_[8];
-	godot::RID set_red0_scene_, set_red0_bloom_[8], set_reduce_final_;
+	godot::RID set_red0_scene_, set_red0_bloom_[8], set_reduce_box_;
 	godot::RID set_finish_[4], set_clear_[4];
 	godot::RID cached_color_;
 	bool sets_valid_ = false;

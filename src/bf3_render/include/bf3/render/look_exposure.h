@@ -55,8 +55,6 @@ float exposure_target(float p_luminance, const LookExposure &p_exposure);
 ExposureState exposure_step(
 		const ExposureState &p_previous, float p_luminance, const LookExposure &p_exposure, float p_dt, bool p_reset);
 
-std::string exposure_step_glsl();
-
 struct ExposureRing {
 	std::array<std::array<float, 3>, kExposureRingSlots> slots{};
 	int index = 0;
@@ -79,6 +77,8 @@ ExposureImage exposure_image(int p_width, int p_height, const LookVec3 &p_fill =
 LookVec3 exposure_bilinear_sample(const ExposureImage &p_image, float p_u, float p_v);
 std::vector<LookVec3> exposure_pass0_values(
 		const ExposureImage &p_source, bool p_log_mode, float p_luminance_scale = 1.0f);
+// SOURCE: notes R18-VE-bloom-exposure P2 and its checker: pass 0 writes 256x128 and passes 1..8 are exact 2x2 box
+// averages ending in 1x1, all in half-float targets; the CPU reference rounds every channel to half per pass.
 float exposure_reduce_chain_luminance(std::span<const LookVec3> p_pass0_values, bool p_log_mode);
 float exposure_box_average_2x1(float p_a, float p_b);
 float exposure_box_average_2x2(float p_a, float p_b, float p_c, float p_d);

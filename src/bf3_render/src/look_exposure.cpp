@@ -1,7 +1,5 @@
 #include "bf3/render/look_exposure.h"
 
-#include "bf3/core/util/format.h"
-
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -182,27 +180,6 @@ ExposureState exposure_step(
 	return out;
 }
 
-std::string exposure_step_glsl() {
-	return core::fmt("const vec3 kExposureWeights = vec3(%.9g, %.9g, %.9g);\n"
-					 "vec4 exposure_step(vec4 previous, vec3 mean, float middle_gray, float min_exposure, float "
-					 "max_exposure, float adjust_time, float dt, bool reset) {\n"
-					 "\tfloat luminance = dot(mean, kExposureWeights);\n"
-					 "\tif (!(luminance >= %.9g && luminance <= %.9g)) {\n"
-					 "\t\treturn previous;\n"
-					 "\t}\n"
-					 "\tfloat raw = middle_gray / (luminance + %.9g);\n"
-					 "\tfloat target = clamp(raw, min_exposure, max(min_exposure, max_exposure));\n"
-					 "\tbool blend = adjust_time > %.9g && !reset && previous.z > 0.5;\n"
-					 "\tfloat f = blend ? min(max(dt, 0.0) / adjust_time, 1.0) : 1.0;\n"
-					 "\tfloat exposure = blend ? previous.x * (1.0 - f) + target * f : target;\n"
-					 "\texposure = clamp(exposure, min_exposure, max(min_exposure, max_exposure));\n"
-					 "\treturn vec4(exposure, luminance, 1.0, blend ? previous.w * (1.0 - f) + raw * f : raw);\n"
-					 "}\n",
-			double(kExposureLuminanceWeights[0]), double(kExposureLuminanceWeights[1]),
-			double(kExposureLuminanceWeights[2]), double(kExposureMinLuminance), double(kExposureMaxLuminance),
-			double(kExposureLuminanceEpsilon), double(kExposureMinAdjustTime));
-}
-
 std::array<float, 3> exposure_ring_step(ExposureRing &r_ring, const std::array<float, 3> &p_produced) {
 	const int at = ((r_ring.index % kExposureRingSlots) + kExposureRingSlots) % kExposureRingSlots;
 	const std::array<float, 3> read = r_ring.slots[size_t(at)];
@@ -282,11 +259,21 @@ float exposure_box_average_2x2(float p_a, float p_b, float p_c, float p_d) {
 	return 0.25f * (p_a + p_b + p_c + p_d);
 }
 
+// SOURCE: notes R18-VE-bloom-exposure P2 and its checker: pass 0 writes half-float 256x128, passes 1..8 halve the
+// chain as exact 2x2 box averages to 1x1; each target store rounds every channel to 16-bit float.
 float exposure_reduce_chain_luminance(std::span<const LookVec3> p_pass0_values, bool p_log_mode) {
 	if (p_pass0_values.size() != size_t(kExposureReductionWidth) * size_t(kExposureReductionHeight)) {
 		return 0.0f;
 	}
+	const auto round_half = [](LookVec3 &r_v) {
+		for (size_t ch = 0; ch < 3; ++ch) {
+			r_v[ch] = exposure_half_round(r_v[ch]);
+		}
+	};
 	std::vector<LookVec3> current(p_pass0_values.begin(), p_pass0_values.end());
+	for (LookVec3 &pixel : current) {
+		round_half(pixel);
+	}
 	int width = kExposureReductionWidth;
 	int height = kExposureReductionHeight;
 	for (int pass = 1; pass < kExposureReductionPasses - 1; ++pass) {
@@ -303,6 +290,7 @@ float exposure_reduce_chain_luminance(std::span<const LookVec3> p_pass0_values, 
 				for (size_t ch = 0; ch < 3; ++ch) {
 					dst[ch] = exposure_box_average_2x2(a[ch], b[ch], c[ch], d[ch]);
 				}
+				round_half(dst);
 			}
 		}
 		current = std::move(next);
@@ -315,6 +303,7 @@ float exposure_reduce_chain_luminance(std::span<const LookVec3> p_pass0_values, 
 	for (size_t ch = 0; ch < 3; ++ch) {
 		reduced[ch] = exposure_box_average_2x1(a[ch], b[ch]);
 	}
+	round_half(reduced);
 	return exposure_readback_luminance({ reduced[0], reduced[1], reduced[2] }, p_log_mode);
 }
 

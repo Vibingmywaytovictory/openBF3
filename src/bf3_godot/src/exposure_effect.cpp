@@ -34,8 +34,6 @@ constexpr uint32_t kReductionW = 256;
 constexpr uint32_t kReductionH = 128;
 constexpr int kBloomMaxLevels = 8;
 
-const std::array<std::array<int, 2>, 8> kReduceSizes{ { { 256, 128 }, { 128, 64 }, { 64, 32 }, { 32, 16 },
-	{ 16, 8 }, { 8, 4 }, { 4, 2 }, { 2, 1 } } };
 
 // SOURCE: notes R18-VE-bloom-pyramid P4-P8 and its checker: Tex2d single bilinear downsample times weight,
 // DownsampleQuarter 4 taps, additive ONE/ONE combine, Gaussian 15 sigma 3 zero-border blur, composite max(F,s).
@@ -207,29 +205,73 @@ void main() {
 }
 )";
 
-// STAND-IN: one 32x32 workgroup reduces the 256x128 pass-0 image to its 1x1 mean instead of retail's nine half-float
-// box passes; the CPU-tested per-pass 16-bit rounding stays reference. Settle: a 9-dispatch GPU reduction.
+// SOURCE: notes R18-VE-bloom-exposure P2 and its checker: passes 1..8 halve 256x128..2x1 into RGBA16F targets as
+// exact 2x2 box averages (the 2x1 to 1x1 pass averages the pair); each target store rounds to half.
+// INFERRED: one 512-thread workgroup runs passes 1..8 in shared memory with explicit half rounding per stage, equal
+// to the eight target passes, to avoid eight dispatch/barrier launches. Settle: a Godot pass-cost profile.
 const char *kReduceBoxMain = R"(#version 450
-layout(local_size_x = 32, local_size_y = 32, local_size_z = 1) in;
+layout(local_size_x = 32, local_size_y = 16, local_size_z = 1) in;
 layout(rgba16f, set = 0, binding = 0) uniform restrict readonly image2D src_image;
 layout(rgba16f, set = 0, binding = 1) uniform restrict writeonly image2D dst_image;
-shared vec4 partial[1024];
+shared vec4 s512[512];
+shared vec4 s128[128];
+shared vec4 s32[32];
+shared vec4 s8[8];
+shared vec4 s2[2];
+vec4 half4(vec4 v) {
+	return vec4(unpackHalf2x16(packHalf2x16(v.xy)), unpackHalf2x16(packHalf2x16(v.zw)));
+}
+vec4 box4(vec4 a, vec4 b, vec4 c, vec4 d) {
+	return half4((a + b + c + d) * 0.25);
+}
 void main() {
-	int tid = int(gl_LocalInvocationID.y) * 32 + int(gl_LocalInvocationID.x);
-	vec4 sum = vec4(0.0);
-	for (int i = tid; i < 32768; i += 1024) {
-		sum += imageLoad(src_image, ivec2(i % 256, i / 256));
-	}
-	partial[tid] = sum;
-	barrier();
-	for (int s = 512; s > 0; s >>= 1) {
-		if (tid < s) {
-			partial[tid] += partial[tid + s];
+	int t = int(gl_LocalInvocationID.y) * 32 + int(gl_LocalInvocationID.x);
+	ivec2 blk = ivec2(int(gl_LocalInvocationID.x) * 8, int(gl_LocalInvocationID.y) * 8);
+	vec4 l2[2][2];
+	for (int by = 0; by < 2; ++by) {
+		for (int bx = 0; bx < 2; ++bx) {
+			vec4 l1[2][2];
+			for (int j = 0; j < 2; ++j) {
+				for (int i = 0; i < 2; ++i) {
+					ivec2 q = blk + ivec2((bx * 2 + i) * 2, (by * 2 + j) * 2);
+					vec4 a = imageLoad(src_image, q);
+					vec4 b = imageLoad(src_image, q + ivec2(1, 0));
+					vec4 c = imageLoad(src_image, q + ivec2(0, 1));
+					vec4 d = imageLoad(src_image, q + ivec2(1, 1));
+					l1[j][i] = box4(a, b, c, d);
+				}
+			}
+			l2[by][bx] = box4(l1[0][0], l1[0][1], l1[1][0], l1[1][1]);
 		}
-		barrier();
 	}
-	if (tid == 0) {
-		imageStore(dst_image, ivec2(0), partial[0] * (1.0 / 32768.0));
+	s512[t] = box4(l2[0][0], l2[0][1], l2[1][0], l2[1][1]);
+	barrier();
+	if (t < 128) {
+		int x = (t % 16) * 2;
+		int y = (t / 16) * 2;
+		s128[t] = box4(s512[x + y * 32], s512[x + 1 + y * 32], s512[x + (y + 1) * 32],
+				s512[x + 1 + (y + 1) * 32]);
+	}
+	barrier();
+	if (t < 32) {
+		int x = (t % 8) * 2;
+		int y = (t / 8) * 2;
+		s32[t] = box4(s128[x + y * 16], s128[x + 1 + y * 16], s128[x + (y + 1) * 16],
+				s128[x + 1 + (y + 1) * 16]);
+	}
+	barrier();
+	if (t < 8) {
+		int x = (t % 4) * 2;
+		int y = (t / 4) * 2;
+		s8[t] = box4(s32[x + y * 8], s32[x + 1 + y * 8], s32[x + (y + 1) * 8], s32[x + 1 + (y + 1) * 8]);
+	}
+	barrier();
+	if (t < 2) {
+		s2[t] = box4(s8[t * 2], s8[t * 2 + 1], s8[t * 2 + 4], s8[t * 2 + 5]);
+	}
+	barrier();
+	if (t == 0) {
+		imageStore(dst_image, ivec2(0), half4((s2[0] + s2[1]) * 0.5));
 	}
 }
 )";
@@ -564,10 +606,10 @@ void Bf3ExposureEffect::build_uniform_sets(const RID &p_color) {
 		set_fused_[i] = cached_set(fused_shader_, { u_image(0, bloom_tex_[i]),
 			u_sampler(1, linear_sampler_, bloom_tex_[i < 7 ? i + 1 : 0]), u_image(2, bloom_scratch_[i]) });
 		set_red0_bloom_[i] = cached_set(reduce_pass0_shader_, { u_image(0, bloom_tex_[i]),
-			u_image(1, reduce_tex_[0]) });
+			u_image(1, reduce_tex_) });
 	}
-	set_red0_scene_ = cached_set(reduce_pass0_shader_, { u_image(0, p_color), u_image(1, reduce_tex_[0]) });
-	set_reduce_final_ = cached_set(reduce_box_shader_, { u_image(0, reduce_tex_[0]), u_image(1, reduce_state_) });
+	set_red0_scene_ = cached_set(reduce_pass0_shader_, { u_image(0, p_color), u_image(1, reduce_tex_) });
+	set_reduce_box_ = cached_set(reduce_box_shader_, { u_image(0, reduce_tex_), u_image(1, reduce_state_) });
 	for (int i = 0; i < 4; ++i) {
 		set_finish_[i] = cached_set(finish_shader_, { u_image(0, ring_tex_[i]), u_storage(1, state_buf_),
 			u_image(2, reduce_state_) });
@@ -616,20 +658,14 @@ bool Bf3ExposureEffect::create(RenderingDevice &r_rd) {
 	for (uint32_t i = 0; i < 4; ++i) {
 		ring_tex_[i] = make_texture(r_rd, 1, 1, RenderingDevice::DATA_FORMAT_R16G16B16A16_SFLOAT);
 	}
-	for (int i = 0; i < 8; ++i) {
-		reduce_tex_[i] = make_texture(r_rd, kReduceSizes[size_t(i)][0], kReduceSizes[size_t(i)][1],
-				RenderingDevice::DATA_FORMAT_R16G16B16A16_SFLOAT);
-	}
-	if (!state_buf_.is_valid() || !reduce_state_.is_valid() || !linear_sampler_.is_valid()) {
+	reduce_tex_ = make_texture(
+			r_rd, int(kReductionW), int(kReductionH), RenderingDevice::DATA_FORMAT_R16G16B16A16_SFLOAT);
+	if (!state_buf_.is_valid() || !reduce_state_.is_valid() || !reduce_tex_.is_valid() ||
+			!linear_sampler_.is_valid()) {
 		return false;
 	}
 	for (int i = 0; i < 4; ++i) {
 		if (!ring_tex_[i].is_valid()) {
-			return false;
-		}
-	}
-	for (int i = 0; i < 8; ++i) {
-		if (!reduce_tex_[i].is_valid()) {
 			return false;
 		}
 	}
@@ -687,11 +723,9 @@ void Bf3ExposureEffect::release() {
 			ring_tex_[i] = RID();
 		}
 	}
-	for (int i = 0; i < 8; ++i) {
-		if (reduce_tex_[i].is_valid()) {
-			rd_->free_rid(reduce_tex_[i]);
-			reduce_tex_[i] = RID();
-		}
+	if (reduce_tex_.is_valid()) {
+		rd_->free_rid(reduce_tex_);
+		reduce_tex_ = RID();
 	}
 	for (int i = 0; i < kBloomMaxLevels; ++i) {
 		if (bloom_tex_[i].is_valid()) {
@@ -839,7 +873,7 @@ void Bf3ExposureEffect::_render_callback(int32_t p_effect_callback_type, RenderD
 			const PackedByteArray pass0_bytes = push_bytes(pass0);
 			dispatch_push(reduce_pass0_pipeline_, p_set0, (kReductionW + kGroupSide - 1) / kGroupSide,
 					(kReductionH + kGroupSide - 1) / kGroupSide, pass0_bytes);
-			dispatch_push(reduce_box_pipeline_, set_reduce_final_, 1, 1, PackedByteArray());
+			dispatch_push(reduce_box_pipeline_, set_reduce_box_, 1, 1, PackedByteArray());
 		};
 		if (metering && !meter.from_bloom) {
 			run_reduction(set_red0_scene_, 1.0f);

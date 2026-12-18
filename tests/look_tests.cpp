@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "bf3/core/ebx.h"
+#include "bf3/core/ebx_db.h"
 #include "bf3/core/install.h"
 #include "bf3/core/install_reader.h"
 #include "bf3/core/install_snapshot.h"
@@ -1290,11 +1291,16 @@ TEST_SUITE("render-look-unit") {
 		CHECK(near(exposure_step(first, 0.5f, caspian, 0.4f, true).exposure, 1.1f));
 		const LookExposure instant{ 0.12f, 1.1f, 3.0f, 0.01f };
 		CHECK(near(exposure_step(first, 0.5f, instant, 0.001f, false).exposure, 1.1f));
-
-		const std::string glsl = exposure_step_glsl();
-		CHECK(glsl.find("vec4 exposure_step(") != std::string::npos);
-		CHECK(glsl.find("//") == std::string::npos);
-		CHECK(glsl.find("/*") == std::string::npos);
+		ExposureState low_prev;
+		low_prev.exposure = 0.1f;
+		low_prev.smoothed_target = 0.1f;
+		low_prev.measured = true;
+		const LookExposure clamped{ 0.18f, 0.3f, 3.0f, 2.0f };
+		CHECK(near(exposure_step(low_prev, 0.9f, clamped, 1.0f / 60.0f, false).exposure, 0.3f, 1e-6f));
+		LookExposure forced_exp = caspian;
+		forced_exp.force_exposure = 0.7f;
+		CHECK(near(exposure_step(first, 0.0f, forced_exp, 1.0f / 60.0f, false).exposure, 0.7f, 1e-6f));
+		CHECK(near(exposure_step(first, 0.000005f, caspian, 1.0f / 60.0f, false).exposure, first.exposure, 1e-6f));
 	}
 
 	TEST_CASE("render.look.unit: the tonemap method is taken from any visible environment and reaches the frame") {
@@ -2757,13 +2763,26 @@ TEST_SUITE("render-look-unit") {
 		ExposureImage constant_source = exposure_image(4, 4, grey);
 		const std::vector<LookVec3> constant_pass0 = exposure_pass0_values(constant_source, true, 1.0f);
 		CHECK(near(constant_pass0[0][0], std::log(0.50001f), 1e-5f));
-		CHECK(near(exposure_reduce_chain_luminance(constant_pass0, true), 0.50001f, 1e-4f));
+		// SOURCE: notes R18-VE-bloom-exposure P2 and its checker: pass 0 stores half floats, so the constant scene's
+		// log reads back as the half value -0.693359 and exp gives 0.499894; passes 1..8 round to half per stage.
+		CHECK(kExposureReductionPasses == 9);
+		CHECK(near(exposure_reduce_chain_luminance(constant_pass0, true), 0.499894f, 2e-5f));
 		std::vector<LookVec3> single(256u * 128u, LookVec3{ 0.0f, 0.0f, 0.0f });
 		single[10u * 256u + 20u] = LookVec3{ std::log(4.0f), std::log(4.0f), std::log(4.0f) };
 		CHECK(near(exposure_reduce_chain_luminance(single, true),
 				float(std::exp(std::log(4.0f) / double(256 * 128))), 1e-5f));
 		std::vector<LookVec3> plain_constant(256u * 128u, LookVec3{ 0.5f, 0.25f, 0.75f });
 		CHECK(near(exposure_reduce_chain_luminance(plain_constant, false), 0.38f, 1e-5f));
+		std::vector<LookVec3> plain_rounded(256u * 128u, LookVec3{ 0.30003f, 0.25007f, 0.75011f });
+		CHECK(near(exposure_reduce_chain_luminance(plain_rounded, false), 0.32001466f, 1e-6f));
+		std::vector<LookVec3> plain_pattern(256u * 128u);
+		for (int y = 0; y < 128; ++y) {
+			for (int x = 0; x < 256; ++x) {
+				plain_pattern[size_t(y) * 256u + size_t(x)] = LookVec3{ (x + y) % 2 == 0 ? 0.1f : 1.0f,
+					(x * 3 + y) % 2 == 0 ? 0.25f : 0.75f, (x + y * 5) % 2 == 0 ? 0.5f : 0.0625f };
+			}
+		}
+		CHECK(near(exposure_reduce_chain_luminance(plain_pattern, false), 0.49087888f, 1e-6f));
 		CHECK(near(exposure_box_average_2x2(1, 2, 3, 4), 2.5f));
 		CHECK(near(exposure_box_average_2x1(2, 4), 3.0f));
 
@@ -3560,6 +3579,177 @@ TEST_SUITE("render-look") {
 			const uint8_t byte = env->luts[size_t(frame.lut)][at + k];
 			CHECK(std::abs(int(byte) - int(std::lround(std::clamp(want[k], 0.0f, 1.0f) * 255.0f))) <= 1);
 		}
+		const SnapshotDiff diff = diff_snapshots(before, reader.snapshot());
+		std::printf("install.unchanged %s\n", diff.clean() ? "PASS" : diff.summary().c_str());
+		CHECK_MESSAGE(diff.clean(), diff.summary());
+	}
+
+	TEST_CASE("render.look: shipped level VE post census holds the default engine settings and AO/Tonemap values") {
+		InstallReader reader;
+		if (!reader.locate({})) {
+			bf3::test::skip_install_case(reader.describe().c_str());
+			return;
+		}
+		const InstallSnapshot before = reader.snapshot();
+		Result<std::shared_ptr<Install>> install = Install::open(reader);
+		REQUIRE(install.ok());
+		std::vector<std::string> superbundles;
+		for (const std::string &name : (*install)->superbundle_names()) {
+			const std::string lower = to_lower_ascii(name);
+			if (lower.rfind("win32/levels/mp_", 0) == 0 || lower.rfind("win32/levels/xp", 0) == 0 ||
+					lower.rfind("win32/levels/frontend", 0) == 0 || lower == "win32/globals" ||
+					lower == "win32/weapons" || lower == "win32/ui" || lower == "win32/default_settings_win32") {
+				superbundles.push_back(name);
+			}
+		}
+		REQUIRE(!superbundles.empty());
+		Result<std::unique_ptr<EbxLibrary>> lib = EbxLibrary::open(*install, superbundles);
+		REQUIRE(lib.ok());
+		// SOURCE: notes R18-VE-ao A1.5 and R17-VE-bloom-ao: GlobalPostProcessSettings and WorldRenderSettings are
+		// constructor-only engine defaults with no data instance; level VEs supply only the block values below.
+		const std::array<const char *, 11> ao_fields{ "Enable", "SsaoFade", "SsaoRadius", "SsaoMaxDistanceInner",
+			"SsaoMaxDistanceOuter", "HbaoRadius", "HbaoAttenuation", "HbaoAngleBias", "HbaoPowerExponent",
+			"HbaoContrast", "HbaoMaxFootprintRadius" };
+		const std::array<const char *, 6> tm_fields{ "BloomScale", "MiddleGray", "MinExposure", "MaxExposure",
+			"ExposureAdjustTime", "TonemapMethod" };
+		std::array<std::map<std::string, uint64_t>, 11> ao_hist;
+		std::array<std::map<std::string, uint64_t>, 6> tm_hist;
+		size_t partitions = 0, ao_instances = 0, tonemap_instances = 0, engine_settings_instances = 0;
+		size_t mpxp_partitions = 0, frontend_partitions = 0, mpxp_ao = 0, frontend_ao = 0, mpxp_tm = 0, frontend_tm = 0;
+		std::set<std::string> visited;
+		std::set<std::string> partition_names;
+		std::set<std::string> levels_seen;
+		for (size_t sb = 0; sb < (*lib)->superbundle_count(); ++sb) {
+			for (const std::string &name : (*lib)->mount(sb).ebx_names()) {
+				const std::string lower = to_lower_ascii(name);
+				if (lower.rfind("levels/", 0) != 0 || lower.find("/lighting/") == std::string::npos) {
+					continue;
+				}
+				if (!visited.insert(lower).second) {
+					continue;
+				}
+				const EbxPartition *part = (*lib)->partition_by_name(name);
+				if (part == nullptr || !part->primary().is_a("VisualEnvironmentBlueprint")) {
+					continue;
+				}
+				++partitions;
+				const bool is_frontend = lower.rfind("levels/frontend/", 0) == 0;
+				++(is_frontend ? frontend_partitions : mpxp_partitions);
+				partition_names.insert(lower);
+				const size_t level_end = lower.find('/', lower.find('/', 7) + 1);
+				levels_seen.insert(lower.substr(0, level_end));
+				for (size_t k = 0; k < part->instance_count(); ++k) {
+					const std::optional<EbxInstance> inst = part->instance(k);
+					if (!inst) {
+						continue;
+					}
+					if (inst->is_a("GlobalPostProcessSettings") || inst->is_a("WorldRenderSettings")) {
+						++engine_settings_instances;
+					}
+					if (inst->type_name() == "DynamicAOComponentData") {
+						++ao_instances;
+						++(is_frontend ? frontend_ao : mpxp_ao);
+						for (size_t f = 0; f < ao_fields.size(); ++f) {
+							const std::optional<EbxValue> v = inst->get(ao_fields[f]);
+							std::string key = "<absent>";
+							if (const std::optional<bool> b = v ? v->as_bool() : std::nullopt) {
+								key = *b ? "true" : "false";
+							} else if (const std::optional<float> x = v ? v->as_f32() : std::nullopt) {
+								char buf[32];
+								std::snprintf(buf, sizeof(buf), "%.4g", double(*x));
+								key = buf;
+							}
+							++ao_hist[f][key];
+						}
+					} else if (inst->type_name() == "TonemapComponentData") {
+						++tonemap_instances;
+						++(is_frontend ? frontend_tm : mpxp_tm);
+						for (size_t f = 0; f < tm_fields.size(); ++f) {
+							const std::optional<EbxValue> v = inst->get(tm_fields[f]);
+							std::string key = "<absent>";
+							if (const std::optional<std::string_view> e = v ? v->enum_name() : std::nullopt) {
+								key = std::string(*e);
+							} else if (const std::optional<bf3::core::Vec3> c = v ? v->as_vec3() : std::nullopt) {
+								char buf[96];
+								std::snprintf(buf, sizeof(buf), "(%.4g,%.4g,%.4g)", double((*c)[0]), double((*c)[1]),
+										double((*c)[2]));
+								key = buf;
+							} else if (const std::optional<float> x = v ? v->as_f32() : std::nullopt) {
+								char buf[32];
+								std::snprintf(buf, sizeof(buf), "%.4g", double(*x));
+								key = buf;
+							}
+							++tm_hist[f][key];
+						}
+					}
+				}
+			}
+		}
+		std::printf("render.look census: %zu levels, %zu VE partitions (%zu MP/XP, %zu frontend), %zu DynamicAO (%zu "
+					"MP/XP, %zu frontend), %zu Tonemap (%zu MP/XP, %zu frontend), %zu engine-settings instances\n",
+				levels_seen.size(), partitions, mpxp_partitions, frontend_partitions, ao_instances, mpxp_ao, frontend_ao,
+				tonemap_instances, mpxp_tm, frontend_tm, engine_settings_instances);
+		for (const std::string &name : partition_names) {
+			std::printf("render.look census partition %s\n", name.c_str());
+		}
+		const auto print_hist = [](const char *p_name, const std::map<std::string, uint64_t> &p_hist) {
+			std::string line = std::string(p_name) + ":";
+			for (const auto &[value, count] : p_hist) {
+				line += " " + value + " x" + std::to_string(count);
+			}
+			std::printf("render.look census %s\n", line.c_str());
+		};
+		for (size_t f = 0; f < ao_fields.size(); ++f) {
+			print_hist(ao_fields[f], ao_hist[f]);
+		}
+		for (size_t f = 0; f < tm_fields.size(); ++f) {
+			print_hist(tm_fields[f], tm_hist[f]);
+		}
+		CHECK(partitions == 47);
+		CHECK(levels_seen.size() == 30);
+		CHECK(mpxp_partitions == 43);
+		CHECK(frontend_partitions == 4);
+		CHECK(ao_instances == 31);
+		CHECK(mpxp_ao == 31);
+		CHECK(frontend_ao == 0);
+		CHECK(tonemap_instances == 40);
+		CHECK(mpxp_tm == 36);
+		CHECK(frontend_tm == 4);
+		CHECK(engine_settings_instances == 0);
+		CHECK(ao_hist[0] == std::map<std::string, uint64_t>{ { "true", 31 } });
+		CHECK(ao_hist[1] == std::map<std::string, uint64_t>{ { "1", 31 } });
+		CHECK(ao_hist[2] == std::map<std::string, uint64_t>{ { "1", 31 } });
+		CHECK(ao_hist[3] == std::map<std::string, uint64_t>{ { "1", 30 }, { "3", 1 } });
+		CHECK(ao_hist[4] == std::map<std::string, uint64_t>{ { "1", 30 }, { "6", 1 } });
+		CHECK(ao_hist[5] == std::map<std::string, uint64_t>{ { "1", 11 }, { "1.031", 1 }, { "1.25", 7 },
+			{ "1.577", 2 }, { "2.439", 1 }, { "5.946", 1 }, { "8", 4 }, { "10", 1 }, { "12", 3 } });
+		CHECK(ao_hist[6] == std::map<std::string, uint64_t>{ { "0.5", 7 }, { "0.7", 12 }, { "1", 2 }, { "2", 2 },
+			{ "2.02", 7 }, { "3.061", 1 } });
+		CHECK(ao_hist[7] == std::map<std::string, uint64_t>{ { "0", 23 }, { "10", 7 }, { "9.408", 1 } });
+		CHECK(ao_hist[8] == std::map<std::string, uint64_t>{ { "0.5", 4 }, { "0.6", 1 }, { "1", 24 }, { "5", 2 } });
+		CHECK(ao_hist[9] == std::map<std::string, uint64_t>{ { "0.3", 2 }, { "1", 1 }, { "1.3", 7 }, { "1.4", 19 },
+			{ "1.5", 1 }, { "1.761", 1 } });
+		CHECK(ao_hist[10] == std::map<std::string, uint64_t>{ { "0.1", 31 } });
+		CHECK(tm_hist[0].size() == 36);
+		CHECK(tm_hist[0]["(0,0,0)"] == 3);
+		uint64_t bloom_positive = 0;
+		for (const auto &[value, count] : tm_hist[0]) {
+			if (!value.empty() && value.front() == '(' && value != "(0,0,0)") {
+				bloom_positive += count;
+			}
+		}
+		CHECK(bloom_positive == 37);
+		CHECK(tm_hist[1].size() == 20);
+		CHECK(tm_hist[2] == std::map<std::string, uint64_t>{ { "0", 3 }, { "0.02", 1 }, { "0.1", 1 }, { "0.2", 3 },
+			{ "0.25", 1 }, { "0.4", 1 }, { "0.5", 5 }, { "0.6", 2 }, { "0.75", 5 }, { "0.8", 1 }, { "0.85", 1 },
+			{ "0.9", 1 }, { "1", 10 }, { "1.1", 1 }, { "1.2", 1 }, { "1.25", 1 }, { "2", 1 }, { "2.2", 1 } });
+		CHECK(tm_hist[3] == std::map<std::string, uint64_t>{ { "1", 2 }, { "1.4", 2 }, { "1.5", 2 }, { "1.6", 1 },
+			{ "2", 3 }, { "2.2", 2 }, { "3", 8 }, { "3.2", 1 }, { "4", 5 }, { "4.5", 2 }, { "5", 6 }, { "6", 1 },
+			{ "7", 1 }, { "8", 2 }, { "10", 1 }, { "30", 1 } });
+		CHECK(tm_hist[4] == std::map<std::string, uint64_t>{ { "0", 1 }, { "0.25", 4 }, { "0.33", 1 }, { "0.4", 3 },
+			{ "0.5", 21 }, { "0.6", 7 }, { "0.8", 2 }, { "1", 1 } });
+		CHECK(tm_hist[5] == std::map<std::string, uint64_t>{ { "TonemapMethod_Filmic", 3 },
+			{ "TonemapMethod_FilmicNeutral", 36 }, { "TonemapMethod_None", 1 } });
 		const SnapshotDiff diff = diff_snapshots(before, reader.snapshot());
 		std::printf("install.unchanged %s\n", diff.clean() ? "PASS" : diff.summary().c_str());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
