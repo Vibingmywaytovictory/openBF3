@@ -30,6 +30,9 @@ struct PreparedSurface {
 	std::vector<float> receiver_uv2;
 	std::vector<float> receiver_tangent;
 	std::vector<uint8_t> colors;
+	// WHY: merged placed-decal pieces share one material, so each vertex carries its piece's surface-light row in
+	// CUSTOM0.z while COLOR RGBA stays the receiver's own colour and alpha.
+	std::vector<uint8_t> decal_light;
 	std::vector<int32_t> bones;
 	std::vector<float> weights;
 	std::vector<uint16_t> parts;

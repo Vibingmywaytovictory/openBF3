@@ -2365,9 +2365,13 @@ uniform float roughness_value = 0.6;
 		std::string declarations, body;
 		if (placed_decal()) {
 			body += "\t//BF3_DECAL_RECEIVER_VERTEX\n";
+			if (request_.decal_surface_light) {
+				body += decal_surface_light_vertex();
+			}
 		}
 		if (full_surface() || page_surface() ||
-				(request_.target == ProgramTarget::DeferredDecal && request_.decal_surface_light)) {
+				(request_.target == ProgramTarget::DeferredDecal && request_.decal_surface_light &&
+						!placed_decal())) {
 			body += surface_light_vertex();
 		}
 		if (clip_) {
@@ -2492,7 +2496,7 @@ uniform float roughness_value = 0.6;
 				if (placed_decal()) {
 					code += decal_surface_light_fragment();
 				}
-				code += surface_light_fragment("bf3_decal_surface_n", true, "");
+				code += surface_light_fragment("bf3_decal_surface_n", true, "", false, placed_decal());
 			}
 			return code;
 		}

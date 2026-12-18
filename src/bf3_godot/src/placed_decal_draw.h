@@ -40,6 +40,7 @@ private:
 		uint32_t decal = 0;
 		uint32_t instance = 0;
 		uint32_t receiver_material = 0;
+		uint8_t sorting_priority = 0;
 		bf3::render::PreparedSurface surface;
 	};
 

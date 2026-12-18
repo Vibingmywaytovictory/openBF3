@@ -543,6 +543,18 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
         "-DVIEWS=graffiti_wall@-217.52,66.21,-425.7,180,0|graffiti_atlas@-148.76,67.17,-492.7,0,0|crossing_eye@-150,66.5,-508.24,-90,-15|crossing_top@-161.54,78,-508.24,0,-89"
         "-DPOINTS=-217.52,66.21,-431.69|-148.76,67.17,-486.70|-161.54,64.35,-508.24")
     set_tests_properties(godot.placed_decals PROPERTIES RUN_SERIAL TRUE)
+    # WHY: placed decals are authored on other levels too; XP2_Office's backdrop posters must draw and change pixels.
+    openbf3_godot_row(godot.placed_decals.xp2_office godot_placed_decals.cmake WINDOW TIMEOUT 600
+        ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DMIN_CHANGED=0.2 -DLEVEL=XP2_Office -DMODE=TeamDeathMatchC0
+        "-DVIEWS=backdrop_posters@-116.98,5.82,-14.73,-90,0"
+        "-DPOINTS=-120.80,5.82,-14.73")
+    set_tests_properties(godot.placed_decals.xp2_office PROPERTIES RUN_SERIAL TRUE)
+    # WHY: placed decals are authored on other levels too; XP4_Rubble's market wall art must draw and change pixels.
+    openbf3_godot_row(godot.placed_decals.xp4_rubble godot_placed_decals.cmake WINDOW TIMEOUT 600
+        ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DMIN_CHANGED=0.2 -DLEVEL=XP4_Rubble -DMODE=TeamDeathMatchC0
+        "-DVIEWS=market3@-51.03,68.26,-15.63,0,-1.1"
+        "-DPOINTS=-51.03,68.10,-7.63")
+    set_tests_properties(godot.placed_decals.xp4_rubble PROPERTIES RUN_SERIAL TRUE)
     openbf3_godot_row(godot.sun_light godot_sun_light.cmake WINDOW TIMEOUT 400
         ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DLEVEL=MP_007 -DMODE=TeamDeathMatchC0 -DGLOSS=268 -DGBUFFER=306 -DLOOK_OFF=cloud
         "-DVIEWS=patch_toward@-126.35,145.0,786.35,135,-24|patch_away@-113.65,145.0,773.65,-45,-24|patch_side_a@-126.35,145.0,773.65,45,-24|patch_side_b@-113.65,145.0,786.35,-135,-24|first_toward@-66.35,148.0,706.35,135,-24|first_away@-53.65,148.0,693.65,-45,-24"
@@ -1094,6 +1106,8 @@ openbf3_cost(godot.l1_look 1 96)
 openbf3_cost(godot.m1_load 1 49)
 openbf3_cost(godot.surface_decals 1 78)
 openbf3_cost(godot.placed_decals 1 56)
+openbf3_cost(godot.placed_decals.xp2_office 1 35)
+openbf3_cost(godot.placed_decals.xp4_rubble 1 33)
 openbf3_cost(godot.audio 1 33)
 openbf3_cost(audio.decode.perf 1 11)
 openbf3_cost(tools.tc_cost 1 9)

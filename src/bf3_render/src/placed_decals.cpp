@@ -393,6 +393,45 @@ DecalClipStats clip_decal(const PlacedDecal &p_decal, const PreparedMesh &p_mesh
 	return stats;
 }
 
+void append_decal_piece(PreparedSurface &r_dst, const PreparedSurface &p_src, uint8_t p_decal_light_slot) {
+	const int32_t base = int32_t(r_dst.positions.size() / 3);
+	const size_t count = p_src.vertex_count();
+	r_dst.positions.insert(r_dst.positions.end(), p_src.positions.begin(), p_src.positions.end());
+	r_dst.normals.insert(r_dst.normals.end(), p_src.normals.begin(), p_src.normals.end());
+	r_dst.tangents.insert(r_dst.tangents.end(), p_src.tangents.begin(), p_src.tangents.end());
+	r_dst.uv0.insert(r_dst.uv0.end(), p_src.uv0.begin(), p_src.uv0.end());
+	r_dst.uv1.insert(r_dst.uv1.end(), p_src.uv1.begin(), p_src.uv1.end());
+	r_dst.uv2.insert(r_dst.uv2.end(), p_src.uv2.begin(), p_src.uv2.end());
+	r_dst.uv_radiosity.insert(r_dst.uv_radiosity.end(), p_src.uv_radiosity.begin(), p_src.uv_radiosity.end());
+	r_dst.receiver_uv2.insert(r_dst.receiver_uv2.end(), p_src.receiver_uv2.begin(), p_src.receiver_uv2.end());
+	r_dst.receiver_tangent.insert(
+			r_dst.receiver_tangent.end(), p_src.receiver_tangent.begin(), p_src.receiver_tangent.end());
+	const size_t color_start = r_dst.colors.size();
+	if (p_src.colors.size() == count * 4) {
+		r_dst.colors.insert(r_dst.colors.end(), p_src.colors.begin(), p_src.colors.end());
+	} else {
+		r_dst.colors.resize(color_start + count * 4, 255);
+	}
+	r_dst.decal_light.insert(r_dst.decal_light.end(), count, p_decal_light_slot);
+	r_dst.indices.reserve(r_dst.indices.size() + p_src.indices.size());
+	for (const int32_t index : p_src.indices) {
+		r_dst.indices.push_back(base + index);
+	}
+}
+
+bool decal_draw_before(const DecalDrawOrder &p_a, const DecalDrawOrder &p_b) {
+	if (p_a.sorting_priority != p_b.sorting_priority) {
+		return p_a.sorting_priority < p_b.sorting_priority;
+	}
+	if (p_a.instance != p_b.instance) {
+		return p_a.instance < p_b.instance;
+	}
+	if (p_a.decal != p_b.decal) {
+		return p_a.decal < p_b.decal;
+	}
+	return p_a.receiver_material < p_b.receiver_material;
+}
+
 DecalGloss decal_receiver_gloss(DecalBlend p_blend, float p_receiver_smoothness, float p_receiver_specular, float p_alpha) {
 	// SOURCE: notes R17-MT-decals D7 and its checker: modes 4 and 8 write the target alpha channels and scale the
 	// receiver's smoothness and specular by (1 - a); the other placed-decal modes keep the receiver's values.
@@ -898,24 +937,39 @@ std::string placed_decal_combined_code(
 	// WHY: the clipped receiver copy only needs its gloss lanes, so the receiver's dead fragment and vertex
 	// statements, textures and varyings are folded out instead of paying for the whole material graph per decal.
 	const std::optional<StageSlice> fragment_slice = slice_receiver_stage(prefix, fragment_live, true);
-	if (!fragment_slice) {
-		return p_decal_code;
-	}
-	std::map<std::string, uint8_t> vertex_live;
-	for (const std::string &token : fragment_slice->tokens) {
-		const bool varying = token.size() > 3 && token.rfind("vso", 0) == 0 &&
-				std::isdigit(static_cast<unsigned char>(token[3])) != 0;
-		if (varying) {
-			vertex_live[token] |= 0xF;
+	StageSlice fragment_code;
+	StageSlice vertex_code;
+	bool sliced = false;
+	if (fragment_slice) {
+		std::map<std::string, uint8_t> vertex_live;
+		for (const std::string &token : fragment_slice->tokens) {
+			const bool varying = token.size() > 3 && token.rfind("vso", 0) == 0 &&
+					std::isdigit(static_cast<unsigned char>(token[3])) != 0;
+			if (varying) {
+				vertex_live[token] |= 0xF;
+			}
+		}
+		const std::optional<StageSlice> vertex_slice =
+				slice_receiver_stage(cleaned_vertex, vertex_live, false);
+		if (vertex_slice) {
+			sliced = true;
+			fragment_code = *fragment_slice;
+			vertex_code = *vertex_slice;
 		}
 	}
-	const std::optional<StageSlice> vertex_slice =
-			slice_receiver_stage(cleaned_vertex, vertex_live, false);
-	if (!vertex_slice) {
-		return p_decal_code;
+	std::set<std::string> needed;
+	if (sliced) {
+		needed = fragment_code.tokens;
+		needed.insert(vertex_code.tokens.begin(), vertex_code.tokens.end());
+	} else {
+		// WHY: an unparsable receiver statement still needs its gloss lanes folded in, so the full body runs
+		// under the rcv_ prefix instead of falling back to the receiver-less gloss defaults.
+		fragment_code.code = prefix;
+		vertex_code.code = cleaned_vertex;
+		needed = identifier_tokens(prefix);
+		const std::set<std::string> vertex_tokens = identifier_tokens(cleaned_vertex);
+		needed.insert(vertex_tokens.begin(), vertex_tokens.end());
 	}
-	std::set<std::string> needed = fragment_slice->tokens;
-	needed.insert(vertex_slice->tokens.begin(), vertex_slice->tokens.end());
 	std::string decls;
 	{
 		size_t start = 0;
@@ -956,8 +1010,11 @@ std::string placed_decal_combined_code(
 	decls += "varying vec4 rcv_fUV12;\n";
 	std::string vertex_out;
 	{
-		const std::string renamed =
-				replace_tokens(rename_receiver_tokens(vertex_slice->code), receiver_vertex_inputs());
+		std::string renamed =
+				replace_tokens(rename_receiver_tokens(vertex_code.code), receiver_vertex_inputs());
+		if (!renamed.empty() && renamed.back() != '\n') {
+			renamed += '\n';
+		}
 		vertex_out = "\tvec3 rcv_VERTEX = VERTEX;\n\tvec3 rcv_NORMAL = NORMAL;\n\tvec3 rcv_TANGENT = CUSTOM3.xyz;\n"
 					 "\tvec3 rcv_BINORMAL = cross(rcv_NORMAL, rcv_TANGENT) * (CUSTOM3.w < 0.0 ? -1.0 : 1.0);\n"
 					 "\tvec2 rcv_UV = UV2;\n\tvec2 rcv_UV2 = CUSTOM0.xy;\n\tvec2 rcv_CUSTOM0 = CUSTOM2.xy;\n"
@@ -967,7 +1024,11 @@ std::string placed_decal_combined_code(
 	}
 	std::string fragment_out;
 	{
-		const std::string renamed = replace_tokens(rename_receiver_tokens(fragment_slice->code), receiver_fragment_inputs());
+		std::string renamed =
+				replace_tokens(rename_receiver_tokens(fragment_code.code), receiver_fragment_inputs());
+		if (!renamed.empty() && renamed.back() != '\n') {
+			renamed += '\n';
+		}
 		fragment_out = fragment_begin + renamed +
 				"\tfloat decal_receiver_smoothness = clamp(rcv_o0.w, 0.0, 1.0);\n"
 				"\tfloat decal_receiver_specular = max(rcv_o1.w * rcv_o1.w, 0.0);\n"

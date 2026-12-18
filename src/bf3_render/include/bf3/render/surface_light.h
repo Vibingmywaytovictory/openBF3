@@ -39,6 +39,7 @@ inline constexpr std::string_view kLightMapOffsetInstance = "bf3_light_map_offse
 inline constexpr std::string_view kLightMapClampInstance = "bf3_light_map_clamp";
 inline constexpr std::string_view kDecalSurfaceLightGlobal = "bf3_decal_surface_light";
 inline constexpr std::string_view kDecalSurfaceLightBase = "decal_light_base";
+inline constexpr std::string_view kDecalSurfaceLightUv = "bf3_decal_light_uv";
 inline constexpr std::string_view kTerrainLightClampGlobal = "bf3_terrain_light_clamp";
 inline constexpr std::string_view kTerrainPatchTilesUniform = "bf3_terrain_patch_tiles";
 inline constexpr std::string_view kTerrainPatchGridUniform = "bf3_terrain_patch_grid";
@@ -193,12 +194,14 @@ std::string surface_light_head(bool p_decal_rows = false);
 
 std::string decal_surface_light_fragment();
 
+std::string decal_surface_light_vertex();
+
 std::string surface_light_vertex();
 
-std::string surface_light_map_branch();
+std::string surface_light_map_branch(std::string_view p_radiosity_uv = "bf3_radiosity_uv");
 
 std::string surface_light_fragment(std::string_view p_normal, bool p_light_map, std::string_view p_light_map_gate = {},
-		bool p_record_flag = false);
+		bool p_record_flag = false, bool p_decal_rows = false);
 
 std::string terrain_light_fragment(std::string_view p_world_normal);
 

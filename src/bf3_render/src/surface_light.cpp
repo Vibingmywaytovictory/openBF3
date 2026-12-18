@@ -527,7 +527,9 @@ std::string surface_light_head(bool p_decal_rows) {
 			" : filter_nearest, repeat_disable;\nuniform vec4 " + std::string(kTerrainPatchGridUniform) +
 			";\nuniform vec4 " + std::string(kTerrainPatchShapeUniform) + ";\nuniform vec4 " +
 			std::string(kTerrainPatchLocalXUniform) + ";\nuniform vec4 " + std::string(kTerrainPatchLocalZUniform) +
-			";\n" + rows + "varying vec2 bf3_radiosity_uv;\n"
+			";\n" + rows +
+			(p_decal_rows ? "varying vec4 " + std::string(kDecalSurfaceLightUv) + ";\n" :
+							"varying vec2 bf3_radiosity_uv;\n") +
 			"vec3 bf3_light_map_e(vec2 uv, float facing) {\n"
 			"\tfloat luma = texture(" +
 			std::string(kLightMapLumaGlobal) + ", uv).r;\n\tvec2 c = texture(" + std::string(kLightMapChromaGlobal) +
@@ -539,7 +541,7 @@ std::string surface_light_head(bool p_decal_rows) {
 std::string decal_surface_light_fragment() {
 	const std::string fetch("texelFetch(" + std::string(kDecalSurfaceLightGlobal) + ", bf3_dsl_row + ivec2(");
 	return "\tint bf3_dsl_i = int(" + std::string(kDecalSurfaceLightBase) +
-			" + 0.5) + int(COLOR.a * 255.0 + 0.5);\n"
+			" + 0.5) + int(" + std::string(kDecalSurfaceLightUv) + ".z + 0.5);\n"
 			"\tivec2 bf3_dsl_row = ivec2((bf3_dsl_i & 63) * 8, bf3_dsl_i >> 6);\n"
 			"\tvec4 " + std::string(kObjectProbeInstance[0]) + " = " + fetch + "0, 0), 0);\n"
 			"\tvec4 " + std::string(kObjectProbeInstance[1]) + " = " + fetch + "1, 0), 0);\n"
@@ -550,18 +552,23 @@ std::string decal_surface_light_fragment() {
 			"\tvec4 " + std::string(kLightMapClampInstance) + " = " + fetch + "6, 0), 0);\n";
 }
 
+std::string decal_surface_light_vertex() {
+	return "\t" + std::string(kDecalSurfaceLightUv) + " = vec4(CUSTOM1.xy, CUSTOM0.z, 0.0);\n";
+}
+
 std::string surface_light_vertex() {
 	return "\tbf3_radiosity_uv = CUSTOM1.xy;\n";
 }
 
 // SOURCE: notes R15-EN-surfaces S2 and checker C4: the light maps' own gates decide a light-mapped draw, not
 // LightProbeEnable.
-std::string surface_light_map_branch() {
+std::string surface_light_map_branch(std::string_view p_radiosity_uv) {
 	return "\tif (" + std::string(kLightMapOffsetInstance) + ".z > 0.5 && " + std::string(kLightMapGlobal) +
 			" > 0.5) {\n"
 			"\t\tvec2 bf3_sl_uv = clamp(vec2(dot(" +
-			std::string(kLightMapUvInstance) + ".xy, bf3_radiosity_uv), dot(" + std::string(kLightMapUvInstance) +
-			".zw, bf3_radiosity_uv)) + " + std::string(kLightMapOffsetInstance) + ".xy, " +
+			std::string(kLightMapUvInstance) + ".xy, " + std::string(p_radiosity_uv) + "), dot(" +
+			std::string(kLightMapUvInstance) + ".zw, " + std::string(p_radiosity_uv) + ")) + " +
+			std::string(kLightMapOffsetInstance) + ".xy, " +
 			std::string(kLightMapClampInstance) + ".xy, " + std::string(kLightMapClampInstance) +
 			".zw);\n"
 			"\t\tvec4 bf3_sl_d = texture(" +
@@ -589,9 +596,10 @@ std::string surface_light_map_branch() {
 // WHY: the dynamic look has no light map, so its offset row's w flags rows that are the slot's record even when zero.
 // SOURCE: notes R17-EN-lm-decals D1 and TV1, checker-confirmed: a decal pixel keeps the target 3 under it.
 // WHY: Godot multiplies IRRADIANCE by the albedo after its decals, so a Decal's albedo meets this target 3.
-std::string surface_light_fragment(
-		std::string_view p_normal, bool p_light_map, std::string_view p_light_map_gate, bool p_record_flag) {
+std::string surface_light_fragment(std::string_view p_normal, bool p_light_map, std::string_view p_light_map_gate,
+		bool p_record_flag, bool p_decal_rows) {
 	const std::string r(kObjectProbeInstance[0]), g(kObjectProbeInstance[1]), b(kObjectProbeInstance[2]);
+	const std::string radiosity = p_decal_rows ? std::string(kDecalSurfaceLightUv) + ".xy" : "bf3_radiosity_uv";
 	return "\tvec3 bf3_sl_n = normalize((INV_VIEW_MATRIX * vec4(" + std::string(p_normal) +
 			", 0.0)).xyz);\n"
 			"\tbool bf3_sl_own = " +
@@ -606,10 +614,12 @@ std::string surface_light_fragment(
 			" : bf3_sh_probe_g, bf3_sl_n1), dot(bf3_sl_own ? " + b +
 			" : bf3_sh_probe_b, bf3_sl_n1)), vec3(0.0));\n\tfloat bf3_sl_v = bf3_sl_w * dot(bf3_sl_own ? " +
 			std::string(kObjectProbeSkyInstance) + " : " + std::string(kShProbeSkyGlobal) + ", bf3_sl_n1);\n" +
-			(!p_light_map ? std::string()
-							: p_light_map_gate.empty() ? surface_light_map_branch()
-													   : "\tif (" + std::string(p_light_map_gate) + ") {\n" +
-									surface_light_map_branch() + "\t}\n") +
+			(!p_light_map
+							? std::string()
+							: p_light_map_gate.empty()
+									? surface_light_map_branch(radiosity)
+									: "\tif (" + std::string(p_light_map_gate) + ") {\n" +
+											surface_light_map_branch(radiosity) + "\t}\n") +
 			"\tIRRADIANCE = vec4(bf3_target3(bf3_sl_e), bf3_sl_w);\n" +
 			sky_visibility_radiance("bf3_sl_v", "bf3_target3(bf3_sl_e) * bf3_sl_w", "bf3_sl_n", "0.0");
 }

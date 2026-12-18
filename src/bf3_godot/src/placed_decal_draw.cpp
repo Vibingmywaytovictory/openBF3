@@ -30,36 +30,6 @@ godot::StringName global_name(std::string_view p_name) {
 	return godot::StringName(std::string(p_name).c_str());
 }
 
-void append_surface(render::PreparedSurface &r_dst, const render::PreparedSurface &p_src, uint8_t p_light_index) {
-	const int32_t base = int32_t(r_dst.positions.size() / 3);
-	const size_t count = p_src.vertex_count();
-	r_dst.positions.insert(r_dst.positions.end(), p_src.positions.begin(), p_src.positions.end());
-	r_dst.normals.insert(r_dst.normals.end(), p_src.normals.begin(), p_src.normals.end());
-	r_dst.tangents.insert(r_dst.tangents.end(), p_src.tangents.begin(), p_src.tangents.end());
-	r_dst.uv0.insert(r_dst.uv0.end(), p_src.uv0.begin(), p_src.uv0.end());
-	r_dst.uv1.insert(r_dst.uv1.end(), p_src.uv1.begin(), p_src.uv1.end());
-	r_dst.uv2.insert(r_dst.uv2.end(), p_src.uv2.begin(), p_src.uv2.end());
-	r_dst.uv_radiosity.insert(r_dst.uv_radiosity.end(), p_src.uv_radiosity.begin(), p_src.uv_radiosity.end());
-	r_dst.receiver_uv2.insert(r_dst.receiver_uv2.end(), p_src.receiver_uv2.begin(), p_src.receiver_uv2.end());
-	r_dst.receiver_tangent.insert(
-			r_dst.receiver_tangent.end(), p_src.receiver_tangent.begin(), p_src.receiver_tangent.end());
-	const size_t color_start = r_dst.colors.size();
-	if (p_src.colors.size() == count * 4) {
-		r_dst.colors.insert(r_dst.colors.end(), p_src.colors.begin(), p_src.colors.end());
-	} else {
-		r_dst.colors.resize(color_start + count * 4, 255);
-	}
-	// WHY: merged pieces take one material per pair, so each source piece's surface-light row index rides in
-	// COLOR.a while the receiver's colour RGB stays intact; receiver gloss code reads colour RGB only.
-	for (size_t v = 0; v < count; ++v) {
-		r_dst.colors[color_start + v * 4 + 3] = p_light_index;
-	}
-	r_dst.indices.reserve(r_dst.indices.size() + p_src.indices.size());
-	for (const int32_t index : p_src.indices) {
-		r_dst.indices.push_back(base + index);
-	}
-}
-
 }
 
 void PlacedDecalDraw::begin(const render::LevelScenePlan &p_plan) {
@@ -104,6 +74,7 @@ void PlacedDecalDraw::collect(const render::LevelScenePlan &p_plan, const render
 			piece.decal = d;
 			piece.instance = i;
 			piece.receiver_material = receiver;
+			piece.sorting_priority = p_plan.placed_decals.decals[d].sorting_priority;
 			const render::DecalClipStats clip = render::clip_decal(
 					p_plan.placed_decals.decals[d], p_mesh.lod0, p_plan.instances[i].transform, mask, piece.surface);
 			back_facing += clip.back_facing;
@@ -129,7 +100,7 @@ render::PreparedSurface PlacedDecalDraw::merged_surface(const Group &p_group) co
 		if (visible != instance_visible_.end() && !visible->second) {
 			continue;
 		}
-		append_surface(out, piece.surface, uint8_t(i));
+		render::append_decal_piece(out, piece.surface, uint8_t(i));
 	}
 	return out;
 }
@@ -162,6 +133,11 @@ void PlacedDecalDraw::create(const render::LevelScenePlan &p_plan, const RID &p_
 	if (pieces.empty()) {
 		return;
 	}
+	std::sort(pieces.begin(), pieces.end(), [](const Piece &p_a, const Piece &p_b) {
+		return render::decal_draw_before(
+				render::DecalDrawOrder{ p_a.sorting_priority, p_a.instance, p_a.decal, p_a.receiver_material },
+				render::DecalDrawOrder{ p_b.sorting_priority, p_b.instance, p_b.decal, p_b.receiver_material });
+	});
 	std::map<std::pair<uint32_t, uint32_t>, size_t> current;
 	std::vector<Group> made;
 	for (Piece &p : pieces) {

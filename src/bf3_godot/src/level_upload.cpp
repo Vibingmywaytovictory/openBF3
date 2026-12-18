@@ -301,6 +301,7 @@ Dictionary encode_rs_surface(const render::PreparedSurface &p_surface, const RID
 	const bool receiver_uv2 = p_surface.receiver_uv2.size() == size_t(vc) * 2 && vc > 0;
 	const bool receiver_tangent = p_surface.receiver_tangent.size() == size_t(vc) * 4 && vc > 0;
 	const bool colors = p_surface.colors.size() == size_t(vc) * 4 && vc > 0;
+	const bool decal_light = p_surface.decal_light.size() == size_t(vc) && vc > 0;
 	const bool skin = p_surface.bones.size() == size_t(vc) * 4 && p_surface.weights.size() == size_t(vc) * 4 && vc > 0;
 	uint64_t format = RenderingServer::ARRAY_FORMAT_VERTEX | RenderingServer::ARRAY_FORMAT_INDEX | RenderingServer::ARRAY_FLAG_FORMAT_CURRENT_VERSION;
 	if (normals) {
@@ -315,9 +316,11 @@ Dictionary encode_rs_surface(const render::PreparedSurface &p_surface, const RID
 	if (colors) {
 		format |= RenderingServer::ARRAY_FORMAT_COLOR;
 	}
-	if (uv2) {
+	if (uv2 || decal_light) {
+		const RenderingServer::ArrayCustomFormat custom0 =
+				decal_light ? RenderingServer::ARRAY_CUSTOM_RGBA_FLOAT : RenderingServer::ARRAY_CUSTOM_RG_FLOAT;
 		format |= RenderingServer::ARRAY_FORMAT_CUSTOM0 |
-				(uint64_t(RenderingServer::ARRAY_CUSTOM_RG_FLOAT) << RenderingServer::ARRAY_FORMAT_CUSTOM0_SHIFT);
+				(uint64_t(custom0) << RenderingServer::ARRAY_FORMAT_CUSTOM0_SHIFT);
 	}
 	if (radiosity) {
 		format |= RenderingServer::ARRAY_FORMAT_CUSTOM1 |
@@ -344,7 +347,8 @@ Dictionary encode_rs_surface(const render::PreparedSurface &p_surface, const RID
 	const int64_t off_uv0 = uv0 ? rs->mesh_surface_get_format_offset(f, vc32, RenderingServer::ARRAY_TEX_UV) : 0;
 	const int64_t off_uv1 = uv1 ? rs->mesh_surface_get_format_offset(f, vc32, RenderingServer::ARRAY_TEX_UV2) : 0;
 	const int64_t off_color = colors ? rs->mesh_surface_get_format_offset(f, vc32, RenderingServer::ARRAY_COLOR) : 0;
-	const int64_t off_uv2 = uv2 ? rs->mesh_surface_get_format_offset(f, vc32, RenderingServer::ARRAY_CUSTOM0) : 0;
+	const int64_t off_uv2 =
+			(uv2 || decal_light) ? rs->mesh_surface_get_format_offset(f, vc32, RenderingServer::ARRAY_CUSTOM0) : 0;
 	const int64_t off_radiosity =
 			radiosity ? rs->mesh_surface_get_format_offset(f, vc32, RenderingServer::ARRAY_CUSTOM1) : 0;
 	const int64_t off_receiver_uv2 =
@@ -402,8 +406,14 @@ Dictionary encode_rs_surface(const render::PreparedSurface &p_surface, const RID
 			if (colors) {
 				std::memcpy(aw + off_color + i * astride, &p_surface.colors[size_t(i) * 4], 4);
 			}
-			if (uv2) {
-				std::memcpy(aw + off_uv2 + i * astride, &p_surface.uv2[size_t(i) * 2], 8);
+			if (uv2 || decal_light) {
+				if (decal_light) {
+					const float custom0[4] = { uv2 ? p_surface.uv2[size_t(i) * 2] : 0.0f,
+						uv2 ? p_surface.uv2[size_t(i) * 2 + 1] : 0.0f, float(p_surface.decal_light[size_t(i)]), 0.0f };
+					std::memcpy(aw + off_uv2 + i * astride, custom0, 16);
+				} else {
+					std::memcpy(aw + off_uv2 + i * astride, &p_surface.uv2[size_t(i) * 2], 8);
+				}
 			}
 			if (radiosity) {
 				std::memcpy(aw + off_radiosity + i * astride, &p_surface.uv_radiosity[size_t(i) * 2], 8);

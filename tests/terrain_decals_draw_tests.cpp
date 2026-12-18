@@ -548,6 +548,14 @@ std::vector<uint8_t> d7_glossy_pixel() {
 									ins(54, { dst(kOutput, 0, 0xF), src(kTemp, 0) }),
 									ins(54, { dst(kOutput, 1, 0xF), src(kTemp, 0) }) }) } });
 }
+
+size_t text_count(const std::string &p_text, const std::string &p_needle) {
+	size_t count = 0;
+	for (size_t at = p_text.find(p_needle); at != std::string::npos; at = p_text.find(p_needle, at + 1)) {
+		++count;
+	}
+	return count;
+}
 }
 
 TEST_SUITE("terrain-decals-draw-unit") {
@@ -794,6 +802,10 @@ TEST_SUITE("terrain-decals-draw-unit") {
 								   "repeat_disable;") != std::string::npos);
 			CHECK(decal->code.find("uniform float decal_light_base = 0.0;") != std::string::npos);
 			CHECK(decal->code.find("instance uniform vec4 bf3_object_probe_r;") == std::string::npos);
+			CHECK(decal->code.find("varying vec4 bf3_decal_light_uv;") != std::string::npos);
+			CHECK(decal->code.find("bf3_decal_light_uv = vec4(CUSTOM1.xy, CUSTOM0.z, 0.0);") != std::string::npos);
+			CHECK(decal->code.find("int(bf3_decal_light_uv.z + 0.5)") != std::string::npos);
+			CHECK(decal->code.find("COLOR.a") == std::string::npos);
 			const std::string combined = render::placed_decal_combined_code(decal->code, receiver_uv, true);
 			CHECK(combined.find("texelFetch(bf3_decal_surface_light, bf3_dsl_row + ivec2(0, 0), 0)") !=
 					std::string::npos);
@@ -801,6 +813,7 @@ TEST_SUITE("terrain-decals-draw-unit") {
 			CHECK(combined.find("uniform sampler2D rcv_t1 : source_color,") != std::string::npos);
 			CHECK(combined.find("varying vec4 rcv_fUV12;") != std::string::npos);
 			CHECK(combined.find("rcv_fUV12 = vec4(rcv_UV2, rcv_CUSTOM0);") != std::string::npos);
+			CHECK(combined.find("vec4 rcv_COLOR = COLOR;") != std::string::npos);
 			CHECK(combined.find("vec4 rcv_v1 = vec4((UV2.x * 1.0 + 0.0), (UV2.y * 1.0 + 0.0), 0.0, 0.0);") !=
 					std::string::npos);
 			CHECK(combined.find("vec4 rcv_v2 = vec4((rcv_fUV12.xy.x * 1.0 + 0.0), (rcv_fUV12.xy.y * 1.0 + 0.0), "
@@ -905,6 +918,211 @@ TEST_SUITE("terrain-decals-draw-unit") {
 			}
 			CHECK(render::replaces_sky_ambient(code));
 			CHECK(code.find("bf3_sky_envmap") != std::string::npos);
+		}
+	}
+
+	TEST_CASE("placed decals: merged pieces keep receiver colour alpha and carry the light slot in CUSTOM0") {
+		render::PreparedSurface first;
+		first.positions = { 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f };
+		first.normals = { 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f };
+		first.tangents = { 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, -1.0f, 1.0f, 0.0f, 0.0f, 1.0f };
+		first.uv0 = { 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f };
+		first.uv1 = { 0.25f, 0.5f, 0.75f, 1.0f, 0.125f, 0.25f };
+		first.uv2 = { 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f };
+		first.uv_radiosity = { 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f };
+		first.receiver_uv2 = { 0.05f, 0.15f, 0.25f, 0.35f, 0.45f, 0.55f };
+		first.receiver_tangent = { 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, -1.0f, 0.0f, 0.0f, 1.0f, 1.0f };
+		first.colors = { 10, 20, 30, 64, 40, 50, 60, 128, 70, 80, 90, 255 };
+		first.indices = { 0, 1, 2 };
+		render::PreparedSurface second;
+		second.positions = { 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f };
+		second.normals = { 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f };
+		second.tangents = { 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f };
+		second.uv0 = { 0.7f, 0.8f, 0.9f, 1.0f, 0.6f, 0.5f };
+		second.uv2 = { 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f };
+		second.indices = { 0, 2, 1 };
+		render::PreparedSurface merged;
+		render::append_decal_piece(merged, first, 7);
+		render::append_decal_piece(merged, second, 200);
+		REQUIRE(merged.vertex_count() == 6);
+		REQUIRE(merged.decal_light.size() == 6);
+		for (size_t v = 0; v < 3; ++v) {
+			CHECK(merged.decal_light[v] == 7);
+		}
+		for (size_t v = 3; v < 6; ++v) {
+			CHECK(merged.decal_light[v] == 200);
+		}
+		REQUIRE(merged.colors.size() == 24);
+		const std::vector<uint8_t> expected_colors{ 10, 20, 30, 64, 40, 50, 60, 128, 70, 80, 90, 255,
+			255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255 };
+		CHECK(merged.colors == expected_colors);
+		REQUIRE(merged.uv2.size() == 12);
+		CHECK(merged.uv2[0] == doctest::Approx(0.3f));
+		CHECK(merged.uv2[11] == doctest::Approx(0.6f));
+		CHECK(merged.indices == std::vector<int32_t>{ 0, 1, 2, 3, 5, 4 });
+
+		render::PlacedDecal d;
+		d.transform.right = { 2.0f, 0.0f, 0.0f };
+		d.transform.up = { 0.0f, 0.5f, 0.0f };
+		d.transform.forward = { 0.0f, 0.0f, 1.0f };
+		d.transform.trans = { 1.0f, 0.2f, 0.0f };
+		render::PreparedMesh receiver = decal_floor(1.0f);
+		receiver.surfaces[0].colors = { 17, 34, 51, 96, 17, 34, 51, 96, 17, 34, 51, 96, 17, 34, 51, 96 };
+		render::PreparedSurface clipped;
+		render::clip_decal(d, receiver, level::LevelTransform::identity(), { true }, clipped);
+		REQUIRE(clipped.vertex_count() > 0);
+		for (size_t v = 0; v < clipped.vertex_count(); ++v) {
+			CHECK(clipped.colors[v * 4] == 17);
+			CHECK(clipped.colors[v * 4 + 1] == 34);
+			CHECK(clipped.colors[v * 4 + 2] == 51);
+			CHECK(clipped.colors[v * 4 + 3] == 96);
+		}
+		CHECK(render::decal_surface_light_fragment().find("COLOR.a") == std::string::npos);
+		CHECK(render::decal_surface_light_fragment().find("bf3_decal_light_uv.z") != std::string::npos);
+		CHECK(render::decal_surface_light_vertex().find("CUSTOM0.z") != std::string::npos);
+		CHECK(render::decal_surface_light_vertex().find("CUSTOM1.xy") != std::string::npos);
+	}
+
+	TEST_CASE("placed decals: an unparsable receiver stage still folds its gloss lanes with renamed symbols") {
+		Result<render::dxbc::Program> vs = render::dxbc::parse(d7_world_vertex());
+		Result<render::dxbc::Program> ps = render::dxbc::parse(d7_glossy_pixel());
+		REQUIRE(vs.ok());
+		REQUIRE(ps.ok());
+		const std::vector<uint32_t> formats = { 10 };
+		const std::vector<render::VertexInputLanes> lanes = { { { { 1, 0 }, { 1, 1 }, { 1, 2 }, { 9, 0 } } } };
+		const std::vector<uint32_t> bound = { 1 };
+		render::ProgramRequest receiver_request;
+		receiver_request.pixel = &*ps;
+		receiver_request.vertex = &*vs;
+		receiver_request.vertex_formats = formats;
+		receiver_request.vertex_lanes = lanes;
+		receiver_request.bound_textures = bound;
+		Result<render::TranslatedProgram> receiver = render::translate_program(receiver_request);
+		REQUIRE_MESSAGE(receiver.ok(), (receiver.ok() ? std::string() : receiver.error().message));
+		const std::string receiver_complex =
+				"shader_type spatial;\n"
+				"uniform sampler2D t1 : source_color, filter_linear_mipmap_anisotropic, repeat_enable;\n"
+				"uniform sampler2D t2 : source_color, filter_linear_mipmap_anisotropic, repeat_enable;\n"
+				"void vertex() {\n"
+				"\tvec4 v0 = vec4(0.0);\n"
+				"\tvec4 o0 = v0;\n"
+				"}\n"
+				"void fragment() {\n"
+				"\tvec4 v1 = vec4((UV.x * 1.0 + 0.0), (UV.y * 1.0 + 0.0), 0.0, 0.0);\n"
+				"\tvec4 v2 = vec4((UV2.x * 1.0 + 0.0), (UV2.y * 1.0 + 0.0), 0.0, 0.0);\n"
+				"\tvec4 v3 = vec4((CUSTOM0.x * 1.0 + 0.0), (CUSTOM0.y * 1.0 + 0.0), 0.0, 0.0);\n"
+				"\tvec4 r0 = vec4((texture(t1, (v1.xyxx).xy).xyzw).xyzw);\n"
+				"\tvec4 r1 = vec4((texture(t2, (v2.xyxx).xy).xyzw).xyzw);\n"
+				"\tvec4 o0 = vec4(0.0);\n"
+				"\tvec4 o1 = vec4(0.0);\n"
+				"\tfloat test_weight = 1.0;\n"
+				"\tif (v1.x > 0.5) {\n"
+				"\t\ttest_weight = 0.5;\n"
+				"\t}\n"
+				"\to0.w = r0.x * v2.x * test_weight;\n"
+				"\to1.w = r0.y * v3.x;\n"
+				"\to1.xyz = r1.xyz * vec4(3.0, 3.0, 3.0, 0.0);\n"
+				"\tALBEDO = o1.xyz * o1.xyz;\n"
+				"}\n";
+		const std::string receiver_vertex_complex =
+				"shader_type spatial;\n"
+				"uniform sampler2D t1 : source_color, filter_linear_mipmap_anisotropic, repeat_enable;\n"
+				"void vertex() {\n"
+				"\tvec4 v0 = vec4(0.0);\n"
+				"\tif (v0.x > -1.0) {\n"
+				"\t\to0 = v0;\n"
+				"\t}\n"
+				"}\n"
+				"void fragment() {\n"
+				"\tvec4 v1 = vec4((UV.x * 1.0 + 0.0), (UV.y * 1.0 + 0.0), 0.0, 0.0);\n"
+				"\tvec4 r0 = vec4((texture(t1, (v1.xyxx).xy).xyzw).xyzw);\n"
+				"\tvec4 o0 = vec4(0.0);\n"
+				"\tvec4 o1 = vec4(0.0);\n"
+				"\to0.w = r0.x;\n"
+				"\to1.w = r0.y;\n"
+				"\tALBEDO = o1.xyz * o1.xyz;\n"
+				"}\n";
+		for (const uint8_t mode : { uint8_t(0), uint8_t(4), uint8_t(5), uint8_t(6), uint8_t(7), uint8_t(8) }) {
+			render::ProgramRequest decal_request = receiver_request;
+			decal_request.target = render::ProgramTarget::DeferredDecal;
+			decal_request.decal_surface_light = true;
+			decal_request.decal_writes_normal = mode != 7 && mode != 8;
+			decal_request.decal_blend_mode = mode;
+			Result<render::TranslatedProgram> decal = render::translate_program(decal_request);
+			REQUIRE_MESSAGE(decal.ok(), (decal.ok() ? std::string() : decal.error().message));
+			for (const std::string *complex : { &receiver_complex, &receiver_vertex_complex }) {
+				const std::string combined = render::placed_decal_combined_code(decal->code, *complex, true);
+				REQUIRE(combined != decal->code);
+				CHECK(combined.find("float decal_receiver_smoothness = clamp(rcv_o0.w, 0.0, 1.0);") !=
+						std::string::npos);
+				CHECK(combined.find("float decal_receiver_specular = max(rcv_o1.w * rcv_o1.w, 0.0);") !=
+						std::string::npos);
+				CHECK(combined.find("vec4 rcv_o0 = vec4(0.0);") != std::string::npos);
+				CHECK(combined.find("uniform sampler2D rcv_t1 : source_color,") != std::string::npos);
+				CHECK(text_count(combined, "uniform sampler2D t1 :") ==
+						text_count(decal->code, "uniform sampler2D t1 :"));
+				CHECK(text_count(combined, "vec4 o0 = vec4(0.0);") ==
+						text_count(decal->code, "vec4 o0 = vec4(0.0);"));
+				const bool no_spec = mode == 4 || mode == 8;
+				CHECK(combined.find(std::string("\tbf3_smoothness = clamp(") +
+								(no_spec ? "(decal_receiver_smoothness * (1.0 - decal_alpha))" :
+										   "decal_receiver_smoothness") +
+								", 0.0, 1.0);\n\tbf3_specular = max(" +
+								(no_spec ? "(decal_receiver_specular * (1.0 - decal_alpha))" :
+										   "decal_receiver_specular") +
+								", 0.0);\n") != std::string::npos);
+				if (complex == &receiver_complex) {
+					CHECK(combined.find("if (rcv_v1.x > 0.5) {") != std::string::npos);
+					CHECK(combined.find("uniform sampler2D rcv_t2 : source_color,") != std::string::npos);
+					CHECK(combined.find("vec4 rcv_v1 = vec4((UV2.x * 1.0 + 0.0), (UV2.y * 1.0 + 0.0), 0.0, "
+										   "0.0);") != std::string::npos);
+					CHECK(combined.find("vec4 rcv_v2 = vec4((rcv_fUV12.xy.x * 1.0 + 0.0), "
+										   "(rcv_fUV12.xy.y * 1.0 + 0.0), 0.0, 0.0);") != std::string::npos);
+				} else {
+					CHECK(combined.find("if (rcv_v0.x > -1.0) {") != std::string::npos);
+					CHECK(combined.find("rcv_o0 = rcv_v0;") != std::string::npos);
+				}
+			}
+		}
+	}
+
+	TEST_CASE("placed decals: merged piece order sorts by priority then a stable id") {
+		const std::vector<render::DecalDrawOrder> pieces = {
+			{ 0, 9, 1, 2 },
+			{ 2, 1, 0, 4 },
+			{ 0, 3, 8, 1 },
+			{ 2, 1, 1, 0 },
+			{ 0, 3, 8, 0 },
+			{ 1, 5, 0, 1 },
+		};
+		const std::vector<render::DecalDrawOrder> wanted = {
+			{ 0, 3, 8, 0 },
+			{ 0, 3, 8, 1 },
+			{ 0, 9, 1, 2 },
+			{ 1, 5, 0, 1 },
+			{ 2, 1, 0, 4 },
+			{ 2, 1, 1, 0 },
+		};
+		auto sorted = pieces;
+		std::sort(sorted.begin(), sorted.end(), render::decal_draw_before);
+		REQUIRE(sorted.size() == wanted.size());
+		for (size_t i = 0; i < sorted.size(); ++i) {
+			CHECK(sorted[i].sorting_priority == wanted[i].sorting_priority);
+			CHECK(sorted[i].instance == wanted[i].instance);
+			CHECK(sorted[i].decal == wanted[i].decal);
+			CHECK(sorted[i].receiver_material == wanted[i].receiver_material);
+		}
+		for (size_t shift = 1; shift < pieces.size(); ++shift) {
+			auto shuffled = pieces;
+			std::rotate(shuffled.begin(), shuffled.begin() + int(shift), shuffled.end());
+			std::reverse(shuffled.begin(), shuffled.end());
+			std::sort(shuffled.begin(), shuffled.end(), render::decal_draw_before);
+			for (size_t i = 0; i < shuffled.size(); ++i) {
+				CHECK(shuffled[i].sorting_priority == wanted[i].sorting_priority);
+				CHECK(shuffled[i].instance == wanted[i].instance);
+				CHECK(shuffled[i].decal == wanted[i].decal);
+				CHECK(shuffled[i].receiver_material == wanted[i].receiver_material);
+			}
 		}
 	}
 }

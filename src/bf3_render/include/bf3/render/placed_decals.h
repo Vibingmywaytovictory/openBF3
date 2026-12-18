@@ -107,6 +107,21 @@ DecalClipStats clip_decal(const PlacedDecal &p_decal, const PreparedMesh &p_mesh
 		const core::level::LevelTransform &p_instance, const std::vector<bool> &p_surface_receives,
 		PreparedSurface &r_out);
 
+// WHY: merged draws share one material, so each piece appends its vertices with its own surface-light slot while
+// the receiver's colour and alpha stay intact.
+void append_decal_piece(PreparedSurface &r_dst, const PreparedSurface &p_src, uint8_t p_decal_light_slot);
+
+// WHY: mesh work finishes in worker order; sorting pieces by SortingPriority then a stable id keeps merged draws
+// identical run to run, and lower priority draws first.
+struct DecalDrawOrder {
+	uint8_t sorting_priority = 0;
+	uint32_t instance = 0;
+	uint32_t decal = 0;
+	uint32_t receiver_material = 0;
+};
+
+bool decal_draw_before(const DecalDrawOrder &p_a, const DecalDrawOrder &p_b);
+
 void plan_placed_decals(const core::EbxResolver &p_db, const core::level::World &p_world,
 		const core::LevelMount &p_mount, const ShaderLookup &p_shaders, const LookEnvState &p_look,
 		const std::function<int32_t(const std::string &)> &p_texture, LevelScenePlan &r_plan);
