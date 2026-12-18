@@ -308,7 +308,7 @@ int32_t terrain_patch_tile_decode(float p_stored) {
 }
 
 // SOURCE: notes R17-EN-lm-decals D3 and R17-EN-lm-multi M5, checker-confirmed: patch build takes the first tile of
-// the chosen terrain database holding the patch AABB centre (inclusive), else none, for every patch pixel.
+// the chosen terrain database holding the patch AABB centre (inclusive), else none; shipped patches straddle 0.
 std::vector<int16_t> terrain_patch_tiles(const LightMapSet &p_set, const std::array<float, 2> &p_origin,
 		float p_patch, uint32_t p_columns, uint32_t p_rows, const core::level::LevelTransform &p_transform) {
 	if (!(p_patch > 0.0f) || p_columns == 0 || p_rows == 0) {
@@ -587,8 +587,8 @@ std::string surface_light_map_branch(std::string_view p_radiosity_uv) {
 // probe max(0, row . (n, 1)); target 3 is the light pass's whole ambient in the skyVis pass (S10).
 // SOURCE: notes R17-EN-skyvis W1 to W3, checker-confirmed: target 2 .x is the sky-visibility map at the light-map
 // UV, else the probe's O . (n, 1), else 0; target 2 .z is 0, so the custom envmap's red channel.
-// INFERRED: a light-mapped instance's draw whose shader has no LightMap variant takes its probe instead.
-// Settle: the engine's path for such a draw (notes R17-EN-lm-decals D4 Not found).
+// STAND-IN: a light-mapped draw whose shader has no LightMap variant takes its probe instead (census: 5 deferred
+// G-buffer slots, 18 instances, 2 levels). Settle: the engine's path (notes R17-EN-lm-decals D4 Not found).
 // INFERRED: terrain-scatter meshes take the global probe (notes R15-EN-object-probe P9; its owner inferred in C13).
 // Settle: the meshes that terrain-module pass draws, named.
 // STAND-IN: effect meshes, with no slot, take the global probe. Settle: emitter slots for mesh particles (notes

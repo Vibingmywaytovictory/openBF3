@@ -1144,6 +1144,20 @@ struct LevelCensus {
 	size_t decal_submeshes = 0, decal_radiosity_submeshes = 0, decal_lod0_submeshes = 0, decal_lod0_radiosity = 0;
 	size_t decal_light_mapped = 0, decal_light_mapped_variant = 0, decal_light_mapped_submeshes = 0;
 	size_t decal_light_mapped_lod0_submeshes = 0, decal_light_mapped_radiosity = 0, decal_other_radiosity = 0;
+	size_t static_meshes = 0, static_instances = 0, static_light_mapped_instances = 0;
+	size_t light_mapped_static_slots = 0, light_mapped_no_variant_slots = 0, light_mapped_no_variant_cases = 0;
+	size_t light_mapped_no_variant_instances = 0, light_mapped_decal_slots = 0;
+	size_t static_slot_cases = 0, static_no_variant_cases = 0;
+	size_t c1_cases = 0, c1_slots = 0, c1_instances = 0;
+	size_t forward_no_lm_cases = 0, forward_no_lm_slots = 0, forward_no_lm_instances = 0;
+	size_t missing_cases = 0, missing_slots = 0, missing_instances = 0;
+	size_t empty_cases = 0, empty_slots = 0, empty_instances = 0;
+	size_t other_no_lm_cases = 0, other_no_lm_slots = 0, other_no_lm_instances = 0;
+	std::vector<std::string> light_map_slot_rows;
+	std::vector<std::string> static_light_map_rows;
+	std::vector<std::string> c1_rows;
+	std::vector<std::string> destrvertex_rows;
+	std::vector<std::string> tracked_slot_rows;
 	std::vector<std::string> sky_kept;
 	std::vector<std::string> blended_kept;
 	std::map<std::string, bool> envmap_srgb;
@@ -1331,6 +1345,153 @@ LevelCensus level_census(const std::shared_ptr<bf3::core::Install> &p_install, c
 			out.mask_colours.push_back(
 					to_lower_ascii(mat.slot.variation_shader.empty() ? mat.slot.shader : mat.slot.variation_shader) +
 					": " + mat.look->graph_refusal);
+		}
+	}
+	for (size_t mi = 0; mi < plan->meshes.size(); ++mi) {
+		const SceneMeshPlan &mesh = plan->meshes[mi];
+		if (mesh.enlighten_type != EnlightenType::Static) {
+			continue;
+		}
+		++out.static_meshes;
+		out.static_instances += mesh_instances[mi];
+		out.static_light_mapped_instances += mesh_light_mapped[mi];
+		bool mesh_no_variant = false, mesh_c1 = false, mesh_forward = false, mesh_missing = false,
+			 mesh_empty = false, mesh_other = false;
+		for (uint32_t mat_index : mesh.surface_materials) {
+			if (mat_index == kSceneUndrawnMaterial || mat_index >= plan->materials.size()) {
+				continue;
+			}
+			const SceneMaterialPlan &mat = plan->materials[mat_index];
+			if (!mat.look || !mat.look->drawn) {
+				continue;
+			}
+			const bool decal = mat.look->shader_decal;
+			bool has_light_map = false;
+			const char *kind = "deferred";
+			if (decal) {
+				kind = "decal";
+				has_light_map = true;
+			} else if (!mat.look->shader_in_database) {
+				kind = mat.slot.shader.empty() ? "empty" : "missing";
+			} else if (mat.look->shader_transparent) {
+				kind = "forward";
+				has_light_map = mat.program >= 0 && size_t(mat.program) < plan->programs.size() &&
+						plan->programs[size_t(mat.program)]->translated.code.find(std::string(kLightMapLumaGlobal)) !=
+								std::string::npos;
+			} else if (!mat.look->gbuffer_lanes) {
+				kind = "other";
+			} else {
+				has_light_map = mat.look->light_map_variant;
+			}
+			if (mesh_light_mapped[mi] > 0) {
+				if (decal) {
+					out.light_mapped_decal_slots += mesh_light_mapped[mi];
+				} else {
+					out.light_mapped_static_slots += mesh_light_mapped[mi];
+					if (!has_light_map) {
+						out.light_mapped_no_variant_slots += mesh_light_mapped[mi];
+						++out.light_mapped_no_variant_cases;
+						mesh_no_variant = true;
+						const std::string k(kind);
+						if (k == "deferred") {
+							++out.c1_cases;
+							out.c1_slots += mesh_light_mapped[mi];
+							mesh_c1 = true;
+						} else if (k == "forward") {
+							++out.forward_no_lm_cases;
+							out.forward_no_lm_slots += mesh_light_mapped[mi];
+							mesh_forward = true;
+						} else if (k == "missing") {
+							++out.missing_cases;
+							out.missing_slots += mesh_light_mapped[mi];
+							mesh_missing = true;
+						} else if (k == "empty") {
+							++out.empty_cases;
+							out.empty_slots += mesh_light_mapped[mi];
+							mesh_empty = true;
+						} else if (k == "other") {
+							++out.other_no_lm_cases;
+							out.other_no_lm_slots += mesh_light_mapped[mi];
+							mesh_other = true;
+						}
+					}
+				}
+			}
+			if (!decal) {
+				++out.static_slot_cases;
+				if (!has_light_map) {
+					++out.static_no_variant_cases;
+					std::string row = p_level + std::string(" ") + plan->requests[mesh.request].res + " '" +
+							mat.slot.shader + "'";
+					if (!mat.slot.variation_shader.empty() && mat.slot.variation_shader != mat.slot.shader) {
+						row += " -> '" + mat.slot.variation_shader + "'";
+					}
+					row += std::string(" [") + kind + "] in_db=" + std::to_string(int(mat.look->shader_in_database)) +
+							" gbuffer=" + std::to_string(int(mat.look->gbuffer_lanes)) + " instances=" +
+							std::to_string(mesh_instances[mi]) + " light_mapped=" +
+							std::to_string(mesh_light_mapped[mi]);
+					out.static_light_map_rows.push_back(row);
+					if (std::string_view(kind) == "deferred") {
+						out.c1_rows.push_back(row);
+					}
+					if (mesh_light_mapped[mi] > 0) {
+						out.light_map_slot_rows.push_back(row);
+					}
+				}
+			}
+			const std::string &res_name = plan->requests[mesh.request].res;
+			if (res_name.find("rock_01wall") != std::string::npos ||
+					res_name.find("storeroom_01") != std::string::npos) {
+				std::string row = p_level + std::string(" ") + res_name + " '" + mat.slot.shader + "'";
+				if (!mat.slot.variation_shader.empty() && mat.slot.variation_shader != mat.slot.shader) {
+					row += " -> '" + mat.slot.variation_shader + "'";
+				}
+				row += std::string(" [") + kind + "] in_db=" + std::to_string(int(mat.look->shader_in_database)) +
+						" light_map=" + std::to_string(int(has_light_map)) + " instances=" +
+						std::to_string(mesh_instances[mi]) + " light_mapped=" + std::to_string(mesh_light_mapped[mi]);
+				out.tracked_slot_rows.push_back(row);
+			}
+		}
+		if (mesh_no_variant) {
+			out.light_mapped_no_variant_instances += mesh_light_mapped[mi];
+		}
+		if (mesh_c1) {
+			out.c1_instances += mesh_light_mapped[mi];
+		}
+		if (mesh_forward) {
+			out.forward_no_lm_instances += mesh_light_mapped[mi];
+		}
+		if (mesh_missing) {
+			out.missing_instances += mesh_light_mapped[mi];
+		}
+		if (mesh_empty) {
+			out.empty_instances += mesh_light_mapped[mi];
+		}
+		if (mesh_other) {
+			out.other_no_lm_instances += mesh_light_mapped[mi];
+		}
+	}
+	for (size_t mi = 0; mi < plan->meshes.size(); ++mi) {
+		const SceneMeshPlan &mesh = plan->meshes[mi];
+		for (uint32_t mat_index : mesh.surface_materials) {
+			if (mat_index == kSceneUndrawnMaterial || mat_index >= plan->materials.size()) {
+				continue;
+			}
+			const SceneMaterialPlan &mat = plan->materials[mat_index];
+			if (mat.slot.shader.find("destrvertex") == std::string::npos &&
+					mat.slot.variation_shader.find("destrvertex") == std::string::npos) {
+				continue;
+			}
+			std::string row = p_level + std::string(" ") + plan->requests[mesh.request].res + " " + mat.slot.shader;
+			if (!mat.slot.variation_shader.empty() && mat.slot.variation_shader != mat.slot.shader) {
+				row += " -> " + mat.slot.variation_shader;
+			}
+			row += " enlighten=" + std::to_string(int(mesh.enlighten_type)) + " instances=" +
+					std::to_string(mesh_instances[mi]) + " light_mapped=" + std::to_string(mesh_light_mapped[mi]) +
+					" drawn=" + std::to_string(int(mat.look && mat.look->drawn)) + " program=" +
+					std::to_string(mat.program) + " light_map_variant=" +
+					std::to_string(int(mat.look && mat.look->light_map_variant));
+			out.destrvertex_rows.push_back(row);
 		}
 	}
 	for (const SceneUndrawnMaterial &u : plan->undrawn) {
@@ -1871,6 +2032,18 @@ TEST_SUITE("render-programs") {
 		size_t decal_submeshes = 0, decal_radiosity_submeshes = 0, decal_lod0_submeshes = 0, decal_lod0_radiosity = 0;
 		size_t decal_light_mapped = 0, decal_light_mapped_variant = 0, decal_light_mapped_submeshes = 0;
 		size_t decal_light_mapped_lod0_submeshes = 0, decal_light_mapped_radiosity = 0, decal_other_radiosity = 0;
+		size_t static_meshes = 0, static_instances = 0, static_light_mapped_instances = 0;
+		size_t light_mapped_static_slots = 0, light_mapped_no_variant_slots = 0, light_mapped_no_variant_cases = 0;
+		size_t light_mapped_no_variant_instances = 0, light_mapped_decal_slots = 0;
+		size_t static_slot_cases = 0, static_no_variant_cases = 0;
+		size_t c1_cases = 0, c1_slots = 0, c1_instances = 0;
+		size_t forward_no_lm_cases = 0, forward_no_lm_slots = 0, forward_no_lm_instances = 0;
+		size_t missing_cases = 0, missing_slots = 0, missing_instances = 0;
+		size_t empty_cases = 0, empty_slots = 0, empty_instances = 0;
+		size_t other_no_lm_cases = 0, other_no_lm_slots = 0, other_no_lm_instances = 0;
+		std::vector<std::string> mp007_destrvertex_rows;
+		std::vector<std::string> mp007_tracked_rows;
+		std::vector<std::string> c1_rows;
 		std::map<std::string, size_t> reasons;
 		std::set<std::string> seen_mask;
 		for (size_t i = 0; i < kLevels; ++i) {
@@ -1902,6 +2075,60 @@ TEST_SUITE("render-programs") {
 			decal_light_mapped_lod0_submeshes += c.decal_light_mapped_lod0_submeshes;
 			decal_light_mapped_radiosity += c.decal_light_mapped_radiosity;
 			decal_other_radiosity += c.decal_other_radiosity;
+			static_meshes += c.static_meshes;
+			static_instances += c.static_instances;
+			static_light_mapped_instances += c.static_light_mapped_instances;
+			light_mapped_static_slots += c.light_mapped_static_slots;
+			light_mapped_no_variant_slots += c.light_mapped_no_variant_slots;
+			light_mapped_no_variant_cases += c.light_mapped_no_variant_cases;
+			light_mapped_no_variant_instances += c.light_mapped_no_variant_instances;
+			light_mapped_decal_slots += c.light_mapped_decal_slots;
+			static_slot_cases += c.static_slot_cases;
+			static_no_variant_cases += c.static_no_variant_cases;
+			c1_cases += c.c1_cases;
+			c1_slots += c.c1_slots;
+			c1_instances += c.c1_instances;
+			forward_no_lm_cases += c.forward_no_lm_cases;
+			forward_no_lm_slots += c.forward_no_lm_slots;
+			forward_no_lm_instances += c.forward_no_lm_instances;
+			missing_cases += c.missing_cases;
+			missing_slots += c.missing_slots;
+			missing_instances += c.missing_instances;
+			empty_cases += c.empty_cases;
+			empty_slots += c.empty_slots;
+			empty_instances += c.empty_instances;
+			other_no_lm_cases += c.other_no_lm_cases;
+			other_no_lm_slots += c.other_no_lm_slots;
+			other_no_lm_instances += c.other_no_lm_instances;
+			std::printf("render.programs static light-map census %s: %zu static meshes, %zu instances, %zu "
+						"light-mapped; C1 %zu cases / %zu slots / %zu instances, forward %zu / %zu / %zu, missing %zu "
+						"/ %zu / %zu, empty %zu / %zu / %zu, other %zu / %zu / %zu\n",
+					kCensusLevels[i], c.static_meshes, c.static_instances, c.static_light_mapped_instances,
+					c.c1_cases, c.c1_slots, c.c1_instances, c.forward_no_lm_cases, c.forward_no_lm_slots,
+					c.forward_no_lm_instances, c.missing_cases, c.missing_slots, c.missing_instances, c.empty_cases,
+					c.empty_slots, c.empty_instances, c.other_no_lm_cases, c.other_no_lm_slots,
+					c.other_no_lm_instances);
+			for (const std::string &row : c.static_light_map_rows) {
+				std::printf("render.programs static light-map slot %s\n", row.c_str());
+			}
+			for (const std::string &row : c.c1_rows) {
+				c1_rows.push_back(row);
+			}
+			if (std::string_view(kCensusLevels[i]) == "MP_007") {
+				CHECK_MESSAGE(c.static_no_variant_cases == 0, "MP_007 has a static slot without a LightMap solution");
+			}
+			for (const std::string &row : c.destrvertex_rows) {
+				std::printf("render.programs destrvertex %s\n", row.c_str());
+				if (std::string_view(kCensusLevels[i]) == "MP_007") {
+					mp007_destrvertex_rows.push_back(row);
+				}
+			}
+			for (const std::string &row : c.tracked_slot_rows) {
+				std::printf("render.programs D4 tracked %s\n", row.c_str());
+				if (std::string_view(kCensusLevels[i]) == "MP_007") {
+					mp007_tracked_rows.push_back(row);
+				}
+			}
 			for (const std::string &row : c.decal_rows) {
 				std::printf("render.programs decal mesh %s\n", row.c_str());
 			}
@@ -1992,6 +2219,90 @@ TEST_SUITE("render-programs") {
 				decal_lod0_radiosity, decal_light_mapped_lod0_submeshes, decal_submeshes, decal_radiosity_submeshes,
 				decal_light_mapped_submeshes, decal_light_mapped_radiosity, decal_other_radiosity,
 				decal_light_mapped_variant);
+		std::printf("render.programs static light-map slots: %zu static meshes, %zu instances, %zu light-mapped; %zu "
+					"light-mapped static material slots (%zu without a LightMap solution, %zu cases, %zu instances), "
+					"%zu decal slots; %zu static slots, %zu without a LightMap solution; C1 deferred G-buffer no-LM %zu "
+					"cases / %zu slots / %zu instances; forward no-LM %zu / %zu / %zu; missing %zu / %zu / %zu; empty "
+					"%zu / %zu / %zu; other no-LM %zu / %zu / %zu\n",
+				static_meshes, static_instances, static_light_mapped_instances, light_mapped_static_slots,
+				light_mapped_no_variant_slots, light_mapped_no_variant_cases, light_mapped_no_variant_instances,
+				light_mapped_decal_slots, static_slot_cases, static_no_variant_cases, c1_cases, c1_slots, c1_instances,
+				forward_no_lm_cases, forward_no_lm_slots, forward_no_lm_instances, missing_cases, missing_slots,
+				missing_instances, empty_cases, empty_slots, empty_instances, other_no_lm_cases, other_no_lm_slots,
+				other_no_lm_instances);
+		// SOURCE: notes R17-EN-lm-decals D4 and the shipped-install census: 5 deferred G-buffer static slots on
+		// XP2_Palace and XP3_Desert lack a LightMap solution; MP_007's facade shaders are Dynamic and not light-mapped.
+		CHECK(static_meshes == 2631);
+		CHECK(static_instances == 31591);
+		CHECK(static_light_mapped_instances == 30904);
+		CHECK(light_mapped_static_slots == 59091);
+		CHECK(light_mapped_no_variant_slots == 523);
+		CHECK(light_mapped_no_variant_cases == 119);
+		CHECK(light_mapped_no_variant_instances == 521);
+		CHECK(light_mapped_decal_slots == 2);
+		CHECK(static_slot_cases == 6578);
+		CHECK(static_no_variant_cases == 123);
+		CHECK(c1_cases == 5);
+		CHECK(c1_slots == 18);
+		CHECK(c1_instances == 18);
+		CHECK(forward_no_lm_cases == 42);
+		CHECK(forward_no_lm_slots == 245);
+		CHECK(forward_no_lm_instances == 245);
+		CHECK(missing_cases == 4);
+		CHECK(missing_slots == 13);
+		CHECK(missing_instances == 13);
+		CHECK(empty_cases == 68);
+		CHECK(empty_slots == 247);
+		CHECK(empty_instances == 247);
+		CHECK(other_no_lm_cases == 0);
+		CHECK(other_no_lm_slots == 0);
+		CHECK(other_no_lm_instances == 0);
+		REQUIRE(c1_rows.size() == 5);
+		CHECK(std::count_if(c1_rows.begin(), c1_rows.end(), [](const std::string &p_r) {
+			return p_r.find("backdrop_01_alphashader") != std::string::npos;
+		}) == 4);
+		CHECK(std::count_if(c1_rows.begin(), c1_rows.end(), [](const std::string &p_r) {
+			return p_r.find("ss_highwaywall_01_brokenconcrete") != std::string::npos;
+		}) == 1);
+		for (const std::string &row : c1_rows) {
+			CHECK(row.find("gbuffer=1") != std::string::npos);
+			CHECK(row.find("in_db=1") != std::string::npos);
+			const bool palace_or_desert =
+					row.find("XP2_Palace") != std::string::npos || row.find("XP3_Desert") != std::string::npos;
+			CHECK(palace_or_desert);
+		}
+		const auto level_at = [&](std::string_view p_level) {
+			return size_t(std::find_if(std::begin(kCensusLevels), std::end(kCensusLevels),
+					[&](const char *p_l) { return std::string_view(p_l) == p_level; }) - std::begin(kCensusLevels));
+		};
+		REQUIRE(level_at("XP2_Palace") < kLevels);
+		REQUIRE(level_at("XP3_Desert") < kLevels);
+		CHECK(results[level_at("XP2_Palace")].c1_cases == 4);
+		CHECK(results[level_at("XP2_Palace")].c1_slots == 17);
+		CHECK(results[level_at("XP2_Palace")].c1_instances == 17);
+		CHECK(results[level_at("XP3_Desert")].c1_cases == 1);
+		CHECK(results[level_at("XP3_Desert")].c1_slots == 1);
+		CHECK(results[level_at("XP3_Desert")].c1_instances == 1);
+		for (size_t i = 0; i < kLevels; ++i) {
+			if (std::string_view(kCensusLevels[i]) != "XP2_Palace" && std::string_view(kCensusLevels[i]) != "XP3_Desert") {
+				CHECK_MESSAGE(results[i].c1_cases == 0, kCensusLevels[i]);
+			}
+		}
+		// SOURCE: notes R17-EN-lm-decals D4: MP_007's static assets resolve their variations to LightMap shaders; the
+		// two facade shaders without one belong to the Dynamic officebuilding02ruin model (3 instances, no slot).
+		CHECK(mp007_tracked_rows.size() == 8);
+		for (const std::string &row : mp007_tracked_rows) {
+			CHECK(row.find("light_map=1") != std::string::npos);
+		}
+		CHECK(mp007_destrvertex_rows.size() == 3);
+		bool mp007_facade1 = false, mp007_facade2 = false;
+		for (const std::string &row : mp007_destrvertex_rows) {
+			CHECK(row.find("enlighten=0 instances=3 light_mapped=0") != std::string::npos);
+			mp007_facade1 = mp007_facade1 || row.find("facadepreset1uv_destrvertex") != std::string::npos;
+			mp007_facade2 = mp007_facade2 || row.find("facadepreset2uvs_destrvertex") != std::string::npos;
+		}
+		CHECK(mp007_facade1);
+		CHECK(mp007_facade2);
 		// SOURCE: notes R17-EN-lm-decals D1, D2 and TV1, checker-confirmed: the 29 levels' decal mesh materials
 		// draw translated decal programs lit by their instance's light map or probe, not unshaded forward.
 		CHECK(decal_materials == 37);

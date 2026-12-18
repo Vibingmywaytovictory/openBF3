@@ -3,6 +3,8 @@
 #include "bf3/core/level/level.h"
 #include "bf3/core/level/world.h"
 #include "bf3/core/res/res_types.h"
+#include "bf3/core/res/terrain.h"
+#include "bf3/core/superbundle_mount.h"
 #include "bf3/core/thread_pool.h"
 #include "bf3/core/util/text.h"
 #include "bf3/render/edge_light_map.h"
@@ -11,6 +13,7 @@
 #include "bf3/render/shader_translate.h"
 #include "bf3/render/sky_visibility.h"
 #include "bf3/render/surface_light.h"
+#include "bf3/render/terrain_look.h"
 #include "test_support.h"
 
 #include <algorithm>
@@ -129,12 +132,197 @@ constexpr CensusRow kCensus[] = {
 	{ "XP5_004", "xp5_004_enlighten_01", 2000, "xp5_004_enlighten_01_static", 256, 1024, false, 13, 756, 50, 2014 },
 };
 
+struct TerrainCensusRow {
+	const char *level;
+	uint32_t patch_m, columns, rows, patches, centre_hits, no_tile;
+};
+
+// SOURCE: notes R17-EN-lm-decals D3 and the shipped-install terrain census (render.light_maps.census).
+constexpr TerrainCensusRow kTerrainCensus[] = {
+	{ "MP_001", 8, 128, 128, 16384, 5120, 11264 },
+	{ "MP_003", 4, 2048, 2048, 4194304, 3145728, 1048576 },
+	{ "MP_007", 16, 512, 512, 262144, 262144, 0 },
+	{ "MP_011", 0, 0, 0, 0, 0, 0 },
+	{ "MP_012", 8, 1024, 1024, 1048576, 1048576, 0 },
+	{ "MP_013", 8, 1024, 1024, 1048576, 786432, 262144 },
+	{ "MP_017", 16, 512, 512, 262144, 262144, 0 },
+	{ "MP_018", 16, 512, 512, 262144, 262144, 0 },
+	{ "MP_Subway", 4, 256, 256, 65536, 24576, 40960 },
+	{ "XP1_001", 16, 128, 128, 16384, 16384, 0 },
+	{ "XP1_002", 16, 512, 512, 262144, 262144, 0 },
+	{ "XP1_003", 8, 512, 512, 262144, 262144, 0 },
+	{ "XP1_004", 4, 2048, 2048, 4194304, 4194304, 0 },
+	{ "XP2_Factory", 0, 0, 0, 0, 0, 0 },
+	{ "XP2_Office", 0, 0, 0, 0, 0, 0 },
+	{ "XP2_Palace", 0, 0, 0, 0, 0, 0 },
+	{ "XP2_Skybar", 0, 0, 0, 0, 0, 0 },
+	{ "XP3_Alborz", 16, 512, 512, 262144, 262144, 0 },
+	{ "XP3_Desert", 4, 2048, 2048, 4194304, 4194304, 0 },
+	{ "XP3_Shield", 8, 1024, 1024, 1048576, 1048576, 0 },
+	{ "XP3_Valley", 16, 512, 512, 262144, 262144, 0 },
+	{ "XP4_FD", 16, 256, 256, 65536, 16384, 49152 },
+	{ "XP4_Parl", 16, 512, 512, 262144, 32768, 229376 },
+	{ "XP4_Quake", 4, 512, 512, 262144, 65536, 196608 },
+	{ "XP4_Rubble", 16, 64, 64, 4096, 4096, 0 },
+	{ "XP5_001", 16, 512, 512, 262144, 245760, 16384 },
+	{ "XP5_002", 8, 1024, 1024, 1048576, 1048576, 0 },
+	{ "XP5_003", 16, 512, 512, 262144, 262144, 0 },
+	{ "XP5_004", 8, 1024, 1024, 1048576, 1048576, 0 },
+};
+
+struct TerrainPatchCensus {
+	size_t terrains = 0;
+	uint32_t patches = 0;
+	uint32_t centre_hits = 0;
+	uint32_t no_tile = 0;
+	uint32_t straddles = 0;
+	uint32_t non_centre = 0;
+	float patch = 0.0f;
+	uint32_t columns = 0;
+	uint32_t rows = 0;
+	size_t tiles = 0;
+	std::vector<std::string> straddle_rows;
+	std::vector<std::string> errors;
+};
+
+float terrain_mask_rect(const core::res::TerrainMaskTree &p_tree) {
+	float side = p_tree.bounds[2] - p_tree.bounds[0];
+	for (const core::res::TerrainMaskNode &n : p_tree.nodes) {
+		for (const core::res::TerrainMaskRecord &r : n.records) {
+			side = std::min(side, r.rect[2] - r.rect[0]);
+		}
+	}
+	return side;
+}
+
+TerrainPatchCensus census_terrain_patches(const core::EbxResolver &p_db, const core::LevelMount &p_mount,
+		const core::level::World &p_world, const LightMapSet &p_maps) {
+	TerrainPatchCensus out;
+	const auto ceil_div = [](float p_extent, float p_rect) {
+		return uint32_t(std::max(1.0, std::ceil(double(p_extent) / double(p_rect) - 1e-6)));
+	};
+	for (const core::level::PlacedObject &object : p_world.objects) {
+		if (object.kind != core::level::ObjectKind::Terrain) {
+			continue;
+		}
+		++out.terrains;
+		const std::optional<core::EbxInstance> asset = p_db.follow(object.entity.data(), "TerrainAsset");
+		const std::optional<core::EbxValue> name = asset ? asset->get("Name") : std::nullopt;
+		const std::optional<std::string_view> text = name ? name->as_str() : std::nullopt;
+		if (!text || text->empty()) {
+			out.errors.push_back("terrain object without an asset name");
+			continue;
+		}
+		core::Result<std::pair<core::ResInfo, std::vector<uint8_t>>> terrain = p_mount.read_res(std::string(*text));
+		if (!terrain) {
+			out.errors.push_back(std::string(*text) + ": " + terrain.error().message);
+			continue;
+		}
+		std::string tree_name;
+		if (core::res::ResError e = core::res::terrain_streaming_tree_name(terrain->second, tree_name); !e.ok()) {
+			out.errors.push_back(std::string(*text) + ": " + e.message());
+			continue;
+		}
+		core::Result<std::pair<core::ResInfo, std::vector<uint8_t>>> tree_bytes = p_mount.read_res(tree_name);
+		if (!tree_bytes) {
+			out.errors.push_back(tree_name + ": " + tree_bytes.error().message);
+			continue;
+		}
+		core::res::TerrainStreamingTree tree;
+		if (core::res::ResError e = core::res::TerrainStreamingTree::parse(tree_bytes->second, tree); !e.ok()) {
+			out.errors.push_back(tree_name + ": " + e.message());
+			continue;
+		}
+		if (!tree.heightfield || tree.heightfield->nodes.empty() || !tree.mask) {
+			out.errors.push_back(tree_name + ": no heightfield or mask");
+			continue;
+		}
+		const core::res::TerrainMaskTree &mask = *tree.mask;
+		const float mask_rect = terrain_mask_rect(mask);
+		if (!(mask_rect > 0.0f)) {
+			out.errors.push_back(tree_name + ": empty mask rect");
+			continue;
+		}
+		const uint32_t split = 1u << kTerrainPatchSplits;
+		const float patch = mask_rect / float(split);
+		const core::res::HeightfieldNode &root = tree.heightfield->nodes.front();
+		const float origin_x = root.bounds_min[0], origin_z = root.bounds_min[2];
+		const float extent_x = root.bounds_max[0] - origin_x, extent_z = root.bounds_max[2] - origin_z;
+		if (!(extent_x > 0.0f) || !(extent_z > 0.0f)) {
+			out.errors.push_back(tree_name + ": empty terrain bounds");
+			continue;
+		}
+		const uint32_t columns = ceil_div(extent_x, mask_rect) * split;
+		const uint32_t rows = ceil_div(extent_z, mask_rect) * split;
+		if (out.patch == 0.0f) {
+			out.patch = patch;
+			out.columns = columns;
+			out.rows = rows;
+		}
+		const std::vector<core::res::EnlightenTerrainTile> *tiles = nullptr;
+		if (p_maps.terrain >= 0 && size_t(p_maps.terrain) < p_maps.databases.size()) {
+			tiles = &p_maps.databases[size_t(p_maps.terrain)].tiles;
+		}
+		out.tiles += tiles != nullptr ? tiles->size() : 0;
+		const core::level::LevelTransform &t = object.transform;
+		for (uint32_t z = 0; z < rows; ++z) {
+			for (uint32_t x = 0; x < columns; ++x) {
+				const float lx0 = origin_x + float(x) * patch, lz0 = origin_z + float(z) * patch;
+				const float lx1 = lx0 + patch, lz1 = lz0 + patch;
+				const core::Vec3 centre = t.transform_point({ 0.5f * (lx0 + lx1), 0.0f, 0.5f * (lz0 + lz1) });
+				const int32_t chosen = terrain_tile_at(p_maps, centre.x, centre.z);
+				++out.patches;
+				if (chosen >= 0) {
+					++out.centre_hits;
+				} else {
+					++out.no_tile;
+				}
+				const core::Vec3 corners[] = { t.transform_point({ lx0, 0.0f, lz0 }),
+					t.transform_point({ lx1, 0.0f, lz0 }), t.transform_point({ lx0, 0.0f, lz1 }),
+					t.transform_point({ lx1, 0.0f, lz1 }) };
+				float bx0 = INFINITY, bz0 = INFINITY, bx1 = -INFINITY, bz1 = -INFINITY;
+				for (const core::Vec3 &c : corners) {
+					bx0 = std::min(bx0, c.x);
+					bz0 = std::min(bz0, c.z);
+					bx1 = std::max(bx1, c.x);
+					bz1 = std::max(bz1, c.z);
+				}
+				size_t overlapping = 0;
+				bool other = false;
+				if (tiles != nullptr) {
+					for (size_t i = 0; i < tiles->size(); ++i) {
+						const core::res::EnlightenTerrainTile &tile = (*tiles)[i];
+						if (bx1 > tile.min.x && bx0 < tile.max.x && bz1 > tile.min.z && bz0 < tile.max.z) {
+							++overlapping;
+							other = other || int32_t(i) != chosen;
+						}
+					}
+				}
+				if (overlapping > 1) {
+					++out.straddles;
+					if (other) {
+						++out.non_centre;
+					}
+					if (out.straddle_rows.size() < 4) {
+						char row[256];
+						std::snprintf(row, sizeof(row), "cell (%u, %u) world AABB (%.2f, %.2f)..(%.2f, %.2f) -> tile %d",
+								x, z, double(bx0), double(bz0), double(bx1), double(bz1), int(chosen));
+						out.straddle_rows.emplace_back(row);
+					}
+				}
+			}
+		}
+	}
+	return out;
+}
+
 struct LevelCensus {
 	std::string level;
 	std::string error;
 	std::array<bool, 6> settings{};
 	GlobalProbe probe;
 	LightMapSet maps;
+	TerrainPatchCensus terrain_patches;
 	size_t shared_keys = 0;
 	std::vector<std::optional<LightMapEntry>> first_entries;
 };
@@ -182,6 +370,7 @@ LevelCensus census_level(const std::shared_ptr<core::Install> &p_install, const 
 		return out;
 	}
 	out.maps = std::move(*maps);
+	out.terrain_patches = census_terrain_patches((*level)->db(), (*level)->mount(), **world, out.maps);
 	using Key = std::pair<core::Guid, std::array<int64_t, 6>>;
 	std::set<Key> seen;
 	for (size_t d = 0; d < out.maps.databases.size(); ++d) {
@@ -629,18 +818,56 @@ TEST_SUITE("render-light-maps") {
 		const std::vector<LevelCensus> census = core::parallel_map<LevelCensus>(
 				levels.size(), [&](size_t i) { return census_level(m->install, levels[i]); }, 4);
 		size_t databases = 0;
+		size_t light_probe_on = 0;
+		uint64_t patches = 0, centre_hits = 0, no_tile = 0, straddles = 0, non_centre = 0;
 		for (const LevelCensus &c : census) {
 			CAPTURE(c.level);
 			REQUIRE_MESSAGE(c.error.empty(), c.error);
 			// SOURCE: notes R17-EN-lm-census: Enable, LightMapsEnable, LightProbeEnable, TerrainMapEnable and
 			// LightProbeJobsEnable on and ForceDynamic off everywhere, and every level environment's Enlighten on.
 			CHECK(c.settings == std::array<bool, 6>{ true, true, true, true, true, false });
+			CHECK(c.settings[2]);
+			CHECK(c.probe.probe_enable);
+			light_probe_on += c.settings[2] && c.probe.probe_enable ? 1 : 0;
 			CHECK(c.probe.environment_enable);
 			CHECK(c.probe.sky_visibility_pass);
 			CHECK(c.probe.on);
 			CHECK(c.probe.chosen == 0);
 			CHECK(c.maps.on);
 			CHECK(c.shared_keys == 0);
+			const TerrainPatchCensus &tp = c.terrain_patches;
+			for (const std::string &e : tp.errors) {
+				FAIL_CHECK(c.level, " terrain: ", e);
+			}
+			const TerrainCensusRow *expected = nullptr;
+			for (const TerrainCensusRow &row : kTerrainCensus) {
+				if (c.level == row.level) {
+					expected = &row;
+				}
+			}
+			REQUIRE(expected != nullptr);
+			CHECK(tp.patch == float(expected->patch_m));
+			CHECK(tp.columns == expected->columns);
+			CHECK(tp.rows == expected->rows);
+			CHECK(tp.patches == expected->patches);
+			CHECK(tp.centre_hits == expected->centre_hits);
+			CHECK(tp.no_tile == expected->no_tile);
+			CHECK(tp.terrains == (expected->patches > 0 ? 1u : 0u));
+			CHECK(tp.straddles == 0);
+			CHECK(tp.non_centre == 0);
+			patches += tp.patches;
+			centre_hits += tp.centre_hits;
+			no_tile += tp.no_tile;
+			straddles += tp.straddles;
+			non_centre += tp.non_centre;
+			std::printf("render.light_maps.census %s LightProbeEnable %d probe %d: terrain %zu, patch %.2f m %u x %u, "
+						"%u patches, %u centre hits, %u no tile, %u straddle, %u non-centre, %zu tiles\n",
+					c.level.c_str(), int(c.settings[2]), int(c.probe.probe_enable), tp.terrains, double(tp.patch),
+					tp.columns, tp.rows, tp.patches, tp.centre_hits, tp.no_tile, tp.straddles, tp.non_centre,
+					tp.tiles);
+			for (const std::string &row : tp.straddle_rows) {
+				std::printf("render.light_maps.census %s straddle %s\n", c.level.c_str(), row.c_str());
+			}
 			std::vector<const CensusRow *> rows;
 			for (const CensusRow &row : kCensus) {
 				if (c.level == row.level) {
@@ -701,5 +928,18 @@ TEST_SUITE("render-light-maps") {
 			CHECK(c.maps.terrain == terrain);
 		}
 		CHECK(databases == std::size(kCensus));
+		std::printf("render.light_maps.census: %zu levels, LightProbeEnable true on %zu; terrain %llu patches, %llu "
+					"centre hits, %llu no tile, %llu straddle, %llu non-centre tile\n",
+				levels.size(), light_probe_on, static_cast<unsigned long long>(patches),
+				static_cast<unsigned long long>(centre_hits), static_cast<unsigned long long>(no_tile),
+				static_cast<unsigned long long>(straddles), static_cast<unsigned long long>(non_centre));
+		CHECK(light_probe_on == levels.size());
+		// SOURCE: notes R17-EN-lm-decals D3 and the shipped-install census: every MP/XP terrain patch lies in one
+		// tile of its chosen terrain database or in none; no shipped patch straddles a tile boundary.
+		CHECK(patches == 20877312);
+		CHECK(centre_hits == 19022848);
+		CHECK(no_tile == 1854464);
+		CHECK(straddles == 0);
+		CHECK(non_centre == 0);
 	}
 }
