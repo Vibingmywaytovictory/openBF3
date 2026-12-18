@@ -165,6 +165,8 @@ std::array<float, 2> light_map_uv(const core::res::EnlightenMeshInstance &p_entr
 std::array<float, 3> mesh_light_map_irradiance(
 		const LightMapImages &p_images, float p_u, float p_v, const core::Vec3 &p_normal);
 
+std::array<float, 4> target3_rgbm(const std::array<float, 3> &p_e);
+
 std::array<float, 3> target3_round_trip(const std::array<float, 3> &p_e);
 
 std::vector<std::array<float, 4>> terrain_tile_texels(const LightMapSet &p_set);

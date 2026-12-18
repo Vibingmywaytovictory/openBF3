@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 
 namespace bf3::core::res {
@@ -105,19 +106,53 @@ float half_to_f32(uint16_t p_bits) {
 	}
 }
 
-// SOURCE: IEEE 754 binary16: 11 significant bits, subnormal step 2^-24, largest finite 65504, ties to even.
+// SOURCE: notes R19-MT-edgedec TV2 and checker: IEEE binary16 round-to-nearest-even; the engine converter matches
+// it for normal magnitudes and differs only at rare subnormal ties and tiny exponents (shipped data unaffected).
+uint16_t half_bits(float p_value) {
+	uint32_t bits = 0;
+	std::memcpy(&bits, &p_value, sizeof(bits));
+	const uint16_t sign = uint16_t((bits >> 16) & 0x8000u);
+	const uint32_t exponent = (bits >> 23) & 0xFFu;
+	const uint32_t mantissa = bits & 0x7FFFFFu;
+	if (exponent == 0xFFu) {
+		return uint16_t(sign | 0x7C00u | (mantissa != 0 ? 0x0200u : 0u));
+	}
+	const int32_t e = int32_t(exponent) - 127;
+	if (exponent == 0u || e < -25) {
+		return sign;
+	}
+	if (e > 15) {
+		return uint16_t(sign | 0x7C00u);
+	}
+	if (e >= -14) {
+		uint32_t half_exponent = uint32_t(e + 15);
+		uint32_t m = mantissa >> 13;
+		const uint32_t rem = mantissa & 0x1FFFu;
+		if (rem > 0x1000u || (rem == 0x1000u && (m & 1u) != 0u)) {
+			++m;
+		}
+		if (m == 0x400u) {
+			m = 0;
+			++half_exponent;
+		}
+		if (half_exponent >= 31u) {
+			return uint16_t(sign | 0x7C00u);
+		}
+		return uint16_t(sign | (half_exponent << 10) | m);
+	}
+	const uint32_t significand = 0x800000u | mantissa;
+	const uint32_t shift = uint32_t(-e - 1);
+	uint32_t m = significand >> shift;
+	const uint32_t rem = significand & ((1u << shift) - 1u);
+	const uint32_t halfway = 1u << (shift - 1u);
+	if (rem > halfway || (rem == halfway && (m & 1u) != 0u)) {
+		++m;
+	}
+	return uint16_t(sign | m);
+}
+
 float round_to_half(float p_value) {
-	const float a = std::fabs(p_value);
-	if (!std::isfinite(p_value) || a == 0.0f) {
-		return p_value;
-	}
-	if (a >= 65520.0f) {
-		return std::copysign(std::numeric_limits<float>::infinity(), p_value);
-	}
-	int exponent = 0;
-	std::frexp(a, &exponent);
-	const float step = std::ldexp(1.0f, std::max(exponent - 11, -24));
-	return std::copysign(std::nearbyint(a / step) * step, p_value);
+	return half_to_f32(half_bits(p_value));
 }
 
 namespace detail {

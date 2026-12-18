@@ -60,5 +60,9 @@ uint32_t hash_quick(std::string_view p_text);
 
 float half_to_f32(uint16_t p_bits);
 
+// SOURCE: notes R19-MT-edgedec TV2 and checker: IEEE binary16 round-to-nearest-even; the engine converter matches
+// it for normal magnitudes and differs only at rare subnormal ties and tiny exponents (shipped data unaffected).
+uint16_t half_bits(float p_value);
+
 float round_to_half(float p_value);
 }

@@ -18,9 +18,11 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -316,6 +318,133 @@ TerrainPatchCensus census_terrain_patches(const core::EbxResolver &p_db, const c
 	return out;
 }
 
+struct EdgeAssetCensus {
+	std::string building;
+	uint32_t max_instances = 0;
+	size_t groups = 0;
+	size_t uv_count = 0;
+	size_t floats = 0;
+	float min_uv = 0.0f;
+	float max_uv = 0.0f;
+};
+
+struct EdgeLevelCensus {
+	std::vector<EdgeAssetCensus> assets;
+	std::map<std::string, size_t> placed;
+	size_t placed_total = 0;
+	size_t placed_slots = 0;
+	size_t layer17_references = 0;
+	size_t placed_in_subworlds = 0;
+};
+
+std::string edge_building_of(const core::EbxDb &p_db, const core::EbxInstance &p_entity) {
+	const std::optional<core::EbxInstance> mesh = p_db.follow(p_entity.data(), "Mesh");
+	if (!mesh) {
+		return {};
+	}
+	const std::optional<std::string_view> path = p_db.name_of(mesh->partition().guid());
+	if (!path) {
+		return {};
+	}
+	std::string_view name = *path;
+	if (const size_t slash = name.rfind('/'); slash != std::string_view::npos) {
+		name.remove_prefix(slash + 1);
+	}
+	constexpr std::string_view suffix = "_destruction_mesh";
+	if (name.ends_with(suffix)) {
+		name.remove_suffix(suffix.size());
+	}
+	return std::string(name);
+}
+
+std::optional<std::array<float, 4>> ebx_vec4(const core::EbxValue &p_value) {
+	const std::optional<core::EbxValue> x = p_value.get("x"), y = p_value.get("y"), z = p_value.get("z"),
+			w = p_value.get("w");
+	if (!x || !y || !z || !w) {
+		return std::nullopt;
+	}
+	const std::optional<float> fx = x->as_f32(), fy = y->as_f32(), fz = z->as_f32(), fw = w->as_f32();
+	if (!fx || !fy || !fz || !fw) {
+		return std::nullopt;
+	}
+	return std::array<float, 4>{ *fx, *fy, *fz, *fw };
+}
+
+EdgeLevelCensus census_edges(const core::EbxDb &p_db, const core::level::World &p_world) {
+	EdgeLevelCensus out;
+	for (size_t i = 0; i < p_db.size(); ++i) {
+		const core::EbxPartition &part = p_db.partition_at(i);
+		if (p_db.name_at(i) == "levels/mp_007/mp_007/layer17_propslarge") {
+			out.layer17_references = part.instances_of("ReferenceObjectData").size();
+		}
+		for (const core::EbxInstance &entity : part.instances_of("BreakableModelEntityData")) {
+			EdgeAssetCensus row;
+			row.building = edge_building_of(p_db, entity);
+			if (row.building.empty()) {
+				continue;
+			}
+			row.min_uv = 1.0e30f;
+			row.max_uv = -1.0e30f;
+			const std::optional<core::EbxInstance> light_map = p_db.follow(entity.data(), "EdgeModelLightMapData");
+			if (light_map) {
+				const std::optional<core::EbxValue> uvs_value = light_map->get("LightMapUvs");
+				const core::OptionalEbxArray uvs = uvs_value ? uvs_value->as_array() : core::OptionalEbxArray();
+				if (uvs) {
+					row.uv_count = uvs->size();
+					for (const core::EbxValue value : *uvs) {
+						const std::optional<std::array<float, 4>> v = ebx_vec4(value);
+						if (!v) {
+							continue;
+						}
+						for (float c : *v) {
+							row.min_uv = std::min(row.min_uv, c);
+							row.max_uv = std::max(row.max_uv, c);
+							++row.floats;
+						}
+					}
+				}
+			}
+			std::vector<core::EbxInstance> pending = p_db.follow_all(entity.data(), "Components");
+			for (size_t seen = 0; seen < 256 && !pending.empty(); ++seen) {
+				const core::EbxInstance component = pending.back();
+				pending.pop_back();
+				if (component.is_a("EdgeModelComponentData")) {
+					const std::optional<core::EbxValue> max_value = component.get("MaxInstanceCount");
+					row.max_instances = max_value ? max_value->as_u32().value_or(0) : 0;
+					const std::optional<core::EbxValue> meshes_value = component.get("RigidMeshes");
+					const core::OptionalEbxArray meshes =
+							meshes_value ? meshes_value->as_array() : core::OptionalEbxArray();
+					row.groups = meshes ? meshes->size() : 0;
+				}
+				for (const core::EbxInstance &child : p_db.follow_all(component.data(), "Components")) {
+					pending.push_back(child);
+				}
+			}
+			out.assets.push_back(std::move(row));
+		}
+	}
+	for (const core::level::PlacedObject &object : p_world.objects) {
+		if (!object.entity.is_a("BreakableModelEntityData")) {
+			continue;
+		}
+		const std::string building = edge_building_of(p_db, object.entity);
+		if (!building.empty()) {
+			++out.placed[building];
+			++out.placed_total;
+			if (object.subworld != 0) {
+				++out.placed_in_subworlds;
+			}
+		}
+	}
+	for (const EdgeAssetCensus &asset : out.assets) {
+		const auto at = out.placed.find(asset.building);
+		if (at != out.placed.end()) {
+			out.placed_slots += at->second * asset.max_instances;
+		}
+	}
+	return out;
+}
+
 struct LevelCensus {
 	std::string level;
 	std::string error;
@@ -325,6 +454,7 @@ struct LevelCensus {
 	TerrainPatchCensus terrain_patches;
 	size_t shared_keys = 0;
 	std::vector<std::optional<LightMapEntry>> first_entries;
+	EdgeLevelCensus edges;
 };
 
 LevelCensus census_level(const std::shared_ptr<core::Install> &p_install, const std::string &p_level) {
@@ -388,6 +518,9 @@ LevelCensus census_level(const std::shared_ptr<core::Install> &p_install, const 
 		out.first_entries.push_back(instances.empty()
 						? std::nullopt
 						: match_light_map(out.maps, instances.front().mesh, placed_at(instances.front())));
+	}
+	if (p_level == "MP_007") {
+		out.edges = census_edges((*level)->db(), **world);
 	}
 	return out;
 }
@@ -492,25 +625,42 @@ TEST_SUITE("render-light-maps-unit") {
 
 TEST_SUITE("render-edge-light-map-unit") {
 	TEST_CASE("render.edge_light_map.unit: a facade edge decoration's two light-map UVs and blended irradiance follow "
-			  "notes R17-EN-lm-multi TV3") {
-		// SOURCE: notes R17-EN-lm-multi TV3: MP_007 storeroom_01's table entry and its LightMapUvs[0].
+			  "notes R19-MT-edgedec TV1/TV3") {
+		// SOURCE: notes R19-MT-edgedec TV1: MP_007 storeroom_01's table entry and LightMapUvs[0], pair order
+		// (x, y) = UV0/I_0 and (z, w) = UV1/I_1.
 		core::res::EnlightenMeshInstance building;
 		building.uv_transform = { 0.058594f, 0.0f, 0.0f, 0.035156f };
 		building.uv_translation = { 0.890625f, 0.0f };
-		const EdgeLightMapUvs uvs = edge_light_map_uvs(building, { 0.290065f, 0.518132f, 0.776597f, 0.472040f });
-		CHECK(uvs.first[0] == doctest::Approx(0.90771f).epsilon(1e-5));
-		CHECK(uvs.first[1] == doctest::Approx(0.01822f).epsilon(3e-4));
-		CHECK(uvs.second[0] == doctest::Approx(0.93604f).epsilon(1e-5));
-		CHECK(uvs.second[1] == doctest::Approx(0.01660f).epsilon(3e-4));
-		for (float c : { uvs.first[0], uvs.first[1], uvs.second[0], uvs.second[1] }) {
-			CHECK(core::res::round_to_half(c) == c);
-		}
-		// SOURCE: IEEE 754 binary16: ties to even, the subnormal step and the largest finite value.
+		const core::res::Vec4 light_map_uvs{ 0.29006487f, 0.51813227f, 0.77659655f, 0.4720397f };
+		CHECK(edge_light_map_uv_bits(building, light_map_uvs) ==
+				std::array<uint16_t, 4>{ 0x3B43, 0x24AA, 0x3B7D, 0x2440 });
+		const EdgeLightMapUvs uvs = edge_light_map_uvs(building, light_map_uvs);
+		CHECK(uvs.first[0] == core::res::half_to_f32(0x3B43));
+		CHECK(uvs.first[1] == core::res::half_to_f32(0x24AA));
+		CHECK(uvs.second[0] == core::res::half_to_f32(0x3B7D));
+		CHECK(uvs.second[1] == core::res::half_to_f32(0x2440));
+		CHECK(uvs.first[0] == doctest::Approx(0.90771484f));
+		CHECK(uvs.first[1] == doctest::Approx(0.01821899f));
+		CHECK(uvs.second[0] == doctest::Approx(0.93603516f));
+		CHECK(uvs.second[1] == doctest::Approx(0.01660156f));
+		// SOURCE: notes R19-MT-edgedec TV2: binary16 round-to-nearest-even in the normal range, subnormal step and
+		// largest finite; the engine converter matches IEEE RNE for shipped UV/matrix ranges.
+		const auto float_from_bits = [](uint32_t p_bits) { return std::bit_cast<float>(p_bits); };
+		CHECK(core::res::half_bits(float_from_bits(0x3F801000u)) == 0x3C00);
+		CHECK(core::res::half_bits(float_from_bits(0x3F803000u)) == 0x3C02);
+		CHECK(core::res::half_bits(std::ldexp(1.0f, -15)) == 0x0200);
+		CHECK(core::res::half_bits(std::ldexp(1.0f, -24)) == 0x0001);
+		CHECK(core::res::half_bits(-0.0f) == 0x8000);
+		CHECK(core::res::half_bits(65504.0f) == 0x7BFF);
+		CHECK(core::res::half_bits(65520.0f) == 0x7C00);
 		CHECK(core::res::round_to_half(1.0f + 1.0f / 2048.0f) == 1.0f);
 		CHECK(core::res::round_to_half(1.0f + 3.0f / 2048.0f) == 1.0f + 2.0f / 1024.0f);
 		CHECK(core::res::round_to_half(3.0e-8f) == std::ldexp(1.0f, -24));
 		CHECK(core::res::round_to_half(65504.0f) == 65504.0f);
-		// SOURCE: notes R17-EN-lm-multi TV3: the samples' decode and the blend at w = 1, 0.5 and 0.
+		// SOURCE: notes R19-MT-edgedec checker: the engine converter's subnormal tie+epsilon deviation gives 0x0200
+		// while this helper is exact IEEE RNE (0x0201) and shipped data is unaffected.
+		CHECK(core::res::half_bits(float_from_bits(0x38002001u)) == 0x0201);
+		// SOURCE: notes R19-MT-edgedec TV1/TV3: the samples' decode and the blend at w = 1, 0.5 and 0.
 		const std::array<float, 3> first = edge_irradiance(0.058437f, { 0.33278f, 0.31820f, 0.0f, 0.0f });
 		const std::array<float, 3> second = edge_irradiance(0.015860f, { 0.32941f, 0.33333f, 0.0f, 0.0f });
 		const std::array<float, 3> want_first{ 0.29751f, 0.32633f, 0.31115f },
@@ -523,13 +673,165 @@ TEST_SUITE("render-edge-light-map-unit") {
 			CHECK(edge_blend(first, second, 1.0f)[c] == first[c]);
 			CHECK(edge_blend(first, second, 0.0f)[c] == second[c]);
 		}
-		// SOURCE: notes R17-EN-lm-multi TV3: target 3 rgb (0.8621, 0.9456, 0.9016) at 11 / 255 decodes to I_0.
+		// SOURCE: notes R19-MT-edgedec TV1/TV3: w = 1 (Color0.x = 255) gives E = I_0 and target 3 rgb
+		// (0.8621, 0.9456, 0.9016) with alpha 11 / 255.
+		const std::array<float, 4> rgbm = target3_rgbm(first);
+		CHECK(rgbm[3] == doctest::Approx(11.0f / 255.0f));
+		for (size_t c = 0; c < 3; ++c) {
+			CHECK(rgbm[c] == doctest::Approx(std::array<float, 3>{ 0.8621f, 0.9456f, 0.9016f }[c]).epsilon(3e-3));
+		}
 		const std::array<float, 3> stored = target3_round_trip(first);
 		for (size_t c = 0; c < 3; ++c) {
 			CHECK(stored[c] ==
 					doctest::Approx(std::array<float, 3>{ 0.8621f, 0.9456f, 0.9016f }[c] * 11.0f / 255.0f * 8.0f)
 							.epsilon(3e-3));
 		}
+	}
+
+	TEST_CASE("render.edge_light_map.unit: the edge weight is Color0.x and the RGBM multiplier rounds up with a "
+			  "1e-6 floor, so zero radiance has alpha 1/255 (notes R19-MT-edgedec TV4 and checker)") {
+		// SOURCE: notes R19-MT-edgedec TV4 is synthetic: Color0 bytes (128, 200, 0, 0) give w = 128 / 255.
+		const float weight = float(128) / 255.0f;
+		CHECK(weight == doctest::Approx(0.5019608f));
+		const std::array<float, 3> first{ 1.0f, 1.0f, 1.0f }, second{ 0.5f, 0.5f, 0.5f };
+		const std::array<float, 3> e = edge_blend(first, second, weight);
+		for (float channel : e) {
+			CHECK(channel == doctest::Approx(0.750980f).epsilon(1e-5));
+		}
+		const std::array<float, 4> rgbm = target3_rgbm(e);
+		const float m = 24.0f / 255.0f;
+		for (size_t c = 0; c < 3; ++c) {
+			CHECK(rgbm[c] == doctest::Approx((0.7509804f / 8.0f) / m).epsilon(1e-4));
+		}
+		CHECK(rgbm[3] == doctest::Approx(m));
+		// SOURCE: notes R19-MT-edgedec D4/checker: m = ceil(255 x min(1, max(E / 8, 1e-6))) / 255.
+		const std::array<float, 4> ceiling = target3_rgbm({ 0.36f, 0.36f, 0.36f });
+		CHECK(ceiling[3] == doctest::Approx(12.0f / 255.0f));
+		const std::array<float, 4> zero = target3_rgbm({ 0.0f, 0.0f, 0.0f });
+		CHECK(zero[3] == doctest::Approx(1.0f / 255.0f));
+		CHECK(zero[0] == 0.0f);
+		CHECK(zero[1] == 0.0f);
+		CHECK(zero[2] == 0.0f);
+		const std::array<float, 4> tiny = target3_rgbm({ 1.0e-9f, 0.0f, 0.0f });
+		CHECK(tiny[3] == doctest::Approx(1.0f / 255.0f));
+		CHECK(std::isfinite(tiny[0]));
+		CHECK(tiny[0] >= 0.0f);
+		const std::array<float, 4> full = target3_rgbm({ 8.0f, 8.0f, 8.0f });
+		CHECK(full[3] == doctest::Approx(1.0f));
+		CHECK(full[0] == doctest::Approx(1.0f));
+	}
+
+	TEST_CASE("render.edge_light_map.unit: the runtime table marks one byte per active id and the slot packer writes "
+			  "the TV3/TV5/TV6 halves and gates") {
+		// SOURCE: notes R19-MT-edgedec TV5: pair (start 2, length 3) over id map positions 2..4 holding
+		// [7, 9, 7] marks ids 7 and 9 in the 1024-byte byte-per-id mask; groups 0 and 3 each emit one record.
+		EdgeModelTable table;
+		table.transforms.resize(10);
+		table.transforms[7].quaternion = { 0.0f, 0.0f, 0.0f, 1.0f };
+		table.transforms[7].translation = { 7.0f, 0.0f, 0.0f, 0.0f };
+		table.transforms[9].quaternion = { 0.0f, 0.0f, 0.0f, 1.0f };
+		table.transforms[9].translation = { 9.0f, 0.0f, 0.0f, 0.0f };
+		table.id_map = { 0, 1, 7, 9, 7 };
+		table.group_ends = { 8, 9, 9, 10 };
+		const EdgeActiveRange range{ 2, 3 };
+		const EdgeActiveMask mask = edge_active_mask(table, { &range, 1 });
+		CHECK(mask[7] == 1);
+		CHECK(mask[9] == 1);
+		size_t marked = 0;
+		for (uint8_t byte : mask) {
+			marked += byte != 0 ? 1 : 0;
+		}
+		CHECK(marked == 2);
+		const std::array<core::res::Vec4, 10> raw_uvs{};
+		const EdgeListResult listed = edge_list_active(table, raw_uvs, { &range, 1 });
+		REQUIRE(listed.records.size() == 2);
+		CHECK(listed.records[0].group == 0);
+		CHECK(listed.records[0].translation[0] == 7.0f);
+		CHECK(listed.records[1].group == 3);
+		CHECK(listed.records[1].translation[0] == 9.0f);
+		CHECK(listed.group_counts == std::vector<uint32_t>{ 1, 0, 0, 1 });
+		const EdgeListResult empty = edge_list_active(table, raw_uvs, {});
+		CHECK(empty.records.empty());
+		CHECK(empty.group_counts == std::vector<uint32_t>{ 0, 0, 0, 0 });
+		CHECK(sizeof(EdgeListerRecord) == kEdgeRecordBytes);
+		// SOURCE: notes R19-MT-edgedec TV3: identity rotation, translation (1, 2, -3), UV halfs of TV1 give the
+		// 32-byte slot; a null light-map transform leaves the four UV halfs zero.
+		core::res::EnlightenMeshInstance building;
+		building.uv_transform = { 0.058594f, 0.0f, 0.0f, 0.035156f };
+		building.uv_translation = { 0.890625f, 0.0f };
+		EdgeModelTable single;
+		EdgeCompactTransform entry;
+		entry.quaternion = { 0.0f, 0.0f, 0.0f, 1.0f };
+		entry.translation = { 1.0f, 2.0f, -3.0f, 0.0f };
+		single.transforms = { entry };
+		single.id_map = { 0 };
+		single.group_ends = { 1 };
+		const std::array<core::res::Vec4, 1> tv1{ core::res::Vec4{ 0.29006487f, 0.51813227f, 0.77659655f, 0.4720397f } };
+		const EdgeActiveRange one{ 0, 1 };
+		const EdgeListResult one_listed = edge_list_active(single, tv1, { &one, 1 });
+		REQUIRE(one_listed.records.size() == 1);
+		CHECK(one_listed.records[0].translation == std::array<float, 4>{ 1.0f, 2.0f, -3.0f, 1.0f });
+		CHECK(one_listed.records[0].rotation[0] == 1.0f);
+		CHECK(one_listed.records[0].rotation[5] == 1.0f);
+		CHECK(one_listed.records[0].rotation[10] == 1.0f);
+		CHECK(one_listed.records[0].rotation[1] == 0.0f);
+		CHECK(one_listed.records[0].light_map_uvs == tv1[0]);
+		const EdgeSlot slot = edge_pack_slot(one_listed.records[0], &building);
+		const EdgeSlot want_slot{ 0x3C00, 0x0000, 0x0000, 0x3C00, 0x0000, 0x3C00, 0x0000, 0x4000, 0x0000, 0x0000,
+			0x3C00, 0xC200, 0x3B43, 0x24AA, 0x3B7D, 0x2440 };
+		CHECK(slot == want_slot);
+		const EdgeSlot no_light_map = edge_pack_slot(one_listed.records[0], nullptr);
+		CHECK(std::equal(slot.begin(), slot.begin() + 12, no_light_map.begin()));
+		for (size_t i = 12; i < 16; ++i) {
+			CHECK(no_light_map[i] == 0);
+		}
+		// SOURCE: notes R19-MT-edgedec TV6 and D5: the slot limit is 2048 against the shared accumulator; overflow
+		// rejects the whole building without changing the accumulator.
+		EdgeSlotBudget budget{ 2000, kEdgeModelMaxVisibleInstanceCountDefault };
+		CHECK(budget.limit == 2048);
+		CHECK_FALSE(edge_slot_budget_commit(budget, 147));
+		CHECK(budget.used == 2000);
+		CHECK(edge_slot_budget_commit(budget, 48));
+		CHECK(budget.used == 2048);
+		EdgeSlotBudget other{};
+		CHECK(edge_slot_budget_commit(other, 2048));
+		CHECK_FALSE(edge_slot_budget_commit(other, 1));
+		CHECK(other.used == 2048);
+		// SOURCE: notes R19-MT-edgedec checker: MP_007's 29 placed buildings total 2516 slots if all active, above
+		// one view's 2048-slot limit.
+		EdgeSlotBudget mp007_view{};
+		CHECK_FALSE(edge_slot_budget_commit(mp007_view, 2516));
+		CHECK(mp007_view.used == 0);
+		// SOURCE: notes R19-MT-edgedec D5/checker: StaticModelEnable, EdgeModelsEnable, view-mask intersection with
+		// non-state-1 job views, camera distance <= EdgeModelViewDistance (50 m) and a non-null render set.
+		EdgeVisibility visible;
+		visible.static_model_enable = true;
+		visible.edge_models_enable = true;
+		visible.building_view_mask = 2;
+		visible.job_views = 3;
+		visible.camera_distance = 50.0f;
+		visible.render_set = true;
+		CHECK(visible.view_distance == 50.0f);
+		CHECK(edge_building_draws(visible));
+		EdgeVisibility failed = visible;
+		failed.static_model_enable = false;
+		CHECK_FALSE(edge_building_draws(failed));
+		failed = visible;
+		failed.edge_models_enable = false;
+		CHECK_FALSE(edge_building_draws(failed));
+		failed = visible;
+		failed.building_view_mask = 4;
+		CHECK_FALSE(edge_building_draws(failed));
+		failed = visible;
+		failed.camera_distance = 50.001f;
+		CHECK_FALSE(edge_building_draws(failed));
+		failed = visible;
+		failed.render_set = false;
+		CHECK_FALSE(edge_building_draws(failed));
+		failed = visible;
+		failed.view_distance = 80.0f;
+		failed.camera_distance = 75.0f;
+		CHECK(edge_building_draws(failed));
 	}
 }
 
@@ -820,7 +1122,11 @@ TEST_SUITE("render-light-maps") {
 		size_t databases = 0;
 		size_t light_probe_on = 0;
 		uint64_t patches = 0, centre_hits = 0, no_tile = 0, straddles = 0, non_centre = 0;
+		const LevelCensus *mp007 = nullptr;
 		for (const LevelCensus &c : census) {
+			if (c.level == "MP_007") {
+				mp007 = &c;
+			}
 			CAPTURE(c.level);
 			REQUIRE_MESSAGE(c.error.empty(), c.error);
 			// SOURCE: notes R17-EN-lm-census: Enable, LightMapsEnable, LightProbeEnable, TerrainMapEnable and
@@ -941,5 +1247,56 @@ TEST_SUITE("render-light-maps") {
 		CHECK(no_tile == 1854464);
 		CHECK(straddles == 0);
 		CHECK(non_centre == 0);
+		// SOURCE: notes R19-MT-edgedec D4/checker: the MP_007 destruction assets, their slots and the placed
+		// buildings in layer17_propslarge (29 placements, 2516 slots if all active).
+		REQUIRE(mp007 != nullptr);
+		struct EdgeAssetRow {
+			const char *building;
+			uint32_t slots;
+			uint32_t groups;
+			uint32_t placed;
+		};
+		const EdgeAssetRow want_assets[] = {
+			{ "ind_servicebuilding_01", 31, 5, 7 },
+			{ "ind_servicebuilding_02", 86, 5, 4 },
+			{ "me_house01_garage", 66, 4, 3 },
+			{ "me_house01_large", 147, 6, 3 },
+			{ "me_house01_medium", 102, 5, 2 },
+			{ "officebuilding_02", 136, 6, 3 },
+			{ "storeroom_01", 74, 4, 4 },
+			{ "warehouse_02", 136, 4, 3 },
+		};
+		REQUIRE(mp007->edges.assets.size() == std::size(want_assets));
+		size_t slots = 0, floats = 0;
+		float min_uv = 1.0f, max_uv = 0.0f;
+		for (const EdgeAssetCensus &asset : mp007->edges.assets) {
+			CAPTURE(asset.building);
+			const auto want = std::find_if(std::begin(want_assets), std::end(want_assets),
+					[&](const EdgeAssetRow &r) { return asset.building == r.building; });
+			REQUIRE(want != std::end(want_assets));
+			CHECK(asset.max_instances == want->slots);
+			CHECK(asset.uv_count == asset.max_instances);
+			CHECK(asset.groups == want->groups);
+			CHECK(asset.floats == asset.uv_count * 4);
+			const auto placed = mp007->edges.placed.find(asset.building);
+			CHECK((placed != mp007->edges.placed.end() ? placed->second : 0) == want->placed);
+			slots += asset.uv_count;
+			floats += asset.floats;
+			min_uv = std::min(min_uv, asset.min_uv);
+			max_uv = std::max(max_uv, asset.max_uv);
+		}
+		CHECK(slots == 778);
+		CHECK(floats == 3112);
+		CHECK(min_uv == doctest::Approx(0.017486f).epsilon(1e-4));
+		CHECK(max_uv == doctest::Approx(0.983989f).epsilon(1e-4));
+		CHECK(mp007->edges.placed_total == 29);
+		CHECK(mp007->edges.placed.size() == std::size(want_assets));
+		CHECK(mp007->edges.placed_slots == 2516);
+		CHECK(mp007->edges.layer17_references == 66);
+		CHECK(mp007->edges.placed_in_subworlds == 0);
+		std::printf("render.light_maps.census MP_007 edge models: %zu assets, %zu slots, %zu floats in "
+					"[%.6f, %.6f], %zu placed buildings, %zu slots if all active\n",
+				mp007->edges.assets.size(), slots, floats, double(min_uv), double(max_uv),
+				mp007->edges.placed_total, mp007->edges.placed_slots);
 	}
 }

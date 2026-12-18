@@ -397,18 +397,25 @@ std::array<float, 3> mesh_light_map_irradiance(
 	return { kLumaScale * luma * w[0] * f, kLumaScale * luma * w[1] * f, kLumaScale * luma * w[2] * f };
 }
 
+// SOURCE: notes R19-MT-edgedec D4 and checker, R15-VG-gbuf3 F3: target 3 = RGBM(E) with m = ceil(255 x min(1,
+// max(E / 8, 1e-6))) / 255 (round toward +infinity), rgb = (E / 8) / m and alpha = m; target 2 = 0.
+std::array<float, 4> target3_rgbm(const std::array<float, 3> &p_e) {
+	const float peak =
+			std::max({ p_e[0] / kTarget3Scale, p_e[1] / kTarget3Scale, p_e[2] / kTarget3Scale, kTarget3Floor });
+	const float m = std::ceil(255.0f * std::min(1.0f, peak)) / 255.0f;
+	return { p_e[0] / kTarget3Scale / m, p_e[1] / kTarget3Scale / m, p_e[2] / kTarget3Scale / m, m };
+}
+
 // SOURCE: notes R17-VG-leafdata L1, F3 checker-confirmed: the engine rounds nothing but the multiplier's ceil; rgb
 // goes to the GPU's UNORM store.
 // INFERRED: the store rounds to nearest, halves away from zero (L1 tags the hardware rule inferred; LV2 lets a half
 // step land either way). Settle: a captured target 3.
 std::array<float, 3> target3_round_trip(const std::array<float, 3> &p_e) {
-	const float peak =
-			std::max({ p_e[0] / kTarget3Scale, p_e[1] / kTarget3Scale, p_e[2] / kTarget3Scale, kTarget3Floor });
-	const float m = std::ceil(255.0f * std::min(1.0f, peak)) / 255.0f;
+	const std::array<float, 4> rgbm = target3_rgbm(p_e);
 	std::array<float, 3> out{};
 	for (size_t c = 0; c < 3; ++c) {
-		const float stored = std::round(std::clamp(p_e[c] / kTarget3Scale / m, 0.0f, 1.0f) * 255.0f) / 255.0f;
-		out[c] = stored * m * kTarget3Scale;
+		const float stored = std::round(std::clamp(rgbm[c], 0.0f, 1.0f) * 255.0f) / 255.0f;
+		out[c] = stored * rgbm[3] * kTarget3Scale;
 	}
 	return out;
 }
