@@ -82,6 +82,13 @@ else()
         string(APPEND failures " soldier-slots-${CMAKE_MATCH_1}-vehicle-slots-sampled-${CMAKE_MATCH_4}")
     endif()
 endif()
+# WHY: the slot pass and row pushes are reported for item 53 with no timing gate; the row's checks stay the gates.
+if(NOT out MATCHES "\\[probes\\] dynamic slots on: [^\r\n]*; pass p50 ([0-9.]+) us p99 ([0-9.]+) us max ([0-9.]+) us, push p50 ([0-9.]+) us p99 ([0-9.]+) us max ([0-9.]+) us")
+    string(APPEND failures " no-dynamic-probes-timing-line")
+else()
+    message("${ROW}: slot pass p50 ${CMAKE_MATCH_1} p99 ${CMAKE_MATCH_2} max ${CMAKE_MATCH_3} us; row pushes p50 "
+        "${CMAKE_MATCH_4} p99 ${CMAKE_MATCH_5} max ${CMAKE_MATCH_6} us (reported, no gate)")
+endif()
 if(failures)
     message(FATAL_ERROR "${ROW}:${failures}")
 endif()

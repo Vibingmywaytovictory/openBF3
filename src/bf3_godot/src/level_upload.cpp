@@ -161,7 +161,10 @@ void fragment() {
 }
 
 std::string look_shader_code(int p_alpha_mode, bool p_double_sided, bool p_viewmodel) {
-	return render::object_probe_look_code(p_alpha_mode, p_double_sided, p_viewmodel);
+	// WHY: --look-off=dyn-probes draws the sky-ambient look with the slots off, for before/after captures.
+	static const bool sky_ambient = ("," + user_arg_value("look-off") + ",").find(",dyn-probes,") != std::string::npos;
+	return sky_ambient ? render::look_shader_code(p_alpha_mode, p_double_sided, p_viewmodel, false, false)
+					   : render::object_probe_look_code(p_alpha_mode, p_double_sided, p_viewmodel);
 }
 
 int64_t look_uv(uint8_t p_channel) {

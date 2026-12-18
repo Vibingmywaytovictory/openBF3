@@ -3,6 +3,7 @@
 #include "godot_util.h"
 
 #include "bf3/core/util/format.h"
+#include "bf3/core/util/percentile.h"
 #include "bf3/render/surface_light.h"
 
 #include <godot_cpp/classes/camera3d.hpp>
@@ -12,6 +13,7 @@
 #include <godot_cpp/variant/typed_array.hpp>
 #include <godot_cpp/variant/vector4.hpp>
 
+#include <chrono>
 #include <iterator>
 #include <set>
 #include <vector>
@@ -20,10 +22,25 @@ namespace bf3::godot_side {
 
 using namespace godot;
 
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+float micros(Clock::time_point p_from, Clock::time_point p_to) {
+	return std::chrono::duration<float, std::micro>(p_to - p_from).count();
+}
+
+// WHY: the last 65536 frames bound what a long session keeps for the timing report.
+constexpr size_t kTimedProbeFrames = 65536;
+
+}
+
 void DynamicProbes::build(std::shared_ptr<const render::LevelScenePlan> p_plan, bool p_on) {
 	clear();
 	plan_ = std::move(p_plan);
-	on_ = p_on && plan_ != nullptr && plan_->probe_field.on;
+	// WHY: --look-off=dyn-probes turns the slots off with the sky-ambient look, for before/after captures.
+	static const bool off = ("," + user_arg_value("look-off") + ",").find(",dyn-probes,") != std::string::npos;
+	on_ = !off && p_on && plan_ != nullptr && plan_->probe_field.on;
 	if (!on_) {
 		return;
 	}
@@ -36,6 +53,8 @@ void DynamicProbes::clear() {
 	bound_.clear();
 	owner_of_.clear();
 	stats_ = DynamicProbeStats{};
+	pass_us_.clear();
+	push_us_.clear();
 	plan_.reset();
 	on_ = false;
 }
@@ -117,6 +136,7 @@ void DynamicProbes::update(const Camera3D *p_camera) {
 	if (!on_) {
 		return;
 	}
+	const Clock::time_point t0 = Clock::now();
 	std::vector<render::ProbeCullPlane> frustum;
 	if (p_camera != nullptr) {
 		const TypedArray<Plane> planes = p_camera->get_frustum();
@@ -126,6 +146,7 @@ void DynamicProbes::update(const Camera3D *p_camera) {
 		}
 	}
 	stats_.frame = slots_.update(frustum);
+	const Clock::time_point t1 = Clock::now();
 	++stats_.frames;
 	stats_.sampled_total += stats_.frame.sampled;
 	stats_.first_drawn_total += stats_.frame.first_drawn;
@@ -171,6 +192,11 @@ void DynamicProbes::update(const Camera3D *p_camera) {
 		++stats_.pushed;
 	}
 	stats_.pushed_total += stats_.pushed;
+	const Clock::time_point t2 = Clock::now();
+	if (pass_us_.size() < kTimedProbeFrames) {
+		pass_us_.push_back(micros(t0, t1));
+		push_us_.push_back(micros(t1, t2));
+	}
 }
 
 std::string DynamicProbes::describe_slot(render::ProbeSlotHandle p_slot, const char *p_owner) const {
@@ -201,10 +227,13 @@ std::string DynamicProbes::describe() const {
 		owners += core::fmt("%s%s %u, %u sampled", o == 0 ? "" : ", ", names[o], stats_.owners[o], stats_.sampled[o]);
 	}
 	return core::fmt("[probes] dynamic slots %s: %u live (%s), %u instances bound, %u culled dirty, %llu samples and "
-					 "%llu row pushes over %llu frames, %llu first draws with the zero record",
+					 "%llu row pushes over %llu frames, %llu first draws with the zero record; pass p50 %.1f us "
+					 "p99 %.1f us max %.1f us, push p50 %.1f us p99 %.1f us max %.1f us",
 			on_ ? "on" : "off", stats_.slots, owners.c_str(), stats_.bound, stats_.frame.culled_dirty,
 			(unsigned long long)stats_.sampled_total, (unsigned long long)stats_.pushed_total,
-			(unsigned long long)stats_.frames, (unsigned long long)stats_.first_drawn_total);
+			(unsigned long long)stats_.frames, (unsigned long long)stats_.first_drawn_total,
+			core::rank_above(pass_us_, 0.5), core::rank_above(pass_us_, 0.99), core::rank_above(pass_us_, 1.0),
+			core::rank_above(push_us_, 0.5), core::rank_above(push_us_, 0.99), core::rank_above(push_us_, 1.0));
 }
 
 }

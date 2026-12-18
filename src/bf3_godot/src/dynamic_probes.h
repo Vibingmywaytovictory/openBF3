@@ -81,6 +81,8 @@ private:
 	std::map<uint64_t, Binding> bound_;
 	std::vector<ProbeOwner> owner_of_;
 	DynamicProbeStats stats_;
+	std::vector<float> pass_us_;
+	std::vector<float> push_us_;
 	bool on_ = false;
 };
 
