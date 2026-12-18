@@ -191,6 +191,7 @@ struct LevelScenePlan {
 	std::vector<SceneSkyEnvmap> sky_envmaps;
 	SceneTerrainTexture custom_envmap;
 	std::vector<std::pair<std::string, int32_t>> look_textures;
+	std::map<std::string, bool> look_texture_srgb;
 	std::vector<ScreenEffectProgram> screen_effects;
 	PlacedDecalPlan placed_decals;
 	SceneLightPlan lights;

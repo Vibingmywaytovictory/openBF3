@@ -2340,7 +2340,9 @@ private:
 			// STAND-IN: fallback receiver gloss and stored-squared albedo defaults for a decal without a translated
 			// receiver program. Settle: each receiver material's gloss and albedo lanes bound for its decal.
 			return light_pass_head() +
-					(terrain_decal_target3() || request_.decal_surface_light ? surface_light_head(placed_decal()) : std::string()) +
+					(terrain_decal_target3() || request_.decal_surface_light
+									? surface_light_head(placed_decal(), terrain_decal_target3())
+									: std::string()) +
 					(placed_decal() ? "uniform float decal_receiver_fallback_smoothness = 0.4;\n"
 									  "uniform float decal_receiver_fallback_specular = 0.04;\n"
 									  "uniform vec3 decal_receiver_fallback_albedo = vec3(0.3025);\n"

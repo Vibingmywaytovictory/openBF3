@@ -70,6 +70,8 @@ void register_surface_light_globals() {
 	rs->global_shader_parameter_add(
 			global_name(render::kCustomEnvmapGlobal), RenderingServer::GLOBAL_VAR_TYPE_SAMPLERCUBE, RID());
 	rs->global_shader_parameter_add(
+			global_name(render::kCustomEnvmapSrgbWeightGlobal), RenderingServer::GLOBAL_VAR_TYPE_FLOAT, 0.0f);
+	rs->global_shader_parameter_add(
 			global_name(render::kTerrainTileCountGlobal), RenderingServer::GLOBAL_VAR_TYPE_INT, 0);
 	rs->global_shader_parameter_add(
 			global_name(render::kTerrainLightClampGlobal), RenderingServer::GLOBAL_VAR_TYPE_VEC4, Vector4());

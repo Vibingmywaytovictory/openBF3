@@ -33,6 +33,7 @@ class Node;
 class ShaderMaterial;
 class Sky;
 class SubViewport;
+class TextureCubemapRD;
 class WorldEnvironment;
 }
 
@@ -101,6 +102,7 @@ private:
 	uint64_t lut_texture_evictions_ = 0;
 	std::array<bool, 3> sky_bound_{};
 	bool custom_envmap_bound_ = false;
+	bool custom_envmap_srgb_ = false;
 	godot::RID custom_envmap_rid_;
 	bool envmap_dirty_ = false;
 	std::array<std::string, 3> sky_names_;
@@ -126,7 +128,13 @@ private:
 	godot::SubViewport *capture_viewport_ = nullptr;
 	godot::WorldEnvironment *capture_world_ = nullptr;
 	godot::Camera3D *capture_camera_ = nullptr;
-	godot::Ref<godot::Cubemap> captured_envmap_;
+	godot::Ref<godot::TextureCubemapRD> captured_envmap_;
+	godot::RID captured_envmap_rd_;
+	struct RetiredEnvmapRd {
+		godot::RID rid;
+		int32_t frames_left = 0;
+	};
+	std::vector<RetiredEnvmapRd> retired_envmap_rd_;
 	std::optional<bf3::render::LookFrame> capture_source_;
 	int32_t capture_stage_ = 0;
 	bool capture_requested_ = false;

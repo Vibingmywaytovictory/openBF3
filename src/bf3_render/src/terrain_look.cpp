@@ -139,7 +139,7 @@ SceneTerrainTexture plan_terrain_texture(const core::LevelMount &p_mount, uint32
 		core::Result<std::pair<core::ResInfo, std::vector<uint8_t>>> res = p_mount.read_res(lower);
 		core::res::DxTexture header;
 		if (res && core::res::DxTexture::parse(res->second, header).ok()) {
-			is_srgb = header.is_srgb();
+			is_srgb = core::res::texture_srgb_view(header);
 		} else {
 			r_failures.emplace_back("terrain texture " + lower, res ? "header does not parse" : res.error().message);
 		}
@@ -404,7 +404,7 @@ core::Result<std::string> terrain_shader_code(
 	if (!detail) {
 		return detail.error();
 	}
-	std::string code = std::move(*head) + light_pass_head() + surface_light_head();
+	std::string code = std::move(*head) + light_pass_head() + surface_light_head(false, true);
 	code += detail->functions;
 	code += "void fragment() {\n" + light_pass_cloud() + "vec4 v1 = vec4(UV.x, UV.y, 0.0, 0.0);\n";
 	code += terrain_shader_locals(p_translation, p_material);

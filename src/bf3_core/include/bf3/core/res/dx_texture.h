@@ -116,4 +116,7 @@ struct DxTexture {
 	ResError split_mips(Bytes p_chunk, uint64_t p_logical_offset, std::vector<MipSlice> &r_mips) const;
 };
 
+bool texture_format_has_srgb_twin(TextureFormat p_format);
+bool texture_srgb_view(const DxTexture &p_texture);
+
 }

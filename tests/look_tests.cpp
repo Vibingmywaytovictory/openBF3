@@ -4295,8 +4295,8 @@ TEST_SUITE("render-level-gloss") {
 	}
 
 
-	// SOURCE: notes R18-EN-skyenvmap E3.1-E3.3 and C12: the forward water program samples the runtime sky envmap
-	// global and its inverse 8-bit scale; the blended StaticEnvmapTexture is composited into that cube.
+	// SOURCE: notes R18-EN-skyenvmap E3.1-E3.3, R19-EN-lm-bind Q4 and checkers: the forward water program samples the
+	// linear runtime sky envmap global and its inverse 8-bit scale; the static envmap is composited into that cube.
 	TEST_CASE("render.look: Metro's water samples the runtime sky envmap through the shared global") {
 		InstallReader reader;
 		if (!reader.locate({})) {
@@ -4319,18 +4319,60 @@ TEST_SUITE("render-level-gloss") {
 		const SceneWaterShader &water = plan->terrains[0].water.front();
 		Result<TerrainMaterial> material = terrain_water_material(water, plan->look_environment.base, { 16000.0f, 16000.0f, 0.0f, 0.0f });
 		REQUIRE_MESSAGE(material.ok(), (material.ok() ? std::string() : material.error().message));
-		const std::string envmap_decl = "global uniform samplerCube bf3_sky_envmap : source_color, filter_linear_mipmap;";
-		std::printf("render.look Metro water: shader %s, %zu bytes of code, global envmap %d, sRGB hint %d, "
+		const std::string envmap_decl = "global uniform samplerCube bf3_sky_envmap : filter_linear_mipmap;";
+		std::printf("render.look Metro water: shader %s, %zu bytes of code, global envmap %d, linear hint %d, "
 					"global scale %d\n",
 				water.shader.c_str(), material->code.size(),
 				int(material->code.find("global uniform samplerCube bf3_sky_envmap") != std::string::npos),
 				int(material->code.find(envmap_decl) != std::string::npos),
 				int(material->code.find("global uniform float bf3_sky_envmap_scale") != std::string::npos));
 		CHECK(material->code.find(envmap_decl) != std::string::npos);
+		CHECK(material->code.find("global uniform samplerCube bf3_sky_envmap : source_color") == std::string::npos);
 		CHECK(material->code.find("global uniform float bf3_sky_envmap_scale") != std::string::npos);
 		for (const TerrainTextureBinding &b : material->textures) {
 			CHECK(!b.global);
 		}
+		// SOURCE: notes R19-EN-lm-bind Q4/T4 and checker: Metro's env_02_256_d / _atifix custom envmaps are DXT5
+		// flags 3 (header sRGB with an sRGB twin), so the constant-handle binder's view[1] decodes their RGB.
+		std::set<std::string> custom_names;
+		const auto collect_custom = [&](const LookEnvState &p_s) {
+			if (!p_s.custom_envmap.empty()) {
+				custom_names.insert(p_s.custom_envmap);
+			}
+		};
+		collect_custom(plan->look_environment.base);
+		for (const LookArea &a : plan->look_environment.areas) {
+			collect_custom(a.state);
+		}
+		for (const LookLogicEnvironment &l : plan->look_environment.logic) {
+			collect_custom(l.state);
+		}
+		for (const LookEffectEnvironment &e : plan->look_environment.effects) {
+			collect_custom(e.state);
+		}
+		size_t metro_customs = 0;
+		for (const std::string &name : custom_names) {
+			Result<res::LoadedTexture> cube = res::load_texture((*loaded)->mount(), name);
+			REQUIRE_MESSAGE(cube.ok(), name);
+			CHECK(cube->texture.kind == res::TextureKind::Cube);
+			const bool expected = res::texture_srgb_view(cube->texture);
+			const auto flag = plan->look_texture_srgb.find(name);
+			REQUIRE_MESSAGE(flag != plan->look_texture_srgb.end(), name);
+			CHECK(flag->second == expected);
+			if (name.find("env_02_256_d") != std::string::npos) {
+				++metro_customs;
+				CHECK(cube->texture.format == res::TextureFormat::Dxt5);
+				CHECK((cube->texture.flags & res::DxTexture::kFlagSrgb) != 0);
+				CHECK(expected);
+				Result<PreparedTexture> prepared = prepare_cube_texture(*cube, TextureRole::Color);
+				REQUIRE_MESSAGE(prepared.ok(), name);
+				CHECK(prepared->stored_levels == 9);
+				CHECK(prepared->levels == 9);
+			}
+		}
+		std::printf("render.look Metro custom envmaps: %zu states, %zu env_02_256_d cubes\n", custom_names.size(),
+				metro_customs);
+		CHECK(metro_customs > 0);
 		for (const char *want : { "levels/mp_subway/lighting/mp_subway_envmap_park_01",
 				 "levels/sp_paris/lighting/sp_paris_static_envmap" }) {
 			const auto found = std::find_if(plan->look_textures.begin(), plan->look_textures.end(),

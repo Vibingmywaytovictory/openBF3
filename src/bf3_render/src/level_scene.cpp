@@ -1126,16 +1126,37 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 			decode_look_textures(*p_options.mount, plan.look_environment);
 			const LookEnvState &base = plan.look_environment.base;
 			bind_engine_globals(plan, base);
+			// SOURCE: notes R19-EN-lm-bind Q4/T4 and checker: a cube's sRGB view[1] needs the header flag and an sRGB
+			// format twin; plan.custom_envmap and each state's custom envmap record that selection below.
 			const auto sky_texture = [&](const std::string &p_name) { return p_name.empty() ? -1 : int32_t(builder.texture(p_name, TextureRole::Color)); };
 			std::map<std::string, bool> envmap_srgb;
-			// SOURCE: notes R18-EN-skyenvmap E4.4 and its checker: g_customEnvmap is the blended VE's
-			// SkyComponentData.CustomEnvmapTexture; the sRGB view for a flagged DXT5 cube is Not found. Settle: that read.
+			// SOURCE: notes R19-EN-lm-bind Q4/T4 and checker: g_customEnvmap is the blended VE's CustomEnvmapTexture
+			// through view[1]; a header sRGB flag with an sRGB format twin decodes RGB (alpha linear), else linear.
 			if (!base.custom_envmap.empty()) {
 				plan.custom_envmap = plan_terrain_texture(
 						*p_options.mount, 0, base.custom_envmap,
 						[&](const std::string &p_name) { return int32_t(builder.texture(p_name, TextureRole::Color)); },
 						envmap_srgb, plan.failures);
 			}
+			const auto note_envmap_srgb = [&](const std::string &p_name) {
+				const std::string lower = to_lower_ascii(p_name);
+				if (lower.empty() || plan.look_texture_srgb.count(lower) != 0) {
+					return;
+				}
+				const auto known = envmap_srgb.find(lower);
+				if (known != envmap_srgb.end()) {
+					plan.look_texture_srgb[lower] = known->second;
+					return;
+				}
+				bool srgb = false;
+				core::Result<core::res::RawRes> raw = core::res::read_raw_res(*p_options.mount, lower);
+				core::res::DxTexture header;
+				if (raw && raw->res_type == core::res::kResTypeDxTexture && core::res::DxTexture::parse(raw->bytes(), header).ok()) {
+					srgb = core::res::texture_srgb_view(header);
+				}
+				envmap_srgb[lower] = srgb;
+				plan.look_texture_srgb[lower] = srgb;
+			};
 			if (base.sky) {
 				plan.sky_panorama = sky_texture(base.panorama);
 				plan.sky_panorama_alpha = sky_texture(base.panorama_alpha);
@@ -1163,8 +1184,8 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 					plan.failures.emplace_back("sky envmap " + name, "not a cube texture");
 					continue;
 				}
-				plan.sky_envmaps.push_back(
-						SceneSkyEnvmap{ name, int32_t(builder.texture(name, TextureRole::Data)), header.is_srgb() });
+				plan.sky_envmaps.push_back(SceneSkyEnvmap{ name, int32_t(builder.texture(name, TextureRole::Data)),
+						core::res::texture_srgb_view(header) });
 			}
 			const auto look_texture = [&](const std::string &p_name, TextureRole p_role) {
 				const bool known = std::any_of(plan.look_textures.begin(), plan.look_textures.end(),
@@ -1182,6 +1203,7 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 					// the last visible VE with a Sky component, so the captured envmap follows the blended take.
 					look_texture(p_state.static_envmap, TextureRole::Color);
 					look_texture(p_state.custom_envmap, TextureRole::Color);
+					note_envmap_srgb(p_state.custom_envmap);
 				}
 				look_texture(p_state.cloud_shadow.texture, TextureRole::Data);
 				look_texture(p_state.sky_clouds.mask, TextureRole::Data);

@@ -192,7 +192,9 @@ core::Vec3 instance_probe_position(const LevelScenePlan &p_plan, const SceneInst
 
 ObjectSurfaceLight instance_surface_light(const LevelScenePlan &p_plan, const SceneInstancePlan &p_instance);
 
-std::string surface_light_head(bool p_decal_rows = false);
+std::string terrain_light_map_sampler_hints();
+
+std::string surface_light_head(bool p_decal_rows = false, bool p_terrain = false);
 
 std::string decal_surface_light_fragment();
 

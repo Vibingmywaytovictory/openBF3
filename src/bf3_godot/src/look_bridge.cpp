@@ -24,7 +24,11 @@
 #include <godot_cpp/classes/image_texture.hpp>
 #include <godot_cpp/classes/image_texture3d.hpp>
 #include <godot_cpp/classes/node.hpp>
+#include <godot_cpp/classes/rd_texture_format.hpp>
+#include <godot_cpp/classes/rd_texture_view.hpp>
+#include <godot_cpp/classes/rendering_device.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
+#include <godot_cpp/classes/texture_cubemap_rd.hpp>
 #include <godot_cpp/classes/shader.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
 #include <godot_cpp/classes/sky.hpp>
@@ -182,9 +186,15 @@ void sky() {
 
 // SOURCE: notes R18-EN-skyenvmap E3.1-E3.2 and R17-EN-forward-params C12: the captured cube holds the sky radiance
 // composited with StaticEnvmapTexture x StaticEnvmapScale by its alpha, all x SkyEnvmap8BitTexScale.
+// SOURCE: notes R19-EN-lm-bind Q4/T4 and checker: a header sRGB flag with an sRGB format twin decodes RGB (alpha
+// linear), else linear; the captured cube output is linear (sRGB byte 0).
+// INFERRED: the capture pass's recorded static envmap reaches the constant-handle binder's view[1] (executor call
+// unread). Settle: that executor call read (notes R19-EN-lm-bind Not found).
 std::string sky_capture_shader_code() {
 	return std::string("shader_type sky;\n") + kSkyRadianceUniforms + R"(
 uniform samplerCube static_envmap_cube : filter_linear;
+uniform samplerCube static_envmap_cube_srgb : source_color, filter_linear;
+uniform float static_envmap_srgb = 0.0;
 uniform float static_envmap_scale = 1.0;
 uniform float envmap_scale = 1.0;
 )" + kSkyRadianceFunctions + R"(
@@ -213,7 +223,8 @@ void sky() {
 			c = mix(c, l1.rgb, l1.a);
 		}
 	}
-	vec4 se = textureLod(static_envmap_cube, d, 0.0);
+	vec4 se = mix(textureLod(static_envmap_cube, d, 0.0), textureLod(static_envmap_cube_srgb, d, 0.0),
+			static_envmap_srgb);
 	c = mix(c, se.rgb * static_envmap_scale, se.a);
 	COLOR = c * envmap_scale;
 }
@@ -444,12 +455,27 @@ LookBridge::~LookBridge() {
 	if (exposure_effect_.is_valid()) {
 		exposure_effect_->release();
 	}
-	if (RenderingServer *rs = RenderingServer::get_singleton(); rs != nullptr) {
+	captured_envmap_.unref();
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (rs != nullptr) {
 		rs->global_shader_parameter_set(to_godot(std::string(render::kCustomEnvmapGlobal)), RID());
+		rs->global_shader_parameter_set(to_godot(std::string(render::kCustomEnvmapSrgbWeightGlobal)), 0.0f);
 		rs->global_shader_parameter_set(to_godot(std::string(render::kSkyEnvmapGlobal)), RID());
 		rs->global_shader_parameter_set(to_godot(std::string(render::kSkyEnvmapSrgbGlobal)), RID());
 		custom_envmap_bound_ = false;
 	}
+	if (RenderingDevice *rd = rs != nullptr ? rs->get_rendering_device() : nullptr; rd != nullptr) {
+		if (captured_envmap_rd_.is_valid()) {
+			rd->free_rid(captured_envmap_rd_);
+			captured_envmap_rd_ = RID();
+		}
+		for (const RetiredEnvmapRd &retired : retired_envmap_rd_) {
+			if (retired.rid.is_valid()) {
+				rd->free_rid(retired.rid);
+			}
+		}
+	}
+	retired_envmap_rd_.clear();
 	if (ao_effect_.is_valid()) {
 		ao_effect_->release();
 	}
@@ -459,8 +485,8 @@ void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelSceneP
 	register_light_pass_globals();
 	plan_ = std::move(p_plan);
 	release_luts();
-	// STAND-IN: a black cube where no environment names a StaticEnvmapTexture; the engine's default texture is
-	// not known. Settle: notes R18-EN-skyenvmap Not found, the default cube texture's content.
+	// SOURCE: notes R19-EN-lm-bind Q2/T2 and its checker: the engine default cube is procedural at renderer
+	// start, 1x1 per face, six faces, R8G8B8A8_UNORM linear with one mip, all texels (0, 0, 0, 0).
 	if (unset_envmap_.is_null()) {
 		PackedByteArray black;
 		black.resize(4);
@@ -481,6 +507,7 @@ void LookBridge::build(Node *p_parent, std::shared_ptr<const render::LevelSceneP
 		rs->global_shader_parameter_set(to_godot(std::string(render::kSkyEnvmapScaleGlobal)),
 				render::sky_envmap_inv_scale(plan_->look_environment.base.sky_envmap_8bit_scale));
 		rs->global_shader_parameter_set(to_godot(std::string(render::kCustomEnvmapGlobal)), black);
+		rs->global_shader_parameter_set(to_godot(std::string(render::kCustomEnvmapSrgbWeightGlobal)), 0.0f);
 		custom_envmap_rid_ = black;
 	}
 	{
@@ -613,10 +640,28 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera, f
 	if (plan_ == nullptr) {
 		return;
 	}
+	if (!retired_envmap_rd_.empty()) {
+		RenderingServer *rs = RenderingServer::get_singleton();
+		RenderingDevice *rd = rs != nullptr ? rs->get_rendering_device() : nullptr;
+		if (rd != nullptr) {
+			for (auto it = retired_envmap_rd_.begin(); it != retired_envmap_rd_.end();) {
+				if (--it->frames_left <= 0) {
+					if (it->rid.is_valid()) {
+						rd->free_rid(it->rid);
+					}
+					it = retired_envmap_rd_.erase(it);
+				} else {
+					++it;
+				}
+			}
+		}
+	}
 	const Vector3 camera = p_camera != nullptr ? p_camera->get_global_position() : Vector3();
 	upload_ = &p_upload;
-	// SOURCE: notes R18-EN-skyenvmap E4.4 and its checker: g_customEnvmap is the blended VE's CustomEnvmapTexture
-	// when Enlighten is active and CustomEnvmapEnable holds, else the engine default cube (black stand-in).
+	// SOURCE: notes R18-EN-skyenvmap E4.4, R19-EN-lm-bind T2 and their checkers: g_customEnvmap is the blended VE's
+	// CustomEnvmapTexture when Enlighten is active and CustomEnvmapEnable holds, else the engine default cube.
+	// SOURCE: notes R19-EN-lm-bind Q4/T4 and checker: the bound custom envmap decodes RGB only when its header sRGB
+	// flag has an sRGB format twin; Metro DXT5 flags 3 decodes RGB, MP_007 ARGB8888 flags 0 stays linear.
 	if (custom_envmap_dirty_ || custom_envmap_waiting_) {
 		const std::string wanted = applied_ ? applied_->custom_envmap
 				: core::to_lower_ascii(plan_->look_environment.base.custom_envmap);
@@ -624,22 +669,28 @@ void LookBridge::update(const LevelUpload &p_upload, const Camera3D *p_camera, f
 				render::kCustomEnvmapEnable, !wanted.empty());
 		RID cube = unset_envmap_.is_valid() ? unset_envmap_->get_rid() : RID();
 		bool bound = false;
+		bool srgb = false;
 		if (gate) {
 			const RID texture = look_texture(wanted);
 			if (texture.is_valid()) {
 				cube = texture;
 				bound = true;
+				const auto flag = plan_->look_texture_srgb.find(wanted);
+				srgb = flag != plan_->look_texture_srgb.end() && flag->second;
 			}
 		}
 		custom_envmap_waiting_ = gate && !bound;
 		custom_envmap_dirty_ = false;
-		if (cube != custom_envmap_rid_ || bound != custom_envmap_bound_) {
+		if (cube != custom_envmap_rid_ || bound != custom_envmap_bound_ || srgb != custom_envmap_srgb_) {
 			if (cube != custom_envmap_rid_) {
 				RenderingServer::get_singleton()->global_shader_parameter_set(
 						to_godot(std::string(render::kCustomEnvmapGlobal)), cube);
 				custom_envmap_rid_ = cube;
 			}
+			RenderingServer::get_singleton()->global_shader_parameter_set(
+					to_godot(std::string(render::kCustomEnvmapSrgbWeightGlobal)), bound && srgb ? 1.0f : 0.0f);
 			custom_envmap_bound_ = bound;
+			custom_envmap_srgb_ = srgb;
 			envmap_dirty_ = true;
 			frame_dirty_ = true;
 		}
@@ -921,10 +972,20 @@ bool LookBridge::configure_capture_material() {
 		capture_material_->set_shader_parameter(
 				to_godot("cloud_tint" + slot), Vector4(l.color[0], l.color[1], l.color[2], l.ambient));
 	}
-	// INFERRED: the capture samples StaticEnvmapTexture linearly (no sRGB decode); the MP_007 static cube header sets
-	// sRGB while the custom DXT5 envmap's bound view was not traced (R18-EN-skyenvmap E3/Not found). Settle: both read.
-	capture_material_->set_shader_parameter("static_envmap_cube",
-			f.static_envmap.empty() ? unset_envmap_->get_rid() : look_texture(f.static_envmap));
+	// SOURCE: notes R19-EN-lm-bind Q4/T4 and checker: mp_007_envmap_01 (DXT3 flags 2) has view[1] sRGB and
+	// ARGB8888 flags 0 stays linear; the constant-handle binder always binds view[1] to recorded textures.
+	// INFERRED: the generic executor call applying the capture pass's recorded static envmap was not read; its sRGB
+	// view is inferred-strong. Settle: that executor call read (notes R19-EN-lm-bind Not found).
+	const RID static_cube = f.static_envmap.empty() ? unset_envmap_->get_rid() : look_texture(f.static_envmap);
+	bool static_srgb = false;
+	for (const render::SceneSkyEnvmap &e : plan_->sky_envmaps) {
+		if (e.name == f.static_envmap) {
+			static_srgb = e.srgb;
+		}
+	}
+	capture_material_->set_shader_parameter("static_envmap_cube", static_cube);
+	capture_material_->set_shader_parameter("static_envmap_cube_srgb", static_cube);
+	capture_material_->set_shader_parameter("static_envmap_srgb", static_srgb ? 1.0f : 0.0f);
 	capture_material_->set_shader_parameter("static_envmap_scale", f.static_envmap_scale);
 	capture_material_->set_shader_parameter("envmap_scale", f.sky_envmap_8bit_scale);
 	return true;
@@ -947,22 +1008,62 @@ bool LookBridge::settle_sky_envmap() {
 	const std::vector<uint8_t> face_bytes = sky_cube_faces(**panorama, desc.size, desc.half_float);
 	const size_t bytes = desc.half_float ? 8 : 4;
 	const size_t face_size = size_t(desc.size) * size_t(desc.size) * bytes;
-	const Image::Format format = desc.half_float ? Image::FORMAT_RGBAH : Image::FORMAT_RGBA8;
-	TypedArray<Image> faces;
-	for (uint32_t face = 0; face < render::kCubeFaces; ++face) {
-		PackedByteArray data;
-		data.resize(int64_t(face_size));
-		std::memcpy(data.ptrw(), face_bytes.data() + size_t(face) * face_size, face_size);
-		faces.push_back(Image::create_from_data(desc.size, desc.size, false, format, data));
+	std::vector<std::vector<uint8_t>> mip0(6);
+	for (size_t face = 0; face < 6; ++face) {
+		mip0[face].assign(face_bytes.begin() + ptrdiff_t(face * face_size),
+				face_bytes.begin() + ptrdiff_t((face + 1) * face_size));
 	}
-	Ref<Cubemap> cube;
-	cube.instantiate();
-	if (cube->create_from_images(faces) != OK) {
+	// SOURCE: notes R19-EN-lm-bind T3 and its checker: the captured cube has MipLevels floor(log2(size)) exposed by
+	// its SRV; after face six GenerateMips(view[0]) fills mips 1..6 of all faces from mip 0.
+	// INFERRED: a RenderingDevice cube wrapped by TextureCubemapRD gives the 7-level chain, as Godot's Image path
+	// requires a full 1x1 chain; the box downsample filter is inferred. Settle: a retail captured-cube mip compared.
+	const std::vector<std::vector<uint8_t>> faces = render::sky_envmap_mip_faces(
+			mip0, desc.size, desc.half_float, render::kSkyEnvmapMipmapGenEnable);
+	RenderingDevice *rd = rs != nullptr ? rs->get_rendering_device() : nullptr;
+	if (faces.size() != 6 || rd == nullptr) {
 		UtilityFunctions::print("[look] sky envmap capture failed: cube creation");
 		return true;
 	}
+	Ref<RDTextureFormat> format;
+	format.instantiate();
+	format->set_format(desc.half_float ? RenderingDevice::DATA_FORMAT_R16G16B16A16_SFLOAT
+										: RenderingDevice::DATA_FORMAT_R8G8B8A8_UNORM);
+	format->set_texture_type(RenderingDevice::TEXTURE_TYPE_CUBE);
+	format->set_width(uint32_t(desc.size));
+	format->set_height(uint32_t(desc.size));
+	format->set_depth(1);
+	format->set_array_layers(6);
+	format->set_mipmaps(uint32_t(desc.mip_levels));
+	format->set_samples(RenderingDevice::TEXTURE_SAMPLES_1);
+	format->set_usage_bits(RenderingDevice::TEXTURE_USAGE_SAMPLING_BIT);
+	Ref<RDTextureView> view;
+	view.instantiate();
+	TypedArray<PackedByteArray> layers;
+	for (size_t face = 0; face < 6; ++face) {
+		PackedByteArray data;
+		data.resize(int64_t(faces[face].size()));
+		std::memcpy(data.ptrw(), faces[face].data(), faces[face].size());
+		layers.push_back(data);
+	}
+	const RID rd_texture = rd->texture_create(format, view, layers);
+	if (!rd_texture.is_valid()) {
+		UtilityFunctions::print("[look] sky envmap capture failed: cube creation");
+		return true;
+	}
+	Ref<TextureCubemapRD> cube;
+	cube.instantiate();
+	cube->set_texture_rd_rid(rd_texture);
+	const RID rid = cube->get_rid();
+	if (!rid.is_valid() || cube->get_texture_rd_rid() != rd_texture) {
+		rd->free_rid(rd_texture);
+		UtilityFunctions::print("[look] sky envmap capture failed: cube creation");
+		return true;
+	}
+	if (captured_envmap_rd_.is_valid()) {
+		retired_envmap_rd_.push_back({ captured_envmap_rd_, 8 });
+	}
 	captured_envmap_ = cube;
-	const RID rid = captured_envmap_->get_rid();
+	captured_envmap_rd_ = rd_texture;
 	rs->global_shader_parameter_set(to_godot(std::string(render::kSkyEnvmapGlobal)), rid);
 	rs->global_shader_parameter_set(to_godot(std::string(render::kSkyEnvmapSrgbGlobal)), rid);
 	rs->global_shader_parameter_set(to_godot(std::string(render::kSkyEnvmapSrgbWeightGlobal)), 0.0f);

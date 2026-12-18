@@ -1645,6 +1645,20 @@ TEST_SUITE("render-programs") {
 		REQUIRE(plan->probe_field.on);
 		const LookEnvState &base = plan->look_environment.base;
 		REQUIRE(!base.static_envmap.empty());
+		// SOURCE: notes R19-EN-lm-bind Q4/T4 and checker: MP_007's custom envmap (testrange ARGB8888 flags 0) stays
+		// linear; its static envmap mp_007_envmap_01 (DXT3 flags 2) selects the sRGB view[1].
+		CHECK(plan->custom_envmap.srgb == false);
+		bf3::core::Result<bf3::core::res::LoadedTexture> custom_env =
+				bf3::core::res::load_texture((*level)->mount(), base.custom_envmap);
+		REQUIRE(custom_env.ok());
+		CHECK(custom_env->texture.format == bf3::core::res::TextureFormat::Argb8888);
+		CHECK(!custom_env->texture.is_srgb());
+		// SOURCE: notes R19-EN-lm-bind T3: named envmap cube assets carry their full file mip chains (9 and 10 here)
+		// and openBF3 uploads every stored level.
+		bf3::core::Result<PreparedTexture> prepared_custom = prepare_cube_texture(*custom_env, TextureRole::Color);
+		REQUIRE(prepared_custom.ok());
+		CHECK(prepared_custom->stored_levels == 9);
+		CHECK(prepared_custom->levels == 9);
 
 		// SOURCE: notes R17-EN-forward-params TV1 and checker C3: Enlighten is on at MP_007, so the forward block's
 		// top and bottom colours are zero.
@@ -1765,6 +1779,16 @@ TEST_SUITE("render-programs") {
 			REQUIRE(planned != plan->sky_envmaps.end());
 			REQUIRE(planned->texture >= 0);
 			CHECK(planned->srgb);
+			bf3::core::Result<bf3::core::res::LoadedTexture> static_env =
+					bf3::core::res::load_texture((*level)->mount(), base.static_envmap);
+			REQUIRE(static_env.ok());
+			CHECK(static_env->texture.format == bf3::core::res::TextureFormat::Dxt3);
+			CHECK(static_env->texture.is_srgb());
+			CHECK(bf3::core::res::texture_srgb_view(static_env->texture));
+			bf3::core::Result<PreparedTexture> prepared_static = prepare_cube_texture(*static_env, TextureRole::Data);
+			REQUIRE(prepared_static.ok());
+			CHECK(prepared_static->stored_levels == 10);
+			CHECK(prepared_static->levels == 10);
 			const auto block = [&](std::string_view p_name) {
 				for (size_t i = 0; i < kOutdoorBlockGlobals.size(); ++i) {
 					if (kOutdoorBlockGlobals[i].first == p_name) {

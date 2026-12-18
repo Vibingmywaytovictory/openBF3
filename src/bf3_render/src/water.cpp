@@ -58,8 +58,10 @@ core::Result<TerrainMaterial> terrain_solution_material(const SceneWaterShader &
 		TerrainTextureBinding binding;
 		binding.slot = b.bind_point;
 		if (b.name == kEnvmapBinding) {
+			// SOURCE: notes R19-EN-lm-bind Q4 and checker: forward water samples only the linear runtime/default sky
+			// cube; the constant-handle view[1] is linear because the cube has no sRGB twin, so no source_color decode.
 			binding.global = true;
-			binding.srgb = true;
+			binding.srgb = false;
 		} else if (b.name == kHeightBinding) {
 			binding.image = kTerrainHeightImage;
 		} else {

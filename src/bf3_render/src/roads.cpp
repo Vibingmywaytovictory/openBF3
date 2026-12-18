@@ -273,7 +273,7 @@ core::Result<std::string> terrain_decal_shader_code(
 	if (!head) {
 		return head.error();
 	}
-	std::string code = std::move(*head) + light_pass_head() + surface_light_head();
+	std::string code = std::move(*head) + light_pass_head() + surface_light_head(false, true);
 	code += "void vertex() {\nVERTEX = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz * (" + terrain_page_camera() +
 			" ? 1.0 : " + std::to_string(1.0f - kTerrainDecalViewPull) +
 			");\nNORMAL = normalize((MODELVIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);\n"

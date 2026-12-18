@@ -34,6 +34,9 @@ rendering_device/fallback_to_d3d12=false
 rendering_device/fallback_to_opengl3=false
 lights_and_shadows/multi_bounce_occlusion/enabled=true
 limits/global_shader_variables/buffer_size=262144
+; SOURCE: notes R19-EN-lm-bind T1 and checker: the engine sampler override default max anisotropy is 2 (2x); Godot's
+; anisotropic_filtering_level value 1 sets a 2x maximum. Settle: a captured terrain grazing footprint against retail.
+textures/default_filters/anisotropic_filtering_level=1
 
 [threading]
 

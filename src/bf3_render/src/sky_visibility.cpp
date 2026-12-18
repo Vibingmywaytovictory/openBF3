@@ -7,6 +7,8 @@
 #include <bit>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <limits>
 
 namespace bf3::render {
 
@@ -38,8 +40,8 @@ float probe_sky_visibility(const core::res::EnlightenProbe &p_rows, const core::
 	return o[0] * p_normal.x + o[1] * p_normal.y + o[2] * p_normal.z + o[3];
 }
 
-// SOURCE: notes R18-EN-skyenvmap E1.3 and its checker, TV1: size is ReflectionEnvmapSize rounded up to a power of
-// two, 0 creates none, 8-bit is linear R8G8B8A8_UNORM else half float, mip parameter floor(log2(size)).
+// SOURCE: notes R19-EN-lm-bind T3 and its checker, TV1: size is ReflectionEnvmapSize rounded up to a power of two,
+// 0 creates none; 8-bit is linear R8G8B8A8_UNORM else R16G16B16A16_FLOAT; MipLevels = floor(log2(size)).
 SkyEnvmapDesc sky_envmap_desc(int32_t p_reflection_size, bool p_use_8bit_texture) {
 	SkyEnvmapDesc out;
 	out.half_float = !p_use_8bit_texture;
@@ -51,7 +53,141 @@ SkyEnvmapDesc sky_envmap_desc(int32_t p_reflection_size, bool p_use_8bit_texture
 		size = uint32_t(1u) << uint32_t(32 - std::countl_zero(size));
 	}
 	out.size = int32_t(size);
-	out.mip_descriptor = 31 - std::countl_zero(size);
+	out.mip_levels = sky_envmap_mip_levels(out.size);
+	return out;
+}
+
+// SOURCE: notes R19-EN-lm-bind T3 and its checker: MipLevels = floor(log2(size)): 7 for 128 (levels 128..2, no
+// 1x1), 8 for 256, 1 for size 2; the cube SRV exposes all of them and textureLod clamps to the last.
+int32_t sky_envmap_mip_levels(int32_t p_size) {
+	if (p_size <= 0) {
+		return 0;
+	}
+	const uint32_t size = uint32_t(p_size);
+	return std::max<int32_t>(1, 31 - int32_t(std::countl_zero(size)));
+}
+
+// SOURCE: notes R19-EN-lm-bind T3 and TV3: textureLod = 10 (1 - gloss) clamps to the highest exposed mip level
+// (6 at size 128, 2x2; not 0); the fractional lod selects the floored level, clamped to [0, p_mip_levels - 1].
+int32_t sky_envmap_lod_index(float p_lod, int32_t p_mip_levels) {
+	if (p_mip_levels <= 1) {
+		return 0;
+	}
+	const float floored = std::floor(p_lod);
+	if (!(floored > 0.0f)) {
+		return 0;
+	}
+	if (floored >= float(p_mip_levels - 1)) {
+		return p_mip_levels - 1;
+	}
+	return int32_t(floored);
+}
+
+namespace {
+
+float half_to_float(uint16_t p_bits) {
+	const bool negative = (p_bits & 0x8000u) != 0;
+	const uint32_t exponent = (p_bits >> 10) & 0x1Fu;
+	const uint32_t mantissa = p_bits & 0x3FFu;
+	float value;
+	if (exponent == 0) {
+		value = std::ldexp(float(mantissa), -24);
+	} else if (exponent == 31) {
+		value = mantissa == 0 ? std::numeric_limits<float>::infinity() : std::numeric_limits<float>::quiet_NaN();
+	} else {
+		value = std::ldexp(1.0f + float(mantissa) / 1024.0f, int(exponent) - 15);
+	}
+	return negative ? -value : value;
+}
+
+uint16_t half_from_float(float p_value) {
+	const uint32_t bits = std::bit_cast<uint32_t>(p_value);
+	const uint32_t sign = (bits >> 16) & 0x8000u;
+	const int32_t exponent = int32_t((bits >> 23) & 0xFFu) - 127;
+	const uint32_t mantissa = bits & 0x7FFFFFu;
+	if (exponent > 15) {
+		return uint16_t(sign | 0x7C00u);
+	}
+	if (exponent >= -14) {
+		return uint16_t(sign | (uint32_t(exponent + 15) << 10) | (mantissa >> 13));
+	}
+	if (exponent >= -24) {
+		return uint16_t(sign | ((mantissa | 0x800000u) >> uint32_t(-14 - exponent + 13)));
+	}
+	return uint16_t(sign);
+}
+
+}
+
+// INFERRED: notes R19-EN-lm-bind T3 reads only GenerateMips(cube view[0]); each level is a 2x2 box average of the
+// previous level in linear value, assumed to match D3D11's hardware filter. Settle: retail captured mips compared.
+// STAND-IN: with SkyEnvmapMipmapGenEnable false (GenerateMips skipped, levels 1..6 unwritten) holds zero levels.
+// Settle: a retail cube read with the switch off.
+std::vector<std::vector<uint8_t>> sky_envmap_mip_faces(const std::vector<std::vector<uint8_t>> &p_mip0_faces,
+		int32_t p_size, bool p_half_float, bool p_generate_mips) {
+	if (p_size <= 0 || p_mip0_faces.size() != 6) {
+		return {};
+	}
+	const int32_t levels = sky_envmap_mip_levels(p_size);
+	const size_t bytes = p_half_float ? 8u : 4u;
+	const size_t base = size_t(p_size) * size_t(p_size) * bytes;
+	size_t total = 0;
+	for (int32_t level = 0, side = p_size; level < levels; ++level, side = std::max(2, side >> 1)) {
+		total += size_t(side) * size_t(side) * bytes;
+	}
+	std::vector<std::vector<uint8_t>> out(6);
+	for (size_t face = 0; face < 6; ++face) {
+		if (p_mip0_faces[face].size() != base) {
+			return {};
+		}
+		out[face].assign(total, 0);
+		std::memcpy(out[face].data(), p_mip0_faces[face].data(), base);
+		if (!p_generate_mips) {
+			continue;
+		}
+		size_t src_at = 0, dst_at = base;
+		int32_t src_side = p_size;
+		for (int32_t level = 1; level < levels; ++level) {
+			const int32_t dst_side = std::max(2, src_side >> 1);
+			for (int32_t y = 0; y < dst_side; ++y) {
+				for (int32_t x = 0; x < dst_side; ++x) {
+					float sum[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+					for (int32_t sy = 0; sy < 2; ++sy) {
+						for (int32_t sx = 0; sx < 2; ++sx) {
+							const int32_t px = std::min(src_side - 1, 2 * x + sx);
+							const int32_t py = std::min(src_side - 1, 2 * y + sy);
+							const size_t at = src_at + (size_t(py) * size_t(src_side) + size_t(px)) * bytes;
+							if (p_half_float) {
+								for (size_t c = 0; c < 4; ++c) {
+									uint16_t bits = 0;
+									std::memcpy(&bits, out[face].data() + at + c * 2, 2);
+									sum[c] += half_to_float(bits);
+								}
+							} else {
+								for (size_t c = 0; c < 4; ++c) {
+									sum[c] += float(out[face][at + c]);
+								}
+							}
+						}
+					}
+					const size_t to = dst_at + (size_t(y) * size_t(dst_side) + size_t(x)) * bytes;
+					if (p_half_float) {
+						for (size_t c = 0; c < 4; ++c) {
+							const uint16_t bits = half_from_float(sum[c] * 0.25f);
+							std::memcpy(out[face].data() + to + c * 2, &bits, 2);
+						}
+					} else {
+						for (size_t c = 0; c < 4; ++c) {
+							out[face][to + c] = uint8_t(std::lround(std::clamp(sum[c] * 0.25f, 0.0f, 255.0f)));
+						}
+					}
+				}
+			}
+			src_at = dst_at;
+			dst_at += size_t(dst_side) * size_t(dst_side) * bytes;
+			src_side = dst_side;
+		}
+	}
 	return out;
 }
 
@@ -127,12 +263,17 @@ std::array<float, 4> envmap_params_global(const EnvmapParams &p_params) {
 std::string sky_visibility_head() {
 	return "global uniform float " + std::string(kSkyVisibilityPassGlobal) + ";\nglobal uniform vec4 " +
 			std::string(kEnvmapParamsGlobal) + ";\nglobal uniform samplerCube " + std::string(kCustomEnvmapGlobal) +
-			" : filter_linear_mipmap;\nglobal uniform samplerCube " + std::string(kSkyEnvmapGlobal) +
+			" : filter_linear_mipmap;\nglobal uniform float " + std::string(kCustomEnvmapSrgbWeightGlobal) +
+			";\nglobal uniform samplerCube " + std::string(kSkyEnvmapGlobal) +
 			" : filter_linear_mipmap;\nglobal uniform float " + std::string(kSkyEnvmapScaleGlobal) +
 			";\nglobal uniform float " + std::string(kSunPresentGlobal) + ";\nglobal uniform vec4 " +
 			std::string(kShProbeSkyGlobal) + ";\n";
 }
 
+// SOURCE: notes R19-EN-lm-bind Q4/T4 and checker: Metro env_02_256_d DXT5 flags 3 binds view[1] BC3_UNORM_SRGB
+// (RGB decoded, alpha linear), ARGB8888 flags 0 stays linear; the runtime sky cube is linear and never decoded.
+// INFERRED: decoding the filtered custom-envmap sample in the shader approximates hardware sRGB decode before
+// filtering. Settle: Metro's custom envmap reflection compared against retail's sRGB twin format.
 // SOURCE: notes R18-EN-skyenvmap E5.1, E5.2 and its checker: env = p x f x skyEnvmap(R, lod) x inv scale +
 // (E + CustomEnvmapAmbient) x CustomEnvmapScale x c x (1 - p); spec colour is target 1 .w^2; f is applied in light().
 std::string sky_visibility_radiance(std::string_view p_visibility, std::string_view p_target3,
@@ -152,7 +293,10 @@ std::string sky_visibility_radiance(std::string_view p_visibility, std::string_v
 		   std::string(p_visibility) +
 		   ", 0.0, 1.0) * 255.0) / 255.0;\n\t\tfloat bf3_sv_p = bf3_sv_v > 0.0 ? exp2(" + params +
 		   ".z * log2(bf3_sv_v)) : 0.0;\n\t\tvec4 bf3_sv_c = textureLod(" + std::string(kCustomEnvmapGlobal) +
-		   ", bf3_sv_r, bf3_sv_lod);\n\t\tfloat bf3_sv_k = round(clamp(" + std::string(p_channel) +
+		   ", bf3_sv_r, bf3_sv_lod);\n\t\tvec3 bf3_sv_c_lin = mix(bf3_sv_c.rgb / 12.92, "
+		   "pow((bf3_sv_c.rgb + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), bf3_sv_c.rgb));\n"
+		   "\t\tbf3_sv_c.rgb = mix(bf3_sv_c.rgb, bf3_sv_c_lin, " + std::string(kCustomEnvmapSrgbWeightGlobal) +
+		   ");\n\t\tfloat bf3_sv_k = round(clamp(" + std::string(p_channel) +
 		   ", 0.0, 1.0) * 255.0);\n\t\tfloat bf3_sv_ch = bf3_sv_k < " + std::to_string(int(kChannelIds)) +
 		   ".0 ? bf3_sv_c[int(bf3_sv_k)] : 0.0;\n\t\tbf3_env_sky = vec3(bf3_specular) * (bf3_sv_p * " + scale +
 		   ") * bf3_sv_sky;\n\t\tbf3_env_custom = vec3(bf3_specular) * ((1.0 - bf3_sv_p) * (" + std::string(p_target3) +

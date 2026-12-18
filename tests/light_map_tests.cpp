@@ -14,6 +14,7 @@
 #include "bf3/render/sky_visibility.h"
 #include "bf3/render/surface_light.h"
 #include "bf3/render/terrain_look.h"
+#include "bf3/render/texture_prep.h"
 #include "test_support.h"
 
 #include <algorithm>
@@ -23,6 +24,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <map>
+#include <limits>
 #include <optional>
 #include <set>
 #include <string>
@@ -924,17 +926,21 @@ TEST_SUITE("render-sky-visibility-unit") {
 		CHECK(!custom_envmap_bindable(false, true, true));
 		CHECK(!custom_envmap_bindable(true, false, true));
 		CHECK(!custom_envmap_bindable(true, true, false));
-		// SOURCE: notes R18-EN-skyenvmap TV1 and TV2: the cube's size, format and mip descriptor and the capture
-		// cadence: all six faces in the first update, then none until the settings setter runs.
+		// SOURCE: notes R19-EN-lm-bind T3 and checker: size, linear format, MipLevels floor(log2(size)) (128: 7 levels
+		// to 2x2; 256: 8; 2: 1), and capture cadence; all six faces render in the first update, then none until settings.
 		const SkyEnvmapDesc d128 = sky_envmap_desc(128, true);
 		CHECK(d128.size == 128);
 		CHECK(!d128.half_float);
-		CHECK(d128.mip_descriptor == 7);
+		CHECK(d128.mip_levels == 7);
 		const SkyEnvmapDesc d200 = sky_envmap_desc(200, false);
 		CHECK(d200.size == 256);
 		CHECK(d200.half_float);
-		CHECK(d200.mip_descriptor == 8);
+		CHECK(d200.mip_levels == 8);
 		CHECK(sky_envmap_desc(0, true).size == 0);
+		const SkyEnvmapDesc d2 = sky_envmap_desc(2, true);
+		CHECK(d2.size == 2);
+		CHECK(d2.mip_levels == 1);
+		CHECK(kSkyEnvmapMipmapGenEnable);
 		SkyEnvmapUpdater updater;
 		updater.settings_changed();
 		bool mip = false;
@@ -950,6 +956,95 @@ TEST_SUITE("render-sky-visibility-unit") {
 		updater.force_update_enable = false;
 		updater.settings_changed();
 		CHECK(updater.update(&mip) == 6);
+	}
+
+	TEST_CASE("render.sky_visibility.unit: R19-EN-lm-bind sRGB envmap views, cube mips and lod clamp") {
+		// SOURCE: notes R19-EN-lm-bind T3/TV3: textureLod = 10 (1 - gloss) clamps to the highest exposed mip (6 at 128).
+		CHECK(sky_envmap_lod_index(1.0f, 7) == 1);
+		CHECK(sky_envmap_lod_index(5.0f, 7) == 5);
+		CHECK(sky_envmap_lod_index(10.0f, 7) == 6);
+		CHECK(sky_envmap_lod_index(10.0f, 8) == 7);
+		CHECK(sky_envmap_lod_index(10.0f, 1) == 0);
+		CHECK(sky_envmap_lod_index(-2.0f, 7) == 0);
+		// SOURCE: notes R19-EN-lm-bind T3 and checker: per-face mips = 2x2 box average down to 2x2 (4: levels 4, 2).
+		std::vector<std::vector<uint8_t>> faces(6, std::vector<uint8_t>(4 * 4 * 4, 0));
+		for (int y = 0; y < 4; ++y) {
+			for (int x = 0; x < 4; ++x) {
+				const size_t at = size_t(y * 4 + x) * 4;
+				faces[0][at] = uint8_t(x * 16 + y * 4);
+				faces[0][at + 1] = 7;
+				faces[0][at + 2] = 9;
+				faces[0][at + 3] = 255;
+			}
+		}
+		for (size_t f = 1; f < 6; ++f) {
+			for (size_t p = 0; p < 16; ++p) {
+				faces[f][p * 4] = 100;
+				faces[f][p * 4 + 1] = 50;
+				faces[f][p * 4 + 2] = 25;
+				faces[f][p * 4 + 3] = 255;
+			}
+		}
+		const std::vector<std::vector<uint8_t>> mips = sky_envmap_mip_faces(faces, 4, false, true);
+		REQUIRE(mips.size() == 6);
+		for (const std::vector<uint8_t> &f : mips) {
+			CHECK(f.size() == 64 + 16);
+		}
+		const uint8_t want_r[4] = { 10, 42, 18, 50 };
+		for (size_t b = 0; b < 4; ++b) {
+			CHECK(mips[0][64 + b * 4] == want_r[b]);
+			CHECK(mips[0][64 + b * 4 + 1] == 7);
+			CHECK(mips[0][64 + b * 4 + 3] == 255);
+		}
+		CHECK(mips[1][64] == 100);
+		CHECK(mips[1][65] == 50);
+		const std::vector<std::vector<uint8_t>> skipped = sky_envmap_mip_faces(faces, 4, false, false);
+		REQUIRE(skipped.size() == 6);
+		CHECK(skipped[0].size() == 80);
+		CHECK(std::equal(faces[0].begin(), faces[0].end(), skipped[0].begin()));
+		for (size_t i = 64; i < skipped[0].size(); ++i) {
+			CHECK(skipped[0][i] == 0);
+		}
+		std::vector<std::vector<uint8_t>> bad = faces;
+		bad.pop_back();
+		CHECK(sky_envmap_mip_faces(bad, 4, false, true).empty());
+		// SOURCE: notes R19-EN-lm-bind T4/TV4/TV5: ARGB8888 flags 0 is linear raw/255; header sRGB with a format twin
+		// (Metro DXT5 flags 3, MP_007 static DXT3 flags 2) decodes RGB, alpha stays linear; no-twin formats stay linear.
+		core::res::DxTexture argb;
+		argb.format = TextureFormat::Argb8888;
+		argb.flags = 0;
+		CHECK(!core::res::texture_srgb_view(argb));
+		argb.flags = core::res::DxTexture::kFlagSrgb;
+		CHECK(core::res::texture_srgb_view(argb));
+		core::res::DxTexture metro;
+		metro.format = TextureFormat::Dxt5;
+		metro.flags = core::res::DxTexture::kFlagSrgb | core::res::DxTexture::kFlagStreaming;
+		CHECK(core::res::texture_srgb_view(metro));
+		core::res::DxTexture mp007;
+		mp007.format = TextureFormat::Dxt3;
+		mp007.flags = core::res::DxTexture::kFlagSrgb;
+		CHECK(core::res::texture_srgb_view(mp007));
+		core::res::DxTexture l8;
+		l8.format = TextureFormat::L8;
+		l8.flags = core::res::DxTexture::kFlagSrgb;
+		CHECK(!core::res::texture_srgb_view(l8));
+		CHECK(float(128) / 255.0f == doctest::Approx(0.50196f).epsilon(1e-5));
+		CHECK(srgb_to_linear(float(128) / 255.0f) == doctest::Approx(0.21586f).epsilon(1e-4));
+		CHECK(srgb_to_linear(float(51) / 255.0f) == doctest::Approx(0.03310f).epsilon(1e-4));
+		// SOURCE: notes R19-EN-lm-bind T4: the constant-handle custom envmap always binds view[1], decoded in the
+		// shader by the weight when the header sRGB flag has a format twin; sky and terrain envmaps stay linear.
+		const std::string head = sky_visibility_head();
+		CHECK(head.find("global uniform samplerCube bf3_custom_envmap : filter_linear_mipmap;") != std::string::npos);
+		CHECK(head.find("global uniform float bf3_custom_envmap_srgb;") != std::string::npos);
+		CHECK(head.find("global uniform samplerCube bf3_sky_envmap : filter_linear_mipmap;") != std::string::npos);
+		CHECK(head.find("source_color") == std::string::npos);
+		const std::string radiance = sky_visibility_radiance("v", "e", "n", "k");
+		CHECK(radiance.find("vec4 bf3_sv_c = textureLod(bf3_custom_envmap, bf3_sv_r, bf3_sv_lod);") !=
+				std::string::npos);
+		CHECK(radiance.find("pow((bf3_sv_c.rgb + 0.055) / 1.055, vec3(2.4))") != std::string::npos);
+		CHECK(radiance.find("bf3_sv_c.rgb = mix(bf3_sv_c.rgb, bf3_sv_c_lin, bf3_custom_envmap_srgb);") !=
+				std::string::npos);
+		CHECK(terrain_sky_envmap_radiance("n").find("bf3_custom_envmap") == std::string::npos);
 	}
 }
 
@@ -1022,6 +1117,69 @@ TEST_SUITE("render-terrain-light-unit") {
 		}
 		CHECK(difference > 1e-3f);
 		CHECK_FALSE(terrain_light_map_irradiance(set, images, -1, 0.0f, 0.0f, 1.0f).has_value());
+	}
+
+	TEST_CASE("render.terrain_light.unit: R19-EN-lm-bind D5 terrain light-map sampler record and Godot hints") {
+		struct SamplerRecord {
+			uint32_t filter, address_u, address_v, address_w, comparison, max_anisotropy;
+			float mip_lod_bias, border[4], min_lod, max_lod;
+		};
+		const auto effective = [](SamplerRecord p_r, float p_bias, uint32_t p_aniso) {
+			p_r.mip_lod_bias = std::clamp(p_bias, -16.0f, 15.99f);
+			p_r.max_anisotropy = p_aniso;
+			return p_r;
+		};
+		// SOURCE: notes R19-EN-lm-bind T1 and checker: terrain block slot 1 is ANISOTROPIC (0x55), CLAMP 3/3/3,
+		// comparison NEVER (1), border 0, unlimited LOD, bias 0 and max anisotropy 1 before the global override.
+		const float flt_max = std::numeric_limits<float>::max();
+		const SamplerRecord slot1{ 0x55u, 3u, 3u, 3u, 1u, 1u, 0.0f, { 0.0f, 0.0f, 0.0f, 0.0f }, -flt_max, flt_max };
+		const SamplerRecord merged = effective(slot1, 0.0f, 2u);
+		CHECK(merged.filter == 0x55u);
+		CHECK((merged.address_u == 3u && merged.address_v == 3u && merged.address_w == 3u));
+		CHECK(merged.comparison == 1u);
+		CHECK(merged.mip_lod_bias == 0.0f);
+		CHECK(merged.max_anisotropy == 2u);
+		CHECK(std::all_of(std::begin(merged.border), std::end(merged.border), [](float p_v) { return p_v == 0.0f; }));
+		CHECK(merged.min_lod == -flt_max);
+		CHECK(merged.max_lod == flt_max);
+		CHECK(effective(slot1, -20.0f, 2u).mip_lod_bias == -16.0f);
+		CHECK(effective(slot1, 20.0f, 2u).mip_lod_bias == 15.99f);
+		// INFERRED: Godot's filter_linear_mipmap_anisotropic, repeat_disable maps slot s1; project value 1 is 2x.
+		// Settle: a grazing terrain light-map capture compared against retail.
+		const std::string hints = terrain_light_map_sampler_hints();
+		CHECK(hints == "filter_linear_mipmap_anisotropic, repeat_disable");
+		const std::string terrain_head = surface_light_head(false, true);
+		CHECK(terrain_head.find("global uniform sampler2D bf3_light_map_luma : " + hints + ";") != std::string::npos);
+		CHECK(terrain_head.find("global uniform sampler2D bf3_light_map_chroma : " + hints + ";") != std::string::npos);
+		const std::string mesh_head = surface_light_head();
+		CHECK(mesh_head.find("global uniform sampler2D bf3_light_map_luma : filter_linear, repeat_disable;") !=
+				std::string::npos);
+		CHECK(mesh_head.find("global uniform sampler2D bf3_light_map_chroma : filter_linear, repeat_disable;") !=
+				std::string::npos);
+		// SOURCE: notes R19-EN-lm-bind TV1: at a magnified footprint the anisotropic clamp s1 equals bilinear clamp.
+		LightMapSet set;
+		set.databases.push_back(database("terrain", true, 4, 4));
+		core::res::EnlightenTerrainTile tile;
+		tile.min = { -10.0f, 0.0f, -10.0f };
+		tile.max = { 10.0f, 5.0f, 10.0f };
+		tile.uv_transform = { 0.5f, 0.0f, 0.0f, 0.5f };
+		tile.uv_translation = { 0.25f, 0.25f };
+		set.databases[0].tiles = { tile };
+		set.terrain = 0;
+		std::vector<LightMapImages> images(1);
+		images[0].luma = pattern(4, 4, 5);
+		images[0].chroma = pattern(4, 4, 6);
+		REQUIRE(terrain_tile_at(set, 0.0f, 0.0f) == 0);
+		const std::optional<std::array<float, 3>> got = terrain_light_map_irradiance(set, images, 0, 1.0f, 2.0f, 1.0f);
+		const float a = (1.0f + 10.0f) / 20.0f, b = (2.0f + 10.0f) / 20.0f;
+		const float u = 0.5f * a + 0.25f, v = 0.5f * b + 0.25f;
+		const std::array<float, 4> luma = sample_light_map(images[0].luma, u, v);
+		const std::array<float, 4> chroma = sample_light_map(images[0].chroma, u, v);
+		const std::array<float, 3> w{ chroma[1], 1.0f - chroma[1] - chroma[0], chroma[0] };
+		REQUIRE(got.has_value());
+		for (size_t c = 0; c < 3; ++c) {
+			CHECK((*got)[c] == doctest::Approx(16.0f * luma[0] * w[c]).epsilon(1e-5));
+		}
 	}
 	TEST_CASE("render.terrain_light.unit: a terrain patch with no tile of the terrain's database writes zero target 3 "
 			  "in the skyVis pass, not Godot's sky ambient") {

@@ -158,6 +158,26 @@ bool texture_format_is_normal_map(TextureFormat p_format) {
 			p_format == TextureFormat::NormalDxt5Rga;
 }
 
+// SOURCE: notes R19-EN-lm-bind Q4/T4 and its checker: sRGB format twins are RGBA8 0x1c/0x1d, BC1 0x47/0x48,
+// BC2 0x4a/0x4b and BC3 0x4d/0x4e; the sRGB flag selects the twin view only for those formats.
+bool texture_format_has_srgb_twin(TextureFormat p_format) {
+	switch (p_format) {
+		case TextureFormat::Dxt1:
+		case TextureFormat::Dxt3:
+		case TextureFormat::Dxt5:
+		case TextureFormat::Argb8888:
+			return true;
+		default:
+			return false;
+	}
+}
+
+// SOURCE: notes R19-EN-lm-bind T4: a texture gets the sRGB view[1] only when its header sRGB flag (2) is set and
+// its format has an sRGB twin; otherwise view[0] and view[1] are the same linear view.
+bool texture_srgb_view(const DxTexture &p_texture) {
+	return p_texture.is_srgb() && texture_format_has_srgb_twin(p_texture.format);
+}
+
 int texture_block_bytes(TextureFormat p_format) {
 	switch (p_format) {
 		case TextureFormat::Dxt1:

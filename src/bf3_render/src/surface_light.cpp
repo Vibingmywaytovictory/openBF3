@@ -354,8 +354,8 @@ TerrainPatchAxes terrain_patch_local_axes(const core::level::LevelTransform &p_t
 
 // SOURCE: notes R15-EN-surfaces S6 and checker C6: the chosen tile's UV from tile-relative a, b through UvTransform
 // and UvTranslation, E = 16 luma w (0.5 + 0.5 n_y); a tile selected by the patch centre applies to every patch pixel.
-// INFERRED: the terrain's light maps take the meshes' linear clamp sampler.
-// Settle: the terrain solution's sampler slot 1 (notes R17-EN-lm-decals D5 Not found).
+// SOURCE: notes R19-EN-lm-bind TV1 and checker: terrain maps sample s1 ANISOTROPIC max 2, clamp U/V/W, zero bias,
+// and a magnified one-mip fetch equals bilinear clamp, which this CPU helper models, not the GPU's minified anisotropy.
 std::optional<std::array<float, 3>> terrain_light_map_irradiance(const LightMapSet &p_set,
 		const std::vector<LightMapImages> &p_images, int32_t p_tile, float p_x, float p_z, float p_normal_y) {
 	if (p_set.terrain < 0 || size_t(p_set.terrain) >= p_images.size() || p_tile < 0) {
@@ -509,7 +509,19 @@ std::array<float, 4> terrain_light_clamp(const LightMapSet &p_set) {
 	return atlas_clamp(*p_set.atlas.rects[size_t(p_set.terrain)], p_set.atlas);
 }
 
-std::string surface_light_head(bool p_decal_rows) {
+// SOURCE: notes R19-EN-lm-bind T1 and checker: terrain light maps sample through slot s1, ANISOTROPIC (0x55), clamp
+// U/V/W, comparison NEVER, unlimited LOD; the DB/settings override sets bias 0 and max anisotropy 2 by default.
+// SOURCE: notes R19-EN-lm-bind Q1 and checker caveat: a second per-draw bias override reads an untraced field, so
+// bias 0 at defaults assumes that field is zero; the main terrain layer family's slot 1 record is invariant.
+// SOURCE: notes R19-EN-lm-bind Data fields and Not found: the override settings' EBX field names were not resolved.
+// Their values are ShaderSystemSettings constructor defaults and no shipped data instance overrides them.
+// INFERRED: Godot's filter_linear_mipmap_anisotropic, repeat_disable maps slot s1; project anisotropic value 1 is 2x.
+// Settle: a grazing terrain light-map capture compared against retail.
+std::string terrain_light_map_sampler_hints() {
+	return "filter_linear_mipmap_anisotropic, repeat_disable";
+}
+
+std::string surface_light_head(bool p_decal_rows, bool p_terrain) {
 	std::string rows;
 	if (p_decal_rows) {
 		rows = "global uniform sampler2D " + std::string(kDecalSurfaceLightGlobal) +
@@ -522,10 +534,12 @@ std::string surface_light_head(bool p_decal_rows) {
 				";\ninstance uniform vec4 " + std::string(kLightMapOffsetInstance) + ";\ninstance uniform vec4 " +
 				std::string(kLightMapClampInstance) + ";\n";
 	}
+	const std::string light_map_hints =
+			p_terrain ? terrain_light_map_sampler_hints() : std::string("filter_linear, repeat_disable");
 	return light_pass_probe_head() + "global uniform float " + std::string(kSurfaceLightGlobal) +
 			";\nglobal uniform float " + std::string(kLightMapGlobal) + ";\nglobal uniform sampler2D " +
-			std::string(kLightMapLumaGlobal) + " : filter_linear, repeat_disable;\nglobal uniform sampler2D " +
-			std::string(kLightMapChromaGlobal) + " : filter_linear, repeat_disable;\nglobal uniform sampler2D " +
+			std::string(kLightMapLumaGlobal) + " : " + light_map_hints + ";\nglobal uniform sampler2D " +
+			std::string(kLightMapChromaGlobal) + " : " + light_map_hints + ";\nglobal uniform sampler2D " +
 			std::string(kLightMapDirectionGlobal) + " : filter_linear, repeat_disable;\nglobal uniform sampler2D " +
 			std::string(kLightMapSkyGlobal) + " : filter_linear, repeat_disable;\nglobal uniform sampler2D " +
 			std::string(kTerrainTilesGlobal) + " : filter_nearest, repeat_disable;\nglobal uniform int " +

@@ -4,14 +4,19 @@
 #include "bf3/core/res/enlighten.h"
 
 #include <array>
+#include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace bf3::render {
 
 inline constexpr std::string_view kSkyVisibilityPassGlobal = "bf3_sky_visibility_pass";
 inline constexpr std::string_view kEnvmapParamsGlobal = "bf3_envmap_params";
 inline constexpr std::string_view kCustomEnvmapGlobal = "bf3_custom_envmap";
+// SOURCE: notes R19-EN-lm-bind Q4/T4 and its checker: the constant-handle binder always binds view[1]; a header sRGB
+// flag with an sRGB format twin decodes RGB (alpha linear), otherwise linear, selected per bound cube by this weight.
+inline constexpr std::string_view kCustomEnvmapSrgbWeightGlobal = "bf3_custom_envmap_srgb";
 // INFERRED: with the sun hidden (zero SunColor) sh is taken as 1, so the cloud-scaled env term is added in
 // fragment(); Settle: a dusk frame of the outdoor light pass with the sun shadow map sampled.
 inline constexpr std::string_view kSunPresentGlobal = "bf3_sun_present";
@@ -34,24 +39,35 @@ struct SkyEnvmapWeights {
 	float custom = 0.0f;
 };
 
-// SOURCE: notes R18-EN-skyenvmap E1.3, TV1 and its checker: the runtime sky cube is ReflectionEnvmapSize rounded up
-// to a power of two (0 none); 8-bit is R8G8B8A8_UNORM linear else R16G16B16A16_FLOAT; mip parameter floor(log2(size)).
+// SOURCE: notes R19-EN-lm-bind T3 and its checker: the runtime sky cube is ReflectionEnvmapSize rounded up to a power
+// of two (0 none), R8G8B8A8_UNORM linear or R16G16B16A16_FLOAT, MipLevels = floor(log2(size)) and sRGB byte 0.
 // SOURCE: notes R18-EN-skyenvmap Data fields: WorldRenderSettings' constructor defaults read (no data instance):
 // ReflectionEnvmapSize 128, SkyEnvmapUse8BitTexture true, SkyEnvmapEnable true, CustomEnvmapEnable true.
+// SOURCE: notes R19-EN-lm-bind T3 and checker: SkyEnvmapMipmapGenEnable's constructor default is true; no shipped
+// WorldRenderSettings instance overrides it, so GenerateMips fills mips 1..6 once after face six.
 inline constexpr int32_t kReflectionEnvmapSize = 128;
 inline constexpr bool kSkyEnvmapUse8BitTexture = true;
 inline constexpr bool kCustomEnvmapEnable = true;
+inline constexpr bool kSkyEnvmapMipmapGenEnable = true;
 
 struct SkyEnvmapDesc {
 	int32_t size = 0;
 	bool half_float = false;
-	int32_t mip_descriptor = 0;
+	int32_t mip_levels = 0;
 };
 
 SkyEnvmapDesc sky_envmap_desc(int32_t p_reflection_size, bool p_use_8bit_texture);
+int32_t sky_envmap_mip_levels(int32_t p_size);
+int32_t sky_envmap_lod_index(float p_lod, int32_t p_mip_levels);
+// INFERRED: notes R19-EN-lm-bind T3 reads only GenerateMips(cube view[0]); each level is a 2x2 box average of the
+// previous level in linear value, which is assumed to match D3D11's filter. Settle: retail captured mips compared.
+// STAND-IN: with SkyEnvmapMipmapGenEnable false (GenerateMips skipped, levels 1..6 unwritten) holds zero levels.
+// Settle: a retail cube read with the switch off
+std::vector<std::vector<uint8_t>> sky_envmap_mip_faces(const std::vector<std::vector<uint8_t>> &p_mip0_faces,
+		int32_t p_size, bool p_half_float, bool p_generate_mips);
 
-// SOURCE: notes R18-EN-skyenvmap E1.2, E2.1-E2.5 and its checker: the settings setter resets the next face and sets
-// the force flag; a forced update renders six faces for frame word 1 and calls the mip helper once (mips unknown).
+// SOURCE: notes R19-EN-lm-bind T3 and its checker: the settings setter resets the next face and sets the force flag,
+// and a forced update renders six faces for frame word 1 and calls the mip helper once, which runs GenerateMips(view[0]).
 struct SkyEnvmapUpdater {
 	int32_t sides_per_frame = 1;
 	int32_t frame_info_word = 1;
