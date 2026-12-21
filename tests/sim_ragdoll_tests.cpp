@@ -593,4 +593,88 @@ TEST_SUITE("sim-tree-parts") {
 		CHECK(!world.pose(1)->settled);
 		world.remove_mover(3);
 	}
+
+	TEST_CASE("sim.tree_parts: a push or drop wake on an active hinged part starts a fresh full rest window") {
+		std::vector<StaticTriangle> ground;
+		add_floor(ground, -200.0f, -200.0f, 200.0f, 200.0f, 0.0f);
+		core::Result<std::shared_ptr<const StaticWorldShapes>> shapes = build_static_world(ground);
+		REQUIRE(shapes.ok());
+		// SOURCE: notes R15-VG-split SV1 and R18-VG-treerem H2: the aspen falling box, h 2.4588, r 0.1, 400 kg,
+		// centre of mass -0.7 h, pivot 0.15 below the box's lower end.
+		const float h = 2.4588f;
+		TreePartSpec box;
+		box.frame.trans = Vec3{ 50.0f, 1.0f + h, 0.0f };
+		box.half_extents = Vec3{ 0.1f, h, 0.1f };
+		box.mass = 400.0f;
+		box.centre_of_mass = Vec3{ 0.0f, -0.7f * h, 0.0f };
+		box.max_angular_velocity = 4.0f / h;
+		box.linear_damping = 0.05f;
+		box.angular_damping = 0.85f;
+		box.simulated = true;
+		const auto make_held_world = [&](std::unique_ptr<TreePartWorld> &r_world,
+												 const std::shared_ptr<StaticDrops> &p_drops) {
+			core::Result<std::unique_ptr<TreePartWorld>> made = TreePartWorld::create(*shapes);
+			REQUIRE(made.ok());
+			r_world = std::move(*made);
+			if (p_drops != nullptr) {
+				r_world->set_drops(p_drops);
+			}
+			REQUIRE(r_world->add(1, box).ok());
+			TreePartHinge hinge;
+			hinge.pivot = box.frame.transform_point(Vec3{ 0.0f, -h - 0.15f, 0.0f });
+			hinge.twist_min = -0.1f;
+			hinge.twist_max = 0.1f;
+			hinge.cone_max = 3.14f;
+			hinge.planes_min = 0.0f;
+			hinge.planes_max = 6.2831855f;
+			REQUIRE(r_world->hinge(1, hinge).ok());
+			r_world->push(1, Vec3{ -2000.0f, 0.0f, 0.0f },
+					box.frame.transform_point(Vec3{ 0.0f, 0.8f * h, 0.0f }));
+			for (int k = 0; k < 28; ++k) {
+				REQUIRE(r_world->step(1.0f / 60.0f).ok());
+			}
+			REQUIRE(!r_world->pose(1)->settled);
+		};
+		const auto quat_turn = [](const std::array<float, 4> &a, const std::array<float, 4> &b) {
+			const float dot = std::fabs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]);
+			return 2.0f * std::acos(std::clamp(dot, 0.0f, 1.0f));
+		};
+		std::unique_ptr<TreePartWorld> pushed;
+		make_held_world(pushed, nullptr);
+		const std::array<float, 4> before = pushed->pose(1)->rotation;
+		pushed->push(1, Vec3{ 0.0f, 0.0f, 50.0f }, box.frame.transform_point(Vec3{ 0.0f, 0.8f * h, 0.0f }));
+		int push_slept = -1;
+		float turn_at_sleep = 0.0f;
+		float max_turn = 0.0f;
+		for (int k = 0; k < 600 && push_slept < 0; ++k) {
+			REQUIRE(pushed->step(1.0f / 60.0f).ok());
+			const std::optional<TreePartPose> p = pushed->pose(1);
+			REQUIRE(p);
+			const float turn = quat_turn(before, p->rotation);
+			max_turn = std::max(max_turn, turn);
+			if (p->settled) {
+				push_slept = k;
+				turn_at_sleep = turn;
+			}
+		}
+		std::printf("sim.tree_parts: the active hinge pushed at step 28 slept %d steps after the push, turned %.4f "
+					"rad by then and %.4f rad in all\n",
+				push_slept, double(turn_at_sleep), double(max_turn));
+		CHECK(push_slept >= 29);
+		CHECK(turn_at_sleep > 0.1f);
+		CHECK(max_turn > 0.1f);
+		std::unique_ptr<TreePartWorld> woken;
+		auto drops = std::make_shared<StaticDrops>();
+		make_held_world(woken, drops);
+		drops->drop(77);
+		int drop_slept = -1;
+		for (int k = 0; k < 120 && drop_slept < 0; ++k) {
+			REQUIRE(woken->step(1.0f / 60.0f).ok());
+			if (woken->pose(1)->settled) {
+				drop_slept = k;
+			}
+		}
+		std::printf("sim.tree_parts: the active hinge woken by a drop at step 28 slept %d steps after it\n", drop_slept);
+		CHECK(drop_slept >= 29);
+	}
 }

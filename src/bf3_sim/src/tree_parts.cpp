@@ -177,6 +177,19 @@ struct TreePartWorld::Impl {
 	std::shared_ptr<const StaticDrops> drops;
 	uint64_t drops_seen = 0;
 	std::vector<TreePartContact> touched;
+
+	void reset_hinge_rest(uint32_t p_id) {
+		const auto anchor = anchors.find(p_id);
+		const auto part = parts.find(p_id);
+		if (anchor == anchors.end() || part == parts.end()) {
+			return;
+		}
+		JPH::RVec3 position;
+		JPH::Quat rotation;
+		system->GetBodyInterfaceNoLock().GetPositionAndRotation(part->second, position, rotation);
+		anchor->second.rest_last = anchor->second.rest_anchor = rotation;
+		anchor->second.rest_steps = 0;
+	}
 };
 
 TreePartWorld::TreePartWorld(std::unique_ptr<Impl> p_impl) : impl_(std::move(p_impl)) {}
@@ -315,6 +328,8 @@ void TreePartWorld::push(uint32_t p_id, const Vec3 &p_impulse, const Vec3 &p_poi
 	}
 	JPH::BodyInterface &bi = impl_->system->GetBodyInterfaceNoLock();
 	if (bi.GetMotionType(it->second) == JPH::EMotionType::Dynamic) {
+		// WHY: an impulse starts a new motion, so a hinge rest window mid-count on an already-active part must restart.
+		impl_->reset_hinge_rest(p_id);
 		bi.AddImpulse(it->second, to_jolt(p_impulse), JPH::RVec3(to_jolt(p_point)));
 	}
 }
@@ -452,11 +467,16 @@ core::Status TreePartWorld::step(float p_dt) {
 		JPH::BodyInterface &bi = impl_->system->GetBodyInterfaceNoLock();
 		for (const auto &[id, body] : impl_->parts) {
 			if (bi.GetMotionType(body) == JPH::EMotionType::Dynamic) {
+				impl_->reset_hinge_rest(id);
 				bi.ActivateBody(body);
 			}
 		}
 	}
 	const JPH::EPhysicsUpdateError error = impl_->system->Update(p_dt, steps, impl_->temp.get(), impl_->jobs.get());
+	// WHY: a mover's touch wakes the part, so its hinge rest window starts over rather than finishing a stale count.
+	for (const TreePartContact &c : impl_->contacts->touches) {
+		impl_->reset_hinge_rest(c.part);
+	}
 	// SOURCE: notes R18-VG-treerem H1/H2 and their checkers: each step projects the hinged part back onto the fixed
 	// pivot and the asin(a . X) planes, twist and cone limits of its world-space axes.
 	// STAND-IN: Jolt's single-precision solver loses the ball socket at the clamped inertia; this projection stands
