@@ -36,6 +36,16 @@ constexpr float kPartInertiaWidth = 4.0f;
 // INFERRED: parts step in 60 Hz sub-steps, as the ragdolls do. Settle: a note on the Havok step rate.
 constexpr float kPartStepSeconds = 1.0f / 60.0f;
 constexpr uint32_t kMaxPartSubSteps = 8;
+// STAND-IN: Jolt's 15 mm/0.5 s sleep test never passes at H2's clamped hinge inertia; a hinged body whose projected
+// hinge turn stays within 0.1 rad and 3 rad/s for 30 steps (Jolt's 0.5 s) sleeps instead. Settle: a Havok hinge run.
+constexpr float kHingeRestAngle = 0.1f;
+constexpr float kHingeRestRate = 3.0f;
+constexpr uint32_t kHingeRestSteps = 30;
+// STAND-IN: a mover moving under 1 mm, 1 mrad or 1 cm/s is parked; its kinematic body sleeps so a part resting against
+// it stays asleep. Settle: the parked vehicle's residual motion in BF3's physics (notes R15-VG-split Not found).
+constexpr float kMoverParkedStep = 1.0e-3f;
+constexpr float kMoverParkedTurn = 1.0e-3f;
+constexpr float kMoverParkedSpeed = 1.0e-2f;
 
 class PartBroadPhaseLayers final : public JPH::BroadPhaseLayerInterface {
 public:
@@ -148,11 +158,21 @@ struct TreePartWorld::Impl {
 		float cone_max = 0.0f;
 		float planes_min = 0.0f;
 		float planes_max = 0.0f;
+		JPH::Quat rest_last{ 0.0f, 0.0f, 0.0f, 1.0f };
+		JPH::Quat rest_anchor{ 0.0f, 0.0f, 0.0f, 1.0f };
+		uint32_t rest_steps = 0;
 	};
 	std::unordered_map<uint32_t, JPH::BodyID> parts;
 	std::unordered_map<uint32_t, JPH::Ref<JPH::Constraint>> hinges;
 	std::unordered_map<uint32_t, HingeAnchor> anchors;
-	std::map<uint32_t, JPH::BodyID> movers;
+	struct Mover {
+		JPH::BodyID body;
+		JPH::RVec3 origin;
+		JPH::Quat rotation;
+		JPH::Vec3 linear;
+		JPH::Vec3 angular;
+	};
+	std::map<uint32_t, Mover> movers;
 	std::map<const VehicleModel *, JPH::RefConst<JPH::Shape>> mover_shapes;
 	std::shared_ptr<const StaticDrops> drops;
 	uint64_t drops_seen = 0;
@@ -174,9 +194,9 @@ TreePartWorld::~TreePartWorld() {
 		bi.RemoveBody(body);
 		bi.DestroyBody(body);
 	}
-	for (const auto &[id, body] : impl_->movers) {
-		bi.RemoveBody(body);
-		bi.DestroyBody(body);
+	for (const auto &[id, mover] : impl_->movers) {
+		bi.RemoveBody(mover.body);
+		bi.DestroyBody(mover.body);
 	}
 	impl_->parts.clear();
 	impl_->movers.clear();
@@ -356,6 +376,7 @@ core::Status TreePartWorld::hinge(uint32_t p_id, const TreePartHinge &p_hinge) {
 		anchor.cone_max = p_hinge.cone_max;
 		anchor.planes_min = p_hinge.planes_min;
 		anchor.planes_max = p_hinge.planes_max;
+		anchor.rest_last = anchor.rest_anchor = body.GetRotation();
 		w.anchors.emplace(p_id, anchor);
 		const core::Vec3 clamped = core::gameplay::tree_stabilise_inertia(
 				diag, core::gameplay::tree_stabilise_factor(highest, mp->GetInverseMass(), distance));
@@ -446,12 +467,14 @@ core::Status TreePartWorld::step(float p_dt) {
 		constexpr float kHingeSyncDrift = 1.0e-2f;
 		constexpr float kHingeSyncTurnSin = 5.0e-3f;
 		JPH::BodyInterface &bi = impl_->system->GetBodyInterfaceNoLock();
-		for (const auto &[id, anchor] : impl_->anchors) {
+		const float rest_step_rad = kHingeRestRate * p_dt;
+		for (auto &[id, anchor] : impl_->anchors) {
 			const auto part = impl_->parts.find(id);
 			if (part == impl_->parts.end() || bi.GetMotionType(part->second) != JPH::EMotionType::Dynamic) {
 				continue;
 			}
 			if (!bi.IsActive(part->second)) {
+				anchor.rest_steps = 0;
 				continue;
 			}
 			JPH::RVec3 origin;
@@ -506,23 +529,58 @@ core::Status TreePartWorld::step(float p_dt) {
 			const JPH::Vec3 linear = omega.Cross(new_com - anchor.world_pivot);
 			const float drift_sq = JPH::Vec3(new_origin - origin).LengthSq();
 			const float turn_sin = (new_rotation * rotation.Conjugated()).GetXYZ().Length();
+			const auto note_rest = [&](const JPH::Quat &p_rotation) {
+				if (anchor.rest_steps == 0) {
+					anchor.rest_anchor = anchor.rest_last;
+				}
+				const JPH::Quat step = (p_rotation * anchor.rest_last.Conjugated()).Normalized();
+				const float step_turn = 2.0f * std::atan2(step.GetXYZ().Length(), std::fabs(step.GetW()));
+				const float anchor_turn =
+						2.0f * std::acos(std::clamp(std::fabs(anchor.rest_anchor.Dot(p_rotation)), 0.0f, 1.0f));
+				anchor.rest_last = p_rotation;
+				if (step_turn <= rest_step_rad && anchor_turn <= kHingeRestAngle) {
+					++anchor.rest_steps;
+				} else {
+					anchor.rest_anchor = p_rotation;
+					anchor.rest_steps = 0;
+				}
+				const bool slept = anchor.rest_steps >= kHingeRestSteps;
+				if (slept) {
+					anchor.rest_steps = 0;
+				}
+				return slept;
+			};
 			if (drift_sq > kHingeSyncDrift * kHingeSyncDrift || turn_sin > kHingeSyncTurnSin) {
 				bi.SetLinearVelocity(part->second, linear);
 				bi.SetPositionAndRotation(part->second, new_origin, new_rotation, JPH::EActivation::Activate);
+				if (note_rest(new_rotation)) {
+					bi.DeactivateBody(part->second);
+				}
 				continue;
 			}
-			// WHY: Jolt's SetPositionAndRotation resets the sleep timer even without activating, so a small projection
-			// is written through the locked body without a timer reset.
-			JPH::BodyLockWrite lock(impl_->system->GetBodyLockInterfaceNoLock(), part->second);
-			if (!lock.Succeeded()) {
-				continue;
+			bool slept = false;
+			{
+				// WHY: Jolt's SetPositionAndRotation resets the sleep timer even without activating, so a small
+				// projection is written through the locked body without a timer reset.
+				JPH::BodyLockWrite lock(impl_->system->GetBodyLockInterfaceNoLock(), part->second);
+				if (!lock.Succeeded()) {
+					continue;
+				}
+				JPH::Body &body = lock.GetBody();
+				if (!body.IsActive()) {
+					anchor.rest_steps = 0;
+					continue;
+				}
+				body.SetLinearVelocityClamped(linear);
+				body.SetPositionAndRotationInternal(new_origin, new_rotation, false);
+				slept = note_rest(new_rotation);
 			}
-			JPH::Body &body = lock.GetBody();
-			if (!body.IsActive()) {
-				continue;
+			if (slept) {
+				// WHY: a sleeping part's broadphase box must hold its final projected pose, so the public setter
+				// notifies the broadphase before the body is deactivated.
+				bi.SetPositionAndRotation(part->second, new_origin, new_rotation, JPH::EActivation::DontActivate);
+				bi.DeactivateBody(part->second);
 			}
-			body.SetLinearVelocityClamped(linear);
-			body.SetPositionAndRotationInternal(new_origin, new_rotation, false);
 		}
 	}
 	impl_->touched = impl_->contacts->touches;
@@ -599,15 +657,34 @@ core::Status TreePartWorld::set_mover(
 		if (created == nullptr) {
 			return core::make_error("tree part world: Jolt is out of bodies");
 		}
+		const JPH::RVec3 origin(to_jolt(p_pose.origin));
+		const JPH::Vec3 linear = to_jolt(p_pose.linear_velocity);
+		const JPH::Vec3 angular = to_jolt(p_pose.angular_velocity);
 		bi.AddBody(created->GetID(), JPH::EActivation::Activate);
-		w.movers.emplace(p_mover, created->GetID());
+		bi.SetLinearAndAngularVelocity(created->GetID(), linear, angular);
+		w.movers.emplace(p_mover, Impl::Mover{ created->GetID(), origin, q, linear, angular });
 		w.contacts->mover_mass[uint64_t(p_mover)] = p_pose.mass;
-		bi.SetLinearAndAngularVelocity(
-				created->GetID(), to_jolt(p_pose.linear_velocity), to_jolt(p_pose.angular_velocity));
 		return core::Status::success();
 	}
-	bi.SetPositionAndRotation(found->second, JPH::RVec3(to_jolt(p_pose.origin)), q, JPH::EActivation::Activate);
-	bi.SetLinearAndAngularVelocity(found->second, to_jolt(p_pose.linear_velocity), to_jolt(p_pose.angular_velocity));
+	Impl::Mover &mover = found->second;
+	const JPH::RVec3 origin(to_jolt(p_pose.origin));
+	const JPH::Vec3 linear = to_jolt(p_pose.linear_velocity);
+	const JPH::Vec3 angular = to_jolt(p_pose.angular_velocity);
+	const bool moved = (origin - mover.origin).LengthSq() > kMoverParkedStep * kMoverParkedStep ||
+			std::fabs(q.Dot(mover.rotation)) < 1.0f - 0.125f * kMoverParkedTurn * kMoverParkedTurn ||
+			(linear - mover.linear).LengthSq() > kMoverParkedSpeed * kMoverParkedSpeed ||
+			(angular - mover.angular).LengthSq() > kMoverParkedSpeed * kMoverParkedSpeed;
+	if (moved) {
+		mover.origin = origin;
+		mover.rotation = q;
+		mover.linear = linear;
+		mover.angular = angular;
+		bi.SetPositionAndRotation(mover.body, origin, q, JPH::EActivation::Activate);
+		bi.SetLinearAndAngularVelocity(mover.body, linear, angular);
+	} else {
+		// WHY: a parked kinematic body kept active wakes every sleeping part it touches each step, streaming poses.
+		bi.DeactivateBody(mover.body);
+	}
 	w.contacts->mover_mass[uint64_t(p_mover)] = p_pose.mass;
 	return core::Status::success();
 }
@@ -619,8 +696,8 @@ void TreePartWorld::remove_mover(uint32_t p_mover) {
 		return;
 	}
 	JPH::BodyInterface &bi = w.system->GetBodyInterfaceNoLock();
-	bi.RemoveBody(it->second);
-	bi.DestroyBody(it->second);
+	bi.RemoveBody(it->second.body);
+	bi.DestroyBody(it->second.body);
 	w.movers.erase(it);
 	w.contacts->mover_mass.erase(uint64_t(p_mover));
 }

@@ -474,4 +474,123 @@ TEST_SUITE("sim-tree-parts") {
 		}
 		CHECK(tilt > 5.0f);
 	}
+
+	// STAND-IN: Jolt's 15 mm/0.5 s sleep test never passes for a hinged box held at a limit at H2's clamped inertia; a
+	// projected hinge turn under 0.1 rad and 3 rad/s for 30 steps deactivates it. Settle: a Havok hinge run on MP_007.
+	TEST_CASE("sim.tree_parts: a hinged box held at a limit sleeps by the hinge rest window, keeps its broadphase box at "
+			  "the sleeping pose and wakes on a push, a mover touch and a release") {
+		std::vector<StaticTriangle> ground;
+		add_floor(ground, -200.0f, -200.0f, 200.0f, 200.0f, 0.0f);
+		core::Result<std::shared_ptr<const StaticWorldShapes>> shapes = build_static_world(ground);
+		REQUIRE(shapes.ok());
+		core::Result<std::unique_ptr<TreePartWorld>> made = TreePartWorld::create(*shapes);
+		REQUIRE(made.ok());
+		TreePartWorld &world = **made;
+		// SOURCE: notes R15-VG-split SV1 and R18-VG-treerem H2: the aspen falling box, h 2.4588, r 0.1, 400 kg,
+		// centre of mass -0.7 h, pivot 0.15 below the box's lower end.
+		const float h = 2.4588f;
+		TreePartSpec box;
+		box.half_extents = Vec3{ 0.1f, h, 0.1f };
+		box.mass = 400.0f;
+		box.centre_of_mass = Vec3{ 0.0f, -0.7f * h, 0.0f };
+		box.max_angular_velocity = 4.0f / h;
+		box.linear_damping = 0.05f;
+		box.angular_damping = 0.85f;
+		box.simulated = true;
+		const auto make_hinge = [&](const TreePartSpec &p_box) {
+			TreePartHinge hinge;
+			hinge.pivot = p_box.frame.transform_point(Vec3{ 0.0f, -h - 0.15f, 0.0f });
+			hinge.twist_min = -0.1f;
+			hinge.twist_max = 0.1f;
+			hinge.cone_max = 3.14f;
+			hinge.planes_min = 0.0f;
+			hinge.planes_max = 6.2831855f;
+			return hinge;
+		};
+		TreePartSpec held = box;
+		held.frame.trans = Vec3{ 50.0f, 1.0f + h, 0.0f };
+		REQUIRE(world.add(1, held).ok());
+		REQUIRE(world.hinge(1, make_hinge(held)).ok());
+		TreePartSpec hanging = box;
+		hanging.frame.trans = Vec3{ -50.0f, 1.0f + h, 0.0f };
+		REQUIRE(world.add(2, hanging).ok());
+		REQUIRE(world.hinge(2, make_hinge(hanging)).ok());
+		world.push(1, Vec3{ -2000.0f, 0.0f, 0.0f }, held.frame.transform_point(Vec3{ 0.0f, 0.8f * h, 0.0f }));
+		const std::array<float, 4> start = world.pose(1)->rotation;
+		int settled_at = -1;
+		int hanging_settled_at = -1;
+		float turn_from_start = 0.0f;
+		float up_x = 0.0f;
+		for (int k = 0; k < 120; ++k) {
+			REQUIRE(world.step(1.0f / 60.0f).ok());
+			const std::optional<TreePartPose> p = world.pose(1);
+			REQUIRE(p);
+			const core::Transform t = core::Transform::from_rotation_translation(p->rotation, p->position);
+			up_x = std::min(up_x, t.up.x);
+			const float dot = std::fabs(p->rotation[0] * start[0] + p->rotation[1] * start[1] +
+					p->rotation[2] * start[2] + p->rotation[3] * start[3]);
+			turn_from_start = std::max(turn_from_start, 2.0f * std::acos(std::clamp(dot, 0.0f, 1.0f)));
+			if (p->settled && settled_at < 0) {
+				settled_at = k;
+			}
+			if (world.pose(2)->settled && hanging_settled_at < 0) {
+				hanging_settled_at = k;
+			}
+		}
+		std::printf("sim.tree_parts: the limit-held hinged box slept at step %d, max turn %.4f rad, min up.x %.4f; the "
+					"hanging one at step %d\n",
+				settled_at, double(turn_from_start), double(up_x), hanging_settled_at);
+		CHECK(settled_at >= 0);
+		CHECK(settled_at <= 40);
+		CHECK(hanging_settled_at >= 0);
+		CHECK(world.pose(1)->settled);
+		CHECK(turn_from_start < 0.02f);
+		CHECK(up_x >= -0.03f);
+		const TreePartPose before_release = *world.pose(2);
+		world.release(2);
+		REQUIRE(world.step(1.0f / 60.0f).ok());
+		CHECK(!world.pose(2)->settled);
+		for (int k = 0; k < 30; ++k) {
+			REQUIRE(world.step(1.0f / 60.0f).ok());
+		}
+		const std::optional<TreePartPose> fallen = world.pose(2);
+		REQUIRE(fallen);
+		std::printf("sim.tree_parts: the released hinged box fell %.2f m\n",
+				double(before_release.position.y - fallen->position.y));
+		CHECK(before_release.position.y - fallen->position.y > 0.5f);
+		world.push(1, Vec3{ 4000.0f, 0.0f, 0.0f }, held.frame.transform_point(Vec3{ 0.0f, 0.8f * h, 0.0f }));
+		REQUIRE(world.step(1.0f / 60.0f).ok());
+		CHECK(!world.pose(1)->settled);
+		float tilt = 0.0f;
+		for (int k = 0; k < 90; ++k) {
+			REQUIRE(world.step(1.0f / 60.0f).ok());
+			const std::optional<TreePartPose> p = world.pose(1);
+			const core::Transform t = core::Transform::from_rotation_translation(p->rotation, p->position);
+			tilt = std::max(tilt, std::acos(std::clamp(t.up.y, -1.0f, 1.0f)) * 57.29578f);
+		}
+		CHECK(tilt > 10.0f);
+		for (int k = 0; k < 900 && !world.pose(1)->settled; ++k) {
+			REQUIRE(world.step(1.0f / 60.0f).ok());
+		}
+		const std::optional<TreePartPose> rest = world.pose(1);
+		REQUIRE(rest);
+		REQUIRE(rest->settled);
+		const core::Transform rest_frame = core::Transform::from_rotation_translation(rest->rotation, rest->position);
+		const std::shared_ptr<const VehicleModel> jeep = box_model(1.0f, 1.5f, 2.5f);
+		TreePartMover mover;
+		mover.origin = rest_frame.transform_point(Vec3{ 0.2f, 0.2f, 0.0f });
+		mover.linear_velocity = Vec3{ 0.0f, 0.0f, 2.0f };
+		mover.mass = 2000.0f;
+		bool touched = false;
+		for (int k = 0; k < 30 && !touched; ++k) {
+			REQUIRE(world.set_mover(3, jeep, mover).ok());
+			REQUIRE(world.step(1.0f / 60.0f).ok());
+			for (const TreePartContact &c : world.contacts()) {
+				touched = touched || c.part == 1;
+			}
+		}
+		CHECK(touched);
+		CHECK(!world.pose(1)->settled);
+		world.remove_mover(3);
+	}
 }
