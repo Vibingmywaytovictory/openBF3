@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "bf3/core/ebx_db.h"
 #include "bf3/core/gameplay/tree_break.h"
 #include "bf3/core/level/census.h"
 #include "bf3/core/level/level.h"
@@ -542,6 +543,59 @@ TEST_SUITE("render-trees-unit") {
 		cached.set_screen_box(0, Vec3{ -0.1f, -0.1f, -0.1f }, Vec3{ 0.1f, 0.1f, 0.1f }, 0.03f);
 		cached.frame(0.1f, Vec3{}, wind);
 		CHECK(cached.sim(0) == nullptr);
+	}
+
+	// SOURCE: notes R20-VG-trees C1, C2, checker C4 and R17-VG-screencull Q5: a tree's cull sphere and screen box
+	// come from its stored main mesh bounds box, not its rest bones, and no break, uproot or restore changes it.
+	TEST_CASE("render.trees.unit: a tree's cull sphere and screen box come from its stored mesh bounds box, not its "
+			  "rest bones, and stay fixed through breaks and uproots") {
+		const render::TreeWind wind = render::tree_wind({}, render::LevelWind{ 91.485f, 2.0f });
+		CHECK(render::VegetationSystemSettings{}.shadow_mesh_enable);
+		CHECK(render::VegetationSystemSettings{}.use_shadow_lod_offset);
+		CHECK(render::VegetationSystemSettings{}.force_shadow_lod == -1);
+		const render::ViewCamera camera;
+		core::level::LevelTransform at;
+		at.trans = Vec3{ 0.0f, 0.0f, 100.0f };
+		const render::TreeLocalBox mesh_box =
+				render::TreeLocalBox::from_bounds(Vec3{ -5.0f, -1.0f, -5.0f }, Vec3{ 5.0f, 20.0f, 5.0f });
+		const std::vector<std::optional<render::TreeLocalBox>> boxes{ mesh_box };
+		render::TreeForest forest({ chain_rig() }, { render::TreePlacement{ 0, at } },
+				render::VegetationSystemSettings{}, boxes);
+		const render::TreeSphere sphere = render::tree_cull_sphere(at, mesh_box);
+		CHECK(forest.local_box(0).low() == mesh_box.low());
+		CHECK(forest.local_box(0).high() == mesh_box.high());
+		CHECK(forest.cull_centre(0).x == doctest::Approx(sphere.centre.x));
+		CHECK(forest.cull_centre(0).y == doctest::Approx(sphere.centre.y));
+		CHECK(forest.cull_centre(0).z == doctest::Approx(sphere.centre.z));
+		CHECK(forest.cull_radius(0) == doctest::Approx(sphere.radius));
+		render::TreeView tight;
+		tight.planes.fill(render::TreePlane{ Vec3{ 0.0f, -1.0f, 0.0f }, 1000.0f });
+		tight.planes[0] = render::TreePlane{ Vec3{ -1.0f, 0.0f, 0.0f }, -sphere.radius };
+		CHECK(render::tree_view_sees(tight, forest.cull_centre(0), forest.cull_radius(0)));
+		tight.planes[0].distance = -sphere.radius - 0.01f;
+		CHECK_FALSE(render::tree_view_sees(tight, forest.cull_centre(0), forest.cull_radius(0)));
+		forest.set_cull_views(camera, {});
+		forest.set_screen(camera, 1.0f);
+		forest.set_screen_box(0, mesh_box.low(), mesh_box.high(), 0.03f);
+		forest.frame(0.1f, Vec3{}, wind);
+		CHECK(forest.sim(0) != nullptr);
+		const Vec3 before_centre = forest.cull_centre(0);
+		const float before_radius = forest.cull_radius(0);
+		forest.break_tree(0, 2);
+		forest.frame(render::kTreeStep, Vec3{}, wind);
+		forest.uproot_tree(0);
+		forest.restore();
+		CHECK(forest.cull_radius(0) == doctest::Approx(before_radius));
+		CHECK(forest.cull_centre(0).x == doctest::Approx(before_centre.x));
+		CHECK(forest.cull_centre(0).y == doctest::Approx(before_centre.y));
+		CHECK(forest.cull_centre(0).z == doctest::Approx(before_centre.z));
+		render::TreeForest fallback({ chain_rig() }, { render::TreePlacement{ 0, at } });
+		CHECK(fallback.cull_radius(0) < forest.cull_radius(0));
+		fallback.set_cull_views(camera, {});
+		fallback.set_screen(camera, 1.0f);
+		fallback.set_screen_box(0, fallback.local_box(0).low(), fallback.local_box(0).high(), 0.03f);
+		fallback.frame(0.1f, Vec3{}, wind);
+		CHECK(fallback.sim(0) == nullptr);
 	}
 
 	// SOURCE: notes R15-VG-cull R7 and K18: a tree out of every view past 20 counts is freed and draws unskinned, so
@@ -2317,6 +2371,41 @@ TEST_SUITE("render-trees") {
 			CHECK(mesh.lod.lods > 1);
 		}
 		CHECK(beeches > 0);
+		// SOURCE: notes R20-VG-trees C1 and checker C1: every tree copies its main mesh runtime bounds block.
+		size_t tree_boxes = 0, boxes_differ = 0, tree_lods = 0;
+		for (const render::SceneInstancePlan &inst : plan->instances) {
+			if (inst.tree == render::kNoSceneTree) {
+				continue;
+			}
+			REQUIRE(inst.mesh < plan->meshes.size());
+			const render::SceneMeshPlan &mesh = plan->meshes[inst.mesh];
+			REQUIRE(mesh.local_box.has_value());
+			++tree_boxes;
+			tree_lods = std::max(tree_lods, size_t(mesh.lod.lods));
+			const render::TreeLocalBox box =
+					render::TreeLocalBox::from_bounds((*mesh.local_box)[0], (*mesh.local_box)[1]);
+			const render::TreePlacement &placed = plan->trees.trees[inst.tree];
+			const TreeRig &rig = *plan->trees.rigs[placed.rig];
+			Vec3 rest_low{ 1e30f, 1e30f, 1e30f }, rest_high{ -1e30f, -1e30f, -1e30f };
+			for (const core::Transform &rest : rig.rest) {
+				rest_low = { std::min(rest_low.x, rest.trans.x), std::min(rest_low.y, rest.trans.y),
+					std::min(rest_low.z, rest.trans.z) };
+				rest_high = { std::max(rest_high.x, rest.trans.x), std::max(rest_high.y, rest.trans.y),
+					std::max(rest_high.z, rest.trans.z) };
+			}
+			const bool differs = box.low().x != rest_low.x || box.low().y != rest_low.y || box.low().z != rest_low.z ||
+					box.high().x != rest_high.x || box.high().y != rest_high.y || box.high().z != rest_high.z;
+			boxes_differ += differs ? 1 : 0;
+			const render::TreeSphere cull = render::tree_cull_sphere(placed.transform, box);
+			const render::TreeSphere draw = render::tree_draw_sphere(placed.transform, box);
+			CHECK(cull.radius > 0.0f);
+			CHECK(draw.radius > 0.0f);
+		}
+		CHECK(tree_boxes == tree_instances);
+		CHECK(boxes_differ > 0);
+		std::printf("render.trees MP_007 tree boxes: %zu tree instances with mesh bounds boxes, %zu differing from their "
+					"rest bone box, up to %zu mesh LODs\n",
+				tree_boxes, boxes_differ, tree_lods);
 		// SOURCE: notes R15-VG-cull checker: a beech of 21 nodes takes 176 + 304 x 21 = 6560 bytes, so 159 fit in
 		// SimulationMemKbClient's 1024 KB and the 160th starts the eviction.
 		size_t beech_trees = 0;
@@ -2815,6 +2904,93 @@ TEST_SUITE("render-trees") {
 		split_sim.split(3, 7);
 		CHECK((split_sim.states()[7] & render::kTreeNodePhysics) != 0);
 		CHECK(split_sim.rigid()[size_t(large->parents[7])] == 1);
+		const core::SnapshotDiff diff = core::diff_snapshots(m.before, m.reader.snapshot());
+		CHECK_MESSAGE(diff.clean(), diff.summary());
+	}
+
+	// SOURCE: notes R20-VG-trees S7, TV1 and TV2 and its checker: all 25 MP VegetationTreeEntityData partitions have
+	// ShadowLODOffset 4 and no ShadowMesh; the beech LOD group is 20/40/70/110/170 m with ShadowDistance 80 m.
+	TEST_CASE("render.trees: the 25 MP tree entities carry ShadowLODOffset 4 and no ShadowMesh, and beech shadow LODs "
+			  "follow TV1 and TV2") {
+		test::Mounted m;
+		if (!test::open_or_skip(m)) {
+			return;
+		}
+		core::Result<std::unique_ptr<core::EbxLibrary>> library =
+				core::EbxLibrary::open(m.install, core::expand_superbundles(*m.install, "@all-mp"));
+		REQUIRE(library.ok());
+		const core::EbxLibrary::LoadReport load = (*library)->load_all();
+		CHECK(load.failed == 0);
+		size_t tree_types = 0, tree_entities = 0;
+		for (const core::EbxLibrary::Entry &entry : (*library)->entries()) {
+			if (entry.partition == nullptr) {
+				continue;
+			}
+			const std::vector<core::EbxInstance> entities = entry.partition->instances_of("VegetationTreeEntityData");
+			if (entities.empty()) {
+				continue;
+			}
+			++tree_types;
+			for (const core::EbxInstance &entity : entities) {
+				++tree_entities;
+				const std::optional<core::EbxValue> offset = entity.get("ShadowLODOffset");
+				REQUIRE(offset.has_value());
+				const std::optional<int32_t> value = offset->as_i32();
+				REQUIRE(value.has_value());
+				CHECK(*value == 4);
+				const std::optional<core::EbxValue> shadow = entity.get("ShadowMesh");
+				if (shadow) {
+					const std::optional<core::EbxRef> ref = shadow->as_ref();
+					CHECK((!ref || ref->is_null()));
+				}
+			}
+		}
+		CHECK(tree_types == 25);
+		CHECK(tree_entities >= 25);
+		const render::VegetationSystemSettings defaults;
+		CHECK(defaults.shadow_mesh_enable);
+		CHECK(defaults.use_shadow_lod_offset);
+		CHECK(defaults.force_shadow_lod == -1);
+		render::MeshLod beech;
+		beech.distances = { 20.0f, 40.0f, 70.0f, 110.0f, 170.0f };
+		beech.shadow_distance = 80.0f;
+		beech.lods = 6;
+		const render::MeshSettings mesh_settings;
+		render::TreeShadowLodSettings tree;
+		tree.shadow_lod_offset = 4;
+		const float k70 = render::lod_fov_factor(70.0f * core::kDegToRadF);
+		const float k55 = render::lod_fov_factor(55.0f * core::kDegToRadF);
+		const auto pick = [&](float p_k, float p_centre, render::TreeLodViewKind p_view) {
+			return render::tree_lod_pick(beech, nullptr, mesh_settings, tree, p_view,
+					render::lod_metric(p_k, Vec3{}, Vec3{ 0.0f, 0.0f, p_centre }, 12.0f));
+		};
+		const render::TreeLodPick near_tree = pick(k70, 10.0f, render::TreeLodViewKind::Shadow);
+		const render::TreeLodPick mid_tree = pick(k70, 50.0f, render::TreeLodViewKind::Shadow);
+		const render::TreeLodPick far70 = pick(k70, 70.0f, render::TreeLodViewKind::Shadow);
+		const render::TreeLodPick out70 = pick(k70, 100.0f, render::TreeLodViewKind::Shadow);
+		const render::TreeLodPick out55 = pick(k55, 100.0f, render::TreeLodViewKind::Shadow);
+		CHECK(near_tree.lod == 4);
+		CHECK(mid_tree.lod == 5);
+		CHECK(far70.lod == 5);
+		CHECK(far70.drawn);
+		CHECK_FALSE(out70.drawn);
+		CHECK_FALSE(out55.drawn);
+		CHECK(pick(k70, 100.0f, render::TreeLodViewKind::Main).lod == 4);
+		CHECK(pick(k55, 100.0f, render::TreeLodViewKind::Main).lod == 3);
+		CHECK(pick(k55, 70.0f, render::TreeLodViewKind::Main).lod == 2);
+		render::TreeShadowLodSettings off = tree;
+		off.use_shadow_lod_offset = false;
+		CHECK(render::tree_lod_pick(beech, nullptr, mesh_settings, off, render::TreeLodViewKind::Shadow,
+						  render::lod_metric(k70, Vec3{}, Vec3{ 0.0f, 0.0f, 10.0f }, 12.0f))
+						.lod == 0);
+		render::TreeShadowLodSettings force;
+		force.force_shadow_lod = 1;
+		CHECK(render::tree_lod_pick(beech, nullptr, mesh_settings, force, render::TreeLodViewKind::Shadow, 0.0f).lod == 1);
+		force.force_shadow_lod = 9;
+		CHECK(render::tree_lod_pick(beech, nullptr, mesh_settings, force, render::TreeLodViewKind::Shadow, 0.0f).lod == 5);
+		std::printf("render.trees MP tree shadow LOD: %zu tree types, %zu entities with ShadowLODOffset 4 and no "
+					"ShadowMesh; beech shadow LODs 4/5/5, main 4, cut at 100 m\n",
+				tree_types, tree_entities);
 		const core::SnapshotDiff diff = core::diff_snapshots(m.before, m.reader.snapshot());
 		CHECK_MESSAGE(diff.clean(), diff.summary());
 	}

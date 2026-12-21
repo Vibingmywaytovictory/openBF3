@@ -52,7 +52,6 @@ void TreeBridge::free_all() {
 	layer_data_.clear();
 	dirty_.clear();
 	slots_ = render::TreeBoneSlots();
-	unboxed_.clear();
 	first_bone_.clear();
 	bounds_.clear();
 	grew_.clear();
@@ -176,36 +175,6 @@ void TreeBridge::set_views(std::span<const render::SunCascade> p_cascades, const
 	forest_->set_screen(camera, render::WorldShadowSettings{}.cull_screen_area_scale);
 }
 
-// INFERRED: the box over the mesh's rest bone vertices stands in for the local box a tree registers with.
-// Settle: which box R1's local box is (notes R15-VG-cull R1).
-void TreeBridge::set_cull_boxes(const LevelUpload &p_upload) {
-	size_t kept = 0;
-	for (const uint32_t t : unboxed_) {
-		const uint32_t index = instance_of_tree_[t];
-		const std::optional<std::pair<bf3::core::Vec3, bf3::core::Vec3>> rest = p_upload.plan_instance(index).is_valid()
-				? render::tree_posed_bounds(p_upload.bone_boxes(plan_->instances[index].mesh), {})
-				: std::nullopt;
-		if (!rest) {
-			unboxed_[kept++] = t;
-			continue;
-		}
-		const bf3::core::level::LevelTransform &placed = forest_->placement(t).transform;
-		bf3::core::Vec3 low{ 1e30f, 1e30f, 1e30f }, high{ -1e30f, -1e30f, -1e30f };
-		for (int corner = 0; corner < 8; ++corner) {
-			const bf3::core::Vec3 p = placed.transform_point({ (corner & 1) ? rest->second.x : rest->first.x,
-					(corner & 2) ? rest->second.y : rest->first.y, (corner & 4) ? rest->second.z : rest->first.z });
-			for (size_t i = 0; i < 3; ++i) {
-				low[i] = std::min(low[i], p[i]);
-				high[i] = std::max(high[i], p[i]);
-			}
-		}
-		forest_->set_cull_box(t, low, high);
-		forest_->set_screen_box(t, rest->first, rest->second,
-				render::screen_cull_minimum(plan_->meshes[plan_->instances[index].mesh].lod));
-	}
-	unboxed_.resize(kept);
-}
-
 void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const render::LevelScenePlan> &p_plan,
 		const render::LookFrame *p_look, std::span<const render::SunCascade> p_cascades, const Camera3D *p_camera,
 		double p_delta, std::span<const render::TreeInfluence> p_sources) {
@@ -215,8 +184,6 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 		if (plan_ == nullptr || plan_->trees.trees.empty()) {
 			return;
 		}
-		forest_ = std::make_unique<render::TreeForest>(plan_->trees.rigs, plan_->trees.trees);
-		forest_->keep_poses(true);
 		breaks_.reset(&plan_->trees);
 		const size_t trees = plan_->trees.trees.size();
 		instance_of_tree_.assign(trees, UINT32_MAX);
@@ -225,16 +192,32 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 		grew_.assign(trees, 0);
 		first_pose_.assign(trees, {});
 		travel_.assign(trees, -1.0f);
+		std::vector<std::optional<render::TreeLocalBox>> boxes(trees);
+		// SOURCE: notes R20-VG-trees C1 and C2: each tree copies its main mesh's runtime bounds block once at
+		// construction (not rest bones); the same box is the generic cull sphere and the screen-size measure box.
 		for (size_t i = 0; i < plan_->instances.size(); ++i) {
 			const uint32_t tree = plan_->instances[i].tree;
-			if (tree < instance_of_tree_.size()) {
-				instance_of_tree_[tree] = uint32_t(i);
+			if (tree >= instance_of_tree_.size()) {
+				continue;
+			}
+			instance_of_tree_[tree] = uint32_t(i);
+			const uint32_t mesh = plan_->instances[i].mesh;
+			if (mesh < plan_->meshes.size() && plan_->meshes[mesh].local_box) {
+				const std::array<bf3::core::Vec3, 2> &box = *plan_->meshes[mesh].local_box;
+				boxes[tree] = render::TreeLocalBox::from_bounds(box[0], box[1]);
 			}
 		}
+		forest_ = std::make_unique<render::TreeForest>(
+				plan_->trees.rigs, plan_->trees.trees, render::VegetationSystemSettings{}, boxes);
+		forest_->keep_poses(true);
 		for (size_t t = 0; t < trees; ++t) {
-			if (instance_of_tree_[t] < plan_->instances.size()) {
-				unboxed_.push_back(uint32_t(t));
+			const uint32_t index = instance_of_tree_[t];
+			if (index >= plan_->instances.size() || plan_->instances[index].mesh >= plan_->meshes.size()) {
+				continue;
 			}
+			const render::TreeLocalBox &box = forest_->local_box(t);
+			forest_->set_screen_box(t, box.low(), box.high(),
+					render::screen_cull_minimum(plan_->meshes[plan_->instances[index].mesh].lod));
 		}
 		size_t slot_bones = 1;
 		for (const std::shared_ptr<const render::TreeRig> &rig : plan_->trees.rigs) {
@@ -272,7 +255,6 @@ void TreeBridge::update(const LevelUpload &p_upload, const std::shared_ptr<const
 	fed_level_ = level.has_value();
 	fed_ = level.value_or(render::LevelWind{});
 	const Clock::time_point began = Clock::now();
-	set_cull_boxes(p_upload);
 	set_views(p_cascades, p_camera);
 	for (size_t l = 0; l < layers_.size(); ++l) {
 		layer_data_[l] = reinterpret_cast<float *>(layers_[l].ptrw());

@@ -272,6 +272,49 @@ struct MeshSettings {
 	float shadow_distance_scale = 1.0f;
 };
 
+// SOURCE: notes R20-VG-trees C1 and its checker: a client tree copies its main mesh's runtime bounds block as two
+// vec4s (min xyz, max xyz; lane 3 ignored) once at construction; breaks, poses, LOD and the shadow mesh keep it.
+struct TreeLocalBox {
+	std::array<float, 8> lanes{};
+	static TreeLocalBox from_bounds(const core::Vec3 &p_low, const core::Vec3 &p_high);
+	core::Vec3 low() const;
+	core::Vec3 high() const;
+};
+
+struct TreeSphere {
+	core::Vec3 centre;
+	float radius = 0.0f;
+};
+
+// SOURCE: notes R20-VG-trees checker C4: the generic frustum and camera-inside sphere is the world AABB of the
+// transformed local box: centre half the world min plus max, radius half its diagonal.
+TreeSphere tree_cull_sphere(const core::level::LevelTransform &p_frame, const TreeLocalBox &p_box);
+// SOURCE: notes R20-VG-trees C3 and its checker: the draw-record LOD and shadow sphere is placement x local box
+// midpoint with radius half the local diagonal times the longest placement row length.
+TreeSphere tree_draw_sphere(const core::level::LevelTransform &p_frame, const TreeLocalBox &p_box);
+
+// SOURCE: notes R20-VG-trees S7 and its checker: VegetationSystemSettings code defaults (ShadowMeshEnable and
+// UseShadowLodOffset on, ForceShadowLod -1) and per-tree VegetationTreeEntityData.ShadowLODOffset.
+struct TreeShadowLodSettings {
+	int32_t shadow_lod_offset = 0;
+	bool shadow_mesh_enable = true;
+	bool use_shadow_lod_offset = true;
+	int32_t force_shadow_lod = -1;
+};
+
+enum class TreeLodViewKind : uint8_t { Main, Shadow, Reflection };
+
+struct TreeLodPick {
+	uint32_t base = 0;
+	uint32_t lod = 0;
+	bool drawn = true;
+};
+
+// SOURCE: notes R20-VG-trees S1 to S6 and checker: main keeps the base LOD; shadow views cut, swap mesh, wrap-add
+// the offset mod 256, clamp, force the low byte and floor at minLod; reflection views pick the last main LOD.
+TreeLodPick tree_lod_pick(const MeshLod &p_main, const MeshLod *p_shadow_mesh, const MeshSettings &p_settings,
+		const TreeShadowLodSettings &p_tree, TreeLodViewKind p_view, float p_metric);
+
 // SOURCE: notes R17-VG-lod L1 and its checker: the view's default reference FOV is 55 degrees.
 // INFERRED: no game camera changes the reference FOV. Settle: notes R17-VG-lod Not found (other writers).
 inline constexpr float kLodReferenceFov = 55.0f * core::kDegToRadF;
@@ -322,6 +365,7 @@ struct MeshLodView {
 };
 
 MeshLodView mesh_lod_view(const MeshLod &p_mesh, const MeshSettings &p_settings);
+uint32_t lod_index(const MeshLodView &p_mesh, float p_metric);
 
 struct InstanceView {
 	uint32_t lod = 0;
@@ -337,6 +381,10 @@ struct InstanceViewData {
 	MeshLodView mesh;
 	bool casts = true;
 	bool screen_culled = false;
+	// SOURCE: notes R20-VG-trees checker C4: optional tree draw sphere for the LOD metric and shadow cut.
+	bool has_draw_sphere = false;
+	core::Vec3 draw_centre;
+	float draw_radius = 0.0f;
 };
 
 struct InstanceCull {
@@ -348,6 +396,10 @@ struct InstanceCull {
 	bool casts = true;
 	bool screen_culled = false;
 	ScreenCorners corners;
+	// SOURCE: notes R20-VG-trees checker C4: optional tree draw sphere for the LOD metric and shadow cut.
+	bool has_draw_sphere = false;
+	core::Vec3 draw_centre;
+	float draw_radius = 0.0f;
 };
 
 InstanceCull instance_cull(const core::level::LevelTransform &p_frame, const core::Vec3 &p_low,

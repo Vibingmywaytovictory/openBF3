@@ -454,20 +454,19 @@ float lod_metric(float p_fov_factor, const Vec3 &p_camera, const Vec3 &p_centre,
 	return p_fov_factor * std::max(0.0f, vec::length(vec::sub(p_centre, p_camera)) - p_radius);
 }
 
-// SOURCE: notes R17-VG-lod L4 and its checker: the first i below min(n, 5) with L <= Lod(i+1)Distance x
-// GlobalLodScale x LodScale, else the last LOD; a single LOD is LOD 0; never below the mesh's minimum LOD.
+// SOURCE: notes R17-VG-lod L4 and notes R20-VG-trees checker S4: first i below min(n, 5) with L <= threshold x f,
+// else n-1; n = 1 is 0 without the min-LOD floor, n > 1 is floored at the mesh's minimum LOD.
 uint32_t lod_index(const MeshLod &p_mesh, const MeshSettings &p_settings, float p_metric) {
 	const uint32_t n = std::max<uint32_t>(p_mesh.lods, 1);
-	uint32_t lod = n - 1;
 	if (n == 1) {
-		lod = 0;
-	} else {
-		const float f = p_settings.global_lod_scale * p_mesh.lod_scale;
-		for (uint32_t i = 0; i < std::min<uint32_t>(n, 5); ++i) {
-			if (p_metric <= p_mesh.distances[i] * f) {
-				lod = i;
-				break;
-			}
+		return 0;
+	}
+	uint32_t lod = n - 1;
+	const float f = p_settings.global_lod_scale * p_mesh.lod_scale;
+	for (uint32_t i = 0; i < std::min<uint32_t>(n, 5); ++i) {
+		if (p_metric <= p_mesh.distances[i] * f) {
+			lod = i;
+			break;
 		}
 	}
 	return std::min(std::max(lod, p_mesh.min_lod), n - 1);
@@ -475,15 +474,14 @@ uint32_t lod_index(const MeshLod &p_mesh, const MeshSettings &p_settings, float 
 
 uint32_t lod_index(const MeshLodView &p_mesh, float p_metric) {
 	const uint32_t n = std::max<uint32_t>(p_mesh.lods, 1);
-	uint32_t lod = n - 1;
 	if (n == 1) {
-		lod = 0;
-	} else {
-		for (uint32_t i = 0; i < std::min<uint32_t>(n, 5); ++i) {
-			if (p_metric <= p_mesh.thresholds[i]) {
-				lod = i;
-				break;
-			}
+		return 0;
+	}
+	uint32_t lod = n - 1;
+	for (uint32_t i = 0; i < std::min<uint32_t>(n, 5); ++i) {
+		if (p_metric <= p_mesh.thresholds[i]) {
+			lod = i;
+			break;
 		}
 	}
 	return std::min(std::max(lod, p_mesh.min_lod), n - 1);
@@ -494,6 +492,82 @@ uint32_t lod_index(const MeshLodView &p_mesh, float p_metric) {
 bool shadow_distance_cut(const MeshLod &p_mesh, const MeshSettings &p_settings, float p_metric) {
 	const float cut = p_mesh.shadow_distance * p_settings.shadow_distance_scale;
 	return cut > 0.0f && cut < p_metric;
+}
+
+TreeLocalBox TreeLocalBox::from_bounds(const Vec3 &p_low, const Vec3 &p_high) {
+	TreeLocalBox out;
+	out.lanes = { p_low.x, p_low.y, p_low.z, 0.0f, p_high.x, p_high.y, p_high.z, 0.0f };
+	return out;
+}
+
+Vec3 TreeLocalBox::low() const {
+	return { lanes[0], lanes[1], lanes[2] };
+}
+
+Vec3 TreeLocalBox::high() const {
+	return { lanes[4], lanes[5], lanes[6] };
+}
+
+TreeSphere tree_cull_sphere(const core::level::LevelTransform &p_frame, const TreeLocalBox &p_box) {
+	const Vec3 low = p_box.low(), high = p_box.high();
+	Vec3 world_low{ 1e30f, 1e30f, 1e30f }, world_high{ -1e30f, -1e30f, -1e30f };
+	for (int corner = 0; corner < 8; ++corner) {
+		const Vec3 p = p_frame.transform_point(
+				{ (corner & 1) ? high.x : low.x, (corner & 2) ? high.y : low.y, (corner & 4) ? high.z : low.z });
+		for (size_t a = 0; a < 3; ++a) {
+			world_low[a] = std::min(world_low[a], p[a]);
+			world_high[a] = std::max(world_high[a], p[a]);
+		}
+	}
+	return TreeSphere{ vec::scale(vec::add(world_low, world_high), 0.5f),
+		0.5f * vec::length(vec::sub(world_high, world_low)) };
+}
+
+TreeSphere tree_draw_sphere(const core::level::LevelTransform &p_frame, const TreeLocalBox &p_box) {
+	const Vec3 low = p_box.low(), high = p_box.high();
+	const Vec3 mid = vec::scale(vec::add(low, high), 0.5f);
+	const float half_diagonal = 0.5f * vec::length(vec::sub(high, low));
+	const Vec3 rows = p_frame.axis_scales();
+	const float longest = std::max(rows.x, std::max(rows.y, rows.z));
+	return TreeSphere{ p_frame.transform_point(mid), half_diagonal * longest };
+}
+
+// SOURCE: notes R20-VG-trees S1 to S6 and checker: base LOD from the main mesh, shadow branch in the traced order,
+// reflection/envmap views taking the last LOD. The offset adds as an 8-bit wrap before the unsigned clamp.
+TreeLodPick tree_lod_pick(const MeshLod &p_main, const MeshLod *p_shadow_mesh, const MeshSettings &p_settings,
+		const TreeShadowLodSettings &p_tree, TreeLodViewKind p_view, float p_metric) {
+	TreeLodPick out;
+	out.base = lod_index(p_main, p_settings, p_metric);
+	if (p_view == TreeLodViewKind::Main) {
+		out.lod = out.base;
+		return out;
+	}
+	if (p_view == TreeLodViewKind::Reflection) {
+		out.lod = std::max<uint32_t>(p_main.lods, 1) - 1;
+		return out;
+	}
+	if (shadow_distance_cut(p_main, p_settings, p_metric)) {
+		out.drawn = false;
+		out.lod = out.base;
+		return out;
+	}
+	const MeshLod &mesh = p_shadow_mesh != nullptr && p_tree.shadow_mesh_enable ? *p_shadow_mesh : p_main;
+	const uint32_t max_lod = std::max<uint32_t>(mesh.lods, 1) - 1;
+	uint32_t lod = out.base;
+	if (p_tree.use_shadow_lod_offset) {
+		lod = (lod + (uint32_t(p_tree.shadow_lod_offset) & 0xFFu)) & 0xFFu;
+	}
+	if (lod > max_lod) {
+		lod = max_lod;
+	}
+	if (p_tree.force_shadow_lod != -1) {
+		lod = std::min(uint32_t(p_tree.force_shadow_lod) & 0xFFu, max_lod);
+	}
+	if (lod < mesh.min_lod) {
+		lod = mesh.min_lod;
+	}
+	out.lod = lod;
+	return out;
 }
 
 // SOURCE: notes R17-VG-screencull Q1 and its checker: the minimum is CullScreenArea / CullScale of the mesh.
@@ -664,7 +738,9 @@ MeshLodView mesh_lod_view(const MeshLod &p_mesh, const MeshSettings &p_settings)
 // and cuts the mesh from the shadow views past its ShadowDistance.
 InstanceView instance_view(const ScreenProjection &p_projection, float p_fov_factor, const MeshLodView &p_mesh,
 		const InstanceCull &p_instance, float p_screen_scale) {
-	const float metric = lod_metric(p_fov_factor, p_projection.position, p_instance.centre, p_instance.radius);
+	const Vec3 &metric_centre = p_instance.has_draw_sphere ? p_instance.draw_centre : p_instance.centre;
+	const float metric_radius = p_instance.has_draw_sphere ? p_instance.draw_radius : p_instance.radius;
+	const float metric = lod_metric(p_fov_factor, p_projection.position, metric_centre, metric_radius);
 	InstanceView out;
 	out.lod = lod_index(p_mesh, metric);
 	out.casts = p_instance.casts && !(p_mesh.shadow_cut > 0.0f && p_mesh.shadow_cut < metric);
@@ -709,7 +785,12 @@ void instance_views(const ScreenProjection &p_projection, float p_fov_factor, st
 		const float dy = in.centre.y - p_projection.position.y;
 		const float dz = in.centre.z - p_projection.position.z;
 		const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
-		const float metric = p_fov_factor * (dist > in.radius ? dist - in.radius : 0.0f);
+		const float ldx = (in.has_draw_sphere ? in.draw_centre.x : in.centre.x) - p_projection.position.x;
+		const float ldy = (in.has_draw_sphere ? in.draw_centre.y : in.centre.y) - p_projection.position.y;
+		const float ldz = (in.has_draw_sphere ? in.draw_centre.z : in.centre.z) - p_projection.position.z;
+		const float ldist = std::sqrt(ldx * ldx + ldy * ldy + ldz * ldz);
+		const float lradius = in.has_draw_sphere ? in.draw_radius : in.radius;
+		const float metric = p_fov_factor * (ldist > lradius ? ldist - lradius : 0.0f);
 		out.lod = lod_index(in.mesh, metric);
 		out.casts = in.casts && !(in.mesh.shadow_cut > 0.0f && in.mesh.shadow_cut < metric);
 		out.drawn = true;
@@ -785,6 +866,9 @@ void instance_views(const ScreenProjection &p_projection, float p_fov_factor, st
 			c.radius = in.radius;
 			c.casts = in.casts;
 			c.screen_culled = in.screen_culled;
+			c.has_draw_sphere = in.has_draw_sphere;
+			c.draw_centre = in.draw_centre;
+			c.draw_radius = in.draw_radius;
 			return c;
 		}();
 		r_results[idx] = instance_view(p_projection, p_fov_factor, in.mesh, cull, p_screen_scale);

@@ -59,7 +59,6 @@ public:
 
 private:
 	void set_views(std::span<const bf3::render::SunCascade> p_cascades, const godot::Camera3D *p_camera);
-	void set_cull_boxes(const LevelUpload &p_upload);
 	bool place_bones(const LevelUpload &p_upload, size_t p_tree);
 	void drop_bones(const LevelUpload &p_upload, size_t p_tree);
 	void upload_bones();
@@ -72,7 +71,6 @@ private:
 	std::vector<int32_t> first_bone_;
 	std::vector<std::optional<godot::AABB>> bounds_;
 	std::vector<uint8_t> grew_;
-	std::vector<uint32_t> unboxed_;
 	bf3::render::TreeBoneSlots slots_;
 	std::vector<godot::PackedByteArray> layers_;
 	std::vector<float *> layer_data_;

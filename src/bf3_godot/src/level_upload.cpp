@@ -1294,6 +1294,15 @@ void LevelUpload::create_instances(double p_deadline_us) {
 					data.mesh = mesh_lod_views_[mesh];
 					data.casts = cull.casts;
 					data.screen_culled = cull.screen_culled;
+					// SOURCE: notes R20-VG-trees C3 and its checker: a tree's LOD and shadow-cut metric uses the
+					// placement x midpoint draw sphere with its longest placement row, not the world AABB cull sphere.
+					if (placed.tree != render::kNoSceneTree) {
+						const render::TreeSphere draw =
+								render::tree_draw_sphere(placed.transform, render::TreeLocalBox::from_bounds(low, high));
+						data.has_draw_sphere = true;
+						data.draw_centre = draw.centre;
+						data.draw_radius = draw.radius;
+					}
 					view_data_.push_back(data);
 				}
 			}
@@ -1672,6 +1681,8 @@ void LevelUpload::view(const render::ViewCamera &p_camera) {
 	if (view_results_.size() != view_data_.size()) {
 		view_results_.resize(view_data_.size());
 	}
+	// INFERRED: notes R20-VG-trees S5 to S7 give trees a separate shadow LOD, but Godot draws one instance mesh in
+	// colour and shadow; the tree base LOD and shadow cut still follow the draw sphere. Settle: a shadow-pass LOD slot.
 	render::instance_views(projection, k, view_data_, scale, view_results_);
 	for (size_t at = 0; at < view_items_.size(); ++at) {
 		ViewItem &item = view_items_[at];

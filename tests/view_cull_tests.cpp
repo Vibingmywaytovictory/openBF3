@@ -756,4 +756,273 @@ TEST_SUITE("render-cull-unit") {
 		CHECK_FALSE(rasterizer_wireframe(1u | 4u));
 	}
 
+	// SOURCE: notes R20-VG-trees C1, C3, checker C4 and TV3.
+	TEST_CASE("render.cull.unit: the tree cull sphere is the transformed box's world AABB and the draw sphere uses the "
+			  "longest placement row") {
+		const TreeLocalBox box = TreeLocalBox::from_bounds(Vec3{ -1.0f, 0.0f, -1.0f }, Vec3{ 1.0f, 5.0f, 1.0f });
+		CHECK(box.low() == Vec3{ -1.0f, 0.0f, -1.0f });
+		CHECK(box.high() == Vec3{ 1.0f, 5.0f, 1.0f });
+		bf3::core::level::LevelTransform scaled;
+		scaled.trans = Vec3{ 10.0f, 20.0f, 30.0f };
+		scaled.scale = 2.0f;
+		const TreeSphere cull_scaled = tree_cull_sphere(scaled, box);
+		const TreeSphere draw_scaled = tree_draw_sphere(scaled, box);
+		CHECK(cull_scaled.centre.x == doctest::Approx(10.0f));
+		CHECK(cull_scaled.centre.y == doctest::Approx(25.0f));
+		CHECK(cull_scaled.centre.z == doctest::Approx(30.0f));
+		CHECK(cull_scaled.radius == doctest::Approx(5.744563f));
+		CHECK(draw_scaled.centre.x == doctest::Approx(10.0f));
+		CHECK(draw_scaled.centre.y == doctest::Approx(25.0f));
+		CHECK(draw_scaled.centre.z == doctest::Approx(30.0f));
+		CHECK(draw_scaled.radius == doctest::Approx(5.744563f));
+
+		TreeLocalBox lanes;
+		lanes.lanes = { -1.0f, 0.0f, -1.0f, 99.0f, 1.0f, 5.0f, 1.0f, -42.0f };
+		CHECK(lanes.low() == box.low());
+		CHECK(lanes.high() == box.high());
+		CHECK(tree_cull_sphere(scaled, lanes).radius == doctest::Approx(cull_scaled.radius));
+		CHECK(tree_draw_sphere(scaled, lanes).radius == doctest::Approx(draw_scaled.radius));
+
+		const float c = std::sqrt(0.5f);
+		bf3::core::level::LevelTransform yawed;
+		yawed.right = Vec3{ c, 0.0f, -c };
+		yawed.up = Vec3{ 0.0f, 1.0f, 0.0f };
+		yawed.forward = Vec3{ c, 0.0f, c };
+		yawed.trans = Vec3{ 5.0f, 6.0f, 7.0f };
+		yawed.scale = 1.5f;
+		const TreeLocalBox rotated_box =
+				TreeLocalBox::from_bounds(Vec3{ -2.0f, 0.0f, -0.5f }, Vec3{ 2.0f, 6.0f, 0.5f });
+		const TreeSphere cull_rotated = tree_cull_sphere(yawed, rotated_box);
+		const TreeSphere draw_rotated = tree_draw_sphere(yawed, rotated_box);
+		CHECK(cull_rotated.radius == doctest::Approx(1.5f * std::sqrt(2.0f * (2.5f * c) * (2.5f * c) + 9.0f)));
+		CHECK(draw_rotated.radius == doctest::Approx(1.5f * 0.5f * std::sqrt(53.0f)));
+		CHECK(cull_rotated.radius > draw_rotated.radius);
+		CHECK(cull_rotated.centre.x == doctest::Approx(5.0f));
+		CHECK(cull_rotated.centre.y == doctest::Approx(6.0f + 3.0f * 1.5f));
+		CHECK(cull_rotated.centre.z == doctest::Approx(7.0f));
+		CHECK(draw_rotated.centre.x == doctest::Approx(5.0f));
+		CHECK(draw_rotated.centre.y == doctest::Approx(6.0f + 3.0f * 1.5f));
+		CHECK(draw_rotated.centre.z == doctest::Approx(7.0f));
+
+		const bf3::core::level::LevelTransform rows = bf3::core::level::LevelTransform::from_rows(
+				{ Vec3{ 2.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 1.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.5f }, Vec3{} });
+		const TreeLocalBox row_box =
+				TreeLocalBox::from_bounds(Vec3{ -1.0f, -1.0f, -1.0f }, Vec3{ 1.0f, 1.0f, 1.0f });
+		CHECK(tree_draw_sphere(rows, row_box).radius == doctest::Approx(std::sqrt(3.0f) * 2.0f));
+		CHECK(tree_cull_sphere(rows, row_box).radius == doctest::Approx(std::sqrt(4.0f + 1.0f + 0.25f)));
+	}
+
+	// SOURCE: notes R20-VG-trees checker S4: the LOD routine returns 0 at once for one LOD without reading minLod.
+	TEST_CASE("render.cull.unit: a single-LOD mesh returns LOD 0 without the min-LOD floor, while a multi-LOD mesh "
+			  "floors at minLod") {
+		MeshLod single;
+		single.lods = 1;
+		single.min_lod = 2;
+		const MeshSettings settings;
+		CHECK(lod_index(single, settings, 500.0f) == 0);
+		CHECK(lod_index(mesh_lod_view(single, settings), 500.0f) == 0);
+		MeshLod two;
+		two.lods = 2;
+		two.min_lod = 1;
+		CHECK(lod_index(two, settings, 0.0f) == 1);
+		CHECK(lod_index(mesh_lod_view(two, settings), 0.0f) == 1);
+	}
+
+	// SOURCE: notes R20-VG-trees S1 to S7, checker S2 to S6, S9 and TV1 and TV2.
+	TEST_CASE("render.cull.unit: tree shadow-view LOD follows the shadow branch order, byte wrap, force low byte and "
+			  "min-LOD floor") {
+		MeshLod beech;
+		beech.distances = { 20.0f, 40.0f, 70.0f, 110.0f, 170.0f };
+		beech.shadow_distance = 80.0f;
+		beech.lods = 6;
+		const MeshSettings settings;
+		const float k70 = lod_fov_factor(70.0f * bf3::core::kDegToRadF);
+		const float k55 = lod_fov_factor(55.0f * bf3::core::kDegToRadF);
+		CHECK(k55 == doctest::Approx(1.0f));
+		TreeShadowLodSettings mp;
+		mp.shadow_lod_offset = 4;
+		const auto metric = [&](float p_k, float p_centre) {
+			return lod_metric(p_k, Vec3{}, Vec3{ 0.0f, 0.0f, p_centre }, 12.0f);
+		};
+		const auto pick = [&](const MeshLod &p_main, const MeshLod *p_shadow, const TreeShadowLodSettings &p_s,
+								  TreeLodViewKind p_view, float p_metric) {
+			return tree_lod_pick(p_main, p_shadow, settings, p_s, p_view, p_metric);
+		};
+		CHECK(metric(k70, 50.0f) == doctest::Approx(51.1f).epsilon(0.002f));
+		CHECK(metric(k70, 100.0f) == doctest::Approx(118.4f).epsilon(0.002f));
+		CHECK(metric(k55, 70.0f) == doctest::Approx(58.0f).epsilon(1e-4f));
+		const TreeLodPick at10 = pick(beech, nullptr, mp, TreeLodViewKind::Shadow, metric(k70, 10.0f));
+		CHECK(at10.base == 0);
+		CHECK(at10.lod == 4);
+		CHECK(at10.drawn);
+		CHECK(pick(beech, nullptr, mp, TreeLodViewKind::Main, metric(k70, 10.0f)).lod == 0);
+		const TreeLodPick at50 = pick(beech, nullptr, mp, TreeLodViewKind::Shadow, metric(k70, 50.0f));
+		CHECK(at50.base == 2);
+		CHECK(at50.lod == 5);
+		CHECK(pick(beech, nullptr, mp, TreeLodViewKind::Main, metric(k70, 50.0f)).lod == 2);
+		const TreeLodPick at70 = pick(beech, nullptr, mp, TreeLodViewKind::Shadow, metric(k55, 70.0f));
+		CHECK(at70.base == 2);
+		CHECK(at70.lod == 5);
+		CHECK(at70.drawn);
+		const TreeLodPick at100 = pick(beech, nullptr, mp, TreeLodViewKind::Shadow, metric(k70, 100.0f));
+		CHECK(at100.base == 4);
+		CHECK_FALSE(at100.drawn);
+		CHECK(pick(beech, nullptr, mp, TreeLodViewKind::Main, metric(k70, 100.0f)).lod == 4);
+		CHECK(pick(beech, nullptr, mp, TreeLodViewKind::Main, metric(k55, 100.0f)).lod == 3);
+		CHECK_FALSE(pick(beech, nullptr, mp, TreeLodViewKind::Shadow, metric(k55, 100.0f)).drawn);
+		CHECK(pick(beech, nullptr, mp, TreeLodViewKind::Shadow, 80.0f).drawn);
+		CHECK_FALSE(pick(beech, nullptr, mp, TreeLodViewKind::Shadow, 80.0001f).drawn);
+		MeshSettings half_cut = settings;
+		half_cut.shadow_distance_scale = 0.5f;
+		CHECK(tree_lod_pick(beech, nullptr, half_cut, mp, TreeLodViewKind::Shadow, 40.0f).drawn);
+		CHECK_FALSE(tree_lod_pick(beech, nullptr, half_cut, mp, TreeLodViewKind::Shadow, 40.0001f).drawn);
+		MeshLod no_cut = beech;
+		no_cut.shadow_distance = 0.0f;
+		CHECK(pick(no_cut, nullptr, mp, TreeLodViewKind::Shadow, 5000.0f).drawn);
+
+		TreeShadowLodSettings zero;
+		CHECK(pick(beech, nullptr, zero, TreeLodViewKind::Shadow, 0.0f).lod == 0);
+		TreeShadowLodSettings off = mp;
+		off.use_shadow_lod_offset = false;
+		CHECK(pick(beech, nullptr, off, TreeLodViewKind::Shadow, 0.0f).lod == 0);
+		TreeShadowLodSettings forced = mp;
+		forced.force_shadow_lod = 1;
+		CHECK(pick(beech, nullptr, forced, TreeLodViewKind::Shadow, metric(k70, 50.0f)).lod == 1);
+		forced.force_shadow_lod = 9;
+		CHECK(pick(beech, nullptr, forced, TreeLodViewKind::Shadow, 0.0f).lod == 5);
+		forced.force_shadow_lod = -1;
+		CHECK(pick(beech, nullptr, forced, TreeLodViewKind::Shadow, 0.0f).lod == 4);
+		TreeShadowLodSettings floored;
+		MeshLod floor2 = beech;
+		floor2.min_lod = 2;
+		floored.shadow_lod_offset = 0;
+		CHECK(pick(floor2, nullptr, floored, TreeLodViewKind::Shadow, 0.0f).lod == 2);
+		MeshLod floor3 = beech;
+		floor3.min_lod = 3;
+		forced.force_shadow_lod = 1;
+		CHECK(pick(floor3, nullptr, forced, TreeLodViewKind::Shadow, 0.0f).lod == 3);
+		CHECK(pick(floor3, nullptr, forced, TreeLodViewKind::Main, 0.0f).lod == 3);
+		forced.force_shadow_lod = -1;
+
+		TreeShadowLodSettings negative = mp;
+		negative.shadow_lod_offset = -1;
+		CHECK(pick(beech, nullptr, negative, TreeLodViewKind::Shadow, 0.0f).lod == 5);
+		negative.shadow_lod_offset = -2;
+		CHECK(pick(no_cut, nullptr, negative, TreeLodViewKind::Shadow, metric(k70, 100.0f)).lod == 2);
+		negative.shadow_lod_offset = -5;
+		CHECK(pick(no_cut, nullptr, negative, TreeLodViewKind::Shadow, 0.0f).lod == 5);
+		forced.force_shadow_lod = 256;
+		CHECK(pick(beech, nullptr, forced, TreeLodViewKind::Shadow, 0.0f).lod == 0);
+		forced.force_shadow_lod = -2;
+		CHECK(pick(beech, nullptr, forced, TreeLodViewKind::Shadow, 0.0f).lod == 5);
+
+		MeshLod one;
+		one.lods = 1;
+		one.min_lod = 2;
+		CHECK(pick(one, nullptr, zero, TreeLodViewKind::Main, 0.0f).lod == 0);
+		CHECK(pick(one, nullptr, zero, TreeLodViewKind::Shadow, 0.0f).lod == 2);
+		CHECK(pick(one, nullptr, mp, TreeLodViewKind::Shadow, 0.0f).lod == 2);
+
+		MeshLod shadow_mesh;
+		shadow_mesh.lods = 3;
+		shadow_mesh.min_lod = 1;
+		shadow_mesh.shadow_distance = 1.0f;
+		TreeShadowLodSettings no_offset;
+		CHECK(pick(no_cut, &shadow_mesh, no_offset, TreeLodViewKind::Shadow, metric(k70, 100.0f)).lod == 2);
+		TreeShadowLodSettings no_swap = no_offset;
+		no_swap.shadow_mesh_enable = false;
+		CHECK(pick(no_cut, &shadow_mesh, no_swap, TreeLodViewKind::Shadow, metric(k70, 100.0f)).lod == 4);
+		CHECK(pick(no_cut, &shadow_mesh, no_offset, TreeLodViewKind::Shadow, 10.0f).drawn);
+		CHECK(pick(beech, &shadow_mesh, no_offset, TreeLodViewKind::Shadow, metric(k70, 100.0f)).drawn == false);
+
+		const TreeLodPick reflect = pick(beech, nullptr, mp, TreeLodViewKind::Reflection, 5000.0f);
+		CHECK(reflect.lod == 5);
+		CHECK(reflect.drawn);
+		TreeShadowLodSettings reflect_force;
+		reflect_force.force_shadow_lod = 1;
+		CHECK(pick(beech, nullptr, reflect_force, TreeLodViewKind::Reflection, 0.0f).lod == 5);
+		CHECK(pick(beech, nullptr, reflect_force, TreeLodViewKind::Main, 0.0f).lod == 0);
+	}
+
+	// SOURCE: notes R20-VG-trees checker C4 and S2: the tree draw sphere feeds the base LOD metric and shadow cut,
+	// while the world AABB sphere feeds the camera-inside screen test.
+	TEST_CASE("render.cull.unit: a tree instance picks its LOD and shadow cut from the draw sphere and tests camera "
+			  "inside with the generic sphere") {
+		ViewCamera cam = camera_at(55.0f, 0.1f);
+		cam.position = Vec3{ 0.0f, 10.0f, 0.0f };
+		cam.forward = Vec3{ 0.0f, 0.0f, 1.0f };
+		cam.right = Vec3{ 1.0f, 0.0f, 0.0f };
+		cam.up = Vec3{ 0.0f, 1.0f, 0.0f };
+		const float k = lod_fov_factor(cam.fov_y);
+		CHECK(k == doctest::Approx(1.0f));
+		const float c = std::sqrt(0.5f);
+		bf3::core::level::LevelTransform base;
+		base.right = Vec3{ c, 0.0f, -c };
+		base.up = Vec3{ 0.0f, 1.0f, 0.0f };
+		base.forward = Vec3{ c, 0.0f, c };
+		base.scale = 2.0f;
+		const Vec3 low{ -6.0f, 0.0f, -0.5f }, high{ 6.0f, 10.0f, 0.5f };
+		const TreeLocalBox box = TreeLocalBox::from_bounds(low, high);
+		const TreeSphere draw = tree_draw_sphere(base, box);
+		const TreeSphere generic = tree_cull_sphere(base, box);
+		CHECK(draw.radius < generic.radius);
+		MeshLod beech;
+		beech.distances = { 20.0f, 40.0f, 70.0f, 110.0f, 170.0f };
+		beech.shadow_distance = 80.0f;
+		beech.lods = 6;
+		const MeshSettings settings;
+		const MeshLodView view = mesh_lod_view(beech, settings);
+		const ScreenProjection projection = screen_projection(cam);
+		const auto at = [&](float p_z) {
+			bf3::core::level::LevelTransform placed = base;
+			placed.trans = Vec3{ 0.0f, 0.0f, p_z };
+			const TreeSphere placed_draw = tree_draw_sphere(placed, box);
+			InstanceCull cull = instance_cull(placed, low, high, true, true);
+			InstanceView plain = instance_view(cam, k, beech, settings, cull, 1.0f);
+			cull.has_draw_sphere = true;
+			cull.draw_centre = placed_draw.centre;
+			cull.draw_radius = placed_draw.radius;
+			InstanceView tree = instance_view(cam, k, beech, settings, cull, 1.0f);
+			InstanceViewData data;
+			data.corners = cull.corners;
+			data.centre = cull.centre;
+			data.radius = cull.radius;
+			data.mesh = view;
+			data.casts = cull.casts;
+			data.screen_culled = cull.screen_culled;
+			data.has_draw_sphere = true;
+			data.draw_centre = cull.draw_centre;
+			data.draw_radius = cull.draw_radius;
+			const InstanceViewData inputs[1] = { data };
+			InstanceView outputs[1];
+			instance_views(projection, k, inputs, 1.0f, outputs);
+			CHECK(outputs[0].lod == tree.lod);
+			CHECK(outputs[0].casts == tree.casts);
+			CHECK(outputs[0].drawn == tree.drawn);
+			CHECK(outputs[0].shadows_only == tree.shadows_only);
+			return std::pair<InstanceView, InstanceView>{ plain, tree };
+		};
+		CHECK(at(36.0f).second.lod == 1);
+		CHECK(at(36.0f).first.lod == 0);
+		CHECK(at(96.0f).second.casts == false);
+		CHECK(at(96.0f).first.casts == true);
+
+		InstanceCull inside;
+		inside.centre = Vec3{ 0.0f, 10.0f, 16.0f };
+		inside.radius = 16.4f;
+		inside.has_draw_sphere = true;
+		inside.draw_centre = inside.centre;
+		inside.draw_radius = 15.6f;
+		inside.casts = true;
+		inside.screen_culled = true;
+		for (int corner = 0; corner < 8; ++corner) {
+			inside.corners.x[corner] = (corner & 1) ? 0.01f : -0.01f;
+			inside.corners.y[corner] = 10.0f + ((corner & 2) ? 0.01f : -0.01f);
+			inside.corners.z[corner] = 116.0f;
+		}
+		const InstanceView kept = instance_view(cam, k, beech, settings, inside, 1.0f);
+		CHECK(kept.drawn);
+		CHECK_FALSE(kept.shadows_only);
+	}
+
 }

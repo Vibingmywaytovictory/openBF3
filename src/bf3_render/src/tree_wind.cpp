@@ -461,37 +461,52 @@ std::vector<Transform> tree_bone_poses(const TreeSim &p_sim, const core::level::
 // INFERRED: a tree's bounding box for the influence intake is its rest nodes' box set in place. Settle: the box the
 // intake reads (notes R13-VG-nodes L2) traced to its source.
 TreeForest::TreeForest(std::vector<std::shared_ptr<const TreeRig>> p_rigs, std::vector<TreePlacement> p_trees,
-		const VegetationSystemSettings &p_settings) :
+		const VegetationSystemSettings &p_settings, std::span<const std::optional<TreeLocalBox>> p_boxes) :
 		rigs_(std::move(p_rigs)), trees_(std::move(p_trees)), states_(trees_.size()), bounds_(trees_.size()),
-		settings_(p_settings) {
+		boxes_(trees_.size()), cull_(trees_.size()), settings_(p_settings) {
 	for (size_t t = 0; t < trees_.size(); ++t) {
 		const TreePlacement &tree = trees_[t];
-		if (tree.rig >= rigs_.size() || rigs_[tree.rig] == nullptr || rigs_[tree.rig]->rest.empty()) {
+		const bool has_rest =
+				tree.rig < rigs_.size() && rigs_[tree.rig] != nullptr && !rigs_[tree.rig]->rest.empty();
+		if (!has_rest) {
 			bounds_[t] = Bounds{ tree.transform.trans, 0.0f };
-			continue;
+		} else {
+			Vec3 low{ 1e30f, 1e30f, 1e30f }, high{ -1e30f, -1e30f, -1e30f };
+			Vec3 rest_low = low, rest_high = high;
+			const float k = tree.transform.scale;
+			const Transform placed{ vec::scale(tree.transform.right, k), vec::scale(tree.transform.up, k),
+				vec::scale(tree.transform.forward, k), tree.transform.trans };
+			for (const Transform &rest : rigs_[tree.rig]->rest) {
+				const Vec3 p = placed.transform_point(rest.trans);
+				low = { std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z) };
+				high = { std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z) };
+				rest_low = { std::min(rest_low.x, rest.trans.x), std::min(rest_low.y, rest.trans.y),
+					std::min(rest_low.z, rest.trans.z) };
+				rest_high = { std::max(rest_high.x, rest.trans.x), std::max(rest_high.y, rest.trans.y),
+					std::max(rest_high.z, rest.trans.z) };
+			}
+			bounds_[t] = Bounds{ vec::scale(vec::add(low, high), 0.5f), 0.5f * vec::length(vec::sub(high, low)) };
+			// STAND-IN: a tree given no mesh bounds box falls back to its rest nodes' local box. Settle: the runtime
+			// bounds block of every tree mesh (notes R20-VG-trees C1; exact MP box numbers not in EBX).
+			boxes_[t] = TreeLocalBox::from_bounds(rest_low, rest_high);
 		}
-		Vec3 low{ 1e30f, 1e30f, 1e30f }, high{ -1e30f, -1e30f, -1e30f };
-		const float k = tree.transform.scale;
-		const Transform placed{ vec::scale(tree.transform.right, k), vec::scale(tree.transform.up, k),
-			vec::scale(tree.transform.forward, k), tree.transform.trans };
-		for (const Transform &rest : rigs_[tree.rig]->rest) {
-			const Vec3 p = placed.transform_point(rest.trans);
-			low = { std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z) };
-			high = { std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z) };
+		if (!has_rest) {
+			boxes_[t] = TreeLocalBox::from_bounds(Vec3{}, Vec3{});
 		}
-		bounds_[t] = Bounds{ vec::scale(vec::add(low, high), 0.5f), 0.5f * vec::length(vec::sub(high, low)) };
+		if (p_boxes.size() > t && p_boxes[t]) {
+			boxes_[t] = *p_boxes[t];
+		}
+		// SOURCE: notes R20-VG-trees C1, C2 and checker C4: the stored local box is copied once here and the generic
+		// cull sphere is the world AABB sphere built from it; nothing updates either afterwards.
+		const TreeSphere sphere = tree_cull_sphere(tree.transform, boxes_[t]);
+		cull_[t] = Bounds{ sphere.centre, sphere.radius };
 	}
-	// INFERRED: until a caller gives a tree's mesh box, its cull sphere is its rest nodes' box. Settle: the local box
-	// the registration reads (notes R15-VG-cull R1) traced to its mesh field.
-	cull_ = bounds_;
 	screen_.resize(trees_.size());
 	drives_.resize(trees_.size());
 	uprooted_.assign(trees_.size(), 0);
 	grounded_.assign(trees_.size(), 0);
 }
 
-// STAND-IN: a broken tree's cull sphere grows by twice its rest nodes' half diagonal to keep a fallen piece drawn and
-// stepped. Settle: the bounds the cull registration uses for a tree with break parts (notes R15-VG-cull R1).
 void TreeForest::break_tree(size_t p_tree, uint32_t p_node) {
 	if (p_tree >= trees_.size()) {
 		return;
@@ -500,9 +515,6 @@ void TreeForest::break_tree(size_t p_tree, uint32_t p_node) {
 		if (d.node == p_node) {
 			return;
 		}
-	}
-	if (drives_[p_tree].empty()) {
-		cull_[p_tree].half_diagonal += 2.0f * bounds_[p_tree].half_diagonal;
 	}
 	drives_[p_tree].push_back(Drive{ p_node });
 	if (states_[p_tree].sim != nullptr) {
@@ -555,9 +567,6 @@ void TreeForest::restore() {
 	for (size_t t = 0; t < trees_.size(); ++t) {
 		if (drives_[t].empty() && uprooted_[t] == 0) {
 			continue;
-		}
-		if (!drives_[t].empty()) {
-			cull_[t].half_diagonal -= 2.0f * bounds_[t].half_diagonal;
 		}
 		drives_[t].clear();
 		uprooted_[t] = 0;
@@ -619,15 +628,6 @@ void TreeForest::replay(size_t p_tree) {
 	}
 	if (uprooted_[p_tree] != 0) {
 		sim.uproot();
-	}
-}
-
-// SOURCE: notes R15-VG-cull R1 and K2: the cull sphere's centre is the world box's centre and its radius half the
-// box's diagonal.
-void TreeForest::set_cull_box(size_t p_tree, const Vec3 &p_low, const Vec3 &p_high) {
-	cull_[p_tree] = Bounds{ vec::scale(vec::add(p_low, p_high), 0.5f), 0.5f * vec::length(vec::sub(p_high, p_low)) };
-	if (!drives_[p_tree].empty()) {
-		cull_[p_tree].half_diagonal += 2.0f * bounds_[p_tree].half_diagonal;
 	}
 }
 

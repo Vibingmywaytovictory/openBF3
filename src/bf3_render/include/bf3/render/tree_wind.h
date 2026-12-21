@@ -128,6 +128,10 @@ struct VegetationSystemSettings {
 	uint32_t simulation_mem_kb_client = 1024;
 	bool draw = true;
 	bool local_influences = true;
+	// SOURCE: notes R20-VG-trees S7 and its checker: VegetationSystemSettings' code defaults for the shadow branch.
+	bool shadow_mesh_enable = true;
+	bool use_shadow_lod_offset = true;
+	int32_t force_shadow_lod = -1;
 };
 
 using core::gameplay::build_tree_rig;
@@ -216,7 +220,8 @@ using core::gameplay::TreePlacement;
 class TreeForest {
 public:
 	TreeForest(std::vector<std::shared_ptr<const TreeRig>> p_rigs, std::vector<TreePlacement> p_trees,
-			const VegetationSystemSettings &p_settings = {});
+			const VegetationSystemSettings &p_settings = {},
+			std::span<const std::optional<TreeLocalBox>> p_boxes = {});
 
 	// WHY: p_posed runs on the step lanes for each tree whose poses that step set, so work on a tree's own poses
 	// leaves the main thread; it must touch only that tree's data.
@@ -233,7 +238,6 @@ public:
 		screen_scale_ = p_scale;
 	}
 	void set_screen_box(size_t p_tree, const core::Vec3 &p_low, const core::Vec3 &p_high, float p_minimum);
-	void set_cull_box(size_t p_tree, const core::Vec3 &p_low, const core::Vec3 &p_high);
 	void break_tree(size_t p_tree, uint32_t p_node);
 	void rip_tree(size_t p_tree, uint32_t p_node);
 	void split_tree(size_t p_tree, uint32_t p_base, uint32_t p_joint);
@@ -245,6 +249,9 @@ public:
 
 	size_t trees() const { return trees_.size(); }
 	const TreePlacement &placement(size_t p_tree) const { return trees_[p_tree]; }
+	const TreeLocalBox &local_box(size_t p_tree) const { return boxes_[p_tree]; }
+	core::Vec3 cull_centre(size_t p_tree) const { return cull_[p_tree].centre; }
+	float cull_radius(size_t p_tree) const { return cull_[p_tree].half_diagonal; }
 	const TreeSim *sim(size_t p_tree) const { return states_[p_tree].sim.get(); }
 	bool stepped(size_t p_tree) const { return states_[p_tree].stepped_frame == frames_; }
 	bool moved(size_t p_tree) const { return states_[p_tree].moved_frame == frames_; }
@@ -315,6 +322,7 @@ private:
 	std::vector<TreePlacement> trees_;
 	std::vector<State> states_;
 	std::vector<Bounds> bounds_;
+	std::vector<TreeLocalBox> boxes_;
 	std::vector<Bounds> cull_;
 	std::vector<ScreenBox> screen_;
 	std::optional<ViewCamera> screen_camera_;
