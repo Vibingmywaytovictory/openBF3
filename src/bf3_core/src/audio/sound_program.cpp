@@ -857,6 +857,45 @@ struct Compiler {
 				prog.inputs.push_back(in);
 			}
 		}
+		// SOURCE: notes R22-SS-vo Q1 Rule 1.5 and Q2 (a patch's PublicEvents and PublicParameters NameHash entries are
+		// the named events and parameters its sound graph accepts; their ValueIndex is the input register).
+		for (auto [field, is_event] : { std::pair{ "PublicParameters", false }, std::pair{ "PublicEvents", true } }) {
+			const std::optional<EbxValue> arr = graph.get(field);
+			if (!arr || !arr->as_array()) {
+				continue;
+			}
+			if (arr->as_array()->size() > kMaxProgramValues) {
+				return error(std::string(field) + " too long");
+			}
+			for (EbxValue iv : *arr->as_array()) {
+				Result<std::optional<EbxInstance>> ii = internal(iv);
+				if (!ii) {
+					return ii.error();
+				}
+				if (!*ii) {
+					continue;
+				}
+				SoundInput in;
+				in.event = is_event;
+				in.name_hash = u32_field((*ii)->data(), "NameHash");
+				const int64_t index = (*ii)->get("ValueIndex") ? (*ii)->get("ValueIndex")->as_i64().value_or(-1) : -1;
+				if (index < 0 || index >= int64_t(kMaxProgramValues)) {
+					return error("public input ValueIndex " + std::to_string(index));
+				}
+				const bool duplicate = std::any_of(prog.inputs.begin(), prog.inputs.end(),
+						[&](const SoundInput &p_in) { return p_in.name_hash == in.name_hash && p_in.event == in.event; });
+				if (duplicate) {
+					continue;
+				}
+				in.reg = uint16_t(index);
+				max_register = std::max(max_register, uint32_t(index));
+				in.default_value = (*ii)->get("DefaultValue") ? (*ii)->get("DefaultValue")->as_f32().value_or(0.0f) : 0.0f;
+				if (!std::isfinite(in.default_value)) {
+					in.default_value = 0.0f;
+				}
+				prog.inputs.push_back(in);
+			}
+		}
 
 		const std::optional<EbxValue> nodes = graph.get("Nodes");
 		if (!nodes || !nodes->as_array()) {

@@ -222,6 +222,15 @@ target_sources(bf3_host PRIVATE
 )
 
 target_sources(bf3_host PRIVATE
+    include/bf3/host/sound_entity_logic.h
+    src/sound_entity_logic.cpp
+    include/bf3/host/voice_over_logic.h
+    src/voice_over_logic.cpp
+    include/bf3/host/logic_audio.h
+    src/logic_audio.cpp
+)
+
+target_sources(bf3_host PRIVATE
     include/bf3/host/server_level.h
     src/server_level.cpp
     include/bf3/host/map_list.h

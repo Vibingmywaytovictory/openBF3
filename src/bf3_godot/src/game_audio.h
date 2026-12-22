@@ -31,6 +31,7 @@ class Node;
 }
 
 namespace bf3::audio {
+class LogicSoundAudio;
 class MovementFoley;
 class SoundStateAudio;
 }
@@ -103,6 +104,7 @@ public:
 	std::string_view scope_name(uint16_t p_scope) const;
 	const core::PathGuard &write_guard() const;
 	audio::MixerCore *mixer() const;
+	audio::LogicSoundAudio &logic_sound();
 	bool weapon_bound(uint16_t p_def) const;
 	std::span<const audio::KitAudioVariant> sound_variants() const;
 	GameAudioStats stats() const;

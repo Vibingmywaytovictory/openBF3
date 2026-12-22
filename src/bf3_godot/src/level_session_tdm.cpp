@@ -7,6 +7,7 @@
 #include "eor_flash.h"
 #include "fp_camera.h"
 #include "game_audio.h"
+#include "bf3/client_audio/logic_sound_audio.h"
 #include "game_crowd.h"
 #include "game_fx.h"
 #include "godot_util.h"
@@ -291,6 +292,10 @@ void tick_native_flow(GameState &r_game, TdmState &r_m, const host::Presentation
 		if (const bf3::core::Status s = flow.receive(r_m.logic_feed); !s && !r_m.native_failure_printed) {
 			r_m.native_failure_printed = true;
 			UtilityFunctions::print(to_godot("[ui] ERROR native screens: " + s.error().message));
+		}
+		if (r_game.audio != nullptr && r_game.audio->built()) {
+			flow.session()->set_sound_audio(&r_game.audio->logic_sound());
+			flow.session()->set_voice_playback(&r_game.audio->logic_sound());
 		}
 		const auto flow_tick_start = std::chrono::steady_clock::now();
 		const bf3::core::Status flow_ticked = flow.tick(st, r_m.native_delta_s);

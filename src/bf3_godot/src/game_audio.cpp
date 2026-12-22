@@ -13,6 +13,7 @@
 #endif
 #include "bf3/client_audio/game_audio_frame.h"
 #include "bf3/client_audio/kit_audio.h"
+#include "bf3/client_audio/logic_sound_audio.h"
 #include "bf3/client_audio/local_sound_states.h"
 #include "bf3/client_audio/sound_state_audio.h"
 #include "bf3/client_audio/vehicle_sounds.h"
@@ -171,6 +172,7 @@ struct Bf3GameAudio::Impl {
 	const host::SoundStateFeed *state_feed_bound = nullptr;
 	uint64_t state_cursor = 0;
 	ba::LocalSoundStates local_states;
+	ba::LogicSoundAudio logic_sound;
 	ba::MixerCore *state_follower = nullptr;
 	float lowest_cutoff_hz = ba::kSoundStateOpenHz;
 	float lowest_game_gain_db = 0.0f;
@@ -375,6 +377,9 @@ bool Bf3GameAudio::build(godot::Node *p_parent, std::string *r_error) {
 	}
 	m.beds.set_assets(m.bed_assets);
 	m.states.set_assets(m.state_assets);
+	if (m.db != nullptr && m.db->install && m.db->level) {
+		m.logic_sound.prepare(*m.db->install, *m.db->level, *m.mixer, m.tuning, 0, m.report);
+	}
 	m.state_feed_bound = nullptr;
 	m.local_states.reset();
 	m.lowest_cutoff_hz = ba::kSoundStateOpenHz;
@@ -447,6 +452,7 @@ void Bf3GameAudio::step(const GameFrame &p_frame, std::span<const fx::ImpactSoun
 	in.vehicles = m.level_vehicles.get();
 	in.vehicle_weapon_base = m.kits.vehicle_base;
 	m.listener = in.listener;
+	m.logic_sound.set_listener(in.listener);
 
 	m.muzzles.assign(p_frame.others.size(), ba::MuzzlePoint{});
 	for (size_t i = 0; i < p_frame.others.size(); ++i) {
@@ -806,6 +812,10 @@ audio::MixerCore *Bf3GameAudio::mixer() const {
 	return impl_->mixer.get();
 }
 
+audio::LogicSoundAudio &Bf3GameAudio::logic_sound() {
+	return impl_->logic_sound;
+}
+
 std::span<const audio::KitAudioVariant> Bf3GameAudio::sound_variants() const {
 	return impl_->kits.variants;
 }
@@ -868,6 +878,7 @@ std::vector<std::string> Bf3GameAudio::load_report() const {
 
 void Bf3GameAudio::shutdown() {
 	Impl &m = *impl_;
+	m.logic_sound.shutdown();
 	if (m.player != nullptr) {
 		Ref<AudioStreamPlayback> playback = m.player->get_stream_playback();
 		m.player->stop();
@@ -1034,6 +1045,7 @@ template <class Impl> void drain_mixer_events(Impl &r_m, const Bf3GameAudio &p_a
 			r_m.ledger.note(e, p_audio.scope_name(e.scope));
 			r_m.beds.on_cut(e);
 			r_m.states.on_cut(e);
+			r_m.logic_sound.on_cut(e);
 			if (r_m.vehicle_triggers) {
 				r_m.vehicle_triggers->on_cut(e);
 			}

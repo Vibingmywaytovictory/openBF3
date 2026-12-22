@@ -6,6 +6,7 @@
 #include "fx_renderer.h"
 #include "fx_trace.h"
 #include "game_audio.h"
+#include "bf3/client_audio/logic_sound_audio.h"
 #include "game_crowd.h"
 #include "game_fx.h"
 #include "godot_cache.h"
@@ -1313,6 +1314,10 @@ void step_game_parts(Node3D &r_parent, GameState &r_game, const host::Presentati
 		r_game.audio->set_sound_areas(areas_flow != nullptr ? areas_flow->sound_areas() : nullptr);
 		r_game.audio->set_ir_reverbs(areas_flow != nullptr ? areas_flow->ir_reverbs() : nullptr);
 		r_game.audio->set_sound_states(areas_flow != nullptr ? &areas_flow->sound_state_feed() : nullptr);
+		if (areas_flow != nullptr) {
+			areas_flow->set_sound_audio(&r_game.audio->logic_sound());
+			areas_flow->set_voice_playback(&r_game.audio->logic_sound());
+		}
 		r_game.audio->step(mf, cues, effect_sounds);
 	}
 	r_game.ms_audio = ms_since(t0);

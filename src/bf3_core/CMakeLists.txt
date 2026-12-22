@@ -418,6 +418,13 @@ target_sources(bf3_core PRIVATE
 )
 
 target_sources(bf3_core PRIVATE
+    include/bf3/core/audio/sound_entity.h
+    src/audio/sound_entity.cpp
+    include/bf3/core/audio/vo_logic.h
+    src/audio/vo_logic.cpp
+)
+
+target_sources(bf3_core PRIVATE
     src/ui/nametags.cpp
     include/bf3/core/ui/nametags.h
     src/ui/icon3d_placement.cpp

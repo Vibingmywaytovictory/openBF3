@@ -48,3 +48,8 @@ target_sources(bf3_client_audio PRIVATE
     src/loading_music.cpp
     include/bf3/client_audio/loading_music.h
 )
+
+target_sources(bf3_client_audio PRIVATE
+    src/logic_sound_audio.cpp
+    include/bf3/client_audio/logic_sound_audio.h
+)

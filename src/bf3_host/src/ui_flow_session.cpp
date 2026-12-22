@@ -187,6 +187,15 @@ core::Status UiFlowSession::bind(const core::level::LoadedLevel &p_level, const 
 	light_feed_ = std::make_unique<LogicEffectFeed>(
 			LogicEffectFeed::bind(*graph_, kLights, gp::logic_port_id("Enable"), gp::logic_port_id("Disable")));
 	sound_state_feed_ = std::make_unique<SoundStateFeed>(SoundStateFeed::bind(db, *graph_));
+	{
+		const core::EbxInstance root = p_level.root();
+		core::Result<LogicAudio> audio = LogicAudio::bind(db, *graph_, &root, &logic->world);
+		if (audio) {
+			logic_audio_ = std::make_unique<LogicAudio>(std::move(*audio));
+		} else {
+			errors_.push_back("ui flow session: logic audio: " + audio.error().message);
+		}
+	}
 	for (const uint32_t n : graph_->nodes_of_type(gp::LogicTypeId::UIEndOfRound)) {
 		const std::optional<core::EbxInstance> inst = logic_node_instance(db, *graph_, n);
 		const std::optional<double> seconds = inst ? logic_node_float(*inst, "PreEorTime") : std::nullopt;
@@ -229,6 +238,11 @@ core::Status UiFlowSession::bind(const core::level::LoadedLevel &p_level, const 
 	}
 	for (const std::pair<uint32_t, int32_t> &p : sound_state_feed_->watch_ports()) {
 		ports.insert(p);
+	}
+	if (logic_audio_ != nullptr) {
+		for (const std::pair<uint32_t, int32_t> &p : logic_audio_->watch_ports()) {
+			ports.insert(p);
+		}
 	}
 	watch_ports_.assign(ports.begin(), ports.end());
 	for (const gp::LogicEdge &e : graph_->networked_edges()) {
@@ -284,6 +298,9 @@ core::Status UiFlowSession::start_logic() {
 		return core::error_at("ui flow session: runtime start", started.error());
 	}
 	start_ghost_ = runtime_->ghost();
+	if (logic_audio_ != nullptr) {
+		logic_audio_->restart();
+	}
 	if (ghost_) {
 		if (const core::Status applied = apply_ghost(*ghost_); !applied.ok()) {
 			errors_.push_back(applied.error().message);
@@ -512,6 +529,9 @@ core::Status UiFlowSession::step() {
 		effect_feed_->event(h.node, h.port, h.tick);
 		light_feed_->event(h.node, h.port, h.tick);
 		sound_state_feed_->event(h.node, h.port, h.tick);
+		if (logic_audio_ != nullptr) {
+			logic_audio_->event(h.node, h.port, h.tick, h.context);
+		}
 		if (ui_graph_of_.count(h.node) != 0) {
 			ui_graph_input(h.node, h.port);
 		} else if (std::find(end_of_round_nodes_.begin(), end_of_round_nodes_.end(), h.node) !=
@@ -523,9 +543,24 @@ core::Status UiFlowSession::step() {
 			}
 		}
 	}
+	if (logic_audio_ != nullptr) {
+		logic_audio_->tick(1.0f / 60.0f, runtime_.get());
+	}
 	deliver_networked();
 	initialize_opened();
 	return core::Status::success();
+}
+
+void UiFlowSession::set_sound_audio(SoundEntityAudioSystem *p_audio) {
+	if (logic_audio_ != nullptr) {
+		logic_audio_->set_sound_audio(p_audio);
+	}
+}
+
+void UiFlowSession::set_voice_playback(VoiceOverPlayback *p_playback) {
+	if (logic_audio_ != nullptr) {
+		logic_audio_->set_voice_playback(p_playback);
+	}
 }
 
 void UiFlowSession::initialize_opened() {

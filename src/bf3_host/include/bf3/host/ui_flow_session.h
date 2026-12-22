@@ -4,6 +4,7 @@
 #include "bf3/core/result.h"
 #include "bf3/core/ui/ui_graph.h"
 #include "bf3/host/logic_effect_feed.h"
+#include "bf3/host/logic_audio.h"
 #include "bf3/host/logic_screen_effects.h"
 #include "bf3/host/sound_state_feed.h"
 #include "bf3/net/protocol.h"
@@ -154,6 +155,10 @@ public:
 	const LogicEffectFeed &effect_feed() const { return *effect_feed_; }
 	const LogicEffectFeed &light_feed() const { return *light_feed_; }
 	const SoundStateFeed &sound_state_feed() const { return *sound_state_feed_; }
+	LogicAudio *logic_audio() { return logic_audio_.get(); }
+	const LogicAudio *logic_audio() const { return logic_audio_.get(); }
+	void set_sound_audio(SoundEntityAudioSystem *p_audio);
+	void set_voice_playback(VoiceOverPlayback *p_playback);
 	const std::vector<std::string> &errors() const { return errors_; }
 	std::optional<std::string> data(std::string_view p_category, int32_t p_key) const;
 
@@ -220,6 +225,7 @@ private:
 	std::unique_ptr<LogicEffectFeed> effect_feed_;
 	std::unique_ptr<LogicEffectFeed> light_feed_;
 	std::unique_ptr<SoundStateFeed> sound_state_feed_;
+	std::unique_ptr<LogicAudio> logic_audio_;
 	std::vector<uint32_t> end_of_round_nodes_;
 	std::vector<uint32_t> pre_round_nodes_;
 	std::vector<std::pair<uint32_t, int64_t>> round_over_nodes_;
