@@ -750,10 +750,10 @@ const LookResolver::FolderIndex &LookResolver::folder_index(const std::string &p
 
 namespace {
 
-// SOURCE: notes R21-EN-forward32 A6, B4 and checker 1, 2, 16: a pass-0 forward solution carries the key's
-// object-lighting byte (0 None, 1 LightProbe, 2 LightMap); pass 5's additive type-4 solution is the glow pass.
-// STAND-IN: a solution built without state bytes falls back to the light-map / probe binding heuristic.
-// Settle: every shader database parsed with its solution states.
+// SOURCE: notes R21-EN-forward32 A6, A7, B4 and checker 1, 2, 16: a pass-0 forward solution carries the key's
+// object-lighting byte (0 None, 1 LightProbe, 2 LightMap); the matching variant is preferred over any other.
+// STAND-IN: exact before instanced, then state-less heuristics, then mismatched variants; Settle: every shader
+// database parsed with its solution states and every exact variant translated.
 int forward_solution_rank(const ShaderSolution &p_solution, LookLighting p_lighting) {
 	if (!p_solution.pixel_program || !p_solution.vertex_program) {
 		return 99;
@@ -773,26 +773,24 @@ int forward_solution_rank(const ShaderSolution &p_solution, LookLighting p_light
 		if (got == p_lighting) {
 			return late;
 		}
-		if ((got == LookLighting::LightProbe && p_lighting == LookLighting::LightMap) ||
+		const bool near = (got == LookLighting::LightProbe && p_lighting == LookLighting::LightMap) ||
 				(got == LookLighting::None && p_lighting == LookLighting::LightProbe) ||
-				(got == LookLighting::LightProbe && p_lighting == LookLighting::None)) {
-			return late + 2;
-		}
-		return late + 4;
+				(got == LookLighting::LightProbe && p_lighting == LookLighting::None);
+		return 70 + (late != 0 ? 10 : 0) + (near ? 0 : 2);
 	}
 	const bool light_map = pixel->binding(dxbc::BindingType::Texture, kLightMapLumaBinding) != nullptr;
 	if (late != 0 || (light_map && p_lighting != LookLighting::LightMap)) {
-		return 4;
+		return 64;
 	}
 	if (light_map) {
-		return 0;
+		return 60;
 	}
 	const bool probe = std::any_of(
 			pixel->constant_buffers.begin(), pixel->constant_buffers.end(), [](const dxbc::ConstantBuffer &p_cb) {
 				return std::any_of(p_cb.variables.begin(), p_cb.variables.end(),
 						[](const dxbc::Variable &p_v) { return p_v.name == "lightProbeShR"; });
 			});
-	return probe == (p_lighting != LookLighting::None) ? 1 : 2;
+	return probe == (p_lighting != LookLighting::None) ? 61 : 62;
 }
 
 // SOURCE: notes R21-EN-forward32 B2 and checker 16: the pass-5 additive glow solution is surface type 4,
@@ -891,8 +889,8 @@ LookResolver::ProgramInfo &LookResolver::program_info(
 	}
 	// SOURCE: notes R21-EN-forward32 A6, A7 and B4: the sorter looks up the pass and object-lighting bytes in the
 	// shader's solution table, so the matching solution is chosen; a draw without a matching key draws nothing.
-	// STAND-IN: a solution built without state bytes takes the first one that writes the target and translates.
-	// Settle: every shader database parsed with its solution states.
+	// STAND-IN: when no exact solution translates, the nearest variant is tried; state-less solutions take the first.
+	// Settle: every shader database parsed with its solution states and the exact variant's vertex inputs mapped.
 	for (const ShaderSolution *solution : order) {
 		const ShaderSolution &s = *solution;
 		if (!s.pixel_program || !s.vertex_program) {

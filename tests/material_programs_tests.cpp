@@ -1061,6 +1061,63 @@ TEST_SUITE("render-programs-unit") {
 		CHECK(c->code.find("vec4 v2 = vec4((COLOR.z * 1.0 + 0.0), (COLOR.y * 1.0 + 0.0), 0.0, 0.0);") !=
 				std::string::npos);
 	}
+
+	TEST_CASE("render.programs.unit: a forward draw prefers a non-instanced exact variant, then an instanced exact one, "
+			  "then a mismatched fallback") {
+		using F = bf3::core::res::TextureFormat;
+		const auto solution = [](const char *p_texture, uint8_t p_lighting, bool p_instanced) {
+			ShaderSolution s;
+			s.surface_type = SurfaceShaderType::Transparent;
+			s.pass = 0;
+			s.object_lighting = p_lighting;
+			s.pixel_program = std::make_shared<const std::vector<uint8_t>>(decal_pixel_program());
+			auto vertex = std::make_shared<ShaderVertexProgram>();
+			vertex->bytes = p_instanced ? instanced_vertex_program() : world_vertex_program();
+			if (p_instanced) {
+				vertex->element_formats = { 10, 10 };
+				vertex->element_lanes = { { { { 1, 0 }, { 1, 1 }, { 1, 2 }, { 9, 0 } } },
+					{ { { 50, 0 }, { 50, 1 }, { 50, 2 }, { 50, 3 } } } };
+			} else {
+				vertex->element_formats = { 10 };
+				vertex->element_lanes = { { { { 1, 0 }, { 1, 1 }, { 1, 2 }, { 9, 0 } } } };
+			}
+			s.vertex_program = vertex;
+			auto constants = std::make_shared<ShaderConstants>();
+			constants->textures = { { 1, p_texture } };
+			s.pixel_constants = constants;
+			return s;
+		};
+		const auto resolve_forward = [](std::vector<ShaderSolution> p_solutions, LookLighting p_lighting) {
+			ShaderDatabase db;
+			SurfaceShader shader;
+			shader.name_hash = bf3::core::ebx_name_hash("levels/t/fwd");
+			shader.surface_type = SurfaceShaderType::Transparent;
+			shader.solutions = std::move(p_solutions);
+			db.shaders.push_back(std::move(shader));
+			std::map<std::string, LookResolver::HeaderInfo> headers;
+			for (const char *name : { "levels/t/a_d", "levels/t/b_d", "levels/t/c_d", "levels/t/d_d" }) {
+				headers[name] = { bf3::core::res::TextureKind::Texture2D, F::Dxt1 };
+			}
+			LookResolver resolver(ShaderLookup(std::move(db)), headers);
+			MaterialSlot slot;
+			slot.shader = "levels/t/fwd";
+			return resolver.resolve(slot, "levels/t/fwd_mesh", LookPrograms::Deferred, p_lighting);
+		};
+		const LookMaterial mismatch_then_exact =
+				resolve_forward({ solution("levels/t/a_d", 0, false), solution("levels/t/b_d", 1, true) },
+						LookLighting::LightProbe);
+		CHECK(mismatch_then_exact.lighting == LookLighting::LightProbe);
+		CHECK(mismatch_then_exact.graph_textures == std::vector<std::string>{ "levels/t/b_d" });
+		const LookMaterial instanced_then_plain =
+				resolve_forward({ solution("levels/t/c_d", 1, true), solution("levels/t/d_d", 1, false) },
+						LookLighting::LightProbe);
+		CHECK(instanced_then_plain.lighting == LookLighting::LightProbe);
+		CHECK(instanced_then_plain.graph_textures == std::vector<std::string>{ "levels/t/d_d" });
+		const LookMaterial fallback =
+				resolve_forward({ solution("levels/t/a_d", 1, false) }, LookLighting::LightMap);
+		CHECK(fallback.lighting == LookLighting::LightProbe);
+		CHECK(fallback.graph_textures == std::vector<std::string>{ "levels/t/a_d" });
+	}
 }
 
 namespace {
@@ -3514,13 +3571,16 @@ TEST_SUITE("render-programs") {
 					"%zu; m145 shaders %zu\n",
 				weapon_meshes, aiming_slots, aiming_pairs.size(), tape_slots, tape_with_default, solid_slots,
 				solid_light_probe, solid_dynamic, laser_slots, m145_shaders.size());
-		CHECK(weapon_meshes >= 400);
+		CHECK(weapon_meshes == 413);
 		CHECK(aiming_slots == 82);
 		CHECK(aiming_pairs.size() == 41);
+		CHECK(tape_slots == 60);
+		CHECK(tape_with_default == 22);
 		CHECK(solid_slots == 6);
 		CHECK(solid_light_probe == 2);
 		CHECK(solid_dynamic == 4);
 		CHECK(laser_slots == 2);
+		CHECK(m145_shaders.size() == 5);
 		REQUIRE(a91_tape_ok);
 		REQUIRE(m416_tape_ok);
 		CHECK(a91_tape[0] == doctest::Approx(0.999f));
@@ -3803,6 +3863,22 @@ TEST_SUITE("render-programs") {
 					 "samplerCube", "0.126", "0.169", "0.198", "0.87758255", "0.47942555", "ALPHA = 1.0" }) {
 			CHECK_MESSAGE(solid_code.find(needle) != std::string::npos, "solid_glass lacks ", needle);
 		}
+		CHECK(solid.glow->translated.cubes == std::vector<uint32_t>{ 2 });
+		CHECK(solid_code.find("uniform samplerCube t2 : source_color, filter_linear_mipmap;") != std::string::npos);
+		CHECK(solid_code.find("r0.xyz = (texture(t2, (r0.xyzx).xyz).xyzw).xyz;") != std::string::npos);
+		const SurfaceShader *solid_record = resolver->shaders().by_name(solid_shader);
+		REQUIRE(solid_record != nullptr);
+		bool slot_258 = false;
+		for (const ShaderSolution &s : solid_record->solutions) {
+			if (s.pass != 5 || !s.pixel_constants) {
+				continue;
+			}
+			for (const auto &[slot, name] : s.pixel_constants->textures) {
+				slot_258 = slot_258 ||
+						(slot == 258 && bf3::core::to_lower_ascii(name).find("glass_cube") != std::string::npos);
+			}
+		}
+		CHECK(slot_258);
 		bool solid_cube = false;
 		for (const std::string &t : solid.glow_textures) {
 			solid_cube = solid_cube || t.find("glass_cube") != std::string::npos;
@@ -3814,7 +3890,8 @@ TEST_SUITE("render-programs") {
 		REQUIRE_MESSAGE(laser.glow != nullptr, laser_shader, ": ", laser.glow_refusal);
 		const std::string &laser_code = laser.glow->translated.code;
 		for (const char *needle : { "blend_add", "depth_draw_never", "unshaded", "fog_disabled", "cull_disabled",
-					 "ALPHA = 1.0" }) {
+					 "ALPHA = 1.0", "vec4(60.0, 60.0, 60.0, 60.0) * cb2_0.xxxx", "sin(r0.xxxx)",
+					 "vec4(20.0, 20.0, 20.0, 20.0)", "abs(r0.xxxx) * cb1_0.xyzx" }) {
 			CHECK_MESSAGE(laser_code.find(needle) != std::string::npos, "laserbeam lacks ", needle);
 		}
 		REQUIRE(laser.glow_constants.size() >= 2);

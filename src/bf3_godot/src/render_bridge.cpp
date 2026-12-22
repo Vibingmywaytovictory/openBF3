@@ -158,7 +158,7 @@ Ref<ArrayMesh> make_array_mesh(const bf3::render::PreparedMesh &p_mesh, const st
 		const std::function<Ref<Material>(const PreparedSurface &)> &p_extra) {
 	Ref<ArrayMesh> mesh;
 	mesh.instantiate();
-	for (const PreparedSurface &s : p_mesh.surfaces) {
+	const auto add_surface = [&](const PreparedSurface &s, const Ref<Material> &p_m) {
 		Array arrays;
 		arrays.resize(Mesh::ARRAY_MAX);
 		arrays[Mesh::ARRAY_VERTEX] = vec3s(s.positions);
@@ -195,18 +195,19 @@ Ref<ArrayMesh> make_array_mesh(const bf3::render::PreparedMesh &p_mesh, const st
 		arrays[Mesh::ARRAY_INDEX] = ints(s.indices);
 		const int32_t index = int32_t(mesh->get_surface_count());
 		mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays, Array(), Dictionary(), flags);
-		if (p_material) {
-			const Ref<Material> m = p_material(s);
-			if (m.is_valid()) {
-				mesh->surface_set_material(index, m);
-			}
+		if (p_m.is_valid()) {
+			mesh->surface_set_material(index, p_m);
 		}
-		if (p_extra) {
+	};
+	for (const PreparedSurface &s : p_mesh.surfaces) {
+		const Ref<Material> m = p_material ? p_material(s) : Ref<Material>();
+		add_surface(s, m);
+	}
+	if (p_extra) {
+		for (const PreparedSurface &s : p_mesh.surfaces) {
 			const Ref<Material> extra = p_extra(s);
 			if (extra.is_valid()) {
-				const int32_t at = int32_t(mesh->get_surface_count());
-				mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays, Array(), Dictionary(), flags);
-				mesh->surface_set_material(at, extra);
+				add_surface(s, extra);
 			}
 		}
 	}

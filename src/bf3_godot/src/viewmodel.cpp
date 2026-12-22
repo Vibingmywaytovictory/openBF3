@@ -255,7 +255,7 @@ std::vector<SightMark> Bf3Viewmodel::sight_marks(const Camera3D *p_camera) const
 		const Transform3D xform = n.attachments[a].mesh->get_global_transform();
 		const Ref<Mesh> drawn = n.attachments[a].mesh->get_mesh();
 		const bool one_to_one =
-				drawn.is_valid() && size_t(drawn->get_surface_count()) >= at.part.prepared.surfaces.size();
+				drawn.is_valid() && size_t(drawn->get_surface_count()) == at.part.prepared.surfaces.size();
 		for (size_t si = 0; si < at.part.prepared.surfaces.size(); ++si) {
 			const bf3::render::PreparedSurface &sf = at.part.prepared.surfaces[si];
 			if (sf.material_index >= at.looks.size() || !at.looks[sf.material_index].blend ||
