@@ -1223,4 +1223,122 @@ TEST_CASE("sim: update evaluators use the next 1/30 s age boundary, outputs the 
 	CHECK(std::fabs(v.position.y - (-10.0f * exact * dt * dt)) > 1e-5f);
 }
 
+// SOURCE: notes R22-EN-fxmesh K1-K4, K6-K7 and checker 1-4, 6-7: one probe record per emitter instance, the quad
+// and ParticleMesh list writes each effect tick, and the stored-position gate.
+TEST_CASE("sim: R22-EN-fxmesh emitter probe records: kinds, list writes, the stored-position gate and children") {
+	const Vec3 a{ 10, 20, 30 }, b{ 50, 60, 70 };
+	{
+		EmitterDef quad = fxt::emitter_def("quad", 4, 60.0f, 0.05f, 0.0f);
+		quad.tmpl.emittable = EmittableType::ScreenAlignedQuad;
+		EmitterDef trail = fxt::emitter_def("trail", 2, 60.0f, 0.05f, 0.0f);
+		trail.tmpl.emittable = EmittableType::Trail;
+		EmitterDef point = fxt::emitter_def("point", 2, 60.0f, 0.05f, 0.0f);
+		point.tmpl.emittable = EmittableType::Point;
+		EmitterDef mesh = fxt::emitter_def("mesh", 2, 60.0f, 0.05f, 0.0f);
+		mesh.tmpl.emittable = EmittableType::ParticleMesh;
+		mesh.tmpl.mesh = "meshp";
+		FxWorld w;
+		EffectStart s = start_with(1);
+		s.transform.trans = a;
+		const bf3::core::Result<EffectHandle> h =
+				w.start(fxt::effect_def("probes", { quad, trail, point, mesh }, { 0, 1, 2, 3 }), s);
+		REQUIRE(h.ok());
+		fx_step_frame(w, 1.0f / 60.0f);
+		std::span<const EmitterProbeRecord> r = w.emitter_probes();
+		REQUIRE(r.size() == 4);
+		CHECK((r[0].generation != 0 && r[0].active && r[0].quad_list && !r[0].mesh_list));
+		CHECK((r[0].stored_position == a && r[0].world_translation == a));
+		CHECK((r[0].bounds_min == Vec3{ a.x - 1.5f, a.y - 1.5f, a.z - 1.5f }));
+		CHECK((r[0].bounds_max == Vec3{ a.x + 1.5f, a.y + 1.5f, a.z + 1.5f }));
+		CHECK((!r[0].pending && r[0].spawn_state && !r[0].no_live_particles && !r[0].live_children));
+		CHECK(r[0].slot_writes == 1);
+		CHECK((!r[1].quad_list && !r[1].mesh_list && r[1].stored_position == a && r[1].slot_writes == 0));
+		CHECK((!r[2].quad_list && !r[2].mesh_list && r[2].stored_position == a && r[2].slot_writes == 0));
+		CHECK((r[3].mesh_list && !r[3].quad_list && r[3].stored_position == a && r[3].slot_writes == 1));
+		fx_step_frame(w, 1.0f / 60.0f);
+		r = w.emitter_probes();
+		CHECK((r[0].slot_writes == 2 && r[1].slot_writes == 0 && r[2].slot_writes == 0 && r[3].slot_writes == 2));
+		Transform moved = Transform::identity();
+		moved.trans = b;
+		w.set_transform(*h, moved, Vec3{});
+		fx_step_frame(w, 1.0f / 60.0f);
+		r = w.emitter_probes();
+		for (size_t i = 0; i < 4; ++i) {
+			CHECK_MESSAGE(r[i].world_translation == b, i);
+			CHECK_MESSAGE(r[i].stored_position == a, i);
+		}
+		CHECK((r[0].slot_writes == 3 && r[1].slot_writes == 0 && r[2].slot_writes == 0 && r[3].slot_writes == 3));
+	}
+	{
+		EmitterDef idle = fxt::emitter_def("idle", 2, 0.0f, 0.05f, 0.0f);
+		idle.tmpl.emittable = EmittableType::ScreenAlignedQuad;
+		idle.tmpl.visible_after_distance = 1000.0f;
+		FxWorld w;
+		EffectStart s = start_with(2);
+		s.transform.trans = a;
+		const bf3::core::Result<EffectHandle> h = w.start(fxt::effect_def("gate", { idle }), s);
+		REQUIRE(h.ok());
+		fx_step_frame(w, 1.0f / 60.0f);
+		const EmitterProbeRecord &first = w.emitter_probes()[0];
+		CHECK((first.stored_position == a && !first.pending && !first.spawn_state && first.no_live_particles));
+		Transform moved = Transform::identity();
+		moved.trans = b;
+		w.set_transform(*h, moved, Vec3{});
+		fx_step_frame(w, 1.0f / 60.0f);
+		const EmitterProbeRecord &second = w.emitter_probes()[0];
+		CHECK((second.stored_position == b && second.world_translation == b && second.slot_writes == 2));
+	}
+	{
+		EmitterDef child = fxt::emitter_def("child", 1, 60.0f, 0.5f, 0.0f);
+		child.tmpl.emittable = EmittableType::ScreenAlignedQuad;
+		EmitterDef parent = fxt::emitter_def("parent", 1, 60.0f, 0.5f, 0.02f);
+		parent.tmpl.emittable = EmittableType::ScreenAlignedQuad;
+		parent.children = { 1 };
+		FxWorld w;
+		EffectStart s = start_with(3);
+		s.transform.trans = a;
+		const bf3::core::Result<EffectHandle> h = w.start(fxt::effect_def("kid", { parent, child }), s);
+		REQUIRE(h.ok());
+		fx_step_frame(w, 1.0f / 60.0f);
+		std::span<const EmitterProbeRecord> r = w.emitter_probes();
+		REQUIRE(r.size() == 2);
+		CHECK((r[0].active && r[0].emitter == 0 && r[0].slot_writes == 1 && r[0].stored_position == a));
+		CHECK((r[1].active && r[1].emitter == 1 && r[1].slot_writes == 0 && r[1].pending));
+		CHECK(r[1].stored_position == Vec3{});
+		fx_step_frame(w, 1.0f / 60.0f);
+		r = w.emitter_probes();
+		CHECK((r[1].slot_writes == 1 && r[1].stored_position == a && r[1].no_live_particles == false));
+		CHECK(r[0].live_children);
+		Transform moved = Transform::identity();
+		moved.trans = b;
+		w.set_transform(*h, moved, Vec3{});
+		fx_step_frame(w, 1.0f / 60.0f);
+		r = w.emitter_probes();
+		CHECK((r[0].stored_position == a && r[0].world_translation == b));
+	}
+	{
+		EmitterDef quad = fxt::emitter_def("quad", 2, 60.0f, 0.5f, 0.0f);
+		quad.tmpl.emittable = EmittableType::ScreenAlignedQuad;
+		FxWorld w;
+		EffectStart s = start_with(4);
+		s.transform.trans = a;
+		const auto reset_def = fxt::effect_def("reset", { quad }, { 0 }, 1, true);
+		const bf3::core::Result<EffectHandle> first = w.start(reset_def, s);
+		REQUIRE(first.ok());
+		fx_step_frame(w, 1.0f / 60.0f);
+		Transform moved = Transform::identity();
+		moved.trans = b;
+		w.set_transform(*first, moved, Vec3{});
+		fx_step_frame(w, 1.0f / 60.0f);
+		CHECK(w.emitter_probes()[0].stored_position == a);
+		const bf3::core::Result<EffectHandle> second = w.start(reset_def, s);
+		REQUIRE(second.ok());
+		fx_step_frame(w, 1.0f / 60.0f);
+		const std::span<const EmitterProbeRecord> r = w.emitter_probes();
+		REQUIRE(r.size() == 2);
+		CHECK((r[0].pending == false && r[0].spawn_state == false && r[0].stored_position == b));
+		CHECK((r[1].active && r[1].generation == 1 && r[1].stored_position == a));
+	}
+}
+
 }

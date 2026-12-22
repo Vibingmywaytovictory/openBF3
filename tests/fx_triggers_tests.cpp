@@ -24,6 +24,7 @@
 #include "bf3/fx/emitter_atlas.h"
 #include "bf3/fx/fx_harness.h"
 #include "bf3/fx/impact_table.h"
+#include "bf3/fx/placed_effects.h"
 #include "bf3/fx/render_prep.h"
 #include "bf3/fx/simulator.h"
 #include "bf3/fx/soldier_blood.h"
@@ -1716,6 +1717,209 @@ TEST_SUITE("fx-install-cells") {
 			CHECK(loaded == wanted.size());
 		}
 	}
+
+// SOURCE: notes R22-EN-fxmesh K7 and F10 and their checker 1-8, 11, 15-16: the MP_007 template census, the glass
+// shard and crossbow mesh emitters and the named lit-particle templates.
+TEST_CASE("R22-EN-fxmesh: MP_007 emitter templates, the glass shard and crossbow mesh emitters, and effect mesh looks") {
+	Retail r;
+	if (!open_retail(r)) {
+		return;
+	}
+	core::Result<std::unique_ptr<core::EbxLibrary>> mp7 =
+			core::EbxLibrary::open(r.install, { "Win32/Levels/MP_007/MP_007" });
+	REQUIRE_MESSAGE(mp7.ok(), (mp7.ok() ? std::string() : mp7.error().message));
+	(*mp7)->load_all();
+	size_t templates = 0, saq = 0, daq = 0, wq = 0, quad = 0, trail = 0, point = 0, mesh = 0;
+	size_t emissive = 0, opaque = 0, local_space = 0;
+	for (const core::EbxLibrary::Entry &e : (*mp7)->entries()) {
+		if (e.partition == nullptr || e.partition->primary().type_name() != "EmitterTemplateData") {
+			continue;
+		}
+		++templates;
+		const core::EbxInstance &t = e.partition->primary();
+		const std::optional<std::string_view> et = t.get("EmittableType") && t.get("EmittableType")->enum_name()
+				? t.get("EmittableType")->enum_name()
+				: std::nullopt;
+		const std::optional<EmittableType> type = et ? emittable_type_from_name(*et) : std::nullopt;
+		if (type) {
+			switch (*type) {
+				case EmittableType::ScreenAlignedQuad:
+					++saq;
+					break;
+				case EmittableType::DirectionAlignedQuad:
+					++daq;
+					break;
+				case EmittableType::WorldAlignedQuad:
+					++wq;
+					break;
+				case EmittableType::Quad:
+					++quad;
+					break;
+				case EmittableType::Trail:
+					++trail;
+					break;
+				case EmittableType::Point:
+					++point;
+					break;
+				case EmittableType::ParticleMesh:
+					++mesh;
+					break;
+			}
+		}
+		emissive += t.get("Emissive") && t.get("Emissive")->as_bool().value_or(false) ? 1 : 0;
+		opaque += t.get("Opaque") && t.get("Opaque")->as_bool().value_or(false) ? 1 : 0;
+		local_space += t.get("LocalSpace") && t.get("LocalSpace")->as_bool().value_or(false) ? 1 : 0;
+	}
+	MESSAGE("MP_007 templates " << templates << ": SAQ " << saq << ", DAQ " << daq << ", WAQ " << wq << ", Quad " << quad
+								<< ", Trail " << trail << ", Point " << point << ", ParticleMesh " << mesh << "; Emissive "
+								<< emissive << ", Opaque " << opaque << ", LocalSpace " << local_space);
+	CHECK(templates == 1247);
+	CHECK(saq == 796);
+	CHECK(daq == 254);
+	CHECK(mesh == 188);
+	CHECK(quad == 9);
+	CHECK(emissive == 165);
+	CHECK(opaque == 180);
+	CHECK(local_space == 115);
+
+	{
+		CompileContext ctx;
+		ctx.db = mp7->get();
+		const core::Result<std::vector<EmitterDef>> fire = compile_emitter(
+				"fx/ambient/generic/firesmoke/fire/generic/emitter_l/em_amb_generic_fire_fire_l_01", ctx);
+		REQUIRE_MESSAGE(fire.ok(), (fire.ok() ? std::string() : fire.error().message));
+		REQUIRE(fire->size() == 1);
+		CHECK(((*fire)[0].tmpl.flags & kEmitterEmissive) != 0);
+		CHECK((*fire)[0].tmpl.light_multiplier == doctest::Approx(1.0f));
+		CHECK((*fire)[0].tmpl.light_wrap_around == doctest::Approx(0.5f));
+		CHECK((*fire)[0].tmpl.vertex_pixel_lighting_blend == doctest::Approx(0.0f));
+		CHECK((*fire)[0].tmpl.global_local_normal_blend == doctest::Approx(0.0f));
+		CHECK((*fire)[0].tmpl.emittable == EmittableType::ScreenAlignedQuad);
+		const core::Result<std::vector<EmitterDef>> at = compile_emitter(
+				"fx/weapons/muzzleflashes/generic/emitters/em_atlauncher_muzzleflash_01_front_3p", ctx);
+		REQUIRE_MESSAGE(at.ok(), (at.ok() ? std::string() : at.error().message));
+		REQUIRE(at->size() == 1);
+		CHECK(((*at)[0].tmpl.flags & kEmitterEmissive) != 0);
+		CHECK((*at)[0].tmpl.global_local_normal_blend == doctest::Approx(1.0f));
+		CHECK((*at)[0].tmpl.max_count == 2);
+		CHECK((*at)[0].tmpl.emittable == EmittableType::ScreenAlignedQuad);
+		const core::Result<EffectDef> glass = compile_effect(
+				"fx/destruction/generic/props/glass/fx_propglass_01_m", ctx);
+		REQUIRE_MESSAGE(glass.ok(), (glass.ok() ? std::string() : glass.error().message));
+		size_t glass_components = 0, glass_mesh = 0;
+		std::vector<uint32_t> mesh_counts;
+		std::vector<std::string> mesh_names;
+		for (const EffectComponentDef &c : glass->components) {
+			if (c.kind != ComponentKind::Emitter) {
+				continue;
+			}
+			++glass_components;
+			const EmitterDef &em = glass->emitters[c.emitter];
+			if (em.tmpl.emittable == EmittableType::ParticleMesh) {
+				++glass_mesh;
+				mesh_counts.push_back(em.tmpl.max_count);
+				mesh_names.push_back(em.tmpl.mesh);
+			}
+		}
+		MESSAGE("fx_propglass_01_m: " << glass_components << " emitter components, " << glass_mesh << " mesh emitters");
+		CHECK(glass_components == 10);
+		CHECK(glass_mesh == 4);
+		CHECK(mesh_counts == std::vector<uint32_t>{ 15, 8, 8, 8 });
+		REQUIRE(mesh_names.size() == 4);
+		for (size_t k = 0; k < 4; ++k) {
+			CHECK(mesh_names[k].find("glassshard_0" + std::to_string(k + 1)) != std::string::npos);
+		}
+		const core::Result<std::vector<EmitterDef>> base = compile_emitter(
+				"fx/destruction/generic/props/glass/emitter_base/em_propglass_base_meshp_01", ctx);
+		REQUIRE(base.ok());
+		REQUIRE(base->size() == 1);
+		CHECK((*base)[0].tmpl.max_count == 50);
+		CHECK((*base)[0].tmpl.emittable == EmittableType::ParticleMesh);
+		const core::Result<EffectDef> thick = compile_effect(
+				"fx/destruction/generic/props/glass/fx_propglass_thick_01_xl", ctx);
+		REQUIRE(thick.ok());
+		mesh_counts.clear();
+		for (const EffectComponentDef &c : thick->components) {
+			if (c.kind != ComponentKind::Emitter) {
+				continue;
+			}
+			const EmitterDef &em = thick->emitters[c.emitter];
+			if (em.tmpl.emittable == EmittableType::ParticleMesh) {
+				mesh_counts.push_back(em.tmpl.max_count);
+			}
+		}
+		CHECK(mesh_counts == std::vector<uint32_t>{ 40, 30, 20, 20 });
+
+		std::vector<std::string> mesh_list;
+		collect_mesh_names(*glass, mesh_list);
+		std::unique_ptr<render::EffectMeshSet> set = render::load_effect_meshes(**mp7, (*mp7)->mount(0), mesh_list);
+		REQUIRE(set != nullptr);
+		CHECK(set->failed == 0);
+		CHECK(set->shader_textures > 0);
+		REQUIRE(mesh_list.size() == 4);
+		REQUIRE(set->meshes.size() == 4);
+		for (const render::EffectMesh &m : set->meshes) {
+			REQUIRE(m.prepared.surfaces.size() == 1);
+			REQUIRE(m.looks.size() == 1);
+			const render::LookMaterial &l = m.looks[0];
+			CHECK(l.blend == render::LookBlend::Blend);
+			CHECK(l.shader_in_database);
+			CHECK(l.drawn);
+			REQUIRE(l.graph != nullptr);
+			CHECK_FALSE(l.glass);
+			CHECK(l.lighting == render::LookLighting::LightProbe);
+			CHECK(l.graph_textures.size() == 2);
+			CHECK(l.graph_refusal.empty());
+			const std::string &code = l.graph->translated.code;
+			for (const char *row : { "bf3_object_probe_r", "bf3_object_probe_g", "bf3_object_probe_b", "bf3_object_probe_o" }) {
+				CHECK_MESSAGE(code.find("instance uniform vec4 " + std::string(row)) != std::string::npos, m.name, " ", row);
+				CHECK_MESSAGE(code.find(std::string(row) + ".") != std::string::npos, m.name, " ", row);
+			}
+		}
+	}
+	core::Result<std::unique_ptr<core::EbxLibrary>> mp1 =
+			core::EbxLibrary::open(r.install, { "Win32/Levels/MP_001/MP_001" });
+	REQUIRE_MESSAGE(mp1.ok(), (mp1.ok() ? std::string() : mp1.error().message));
+	(*mp1)->load_all();
+	{
+		CompileContext ctx;
+		ctx.db = mp1->get();
+		const core::Result<EffectDef> bolt = compile_effect(
+				"fx/dlc/xp4/weapons/tracers/crossbow/fx_dlc_xp4_crossbow_bolt_tracer_basic", ctx);
+		REQUIRE_MESSAGE(bolt.ok(), (bolt.ok() ? std::string() : bolt.error().message));
+		size_t mesh_components = 0;
+		for (const EffectComponentDef &c : bolt->components) {
+			if (c.kind == ComponentKind::Emitter && bolt->emitters[c.emitter].tmpl.emittable == EmittableType::ParticleMesh) {
+				const EmitterDef &em = bolt->emitters[c.emitter];
+				++mesh_components;
+				CHECK(em.tmpl.max_count == 3);
+				CHECK(em.tmpl.mesh.find("meshp_crossbow_bolt_basic_mesh") != std::string::npos);
+				CHECK(em.name.find("em_dlc_xp4_crossbow_bolt_basic_meshp") != std::string::npos);
+				std::vector<std::string> names;
+				collect_mesh_names(*bolt, names);
+				std::unique_ptr<render::EffectMeshSet> set = render::load_effect_meshes(**mp1, (*mp1)->mount(0), names);
+				REQUIRE(set != nullptr);
+				CHECK(set->failed == 0);
+				REQUIRE(set->meshes.size() == 1);
+				REQUIRE(set->meshes[0].looks.size() == 1);
+				const render::LookMaterial &l = set->meshes[0].looks[0];
+				CHECK(l.blend == render::LookBlend::Blend);
+				CHECK(l.shader_in_database);
+				REQUIRE(l.graph != nullptr);
+				CHECK_FALSE(l.glass);
+				CHECK(l.lighting == render::LookLighting::LightProbe);
+				CHECK(l.graph_textures.size() == 2);
+				CHECK(l.graph_refusal.empty());
+				const std::string &code = l.graph->translated.code;
+				for (const char *row : { "bf3_object_probe_r", "bf3_object_probe_g", "bf3_object_probe_b", "bf3_object_probe_o" }) {
+					CHECK_MESSAGE(code.find("instance uniform vec4 " + std::string(row)) != std::string::npos, row);
+					CHECK_MESSAGE(code.find(std::string(row) + ".") != std::string::npos, row);
+				}
+			}
+		}
+		CHECK(mesh_components == 1);
+	}
+}
 
 TEST_CASE("cells: Metro's fire effects, preload, the 1p flash fraction, in-game cells, cues; Caspian water; an M67 on "
 		  "Caspian gravel picks fx_grenade_frag_01, fx_impact_gravel_m and decal_scorchmark_m_01") {

@@ -355,7 +355,8 @@ std::string DynamicProbes::describe_slot(render::ProbeSlotHandle p_slot, const c
 }
 
 std::string DynamicProbes::describe() const {
-	const char *names[size_t(ProbeOwner::Count)] = { "soldiers", "own soldier", "vehicles", "wrecks", "deployables" };
+	const char *names[size_t(ProbeOwner::Count)] = { "soldiers", "own soldier", "vehicles", "wrecks", "deployables",
+		"emitters" };
 	std::string owners;
 	for (size_t o = 0; o < size_t(ProbeOwner::Count); ++o) {
 		owners += core::fmt("%s%s %u, %u sampled", o == 0 ? "" : ", ", names[o], stats_.owners[o], stats_.sampled[o]);

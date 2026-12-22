@@ -25,6 +25,7 @@ namespace bf3::godot_side {
 
 class Bf3FxRenderer;
 class Bf3Viewmodel;
+class DynamicProbes;
 
 struct GameFxStats {
 	fx::FxTriggerStats triggers;
@@ -87,6 +88,8 @@ public:
 	float effect_radius(std::string_view p_blueprint);
 	void stop_effect(fx::EffectHandle p_effect);
 	void move_effect(fx::EffectHandle p_effect, const fx::Transform &p_transform, const fx::Vec3 &p_velocity);
+	void set_probes(DynamicProbes *p_probes);
+	void push_probe_rows();
 	const fx::FxWorld *world() const;
 	// WHY: the look raises an effect-spawned VE over every live effect the world holds (notes R17-VE-blend R1).
 	std::map<std::string, uint32_t> active_effect_blueprints() const;

@@ -174,6 +174,11 @@ struct FxExclusionVolume {
 
 bool fx_inside_exclusion_volume(const FxExclusionVolume &p_volume, const Vec3 &p_point);
 
+struct FxEmitterProbeRef {
+	uint32_t instance = 0xFFFFFFFFu;
+	uint32_t generation = 0;
+};
+
 struct RenderPrepStats {
 	uint32_t instances = 0;
 	uint32_t batches = 0;
@@ -208,6 +213,7 @@ public:
 	std::span<const FxEmitterParams> emitter_params() const;
 	std::span<const FxParticleUv> particle_uvs() const;
 	const std::string *row_mesh(uint32_t p_row) const;
+	FxEmitterProbeRef emitter_probe(uint32_t p_row) const;
 	const RenderPrepStats &stats() const;
 
 private:

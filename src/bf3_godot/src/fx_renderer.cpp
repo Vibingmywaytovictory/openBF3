@@ -2,6 +2,7 @@
 
 #include "bf3/core/util/elapsed.h"
 
+#include "dynamic_probes.h"
 #include "godot_util.h"
 #include "level_lights.h"
 
@@ -282,6 +283,7 @@ void Bf3FxRenderer::clear() {
 	}
 	batches_ = {};
 	lights_ = {};
+	emitter_slots_.clear();
 	quad_mesh_.unref();
 	params_tex_.unref();
 	uv_tex_.unref();
@@ -406,10 +408,73 @@ void Bf3FxRenderer::upload_particle_uvs() {
 	++stats_.uv_uploads;
 }
 
+// SOURCE: notes R22-EN-fxmesh K1, K2, K4 and its checker 1-4: one slot per live emitter instance, allocated at the
+// origin and moved to the stored position on every per-tick list write; the probe pass samples the dirty slot.
+void Bf3FxRenderer::sync_emitter_probes(const fx::FxWorld &p_world) {
+	const std::span<const fx::EmitterProbeRecord> records = p_world.emitter_probes();
+	if (emitter_slots_.size() < records.size()) {
+		emitter_slots_.resize(records.size());
+	}
+	const bool on = probes_ != nullptr && probes_->on();
+	for (size_t i = 0; i < records.size(); ++i) {
+		const fx::EmitterProbeRecord &r = records[i];
+		EmitterSlot &s = emitter_slots_[i];
+		if (r.generation == 0) {
+			continue;
+		}
+		if (s.generation != r.generation) {
+			if (s.handle != render::kNoProbeSlot && probes_ != nullptr) {
+				probes_->release(s.handle);
+			}
+			s = EmitterSlot{};
+			s.generation = r.generation;
+			if (r.active && on) {
+				s.handle = probes_->allocate(core::Vec3{}, ProbeOwner::Emitter);
+			}
+		}
+		if (!r.active) {
+			if (s.handle != render::kNoProbeSlot && probes_ != nullptr) {
+				probes_->release(s.handle);
+			}
+			s.handle = render::kNoProbeSlot;
+			continue;
+		}
+		if (s.handle != render::kNoProbeSlot && s.writes != r.slot_writes) {
+			probes_->set_position(s.handle, r.stored_position);
+			s.writes = r.slot_writes;
+		}
+	}
+}
+
+bool Bf3FxRenderer::emitter_probe_rows(uint32_t p_instance, uint32_t p_generation, render::ProbeRows &r_rows) const {
+	if (probes_ == nullptr || !probes_->on() || p_instance >= emitter_slots_.size()) {
+		return false;
+	}
+	const EmitterSlot &s = emitter_slots_[p_instance];
+	if (s.generation != p_generation || s.handle == render::kNoProbeSlot) {
+		return false;
+	}
+	if (!probes_->slots().valid(s.handle)) {
+		return false;
+	}
+	r_rows = probes_->slots().rows(s.handle);
+	return true;
+}
+
+void Bf3FxRenderer::push_probe_rows() {
+	if (meshes_ == nullptr) {
+		return;
+	}
+	meshes_->push_probe_rows([this](uint32_t p_instance, uint32_t p_generation, render::ProbeRows &r_rows) {
+		return emitter_probe_rows(p_instance, p_generation, r_rows);
+	});
+}
+
 void Bf3FxRenderer::draw(const fx::FxWorld &p_world, const fx::FxView &p_view, const fx::EmitterAtlas &p_atlas) {
 	if (!ensure_resources()) {
 		return;
 	}
+	sync_emitter_probes(p_world);
 	auto t0 = std::chrono::steady_clock::now();
 	prep_.prepare(p_world, p_view, p_atlas);
 	stats_.prepare_ms = ms_since(t0);

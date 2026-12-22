@@ -390,6 +390,44 @@ TEST_CASE("prepare: Waq and mesh particle transforms, each mesh particle scaled 
 	}
 }
 
+// SOURCE: notes R22-EN-fxmesh K7 and checker 6: each mesh batch row carries its emitter instance id and generation
+// so the draw can resolve the emitter slot's record pointer.
+TEST_CASE("prepare: mesh rows carry their emitter instance and generation for the probe slot") {
+	const EmitterAtlas atlas = make_atlas();
+	EmitterDef mesh = burst("m", 2, EmittableType::ParticleMesh);
+	mesh.tmpl.mesh = "fx/meshes/probe";
+	FxWorld w;
+	REQUIRE(w.start(fxt::effect_def("probe", { mesh }), at(7, 8, 9, 5)).ok());
+	fx_step_frame(w, 1.0f / 60.0f);
+	REQUIRE(w.outputs().size() == 1);
+	const EmitterOutput &o = w.outputs()[0];
+	REQUIRE(w.emitter_probes().size() == 1);
+	const EmitterProbeRecord &r = w.emitter_probes()[0];
+	CHECK(o.emitter_instance == 0);
+	CHECK(o.emitter_generation == r.generation);
+	CHECK(r.generation != 0);
+	CHECK((r.mesh_list && !r.quad_list && r.stored_position == Vec3{ 7, 8, 9 }));
+	RenderPrep prep;
+	prep.prepare(w, view_along_z(), atlas);
+	const FxBatch *mesh_batch = nullptr;
+	for (const FxBatch &b : prep.batches()) {
+		if (b.key.shader == FxShaderClass::Mesh) {
+			mesh_batch = &b;
+		}
+	}
+	REQUIRE(mesh_batch != nullptr);
+	REQUIRE(mesh_batch->instance_count == 2);
+	for (uint32_t i = 0; i < mesh_batch->instance_count; ++i) {
+		const FxInstance &in = prep.instances()[mesh_batch->first_instance + i];
+		const FxEmitterProbeRef ref = prep.emitter_probe(row_of(in));
+		CHECK(ref.instance == 0);
+		CHECK(ref.generation == r.generation);
+	}
+	CHECK(prep.emitter_probe(9999).instance == 0xFFFFFFFFu);
+	w.clear();
+	CHECK(w.emitter_probes().empty());
+}
+
 TEST_CASE(
 		"lights: one per output, its intensity the mean of its particles', intensity-weighted, priority, the 64 pool") {
 	const EmitterAtlas atlas = make_atlas();

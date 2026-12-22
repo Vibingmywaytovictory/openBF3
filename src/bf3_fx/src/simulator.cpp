@@ -338,6 +338,18 @@ struct FxWorld::Impl {
 		uint32_t state_count = 0;
 		uint32_t next_serial = 0;
 		std::array<uint16_t, kMaxChildrenPerEmitter> live_children{};
+		EmittableType probe_kind = EmittableType::Point;
+		bool probe_quad = false;
+		bool probe_mesh = false;
+		bool probe_pending = false;
+		bool probe_spawn_state = false;
+		bool probe_no_live = true;
+		bool probe_live_children = false;
+		Vec3 probe_stored{};
+		Vec3 probe_world{};
+		Vec3 probe_bounds_min{};
+		Vec3 probe_bounds_max{};
+		uint64_t probe_writes = 0;
 	};
 	struct Item {
 		uint32_t instance = 0;
@@ -373,6 +385,8 @@ struct FxWorld::Impl {
 	std::vector<uint32_t> free_effects;
 	std::vector<uint32_t> effect_list;
 	std::vector<EmitterInstance> emitters;
+	std::vector<EmitterProbeRecord> probe_records;
+	size_t probe_high = 0;
 	std::vector<uint32_t> free_emitters;
 	std::vector<uint32_t> emitter_list;
 	std::vector<Item> items;
@@ -404,6 +418,7 @@ struct FxWorld::Impl {
 		events.reserve(size_t(cfg.max_effects) * 4);
 		effects.assign(cfg.max_effects, EffectSlot{});
 		emitters.assign(cfg.max_emitter_instances, EmitterInstance{});
+		probe_records.assign(cfg.max_emitter_instances, EmitterProbeRecord{});
 		effect_list.reserve(cfg.max_effects);
 		emitter_list.reserve(cfg.max_emitter_instances);
 		items.reserve(cfg.max_emitter_instances);
@@ -653,6 +668,57 @@ struct FxWorld::Impl {
 		events.push_back(e);
 	}
 
+	static bool probe_quad_kind(EmittableType p_type) {
+		switch (p_type) {
+			case EmittableType::Quad:
+			case EmittableType::ScreenAlignedQuad:
+			case EmittableType::DirectionAlignedQuad:
+			case EmittableType::WorldAlignedQuad:
+				return true;
+			default:
+				return false;
+		}
+	}
+
+	void sync_probe(uint32_t p_id) {
+		const EmitterInstance &e = emitters[p_id];
+		EmitterProbeRecord &r = probe_records[p_id];
+		r.generation = e.generation;
+		r.emitter = e.emitter;
+		r.emittable = e.probe_kind;
+		r.active = e.active;
+		r.quad_list = e.probe_quad;
+		r.mesh_list = e.probe_mesh;
+		r.pending = e.probe_pending;
+		r.spawn_state = e.probe_spawn_state;
+		r.no_live_particles = e.probe_no_live;
+		r.live_children = e.probe_live_children;
+		r.stored_position = e.probe_stored;
+		r.world_translation = e.probe_world;
+		r.bounds_min = e.probe_bounds_min;
+		r.bounds_max = e.probe_bounds_max;
+		r.slot_writes = e.probe_writes;
+		if (size_t(p_id) + 1 > probe_high) {
+			probe_high = size_t(p_id) + 1;
+		}
+	}
+
+	// SOURCE: notes R22-EN-fxmesh K2 and checker 2: the setter copies the emitter world matrix and accepts its
+	// translation when the refresh-pending flag is set or the spawn flag is clear with no live particles or children.
+	void apply_probe_transform(uint32_t p_id, const Transform &p_transform) {
+		EmitterInstance &e = emitters[p_id];
+		const Vec3 t = p_transform.trans;
+		const bool accept = e.probe_pending || (!e.probe_spawn_state && e.probe_no_live && !e.probe_live_children);
+		e.probe_world = t;
+		if (accept) {
+			e.probe_pending = false;
+			e.probe_stored = t;
+			e.probe_bounds_min = Vec3{ t.x - 1.5f, t.y - 1.5f, t.z - 1.5f };
+			e.probe_bounds_max = Vec3{ t.x + 1.5f, t.y + 1.5f, t.z + 1.5f };
+		}
+		sync_probe(p_id);
+	}
+
 	uint32_t new_emitter(uint32_t p_effect, uint32_t p_emitter, uint32_t p_component, uint64_t p_seed) {
 		if (free_emitters.empty()) {
 			++stats.emitter_starts_dropped;
@@ -671,6 +737,22 @@ struct FxWorld::Impl {
 		e.seed = p_seed;
 		e.state_first = 0;
 		e.state_count = 0;
+		// SOURCE: notes R22-EN-fxmesh K1-K2 and checker 1-2: creation allocates at (0, 0, 0), the setter takes the
+		// identity transform, the reset clears the spawn bit and sets pending; ring init sets it when a particle spawns.
+		e.probe_kind = effects[p_effect].def->emitters[p_emitter].tmpl.emittable;
+		e.probe_quad = probe_quad_kind(e.probe_kind);
+		e.probe_mesh = e.probe_kind == EmittableType::ParticleMesh;
+		e.probe_pending = true;
+		e.probe_spawn_state = false;
+		e.probe_no_live = true;
+		e.probe_live_children = false;
+		e.probe_stored = Vec3{};
+		e.probe_world = Vec3{};
+		e.probe_bounds_min = Vec3{ -1.5f, -1.5f, -1.5f };
+		e.probe_bounds_max = Vec3{ 1.5f, 1.5f, 1.5f };
+		e.probe_writes = 0;
+		probe_records[id] = EmitterProbeRecord{};
+		sync_probe(id);
 		emitter_list.push_back(id);
 		++effects[p_effect].live_emitters;
 		return id;
@@ -689,6 +771,7 @@ struct FxWorld::Impl {
 		e.state_count = 0;
 		--effects[e.effect].live_emitters;
 		free_emitters.push_back(p_id);
+		sync_probe(p_id);
 	}
 
 	void retire_effect(uint32_t p_slot) {
@@ -869,6 +952,7 @@ struct FxWorld::Impl {
 		if (inst.parent == kNone) {
 			inst.transform = compose(fx.base, d.components[inst.component].transform);
 			inst.source_velocity = fx.start.velocity;
+			apply_probe_transform(p_id, inst.transform);
 		} else if (!inst.stopped) {
 			// INFERRED: a child emitter sits on its parent particle, up along its velocity, and stops when it dies (research gap-r2 10
 			// leaves child timing open). Settle: a note on EmitterData child emitters.
@@ -901,6 +985,8 @@ struct FxWorld::Impl {
 			}
 			if (!found) {
 				inst.stopped = true;
+			} else {
+				apply_probe_transform(p_id, inst.transform);
 			}
 		}
 		const float dt_e = p_dt * t.time_scale;
@@ -959,6 +1045,12 @@ struct FxWorld::Impl {
 		it.spawn = n;
 		it.first_serial = inst.next_serial;
 		inst.next_serial += n;
+		if (n > 0 && !inst.probe_spawn_state) {
+			// SOURCE: notes R22-EN-fxmesh K2 and checker 2: the particle-ring initialisation sets the spawn-state bit
+			// when particles enter the ring; the reset routine and the deadline clear it.
+			inst.probe_spawn_state = true;
+			sync_probe(p_id);
+		}
 		it.first = r_offset;
 		it.capacity = inst.state_count + n;
 		r_offset += it.capacity;
@@ -979,6 +1071,12 @@ struct FxWorld::Impl {
 		}
 		it.te = t.lifetime > 0 ? std::fmin(inst.e_age / t.lifetime, 1.0f) : 0.0f;
 		it.window_over = inst.stopped || (t.lifetime > 0 && !repeat && inst.e_age >= t.lifetime);
+		// SOURCE: notes R22-EN-fxmesh K2 and checker 2: the spawn-state flag clears when the lifetime or repeat
+		// deadline is reached, or when the emitter stops.
+		if (inst.probe_spawn_state && (inst.stopped || (t.lifetime > 0 && !repeat && inst.e_age >= t.lifetime))) {
+			inst.probe_spawn_state = false;
+			sync_probe(p_id);
+		}
 		items.push_back(it);
 	}
 
@@ -997,6 +1095,18 @@ struct FxWorld::Impl {
 		uint32_t light_offset = 0;
 		for (size_t i = 0; i < emitter_list.size(); ++i) {
 			plan(emitter_list[i], dt, budget, offset, light_offset);
+		}
+		// SOURCE: notes R22-EN-fxmesh K3-K4 and checker 4: the effect update walks the quad and ParticleMesh lists
+		// each tick and writes each emitter's stored position to its slot, marking it dirty unconditionally.
+		for (const uint32_t id : emitter_list) {
+			EmitterInstance &e = emitters[id];
+			if (e.active && (e.probe_quad || e.probe_mesh)) {
+				++e.probe_writes;
+				probe_records[id].slot_writes = e.probe_writes;
+				if (size_t(id) + 1 > probe_high) {
+					probe_high = size_t(id) + 1;
+				}
+			}
 		}
 		return items.size();
 	}
@@ -1577,6 +1687,29 @@ struct FxWorld::Impl {
 			}
 		}
 
+		// SOURCE: notes R22-EN-fxmesh K2 and checker 2: the no-live-particles flag is the empty ring, and the live-child
+		// flag is any child emitter whose ring holds live particles.
+		std::vector<uint8_t> parent_live(emitters.size(), 0);
+		for (const uint32_t id : emitter_list) {
+			const EmitterInstance &e = emitters[id];
+			if (!e.active || e.state_count == 0 || e.parent == kNone) {
+				continue;
+			}
+			const EmitterInstance &p = emitters[e.parent];
+			if (p.active && p.generation == e.parent_generation) {
+				parent_live[e.parent] = 1;
+			}
+		}
+		for (const uint32_t id : emitter_list) {
+			EmitterInstance &e = emitters[id];
+			if (!e.active) {
+				continue;
+			}
+			e.probe_no_live = e.state_count == 0;
+			e.probe_live_children = parent_live[id] != 0;
+			sync_probe(id);
+		}
+
 		outputs.clear();
 		uint32_t vout = 0;
 		uint32_t lout = 0;
@@ -1607,6 +1740,8 @@ struct FxWorld::Impl {
 			}
 			lout += o.light_count;
 			o.emitter_transform = inst.transform;
+			o.emitter_instance = it.instance;
+			o.emitter_generation = inst.generation;
 			outputs.push_back(o);
 		}
 		particle_out = vout;
@@ -1664,6 +1799,16 @@ core::Result<EffectHandle> FxWorld::start(std::shared_ptr<const EffectDef> p_def
 		old.stopping = true;
 		old.reset = true;
 		w.ve_stop_slot(oldest);
+		// SOURCE: notes R22-EN-fxmesh K2 and checker 2: the emitter reset routine clears the spawn-state flag and
+		// sets the refresh-pending flag so the next transform setter takes the translation again.
+		for (const uint32_t id : w.emitter_list) {
+			Impl::EmitterInstance &e = w.emitters[id];
+			if (e.active && e.effect == oldest) {
+				e.probe_spawn_state = false;
+				e.probe_pending = true;
+				w.sync_probe(id);
+			}
+		}
 		++w.stats.stolen_instances;
 		for (const uint32_t id : w.emitter_list) {
 			const Impl::EmitterInstance &e = w.emitters[id];
@@ -1732,6 +1877,10 @@ void FxWorld::clear() {
 	for (Impl::EmitterInstance &e : w.emitters) {
 		e.active = false;
 	}
+	for (EmitterProbeRecord &p : w.probe_records) {
+		p = EmitterProbeRecord{};
+	}
+	w.probe_high = 0;
 	w.effect_list.clear();
 	w.emitter_list.clear();
 	w.items.clear();
@@ -1824,6 +1973,9 @@ void FxWorld::step(float p_dt, const FxView &p_view, unsigned p_lanes) {
 
 std::span<const EmitterOutput> FxWorld::outputs() const {
 	return impl_->outputs;
+}
+std::span<const EmitterProbeRecord> FxWorld::emitter_probes() const {
+	return std::span<const EmitterProbeRecord>(impl_->probe_records.data(), impl_->probe_high);
 }
 std::span<const ParticleVertex> FxWorld::particles() const {
 	return std::span<const ParticleVertex>(impl_->vertices.data(), impl_->particle_out);

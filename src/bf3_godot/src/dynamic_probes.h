@@ -26,6 +26,7 @@ enum class ProbeOwner : uint8_t {
 	Vehicle,
 	Wreck,
 	Deployable,
+	Emitter,
 	Count,
 };
 

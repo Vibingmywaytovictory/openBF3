@@ -1112,8 +1112,12 @@ void step_viewmodel_catalog(GameState &r_game, const host::PresentationFrame &p_
 }
 
 void step_game_parts(Node3D &r_parent, GameState &r_game, const host::PresentationFrame &p_frame, uint64_t p_now_ns, double p_delta, Camera3D *p_camera,
-		Bf3Viewmodel *p_own_vm, bool p_free_camera, const std::array<host::PresentedOtherWeapon, bf3::net::kMaxSlots> &p_others, size_t p_other_count) {
+		Bf3Viewmodel *p_own_vm, bool p_free_camera, const std::array<host::PresentedOtherWeapon, bf3::net::kMaxSlots> &p_others, size_t p_other_count,
+		DynamicProbes *p_probes) {
 	r_game.ms_crowd = r_game.ms_fx = r_game.ms_audio = 0;
+	if (r_game.fx != nullptr) {
+		r_game.fx->set_probes(p_probes);
+	}
 	std::string error;
 	if (r_game.fx != nullptr && r_game.fx->loaded() && !r_game.fx->built()) {
 		if (!r_game.fx->build(&r_parent, &error)) {
@@ -2135,7 +2139,7 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 	if (g.deployables != nullptr) {
 		g.deployables->set_probes(&probes_);
 	}
-	step_game_parts(*this, g, f, p_now_ns, p_delta, camera, own_vm, free_camera, others, n_others);
+	step_game_parts(*this, g, f, p_now_ns, p_delta, camera, own_vm, free_camera, others, n_others, &probes_);
 	// SOURCE: notes R17-EN-dynprobe-owners O1 and O15: the local soldier owns one slot like any soldier.
 	// STAND-IN: the 1p slot stays at the soldier origin: the 1p pose's key-1 bone (Hips inferred for the humanoid
 	// rig) moves the slot off the spawn point and is unconfirmed. Settle: the 1p pose key table read (R21 B2, B5).
@@ -2158,6 +2162,9 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 	probes_.set_character_light(character_lighting_enable,
 			look_.frame() ? look_.frame()->character_lighting : render::CharacterLighting{});
 	probes_.update(get_viewport() != nullptr ? get_viewport()->get_camera_3d() : camera);
+	if (g.fx != nullptr && g.fx->built() && !g.fx_off) {
+		g.fx->push_probe_rows();
+	}
 	if (probes_.slots().valid(g.own_probe)) {
 		const core::Vec3 at = probes_.slots().position(g.own_probe);
 		if (!g.own_probe_logged || core::vec::length(core::vec::sub(at, *g.own_probe_logged)) > kOwnProbeLogMove) {

@@ -174,10 +174,32 @@ struct EmitterOutput {
 	uint32_t owner = 0;
 	uint32_t emitter = 0;
 	uint32_t component = 0;
+	uint32_t emitter_instance = 0xFFFFFFFFu;
+	uint32_t emitter_generation = 0;
 	bool first_person = false;
 	uint32_t first_particle = 0, particle_count = 0;
 	uint32_t first_light = 0, light_count = 0;
 	Transform emitter_transform;
+};
+
+// SOURCE: notes R22-EN-fxmesh K1, K2, K4, K6-K7 and checker 1-4, 6-7: one probe slot per emitter instance, allocated
+// at (0, 0, 0) radius 5 m interpolated zero record; stored position gates on pending or idle, lists write each tick.
+struct EmitterProbeRecord {
+	uint32_t generation = 0;
+	uint32_t emitter = 0;
+	EmittableType emittable = EmittableType::Point;
+	bool active = false;
+	bool quad_list = false;
+	bool mesh_list = false;
+	bool pending = false;
+	bool spawn_state = false;
+	bool no_live_particles = true;
+	bool live_children = false;
+	Vec3 stored_position{};
+	Vec3 world_translation{};
+	Vec3 bounds_min{};
+	Vec3 bounds_max{};
+	uint64_t slot_writes = 0;
 };
 
 struct FxEvent {
@@ -245,6 +267,7 @@ public:
 	void step(float p_dt, const FxView &p_view, unsigned p_lanes = 1);
 
 	std::span<const EmitterOutput> outputs() const;
+	std::span<const EmitterProbeRecord> emitter_probes() const;
 	std::span<const ParticleVertex> particles() const;
 	std::span<const ParticleLight> lights() const;
 	std::span<const FxEvent> events() const;

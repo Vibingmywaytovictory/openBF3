@@ -407,6 +407,7 @@ struct RenderPrep::Impl {
 	std::vector<FxLight> lights;
 	std::vector<FxLight> candidates;
 	std::vector<FxEmitterParams> params;
+	std::vector<FxEmitterProbeRef> probes;
 	std::vector<const std::string *> row_meshes;
 	std::array<std::vector<OutputRef>, kMaxFxBatches> per_batch;
 	std::unordered_map<const EmitterDef *, Resolved> resolved;
@@ -491,6 +492,7 @@ void RenderPrep::prepare(const FxWorld &p_world, const FxView &p_view, const Emi
 	const Vec3 view_up = axes.up;
 
 	m.params.resize(outputs.size());
+	m.probes.resize(outputs.size());
 	m.row_meshes.assign(outputs.size(), nullptr);
 	m.candidates.clear();
 	for (std::vector<OutputRef> &b : m.per_batch) {
@@ -501,6 +503,7 @@ void RenderPrep::prepare(const FxWorld &p_world, const FxView &p_view, const Emi
 		const EmitterOutput &o = outputs[i];
 		FxEmitterParams &row = m.params[i];
 		std::memset(&row, 0, sizeof(row));
+		m.probes[i] = FxEmitterProbeRef{ o.emitter_instance, o.emitter_generation };
 		if (o.def == nullptr || o.emitter >= o.def->emitters.size()) {
 			continue;
 		}
@@ -835,6 +838,10 @@ std::span<const FxParticleUv> RenderPrep::particle_uvs() const {
 
 const std::string *RenderPrep::row_mesh(uint32_t p_row) const {
 	return p_row < impl_->row_meshes.size() ? impl_->row_meshes[p_row] : nullptr;
+}
+
+FxEmitterProbeRef RenderPrep::emitter_probe(uint32_t p_row) const {
+	return p_row < impl_->probes.size() ? impl_->probes[p_row] : FxEmitterProbeRef{};
 }
 
 const RenderPrepStats &RenderPrep::stats() const {

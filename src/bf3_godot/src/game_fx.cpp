@@ -1,5 +1,6 @@
 #include "game_fx.h"
 
+#include "dynamic_probes.h"
 #include "fx_decals.h"
 #include "fx_meshes.h"
 #include "fx_renderer.h"
@@ -87,6 +88,7 @@ struct Bf3GameFx::Impl {
 	FxDecalPool decals;
 	std::optional<fx::SoldierBlood> blood;
 	std::vector<fx::DecalCue> blood_cues;
+	DynamicProbes *probes = nullptr;
 	Bf3FxRenderer *renderer = nullptr;
 	uint64_t renderer_id = 0;
 	std::vector<std::string> catalogue;
@@ -553,6 +555,7 @@ bool Bf3GameFx::build(Node3D *p_parent, std::string *r_error) {
 	m.renderer = memnew(Bf3FxRenderer);
 	m.renderer->set_name("GameFx");
 	m.renderer_id = m.renderer->get_instance_id();
+	m.renderer->set_probes(m.probes);
 	p_parent->add_child(m.renderer);
 	std::string err;
 	if (!m.renderer->upload_atlas(m.pixels, &err)) {
@@ -860,6 +863,19 @@ void Bf3GameFx::move_effect(fx::EffectHandle p_effect, const fx::Transform &p_tr
 	}
 }
 
+void Bf3GameFx::set_probes(DynamicProbes *p_probes) {
+	impl_->probes = p_probes;
+	if (Bf3FxRenderer *r = impl_->live_renderer()) {
+		r->set_probes(p_probes);
+	}
+}
+
+void Bf3GameFx::push_probe_rows() {
+	if (Bf3FxRenderer *r = impl_->live_renderer()) {
+		r->push_probe_rows();
+	}
+}
+
 const fx::FxWorld *Bf3GameFx::world() const {
 	return impl_->world.get();
 }
@@ -955,6 +971,26 @@ void Bf3GameFx::shutdown() {
 							by_type.c_str(), (unsigned long long)undrawn, (unsigned long long)no_drawer,
 							(unsigned long long)ps.opaque_instances, (unsigned long long)m.meshes.stats().drawn_total,
 							(unsigned long long)ps.instances_by_type[size_t(fx::EmittableType::ParticleMesh)])));
+			if (const FxMeshStats *ms = r->mesh_stats()) {
+				const std::array<float, 16> &sl = ms->probe_sample_slot;
+				const std::array<float, 16> &pu = ms->probe_sample_pushed;
+				UtilityFunctions::print(to_godot(fmt(
+						"[game] effect mesh probes: forward %u surfaces (refused %u), max %u groups, %llu bound pushes, "
+						"%llu no-slot pushes, %llu row pushes; sample valid %u nonzero %u %u/%u slot R (%.6f, %.6f, %.6f, "
+						"%.6f) G (%.6f, %.6f, %.6f, %.6f) B (%.6f, %.6f, %.6f, %.6f) O (%.6f, %.6f, %.6f, %.6f); pushed "
+						"R (%.6f, %.6f, %.6f, %.6f) G (%.6f, %.6f, %.6f, %.6f) B (%.6f, %.6f, %.6f, %.6f) O (%.6f, %.6f, "
+						"%.6f, %.6f)",
+						ms->program_surfaces, ms->program_refused, ms->probe_groups_max,
+						(unsigned long long)ms->probe_bound_pushes, (unsigned long long)ms->probe_no_slot_pushes,
+						(unsigned long long)ms->probe_row_pushes, unsigned(ms->probe_sample_valid),
+						unsigned(ms->probe_sample_nonzero), ms->probe_sample_instance, ms->probe_sample_generation,
+						double(sl[0]), double(sl[1]), double(sl[2]), double(sl[3]), double(sl[4]), double(sl[5]),
+						double(sl[6]), double(sl[7]), double(sl[8]), double(sl[9]), double(sl[10]), double(sl[11]),
+						double(sl[12]), double(sl[13]), double(sl[14]), double(sl[15]), double(pu[0]), double(pu[1]),
+						double(pu[2]), double(pu[3]), double(pu[4]), double(pu[5]), double(pu[6]), double(pu[7]),
+						double(pu[8]), double(pu[9]), double(pu[10]), double(pu[11]), double(pu[12]), double(pu[13]),
+						double(pu[14]), double(pu[15]))));
+			}
 		}
 	}
 	m.placed.forget();

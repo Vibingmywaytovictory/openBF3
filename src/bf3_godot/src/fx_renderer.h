@@ -3,6 +3,8 @@
 #include "bf3/fx/atlas_pixels.h"
 #include "bf3/fx/render_prep.h"
 #include "bf3/fx/simulator.h"
+#include "bf3/render/object_probe.h"
+#include "bf3/render/probe_slots.h"
 #include "fx_meshes.h"
 
 #include <godot_cpp/classes/image_texture.hpp>
@@ -18,6 +20,8 @@
 #include <vector>
 
 namespace bf3::godot_side {
+
+class DynamicProbes;
 
 inline constexpr int32_t kFxStepTasks = 4;
 inline constexpr size_t kFxSerialItems = 16;
@@ -73,6 +77,10 @@ public:
 
 	void hide_all();
 	void set_meshes(FxMeshes *p_meshes) { meshes_ = p_meshes; }
+	void set_probes(DynamicProbes *p_probes) { probes_ = p_probes; }
+	void sync_emitter_probes(const bf3::fx::FxWorld &p_world);
+	void push_probe_rows();
+	const FxMeshStats *mesh_stats() const { return meshes_ != nullptr ? &meshes_->stats() : nullptr; }
 
 	void clear();
 
@@ -101,8 +109,14 @@ private:
 		godot::RID instance;
 		bool shown = false;
 	};
+	struct EmitterSlot {
+		uint32_t generation = 0;
+		render::ProbeSlotHandle handle = render::kNoProbeSlot;
+		uint64_t writes = 0;
+	};
 
 	bool ensure_resources();
+	bool emitter_probe_rows(uint32_t p_instance, uint32_t p_generation, render::ProbeRows &r_rows) const;
 	void run_chunk(uint32_t p_index);
 	void upload_params();
 	void upload_particle_uvs();
@@ -113,6 +127,8 @@ private:
 	godot::RID scenario_;
 	godot::Ref<godot::Resource> quad_mesh_;
 	FxMeshes *meshes_ = nullptr;
+	DynamicProbes *probes_ = nullptr;
+	std::vector<EmitterSlot> emitter_slots_;
 	godot::Ref<godot::Texture2D> base_atlas_;
 	godot::Ref<godot::Texture2D> normal_atlas_;
 	godot::Ref<godot::ImageTexture> params_tex_;
