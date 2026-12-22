@@ -696,9 +696,28 @@ void RenderPrep::prepare(const FxWorld &p_world, const FxView &p_view, const Emi
 								in.transform[1] = x1 * axis1;
 								in.transform[5] = y1 * axis1;
 								in.transform[9] = z1 * axis1;
-								in.transform[3] += shift0 * x0 + shift1 * x1;
-								in.transform[7] += shift0 * y0 + shift1 * y1;
-								in.transform[11] += shift0 * z0 + shift1 * z1;
+								// WHY: Saq and Daq put view-space axis components in these columns, so their crop shift
+								// is mapped through the view axes to world; Waq columns are already world axes.
+								Vec3 shift_world{};
+								if (key.shader == FxShaderClass::Saq) {
+									const float view_x = shift0 * x0 + shift1 * x1;
+									const float view_y = shift0 * y0 + shift1 * y1;
+									shift_world = add(scale(view_right, view_x), scale(view_up, view_y));
+								} else if (key.shader == FxShaderClass::Daq) {
+									const Vec3 axis = normalized(p.axis, Vec3{ 0, 1, 0 });
+									const float dx = dot(axis, view_right), dy = dot(axis, view_up);
+									const float len = std::sqrt(dx * dx + dy * dy);
+									const float ux = len > 1e-5f ? dx / len : 0.0f;
+									const float uy = len > 1e-5f ? dy / len : 1.0f;
+									const Vec3 axis0_world = sub(scale(view_right, uy), scale(view_up, ux));
+									const Vec3 axis1_world = add(scale(view_right, ux), scale(view_up, uy));
+									shift_world = add(scale(axis0_world, shift0 * p.size.x), scale(axis1_world, shift1 * p.size.y));
+								} else {
+									shift_world = Vec3{ shift0 * x0 + shift1 * x1, shift0 * y0 + shift1 * y1, shift0 * z0 + shift1 * z1 };
+								}
+								in.transform[3] += shift_world.x;
+								in.transform[7] += shift_world.y;
+								in.transform[11] += shift_world.z;
 							}
 							if (has_clip || key.shader == FxShaderClass::Waq) {
 								Vec2 bmin{ ep.base_rect[0], ep.base_rect[1] }, bsize{ ep.base_rect[2], ep.base_rect[3] };

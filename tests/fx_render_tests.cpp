@@ -753,9 +753,14 @@ TEST_CASE("prepare: clip scale crops the quad positions with the lookup crop") {
 	CHECK(in.transform[4] == doctest::Approx(p.size.x * std::sin(p.rotation) * 0.5f * (c2 + c3)));
 	CHECK(in.transform[1] == doctest::Approx(-p.size.y * std::sin(p.rotation) * 0.5f * (c0 + c1)));
 	CHECK(in.transform[5] == doctest::Approx(p.size.y * std::cos(p.rotation) * 0.5f * (c0 + c1)));
-	const float shift_x = 0.25f * (c3 - c2) * p.size.x * std::cos(p.rotation) +
+	const FxViewAxes a0 = fx_view_axes(view_along_z().camera_forward);
+	const float shift_view_x = 0.25f * (c3 - c2) * p.size.x * std::cos(p.rotation) +
 			0.25f * (c0 - c1) * (-p.size.y * std::sin(p.rotation));
-	CHECK(in.transform[3] == doctest::Approx(p.position.x + shift_x));
+	const float shift_view_y = 0.25f * (c3 - c2) * p.size.x * std::sin(p.rotation) +
+			0.25f * (c0 - c1) * (p.size.y * std::cos(p.rotation));
+	CHECK(in.transform[3] == doctest::Approx(p.position.x + a0.right.x * shift_view_x + a0.up.x * shift_view_y));
+	CHECK(in.transform[7] == doctest::Approx(p.position.y + a0.right.y * shift_view_x + a0.up.y * shift_view_y));
+	CHECK(in.transform[11] == doctest::Approx(p.position.z + a0.right.z * shift_view_x + a0.up.z * shift_view_y));
 	const FxClipUvBounds raw = fx_clip_uv_bounds({ 0.25f, 0.5f }, { 0.25f, 0.25f }, 8, 4, 0, Vec4{ c0, c1, c2, c3 });
 	const FxClipUvBounds qb = fx_quantise_uv_bounds(raw);
 	REQUIRE(prep.particle_uvs().size() == 1);
@@ -862,6 +867,103 @@ TEST_CASE("clip scale: TV1-TV4 interpolation, bounds, clamp, quantisation and cr
 	CHECK(bc.u1 == doctest::Approx(0.85f));
 	CHECK(bc.v0 == doctest::Approx(0.1f));
 	CHECK(bc.v1 == doctest::Approx(0.8f));
+}
+
+// SOURCE: notes R21-FX-quads checker correction 1: the crop corners lie at ((a-pu)su, (q-pv)sv) on the
+// particle's quad axes; Saq/Daq axes are view-space vectors and Waq's are world-space columns.
+TEST_CASE("prepare: clip crop corners stay on the particle quad axes under a rotated camera") {
+	const EmitterAtlas atlas = make_atlas();
+	FxView view;
+	view.camera_position = Vec3{ 2.0f, -3.0f, 4.0f };
+	view.camera_forward = Vec3{ 0.7f, 0.3f, 1.0f };
+	const FxViewAxes axes = fx_view_axes(view.camera_forward);
+	const int16_t raw_sample[4] = { 22527, 30719, 25599, 31743 };
+	const Vec4 crop{ 22527.0f / 32768.0f, 30719.0f / 32768.0f, 25599.0f / 32768.0f, 31743.0f / 32768.0f };
+	const Vec2 pivot{ 0.25f, -0.35f };
+	const auto dot = [](const Vec3 &p_a, const Vec3 &p_b) { return p_a.x * p_b.x + p_a.y * p_b.y + p_a.z * p_b.z; };
+	const auto add = [](const Vec3 &p_a, const Vec3 &p_b) { return Vec3{ p_a.x + p_b.x, p_a.y + p_b.y, p_a.z + p_b.z }; };
+	const auto scale = [](const Vec3 &p_a, float p_s) { return Vec3{ p_a.x * p_s, p_a.y * p_s, p_a.z * p_s }; };
+	for (const EmittableType type : { EmittableType::ScreenAlignedQuad, EmittableType::DirectionAlignedQuad, EmittableType::WorldAlignedQuad }) {
+		FxWorld w;
+		EmitterDef e = burst("rotclip", 1, type);
+		e.params.particle_lifetime = 1.0f;
+		e.params.size = 2.0f;
+		e.params.rotation = 0.2f;
+		e.params.speed = 2.0f;
+		e.params.size_pivot = pivot;
+		const size_t size_slot = size_t(ProcessorType::SpawnSize), rot_slot = size_t(ProcessorType::SpawnRotation);
+		e.slots[size_slot].present = true;
+		e.slots[size_slot].default_values = Vec4{ 3.0f, 2.0f, 1.0f, 1.0f };
+		e.slots[rot_slot].present = true;
+		e.slots[rot_slot].default_values = Vec4{ 1.0f, 1.0f, 1.0f, 1.0f };
+		for (const ProcessorType t : { ProcessorType::SpawnDirection, ProcessorType::SpawnSpeed }) {
+			e.slots[size_t(t)].present = true;
+			e.slots[size_t(t)].default_values = t == ProcessorType::SpawnDirection ? Vec4{ 0.3f, 0.5f, 0.8f, 0.0f }
+																				  : Vec4{ 1.0f, 1.0f, 1.0f, 1.0f };
+		}
+		e.clip_lookup.assign(kFxClipLookupInts, 0);
+		for (size_t s = 0; s < kFxClipSamples; ++s) {
+			for (size_t k = 0; k < 4; ++k) {
+				e.clip_lookup[s * 4 + k] = raw_sample[k];
+			}
+		}
+		REQUIRE(w.start(fxt::effect_def("rotclip", { e }), at(3, -1, 5)).ok());
+		fx_step_frame(w, 1.0f / 60.0f);
+		REQUIRE(w.particles().size() == 1);
+		RenderPrep prep;
+		prep.prepare(w, view, atlas);
+		REQUIRE(prep.instances().size() == 1);
+		const ParticleVertex &p = w.particles()[0];
+		const FxInstance &in = prep.instances()[0];
+		Vec3 axis0{}, axis1{};
+		if (type == EmittableType::ScreenAlignedQuad) {
+			axis0 = add(scale(axes.right, std::cos(p.rotation)), scale(axes.up, std::sin(p.rotation)));
+			axis1 = add(scale(axes.right, -std::sin(p.rotation)), scale(axes.up, std::cos(p.rotation)));
+		} else if (type == EmittableType::DirectionAlignedQuad) {
+			const float len = std::sqrt(dot(p.axis, p.axis));
+			const Vec3 da = len > 1e-20f ? scale(p.axis, 1.0f / len) : Vec3{ 0, 1, 0 };
+			const float dx = dot(da, axes.right), dy = dot(da, axes.up);
+			const float l2 = std::sqrt(dx * dx + dy * dy);
+			const float ux = l2 > 1e-5f ? dx / l2 : 0.0f, uy = l2 > 1e-5f ? dy / l2 : 1.0f;
+			axis0 = add(scale(axes.right, uy), scale(axes.up, -ux));
+			axis1 = add(scale(axes.right, ux), scale(axes.up, uy));
+		} else {
+			const Vec3 bx{ 1, 0, 0 }, by{ 0, 0, -1 };
+			axis0 = add(scale(bx, std::cos(p.rotation)), scale(by, std::sin(p.rotation)));
+			axis1 = add(scale(bx, -std::sin(p.rotation)), scale(by, std::cos(p.rotation)));
+		}
+		const float su = p.size.x * 0.5f, sv = p.size.y * 0.5f;
+		const Vec3 origin{ in.transform[3], in.transform[7], in.transform[11] };
+		for (uint32_t corner = 0; corner < 4; ++corner) {
+			const float vx = (corner == 1 || corner == 2) ? 0.5f : -0.5f;
+			const float vy = (corner == 0 || corner == 1) ? 0.5f : -0.5f;
+			const float a = vx > 0.0f ? crop.w : -crop.z;
+			const float q = vy > 0.0f ? crop.x : -crop.y;
+			const Vec3 expected = add(add(p.position, scale(axis0, (a - pivot.x) * su)), scale(axis1, (q - pivot.y) * sv));
+			Vec3 actual{};
+			if (type == EmittableType::ScreenAlignedQuad) {
+				const float vx_shift = in.transform[0] * vx + in.transform[1] * vy;
+				const float vy_shift = in.transform[4] * vx + in.transform[5] * vy;
+				actual = add(origin, add(scale(axes.right, vx_shift), scale(axes.up, vy_shift)));
+			} else if (type == EmittableType::DirectionAlignedQuad) {
+				const Vec3 az{ in.transform[2], in.transform[6], in.transform[10] };
+				const float dx = dot(az, axes.right), dy = dot(az, axes.up);
+				const float l2 = std::sqrt(dx * dx + dy * dy);
+				const float defx = l2 > 1e-5f ? dx / l2 : 0.0f, defy = l2 > 1e-5f ? dy / l2 : 1.0f;
+				const float nx = defy, ny = -defx;
+				const float cx = nx * (vx * in.transform[0]) + defx * (vy * in.transform[5]);
+				const float cy = ny * (vx * in.transform[0]) + defy * (vy * in.transform[5]);
+				actual = add(origin, add(scale(axes.right, cx), scale(axes.up, cy)));
+			} else {
+				const Vec3 col0{ in.transform[0], in.transform[4], in.transform[8] };
+				const Vec3 col1{ in.transform[1], in.transform[5], in.transform[9] };
+				actual = add(origin, add(scale(col0, vx), scale(col1, vy)));
+			}
+			CHECK(actual.x == doctest::Approx(expected.x).epsilon(1e-4));
+			CHECK(actual.y == doctest::Approx(expected.y).epsilon(1e-4));
+			CHECK(actual.z == doctest::Approx(expected.z).epsilon(1e-4));
+		}
+	}
 }
 
 // SOURCE: notes R21-FX-quads checker correction 2: v2.xy is texture 1 at frame f, v2.zw at f + 1,
