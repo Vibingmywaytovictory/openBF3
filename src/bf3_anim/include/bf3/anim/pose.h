@@ -6,6 +6,7 @@
 #include "bf3/core/result.h"
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace bf3::core::ant {
@@ -40,6 +41,18 @@ bool sample_pose(const Skeleton &p_skeleton, const core::ant::DecodedClip &p_cli
 		core::ant::ClipPose &r_scratch);
 
 void model_pose(const Skeleton &p_skeleton, const LocalPose &p_pose, std::vector<Xform> &r_model);
+
+// SOURCE: notes R21-EN-charaxes B1-B3 and its checker: a soldier's probe slot takes the translation of the current
+// view's pose bone in world space (root times pose model bone); false when the pose or joint is absent.
+// INFERRED: the probe's lookup key 1 is the rig's Hips bone. Settle: the code that fills the pose key table.
+inline bool bone_world_position(
+		const Xform &p_root, std::span<const Xform> p_model, int32_t p_joint, Vec3 &r_position) {
+	if (p_joint < 0 || size_t(p_joint) >= p_model.size()) {
+		return false;
+	}
+	r_position = xform_mul(p_root, p_model[size_t(p_joint)]).t;
+	return true;
+}
 
 struct PoseDiff {
 	double max_deg = 0.0;

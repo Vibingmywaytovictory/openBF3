@@ -2137,10 +2137,11 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 	}
 	step_game_parts(*this, g, f, p_now_ns, p_delta, camera, own_vm, free_camera, others, n_others);
 	// SOURCE: notes R17-EN-dynprobe-owners O1 and O15: the local soldier owns one slot like any soldier.
-	// INFERRED: the soldier's world origin stands for the key-1 bone of the view's skeleton.
-	// Settle: the bone lookup key 1 names (notes R17-EN-dynprobe-owners Not found 1).
-	// STAND-IN: the 1p arms and weapon draw with that slot's record; one 1p-only record may carry no probe (notes
-	// R17-EN-dynprobe-update checker K6). Settle: which 1p mesh that record draws, named.
+	// STAND-IN: the 1p slot stays at the soldier origin: the 1p pose's key-1 bone (Hips inferred for the humanoid
+	// rig) moves the slot off the spawn point and is unconfirmed. Settle: the 1p pose key table read (R21 B2, B5).
+	// SOURCE: notes R21-EN-charaxes D1, D4, D6: the 1p-only null-probe record is the weapon mesh; the rest of the
+	// 1p view keeps the soldier's record. Settle: the 1p record's mesh named (notes R21-EN-charaxes Not found).
+	// INFERRED: the item weapon mesh is that record and draws zero radiance. Settle: the null-probe shader state.
 	if (own_vm != nullptr && own_vm->is_visible() && probes_.on()) {
 		const core::Vec3 own{ f.own_curr.position.x, f.own_curr.position.y, f.own_curr.position.z };
 		if (g.own_probe == render::kNoProbeSlot) {
@@ -2148,8 +2149,14 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 		} else {
 			probes_.set_position(g.own_probe, own);
 		}
-		probes_.bind_tree(g.own_probe, *own_vm);
+		probes_.bind_tree(g.own_probe, *own_vm, own_vm->current_weapon_instance());
 	}
+	// SOURCE: notes R17-EN-dynprobe-shading S2, S3 and R21-EN-charaxes C4: the blended VE's CharacterLighting and the
+	// soldier def's CharacterLightingEnable gate the per-frame character light on 3p soldiers' probe records.
+	const bool character_lighting_enable =
+			shared_ != nullptr && shared_->gunplay != nullptr && shared_->gunplay->soldier.character_lighting_enable;
+	probes_.set_character_light(character_lighting_enable,
+			look_.frame() ? look_.frame()->character_lighting : render::CharacterLighting{});
 	probes_.update(get_viewport() != nullptr ? get_viewport()->get_camera_3d() : camera);
 	if (probes_.slots().valid(g.own_probe)) {
 		const core::Vec3 at = probes_.slots().position(g.own_probe);

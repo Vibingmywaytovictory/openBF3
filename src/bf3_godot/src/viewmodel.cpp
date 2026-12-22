@@ -608,6 +608,15 @@ void Bf3Viewmodel::set_viewmodel_fov(float p_fov) {
 	}
 }
 
+// SOURCE: notes R21-EN-charaxes D1, D2, D5: the 1p-only record with a null probe is the current weapon-slot mesh,
+// which openBF3 draws as the item's weapon mesh apart from the arms and attachments.
+RID Bf3Viewmodel::current_weapon_instance() const {
+	if (item_ < 0 || size_t(item_) >= items_.size() || items_[size_t(item_)].weapon == nullptr) {
+		return RID();
+	}
+	return items_[size_t(item_)].weapon->get_instance();
+}
+
 float Bf3Viewmodel::applied_weapon_fov() const {
 	if (item_ < 0 || items_[size_t(item_)].materials.empty()) {
 		return 0.0f;

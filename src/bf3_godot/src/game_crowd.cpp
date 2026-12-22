@@ -8,6 +8,7 @@
 #include "skin_upload.h"
 
 #include "bf3/anim/death_anim.h"
+#include "bf3/anim/pose.h"
 #include "bf3/anim/server_pose.h"
 #include "bf3/anim/viewmodel_anim.h"
 #include "bf3/audio/footstep_driver.h"
@@ -838,15 +839,19 @@ void Bf3GameCrowd::Impl::draw_weapons(const GameFrame &p_frame) {
 
 // SOURCE: notes R17-EN-dynprobe-owners O1 and its checker K2, K3: one slot per soldier, set every soldier update; the
 // soldier's weapon has no slot and draws with the soldier's record (notes R17-EN-dynprobe-update U6, checker K6).
-// INFERRED: the soldier's world origin stands for the key-1 bone of the view's skeleton, whose identity is not found.
-// Settle: the bone lookup key 1 names (notes R17-EN-dynprobe-owners Not found 1).
-// STAND-IN: the soldier and his 3p weapon draw the bare slot record, without the camera-locked character light.
-// Settle: the lock-on camera axes (notes R17-EN-dynprobe-shading Not found 3, R17-EN-dynprobe-vectors V3).
+// SOURCE: notes R21-EN-charaxes B1-B4 and its checker: the slot is the translation of the 3p pose's key-1 bone (else
+// the soldier origin, no offset, radius 5 m), and 3p soldiers take the character light (notes R17-EN-dynprobe-shading S3).
+// INFERRED: lookup key 1 is the rig's Hips bone. Settle: the code that fills the pose's key table (R21 Not found).
 void Bf3GameCrowd::Impl::probe_soldier(uint32_t p_soldier, bool p_weapon_rebased) {
 	if (probes == nullptr || !probes->on() || !draw || p_soldier >= roots.size()) {
 		return;
 	}
-	const Vector3 at = roots[p_soldier].origin;
+	Vector3 at = roots[p_soldier].origin;
+	anim::Vec3 hips{};
+	if (eval != nullptr && p_soldier < root_x.size() &&
+			anim::bone_world_position(root_x[p_soldier], eval->model(p_soldier), hips_joint, hips)) {
+		at = Vector3(hips.x, hips.y, hips.z);
+	}
 	const core::Vec3 position{ float(at.x), float(at.y), float(at.z) };
 	render::ProbeSlotHandle &slot = probe_slot[p_soldier];
 	if (slot == render::kNoProbeSlot) {
@@ -928,6 +933,9 @@ core::Status Bf3GameCrowd::load_body(const core::InstallReader &p_reader, core::
 	}
 	const double t_assets = clock_s();
 	m.body_notes.clear();
+	// INFERRED: the probe bone lookup key 1 is the humanoid Hips bone (notes R21-EN-charaxes B5; unconfirmed).
+	// Settle: the code that fills the pose's key table.
+	m.hips_joint = (*assets)->clips.rig.find(anim::kCrowdHips);
 
 	{
 		if (install && *install) {
@@ -950,7 +958,6 @@ core::Status Bf3GameCrowd::load_body(const core::InstallReader &p_reader, core::
 			}
 			if (m.moves.has(anim::CrowdMoveClip::Seated)) {
 				m.seated_hips = anim::crowd_seated_hips((*assets)->clips.rig, m.moves.get(anim::CrowdMoveClip::Seated));
-				m.hips_joint = (*assets)->clips.rig.find(anim::kCrowdHips);
 			}
 			if (!m.seated_hips) {
 				m.body_notes.push_back("seated clip: none (seated soldiers are not drawn)");

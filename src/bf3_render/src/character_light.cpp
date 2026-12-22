@@ -24,13 +24,23 @@ core::Vec3 character_light_direction(const CharacterLighting &p_light) {
 	return { std::sin(a) * std::cos(b), std::sin(b), std::cos(a) * std::cos(b) };
 }
 
-// SOURCE: notes R17-EN-dynprobe-shading S1 and its checker K3: with the camera lock on, d is the view block's third
-// row rotated about its first by +CameraUpRotation degrees, d = F cos a + (R x F) sin a.
+// SOURCE: notes R21-EN-charaxes C4, T1-T4 and its checker: row2 (the backward axis opposite the view direction) rotated
+// about row0 (screen-right) by +CameraUpRotation degrees; Godot Camera3D basis.x is row0 and basis.z row2.
 core::Vec3 character_light_camera_direction(
-		const CharacterLighting &p_light, const core::Vec3 &p_first_row, const core::Vec3 &p_third_row) {
+		const CharacterLighting &p_light, const core::Vec3 &p_row0, const core::Vec3 &p_row2) {
 	const float a = p_light.camera_up_rotation * kDegrees;
-	const core::Vec3 side = core::vec::cross(p_first_row, p_third_row);
-	return core::vec::add(core::vec::scale(p_third_row, std::cos(a)), core::vec::scale(side, std::sin(a)));
+	const core::Vec3 side = core::vec::cross(p_row0, p_row2);
+	return core::vec::add(core::vec::scale(p_row2, std::cos(a)), core::vec::scale(side, std::sin(a)));
+}
+
+// SOURCE: notes R21-EN-charaxes C4, C5 and its checker: lock on takes the camera rows, lock off the world-fixed
+// TopLightDirX / TopLightDirY direction.
+core::Vec3 character_light_view_direction(
+		const CharacterLighting &p_light, const core::Vec3 &p_row0, const core::Vec3 &p_row2) {
+	if (p_light.lock_to_camera_direction) {
+		return character_light_camera_direction(p_light, p_row0, p_row2);
+	}
+	return character_light_direction(p_light);
 }
 
 // SOURCE: notes R17-EN-dynprobe-shading S1 and its checker K1: t = 0.5 d . s + 0.5 and colour (1 - t) Bottom + t Top
@@ -51,6 +61,11 @@ ProbeRows character_light_rows(const CharacterLighting &p_light, const core::Vec
 	}
 	out[3] = { 1.0f, 1.0f, 1.0f, 1.0f };
 	return out;
+}
+
+ProbeRows character_light_frame_rows(
+		const CharacterLighting &p_light, const core::Vec3 &p_row0, const core::Vec3 &p_row2) {
+	return character_light_rows(p_light, character_light_view_direction(p_light, p_row0, p_row2));
 }
 
 // SOURCE: notes R17-EN-dynprobe-shading S2, S3 and checker K4, K5: no change without either enable or in 1p without

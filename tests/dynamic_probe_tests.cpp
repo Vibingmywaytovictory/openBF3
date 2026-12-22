@@ -1,5 +1,7 @@
 #include <doctest/doctest.h>
 
+#include "bf3/anim/pose.h"
+#include "bf3/anim/skeleton.h"
 #include "bf3/core/install.h"
 #include "bf3/core/install_reader.h"
 #include "bf3/core/level/level.h"
@@ -24,6 +26,7 @@
 
 using namespace bf3::render;
 using bf3::core::Vec3;
+namespace anim = bf3::anim;
 
 namespace {
 
@@ -52,6 +55,29 @@ void check3(
 		CHECK_MESSAGE(std::fabs(p_got[c] - p_want[c]) <= p_tolerance, p_name, " channel ", c, ": ", p_got[c],
 				" against ", p_want[c]);
 	}
+}
+
+std::array<float, 3> raw_irradiance(const ProbeRows &p_rows, const Vec3 &p_normal) {
+	std::array<float, 3> e{};
+	for (size_t c = 0; c < 3; ++c) {
+		e[c] = p_rows[c][0] * p_normal.x + p_rows[c][1] * p_normal.y + p_rows[c][2] * p_normal.z + p_rows[c][3];
+	}
+	return e;
+}
+
+CharacterLighting mp007_character_light() {
+	CharacterLighting l;
+	l.character_light_enable = true;
+	l.first_person_enable = false;
+	l.mode = CharacterLightingMode::Add;
+	l.blend_factor = 1.0f;
+	l.top_light = { 0.0f, 0.0f, 0.0f };
+	l.bottom_light = { 0.272f, 0.555f, 0.586f };
+	l.lock_to_camera_direction = true;
+	l.camera_up_rotation = 20.0f;
+	l.top_light_dir_x = 122.945f;
+	l.top_light_dir_y = 0.0f;
+	return l;
 }
 
 ProbeField global_01_grid_02_06_list_09() {
@@ -295,6 +321,152 @@ TEST_SUITE("render-dynprobe-unit") {
 		CHECK(blended[3][3] == doctest::Approx(0.75f * 0.3f));
 	}
 
+	TEST_CASE("render.dynprobe.unit: R21-EN-charaxes T1-T5 camera-locked direction (case A), rows, character term "
+			  "signs and the closed form") {
+		const CharacterLighting l = mp007_character_light();
+		const Vec3 row0{ 1.0f, 0.0f, 0.0f }, row1{ 0.0f, 1.0f, 0.0f }, row2{ 0.0f, 0.0f, 1.0f };
+		const Vec3 d = character_light_view_direction(l, row0, row2);
+		check3(bf3::core::to_array(d), { 0.0f, -0.34202f, 0.93969f }, 2e-5f, "T1 identity view d = case A");
+		const ProbeRows rows = character_light_frame_rows(l, row0, row2);
+		const Rows case_a{ { { 0.0f, 0.053218f, -0.146216f, 0.120527f },
+				{ 0.0f, 0.108588f, -0.298344f, 0.245928f }, { 0.0f, 0.114654f, -0.315009f, 0.259665f },
+				{ 1.0f, 1.0f, 1.0f, 1.0f } } };
+		check_rows(rows, case_a, 2e-6f, "T1 / V3 case A rows");
+		// SOURCE: notes R21-EN-charaxes T4 and its checker: d . row2 = cos a, d . row1 = -sin a, d . row0 = 0.
+		CHECK(bf3::core::vec::dot(d, row2) == doctest::Approx(0.9396926f).epsilon(1e-5));
+		CHECK(bf3::core::vec::dot(d, row1) == doctest::Approx(-0.3420201f).epsilon(1e-5));
+		CHECK(std::fabs(bf3::core::vec::dot(d, row0)) < 1e-6f);
+		// SOURCE: notes R21-EN-charaxes T2: a camera looking along +X with up +Y, rows row0 (0,0,1), row2 (-1,0,0).
+		const Vec3 d2 = character_light_view_direction(l, { 0.0f, 0.0f, 1.0f }, { -1.0f, 0.0f, 0.0f });
+		check3(bf3::core::to_array(d2), { -0.93969f, -0.34202f, 0.0f }, 2e-5f, "T2 yaw-90 d");
+		const Rows t2_rows{ { { 0.146216f, 0.053218f, 0.0f, 0.120527f }, { 0.298344f, 0.108588f, 0.0f, 0.245928f },
+				{ 0.315009f, 0.114654f, 0.0f, 0.259665f }, { 1.0f, 1.0f, 1.0f, 1.0f } } };
+		check_rows(character_light_frame_rows(l, { 0.0f, 0.0f, 1.0f }, { -1.0f, 0.0f, 0.0f }), t2_rows, 2e-6f,
+				"T2 rows");
+		// SOURCE: notes R21-EN-charaxes T3: a camera pitched up 30 degrees, rows row0 (1,0,0), row2 (0,-0.5,0.866025).
+		const Vec3 d3 = character_light_view_direction(l, { 1.0f, 0.0f, 0.0f }, { 0.0f, -0.5f, 0.866025f });
+		check3(bf3::core::to_array(d3), { 0.0f, -0.76604f, 0.64279f }, 2e-5f, "T3 pitch-up 30 d");
+		// SOURCE: notes R21-EN-charaxes T5: lock off uses TopLightDirX 122.945 / TopLightDirY 0, d = (0.839, 0, -0.544).
+		CharacterLighting unlocked = l;
+		unlocked.lock_to_camera_direction = false;
+		check3(bf3::core::to_array(character_light_view_direction(unlocked, row0, row2)), { 0.839f, 0.0f, -0.544f }, 2e-3f,
+				"T5 unlocked d");
+		CHECK(character_light_view_direction(unlocked, { 9.0f, 0.0f, 0.0f }, { 0.0f, 5.0f, 0.0f }) ==
+				character_light_view_direction(unlocked, row0, row2));
+		// SOURCE: notes R21-EN-charaxes C7 and its checker: character term alone, +row2 is the dark side.
+		check3(raw_irradiance(rows, row2), { -0.02569f, -0.05242f, -0.05534f }, 2e-5f, "C7 +row2 dark side");
+		check3(raw_irradiance(rows, { -row2.x, -row2.y, -row2.z }), { 0.26674f, 0.54427f, 0.57467f }, 2e-5f,
+				"C7 -row2 bright side");
+		check3(raw_irradiance(rows, row1), { 0.17375f, 0.35452f, 0.37432f }, 2e-5f, "C7 up");
+		check3(raw_irradiance(rows, { 0.0f, -1.0f, 0.0f }), { 0.06731f, 0.13734f, 0.14501f }, 2e-5f, "C7 down");
+		check3(raw_irradiance(rows, row0), { 0.12053f, 0.24593f, 0.25966f }, 2e-5f, "C7 perpendicular");
+		// SOURCE: notes R17-EN-dynprobe-shading S1 / R21-EN-charaxes C7: closed form 0.572057 (Top - Bottom) (d . n) +
+		// 0.443114 (Top + Bottom).
+		const float c_top = 0.572057f, c_sum = 0.443114f;
+		for (const Vec3 &n : { Vec3{ 0.0f, 1.0f, 0.0f }, Vec3{ 0.0f, -1.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 1.0f },
+					 Vec3{ 0.6f, 0.0f, 0.8f }, d, Vec3{ -d.x, -d.y, -d.z } }) {
+			std::array<float, 3> closed{};
+			const float dn = bf3::core::vec::dot(d, n);
+			for (size_t c = 0; c < 3; ++c) {
+				closed[c] = c_top * (l.top_light[c] - l.bottom_light[c]) * dn + c_sum * (l.top_light[c] + l.bottom_light[c]);
+			}
+			check3(raw_irradiance(rows, n), closed, 2e-5f, "closed form");
+		}
+	}
+
+	TEST_CASE("render.dynprobe.unit: R21-EN-charaxes TV3 and R17 S3: 3p soldiers add the character rows to the probe, "
+			  "1p on MP_007 stays bare, and the Add/Blend gates") {
+		const CharacterLighting l = mp007_character_light();
+		const ProbeRows rows = character_light_frame_rows(l, { 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f });
+		// SOURCE: notes R17-EN-dynprobe-vectors V1: probe rows at MP_007 spawn point 6.
+		const ProbeRows spot6{ { { 0.006648f, 0.044727f, -0.019326f, 0.159612f },
+				{ -0.000598f, 0.039183f, 0.010220f, 0.174387f }, { -0.005575f, 0.077902f, 0.038144f, 0.134562f },
+				{ -0.042379f, 0.424497f, -0.009180f, 0.519031f } } };
+		const ProbeRows applied = combine_character_light(spot6, rows, l, true, false);
+		CHECK_FALSE(applied == spot6);
+		CHECK(applied[3] == spot6[3]);
+		for (size_t c = 0; c < 3; ++c) {
+			for (size_t k = 0; k < 4; ++k) {
+				CHECK(applied[c][k] == doctest::Approx(spot6[c][k] + rows[c][k]));
+			}
+		}
+		check3(probe_irradiance(applied, { 0.0f, 1.0f, 0.0f }), { 0.37808f, 0.56809f, 0.58678f }, 2e-5f,
+				"V3 case A spot 6 up");
+		// SOURCE: notes R17-EN-dynprobe-shading TV3 and R21-EN-charaxes T8: local 1p on MP_007 (FirstPersonEnable
+		// false) keeps the bare probe; the same 3p soldier takes the character light.
+		CHECK(combine_character_light(spot6, rows, l, true, true) == spot6);
+		CHECK(combine_character_light(spot6, rows, l, false, false) == spot6);
+		CharacterLighting first_person = l;
+		first_person.first_person_enable = true;
+		CHECK(combine_character_light(spot6, rows, first_person, true, true) == applied);
+		CharacterLighting off = l;
+		off.character_light_enable = false;
+		CHECK(combine_character_light(spot6, rows, off, true, false) == spot6);
+		CharacterLighting blend = l;
+		blend.mode = CharacterLightingMode::Blend;
+		blend.blend_factor = 0.25f;
+		const ProbeRows blended = combine_character_light(spot6, rows, blend, true, false);
+		CHECK(blended[3][3] == doctest::Approx(0.75f * spot6[3][3]));
+		for (size_t c = 0; c < 3; ++c) {
+			for (size_t k = 0; k < 4; ++k) {
+				CHECK(blended[c][k] == doctest::Approx(0.75f * spot6[c][k] + 0.25f * rows[c][k]));
+			}
+		}
+		blend.blend_factor = -1.0f;
+		CHECK(combine_character_light(spot6, rows, blend, true, false) == spot6);
+		blend.blend_factor = 2.0f;
+		const ProbeRows full = combine_character_light(spot6, rows, blend, true, false);
+		for (size_t c = 0; c < 3; ++c) {
+			for (size_t k = 0; k < 4; ++k) {
+				CHECK(full[c][k] == doctest::Approx(rows[c][k]));
+			}
+		}
+		CHECK(full[3] == ProbeRows{}.at(3));
+	}
+
+	TEST_CASE("render.dynprobe.unit: R21-EN-charaxes TV7: a soldier's slot position follows the posed skeleton's key-1 "
+			  "bone, else the soldier origin") {
+		std::vector<anim::Bone> bones(3);
+		bones[0].name = "Reference";
+		bones[1].name = "Hips";
+		bones[1].parent = 0;
+		bones[1].rest = anim::Xform{ anim::Quat{}, anim::Vec3{ 0.0f, 1.0f, 0.0f } };
+		bones[2].name = "Spine";
+		bones[2].parent = 1;
+		bones[2].rest = anim::Xform{ anim::Quat{}, anim::Vec3{ 0.0f, 0.2f, 0.0f } };
+		anim::Skeleton rig = *anim::Skeleton::make(bones);
+		const int32_t hips_joint = rig.find("Hips");
+		REQUIRE(hips_joint == 1);
+		const anim::Xform root{ anim::quat_axis_angle(anim::Vec3{ 0.0f, 1.0f, 0.0f }, 1.5707963f),
+			anim::Vec3{ 10.0f, 20.0f, 30.0f } };
+		const anim::Vec3 origin = root.t;
+		std::vector<anim::Xform> model;
+		anim::model_pose(rig, anim::rest_pose(rig), model);
+		anim::Vec3 at{};
+		REQUIRE(anim::bone_world_position(root, model, hips_joint, at));
+		const anim::Vec3 standing = anim::xform_mul(root, model[size_t(hips_joint)]).t;
+		CHECK(anim::vec_dist(at, standing) < 1e-5);
+		CHECK(at.y == doctest::Approx(21.0f).epsilon(1e-5));
+		anim::LocalPose crouch = anim::rest_pose(rig);
+		crouch.joints[size_t(hips_joint)].t = anim::Vec3{ 0.1f, 0.55f, -0.2f };
+		anim::model_pose(rig, crouch, model);
+		REQUIRE(anim::bone_world_position(root, model, hips_joint, at));
+		const anim::Vec3 crouched = anim::xform_mul(root, model[size_t(hips_joint)]).t;
+		CHECK(anim::vec_dist(at, crouched) < 1e-5);
+		CHECK(anim::vec_dist(at, standing) > 0.3);
+		anim::LocalPose prone = anim::rest_pose(rig);
+		prone.joints[size_t(hips_joint)].t = anim::Vec3{ 0.3f, 0.25f, 0.5f };
+		anim::model_pose(rig, prone, model);
+		const anim::Vec3 old = at;
+		REQUIRE(anim::bone_world_position(root, model, hips_joint, at));
+		CHECK(anim::vec_dist(at, old) > 0.3);
+		const anim::Vec3 fallback = origin;
+		at = fallback;
+		CHECK_FALSE(anim::bone_world_position(root, model, rig.find("NoSuchBone"), at));
+		CHECK_FALSE(anim::bone_world_position(root, {}, hips_joint, at));
+		CHECK(anim::vec_dist(at, fallback) < 1e-6);
+	}
+
 	TEST_CASE("render.dynprobe.unit: every lit dynamic look variant takes its object's probe through target 3 in "
 			  "place of Godot's sky ambient") {
 		size_t lit = 0, kept = 0, flagged = 0;
@@ -448,16 +620,33 @@ TEST_SUITE("render-dynprobe") {
 		CHECK(l.top_light_dir_x == doctest::Approx(122.945f));
 		CHECK(l.top_light_dir_y == doctest::Approx(0.0f));
 
-		// SOURCE: notes R17-EN-dynprobe-vectors V3 and checker K4: spot 6 plus the character light, both camera cases.
-		const Vec3 d = character_light_camera_direction(l, { 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f });
+		// SOURCE: notes R21-EN-charaxes C4, T1 and its checker: case A (identity view rows row0 (1,0,0), row2 (0,0,1))
+		// is retail; case B is the opposite direction, not a camera basis.
+		const Vec3 d = character_light_view_direction(l, { 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f });
+		check3(bf3::core::to_array(d), { 0.0f, -0.34202f, 0.93969f }, 2e-5f, "V3 case A d");
 		const ProbeRows case_a = combine_character_light(spot6, character_light_rows(l, d), l, true, false);
 		const ProbeRows case_b =
 				combine_character_light(spot6, character_light_rows(l, { -d.x, -d.y, -d.z }), l, true, false);
 		check3(probe_irradiance(case_a, normals[0]), { 0.37808f, 0.56809f, 0.58678f }, 2e-5f, "V3 case A spot 6 up");
+		check3(probe_irradiance(case_a, normals[1]), { 0.18219f, 0.27254f, 0.20167f }, 2e-5f, "V3 case A spot 6 down");
 		check3(probe_irradiance(case_a, normals[2]), { 0.43122f, 0.66617f, 0.64781f }, 2e-5f, "V3 case A spot 6 sun");
-		check3(probe_irradiance(case_b, normals[0]), { 0.27165f, 0.35091f, 0.35748f }, 2e-5f, "V3 case B spot 6 up");
+		check3(probe_irradiance(case_a, { 0.0f, 0.0f, 1.0f }), { 0.11460f, 0.13219f, 0.11736f }, 2e-5f,
+				"V3 case A spot 6 +z");
+		check3(probe_irradiance(case_a, { 0.0f, 0.0f, -1.0f }), { 0.44568f, 0.70844f, 0.67109f }, 2e-5f,
+				"V3 case A spot 6 -z");
+		check3(probe_irradiance(case_b, normals[0]), { 0.27165f, 0.35091f, 0.35748f }, 2e-5f, "opposite d spot 6 up");
 		check3(probe_irradiance(case_b, { 0.0f, 0.0f, -1.0f }), { 0.15325f, 0.11175f, 0.04107f }, 2e-5f,
-				"V3 case B spot 6 -z");
+				"opposite d spot 6 -z");
+		const ProbeRows spot8 = slots.rows(handles[1]);
+		const ProbeRows case_a8 = combine_character_light(spot8, character_light_rows(l, d), l, true, false);
+		check3(probe_irradiance(case_a8, normals[0]), { 0.39267f, 0.58334f, 0.60445f }, 2e-5f, "V3 case A spot 8 up");
+		check3(probe_irradiance(case_a8, normals[1]), { 0.25563f, 0.33802f, 0.29484f }, 2e-5f,
+				"V3 case A spot 8 down");
+		check3(probe_irradiance(case_a8, normals[2]), { 0.45727f, 0.69244f, 0.68362f }, 2e-5f, "V3 case A spot 8 sun");
+		check3(probe_irradiance(case_a8, { 0.0f, 0.0f, 1.0f }), { 0.16245f, 0.17565f, 0.17719f }, 2e-5f,
+				"V3 case A spot 8 +z");
+		check3(probe_irradiance(case_a8, { 0.0f, 0.0f, -1.0f }), { 0.48586f, 0.74572f, 0.72210f }, 2e-5f,
+				"V3 case A spot 8 -z");
 		CHECK(combine_character_light(spot6, character_light_rows(l, d), l, true, true) == spot6);
 	}
 }

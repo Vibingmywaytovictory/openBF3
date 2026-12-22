@@ -132,6 +132,7 @@ public:
 	float applied_arms_fov() const;
 	godot::Skeleton3D *skeleton() const { return skeleton_; }
 	int32_t camera_joint() const { return camera_joint_; }
+	godot::RID current_weapon_instance() const;
 	const bf3::anim::ViewmodelAnimator *animator() const { return animator_.get(); }
 	double last_present_us() const { return last_present_us_; }
 

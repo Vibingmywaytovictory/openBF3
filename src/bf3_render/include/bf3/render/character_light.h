@@ -29,10 +29,20 @@ struct CharacterLighting {
 
 core::Vec3 character_light_direction(const CharacterLighting &p_light);
 
+// SOURCE: notes R21-EN-charaxes C4 and its checker: row0 is screen-right and row2 the backward axis (opposite the
+// view direction); d = row2 cos a + (row0 x row2) sin a with a = CameraUpRotation in degrees, not renormalised.
 core::Vec3 character_light_camera_direction(
-		const CharacterLighting &p_light, const core::Vec3 &p_first_row, const core::Vec3 &p_third_row);
+		const CharacterLighting &p_light, const core::Vec3 &p_row0, const core::Vec3 &p_row2);
+
+// SOURCE: notes R21-EN-charaxes C4, C5 and its checker: the camera lock picks the camera rows, else the world-fixed
+// TopLightDirX / TopLightDirY direction.
+core::Vec3 character_light_view_direction(
+		const CharacterLighting &p_light, const core::Vec3 &p_row0, const core::Vec3 &p_row2);
 
 ProbeRows character_light_rows(const CharacterLighting &p_light, const core::Vec3 &p_direction);
+
+ProbeRows character_light_frame_rows(
+		const CharacterLighting &p_light, const core::Vec3 &p_row0, const core::Vec3 &p_row2);
 
 ProbeRows combine_character_light(const ProbeRows &p_probe, const ProbeRows &p_character,
 		const CharacterLighting &p_light, bool p_character_lighting_enable, bool p_first_person_view);
