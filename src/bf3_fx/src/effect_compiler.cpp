@@ -531,8 +531,8 @@ struct Compile {
 				pp.texture_blend = r.number(s, "TextureBlendValue");
 				texture_info(s, r_e);
 				break;
-			// STAND-IN: the Lookup is carried but quads draw whole (research gap-r2 10). Settle: notes R17-FX-quads Q4
-			// read from the data, not guessed (its index is EfNormTime per the checker).
+			// SOURCE: notes R21-FX-quads C1, C6 and checker item 9: the emitter carries the 132-entry lookup and
+			// this path consults no QuadClipScaleEnable gate; render_prep applies it per visible particle.
 			case ProcessorType::UpdateClipScale: {
 				const core::OptionalEbxArray lookup = r.array(s, "Lookup", kMaxClipLookup);
 				if (lookup) {
@@ -685,8 +685,8 @@ struct Compile {
 		l.random_min = r.number(p_s, "PointLightRandomIntensityMin");
 		l.random_max = r.number(p_s, "PointLightRandomIntensityMax");
 		l.pivot = r.vec3(p_s, "PointLightPivot");
-		// STAND-IN: the five distance and cull fields below are read but not applied; particles draw at any distance.
-		// Settle: notes R17-FX-quads Q6 read, not guessed, then emitter culling built.
+		// STAND-IN: MaxSpawnDistance, MeshCullingDistance, MinScreenArea and ParticleCullingFactor are not applied
+		// while VisibleAfterDistance gates spawning (notes R21-FX-quads C8). Settle: the MaxSpawnDistance callee.
 		r_t.max_spawn_distance = r.number(p_s, "MaxSpawnDistance");
 		r_t.visible_after_distance = r.number(p_s, "VisibleAfterDistance");
 		r_t.mesh_culling_distance = r.number(p_s, "MeshCullingDistance");
@@ -701,7 +701,8 @@ struct Compile {
 		// STAND-IN: these two blend factors are read but not applied. Settle: build them into the particle lighting.
 		r_t.vertex_pixel_lighting_blend = r.number(p_s, "VertexPixelLightingBlendFactor");
 		r_t.global_local_normal_blend = r.number(p_s, "GlobalLocalNormalBlendFactor");
-		// STAND-IN: ZOcclusionLookup is read but not applied. Settle: notes R17-FX-quads Q3 (its consumer not found).
+		// STAND-IN: ZOcclusionLookup is stored but its value consumer is Not found; notes R21-FX-quads C12 and checker
+		// item 33 read only the non-empty participation test (render_prep helper). Settle: an answer to Q3.
 		if (const core::OptionalEbxArray z = r.array(p_s, "ZOcclusionLookup", kMaxZOcclusionLookup)) {
 			r_t.z_occlusion_lookup.reserve(z->size());
 			for (const EbxValue v : *z) {

@@ -104,8 +104,18 @@ enum class EvaluatorInput : uint8_t {
 	EmitterNormTime,
 	One,
 	Velocity,
+	Zero,
+	SpawnAnimationSpeed,
+	SpawnAnimationFrameIndex,
+	Parameters,
+	Rotation,
+	Speed,
+	UserDefined,
+	ConstantFloat,
+	ConstantVec,
+	None,
 };
-inline constexpr size_t kEvaluatorInputCount = 4;
+inline constexpr size_t kEvaluatorInputCount = 14;
 std::string_view evaluator_input_name(EvaluatorInput p_input);
 std::optional<EvaluatorInput> evaluator_input_from_name(std::string_view p_name);
 

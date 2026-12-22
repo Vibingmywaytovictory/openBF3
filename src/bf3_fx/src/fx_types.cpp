@@ -59,6 +59,16 @@ constexpr std::array<std::string_view, kEvaluatorInputCount> kInputNames = {
 	"EfEmitterNormTime",
 	"EfOne",
 	"EfVelocity",
+	"EfZero",
+	"EfSpawnAnimationSpeed",
+	"EfSpawnAnimationFrameIndex",
+	"EfParameters",
+	"EfRotation",
+	"EfSpeed",
+	"EfUserDefined",
+	"EfConstantFloat",
+	"EfConstantVec",
+	"EfNone",
 };
 
 constexpr std::array<std::string_view, kEmitterParameterCount> kParameterNames = {

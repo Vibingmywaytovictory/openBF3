@@ -1110,4 +1110,117 @@ TEST_CASE("effect environment visibility: restarts re-sample, shared VE takes th
 	CHECK(shared.active_effect_environments(view).empty());
 }
 
+// SOURCE: notes R21-FX-quads TV6, TV7, checker items 19-20 and correction 3.
+TEST_CASE("evaluators: R21 input selectors, parameter modes and update age rounding") {
+	CHECK(fx_update_evaluator_age(0.25f, 20.0f) == doctest::Approx(151.0f / 600.0f));
+	CHECK(fx_update_evaluator_age(0.5f, 8.0f) == doctest::Approx(121.0f / 240.0f));
+	CHECK(fx_update_evaluator_age(0.25f, 20.0f) != doctest::Approx(0.25f));
+	CHECK(fx_update_evaluator_age(0.25f, 0.0f) == 0.0f);
+
+	const Vec4 norm = fx_evaluator_input4(EvaluatorInput::NormTime, 0.25f, 0.75f);
+	for (const float v : { norm.x, norm.y, norm.z, norm.w }) {
+		CHECK(v == doctest::Approx(0.25f));
+	}
+	const Vec4 emit = fx_evaluator_input4(EvaluatorInput::EmitterNormTime, 0.25f, 0.75f);
+	CHECK(emit.x == doctest::Approx(0.75f));
+	const Vec4 one = fx_evaluator_input4(EvaluatorInput::One, 0.25f, 0.75f);
+	CHECK(one.x == 1.0f);
+	const Vec4 zero = fx_evaluator_input4(EvaluatorInput::Zero, 0.25f, 0.75f);
+	CHECK(zero.x == 0.0f);
+	for (const EvaluatorInput in : { EvaluatorInput::Velocity, EvaluatorInput::SpawnAnimationSpeed,
+				 EvaluatorInput::SpawnAnimationFrameIndex, EvaluatorInput::Parameters, EvaluatorInput::Rotation, EvaluatorInput::Speed,
+				 EvaluatorInput::UserDefined, EvaluatorInput::ConstantFloat, EvaluatorInput::ConstantVec, EvaluatorInput::None }) {
+		const Vec4 v = fx_evaluator_input4(in, 0.25f, 0.75f);
+		CHECK(v.x == 1.0f);
+		CHECK(v.w == 1.0f);
+	}
+
+	const Vec4 p{ 0.2f, 0.4f, 0.6f, 0.8f };
+	for (uint8_t mode = 0; mode <= 6; ++mode) {
+		const Vec4 v = fx_evaluator_parameter(p, mode);
+		switch (mode) {
+			case 0:
+				CHECK(v == Vec4{ 0.2f, 0.2f, 0.2f, 0.2f });
+				break;
+			case 1:
+				CHECK(v == Vec4{ 0.4f, 0.4f, 0.4f, 0.4f });
+				break;
+			case 2:
+				CHECK(v == Vec4{ 0.6f, 0.6f, 0.6f, 0.6f });
+				break;
+			case 3:
+			case 5:
+				CHECK(v == Vec4{ 0.8f, 0.8f, 0.8f, 0.8f });
+				break;
+			case 4:
+				CHECK(v == Vec4{ 0.2f, 0.4f, 0.6f, 1.0f });
+				break;
+			default:
+				CHECK(v.x == doctest::Approx(0.4f));
+				CHECK(v.w == doctest::Approx(0.4f));
+				break;
+		}
+	}
+	CHECK(fx_evaluator_parameter(p, 7) == Vec4{ 1, 1, 1, 1 });
+	CHECK(fx_evaluator_parameter(p, 255) == Vec4{ 1, 1, 1, 1 });
+}
+
+// SOURCE: notes R21-FX-quads C8 and TV5: VisibleAfterDistance blocks spawning only strictly inside the cutoff.
+TEST_CASE("sim: VisibleAfterDistance blocks spawning strictly inside the cutoff") {
+	const Vec3 cam{ 0, 0, 0 };
+	CHECK(fx_visible_after_distance_blocks(1.0f, Vec3{ 0, 0, 0.5f }, cam));
+	CHECK_FALSE(fx_visible_after_distance_blocks(1.0f, Vec3{ 0, 0, 1.0f }, cam));
+	CHECK_FALSE(fx_visible_after_distance_blocks(1.0f, Vec3{ 0, 0, 2.0f }, cam));
+	CHECK_FALSE(fx_visible_after_distance_blocks(0.0f, Vec3{ 0, 0, 0.0f }, cam));
+	CHECK_FALSE(fx_visible_after_distance_blocks(-1.0f, Vec3{ 0, 0, 0.0f }, cam));
+
+	const auto spawned = [](float p_distance, float p_visible_after) {
+		FxWorld w;
+		EmitterDef e = fxt::emitter_def("vis", 4, 60.0f, 1.0f);
+		e.tmpl.visible_after_distance = p_visible_after;
+		EffectStart s = start_with(1);
+		s.transform.trans = Vec3{ 0, 0, p_distance };
+		REQUIRE(w.start(fxt::effect_def("vis", { e }), s).ok());
+		for (int i = 0; i < 3; ++i) {
+			fx_step_frame(w, 1.0f / 60.0f);
+		}
+		return w.stats().spawned;
+	};
+	CHECK(spawned(0.5f, 1.0f) == 0);
+	CHECK(spawned(1.0f, 1.0f) > 0);
+	CHECK(spawned(2.0f, 1.0f) > 0);
+	CHECK(spawned(0.5f, 0.0f) > 0);
+}
+
+// SOURCE: notes R21-FX-quads checker correction 3: update-phase evaluators read the rounded-up old age while
+// output values (the render builder) read the exact stored normalised age.
+TEST_CASE("sim: update evaluators use the next 1/30 s age boundary, outputs the exact record age") {
+	FxWorld w;
+	EmitterDef e = fxt::emitter_def("ev", 1, 1.0f, 20.0f, 0.01f);
+	e.params.distribute_over_time = false;
+	e.params.gravity = 10.0f;
+	e.params.size = 1.0f;
+	EvaluatorDef identity;
+	identity.type = EvaluatorType::Polynomial;
+	identity.polynomial = PolynomialDef{ { 0, 0, 1, 0 }, -1000.0f, 1000.0f, 1.0f };
+	e.evaluators.push_back(identity);
+	e.slots[size_t(ProcessorType::Gravity)].present = true;
+	e.slots[size_t(ProcessorType::Gravity)].evaluator = 0;
+	e.slots[size_t(ProcessorType::Gravity)].input = EvaluatorInput::NormTime;
+	e.slots[size_t(ProcessorType::UpdateSize)].present = true;
+	e.slots[size_t(ProcessorType::UpdateSize)].evaluator = 0;
+	e.slots[size_t(ProcessorType::UpdateSize)].input = EvaluatorInput::NormTime;
+	REQUIRE(w.start(fxt::effect_def("ev", { e }), start_with(1)).ok());
+	const float dt = 0.05f;
+	fx_step_frame(w, dt);
+	REQUIRE(w.particles().size() == 1);
+	const ParticleVertex &v = w.particles()[0];
+	const float exact = dt / 20.0f;
+	const float rounded = fx_update_evaluator_age(0.0f, 20.0f);
+	CHECK(v.size.x == doctest::Approx(exact));
+	CHECK(std::fabs(v.size.x - rounded) > 1e-4f);
+	CHECK(v.position.y == doctest::Approx(-10.0f * rounded * dt * dt));
+	CHECK(std::fabs(v.position.y - (-10.0f * exact * dt * dt)) > 1e-5f);
+}
+
 }

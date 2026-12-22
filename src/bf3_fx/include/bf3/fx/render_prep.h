@@ -43,6 +43,54 @@ static_assert(sizeof(FxInstance) == 80);
 static_assert(std::is_trivially_copyable_v<FxInstance>);
 
 inline constexpr float kFxRectWhite = -1.0f;
+inline constexpr uint32_t kFxClipSamples = 33;
+inline constexpr uint32_t kFxClipLookupInts = kFxClipSamples * 4;
+inline constexpr float kFxClipAgeMax = 0.999f;
+inline constexpr float kFxClipDivisor = 32768.0f;
+inline constexpr float kFxZOcclusionKeepThreshold = 0.99f;
+inline constexpr float kFxZOcclusionAlphaGuard = 0.001f;
+
+struct FxClipUvBounds {
+	float u0 = 0, u1 = 0, v0 = 0, v1 = 0;
+};
+struct FxClipUvRect {
+	Vec2 min;
+	Vec2 size;
+};
+struct FxClipVertexStream {
+	int16_t texture1[4]{};
+	int16_t texture2[4]{};
+};
+struct FxParticleUv {
+	float base[4]{};
+	float normal[4]{};
+};
+static_assert(std::is_trivially_copyable_v<FxParticleUv>);
+
+// SOURCE: notes R21-FX-quads C1-C2 and checker items 1-2: linear 33-sample interpolation at clamped age,
+// each signed sample over 32768; an absent or short lookup is the whole quad.
+Vec4 fx_clip_scale_at(std::span<const int16_t> p_lookup, float p_age);
+// SOURCE: notes R21-FX-quads checker item 6: SNORM16 quantisation trunc(x*65534 - 32767) saturated, shader UV 0.5 v + 0.5.
+int16_t fx_pack_snorm16(float p_x);
+float fx_unpack_snorm16(int16_t p_q);
+float fx_snorm16_to_uv(int16_t p_q);
+uint32_t fx_flipbook_frame(float p_frame, uint32_t p_frame_count);
+// SOURCE: notes R21-FX-quads checker correction 1: corner a in {-c2,+c3}, q in {-c1,+c0},
+// U = Umin + sizeU (1+a)/2 and V = Vmin + sizeV (1-q)/2 with page offsets after the crop.
+Vec2 fx_quad_uv_at(const Vec2 &p_rect_min, const Vec2 &p_rect_size, uint32_t p_frame_count, uint32_t p_frame_columns,
+		uint32_t p_frame, float p_a, float p_q);
+FxClipUvBounds fx_clip_uv_bounds(const Vec2 &p_rect_min, const Vec2 &p_rect_size, uint32_t p_frame_count,
+		uint32_t p_frame_columns, uint32_t p_frame, const Vec4 &p_c);
+FxClipUvBounds fx_quantise_uv_bounds(const FxClipUvBounds &p_bounds);
+Vec2 fx_clip_corner_offset(const Vec4 &p_c, const Vec2 &p_half_size, const Vec2 &p_pivot, uint32_t p_corner);
+// SOURCE: notes R21-FX-quads checker correction 2: stream +0x18 is [U1(f), V1(f), U1(f+1), V1(f+1)] and the second
+// texture rect is a separate short4 at +0x58.
+FxClipVertexStream fx_clip_vertex_stream(const FxClipUvRect &p_texture1, const FxClipUvRect &p_texture2,
+		uint32_t p_frame_count, uint32_t p_frame_columns, uint32_t p_frame, const Vec4 &p_c, uint32_t p_corner);
+// SOURCE: notes R21-FX-quads C12 and checker item 29: ZOcclusion needs QuadEnableZOcclusion, a non-empty lookup and
+// neither Emissive nor Opaque; notes R17-FX-quads Q3 and checker give the pixel keep value.
+bool fx_z_occlusion_participates(const EmitterTemplateDef &p_template, bool p_enabled);
+float fx_z_occlusion_pixel(float p_tex_a, float p_alpha_min, float p_alpha_max, float p_exponent, float p_alpha, float p_fade);
 
 struct FxEmitterParams {
 	float base_rect[4];
@@ -158,6 +206,7 @@ public:
 	std::span<const FxBatch> batches() const;
 	std::span<const FxLight> lights() const;
 	std::span<const FxEmitterParams> emitter_params() const;
+	std::span<const FxParticleUv> particle_uvs() const;
 	const std::string *row_mesh(uint32_t p_row) const;
 	const RenderPrepStats &stats() const;
 

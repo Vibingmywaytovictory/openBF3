@@ -9,14 +9,18 @@ uniform int debug_view = 0;
 uniform sampler2D base_atlas : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2D normal_atlas : hint_normal, filter_linear_mipmap, repeat_disable;
 uniform sampler2D fx_params : filter_nearest, repeat_disable;
+uniform sampler2D fx_particle_uvs : filter_nearest, repeat_disable;
+uniform int fx_instance_base = 0;
 #ifndef FX_OPAQUE
 uniform sampler2D fx_depth : hint_depth_texture, filter_nearest, repeat_disable;
 #endif
 
 const int kFxParamsRowsPerLine = 64;
+const int kFxUvParticlesPerRow = 1024;
 
-varying flat vec4 v_base;
-varying flat vec4 v_normal;
+varying vec2 v_uv_base;
+varying vec2 v_uv_normal;
+varying flat float v_has_normal;
 varying flat vec4 v_alpha;
 varying flat vec4 v_light;
 
@@ -43,11 +47,38 @@ void vertex() {
 		rect_min = vec2(0.0);
 		rect_size = vec2(1.0);
 	}
-	v_base = vec4(rect_min + cell * cell_size * rect_size, cell_size * rect_size);
-	if (base_rect.z < 0.0) {
-		v_base = vec4(0.0, 0.0, -1.0, -1.0);
+	vec2 base_cell_min = rect_min + cell * cell_size * rect_size;
+	vec2 base_cell_size = cell_size * rect_size;
+	vec2 normal_cell_min = normal_rect.xy + cell * cell_size * normal_rect.zw;
+	vec2 normal_cell_size = cell_size * normal_rect.zw;
+
+	// SOURCE: notes R21-FX-quads C3 and checker corrections 1-2: the CPU packs the cropped frame UV bounds
+	// at SNORM16 precision (frame f); the interpolated corner UV recovers them as 0.5 v2 + 0.5 does.
+	vec4 base_bounds = vec4(0.0);
+	if (shader_class == 2) {
+		int gidx = fx_instance_base + INSTANCE_ID;
+		ivec2 uv_at = ivec2((gidx % kFxUvParticlesPerRow) * 2, gidx / kFxUvParticlesPerRow);
+		base_bounds = texelFetch(fx_particle_uvs, uv_at, 0);
+		vec4 normal_bounds = texelFetch(fx_particle_uvs, uv_at + ivec2(1, 0), 0);
+		v_uv_base = base_rect.z < 0.0 ? UV : vec2(mix(base_bounds.x, base_bounds.y, UV.x), mix(base_bounds.z, base_bounds.w, UV.y));
+		v_uv_normal = vec2(mix(normal_bounds.x, normal_bounds.y, UV.x), mix(normal_bounds.z, normal_bounds.w, UV.y));
+	} else {
+		if (shader_class == 0) {
+			base_bounds = vec4(MODEL_MATRIX[0].z, MODEL_MATRIX[1].z, MODEL_MATRIX[2].z, MODEL_MATRIX[2].x);
+		} else {
+			base_bounds = vec4(MODEL_MATRIX[1].x, MODEL_MATRIX[0].y, MODEL_MATRIX[0].z, MODEL_MATRIX[1].z);
+		}
+		if (base_bounds.x > 0.0 && base_rect.z >= 0.0) {
+			v_uv_base = vec2(mix(base_bounds.x, base_bounds.y, UV.x), mix(base_bounds.z, base_bounds.w, UV.y));
+			vec2 cn0 = vec2((base_bounds.x - base_cell_min.x) / max(base_cell_size.x, 1e-6), (base_bounds.z - base_cell_min.y) / max(base_cell_size.y, 1e-6));
+			vec2 cn1 = vec2((base_bounds.y - base_cell_min.x) / max(base_cell_size.x, 1e-6), (base_bounds.w - base_cell_min.y) / max(base_cell_size.y, 1e-6));
+			v_uv_normal = normal_cell_min + normal_cell_size * mix(cn0, cn1, UV);
+		} else {
+			v_uv_base = base_rect.z < 0.0 ? UV : base_cell_min + base_cell_size * UV;
+			v_uv_normal = normal_cell_min + normal_cell_size * UV;
+		}
 	}
-	v_normal = normal_rect.z > 0.0 ? vec4(normal_rect.xy + cell * cell_size * normal_rect.zw, cell_size * normal_rect.zw) : vec4(0.0);
+	v_has_normal = normal_rect.z > 0.0 ? 1.0 : 0.0;
 
 	float packed = INSTANCE_CUSTOM.z;
 	float amin = floor(packed / 1024.0);
@@ -62,7 +93,24 @@ void vertex() {
 	vec3 origin = MODEL_MATRIX[3].xyz;
 	// SOURCE: notes R18-GD-smoke E1-E2 and checker C5: flip.w is the runtime soft scale, 1 plus f squared when above 1.
 	// The stream world-position w (carried in v_light.w) is twice that scale over max(0.5 * (sx + sy), 1e-4).
-	float soft_w = 2.0 * flip.w / max(0.5 * (length(ax) + length(ay)), 1e-4);
+	float size_x;
+	float size_y;
+	if (shader_class == 2) {
+		size_x = length(ax);
+		size_y = length(ay);
+	} else if (shader_class == 0) {
+		size_x = length(ax.xy);
+		size_y = length(ay.xy);
+	} else {
+		size_x = abs(ax.x);
+		size_y = abs(ay.y);
+	}
+	if (base_bounds.x > 0.0 && base_rect.z >= 0.0) {
+		// SOURCE: notes R21-FX-quads C4: clip scale never touches the soft scale, so undo the crop on the quad axes.
+		size_x /= max((base_bounds.y - base_bounds.x) / max(base_cell_size.x, 1e-6), 1e-4);
+		size_y /= max((base_bounds.w - base_bounds.z) / max(base_cell_size.y, 1e-6), 1e-4);
+	}
+	float soft_w = 2.0 * flip.w / max(0.5 * (size_x + size_y), 1e-4);
 	if (shader_class == 0) {
 
 		vec3 o = (VIEW_MATRIX * vec4(origin, 1.0)).xyz;
@@ -102,7 +150,7 @@ void vertex() {
 }
 
 void fragment() {
-	vec4 tex = v_base.z < 0.0 ? vec4(1.0) : texture(base_atlas, v_base.xy + UV * v_base.zw);
+	vec4 tex = texture(base_atlas, v_uv_base);
 
 	float span = v_alpha.y - v_alpha.x;
 	float a1 = span > 0.0005 ? clamp((tex.a - v_alpha.x) / span, 0.0, 1.0) : step(v_alpha.x + 0.0005, tex.a);
@@ -122,8 +170,8 @@ void fragment() {
 	}
 	vec3 rgb = tex.rgb * COLOR.rgb;
 #ifdef FX_LIT
-	if (v_normal.z > 0.0 && debug_view != 2) {
-		NORMAL_MAP = texture(normal_atlas, v_normal.xy + UV * v_normal.zw).rgb;
+	if (v_has_normal > 0.5 && debug_view != 2) {
+		NORMAL_MAP = texture(normal_atlas, v_uv_normal).rgb;
 	}
 
 	float lit = v_light.z > 0.5 ? 0.0 : clamp(v_light.x, 0.0, 1.0);
@@ -135,7 +183,7 @@ void fragment() {
 		EMISSION = rgb;
 	} else if (debug_view == 3) {
 		ALBEDO = vec3(0.0);
-		EMISSION = v_normal.z > 0.0 ? texture(normal_atlas, v_normal.xy + UV * v_normal.zw).rgb : vec3(1.0, 0.0, 1.0);
+		EMISSION = v_has_normal > 0.5 ? texture(normal_atlas, v_uv_normal).rgb : vec3(1.0, 0.0, 1.0);
 	}
 #ifdef FX_PREMUL
 	ALBEDO *= a;

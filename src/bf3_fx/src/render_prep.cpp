@@ -75,6 +75,164 @@ struct OutputRef {
 
 }
 
+Vec4 fx_clip_scale_at(std::span<const int16_t> p_lookup, float p_age) {
+	Vec4 c{ 1.0f, 1.0f, 1.0f, 1.0f };
+	if (p_lookup.size() < ptrdiff_t(kFxClipLookupInts)) {
+		return c;
+	}
+	const float age = std::isfinite(p_age) ? p_age : 0.0f;
+	const float clamped = std::clamp(age, 0.0f, kFxClipAgeMax);
+	const float u = 32.0f * clamped;
+	const uint32_t i = std::min(uint32_t(std::floor(u)), kFxClipSamples - 2);
+	const float f = u - float(i);
+	const auto sample = [&](uint32_t p_s, uint32_t p_k) { return float(p_lookup[size_t(p_s) * 4 + p_k]); };
+	c.x = ((1.0f - f) * sample(i, 0) + f * sample(i + 1, 0)) / kFxClipDivisor;
+	c.y = ((1.0f - f) * sample(i, 1) + f * sample(i + 1, 1)) / kFxClipDivisor;
+	c.z = ((1.0f - f) * sample(i, 2) + f * sample(i + 1, 2)) / kFxClipDivisor;
+	c.w = ((1.0f - f) * sample(i, 3) + f * sample(i + 1, 3)) / kFxClipDivisor;
+	return c;
+}
+
+int16_t fx_pack_snorm16(float p_x) {
+	if (!std::isfinite(p_x)) {
+		return 0;
+	}
+	const float q = std::trunc(p_x * 65534.0f - 32767.0f);
+	if (!(q > -32768.0f)) {
+		return int16_t(-32768);
+	}
+	if (q > 32767.0f) {
+		return int16_t(32767);
+	}
+	return int16_t(q);
+}
+
+float fx_unpack_snorm16(int16_t p_q) {
+	return std::clamp(float(p_q) / 32767.0f, -1.0f, 1.0f);
+}
+
+float fx_snorm16_to_uv(int16_t p_q) {
+	return 0.5f * fx_unpack_snorm16(p_q) + 0.5f;
+}
+
+uint32_t fx_flipbook_frame(float p_frame, uint32_t p_frame_count) {
+	const uint32_t count = std::max(1u, p_frame_count);
+	if (!std::isfinite(p_frame) || p_frame <= 0.0f) {
+		return 0;
+	}
+	const double f = std::floor(double(p_frame));
+	return uint32_t(uint64_t(f) % count);
+}
+
+Vec2 fx_quad_uv_at(const Vec2 &p_rect_min, const Vec2 &p_rect_size, uint32_t p_frame_count, uint32_t p_frame_columns,
+		uint32_t p_frame, float p_a, float p_q) {
+	const uint32_t count = std::max(1u, p_frame_count);
+	const uint32_t columns = std::clamp(p_frame_columns, 1u, count);
+	const uint32_t rows = (count + columns - 1) / columns;
+	const uint32_t frame = p_frame % count;
+	const float col = float(frame % columns);
+	const float row = float(frame / columns);
+	const float page_w = p_rect_size.x / float(columns);
+	const float page_h = p_rect_size.y / float(rows);
+	return Vec2{ p_rect_min.x + page_w * (col + 0.5f * (1.0f + p_a)),
+		p_rect_min.y + page_h * (row + 0.5f * (1.0f - p_q)) };
+}
+
+FxClipUvBounds fx_clip_uv_bounds(const Vec2 &p_rect_min, const Vec2 &p_rect_size, uint32_t p_frame_count,
+		uint32_t p_frame_columns, uint32_t p_frame, const Vec4 &p_c) {
+	const uint32_t count = std::max(1u, p_frame_count);
+	const uint32_t columns = std::clamp(p_frame_columns, 1u, count);
+	const uint32_t rows = (count + columns - 1) / columns;
+	const uint32_t frame = p_frame % count;
+	const float col = float(frame % columns);
+	const float row = float(frame / columns);
+	const float page_w = p_rect_size.x / float(columns);
+	const float page_h = p_rect_size.y / float(rows);
+	const float u_base = p_rect_min.x + page_w * col;
+	const float v_base = p_rect_min.y + page_h * row;
+	return FxClipUvBounds{ u_base + page_w * 0.5f * (1.0f - p_c.z), u_base + page_w * 0.5f * (1.0f + p_c.w),
+		v_base + page_h * 0.5f * (1.0f - p_c.x), v_base + page_h * 0.5f * (1.0f + p_c.y) };
+}
+
+FxClipUvBounds fx_quantise_uv_bounds(const FxClipUvBounds &p_bounds) {
+	return FxClipUvBounds{ fx_snorm16_to_uv(fx_pack_snorm16(p_bounds.u0)),
+		fx_snorm16_to_uv(fx_pack_snorm16(p_bounds.u1)), fx_snorm16_to_uv(fx_pack_snorm16(p_bounds.v0)),
+		fx_snorm16_to_uv(fx_pack_snorm16(p_bounds.v1)) };
+}
+
+Vec2 fx_clip_corner_offset(const Vec4 &p_c, const Vec2 &p_half_size, const Vec2 &p_pivot, uint32_t p_corner) {
+	float a = 0, q = 0;
+	switch (p_corner & 3u) {
+		case 0:
+			a = -p_c.z;
+			q = p_c.x;
+			break;
+		case 1:
+			a = p_c.w;
+			q = p_c.x;
+			break;
+		case 2:
+			a = p_c.w;
+			q = -p_c.y;
+			break;
+		default:
+			a = -p_c.z;
+			q = -p_c.y;
+			break;
+	}
+	return Vec2{ (a - p_pivot.x) * p_half_size.x, (q - p_pivot.y) * p_half_size.y };
+}
+
+FxClipVertexStream fx_clip_vertex_stream(const FxClipUvRect &p_texture1, const FxClipUvRect &p_texture2,
+		uint32_t p_frame_count, uint32_t p_frame_columns, uint32_t p_frame, const Vec4 &p_c, uint32_t p_corner) {
+	const uint32_t count = std::max(1u, p_frame_count);
+	const uint32_t f0 = p_frame % count;
+	const uint32_t f1 = count > 1 ? (f0 + 1) % count : f0;
+	float a = 0, q = 0;
+	switch (p_corner & 3u) {
+		case 0:
+			a = -p_c.z;
+			q = p_c.x;
+			break;
+		case 1:
+			a = p_c.w;
+			q = p_c.x;
+			break;
+		case 2:
+			a = p_c.w;
+			q = -p_c.y;
+			break;
+		default:
+			a = -p_c.z;
+			q = -p_c.y;
+			break;
+	}
+	FxClipVertexStream out;
+	const auto fill = [&](const FxClipUvRect &p_rect, int16_t (&r_out)[4]) {
+		const Vec2 uv0 = fx_quad_uv_at(p_rect.min, p_rect.size, count, p_frame_columns, f0, a, q);
+		const Vec2 uv1 = fx_quad_uv_at(p_rect.min, p_rect.size, count, p_frame_columns, f1, a, q);
+		r_out[0] = fx_pack_snorm16(uv0.x);
+		r_out[1] = fx_pack_snorm16(uv0.y);
+		r_out[2] = fx_pack_snorm16(uv1.x);
+		r_out[3] = fx_pack_snorm16(uv1.y);
+	};
+	fill(p_texture1, out.texture1);
+	fill(p_texture2, out.texture2);
+	return out;
+}
+
+bool fx_z_occlusion_participates(const EmitterTemplateDef &p_template, bool p_enabled) {
+	return p_enabled && !p_template.z_occlusion_lookup.empty() &&
+			(p_template.flags & (kEmitterEmissive | kEmitterOpaque)) == 0;
+}
+
+float fx_z_occlusion_pixel(float p_tex_a, float p_alpha_min, float p_alpha_max, float p_exponent, float p_alpha, float p_fade) {
+	const float span = std::max(p_alpha_max - p_alpha_min, kFxZOcclusionAlphaGuard);
+	const float x = std::clamp((p_tex_a - p_alpha_min) / span, 0.0f, 1.0f);
+	const float shaped = std::pow(x, p_exponent);
+	return shaped * p_fade * p_alpha;
+}
+
 FxBatchKey fx_batch_key(const EmitterDef &p_emitter, bool p_first_person) {
 	FxBatchKey k;
 	switch (p_emitter.tmpl.emittable) {
@@ -244,6 +402,7 @@ constexpr std::array<FxBlend, kFxBlendCount> kBlendDrawOrder{ FxBlend::Opaque, F
 
 struct RenderPrep::Impl {
 	std::vector<FxInstance> instances;
+	std::vector<FxParticleUv> particle_uvs;
 	std::vector<FxBatch> batches;
 	std::vector<FxLight> lights;
 	std::vector<FxLight> candidates;
@@ -425,6 +584,7 @@ void RenderPrep::prepare(const FxWorld &p_world, const FxView &p_view, const Emi
 
 	m.batches.clear();
 	m.instances.resize(particles.size());
+	m.particle_uvs.resize(particles.size());
 	uint32_t written = 0, mesh_instances = 0, first_person = 0, excluded = 0;
 	for (size_t pass = 0; pass < kFxPassCount; ++pass) {
 		for (const FxBlend blend : kBlendDrawOrder) {
@@ -476,8 +636,12 @@ void RenderPrep::prepare(const FxWorld &p_world, const FxView &p_view, const Emi
 						}
 						p.position = fx_pivoted_position(
 								key.shader, world_aligned, drawn.params.size_pivot, p, ex, ey, view_right, view_up);
+						const uint32_t instance_index = written;
 						FxInstance &in = m.instances[written++];
 						++m.stats.instances_by_type[size_t(drawn.tmpl.emittable)];
+						const bool has_clip = drawn.clip_lookup.size() >= ptrdiff_t(kFxClipLookupInts);
+						const Vec4 clip_crop = has_clip ? fx_clip_scale_at(drawn.clip_lookup, p.age) : Vec4{ 1.0f, 1.0f, 1.0f, 1.0f };
+						const FxEmitterParams &ep = m.params[size_t(ref.output)];
 						const float c = std::cos(p.rotation), s = std::sin(p.rotation);
 						switch (key.shader) {
 							case FxShaderClass::Saq:
@@ -515,6 +679,68 @@ void RenderPrep::prepare(const FxWorld &p_world, const FxView &p_view, const Emi
 								break;
 							}
 						}
+						FxParticleUv &puv = m.particle_uvs[instance_index];
+						puv = FxParticleUv{};
+						if (key.shader != FxShaderClass::Mesh) {
+							// SOURCE: notes R21-FX-quads checker correction 1: cropped quad centre and extents on both axes.
+							if (has_clip) {
+								const float axis0 = 0.5f * (clip_crop.z + clip_crop.w);
+								const float axis1 = 0.5f * (clip_crop.x + clip_crop.y);
+								const float shift0 = 0.25f * (clip_crop.w - clip_crop.z);
+								const float shift1 = 0.25f * (clip_crop.x - clip_crop.y);
+								const float x0 = in.transform[0], y0 = in.transform[4], z0 = in.transform[8];
+								const float x1 = in.transform[1], y1 = in.transform[5], z1 = in.transform[9];
+								in.transform[0] = x0 * axis0;
+								in.transform[4] = y0 * axis0;
+								in.transform[8] = z0 * axis0;
+								in.transform[1] = x1 * axis1;
+								in.transform[5] = y1 * axis1;
+								in.transform[9] = z1 * axis1;
+								in.transform[3] += shift0 * x0 + shift1 * x1;
+								in.transform[7] += shift0 * y0 + shift1 * y1;
+								in.transform[11] += shift0 * z0 + shift1 * z1;
+							}
+							if (has_clip || key.shader == FxShaderClass::Waq) {
+								Vec2 bmin{ ep.base_rect[0], ep.base_rect[1] }, bsize{ ep.base_rect[2], ep.base_rect[3] };
+								if (bsize.x == 0.0f || bsize.y == 0.0f || bsize.x < 0.0f || bsize.y < 0.0f) {
+									bmin = Vec2{ 0, 0 };
+									bsize = Vec2{ 1, 1 };
+								}
+								const uint32_t frame = fx_flipbook_frame(p.frame, drawn.texture.frame_count);
+								const FxClipUvBounds base_bounds = fx_quantise_uv_bounds(fx_clip_uv_bounds(bmin, bsize,
+										drawn.texture.frame_count, drawn.texture.frame_columns, frame, clip_crop));
+								puv.base[0] = base_bounds.u0;
+								puv.base[1] = base_bounds.u1;
+								puv.base[2] = base_bounds.v0;
+								puv.base[3] = base_bounds.v1;
+								if (ep.normal_rect[2] > 0.0f) {
+									Vec2 nmin{ ep.normal_rect[0], ep.normal_rect[1] }, nsize{ ep.normal_rect[2], ep.normal_rect[3] };
+									if (nsize.x == 0.0f || nsize.y == 0.0f) {
+										nmin = Vec2{ 0, 0 };
+										nsize = Vec2{ 1, 1 };
+									}
+									const FxClipUvBounds normal_bounds = fx_quantise_uv_bounds(fx_clip_uv_bounds(nmin, nsize,
+											drawn.texture.frame_count, drawn.texture.frame_columns, frame, clip_crop));
+									puv.normal[0] = normal_bounds.u0;
+									puv.normal[1] = normal_bounds.u1;
+									puv.normal[2] = normal_bounds.v0;
+									puv.normal[3] = normal_bounds.v1;
+								}
+								// WHY: Saq and Daq carry the frame bounds in MODEL_MATRIX lanes their shader does not read,
+								// so their vertex path needs no per-instance texture fetch.
+								if (has_clip && key.shader == FxShaderClass::Saq) {
+									in.transform[8] = base_bounds.u0;
+									in.transform[9] = base_bounds.u1;
+									in.transform[10] = base_bounds.v0;
+									in.transform[2] = base_bounds.v1;
+								} else if (has_clip && key.shader == FxShaderClass::Daq) {
+									in.transform[1] = base_bounds.u0;
+									in.transform[4] = base_bounds.u1;
+									in.transform[8] = base_bounds.v0;
+									in.transform[9] = base_bounds.v1;
+								}
+							}
+						}
 						in.color[0] = p.color.x;
 						in.color[1] = p.color.y;
 						in.color[2] = p.color.z;
@@ -543,6 +769,7 @@ void RenderPrep::prepare(const FxWorld &p_world, const FxView &p_view, const Emi
 		}
 	}
 	m.instances.resize(written);
+	m.particle_uvs.resize(written);
 
 	const size_t keep = std::min(m.candidates.size(), kMaxFxLights);
 	auto by_priority = [](const FxLight &a, const FxLight &b) { return a.priority > b.priority; };
@@ -581,6 +808,10 @@ std::span<const FxLight> RenderPrep::lights() const {
 
 std::span<const FxEmitterParams> RenderPrep::emitter_params() const {
 	return impl_->params;
+}
+
+std::span<const FxParticleUv> RenderPrep::particle_uvs() const {
+	return impl_->particle_uvs;
 }
 
 const std::string *RenderPrep::row_mesh(uint32_t p_row) const {

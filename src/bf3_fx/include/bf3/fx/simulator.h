@@ -4,6 +4,7 @@
 #include "bf3/fx/effect_def.h"
 #include "bf3/fx/fx_types.h"
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -67,6 +68,69 @@ struct FxView {
 	Vec3 camera_position;
 	Vec3 camera_forward{ 0, 0, 1 };
 };
+
+// SOURCE: notes R21-FX-quads C8 and checker item 15: VisibleAfterDistance > 0 blocks spawning while the
+// squared camera-to-emitter distance is strictly below its square; 0 is off.
+inline bool fx_visible_after_distance_blocks(float p_visible_after_distance, const Vec3 &p_emitter, const Vec3 &p_camera) {
+	if (!(p_visible_after_distance > 0.0f)) {
+		return false;
+	}
+	const double dx = double(p_emitter.x) - double(p_camera.x);
+	const double dy = double(p_emitter.y) - double(p_camera.y);
+	const double dz = double(p_emitter.z) - double(p_camera.z);
+	const double threshold = double(p_visible_after_distance);
+	return dx * dx + dy * dy + dz * dz < threshold * threshold;
+}
+
+// SOURCE: notes R21-FX-quads checker correction 3: update-phase evaluators receive the old normalised age
+// rounded up to the next 1/30 s boundary; the stored age advances by the step.
+inline float fx_update_evaluator_age(float p_old_normalised_age, float p_lifetime) {
+	if (!(p_lifetime > 0.0f) || !std::isfinite(p_old_normalised_age)) {
+		return 0.0f;
+	}
+	const float step = 30.0f * p_lifetime;
+	return (std::floor(p_old_normalised_age * step) + 1.0f) / step;
+}
+
+// SOURCE: notes R21-FX-quads C10 and checker item 19: selector 0 is zero, 1 is one, 2 the particle's
+// normalised age, 3 the emitter's normalised age; selectors 4..13 evaluate to one.
+inline Vec4 fx_evaluator_input4(EvaluatorInput p_input, float p_particle_age, float p_emitter_age) {
+	switch (p_input) {
+		case EvaluatorInput::Zero:
+			return { 0.0f, 0.0f, 0.0f, 0.0f };
+		case EvaluatorInput::NormTime:
+			return { p_particle_age, p_particle_age, p_particle_age, p_particle_age };
+		case EvaluatorInput::EmitterNormTime:
+			return { p_emitter_age, p_emitter_age, p_emitter_age, p_emitter_age };
+		case EvaluatorInput::One:
+		default:
+			return { 1.0f, 1.0f, 1.0f, 1.0f };
+	}
+}
+
+// SOURCE: notes R21-FX-quads C10 and checker item 20: parameter modes 0..6 select x, y, z, w, (x,y,z,1),
+// w or mean(xyz); other modes give one. The EBX EmitterParameter to mode mapping is Not found.
+inline Vec4 fx_evaluator_parameter(const Vec4 &p_vector, uint8_t p_mode) {
+	switch (p_mode) {
+		case 0:
+			return { p_vector.x, p_vector.x, p_vector.x, p_vector.x };
+		case 1:
+			return { p_vector.y, p_vector.y, p_vector.y, p_vector.y };
+		case 2:
+			return { p_vector.z, p_vector.z, p_vector.z, p_vector.z };
+		case 3:
+		case 5:
+			return { p_vector.w, p_vector.w, p_vector.w, p_vector.w };
+		case 4:
+			return { p_vector.x, p_vector.y, p_vector.z, 1.0f };
+		case 6: {
+			const float mean = (p_vector.x + p_vector.y + p_vector.z) / 3.0f;
+			return { mean, mean, mean, mean };
+		}
+		default:
+			return { 1.0f, 1.0f, 1.0f, 1.0f };
+	}
+}
 
 enum class StopMode : uint8_t {
 	Stop,

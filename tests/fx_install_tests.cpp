@@ -14,6 +14,7 @@
 #include "bf3/fx/emitter_atlas.h"
 #include "bf3/fx/fx_harness.h"
 #include "bf3/fx/impact_table.h"
+#include "bf3/fx/render_prep.h"
 #include "test_scratch.h"
 #include "test_support.h"
 
@@ -347,6 +348,71 @@ TEST_CASE("check: G7 and G8 over every effect, 10 s, seed 1") {
 	CHECK(rep.determinism_compared == 1101);
 	CHECK(rep.determinism_mismatches == 0);
 	MESSAGE("check: " << rep.finite_effects << " finite, " << rep.unchecked_termination << " unchecked termination, " << rep.seconds << " s");
+}
+
+// SOURCE: notes R21-FX-quads data census and checker items 10-11, 15, 17: the smoke clip lookups, their
+// lifetimes and the one VisibleAfterDistance tracer template in the install.
+TEST_CASE("R21 data: smoke clip lookups and the tracer VisibleAfterDistance template") {
+	Session *shared = all_mp();
+	if (shared == nullptr) {
+		return;
+	}
+	Session &s = *shared;
+	std::vector<std::string> docs;
+	for (const EbxLibrary::Entry &e : s.all->entries()) {
+		if (!e.partition->instances_of("EmitterDocument").empty()) {
+			docs.emplace_back(e.name);
+		}
+	}
+	CHECK(docs.size() == 3410);
+	bool found_40mm = false, found_tank = false, found_tracer = false;
+	for (const std::string &name : docs) {
+		const std::string lower = to_lower_ascii(name);
+		const bool is_40 = lower.find("em_40mm_smokeburst") != std::string::npos;
+		const bool is_tank = lower.find("em_tanksmokescreen") != std::string::npos && lower.find("smoke") != std::string::npos;
+		const bool is_tracer = lower.find("em_tracer_generic_tracer_smoke") != std::string::npos;
+		if (!is_40 && !is_tank && !is_tracer) {
+			continue;
+		}
+		CompileContext ctx;
+		ctx.db = s.all.get();
+		const Result<std::vector<EmitterDef>> ems = compile_emitter(name, ctx);
+		REQUIRE_MESSAGE(ems.ok(), (ems.ok() ? std::string() : name + ": " + ems.error().message));
+		for (const EmitterDef &em : *ems) {
+			if (is_40 || is_tank) {
+				REQUIRE(em.clip_lookup.size() == kFxClipLookupInts);
+				for (size_t k = 0; k < 4; ++k) {
+					CHECK(em.clip_lookup[k] == 32767);
+					CHECK(em.clip_lookup[32 * 4 + k] == (k == 1 ? 31487 : (k == 0 || k == 2) ? 32511 : 32255));
+					for (size_t sample = 1; sample <= 31; ++sample) {
+						const int16_t want = (k == 0 || k == 2) ? 32511 : (k == 1) ? 31743 : 32255;
+						CHECK(em.clip_lookup[sample * 4 + k] == want);
+					}
+				}
+				CHECK(em.params.particle_lifetime == doctest::Approx(is_40 ? 20.0f : 8.0f));
+				CHECK(em.tmpl.emittable == EmittableType::ScreenAlignedQuad);
+				CHECK(em.tmpl.z_occlusion_lookup.empty());
+				CHECK(em.tmpl.visible_after_distance == 0.0f);
+				CHECK(em.tmpl.max_spawn_distance == 0.0f);
+				CHECK(em.tmpl.min_screen_area == doctest::Approx(1.0f));
+				if (is_40) {
+					found_40mm = true;
+				}
+				if (is_tank) {
+					found_tank = true;
+				}
+			}
+			if (is_tracer) {
+				CHECK(em.tmpl.visible_after_distance == doctest::Approx(1.0f));
+				CHECK(em.tmpl.max_spawn_distance == 0.0f);
+				CHECK(em.tmpl.emittable == EmittableType::DirectionAlignedQuad);
+				found_tracer = true;
+			}
+		}
+	}
+	CHECK(found_40mm);
+	CHECK(found_tank);
+	CHECK(found_tracer);
 }
 
 TEST_CASE("install unchanged: G11") {

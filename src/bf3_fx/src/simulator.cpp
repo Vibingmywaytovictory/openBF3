@@ -84,8 +84,8 @@ inline float draw(uint64_t p_seed, uint32_t p_serial, uint32_t p_slot, uint32_t 
 	return fx_unit(fx_key(p_seed, p_serial, p_slot, p_lane));
 }
 
-// STAND-IN: an evaluator's EmitterParameter is ignored, as if None; EffectStart::params is never read.
-// Settle: build the game-fed emitter parameters.
+// STAND-IN: the EBX EmitterParameter to parameter-mode mapping and the gameplay fill of the component's
+// parameter vector are Not found (notes R21-FX-quads Q7); evaluators run with no parameter. Settle: both.
 Vec4 eval_one(const EmitterDef &p_e, const EvaluatorDef &p_ev, uint32_t p_slot, float p_input, uint64_t p_seed, uint32_t p_serial,
 		const Vec4 &p_defaults) {
 	switch (p_ev.type) {
@@ -851,20 +851,8 @@ struct FxWorld::Impl {
 		return eval_one(p_e, p_e.evaluators[size_t(slot.evaluator)], uint32_t(p_type), p_input, p_seed, p_serial, slot.default_values);
 	}
 
-	// INFERRED: EfNormTime is age over life, EfEmitterNormTime emitter age over Lifetime and EfVelocity the speed in m/s
-	// (research gap-r2 2.1). Settle: a note on EvaluatorInput.
-	static float input_of(EvaluatorInput p_input, float p_t, float p_te, float p_speed) {
-		switch (p_input) {
-			case EvaluatorInput::NormTime:
-				return p_t;
-			case EvaluatorInput::EmitterNormTime:
-				return p_te;
-			case EvaluatorInput::One:
-				return 1.0f;
-			case EvaluatorInput::Velocity:
-				return p_speed;
-		}
-		return p_t;
+	static float input_of(EvaluatorInput p_input, float p_t, float p_te) {
+		return fx_evaluator_input4(p_input, p_t, p_te).x;
 	}
 
 	void plan(uint32_t p_id, float p_dt, uint32_t &r_budget, uint32_t &r_offset, uint32_t &r_light_offset) {
@@ -927,8 +915,9 @@ struct FxWorld::Impl {
 
 		double due = 0;
 		const bool window_open = !inst.stopped && (t.lifetime <= 0 || inst.e_age < t.lifetime);
-		if (window_open && e.has(ProcessorType::SpawnRate)) {
-			const Vec4 v = slot_value(e, ProcessorType::SpawnRate, input_of(e.slot(ProcessorType::SpawnRate).input, 0, te_before, 0), inst.seed, 0);
+		const bool spawn_blocked = fx_visible_after_distance_blocks(t.visible_after_distance, inst.transform.trans, view.camera_position);
+		if (window_open && !spawn_blocked && e.has(ProcessorType::SpawnRate)) {
+			const Vec4 v = slot_value(e, ProcessorType::SpawnRate, input_of(e.slot(ProcessorType::SpawnRate).input, 0, te_before), inst.seed, 0);
 			const float rate = std::fmax(0.0f, e.params.spawn_rate * v.x);
 			// INFERRED: DistributeOverTime false spawns floor(1 + rate x Lifetime) at the window start; a continuous emitter keeps
 			// the rate (research gap-r2 2.1). Settle: a note on SpawnRateData.DistributeOverTime.
@@ -1033,6 +1022,7 @@ struct FxWorld::Impl {
 		std::array<float, kChunk> dt;
 		std::array<uint8_t, kChunk> dead;
 		std::array<float, kChunk> tn;
+		std::array<float, kChunk> tq;
 		OutputValues ov;
 		for (uint32_t c0 = 0; c0 < total; c0 += uint32_t(kChunk)) {
 			const uint32_t n = std::min<uint32_t>(uint32_t(kChunk), total - c0);
@@ -1052,7 +1042,7 @@ struct FxWorld::Impl {
 				}
 				dead[i] = 0;
 			}
-			update_chunk(e, inst, r_it, dst, base + c0, n, dt.data(), dead.data(), tn.data(), local);
+			update_chunk(e, inst, r_it, dst, base + c0, n, dt.data(), dead.data(), tn.data(), tq.data(), local);
 
 			output_values(e, inst, r_it, dst, base + c0, n, tn.data(), ov);
 			for (uint32_t i = 0; i < n; ++i) {
@@ -1080,7 +1070,7 @@ struct FxWorld::Impl {
 		const uint64_t seed = p_inst.seed;
 		const float te = p_it.te_spawn;
 		const auto value = [&](ProcessorType p_type) {
-			return slot_value(p_e, p_type, input_of(p_e.slot(p_type).input, 0.0f, te, 0.0f), seed, serial);
+			return slot_value(p_e, p_type, input_of(p_e.slot(p_type).input, 0.0f, te), seed, serial);
 		};
 		const ProcessorParams &pp = p_e.params;
 		Vec3 pos{};
@@ -1187,10 +1177,10 @@ struct FxWorld::Impl {
 			return;
 		}
 		const EvaluatorDef &ev = p_e.evaluators[size_t(slot.evaluator)];
-		const bool per_particle_input = slot.input == EvaluatorInput::NormTime || slot.input == EvaluatorInput::Velocity;
+		const bool per_particle_input = slot.input == EvaluatorInput::NormTime;
 		if (!per_particle_input && !draws(ev.type)) {
 			r_v.constant = true;
-			r_v.c = eval_one(p_e, ev, uint32_t(p_type), input_of(slot.input, 0, p_it.te, 0), p_inst.seed, 0, slot.default_values);
+			r_v.c = eval_one(p_e, ev, uint32_t(p_type), input_of(slot.input, 0, p_it.te), p_inst.seed, 0, slot.default_values);
 			return;
 		}
 		r_v.constant = false;
@@ -1222,11 +1212,7 @@ struct FxWorld::Impl {
 		}
 		for (uint32_t i = 0; i < p_n; ++i) {
 			const uint32_t k = p_at + i;
-			float speed = 0;
-			if (slot.input == EvaluatorInput::Velocity) {
-				speed = std::sqrt(p_s.f[kVx][k] * p_s.f[kVx][k] + p_s.f[kVy][k] * p_s.f[kVy][k] + p_s.f[kVz][k] * p_s.f[kVz][k]);
-			}
-			const Vec4 v = eval_one(p_e, ev, uint32_t(p_type), input_of(slot.input, p_t[i], p_it.te, speed), p_inst.seed, p_s.serial[k], slot.default_values);
+			const Vec4 v = eval_one(p_e, ev, uint32_t(p_type), input_of(slot.input, p_t[i], p_it.te), p_inst.seed, p_s.serial[k], slot.default_values);
 			r_v.x[i] = v.x;
 			r_v.y[i] = v.y;
 			r_v.z[i] = v.z;
@@ -1234,7 +1220,7 @@ struct FxWorld::Impl {
 	}
 
 	void update_chunk(const EmitterDef &p_e, const EmitterInstance &p_inst, const Item &p_it, Soa &r_s, uint32_t p_at, uint32_t p_n, const float *p_dt,
-			uint8_t *r_dead, float *r_t, bool p_local) {
+			uint8_t *r_dead, float *r_t, float *r_tq, bool p_local) {
 		const ProcessorParams &pp = p_e.params;
 		float *px = r_s.f[kPx].data() + p_at;
 		float *py = r_s.f[kPy].data() + p_at;
@@ -1245,6 +1231,7 @@ struct FxWorld::Impl {
 		float *age = r_s.f[kAge].data() + p_at;
 		const float *life = r_s.f[kLife].data() + p_at;
 		float *t = r_t;
+		const float *tu = r_tq;
 		Values v;
 
 		const bool has_age = p_e.has(ProcessorType::UpdateAge);
@@ -1254,9 +1241,13 @@ struct FxWorld::Impl {
 			if (life[i] > 0) {
 				const float tt = age[i] / life[i];
 				t[i] = tt < 1.0f ? tt : 1.0f;
+				// SOURCE: notes R21-FX-quads checker correction 3: update evaluators get the old age rounded up to the
+				// next 1/30 s boundary; the render builder gets the exact stored age (t).
+				r_tq[i] = fx_update_evaluator_age(before / life[i], life[i]);
 				r_dead[i] = tt >= 1.0f ? 1 : 0;
 			} else {
 				t[i] = 0.0f;
+				r_tq[i] = 0.0f;
 				r_dead[i] = (has_age && before > 0) ? 1 : 0;
 			}
 		}
@@ -1269,7 +1260,7 @@ struct FxWorld::Impl {
 		}
 
 		if (p_e.has(ProcessorType::AirResistance)) {
-			values(p_e, ProcessorType::AirResistance, p_it, p_inst, r_s, p_at, p_n, t, false, v);
+			values(p_e, ProcessorType::AirResistance, p_it, p_inst, r_s, p_at, p_n, tu, false, v);
 			// INFERRED: drag scales the velocity by exp(-DragFactor x value x dt). Settle: a note on AirResistanceData.
 			const float f_full = v.constant ? std::exp(-(pp.drag * v.c.x) * p_it.dt_e) : 0.0f;
 			for (uint32_t i = 0; i < p_n; ++i) {
@@ -1282,7 +1273,7 @@ struct FxWorld::Impl {
 		}
 
 		if (p_e.has(ProcessorType::Gravity)) {
-			values(p_e, ProcessorType::Gravity, p_it, p_inst, r_s, p_at, p_n, t, false, v);
+			values(p_e, ProcessorType::Gravity, p_it, p_inst, r_s, p_at, p_n, tu, false, v);
 			// INFERRED: a positive GravityData.Gravity pulls along world -y, local-space emitters too. Settle: a note on GravityData.
 			const Vec3 down = p_local ? unrotate(p_inst.transform, Vec3{ 0, -1, 0 }) : Vec3{ 0, -1, 0 };
 			for (uint32_t i = 0; i < p_n; ++i) {
@@ -1294,7 +1285,7 @@ struct FxWorld::Impl {
 		}
 
 		if (p_e.has(ProcessorType::LocalForce)) {
-			values(p_e, ProcessorType::LocalForce, p_it, p_inst, r_s, p_at, p_n, t, true, v);
+			values(p_e, ProcessorType::LocalForce, p_it, p_inst, r_s, p_at, p_n, tu, true, v);
 			// INFERRED: LocalForce is an acceleration in the emitter's frame. Settle: a note on LocalForceData.
 			const Vec3 &f = pp.local_force;
 			for (uint32_t i = 0; i < p_n; ++i) {
@@ -1307,7 +1298,7 @@ struct FxWorld::Impl {
 		}
 
 		if (p_e.has(ProcessorType::Turbulance) && pp.turbulence != 0) {
-			values(p_e, ProcessorType::Turbulance, p_it, p_inst, r_s, p_at, p_n, t, false, v);
+			values(p_e, ProcessorType::Turbulance, p_it, p_inst, r_s, p_at, p_n, tu, false, v);
 			// STAND-IN: turbulence is a per-particle unit vector of value noise, linear between knots, times Intensity (research
 			// gap-r2 10 leaves the noise open). Settle: a note on TurbulanceData.
 			const uint32_t *serial = r_s.serial.data() + p_at;
@@ -1339,7 +1330,7 @@ struct FxWorld::Impl {
 			}
 		}
 		if (p_e.has(ProcessorType::UpdateRotation)) {
-			values(p_e, ProcessorType::UpdateRotation, p_it, p_inst, r_s, p_at, p_n, t, false, v);
+			values(p_e, ProcessorType::UpdateRotation, p_it, p_inst, r_s, p_at, p_n, tu, false, v);
 			float *rot = r_s.f[kRot].data() + p_at;
 			const float *rspd = r_s.f[kRspd].data() + p_at;
 			for (uint32_t i = 0; i < p_n; ++i) {
@@ -1347,7 +1338,7 @@ struct FxWorld::Impl {
 			}
 		}
 		if (p_e.has(ProcessorType::UpdateTextureCoords)) {
-			values(p_e, ProcessorType::UpdateTextureCoords, p_it, p_inst, r_s, p_at, p_n, t, false, v);
+			values(p_e, ProcessorType::UpdateTextureCoords, p_it, p_inst, r_s, p_at, p_n, tu, false, v);
 			// INFERRED: the flipbook advances by the spawn frame rate times the slot's value per second and wraps.
 			// Settle: a note on UpdateTextureCoordsData.
 			float *frame = r_s.f[kFrame].data() + p_at;

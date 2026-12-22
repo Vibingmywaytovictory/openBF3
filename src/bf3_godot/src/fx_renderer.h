@@ -35,6 +35,8 @@ inline constexpr float kFxEmissiveScale = 0.125f;
 // Settle: retail footage of an impact light against a level lamp.
 inline constexpr float kFxLightEnergyScale = 1.0f;
 inline constexpr int32_t kFxParamsRowsPerLine = 64;
+inline constexpr int32_t kFxUvParticlesPerRow = 1024;
+inline constexpr int32_t kFxUvImageWidth = kFxUvParticlesPerRow * 2;
 
 struct FxRendererStats {
 	uint32_t drawn_instances = 0;
@@ -45,6 +47,7 @@ struct FxRendererStats {
 	double prepare_ms = 0;
 	double upload_ms = 0;
 	uint64_t params_uploads = 0;
+	uint64_t uv_uploads = 0;
 	uint64_t reallocations = 0;
 	bool atlas_ok = false;
 	uint32_t atlas_mips_base = 0, atlas_mips_normal = 0;
@@ -102,6 +105,7 @@ private:
 	bool ensure_resources();
 	void run_chunk(uint32_t p_index);
 	void upload_params();
+	void upload_particle_uvs();
 
 	bf3::fx::RenderPrep prep_;
 	std::array<Batch, bf3::fx::kMaxFxBatches> batches_{};
@@ -115,6 +119,11 @@ private:
 	std::vector<float> params_staging_;
 	std::vector<float> params_uploaded_;
 	int32_t params_lines_ = 0;
+	godot::Ref<godot::ImageTexture> uv_tex_;
+	std::vector<float> uv_staging_;
+	std::vector<float> uv_uploaded_;
+	int32_t uv_rows_ = 0;
+	std::array<uint32_t, bf3::fx::kMaxFxBatches> uv_bases_{};
 	bool resources_ = false;
 	bool soft_ = true;
 	int debug_view_ = 0;

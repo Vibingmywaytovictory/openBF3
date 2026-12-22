@@ -201,6 +201,14 @@ bool Bf3FxRenderer::ensure_resources() {
 	zeros.resize(int64_t(params_staging_.size() * sizeof(float)));
 	std::memset(zeros.ptrw(), 0, size_t(zeros.size()));
 	params_tex_ = ImageTexture::create_from_image(Image::create_from_data(kFxParamsRowsPerLine * 4, 1, false, Image::FORMAT_RGBAF, zeros));
+	uv_rows_ = 1;
+	uv_staging_.assign(size_t(kFxUvParticlesPerRow) * 8, 0.0f);
+	uv_uploaded_ = uv_staging_;
+	PackedByteArray uv_zeros;
+	uv_zeros.resize(int64_t(uv_staging_.size() * sizeof(float)));
+	std::memset(uv_zeros.ptrw(), 0, size_t(uv_zeros.size()));
+	uv_tex_ = ImageTexture::create_from_image(
+			Image::create_from_data(kFxUvImageWidth, 1, false, Image::FORMAT_RGBAF, uv_zeros));
 	for (size_t i = 0; i < fx::kMaxFxBatches; ++i) {
 		const fx::FxBatchKey key = fx::fx_batch_key_at(i);
 		Batch &b = batches_[i];
@@ -218,6 +226,7 @@ bool Bf3FxRenderer::ensure_resources() {
 		b.material->set_shader_parameter("base_atlas", base_atlas_);
 		b.material->set_shader_parameter("normal_atlas", normal_atlas_);
 		b.material->set_shader_parameter("fx_params", params_tex_);
+		b.material->set_shader_parameter("fx_particle_uvs", uv_tex_);
 		b.multimesh = rs->multimesh_create();
 		rs->multimesh_set_mesh(b.multimesh, quad_mesh_->get_rid());
 		b.capacity = kFxMinCapacity;
@@ -275,6 +284,8 @@ void Bf3FxRenderer::clear() {
 	lights_ = {};
 	quad_mesh_.unref();
 	params_tex_.unref();
+	uv_tex_.unref();
+	uv_rows_ = 0;
 	resources_ = false;
 }
 
@@ -339,6 +350,62 @@ void Bf3FxRenderer::upload_params() {
 	++stats_.params_uploads;
 }
 
+void Bf3FxRenderer::upload_particle_uvs() {
+	uv_bases_.fill(0);
+	const std::span<const fx::FxBatch> batches = prep_.batches();
+	const std::span<const fx::FxParticleUv> uvs = prep_.particle_uvs();
+	size_t total = 0;
+	for (const fx::FxBatch &b : batches) {
+		if (b.key.shader == fx::FxShaderClass::Waq) {
+			total += b.instance_count;
+		}
+	}
+	if (total == 0) {
+		return;
+	}
+	const int32_t rows = std::max<int32_t>(1, int32_t((total + size_t(kFxUvParticlesPerRow) - 1) / size_t(kFxUvParticlesPerRow)));
+	int32_t cap_rows = 1;
+	while (cap_rows < rows) {
+		cap_rows <<= 1;
+	}
+	const size_t floats = size_t(cap_rows) * size_t(kFxUvParticlesPerRow) * 8;
+	uv_staging_.assign(floats, 0.0f);
+	size_t at = 0;
+	for (const fx::FxBatch &b : batches) {
+		if (b.key.shader != fx::FxShaderClass::Waq) {
+			continue;
+		}
+		uv_bases_[fx::fx_batch_index(b.key)] = uint32_t(at);
+		for (uint32_t k = 0; k < b.instance_count && size_t(b.first_instance) + k < uvs.size(); ++k) {
+			const size_t row = at / size_t(kFxUvParticlesPerRow);
+			const size_t col = at % size_t(kFxUvParticlesPerRow);
+			float *dst = uv_staging_.data() + (row * size_t(kFxUvParticlesPerRow) + col) * 8;
+			const fx::FxParticleUv &uv = uvs[size_t(b.first_instance) + k];
+			std::memcpy(dst, uv.base, 4 * sizeof(float));
+			std::memcpy(dst + 4, uv.normal, 4 * sizeof(float));
+			++at;
+		}
+	}
+	if (cap_rows == uv_rows_ && uv_staging_ == uv_uploaded_) {
+		return;
+	}
+	PackedByteArray bytes;
+	bytes.resize(int64_t(floats * sizeof(float)));
+	std::memcpy(bytes.ptrw(), uv_staging_.data(), floats * sizeof(float));
+	const Ref<Image> image = Image::create_from_data(kFxUvImageWidth, cap_rows, false, Image::FORMAT_RGBAF, bytes);
+	if (cap_rows == uv_rows_ && uv_tex_.is_valid()) {
+		uv_tex_->update(image);
+	} else {
+		uv_tex_ = ImageTexture::create_from_image(image);
+		for (Batch &b : batches_) {
+			b.material->set_shader_parameter("fx_particle_uvs", uv_tex_);
+		}
+		uv_rows_ = cap_rows;
+	}
+	uv_uploaded_ = uv_staging_;
+	++stats_.uv_uploads;
+}
+
 void Bf3FxRenderer::draw(const fx::FxWorld &p_world, const fx::FxView &p_view, const fx::EmitterAtlas &p_atlas) {
 	if (!ensure_resources()) {
 		return;
@@ -349,6 +416,7 @@ void Bf3FxRenderer::draw(const fx::FxWorld &p_world, const fx::FxView &p_view, c
 	t0 = std::chrono::steady_clock::now();
 	RenderingServer *rs = RenderingServer::get_singleton();
 	upload_params();
+	upload_particle_uvs();
 	std::array<const fx::FxBatch *, fx::kMaxFxBatches> by_index{};
 	for (const fx::FxBatch &b : prep_.batches()) {
 		by_index[fx::fx_batch_index(b.key)] = &b;
@@ -377,6 +445,7 @@ void Bf3FxRenderer::draw(const fx::FxWorld &p_world, const fx::FxView &p_view, c
 		}
 		static_assert(sizeof(fx::FxInstance) == 20 * sizeof(float));
 		std::memcpy(b.buffer.ptrw(), inst.data() + src->first_instance, size_t(n) * sizeof(fx::FxInstance));
+		b.material->set_shader_parameter("fx_instance_base", int(uv_bases_[i]));
 		rs->multimesh_set_buffer(b.multimesh, b.buffer);
 		rs->multimesh_set_visible_instances(b.multimesh, int32_t(n));
 		const Vector3 lo(src->aabb_min.x, src->aabb_min.y, src->aabb_min.z);

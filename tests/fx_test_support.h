@@ -85,7 +85,11 @@ inline const std::vector<Type> &type_lib() {
 		t.push_back({ "Vec3", { { "x", 'f' }, { "y", 'f' }, { "z", 'f' } }, true });
 		t.push_back({ "Vec4", { { "x", 'f' }, { "y", 'f' }, { "z", 'f' }, { "w", 'f' } }, true });
 		t.push_back({ "LinearTransform", { { "right", 'S', "Vec3" }, { "up", 'S', "Vec3" }, { "forward", 'S', "Vec3" }, { "trans", 'S', "Vec3" } }, true });
-		t.push_back({ "EvaluatorInputEnum", { { "EfNormTime" }, { "EfEmitterNormTime" }, { "EfOne" }, { "EfVelocity" } }, false, {}, true });
+		t.push_back({ "EvaluatorInputEnum",
+				{ { "EfNormTime" }, { "EfEmitterNormTime" }, { "EfOne" }, { "EfVelocity" }, { "EfZero" }, { "EfSpawnAnimationSpeed" },
+						{ "EfSpawnAnimationFrameIndex" }, { "EfParameters" }, { "EfRotation" }, { "EfSpeed" }, { "EfUserDefined" },
+						{ "EfConstantFloat" }, { "EfConstantVec" }, { "EfNone" } },
+				false, {}, true });
 		t.push_back({ "EmitterParameterEnum",
 				{ { "EmitterParameterNone" }, { "EmitterParameterDistance" }, { "EmitterParameterVec" }, { "EmitterParameterVecAverage" },
 						{ "EmitterParameter1" }, { "EmitterParameter2" }, { "EmitterParameter3" }, { "EmitterParameterBogus" } },

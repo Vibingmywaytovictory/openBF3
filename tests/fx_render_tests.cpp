@@ -15,6 +15,7 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -723,5 +724,196 @@ TEST_CASE("fx draw: the size pivot puts the particle at that point of the quad, 
 			FxShaderClass::Waq, true, { 0.5f, 0 }, p, { 1, 0, 0 }, { 0, 1, 0 }, axes.right, axes.up);
 	CHECK(flat.x == doctest::Approx(9.5f));
 	CHECK(flat.y == doctest::Approx(20.0f));
+}
+
+// SOURCE: notes R21-FX-quads C2-C3 and checker correction 1: the clip lookup crops the quad on its two axes.
+TEST_CASE("prepare: clip scale crops the quad positions with the lookup crop") {
+	const EmitterAtlas atlas = make_atlas();
+	FxWorld w;
+	EmitterDef e = burst("clip", 1);
+	e.params.particle_lifetime = 1.0f;
+	e.clip_lookup.assign(kFxClipLookupInts, 0);
+	for (size_t s = 0; s < kFxClipSamples; ++s) {
+		e.clip_lookup[s * 4 + 0] = 32511;
+		e.clip_lookup[s * 4 + 1] = 31743;
+		e.clip_lookup[s * 4 + 2] = 32511;
+		e.clip_lookup[s * 4 + 3] = 32255;
+	}
+	REQUIRE(w.start(fxt::effect_def("clip", { e }), at(0, 0, 5)).ok());
+	fx_step_frame(w, 1.0f / 60.0f);
+	REQUIRE(w.particles().size() == 1);
+	RenderPrep prep;
+	prep.prepare(w, view_along_z(), atlas);
+	REQUIRE(prep.instances().size() == 1);
+	const ParticleVertex &p = w.particles()[0];
+	const FxInstance &in = prep.instances()[0];
+	const float c0 = 32511.0f / 32768.0f, c1 = 31743.0f / 32768.0f;
+	const float c2 = 32511.0f / 32768.0f, c3 = 32255.0f / 32768.0f;
+	CHECK(in.transform[0] == doctest::Approx(p.size.x * std::cos(p.rotation) * 0.5f * (c2 + c3)));
+	CHECK(in.transform[4] == doctest::Approx(p.size.x * std::sin(p.rotation) * 0.5f * (c2 + c3)));
+	CHECK(in.transform[1] == doctest::Approx(-p.size.y * std::sin(p.rotation) * 0.5f * (c0 + c1)));
+	CHECK(in.transform[5] == doctest::Approx(p.size.y * std::cos(p.rotation) * 0.5f * (c0 + c1)));
+	const float shift_x = 0.25f * (c3 - c2) * p.size.x * std::cos(p.rotation) +
+			0.25f * (c0 - c1) * (-p.size.y * std::sin(p.rotation));
+	CHECK(in.transform[3] == doctest::Approx(p.position.x + shift_x));
+	const FxClipUvBounds raw = fx_clip_uv_bounds({ 0.25f, 0.5f }, { 0.25f, 0.25f }, 8, 4, 0, Vec4{ c0, c1, c2, c3 });
+	const FxClipUvBounds qb = fx_quantise_uv_bounds(raw);
+	REQUIRE(prep.particle_uvs().size() == 1);
+	CHECK(prep.particle_uvs()[0].base[0] == doctest::Approx(qb.u0));
+	CHECK(prep.particle_uvs()[0].base[1] == doctest::Approx(qb.u1));
+	CHECK(prep.particle_uvs()[0].base[2] == doctest::Approx(qb.v0));
+	CHECK(prep.particle_uvs()[0].base[3] == doctest::Approx(qb.v1));
+}
+
+namespace {
+
+std::vector<int16_t> smoke_lookup() {
+	std::vector<int16_t> table(kFxClipLookupInts, 0);
+	for (size_t s = 0; s < kFxClipSamples; ++s) {
+		const int16_t values[4] = { 32511, s == 32 ? int16_t(31487) : int16_t(31743), 32511, 32255 };
+		for (size_t k = 0; k < 4; ++k) {
+			table[s * 4 + k] = s == 0 ? int16_t(32767) : values[k];
+		}
+	}
+	return table;
+}
+
+}
+
+// SOURCE: notes R21-FX-quads test vectors TV1-TV4 and checker items 1-2, 6, 11-12.
+TEST_CASE("clip scale: TV1-TV4 interpolation, bounds, clamp, quantisation and crop corners") {
+	const std::vector<int16_t> smoke = smoke_lookup();
+	const Vec4 c1 = fx_clip_scale_at(smoke, 0.5f);
+	CHECK(c1.x == doctest::Approx(32511.0f / 32768.0f));
+	CHECK(c1.y == doctest::Approx(31743.0f / 32768.0f));
+	CHECK(c1.z == doctest::Approx(32511.0f / 32768.0f));
+	CHECK(c1.w == doctest::Approx(32255.0f / 32768.0f));
+	const FxClipUvBounds b1 = fx_clip_uv_bounds({ 0, 0 }, { 1, 1 }, 1, 1, 0, c1);
+	CHECK(b1.u0 == doctest::Approx(0.003921f).epsilon(1e-4));
+	CHECK(b1.u1 == doctest::Approx(0.992172f).epsilon(1e-4));
+	CHECK(b1.v0 == doctest::Approx(0.003921f).epsilon(1e-4));
+	CHECK(b1.v1 == doctest::Approx(0.984360f).epsilon(1e-4));
+
+	const Vec4 c2 = fx_clip_scale_at(smoke, 0.999f);
+	CHECK(c2.x == doctest::Approx(0.992157f).epsilon(1e-4));
+	CHECK(c2.y == doctest::Approx(0.961157f).epsilon(1e-4));
+	CHECK(c2.z == doctest::Approx(0.992157f).epsilon(1e-4));
+	CHECK(c2.w == doctest::Approx(0.984344f).epsilon(1e-4));
+	const FxClipUvBounds b2 = fx_clip_uv_bounds({ 0, 0 }, { 1, 1 }, 1, 1, 0, c2);
+	CHECK(b2.u0 == doctest::Approx(0.003921f).epsilon(1e-4));
+	CHECK(b2.u1 == doctest::Approx(0.992172f).epsilon(1e-4));
+	CHECK(b2.v1 == doctest::Approx(0.980579f).epsilon(1e-4));
+	CHECK(fx_clip_scale_at(smoke, 2.0f) == c2);
+	CHECK(fx_clip_scale_at(smoke, -1.0f).x == doctest::Approx(32767.0f / 32768.0f));
+	CHECK((1.0f - 31487.0f / 32768.0f) * 0.5f == doctest::Approx(0.0195465f).epsilon(1e-3));
+
+	const Vec4 c3 = fx_clip_scale_at(smoke, 0.0f);
+	CHECK(c3.x == doctest::Approx(32767.0f / 32768.0f));
+	const FxClipUvBounds b3 = fx_clip_uv_bounds({ 0, 0 }, { 1, 1 }, 1, 1, 0, c3);
+	CHECK(b3.u0 == doctest::Approx(1.5259e-5f).epsilon(1e-3));
+	CHECK(b3.u1 == doctest::Approx(0.9999847f).epsilon(1e-5));
+	const Vec4 absent = fx_clip_scale_at(std::span<const int16_t>{}, 0.5f);
+	CHECK(absent == Vec4{ 1, 1, 1, 1 });
+	const FxClipUvBounds whole = fx_clip_uv_bounds({ 0, 0 }, { 1, 1 }, 1, 1, 0, absent);
+	CHECK(whole.u0 == 0.0f);
+	CHECK(whole.u1 == 1.0f);
+	CHECK(whole.v0 == 0.0f);
+	CHECK(whole.v1 == 1.0f);
+
+	std::vector<int16_t> paper(kFxClipLookupInts, 0);
+	for (size_t s = 0; s < kFxClipSamples; ++s) {
+		paper[s * 4 + 0] = 27775;
+		paper[s * 4 + 1] = 27775;
+		paper[s * 4 + 2] = 32255;
+		paper[s * 4 + 3] = 32255;
+	}
+	const Vec4 cp = fx_clip_scale_at(paper, 1.0f / 32.0f);
+	const FxClipUvBounds bp = fx_clip_uv_bounds({ 0, 0 }, { 1, 1 }, 1, 1, 0, cp);
+	CHECK(bp.u0 == doctest::Approx(0.007828f).epsilon(1e-4));
+	CHECK(bp.u1 == doctest::Approx(0.992172f).epsilon(1e-4));
+	CHECK(bp.v0 == doctest::Approx(0.076187f).epsilon(1e-4));
+	CHECK(bp.v1 == doctest::Approx(0.923813f).epsilon(1e-4));
+
+	CHECK(fx_pack_snorm16(0.5f) == 0);
+	CHECK(fx_pack_snorm16(0.0f) == -32767);
+	CHECK(fx_pack_snorm16(1.0f) == 32767);
+	CHECK(fx_pack_snorm16(-2.0f) == -32768);
+	CHECK(fx_pack_snorm16(2.0f) == 32767);
+	CHECK(fx_unpack_snorm16(32767) == 1.0f);
+	CHECK(fx_unpack_snorm16(-32767) == -1.0f);
+	CHECK(fx_snorm16_to_uv(fx_pack_snorm16(0.25f)) == doctest::Approx(0.25f).epsilon(1e-4));
+
+	const Vec4 cs{ 0.8f, 0.6f, 0.9f, 0.7f };
+	const Vec2 half{ 2, 3 }, pivot{ 0.5f, -0.25f };
+	const Vec2 k0 = fx_clip_corner_offset(cs, half, pivot, 0);
+	const Vec2 k1 = fx_clip_corner_offset(cs, half, pivot, 1);
+	const Vec2 k2 = fx_clip_corner_offset(cs, half, pivot, 2);
+	const Vec2 k3 = fx_clip_corner_offset(cs, half, pivot, 3);
+	CHECK(k0.x == doctest::Approx(-2.8f));
+	CHECK(k0.y == doctest::Approx(3.15f));
+	CHECK(k1.x == doctest::Approx(0.4f));
+	CHECK(k1.y == doctest::Approx(3.15f));
+	CHECK(k2.x == doctest::Approx(0.4f));
+	CHECK(k2.y == doctest::Approx(-1.05f));
+	CHECK(k3.x == doctest::Approx(-2.8f));
+	CHECK(k3.y == doctest::Approx(-1.05f));
+	const FxClipUvBounds bc = fx_clip_uv_bounds({ 0, 0 }, { 1, 1 }, 1, 1, 0, cs);
+	CHECK(bc.u0 == doctest::Approx(0.05f));
+	CHECK(bc.u1 == doctest::Approx(0.85f));
+	CHECK(bc.v0 == doctest::Approx(0.1f));
+	CHECK(bc.v1 == doctest::Approx(0.8f));
+}
+
+// SOURCE: notes R21-FX-quads checker correction 2: v2.xy is texture 1 at frame f, v2.zw at f + 1,
+// and the second texture rect is a separate short4.
+TEST_CASE("clip stream: texture1 and texture2 rects pack frame f and f + 1 as SNORM16") {
+	const FxClipUvRect t1{ { 0, 0 }, { 1, 1 } };
+	const FxClipUvRect t2{ { 0.25f, 0.5f }, { 0.25f, 0.25f } };
+	const Vec4 one{ 1, 1, 1, 1 };
+	const FxClipVertexStream s0 = fx_clip_vertex_stream(t1, t2, 8, 4, 0, one, 0);
+	CHECK(s0.texture1[0] == fx_pack_snorm16(0.0f));
+	CHECK(s0.texture1[1] == fx_pack_snorm16(0.0f));
+	CHECK(s0.texture1[2] == fx_pack_snorm16(0.25f));
+	CHECK(s0.texture1[3] == fx_pack_snorm16(0.0f));
+	CHECK(s0.texture2[0] == fx_pack_snorm16(0.25f));
+	CHECK(s0.texture2[1] == fx_pack_snorm16(0.5f));
+	CHECK(s0.texture2[2] == fx_pack_snorm16(0.3125f));
+	CHECK(s0.texture2[3] == fx_pack_snorm16(0.5f));
+	const FxClipVertexStream s2 = fx_clip_vertex_stream(t1, t2, 8, 4, 0, one, 2);
+	CHECK(s2.texture1[0] == fx_pack_snorm16(0.25f));
+	CHECK(s2.texture1[1] == fx_pack_snorm16(0.5f));
+	CHECK(s2.texture1[2] == fx_pack_snorm16(0.5f));
+	CHECK(s2.texture1[3] == fx_pack_snorm16(0.5f));
+	const FxClipVertexStream still = fx_clip_vertex_stream(t1, t2, 1, 1, 0, one, 0);
+	CHECK(still.texture1[0] == still.texture1[2]);
+	CHECK(still.texture1[1] == still.texture1[3]);
+	CHECK(still.texture2[0] == still.texture2[2]);
+	CHECK(still.texture2[1] == still.texture2[3]);
+}
+
+// SOURCE: notes R21-FX-quads C12, checker item 29 and TV8; notes R17-FX-quads Q3 and TV9.
+TEST_CASE("z occlusion: participation gates and TV9 pixel keep value") {
+	EmitterTemplateDef t;
+	CHECK_FALSE(fx_z_occlusion_participates(t, true));
+	t.z_occlusion_lookup = { 0.1f };
+	CHECK(fx_z_occlusion_participates(t, true));
+	CHECK_FALSE(fx_z_occlusion_participates(t, false));
+	t.flags = kEmitterEmissive;
+	CHECK_FALSE(fx_z_occlusion_participates(t, true));
+	t.flags = kEmitterOpaque;
+	CHECK_FALSE(fx_z_occlusion_participates(t, true));
+	t.flags = 0;
+	t.z_occlusion_lookup.clear();
+	CHECK_FALSE(fx_z_occlusion_participates(t, true));
+
+	const float kept = fx_z_occlusion_pixel(0.95f, 0.2f, 0.9f, 1.0f, 1.0f, 1.0f);
+	CHECK(kept == doctest::Approx(1.0f));
+	CHECK(kept >= kFxZOcclusionKeepThreshold);
+	const float dropped = fx_z_occlusion_pixel(0.95f, 0.2f, 0.9f, 1.0f, 0.95f, 1.0f);
+	CHECK(dropped == doctest::Approx(0.95f));
+	CHECK(dropped < kFxZOcclusionKeepThreshold);
+	CHECK(fx_z_occlusion_pixel(0.55f, 0.2f, 0.9f, 2.0f, 1.0f, 1.0f) == doctest::Approx(0.25f));
+	CHECK(fx_z_occlusion_pixel(0.2005f, 0.2f, 0.2000001f, 1.0f, 1.0f, 1.0f) == doctest::Approx(0.5f));
+	CHECK(fx_z_occlusion_pixel(0.95f, 0.2f, 0.9f, 1.0f, 1.0f, 0.5f) == doctest::Approx(0.5f));
 }
 }
