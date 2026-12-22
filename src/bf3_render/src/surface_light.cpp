@@ -466,7 +466,11 @@ ObjectSurfaceLight instance_surface_light(const LevelScenePlan &p_plan, const Sc
 				: sample_probe_field(p_plan.probe_field, at).rows;
 	}
 	const LightMapSet &maps = p_plan.light_maps;
-	const EnlightenMeshInstance *e = p_instance.light_map ? light_map_entry(maps, *p_instance.light_map) : nullptr;
+	// SOURCE: notes R21-EN-forward32 A3 and checker 4, 7: a composite plain draw sets only the probe slot and never
+	// reads the entity's light-map entry, in the G-buffer passes and the forward pass alike.
+	const bool composite = p_instance.mesh < p_plan.meshes.size() && p_plan.meshes[p_instance.mesh].composite;
+	const EnlightenMeshInstance *e =
+			!composite && p_instance.light_map ? light_map_entry(maps, *p_instance.light_map) : nullptr;
 	if (e != nullptr && p_instance.light_map->database < maps.atlas.rects.size() &&
 			maps.atlas.rects[p_instance.light_map->database]) {
 		const LightMapAtlasRect &r = *maps.atlas.rects[p_instance.light_map->database];

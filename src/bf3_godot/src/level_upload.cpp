@@ -489,9 +489,11 @@ void LevelUpload::begin(std::shared_ptr<const render::LevelScenePlan> p_plan, co
 	options_ = p_options;
 	const render::LevelScenePlan &plan = *plan_;
 	materials_.assign(plan.materials.size(), RID());
+	glow_materials_.assign(plan.materials.size(), RID());
 	terrain_materials_.assign(plan.terrains.size(), RID());
 	textures_.assign(plan.textures.size(), RID());
 	meshes_.assign(plan.meshes.size(), RID());
+	mesh_surface_slots_.assign(plan.meshes.size(), {});
 	terrain_meshes_.assign(plan.terrains.size(), RID());
 	mesh_bounds_.assign(plan.meshes.size(), std::nullopt);
 	terrain_bounds_.assign(plan.terrains.size(), std::nullopt);
@@ -545,6 +547,7 @@ void LevelUpload::begin(std::shared_ptr<const render::LevelScenePlan> p_plan, co
 		}
 	}
 	texture_users_.assign(plan.textures.size(), {});
+	glow_texture_users_.assign(plan.textures.size(), {});
 	terrain_texture_users_.assign(plan.textures.size(), {});
 	for (size_t m = 0; m < plan.materials.size(); ++m) {
 		const render::SceneMaterialPlan &mp = plan.materials[m];
@@ -559,6 +562,15 @@ void LevelUpload::begin(std::shared_ptr<const render::LevelScenePlan> p_plan, co
 			for (size_t t = 0; t < mp.program_textures.size() && t < registers.size(); ++t) {
 				if (mp.program_textures[t] >= 0 && size_t(mp.program_textures[t]) < plan.textures.size()) {
 					texture_users_[size_t(mp.program_textures[t])].push_back(
+							{ uint32_t(m), "t" + std::to_string(registers[t]) });
+				}
+			}
+		}
+		if (mp.glow_program >= 0) {
+			const std::vector<uint32_t> &registers = plan.programs[size_t(mp.glow_program)]->translated.textures;
+			for (size_t t = 0; t < mp.glow_program_textures.size() && t < registers.size(); ++t) {
+				if (mp.glow_program_textures[t] >= 0 && size_t(mp.glow_program_textures[t]) < plan.textures.size()) {
+					glow_texture_users_[size_t(mp.glow_program_textures[t])].push_back(
 							{ uint32_t(m), "t" + std::to_string(registers[t]) });
 				}
 			}
@@ -748,6 +760,7 @@ void LevelUpload::run_task() {
 			static const bool surface_decals_off =
 					("," + user_arg_value("look-off") + ",").find(",surface_decals,") != std::string::npos;
 			TypedArray<Dictionary> surfaces;
+			TypedArray<Dictionary> glow_surfaces;
 			for (const render::PreparedSurface &s : pm.surfaces) {
 				const bool surface_decal = look &&
 						std::any_of(plan.terrains[item.index].surface_decals.begin(),
@@ -784,9 +797,24 @@ void LevelUpload::run_task() {
 				const AABB box = surface["aabb"];
 				done.bounds = done.bounds ? done.bounds->merge(box) : box;
 				done.surface_materials.push_back(s.material_index);
+				// SOURCE: notes R21-EN-forward32 B4 and checker 17, 23: the pass-5 glow is a second additive draw of the
+				// same geometry in the scene target, following the opaque surfaces with the same instance rows.
+				if (item.kind == Kind::Mesh && !look && item.index < plan.meshes.size()) {
+					const std::vector<uint32_t> &slots = plan.meshes[item.index].surface_materials;
+					if (s.material_index < slots.size() && slots[s.material_index] < glow_materials_.size() &&
+							glow_materials_[slots[s.material_index]].is_valid()) {
+						const Dictionary glow = encode_rs_surface(s, glow_materials_[slots[s.material_index]]);
+						if (!glow.is_empty()) {
+							glow_surfaces.push_back(glow);
+						}
+					}
+				}
 				++local.surfaces;
 				local.vertices += s.vertex_count();
 				local.triangles += s.indices.size() / 3;
+			}
+			for (int64_t g = 0; g < glow_surfaces.size(); ++g) {
+				surfaces.push_back(glow_surfaces[g]);
 			}
 			if (look) {
 				done.look = std::make_shared<const render::TerrainLook>(std::move(*item.terrain->look));
@@ -807,6 +835,7 @@ void LevelUpload::run_task() {
 				const std::vector<uint32_t> &slots = plan.meshes[item.index].surface_materials;
 				for (const auto &[index, lod] : item.mesh->lods) {
 					TypedArray<Dictionary> lod_surfaces;
+					TypedArray<Dictionary> lod_glow;
 					for (const render::PreparedSurface &s : lod.surfaces) {
 						const RID material =
 								s.material_index < slots.size() && slots[s.material_index] < materials_.size()
@@ -817,6 +846,13 @@ void LevelUpload::run_task() {
 								: encode_rs_surface(s, material);
 						if (!surface.is_empty()) {
 							lod_surfaces.push_back(surface);
+							if (s.material_index < slots.size() && slots[s.material_index] < glow_materials_.size() &&
+									glow_materials_[slots[s.material_index]].is_valid()) {
+								const Dictionary glow = encode_rs_surface(s, glow_materials_[slots[s.material_index]]);
+								if (!glow.is_empty()) {
+									lod_glow.push_back(glow);
+								}
+							}
 							local.lod_vertices += s.vertex_count();
 							// WHY: a tree's bounds hold every LOD it may draw, as each LOD skins to the same tree
 							// bones.
@@ -824,6 +860,9 @@ void LevelUpload::run_task() {
 								render::add_tree_bone_boxes(s, done.bone_boxes);
 							}
 						}
+					}
+					for (int64_t g = 0; g < lod_glow.size(); ++g) {
+						lod_surfaces.push_back(lod_glow[g]);
 					}
 					if (!lod_surfaces.is_empty()) {
 						done.lods.emplace_back(index, rs->mesh_create_from_surfaces(lod_surfaces, 0));
@@ -924,6 +963,22 @@ void LevelUpload::create_materials(double p_deadline_us) {
 			set_look_params(m, mp.slot, mp.albedo >= 0, l1 && mp.glass, flat ? mp.look->flat_colour : std::nullopt,
 					flat && mp.look->flat_unlit);
 			materials_[next_material_] = m;
+			if (l1 && !graph_programs_off() && mp.glow_program >= 0 && mp.look) {
+				const RID gm = rs->material_create();
+				rs->material_set_shader(gm, material_shader(next_material_, program_shaders_ + size_t(mp.glow_program)));
+				const std::vector<render::ProgramConstant> &gc =
+						plan.programs[size_t(mp.glow_program)]->translated.constants;
+				for (size_t c = 0; c < gc.size() && c < mp.look->glow_constants.size(); ++c) {
+					const std::array<float, 4> &v = mp.look->glow_constants[c];
+					rs->material_set_param(gm, to_godot(gc[c].uniform), Vector4(v[0], v[1], v[2], v[3]));
+				}
+				// INFERRED: Godot sorts transparent materials by render priority; -1 places the pass-5 glow before
+				// the priority-0 forward glass. Settle: the transparent list's sort order read.
+				rs->material_set_render_priority(gm, -1);
+				glow_materials_[next_material_] = gm;
+				std::lock_guard lock(stats_mutex_);
+				++stats_.glow_materials;
+			}
 		} else {
 			const render::SceneTerrainPlan &tp = plan.terrains[next_material_ - plan.materials.size()];
 			rs->material_set_shader(m, shaders_[0]);
@@ -980,6 +1035,13 @@ void LevelUpload::apply_done(double p_deadline_us) {
 				std::lock_guard lock(stats_mutex_);
 				++stats_.texture_bindings;
 			}
+			for (const auto &[material, uniform] : glow_texture_users_[d.index]) {
+				if (material < glow_materials_.size() && glow_materials_[material].is_valid()) {
+					rs->material_set_param(glow_materials_[material], to_godot(uniform), d.rid);
+					std::lock_guard lock(stats_mutex_);
+					++stats_.texture_bindings;
+				}
+			}
 		} else if (d.kind == Kind::Mesh) {
 			++meshes_done_;
 			if (progress_ != nullptr) {
@@ -999,6 +1061,9 @@ void LevelUpload::apply_done(double p_deadline_us) {
 					}
 					lods[index] = rid;
 					extra_lods_.push_back(rid);
+				}
+				if (d.index < mesh_surface_slots_.size()) {
+					mesh_surface_slots_[d.index] = d.surface_materials;
 				}
 				pending_instances_.push_back({ d.index, 0 });
 			} else {
@@ -1237,7 +1302,28 @@ void LevelUpload::create_instances(double p_deadline_us) {
 		for (int k = 0; k < 32 && next < list.size(); ++k, ++next) {
 			const RID inst = rs->instance_create2(meshes_[mesh], scenario_);
 			rs->instance_set_transform(inst, instance_transform(plan.instances[list[next]].transform));
-			set_instance_surface_light(inst, plan, plan.instances[list[next]]);
+			const render::SceneInstancePlan &placed_light = plan.instances[list[next]];
+			set_instance_surface_light(inst, plan, placed_light);
+			{
+				// SOURCE: notes R21-EN-forward32 A3, A8 and checker 4, 5, 7: a rigid or skinned Static instance
+				// with a light-map entry draws LightMap; otherwise (or composite) it draws the probe variant or None.
+				const render::SceneMeshPlan &shape = plan.meshes[mesh];
+				const bool take_light_map = placed_light.light_map.has_value() && !shape.composite;
+				if (!take_light_map && !shape.fallback_materials.empty() && mesh < mesh_surface_slots_.size()) {
+					const std::vector<uint32_t> &surface_slots = mesh_surface_slots_[mesh];
+					for (size_t surface = 0; surface < surface_slots.size(); ++surface) {
+						const uint32_t slot = surface_slots[surface];
+						if (slot >= shape.fallback_materials.size() || slot >= shape.surface_materials.size() ||
+								shape.fallback_materials[slot] == shape.surface_materials[slot]) {
+							continue;
+						}
+						const uint32_t alt = shape.fallback_materials[slot];
+						if (alt < materials_.size() && materials_[alt].is_valid()) {
+							rs->instance_set_surface_override_material(inst, int32_t(surface), materials_[alt]);
+						}
+					}
+				}
+			}
 			// INFERRED: casting level meshes draw both faces; R18-VG-shadcull's generic rule is back-face cull unless
 			// the solution is two-sided; the shadow-pass state word and solution flags are untraced. Settle: those read.
 			const bool casts = plan.instances[list[next]].casts_sun_shadow;
@@ -1627,7 +1713,7 @@ void LevelUpload::free_all() {
 		}
 	}
 	for (std::vector<RID> *list : { &instances_, &meshes_, &extra_lods_, &terrain_meshes_, &materials_,
-				 &terrain_materials_, &terrain_look_rids_, &textures_, &shaders_ }) {
+				 &glow_materials_, &terrain_materials_, &terrain_look_rids_, &textures_, &shaders_ }) {
 		for (RID &r : *list) {
 			if (r.is_valid()) {
 				rs->free_rid(r);
@@ -1641,6 +1727,7 @@ void LevelUpload::free_all() {
 	plan_instances_.clear();
 	tree_shaders_.clear();
 	mesh_bone_boxes_.clear();
+	mesh_surface_slots_.clear();
 	instance_visible_.clear();
 	lod_meshes_.clear();
 	lod0_of_.clear();

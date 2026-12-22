@@ -107,6 +107,8 @@ struct SceneMaterialPlan {
 	std::vector<int32_t> layers;
 	int32_t program = -1;
 	std::vector<int32_t> program_textures;
+	int32_t glow_program = -1;
+	std::vector<int32_t> glow_program_textures;
 };
 
 inline constexpr uint32_t kSceneUndrawnMaterial = 0xFFFFFFFFu;
@@ -122,6 +124,12 @@ struct SceneMeshPlan {
 	std::vector<uint16_t> hidden_parts;
 	std::optional<std::array<core::Vec3, 3>> bake;
 	std::vector<uint32_t> surface_materials;
+	// SOURCE: notes R21-EN-forward32 checker 4, 7: the composite plain draw sets only the probe slot and ignores
+	// the light-map entry; rigid and skinned plain draws take the light map when the instance has an entry.
+	bool composite = false;
+	// SOURCE: notes R21-EN-forward32 A3, A8: a rigid/skinned Static draw without a light-map entry takes the probe
+	// variant, or None when probes are off; this is the same slot's material for that draw.
+	std::vector<uint32_t> fallback_materials;
 	bool world_kind = false;
 	uint32_t instances = 0;
 	core::Guid asset;

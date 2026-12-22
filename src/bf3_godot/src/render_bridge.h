@@ -36,7 +36,8 @@ godot::Ref<godot::ImageTexture> make_texture(const bf3::render::PreparedTexture 
 godot::Ref<godot::Cubemap> make_cubemap(const bf3::render::PreparedTexture &p_texture);
 
 godot::Ref<godot::ArrayMesh> make_array_mesh(const bf3::render::PreparedMesh &p_mesh,
-		const std::function<godot::Ref<godot::Material>(const bf3::render::PreparedSurface &)> &p_material);
+		const std::function<godot::Ref<godot::Material>(const bf3::render::PreparedSurface &)> &p_material,
+		const std::function<godot::Ref<godot::Material>(const bf3::render::PreparedSurface &)> &p_extra = {});
 
 godot::Skeleton3D *make_skeleton(const bf3::anim::Skeleton &p_skeleton);
 

@@ -16,6 +16,8 @@ namespace {
 
 constexpr size_t kSolutionBytes = 64;
 constexpr size_t kSolutionStateBytes = 32;
+constexpr size_t kSolutionStatePassAt = 12;
+constexpr size_t kSolutionStateLightingAt = 16;
 constexpr size_t kDeclarationBytes = 80;
 constexpr size_t kInputElementBytes = 24;
 constexpr size_t kTextureConstantBytes = 0x98;
@@ -498,7 +500,12 @@ core::Result<ShaderDatabase> parse_path(std::span<const uint8_t> p_body, uint32_
 	if (states != solution_count) {
 		return r.fail("shader solution state count");
 	}
-	BF3_TRY(r.take(uint64_t(kSolutionStateBytes) * states, "shader solution states"));
+	SDB_TRY_ASSIGN(state_bytes, r.take(uint64_t(kSolutionStateBytes) * states, "shader solution states"));
+	for (uint32_t i = 0; i < solution_count; ++i) {
+		const uint8_t *state = state_bytes.data() + size_t(i) * kSolutionStateBytes;
+		solutions[size_t(i)].pass = state[kSolutionStatePassAt];
+		solutions[size_t(i)].object_lighting = state[kSolutionStateLightingAt];
+	}
 	SDB_TRY_ASSIGN(declarations, r.u32("declaration count"));
 	SDB_TRY_ASSIGN(declaration_bytes, r.take(uint64_t(kDeclarationBytes) * declarations, "declarations"));
 	if (p_keep_programs) {

@@ -1237,6 +1237,14 @@ core::Result<std::unique_ptr<ViewmodelSet>> load_viewmodel_set(ViewmodelSources 
 						out[i].tint[3] = (*opacity)[0];
 					}
 				}
+				if (lm.glow) {
+					auto glow = std::make_shared<LookMaterial>();
+					glow->graph = lm.glow;
+					glow->graph_textures = lm.glow_textures;
+					glow->graph_constants = lm.glow_constants;
+					glow->lighting = lm.lighting;
+					out[i].glow = std::move(glow);
+				}
 				if (out[i].alpha_test) {
 					set->notes.push_back("alpha test: " + p_part.mesh + " slot " + std::to_string(i) + " (" + p_part.materials.slots[i].shader + ")");
 				}
@@ -1294,6 +1302,11 @@ core::Result<std::unique_ptr<ViewmodelSet>> load_viewmodel_set(ViewmodelSources 
 				wanted.emplace_back(l.color_texture, l.color_role);
 			}
 			for (const std::string &name : l.program ? l.program->graph_textures : std::vector<std::string>{}) {
+				if (!name.empty() && seen.insert({ name, TextureRole::Data }).second) {
+					wanted.emplace_back(name, TextureRole::Data);
+				}
+			}
+			for (const std::string &name : l.glow ? l.glow->graph_textures : std::vector<std::string>{}) {
 				if (!name.empty() && seen.insert({ name, TextureRole::Data }).second) {
 					wanted.emplace_back(name, TextureRole::Data);
 				}

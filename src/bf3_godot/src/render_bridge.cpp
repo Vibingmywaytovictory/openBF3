@@ -154,7 +154,8 @@ Ref<Cubemap> make_cubemap(const bf3::render::PreparedTexture &p_texture) {
 	return cube;
 }
 
-Ref<ArrayMesh> make_array_mesh(const bf3::render::PreparedMesh &p_mesh, const std::function<Ref<Material>(const PreparedSurface &)> &p_material) {
+Ref<ArrayMesh> make_array_mesh(const bf3::render::PreparedMesh &p_mesh, const std::function<Ref<Material>(const PreparedSurface &)> &p_material,
+		const std::function<Ref<Material>(const PreparedSurface &)> &p_extra) {
 	Ref<ArrayMesh> mesh;
 	mesh.instantiate();
 	for (const PreparedSurface &s : p_mesh.surfaces) {
@@ -198,6 +199,14 @@ Ref<ArrayMesh> make_array_mesh(const bf3::render::PreparedMesh &p_mesh, const st
 			const Ref<Material> m = p_material(s);
 			if (m.is_valid()) {
 				mesh->surface_set_material(index, m);
+			}
+		}
+		if (p_extra) {
+			const Ref<Material> extra = p_extra(s);
+			if (extra.is_valid()) {
+				const int32_t at = int32_t(mesh->get_surface_count());
+				mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays, Array(), Dictionary(), flags);
+				mesh->surface_set_material(at, extra);
 			}
 		}
 	}

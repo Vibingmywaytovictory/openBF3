@@ -94,6 +94,10 @@ struct ShaderSolution {
 	uint8_t flags = 0;
 	SurfaceShaderType surface_type = SurfaceShaderType::Opaque;
 	uint8_t blend_mode = 0;
+	// SOURCE: notes R21-EN-forward32 A6, B2 and checker 13, 16: state byte 12 is the pass and byte 16 the
+	// object-lighting variant (0 None, 1 LightProbe, 2 LightMap); 0xFF marks a solution built without state bytes.
+	uint8_t pass = 0xFF;
+	uint8_t object_lighting = 0;
 	std::shared_ptr<const std::vector<uint8_t>> pixel_program;
 	std::shared_ptr<const ShaderVertexProgram> vertex_program;
 	std::shared_ptr<const ShaderConstants> pixel_constants;

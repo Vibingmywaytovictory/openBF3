@@ -1440,6 +1440,8 @@ bool colour_channel(uint32_t p_format) {
 	return p_format == kDxgiR8G8B8A8Unorm || p_format == kDxgiB8G8R8A8Unorm;
 }
 
+// INFERRED: notes R21-EN-forward32 B3 leaves laserbeam's opcode 77 maths unconfirmed; split_sincos reads it as
+// the DXBC sincos pair. Settle: the opcode's maths read.
 dxbc::Program split_sincos(const dxbc::Program &p_program) {
 	dxbc::Program out = p_program;
 	out.code.clear();

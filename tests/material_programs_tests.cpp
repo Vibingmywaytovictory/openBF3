@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "bf3/core/ebx.h"
+#include "bf3/core/ebx_db.h"
 #include "bf3/core/install.h"
 #include "bf3/core/install_reader.h"
 #include "bf3/core/install_snapshot.h"
@@ -1355,6 +1356,9 @@ LevelCensus level_census(const std::shared_ptr<bf3::core::Install> &p_install, c
 		++out.static_meshes;
 		out.static_instances += mesh_instances[mi];
 		out.static_light_mapped_instances += mesh_light_mapped[mi];
+		// SOURCE: notes R21-EN-forward32 A3 and checker 4, 7: a composite Static plain draw never sets the light-map
+		// slot; its instances draw the probe variant even when the entity has a light-map entry.
+		const size_t draw_mapped = mesh.composite ? 0 : mesh_light_mapped[mi];
 		bool mesh_no_variant = false, mesh_c1 = false, mesh_forward = false, mesh_missing = false,
 			 mesh_empty = false, mesh_other = false;
 		for (uint32_t mat_index : mesh.surface_materials) {
@@ -1383,35 +1387,35 @@ LevelCensus level_census(const std::shared_ptr<bf3::core::Install> &p_install, c
 			} else {
 				has_light_map = mat.look->light_map_variant;
 			}
-			if (mesh_light_mapped[mi] > 0) {
+			if (draw_mapped > 0) {
 				if (decal) {
-					out.light_mapped_decal_slots += mesh_light_mapped[mi];
+					out.light_mapped_decal_slots += draw_mapped;
 				} else {
-					out.light_mapped_static_slots += mesh_light_mapped[mi];
+					out.light_mapped_static_slots += draw_mapped;
 					if (!has_light_map) {
-						out.light_mapped_no_variant_slots += mesh_light_mapped[mi];
+						out.light_mapped_no_variant_slots += draw_mapped;
 						++out.light_mapped_no_variant_cases;
 						mesh_no_variant = true;
 						const std::string k(kind);
 						if (k == "deferred") {
 							++out.c1_cases;
-							out.c1_slots += mesh_light_mapped[mi];
+							out.c1_slots += draw_mapped;
 							mesh_c1 = true;
 						} else if (k == "forward") {
 							++out.forward_no_lm_cases;
-							out.forward_no_lm_slots += mesh_light_mapped[mi];
+							out.forward_no_lm_slots += draw_mapped;
 							mesh_forward = true;
 						} else if (k == "missing") {
 							++out.missing_cases;
-							out.missing_slots += mesh_light_mapped[mi];
+							out.missing_slots += draw_mapped;
 							mesh_missing = true;
 						} else if (k == "empty") {
 							++out.empty_cases;
-							out.empty_slots += mesh_light_mapped[mi];
+							out.empty_slots += draw_mapped;
 							mesh_empty = true;
 						} else if (k == "other") {
 							++out.other_no_lm_cases;
-							out.other_no_lm_slots += mesh_light_mapped[mi];
+							out.other_no_lm_slots += draw_mapped;
 							mesh_other = true;
 						}
 					}
@@ -1453,22 +1457,22 @@ LevelCensus level_census(const std::shared_ptr<bf3::core::Install> &p_install, c
 			}
 		}
 		if (mesh_no_variant) {
-			out.light_mapped_no_variant_instances += mesh_light_mapped[mi];
+			out.light_mapped_no_variant_instances += draw_mapped;
 		}
 		if (mesh_c1) {
-			out.c1_instances += mesh_light_mapped[mi];
+			out.c1_instances += draw_mapped;
 		}
 		if (mesh_forward) {
-			out.forward_no_lm_instances += mesh_light_mapped[mi];
+			out.forward_no_lm_instances += draw_mapped;
 		}
 		if (mesh_missing) {
-			out.missing_instances += mesh_light_mapped[mi];
+			out.missing_instances += draw_mapped;
 		}
 		if (mesh_empty) {
-			out.empty_instances += mesh_light_mapped[mi];
+			out.empty_instances += draw_mapped;
 		}
 		if (mesh_other) {
-			out.other_no_lm_instances += mesh_light_mapped[mi];
+			out.other_no_lm_instances += draw_mapped;
 		}
 	}
 	for (size_t mi = 0; mi < plan->meshes.size(); ++mi) {
@@ -2139,7 +2143,9 @@ TEST_SUITE("render-programs") {
 				c1_rows.push_back(row);
 			}
 			if (std::string_view(kCensusLevels[i]) == "MP_007") {
-				CHECK_MESSAGE(c.static_no_variant_cases == 0, "MP_007 has a static slot without a LightMap solution");
+				// SOURCE: notes R21-EN-forward32 A3 and checker 4: MP_007's four Static glass slots are composite plain
+				// draws, which ignore their light-map entries and resolve the LightProbe variant.
+				CHECK_MESSAGE(c.static_no_variant_cases == 4, "MP_007's four composite Static glass slots draw probe");
 			}
 			for (const std::string &row : c.destrvertex_rows) {
 				std::printf("render.programs destrvertex %s\n", row.c_str());
@@ -2254,30 +2260,32 @@ TEST_SUITE("render-programs") {
 				forward_no_lm_cases, forward_no_lm_slots, forward_no_lm_instances, missing_cases, missing_slots,
 				missing_instances, empty_cases, empty_slots, empty_instances, other_no_lm_cases, other_no_lm_slots,
 				other_no_lm_instances);
+		// SOURCE: notes R21-EN-forward32 A3, A8 and checker 4, 7: composite Static plain draws ignore the entity's
+		// light-map entry, so only rigid and skinned Static draws with entries count as light-mapped draw slots.
 		// SOURCE: notes R17-EN-lm-decals D4 and the shipped-install census: 5 deferred G-buffer static slots on
 		// XP2_Palace and XP3_Desert lack a LightMap solution; MP_007's facade shaders are Dynamic and not light-mapped.
 		CHECK(static_meshes == 2631);
 		CHECK(static_instances == 31591);
 		CHECK(static_light_mapped_instances == 30904);
-		CHECK(light_mapped_static_slots == 59091);
-		CHECK(light_mapped_no_variant_slots == 523);
-		CHECK(light_mapped_no_variant_cases == 119);
-		CHECK(light_mapped_no_variant_instances == 521);
+		CHECK(light_mapped_static_slots == 38153);
+		CHECK(light_mapped_no_variant_slots == 100);
+		CHECK(light_mapped_no_variant_cases == 44);
+		CHECK(light_mapped_no_variant_instances == 100);
 		CHECK(light_mapped_decal_slots == 2);
 		CHECK(static_slot_cases == 6578);
-		CHECK(static_no_variant_cases == 123);
+		CHECK(static_no_variant_cases == 195);
 		CHECK(c1_cases == 5);
 		CHECK(c1_slots == 18);
 		CHECK(c1_instances == 18);
-		CHECK(forward_no_lm_cases == 42);
-		CHECK(forward_no_lm_slots == 245);
-		CHECK(forward_no_lm_instances == 245);
-		CHECK(missing_cases == 4);
-		CHECK(missing_slots == 13);
-		CHECK(missing_instances == 13);
-		CHECK(empty_cases == 68);
-		CHECK(empty_slots == 247);
-		CHECK(empty_instances == 247);
+		CHECK(forward_no_lm_cases == 1);
+		CHECK(forward_no_lm_slots == 3);
+		CHECK(forward_no_lm_instances == 3);
+		CHECK(missing_cases == 0);
+		CHECK(missing_slots == 0);
+		CHECK(missing_instances == 0);
+		CHECK(empty_cases == 38);
+		CHECK(empty_slots == 79);
+		CHECK(empty_instances == 79);
 		CHECK(other_no_lm_cases == 0);
 		CHECK(other_no_lm_slots == 0);
 		CHECK(other_no_lm_instances == 0);
@@ -3058,18 +3066,19 @@ TEST_SUITE("render-programs") {
 			if (!inst.light_map) {
 				continue;
 			}
+			const bool composite = plan->meshes[inst.mesh].composite;
 			for (uint32_t m : plan->meshes[inst.mesh].surface_materials) {
 				if (m >= plan->materials.size() || plan->materials[m].program < 0) {
 					continue;
 				}
 				const SceneMaterialPlan &mat = plan->materials[m];
 				const std::string &code = plan->programs[size_t(mat.program)]->translated.code;
-				// SOURCE: notes R17-EN-forward-programs F1: a light-mapped blended draw takes its shader's LightMap
-				// variant where the shader has one, else its LightProbe one.
+				// SOURCE: notes R21-EN-forward32 A3, A8 and checker 4, 7: a composite plain draw sets only the probe
+				// slot even with a light-map entry; a rigid or skinned Static draw with an entry takes LightMap.
 				if (mat.look && mat.look->shader_transparent && !mat.look->shader_decal) {
 					const SurfaceShader *shader =
 							resolver->shaders().by_name(bf3::core::to_lower_ascii(mat.slot.shader));
-					const bool variant = shader != nullptr && has_light_map_variant(*shader);
+					const bool variant = !composite && shader != nullptr && has_light_map_variant(*shader);
 					const bool mapped = code.find("global uniform sampler2D " + std::string(kLightMapLumaGlobal)) !=
 							std::string::npos;
 					CHECK_MESSAGE(mapped == variant, mat.slot.shader);
@@ -3087,7 +3096,8 @@ TEST_SUITE("render-programs") {
 		CHECK(light_map_shaders == 52);
 		CHECK(mapped_draws > 0);
 		CHECK(unmapped_draws == 0);
-		CHECK(forward_mapped > 0);
+		CHECK(forward_mapped == 0);
+		CHECK(forward_probe > 0);
 		// SOURCE: notes R15-EN-surfaces S1: an entry matches only a placement with the same 1 cm / 0.01 key.
 		// INFERRED: BF3 misses MP_007's 8 entries no placement matches too. Settle: BF3's composed placements compared.
 		std::vector<size_t> entry_uses(maps.instances.size(), 0);
@@ -3402,5 +3412,446 @@ TEST_SUITE("render-programs") {
 		CHECK(board.find("o0.w = ((vec4(0.0") != std::string::npos);
 		CHECK(board.find("terrain_atlas1(") != std::string::npos);
 		CHECK(board.find("cull_disabled") != std::string::npos);
+	}
+
+	TEST_CASE("render.programs: R21-EN-forward32 C3 and C15: forward variants follow the slot a draw sets, and the "
+			  "pass-5 additive glow family's solution records and programs") {
+		bf3::core::InstallReader reader;
+		if (!reader.locate({})) {
+			bf3::test::skip_install_case(reader.describe().c_str());
+			return;
+		}
+		bf3::core::Result<std::shared_ptr<bf3::core::Install>> install = bf3::core::Install::open(reader);
+		REQUIRE(install.ok());
+		const auto leaf = [](std::string_view p_name) {
+			const size_t at = p_name.rfind('/');
+			return bf3::core::to_lower_ascii(at == std::string_view::npos ? p_name : p_name.substr(at + 1));
+		};
+		// SOURCE: notes R21-EN-forward32 B5 and checker 22: a scan of all weapon mesh partitions of @all-mp finds
+		// aimingdots on 82 slots of 41 1p/3p pairs, solid_glass on 6 slots and laserbeam on 2; m145 uses no aimingdots.
+		std::string aiming_shader, solid_shader, laser_shader;
+		size_t weapon_meshes = 0, aiming_slots = 0, solid_slots = 0, laser_slots = 0;
+		std::set<std::string> aiming_pairs;
+		std::set<std::string> m145_shaders;
+		std::map<std::string, std::pair<int, size_t>> solid_sites;
+		size_t solid_light_probe = 0, solid_dynamic = 0;
+		std::array<float, 4> a91_tape{}, m416_tape{};
+		size_t tape_slots = 0, tape_with_default = 0;
+		bool a91_tape_ok = false, m416_tape_ok = false;
+		{
+			bf3::core::Result<std::unique_ptr<bf3::core::EbxLibrary>> lib =
+					bf3::core::EbxLibrary::open(*install, bf3::core::expand_superbundles(**install, "@all-mp"));
+			REQUIRE_MESSAGE(lib.ok(), (lib.ok() ? std::string() : lib.error().message));
+			for (size_t i = 0; i < (*lib)->partition_count(); ++i) {
+				const std::string raw((*lib)->partition_name_at_index(i));
+				const std::string name = bf3::core::to_lower_ascii(raw);
+				if (!name.starts_with("weapons/") || !name.ends_with("_mesh")) {
+					continue;
+				}
+				const bf3::core::EbxPartition *partition = (*lib)->partition_by_name(raw);
+				if (partition == nullptr || !partition->primary().is_a("MeshAsset")) {
+					continue;
+				}
+				++weapon_meshes;
+				bf3::core::Result<MeshMaterials> mats = mesh_materials(**lib, raw, 0, {});
+				if (!mats) {
+					continue;
+				}
+				const bf3::core::EbxInstance asset = partition->primary();
+				const uint32_t enlighten = asset.get("EnlightenType") && asset.get("EnlightenType")->as_u32()
+						? *asset.get("EnlightenType")->as_u32()
+						: 0u;
+				bool m145 = name.find("m145") != std::string::npos;
+				for (size_t s = 0; s < mats->slots.size(); ++s) {
+					const MaterialSlot &slot = mats->slots[s];
+					const std::string sh = leaf(slot.shader);
+					if (m145) {
+						m145_shaders.insert(sh);
+					}
+					if (sh == "aimingdots") {
+						if (aiming_shader.empty()) {
+							aiming_shader = bf3::core::to_lower_ascii(slot.shader);
+						}
+						++aiming_slots;
+						std::string stem = name;
+						for (const char *side : { "_1p_mesh", "_3p_mesh" }) {
+							if (stem.ends_with(side)) {
+								stem.resize(stem.size() - std::string_view(side).size());
+							}
+						}
+						aiming_pairs.insert(stem);
+						if (const std::array<float, 4> *tape = slot.vector("TapeColor")) {
+							++tape_slots;
+							if (name.find("a91_1p_mesh") != std::string::npos && s == 2) {
+								a91_tape = *tape;
+								a91_tape_ok = true;
+							}
+							if (name.find("m416_sight") != std::string::npos) {
+								m416_tape = *tape;
+								m416_tape_ok = true;
+							}
+						} else {
+							++tape_with_default;
+						}
+					} else if (sh == "solid_glass") {
+						if (solid_shader.empty()) {
+							solid_shader = bf3::core::to_lower_ascii(slot.shader);
+						}
+						++solid_slots;
+						++(enlighten == 1 ? solid_light_probe : solid_dynamic);
+						solid_sites[name.substr(name.rfind('/') + 1)] = { int(enlighten), s };
+					} else if (sh == "laserbeam") {
+						if (laser_shader.empty()) {
+							laser_shader = bf3::core::to_lower_ascii(slot.shader);
+						}
+						++laser_slots;
+					}
+				}
+			}
+		}
+		std::printf("render.programs R21 C15 weapon scan: %zu mesh partitions, aimingdots %zu slots on %zu 1p/3p pairs "
+					"(%zu slots with TapeColor, %zu default), solid_glass %zu (%zu LightProbe, %zu Dynamic), laserbeam "
+					"%zu; m145 shaders %zu\n",
+				weapon_meshes, aiming_slots, aiming_pairs.size(), tape_slots, tape_with_default, solid_slots,
+				solid_light_probe, solid_dynamic, laser_slots, m145_shaders.size());
+		CHECK(weapon_meshes >= 400);
+		CHECK(aiming_slots == 82);
+		CHECK(aiming_pairs.size() == 41);
+		CHECK(solid_slots == 6);
+		CHECK(solid_light_probe == 2);
+		CHECK(solid_dynamic == 4);
+		CHECK(laser_slots == 2);
+		REQUIRE(a91_tape_ok);
+		REQUIRE(m416_tape_ok);
+		CHECK(a91_tape[0] == doctest::Approx(0.999f));
+		CHECK(a91_tape[1] == doctest::Approx(0.0f));
+		CHECK(a91_tape[2] == doctest::Approx(0.0f));
+		CHECK(m416_tape[0] == doctest::Approx(0.922f));
+		CHECK(m416_tape[1] == doctest::Approx(2.0f));
+		CHECK(m416_tape[2] == doctest::Approx(0.202f));
+		CHECK(m145_shaders.count("aimingdots") == 0);
+		CHECK(m145_shaders.count("glass_base") == 1);
+		const auto check_site = [&](const char *p_mesh, int p_type, size_t p_slot) {
+			const auto found = solid_sites.find(p_mesh);
+			REQUIRE_MESSAGE(found != solid_sites.end(), p_mesh);
+			CHECK(found->second.first == p_type);
+			CHECK(found->second.second == p_slot);
+		};
+		check_site("acog_scope_1p_mesh", 1, 4);
+		check_site("acog_scope_3p_mesh", 1, 4);
+		check_site("pso-1_1p_mesh", 0, 1);
+		check_site("pso-1_3p_mesh", 0, 1);
+		check_site("fgm148_1p_mesh", 0, 0);
+		check_site("fgm148_3p_mesh", 0, 0);
+
+		bf3::core::Result<std::unique_ptr<bf3::core::level::LoadedLevel>> level =
+				bf3::core::level::load_level(*install, "MP_007", "ConquestLarge0");
+		REQUIRE_MESSAGE(level.ok(), (level.ok() ? std::string() : level.error().message));
+		bf3::core::Result<std::unique_ptr<bf3::core::level::World>> world = bf3::core::level::World::traverse(**level);
+		REQUIRE(world.ok());
+		bf3::core::Result<bf3::core::level::MeshCensus> census = bf3::core::level::mesh_census(**level, **world);
+		REQUIRE(census.ok());
+		bf3::core::Result<LevelScenePlan> plan = plan_level_scene(**level, **world, *census);
+		REQUIRE_MESSAGE(plan.ok(), (plan.ok() ? std::string() : plan.error().message));
+		std::unique_ptr<LookResolver> resolver = LookResolver::open((*level)->mount());
+		REQUIRE(resolver != nullptr);
+		std::string glasspreset, old_glass, prop_glass, vehicle_glass, lightpost_shader;
+		for (const SceneMaterialPlan &m : plan->materials) {
+			const std::string sh = bf3::core::to_lower_ascii(m.slot.shader);
+			if (sh.ends_with("/glasspreset")) {
+				glasspreset = sh;
+			} else if (sh.ends_with("/old_proppreset_glass")) {
+				old_glass = sh;
+			} else if (sh.ends_with("/proppreset_glass")) {
+				prop_glass = sh;
+			} else if (sh.ends_with("/vehiclepreset_glass")) {
+				vehicle_glass = sh;
+			} else if (leaf(sh) == "lightpost_light") {
+				lightpost_shader = sh;
+			}
+		}
+		REQUIRE(!glasspreset.empty());
+		REQUIRE(!old_glass.empty());
+		REQUIRE(!prop_glass.empty());
+		REQUIRE(!vehicle_glass.empty());
+		REQUIRE(!lightpost_shader.empty());
+		REQUIRE(!aiming_shader.empty());
+		REQUIRE(!solid_shader.empty());
+		REQUIRE(!laser_shader.empty());
+		const auto pass_count = [](const SurfaceShader &p_shader, uint8_t p_pass, int p_lighting) {
+			return size_t(std::count_if(p_shader.solutions.begin(), p_shader.solutions.end(),
+					[&](const ShaderSolution &p_s) {
+						return p_s.pass == p_pass && (p_lighting < 0 || p_s.object_lighting == p_lighting);
+					}));
+		};
+		struct Expected {
+			const char *name;
+			const std::string *path;
+			uint8_t type;
+			uint8_t flags;
+			size_t total, pass3_lm, pass3_probe, pass3_none, pass2, pass5;
+		};
+		const Expected families[] = {
+			{ "glasspreset", &glasspreset, 0, 0, 16, 0, 0, 0, 0, 0 },
+			{ "old_proppreset_glass", &old_glass, 0, 0, 12, 0, 0, 0, 0, 0 },
+			{ "proppreset_glass", &prop_glass, 0, 0, 4, 0, 0, 0, 0, 0 },
+			{ "vehiclepreset_glass", &vehicle_glass, 0, 0, 44, 0, 0, 0, 0, 0 },
+			{ "aimingdots", &aiming_shader, 0, 6, 28, 0, 6, 6, 10, 6 },
+			{ "solid_glass", &solid_shader, 0, 6, 30, 0, 6, 6, 12, 6 },
+			{ "laserbeam", &laser_shader, 0, 22, 10, 0, 2, 2, 4, 2 },
+			{ "lightpost_light", &lightpost_shader, 0, 6, 8, 0, 2, 2, 2, 2 },
+		};
+		for (const Expected &e : families) {
+			const SurfaceShader *shader = resolver->shaders().by_name(*e.path);
+			REQUIRE_MESSAGE(shader != nullptr, e.name, " ", *e.path);
+			CHECK_MESSAGE(size_t(shader->solutions.size()) == e.total, e.name);
+			if (e.type != 0 || e.flags != 0) {
+				CHECK_MESSAGE(uint8_t(shader->surface_type) == e.type, e.name);
+				CHECK_MESSAGE(shader->flags == e.flags, e.name);
+			}
+			if (e.pass5 > 0) {
+				CHECK_MESSAGE(pass_count(*shader, 3, 2) == e.pass3_lm, e.name, " pass 3 LM");
+				CHECK_MESSAGE(pass_count(*shader, 3, 1) == e.pass3_probe, e.name, " pass 3 probe");
+				CHECK_MESSAGE(pass_count(*shader, 3, 0) == e.pass3_none, e.name, " pass 3 none");
+				CHECK_MESSAGE(pass_count(*shader, 2, -1) == e.pass2, e.name, " pass 2");
+				CHECK_MESSAGE(pass_count(*shader, 5, -1) == e.pass5, e.name, " pass 5");
+				for (const ShaderSolution &s : shader->solutions) {
+					if (s.pass == 5) {
+						CHECK_MESSAGE(s.surface_type == SurfaceShaderType::TransparentDecal, e.name);
+						CHECK_MESSAGE(s.blend_mode == 1, e.name);
+						CHECK_MESSAGE(s.object_lighting == 0, e.name);
+						CHECK_MESSAGE((s.flags & 1) == (std::string_view(e.name) == "laserbeam" ? 1 : 0), e.name);
+					}
+				}
+			} else if (std::string_view(e.name) == "glasspreset") {
+				CHECK(pass_count(*shader, 0, 2) == 4);
+				CHECK(pass_count(*shader, 0, 1) == 6);
+				CHECK(pass_count(*shader, 0, 0) == 6);
+			} else if (std::string_view(e.name) == "old_proppreset_glass") {
+				CHECK(pass_count(*shader, 0, 2) == 4);
+				CHECK(pass_count(*shader, 0, 1) == 4);
+				CHECK(pass_count(*shader, 0, 0) == 4);
+			} else if (std::string_view(e.name) == "proppreset_glass") {
+				CHECK(pass_count(*shader, 0, 2) == 0);
+				CHECK(pass_count(*shader, 0, 1) == 2);
+				CHECK(pass_count(*shader, 0, 0) == 2);
+			} else {
+				CHECK(pass_count(*shader, 0, 2) == 0);
+				CHECK(pass_count(*shader, 0, 1) == 22);
+				CHECK(pass_count(*shader, 0, 0) == 22);
+			}
+		}
+		size_t pass5_shaders = 0, pass5_type0 = 0, pass5_type1 = 0, pass5_type4 = 0, pass5_additive = 0;
+		for (const SurfaceShader &s : resolver->shaders().all()) {
+			const bool has5 = std::any_of(s.solutions.begin(), s.solutions.end(),
+					[](const ShaderSolution &p_s) { return p_s.pass == 5; });
+			if (!has5) {
+				continue;
+			}
+			++pass5_shaders;
+			++(s.surface_type == SurfaceShaderType::Opaque ? pass5_type0
+					: s.surface_type == SurfaceShaderType::OpaqueAlphaTest ? pass5_type1
+																			: pass5_type4);
+			const bool additive = std::any_of(s.solutions.begin(), s.solutions.end(), [](const ShaderSolution &p_s) {
+				return p_s.pass == 5 && p_s.surface_type == SurfaceShaderType::TransparentDecal && p_s.blend_mode == 1;
+			});
+			pass5_additive += additive ? 1 : 0;
+		}
+		std::printf("render.programs R21 C15 pass-5 family: %zu shaders (%zu type 0, %zu type 1, %zu type 4), %zu "
+					"additive\n",
+				pass5_shaders, pass5_type0, pass5_type1, pass5_type4, pass5_additive);
+		CHECK(pass5_shaders == 22);
+		CHECK(pass5_type0 == 18);
+		CHECK(pass5_type1 == 1);
+		CHECK(pass5_type4 == 3);
+		CHECK(pass5_additive == 19);
+
+		// SOURCE: notes R21-EN-forward32 A3, A6, A8 and checker 4, 5, 7: a rigid or skinned Static draw with a
+		// light-map slot takes LightMap, a composite plain draw LightProbe, and a draw with neither slot None.
+		MaterialSlot glass_slot;
+		glass_slot.shader = glasspreset;
+		const LookMaterial lm = resolver->resolve(glass_slot, "", LookPrograms::Deferred, LookLighting::LightMap);
+		const LookMaterial probe = resolver->resolve(glass_slot, "", LookPrograms::Deferred, LookLighting::LightProbe);
+		const LookMaterial none = resolver->resolve(glass_slot, "", LookPrograms::Deferred, LookLighting::None);
+		REQUIRE(lm.graph != nullptr);
+		REQUIRE(probe.graph != nullptr);
+		REQUIRE(none.graph != nullptr);
+		CHECK(lm.lighting == LookLighting::LightMap);
+		CHECK(probe.lighting == LookLighting::LightProbe);
+		CHECK(none.lighting == LookLighting::None);
+		const std::string &lm_code = lm.graph->translated.code;
+		const std::string &probe_code = probe.graph->translated.code;
+		const std::string &none_code = none.graph->translated.code;
+		CHECK(lm_code.find("global uniform sampler2D " + std::string(kLightMapLumaGlobal)) != std::string::npos);
+		CHECK(lm_code.find("bf3_object_probe_r.") == std::string::npos);
+		CHECK(probe_code.find("bf3_object_probe_r.") != std::string::npos);
+		CHECK(probe_code.find("global uniform sampler2D " + std::string(kLightMapLumaGlobal)) == std::string::npos);
+		CHECK(none_code.find("bf3_object_probe_r.") == std::string::npos);
+		CHECK(none_code.find("global uniform sampler2D " + std::string(kLightMapLumaGlobal)) == std::string::npos);
+
+		const auto mesh_by_name = [&](std::string_view p_part) -> uint32_t {
+			for (uint32_t m = 0; m < plan->meshes.size(); ++m) {
+				if (plan->requests[plan->meshes[m].request].res.find(p_part) != std::string::npos) {
+					return m;
+				}
+			}
+			return UINT32_MAX;
+		};
+		const auto check_composite_glass = [&](const char *p_part, const char *p_glass, size_t p_places) {
+			const uint32_t mi = mesh_by_name(p_part);
+			REQUIRE_MESSAGE(mi != UINT32_MAX, p_part);
+			const SceneMeshPlan &mesh = plan->meshes[mi];
+			CHECK_MESSAGE(mesh.composite, p_part);
+			CHECK_MESSAGE(mesh.enlighten_type == EnlightenType::Static, p_part);
+			CHECK_MESSAGE(mesh.fallback_materials.empty(), p_part);
+			size_t placed = 0;
+			bool saw_slot = false;
+			for (const SceneInstancePlan &inst : plan->instances) {
+				if (inst.mesh != mi) {
+					continue;
+				}
+				++placed;
+				CHECK(inst.light_map.has_value());
+				const ObjectSurfaceLight light = instance_surface_light(*plan, inst);
+				CHECK_FALSE(light.light_map);
+				CHECK(light.probe);
+			}
+			CHECK_MESSAGE(placed == p_places, p_part);
+			for (uint32_t m : mesh.surface_materials) {
+				const SceneMaterialPlan &mat = plan->materials[m];
+				if (!mat.look || !mat.look->shader_transparent || !mat.slot.shader.ends_with(p_glass)) {
+					continue;
+				}
+				saw_slot = true;
+				CHECK_MESSAGE(mat.look->lighting == LookLighting::LightProbe, p_part);
+				CHECK(mat.program >= 0);
+				const std::string &code = plan->programs[size_t(mat.program)]->translated.code;
+				CHECK(code.find("bf3_object_probe_r.") != std::string::npos);
+				CHECK(code.find("global uniform sampler2D " + std::string(kLightMapLumaGlobal)) == std::string::npos);
+			}
+			CHECK_MESSAGE(saw_slot, p_part);
+		};
+		check_composite_glass("officebuilding_02_destruction", glasspreset.c_str(), 3);
+		check_composite_glass("warehouse_02_destruction", glasspreset.c_str(), 3);
+		check_composite_glass("barrack_02_mesh", old_glass.c_str(), 8);
+		check_composite_glass("barracktop_02", old_glass.c_str(), 1);
+		for (const char *dyn : { "securitybooth_01", "deliverytruck" }) {
+			const uint32_t mi = mesh_by_name(dyn);
+			REQUIRE_MESSAGE(mi != UINT32_MAX, dyn);
+			CHECK(plan->meshes[mi].composite);
+			for (uint32_t m : plan->meshes[mi].surface_materials) {
+				const SceneMaterialPlan &mat = plan->materials[m];
+				if (mat.look && mat.look->shader_transparent) {
+					CHECK_MESSAGE(mat.look->lighting == LookLighting::LightProbe, dyn);
+				}
+			}
+			for (const SceneInstancePlan &inst : plan->instances) {
+				if (inst.mesh == mi) {
+					const ObjectSurfaceLight light = instance_surface_light(*plan, inst);
+					CHECK(light.probe);
+					CHECK_FALSE(light.light_map);
+				}
+			}
+		}
+		const uint32_t wire = mesh_by_name("electricwire_03");
+		REQUIRE(wire != UINT32_MAX);
+		CHECK(plan->meshes[wire].enlighten_type == EnlightenType::LightProbe);
+		for (const SceneInstancePlan &inst : plan->instances) {
+			if (inst.mesh == wire) {
+				const ObjectSurfaceLight light = instance_surface_light(*plan, inst);
+				CHECK(light.probe);
+				CHECK_FALSE(light.light_map);
+			}
+		}
+
+		// SOURCE: notes R21-EN-forward32 B3 and checker 18 to 21: the four named glow programs and their outputs.
+		const auto glow_of = [&](const std::string &p_shader, const char *p_texture_name = "") {
+			MaterialSlot slot;
+			slot.shader = p_shader;
+			if (std::string_view(p_texture_name).size() > 0) {
+				slot.textures.emplace_back("Diffuse", p_texture_name);
+			}
+			return resolver->resolve(slot, "", LookPrograms::Deferred);
+		};
+		const LookMaterial aiming = glow_of(aiming_shader);
+		REQUIRE_MESSAGE(aiming.glow != nullptr, aiming_shader, ": ", aiming.glow_refusal);
+		const std::string &aiming_code = aiming.glow->translated.code;
+		for (const char *needle : { "blend_add", "depth_draw_never", "unshaded", "fog_disabled", "cull_back",
+					 "ALBEDO = o0.rgb", "ALPHA = 1.0" }) {
+			CHECK_MESSAGE(aiming_code.find(needle) != std::string::npos, "aimingdots lacks ", needle);
+		}
+		CHECK(aiming_code.find("texture(") == std::string::npos);
+		REQUIRE(!aiming.glow_constants.empty());
+		CHECK(aiming.glow_constants[0][0] == doctest::Approx(1.337f));
+		CHECK(aiming.glow_constants[0][1] == doctest::Approx(2.0f));
+		CHECK(aiming.glow_constants[0][2] == doctest::Approx(0.737f));
+		{
+			MaterialSlot slot;
+			slot.shader = aiming_shader;
+			slot.vectors.emplace_back("TapeColor", std::array<float, 4>{ 0.999f, 0.0f, 0.0f, 0.0f });
+			const LookMaterial red = resolver->resolve(slot, "", LookPrograms::Deferred);
+			REQUIRE(red.glow != nullptr);
+			REQUIRE(!red.glow_constants.empty());
+			CHECK(red.glow_constants[0][0] == doctest::Approx(0.999f));
+			CHECK(red.glow_constants[0][1] == doctest::Approx(0.0f));
+			CHECK(red.glow_constants[0][2] == doctest::Approx(0.0f));
+		}
+		const LookMaterial solid = glow_of(solid_shader);
+		REQUIRE_MESSAGE(solid.glow != nullptr, solid_shader, ": ", solid.glow_refusal);
+		const std::string &solid_code = solid.glow->translated.code;
+		for (const char *needle : { "blend_add", "depth_draw_never", "unshaded", "fog_disabled", "cull_back",
+					 "samplerCube", "0.126", "0.169", "0.198", "0.87758255", "0.47942555", "ALPHA = 1.0" }) {
+			CHECK_MESSAGE(solid_code.find(needle) != std::string::npos, "solid_glass lacks ", needle);
+		}
+		bool solid_cube = false;
+		for (const std::string &t : solid.glow_textures) {
+			solid_cube = solid_cube || t.find("glass_cube") != std::string::npos;
+		}
+		CHECK(solid_cube);
+		CHECK(solid.glow->translated.cubes.size() == 1);
+		CHECK(solid.glow_constants.empty());
+		const LookMaterial laser = glow_of(laser_shader);
+		REQUIRE_MESSAGE(laser.glow != nullptr, laser_shader, ": ", laser.glow_refusal);
+		const std::string &laser_code = laser.glow->translated.code;
+		for (const char *needle : { "blend_add", "depth_draw_never", "unshaded", "fog_disabled", "cull_disabled",
+					 "ALPHA = 1.0" }) {
+			CHECK_MESSAGE(laser_code.find(needle) != std::string::npos, "laserbeam lacks ", needle);
+		}
+		REQUIRE(laser.glow_constants.size() >= 2);
+		CHECK(laser.glow_constants[0][0] == doctest::Approx(1.0f));
+		CHECK(laser.glow_constants[0][1] == doctest::Approx(0.0f));
+		CHECK(laser.glow_constants[1][0] == doctest::Approx(0.148f));
+		CHECK(laser.glow_constants[1][1] == doctest::Approx(0.148f));
+		CHECK(laser.glow_constants[1][2] == doctest::Approx(0.148f));
+		const uint32_t post_mesh = mesh_by_name("lightpost_01_destruction");
+		REQUIRE(post_mesh != UINT32_MAX);
+		const SceneMeshPlan &post = plan->meshes[post_mesh];
+		CHECK(post.enlighten_type == EnlightenType::Dynamic);
+		size_t post_places = 0;
+		for (const SceneInstancePlan &inst : plan->instances) {
+			post_places += inst.mesh == post_mesh ? 1 : 0;
+		}
+		CHECK(post_places == 13);
+		REQUIRE(post.surface_materials.size() > 1);
+		const SceneMaterialPlan &post_mat = plan->materials[post.surface_materials[1]];
+		CHECK(leaf(post_mat.slot.shader) == "lightpost_light");
+		REQUIRE(post_mat.look.has_value());
+		REQUIRE(post_mat.look->glow != nullptr);
+		REQUIRE(!post_mat.look->glow_constants.empty());
+		CHECK(post_mat.look->glow_constants[0][0] == 0.0f);
+		CHECK(post_mat.look->glow_constants[0][1] == 0.0f);
+		CHECK(post_mat.look->glow_constants[0][2] == 0.0f);
+		CHECK(post_mat.glow_program >= 0);
+		const std::string &post_code = plan->programs[size_t(post_mat.glow_program)]->translated.code;
+		for (const char *needle : { "blend_add", "depth_draw_never", "unshaded", "fog_disabled", "cull_back",
+					 "texture(" }) {
+			CHECK_MESSAGE(post_code.find(needle) != std::string::npos, "lightpost_light lacks ", needle);
+		}
+		const LookMaterial post_default = glow_of(lightpost_shader);
+		REQUIRE_MESSAGE(post_default.glow != nullptr, lightpost_shader, ": ", post_default.glow_refusal);
+		REQUIRE(!post_default.glow_constants.empty());
+		CHECK(post_default.glow_constants[0][0] == doctest::Approx(100.0f));
+		CHECK(post_default.glow_constants[0][1] == doctest::Approx(92.3f));
+		CHECK(post_default.glow_constants[0][2] == doctest::Approx(83.6f));
 	}
 }

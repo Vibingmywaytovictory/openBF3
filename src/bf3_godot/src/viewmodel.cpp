@@ -255,7 +255,7 @@ std::vector<SightMark> Bf3Viewmodel::sight_marks(const Camera3D *p_camera) const
 		const Transform3D xform = n.attachments[a].mesh->get_global_transform();
 		const Ref<Mesh> drawn = n.attachments[a].mesh->get_mesh();
 		const bool one_to_one =
-				drawn.is_valid() && size_t(drawn->get_surface_count()) == at.part.prepared.surfaces.size();
+				drawn.is_valid() && size_t(drawn->get_surface_count()) >= at.part.prepared.surfaces.size();
 		for (size_t si = 0; si < at.part.prepared.surfaces.size(); ++si) {
 			const bf3::render::PreparedSurface &sf = at.part.prepared.surfaces[si];
 			if (sf.material_index >= at.looks.size() || !at.looks[sf.material_index].blend ||
@@ -409,6 +409,31 @@ MeshInstance3D *make_part_mesh(Skeleton3D *p_skeleton, const bf3::render::Viewmo
 	options.fov_override = 55.0f;
 	const auto find_texture = [&](const std::string &p_name) { return r_textures.find(p_name); };
 	std::map<uint32_t, Ref<Material>> materials;
+	std::map<uint32_t, Ref<Material>> glow_materials;
+	const auto glow_material = [&](const bf3::render::PreparedSurface &p_s) -> Ref<Material> {
+		if (p_s.material_index >= p_looks.size() || p_s.material_index >= p_part.materials.slots.size()) {
+			return Ref<Material>();
+		}
+		const bf3::render::ViewmodelSlotLook &look = p_looks[p_s.material_index];
+		if (!look.glow || !look.glow->graph) {
+			return Ref<Material>();
+		}
+		Ref<Material> &g = glow_materials[p_s.material_index];
+		if (g.is_null()) {
+			// SOURCE: notes R21-EN-forward32 B4 and checker 17, 23: the pass-5 additive glow is a second unshaded
+			// unfogged draw, depth-write off, cull from the solution flag, drawn after opaque and before the glass.
+			g = r_textures.program_looks().material(*look.glow, p_part.materials.slots[p_s.material_index], !p_s.tangents.empty());
+			if (g.is_valid()) {
+				set_fov_override(g, options.fov_override);
+				set_z_clip_scale(g, options.z_clip_scale);
+				// INFERRED: Godot sorts transparent materials by render priority; -1 draws the glow before the
+				// priority-0 forward glass. Settle: the transparent list's sort order read.
+				g->set_render_priority(-1);
+				r_materials.push_back(g);
+			}
+		}
+		return g;
+	};
 	const Ref<ArrayMesh> mesh =
 			make_array_mesh(p_part.prepared, [&](const bf3::render::PreparedSurface &p_s) -> Ref<Material> {
 				if (p_s.material_index >= p_part.materials.slots.size()) {
@@ -455,7 +480,7 @@ MeshInstance3D *make_part_mesh(Skeleton3D *p_skeleton, const bf3::render::Viewmo
 					r_materials.push_back(m);
 				}
 				return m;
-			});
+			}, glow_material);
 	MeshInstance3D *mi = memnew(MeshInstance3D);
 	mi->set_name(to_godot(p_part.mesh.substr(p_part.mesh.rfind('/') + 1)));
 	mi->set_mesh(mesh);

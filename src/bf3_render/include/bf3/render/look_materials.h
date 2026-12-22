@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 namespace bf3::core {
@@ -82,6 +83,14 @@ enum class LookPrograms : uint8_t {
 	Deferred,
 };
 
+// SOURCE: notes R21-EN-forward32 A6 and checker 1, 2: the key's object-lighting byte is 1 for a probe slot, 2 for a
+// light-map slot and 0 for neither.
+enum class LookLighting : uint8_t {
+	None = 0,
+	LightProbe = 1,
+	LightMap = 2,
+};
+
 struct GraphProgram {
 	TranslatedProgram translated;
 };
@@ -114,6 +123,13 @@ struct LookMaterial {
 	bool shader_transparent = false;
 	bool shader_decal = false;
 	bool light_map_variant = false;
+	LookLighting lighting = LookLighting::LightProbe;
+	// SOURCE: notes R21-EN-forward32 B1 to B4: an opaque shader's pass-5 additive solution is a second, unlit,
+	// unfogged additive draw; its program, texture names and constants are kept beside the opaque G-buffer look.
+	std::shared_ptr<const GraphProgram> glow;
+	std::vector<std::string> glow_textures;
+	std::vector<std::array<float, 4>> glow_constants;
+	std::string glow_refusal;
 };
 
 struct LookStats {
@@ -146,7 +162,7 @@ public:
 	~LookResolver();
 
 	LookMaterial resolve(const MaterialSlot &p_slot, std::string_view p_mesh,
-			LookPrograms p_programs = LookPrograms::Masks, bool p_light_mapped = false);
+			LookPrograms p_programs = LookPrograms::Masks, LookLighting p_lighting = LookLighting::LightProbe);
 
 	const ShaderLookup &shaders() const { return shaders_; }
 	const std::vector<std::pair<std::string, std::string>> &failures() const { return failures_; }
@@ -165,12 +181,13 @@ private:
 	const std::vector<std::string> &folder(const std::string &p_folder);
 	const GraphInfo &graph_info(const SurfaceShader &p_shader);
 	const FolderIndex &folder_index(const std::string &p_folder);
-	ProgramInfo &program_info(const SurfaceShader &p_shader, bool p_light_mapped);
+	ProgramInfo &program_info(const SurfaceShader &p_shader, LookLighting p_lighting, bool p_glow = false);
 	bool writes_gbuffer(const SurfaceShader &p_shader);
 	core::Result<TranslatedProgram> translate(
 			const ProgramInfo &p_info, uint64_t p_srgb, ProgramAnalysis *r_analysis = nullptr);
 	void attach_program(LookMaterial &r_out, const SurfaceShader &p_shader, const MaterialSlot &p_slot,
-			LookPrograms p_programs = LookPrograms::Masks, bool p_light_mapped = false);
+			LookPrograms p_programs = LookPrograms::Masks, LookLighting p_lighting = LookLighting::LightProbe);
+	void attach_glow(LookMaterial &r_out, const SurfaceShader &p_shader, const MaterialSlot &p_slot);
 
 	const core::LevelMount *mount_ = nullptr;
 	ShaderLookup shaders_;
@@ -181,7 +198,7 @@ private:
 	bool folders_built_ = false;
 	std::map<const SurfaceShader *, std::unique_ptr<GraphInfo>> graphs_;
 	std::map<std::string, std::unique_ptr<FolderIndex>> folder_indices_;
-	std::map<std::pair<const SurfaceShader *, bool>, std::unique_ptr<ProgramInfo>> programs_;
+	std::map<std::tuple<const SurfaceShader *, uint8_t, bool>, std::unique_ptr<ProgramInfo>> programs_;
 	std::map<const SurfaceShader *, bool> gbuffer_writers_;
 	std::vector<std::pair<std::string, std::string>> failures_;
 	LookStats stats_;

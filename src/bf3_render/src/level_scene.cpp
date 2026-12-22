@@ -381,6 +381,7 @@ std::string look_key(const LookMaterial &p_look) {
 	key += p_look.double_sided ? 'd' : 's';
 	key += p_look.glass ? 'g' : '-';
 	key += char('0' + int(p_look.program));
+	key += char('0' + int(p_look.shader_transparent ? p_look.lighting : LookLighting::LightProbe));
 	if (p_look.flat_colour) {
 		key += p_look.flat_unlit ? 'u' : 'f';
 		char bits[12];
@@ -405,6 +406,19 @@ std::string look_key(const LookMaterial &p_look) {
 			key.append(bits, 16);
 		}
 	}
+	if (p_look.glow) {
+		key += '\x08';
+		key += p_look.glow->translated.code;
+		for (const std::string &t : p_look.glow_textures) {
+			key += '\x09';
+			key += t;
+		}
+		for (const std::array<float, 4> &c : p_look.glow_constants) {
+			char bits[16];
+			std::memcpy(bits, c.data(), 16);
+			key.append(bits, 16);
+		}
+	}
 	return key;
 }
 
@@ -415,8 +429,9 @@ struct PlanBuilder {
 	LookResolver *resolver = nullptr;
 	std::unordered_set<std::string> undrawn_keys;
 
-	uint32_t look_material(const MaterialSlot &p_slot, std::string_view p_mesh, bool p_light_mapped = false) {
-		LookMaterial look = resolver->resolve(p_slot, p_mesh, LookPrograms::Deferred, p_light_mapped);
+	uint32_t look_material(const MaterialSlot &p_slot, std::string_view p_mesh,
+			LookLighting p_lighting = LookLighting::LightProbe) {
+		LookMaterial look = resolver->resolve(p_slot, p_mesh, LookPrograms::Deferred, p_lighting);
 		if (!look.drawn) {
 			if (undrawn_keys.insert(material_key(p_slot)).second) {
 				plan.undrawn.push_back(SceneUndrawnMaterial{ p_slot, look.graph_refusal });
@@ -468,6 +483,16 @@ struct PlanBuilder {
 			}
 			for (const std::string &name : look.graph_textures) {
 				m.program_textures.push_back(int32_t(texture(name, TextureRole::Data)));
+			}
+		}
+		if (look.glow) {
+			const auto known = std::find(plan.programs.begin(), plan.programs.end(), look.glow);
+			m.glow_program = int32_t(known - plan.programs.begin());
+			if (known == plan.programs.end()) {
+				plan.programs.push_back(look.glow);
+			}
+			for (const std::string &name : look.glow_textures) {
+				m.glow_program_textures.push_back(int32_t(texture(name, TextureRole::Data)));
 			}
 		}
 		m.look = std::move(look);
@@ -999,15 +1024,29 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 		core::Result<MeshMaterials> materials = mesh_materials(p_resolver, m.asset, m.entry);
 		if (materials) {
 			mesh.surface_materials.reserve(materials->slots.size());
-			// STAND-IN: every instance of a Static mesh draws its blended slots' LightMap variant, the ones without a
-			// light-map entry too. Settle: per-instance variants for such instances.
-			const bool light_mapped = mesh.enlighten_type == EnlightenType::Static && plan.light_maps.on;
+			// SOURCE: notes R21-EN-forward32 A3, A8 and checker 4, 5, 7: composite plain draws take only the probe
+			// slot; rigid and skinned plain draws take the instance's light-map slot when set, else the probe, else None.
+			mesh.composite = m.asset.is_a("CompositeMeshAsset");
+			const LookLighting fallback = plan.probe_field.on ? LookLighting::LightProbe : LookLighting::None;
+			const bool light_mapped = mesh.enlighten_type == EnlightenType::Static && !mesh.composite && plan.light_maps.on;
+			const LookLighting base = light_mapped ? LookLighting::LightMap : fallback;
 			for (const MaterialSlot &slot : materials->slots) {
 				if (builder.resolver != nullptr) {
-					mesh.surface_materials.push_back(builder.look_material(slot, m.name, light_mapped));
+					const uint32_t base_material = builder.look_material(slot, m.name, base);
+					mesh.surface_materials.push_back(base_material);
+					if (light_mapped) {
+						const bool forward = base_material < plan.materials.size() && plan.materials[base_material].look &&
+								plan.materials[base_material].look->shader_transparent &&
+								!plan.materials[base_material].look->shader_decal;
+						mesh.fallback_materials.push_back(
+								forward ? builder.look_material(slot, m.name, fallback) : base_material);
+					}
 				} else {
 					mesh.surface_materials.push_back(scene_internal::shader_flags(slot.shader).drawn ? builder.material(slot) : kSceneUndrawnMaterial);
 				}
+			}
+			if (!light_mapped) {
+				mesh.fallback_materials.clear();
 			}
 		} else {
 

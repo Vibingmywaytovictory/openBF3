@@ -141,6 +141,9 @@ struct ViewmodelSlotLook {
 	std::array<float, 4> tint{ 1.0f, 1.0f, 1.0f, 1.0f };
 	bool no_specular = false;
 	std::shared_ptr<const LookMaterial> program;
+	// SOURCE: notes R21-EN-forward32 B1 to B4: the slot's pass-5 additive glow program (aimingdots, solid_glass,
+	// laserbeam and the other emissive family members); its graph, textures and constants live in a LookMaterial.
+	std::shared_ptr<const LookMaterial> glow;
 };
 // STAND-IN: alpha-tested viewmodel slots cut at 0.5. Settle: their programs' discard values read.
 inline constexpr float kViewmodelAlphaScissor = 0.5f;

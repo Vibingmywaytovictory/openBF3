@@ -84,6 +84,7 @@ struct UploadStats {
 	uint64_t blended_lit_materials = 0;
 	uint64_t gloss_materials = 0;
 	uint64_t gbuffer_materials = 0;
+	uint64_t glow_materials = 0;
 	uint64_t level_materials = 0;
 	uint64_t terrain_lit = 0;
 	uint64_t terrain_materials = 0;
@@ -219,16 +220,19 @@ private:
 	std::atomic<bool> materials_ready_{ false };
 	std::vector<godot::RID> shaders_;
 	std::vector<godot::RID> materials_;
+	std::vector<godot::RID> glow_materials_;
 	std::vector<godot::RID> terrain_materials_;
 	size_t next_material_ = 0;
 	std::vector<godot::RID> textures_;
 	std::vector<godot::RID> meshes_;
+	std::vector<std::vector<uint32_t>> mesh_surface_slots_;
 	std::vector<godot::RID> terrain_meshes_;
 	std::vector<std::optional<godot::AABB>> mesh_bounds_;
 	std::vector<std::optional<godot::AABB>> terrain_bounds_;
 	std::optional<godot::AABB> world_bounds_;
 	std::vector<std::vector<uint32_t>> instances_by_mesh_;
 	std::vector<std::vector<std::pair<uint32_t, std::string>>> texture_users_;
+	std::vector<std::vector<std::pair<uint32_t, std::string>>> glow_texture_users_;
 	std::vector<std::vector<std::pair<godot::RID, std::string>>> terrain_texture_users_;
 	std::vector<godot::RID> terrain_look_rids_;
 	size_t program_shaders_ = 0;

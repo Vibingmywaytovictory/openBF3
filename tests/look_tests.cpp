@@ -103,7 +103,7 @@ std::vector<uint8_t> constant_block(uint8_t p_textures, const char *p_texture_na
 }
 
 std::vector<uint8_t> synthetic_database(uint8_t p_block_textures = 1, uint32_t p_uses = 1, uint8_t p_solution_flags = 1,
-		uint8_t p_surface = 0, uint8_t p_samplers = 0) {
+		uint8_t p_surface = 0, uint8_t p_samplers = 0, uint8_t p_pass = 0, uint8_t p_lighting = 0) {
 	std::vector<uint8_t> body;
 	put32(body, kShaderDatabaseVersion);
 	put32(body, 0);
@@ -128,7 +128,10 @@ std::vector<uint8_t> synthetic_database(uint8_t p_block_textures = 1, uint32_t p
 		body.insert(body.end(), s.begin(), s.end());
 	}
 	put32(body, 1);
-	body.insert(body.end(), 32, 0);
+	std::vector<uint8_t> state(32, 0);
+	state[12] = p_pass;
+	state[16] = p_lighting;
+	body.insert(body.end(), state.begin(), state.end());
 	put32(body, 0);
 	put32(body, 1);
 	put32(body, ebx_name_hash(kShaderName));
@@ -248,6 +251,19 @@ TEST_SUITE("render-look-unit") {
 		ShaderLookup lookup((*db)[0]);
 		CHECK(lookup.by_name("Levels/Test/Shaders/WallShader") != nullptr);
 		CHECK(lookup.by_name("levels/test/shaders/other") == nullptr);
+	}
+
+	TEST_CASE("render.look.unit: a solution's state bytes 12 and 16 are its pass and object-lighting variant") {
+		Result<std::vector<ShaderDatabase>> db =
+				parse_shader_database(synthetic_database(1, 1, 1, 0, 0, 5, 2));
+		REQUIRE(db.ok());
+		const ShaderSolution &solution = (*db)[0].shaders.at(0).solutions.at(0);
+		CHECK(solution.pass == 5);
+		CHECK(solution.object_lighting == 2);
+		Result<std::vector<ShaderDatabase>> zero = parse_shader_database(synthetic_database());
+		REQUIRE(zero.ok());
+		CHECK((*zero)[0].shaders.at(0).solutions.at(0).pass == 0);
+		CHECK((*zero)[0].shaders.at(0).solutions.at(0).object_lighting == 0);
 	}
 
 	TEST_CASE("render.look.unit: a constant block's sampler states: slot, three address modes and a border colour") {
@@ -4101,16 +4117,18 @@ TEST_SUITE("render-level-gloss") {
 		const InstallSnapshot before = reader.snapshot();
 		Result<std::shared_ptr<Install>> install = Install::open(reader);
 		REQUIRE(install.ok());
+		// SOURCE: notes R21-EN-forward32 A3, A8 and checker 4, 7: composite Static glass draws the LightProbe forward
+		// variant, merging with dynamic probe slots and splitting from the LightMap variant on MP_Subway's levels.
 		const std::vector<GlossExpectation> expected = {
-			{ "MP_007", "TeamDeathMatchC0", 324, 306, 268,
+			{ "MP_007", "TeamDeathMatchC0", 323, 306, 268,
 					{ { "drawn as the character backdrop", 1 }, { engine_texture_residue(1, "diffuseAtlas"), 13 },							{ engine_texture_residue(10, "distanceFieldTexture"), 5 },
 							{ engine_texture_residue(4, "distanceFieldTexture"), 3 },
 							{ engine_texture_residue(5, "distanceFieldTexture"), 2 },
 							{ engine_texture_residue(8, "distanceFieldTexture"), 4 },
 							{ engine_texture_residue(9, "distanceFieldTexture"), 10 } },
 					{ { "no shader in the database", 2 }, { "no solution writes the G-buffer", 2 },
-							{ "transparent shader, lit forward", 14 } } },
-			{ "MP_Subway", "TeamDeathMatchC0", 669, 619, 599,					{ { "drawn as the character backdrop", 1 },
+							{ "transparent shader, lit forward", 13 } } },
+			{ "MP_Subway", "TeamDeathMatchC0", 672, 619, 599,					{ { "drawn as the character backdrop", 1 },
 							{ "lanes refused: vertex input v2.x reads usage 4 lane 0", 1 },
 							{ engine_texture_residue(10, "distanceFieldTexture"), 2 },
 							{ engine_texture_residue(4, "distanceFieldTexture"), 10 },
@@ -4118,7 +4136,7 @@ TEST_SUITE("render-level-gloss") {
 							{ "no program: vertex input v5.x reads usage 0 lane 0", 1 },
 							{ "one colour texture, no lanes", 2 } },
 					{ { "no shader in the database", 9 }, { "no solution writes the G-buffer", 1 },
-							{ "transparent shader, lit forward", 40 } } },
+							{ "transparent shader, lit forward", 43 } } },
 		};
 		for (const GlossExpectation &e : expected) {
 			Result<std::unique_ptr<level::LoadedLevel>> loaded = level::load_level(*install, e.level, e.mode);

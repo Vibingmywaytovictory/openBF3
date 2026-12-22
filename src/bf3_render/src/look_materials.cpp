@@ -326,6 +326,8 @@ struct LookResolver::ProgramInfo {
 	ProgramBinding alpha_cut_texture;
 	bool light_map_variant = false;
 	bool emissive = false;
+	LookLighting lighting = LookLighting::LightProbe;
+	bool glow = false;
 };
 
 namespace {
@@ -747,24 +749,38 @@ const LookResolver::FolderIndex &LookResolver::folder_index(const std::string &p
 
 namespace {
 
-// SOURCE: notes R15-EN-vertex-sh V2 and checker C3: the instanced solutions read the same probe record from the
-// instance data that the others read from draw constants, so the non-instanced ones stand for both.
-// SOURCE: notes R17-EN-forward-programs F1 and F3: a lit forward shader's LightProbe solution, fed an empty record,
-// is its None variant.
-// INFERRED: a forward draw picks LightMap for a light-mapped mesh, else LightProbe, as R15-EN-surfaces S3 picks a
-// G-buffer solution. Settle: notes R17-EN-forward-programs checker C3, the forward lists' choice read.
-int forward_solution_rank(const ShaderSolution &p_solution, bool p_light_mapped) {
+// SOURCE: notes R21-EN-forward32 A6, B4 and checker 1, 2, 16: a pass-0 forward solution carries the key's
+// object-lighting byte (0 None, 1 LightProbe, 2 LightMap); pass 5's additive type-4 solution is the glow pass.
+// STAND-IN: a solution built without state bytes falls back to the light-map / probe binding heuristic.
+// Settle: every shader database parsed with its solution states.
+int forward_solution_rank(const ShaderSolution &p_solution, LookLighting p_lighting) {
 	if (!p_solution.pixel_program || !p_solution.vertex_program) {
-		return 5;
+		return 99;
 	}
 	const core::Result<dxbc::Program> pixel = dxbc::parse(*p_solution.pixel_program);
 	const core::Result<dxbc::Program> vertex = dxbc::parse(p_solution.vertex_program->bytes);
 	if (!pixel || !vertex) {
-		return 5;
+		return 99;
+	}
+	const int late =
+			vertex->binding(dxbc::BindingType::Texture, std::string_view("instanceVectorBuffer")) != nullptr ? 50 : 0;
+	if (p_solution.pass != 0xFF) {
+		if (p_solution.pass != 0) {
+			return 90 + late;
+		}
+		const LookLighting got = LookLighting(std::min<uint8_t>(p_solution.object_lighting, 2));
+		if (got == p_lighting) {
+			return late;
+		}
+		if ((got == LookLighting::LightProbe && p_lighting == LookLighting::LightMap) ||
+				(got == LookLighting::None && p_lighting == LookLighting::LightProbe) ||
+				(got == LookLighting::LightProbe && p_lighting == LookLighting::None)) {
+			return late + 2;
+		}
+		return late + 4;
 	}
 	const bool light_map = pixel->binding(dxbc::BindingType::Texture, kLightMapLumaBinding) != nullptr;
-	if (vertex->binding(dxbc::BindingType::Texture, std::string_view("instanceVectorBuffer")) != nullptr ||
-			(light_map && !p_light_mapped)) {
+	if (late != 0 || (light_map && p_lighting != LookLighting::LightMap)) {
 		return 4;
 	}
 	if (light_map) {
@@ -775,26 +791,49 @@ int forward_solution_rank(const ShaderSolution &p_solution, bool p_light_mapped)
 				return std::any_of(p_cb.variables.begin(), p_cb.variables.end(),
 						[](const dxbc::Variable &p_v) { return p_v.name == "lightProbeShR"; });
 			});
-	return probe ? 1 : 2;
+	return probe == (p_lighting != LookLighting::None) ? 1 : 2;
+}
+
+// SOURCE: notes R21-EN-forward32 B2 and checker 16: the pass-5 additive glow solution is surface type 4,
+// TransparentDecal, blend Additive, object-lighting 0; the rigid/skinned solutions precede the instanced ones.
+int glow_solution_rank(const ShaderSolution &p_solution) {
+	if (!p_solution.pixel_program || !p_solution.vertex_program) {
+		return 99;
+	}
+	if (p_solution.pass != 5 || p_solution.surface_type != SurfaceShaderType::TransparentDecal ||
+			p_solution.blend_mode != 1 || p_solution.object_lighting != 0) {
+		return 98;
+	}
+	const core::Result<dxbc::Program> vertex = dxbc::parse(p_solution.vertex_program->bytes);
+	if (!vertex) {
+		return 99;
+	}
+	return vertex->binding(dxbc::BindingType::Texture, std::string_view("instanceVectorBuffer")) != nullptr ? 4 : 0;
 }
 
 }
 
-LookResolver::ProgramInfo &LookResolver::program_info(const SurfaceShader &p_shader, bool p_light_mapped) {
+LookResolver::ProgramInfo &LookResolver::program_info(
+		const SurfaceShader &p_shader, LookLighting p_lighting, bool p_glow) {
 	const bool decal = p_shader.surface_type == SurfaceShaderType::TransparentDecal;
-	const std::pair<const SurfaceShader *, bool> key{ &p_shader,
-		p_light_mapped && is_transparent(p_shader.surface_type) && !decal };
+	// SOURCE: notes R17-EN-lm-decals D1, D2 and TV1, checker-confirmed: a decal keeps the target 3 under it, so its
+	// translated program is a deferred decal lit by the instance's light map or probe instead of unshaded.
+	const ProgramTarget target = p_glow ? ProgramTarget::Forward
+			: decal ? ProgramTarget::DeferredDecal
+			: is_transparent(p_shader.surface_type) ? ProgramTarget::Forward : ProgramTarget::Deferred;
+	const bool forward = target == ProgramTarget::Forward;
+	const uint8_t variant_key = forward && !p_glow ? uint8_t(p_lighting) : 0;
+	const auto key = std::make_tuple(&p_shader, variant_key, p_glow);
 	const auto found = programs_.find(key);
 	if (found != programs_.end()) {
 		return *found->second;
 	}
 	const Clock::time_point start = Clock::now();
 	auto info = std::make_unique<ProgramInfo>();
-	// SOURCE: notes R17-EN-lm-decals D1, D2 and TV1, checker-confirmed: a decal keeps the target 3 under it, so its
-	// translated program is a deferred decal lit by the instance's light map or probe instead of unshaded.
-	info->target = decal ? ProgramTarget::DeferredDecal
-						 : is_transparent(p_shader.surface_type) ? ProgramTarget::Forward : ProgramTarget::Deferred;
+	info->target = target;
 	info->shader = &p_shader;
+	info->lighting = p_lighting;
+	info->glow = p_glow;
 	info->light_map_variant = info->target == ProgramTarget::Deferred ? has_light_map_variant(p_shader)
 			: info->target == ProgramTarget::DeferredDecal;
 	const uint32_t target_register =
@@ -827,7 +866,7 @@ LookResolver::ProgramInfo &LookResolver::program_info(const SurfaceShader &p_sha
 	if (info->target == ProgramTarget::Forward) {
 		std::vector<int> rank;
 		for (const ShaderSolution *s : order) {
-			rank.push_back(forward_solution_rank(*s, key.second));
+			rank.push_back(info->glow ? glow_solution_rank(*s) : forward_solution_rank(*s, p_lighting));
 		}
 		std::vector<size_t> at(order.size());
 		for (size_t i = 0; i < at.size(); ++i) {
@@ -836,12 +875,16 @@ LookResolver::ProgramInfo &LookResolver::program_info(const SurfaceShader &p_sha
 		std::stable_sort(at.begin(), at.end(), [&](size_t p_a, size_t p_b) { return rank[p_a] < rank[p_b]; });
 		std::vector<const ShaderSolution *> sorted;
 		for (size_t i : at) {
-			sorted.push_back(order[i]);
+			if (rank[i] < 90) {
+				sorted.push_back(order[i]);
+			}
 		}
 		order = std::move(sorted);
 	}
-	// STAND-IN: the first solution that writes the target and translates stands for the one the engine picks.
-	// Settle: the solution choice per pass read.
+	// SOURCE: notes R21-EN-forward32 A6, A7 and B4: the sorter looks up the pass and object-lighting bytes in the
+	// shader's solution table, so the matching solution is chosen; a draw without a matching key draws nothing.
+	// STAND-IN: a solution built without state bytes takes the first one that writes the target and translates.
+	// Settle: every shader database parsed with its solution states.
 	for (const ShaderSolution *solution : order) {
 		const ShaderSolution &s = *solution;
 		if (!s.pixel_program || !s.vertex_program) {
@@ -872,7 +915,7 @@ LookResolver::ProgramInfo &LookResolver::program_info(const SurfaceShader &p_sha
 				}
 			}
 		}
-		const bool target =
+		const bool target_written =
 				std::any_of(pixel->outputs.begin(), pixel->outputs.end(), [&](const dxbc::SignatureElement &p_e) {
 					return p_e.name == "SV_Target" && p_e.reg == target_register;
 				});
@@ -880,20 +923,21 @@ LookResolver::ProgramInfo &LookResolver::program_info(const SurfaceShader &p_sha
 				[](const dxbc::Instruction &p_i) { return p_i.is(dxbc::Op::Sample); });
 		// SOURCE: notes R17-MT-programs P6 and its checker: a G-buffer shader whose solution writes only target 0 is
 		// unlit emission (LED signs, runway lights).
-		const bool emissive = !target && info->target == ProgramTarget::Deferred && !writes_gbuffer(p_shader) &&
+		const bool emissive = !target_written && info->target == ProgramTarget::Deferred && !writes_gbuffer(p_shader) &&
 				samples &&
 				std::all_of(pixel->outputs.begin(), pixel->outputs.end(),
 						[](const dxbc::SignatureElement &p_e) { return p_e.name != "SV_Target" || p_e.reg == 0; }) &&
 				std::any_of(pixel->outputs.begin(), pixel->outputs.end(),
 						[](const dxbc::SignatureElement &p_e) { return p_e.name == "SV_Target" && p_e.reg == 0; });
-		if (!target && !emissive) {
+		if (!target_written && !emissive) {
 			last = last == kNoTexturedSolution ? kNoTargetSolution : last;
 			continue;
 		}
 		info->emissive = emissive;
 		// INFERRED: a forward solution that samples nothing and writes a constant is a depth or shadow pass's.
 		// Settle: those solutions' passes read.
-		if (!samples && info->target != ProgramTarget::Deferred && constant_target(*pixel, 0)) {			continue;
+		if (!info->glow && !samples && info->target != ProgramTarget::Deferred && constant_target(*pixel, 0)) {
+			continue;
 		}
 		core::Result<dxbc::Program> vertex = dxbc::parse(s.vertex_program->bytes);
 		if (!vertex) {
@@ -901,6 +945,9 @@ LookResolver::ProgramInfo &LookResolver::program_info(const SurfaceShader &p_sha
 			continue;
 		}
 		info->solution = &s;
+		if (info->target == ProgramTarget::Forward && !info->glow && s.pass != 0xFF) {
+			info->lighting = LookLighting(std::min<uint8_t>(s.object_lighting, 2));
+		}
 		info->pixel = std::move(*pixel);
 		info->vertex = std::move(*vertex);
 		info->bindings.clear();
@@ -1040,10 +1087,13 @@ void use_shader_param_globals(ProgramRequest &r_request, const std::shared_ptr<L
 }
 
 void LookResolver::attach_program(LookMaterial &r_out, const SurfaceShader &p_shader, const MaterialSlot &p_slot,
-		LookPrograms p_programs, bool p_light_mapped) {
+		LookPrograms p_programs, LookLighting p_lighting) {
 	const bool deferred = p_programs == LookPrograms::Deferred;
-	ProgramInfo &info = program_info(p_shader, p_light_mapped);
+	ProgramInfo &info = program_info(p_shader, p_lighting);
 	r_out.light_map_variant = info.light_map_variant;
+	// SOURCE: notes R21-EN-forward32 A6: the object-lighting variant is a forward-key field; G-buffer and decal
+	// programs carry both variants in one translated program.
+	r_out.lighting = info.target == ProgramTarget::Forward && !info.glow ? info.lighting : LookLighting::LightProbe;
 	if (!r_out.color) {
 		r_out.flat_colour = info.flat_colour;
 		r_out.flat_unlit = info.flat_colour && info.flat_unlit;
@@ -1184,6 +1234,94 @@ void LookResolver::attach_program(LookMaterial &r_out, const SurfaceShader &p_sh
 	r_out.graph_constants = std::move(constants);
 }
 
+// SOURCE: notes R21-EN-forward32 B1 to B4 and checker 15 to 23: an opaque shader with a pass-5 additive type-4
+// solution draws a second, unshaded, unfogged additive pass; constants and textures come from that solution.
+void LookResolver::attach_glow(LookMaterial &r_out, const SurfaceShader &p_shader, const MaterialSlot &p_slot) {
+	if (is_transparent(p_shader.surface_type)) {
+		return;
+	}
+	const bool eligible = std::any_of(p_shader.solutions.begin(), p_shader.solutions.end(),
+			[](const ShaderSolution &p_s) {
+				return p_s.pass == 5 && p_s.surface_type == SurfaceShaderType::TransparentDecal &&
+						p_s.blend_mode == 1;
+			});
+	if (!eligible) {
+		return;
+	}
+	ProgramInfo &info = program_info(p_shader, LookLighting::LightProbe, true);
+	if (!info.refusal.empty() || info.solution == nullptr || info.variants.empty()) {
+		r_out.glow_refusal = info.refusal.empty() ? "no pass-5 additive solution translated" : info.refusal;
+		return;
+	}
+	std::vector<std::string> textures;
+	std::vector<std::array<float, 4>> constants;
+	const bool srgb_views = kTextureGammaCorrectionEnable && (info.solution->flags & kSolutionSrgbViews) != 0;
+	uint64_t srgb = 0;
+	for (size_t i = 0; i < info.used.size(); ++i) {
+		const ProgramBinding &b = info.bindings.at(info.used[i]);
+		std::string name = b.parameter.empty() ? b.name : to_lower_ascii(p_slot.texture(b.parameter));
+		if (name.empty() && b.unlisted) {
+			std::vector<std::string> unclaimed;
+			for (const auto &[parameter, texture] : p_slot.textures) {
+				const bool claimed = std::any_of(info.bindings.begin(), info.bindings.end(), [&](const auto &p_bound) {
+					return core::iequals_ascii(p_bound.second.parameter, parameter) ||
+							(!p_bound.second.name.empty() && p_bound.second.name == to_lower_ascii(texture));
+				});
+				if (!claimed && !texture.empty()) {
+					unclaimed.push_back(to_lower_ascii(texture));
+				}
+			}
+			name = unclaimed.size() == 1 ? unclaimed.front() : std::string();
+		}
+		const HeaderInfo *h = name.empty() ? nullptr : header(name);
+		const bool cube = std::find(info.cubes.begin(), info.cubes.end(), info.used[i]) != info.cubes.end();
+		const core::res::TextureKind kind = cube ? core::res::TextureKind::Cube : core::res::TextureKind::Texture2D;
+		if (h == nullptr || h->kind != kind) {
+			r_out.glow_refusal = "glow texture " + (b.parameter.empty() ? name : b.parameter + " " + name) +
+					" is missing or the wrong kind";
+			return;
+		}
+		srgb |= h->srgb && srgb_views ? uint64_t(1) << i : 0;
+		textures.push_back(name);
+	}
+	for (const ProgramConstant &c : info.variants.begin()->second->translated.constants) {
+		std::array<float, 4> v{};
+		for (size_t lane = 0; lane < 4; ++lane) {
+			const ProgramConstantLane &l = c.lanes[lane];
+			if (l.value.empty() || l.engine) {
+				continue;
+			}
+			const std::array<float, 4> *given = p_slot.vector(l.value);
+			const std::vector<LookShaderParam> params =
+					shader_params_ != nullptr ? shader_params_->params() : std::vector<LookShaderParam>();
+			const auto param = std::find_if(params.begin(), params.end(),
+					[&](const LookShaderParam &p_p) { return core::iequals_ascii(p_p.name, l.value); });
+			const auto fallback = std::find_if(info.defaults.begin(), info.defaults.end(),
+					[&](const ShaderValue &p_v) { return core::iequals_ascii(p_v.name, l.value); });
+			if (given == nullptr && param == params.end() && fallback == info.defaults.end()) {
+				r_out.glow_refusal = "glow constant " + l.value + " has no value";
+				return;
+			}
+			v[lane] = given != nullptr				? (*given)[l.component]
+					: param != params.end()			? param->value[l.component]
+													: fallback->value[l.component];
+		}
+		constants.push_back(v);
+	}
+	auto variant = info.variants.find(srgb);
+	if (variant == info.variants.end()) {
+		core::Result<TranslatedProgram> t = translate(info, srgb);
+		if (!t) {
+			r_out.glow_refusal = t.error().message;
+			return;
+		}
+		variant = info.variants.emplace(srgb, std::make_shared<GraphProgram>(GraphProgram{ std::move(*t) })).first;
+	}
+	r_out.glow = variant->second;
+	r_out.glow_textures = std::move(textures);
+	r_out.glow_constants = std::move(constants);
+}
+
 bool LookResolver::writes_gbuffer(const SurfaceShader &p_shader) {
 	const auto known = gbuffer_writers_.find(&p_shader);
 	if (known != gbuffer_writers_.end()) {
@@ -1205,7 +1343,7 @@ bool LookResolver::writes_gbuffer(const SurfaceShader &p_shader) {
 }
 
 LookMaterial LookResolver::resolve(
-		const MaterialSlot &p_slot, std::string_view p_mesh, LookPrograms p_programs, bool p_light_mapped) {
+		const MaterialSlot &p_slot, std::string_view p_mesh, LookPrograms p_programs, LookLighting p_lighting) {
 	const Clock::time_point start = Clock::now();
 	LookMaterial out;
 	std::vector<std::string> shader_names;
@@ -1413,7 +1551,10 @@ LookMaterial LookResolver::resolve(
 	out.color = std::move(color);
 	if (shader != nullptr && !out.graph && (out.blend != LookBlend::Blend || is_transparent(shader->surface_type)) &&
 			!contains_any(shader_name, kCharacterBackdropWords)) {
-		attach_program(out, *shader, p_slot, p_programs, p_light_mapped);
+		attach_program(out, *shader, p_slot, p_programs, p_lighting);
+	}
+	if (shader != nullptr) {
+		attach_glow(out, *shader, p_slot);
 	}
 	// WHY: the 1p weapons and effect meshes do not draw programs, so their glass keeps the glass look.
 	if (out.graph && p_programs == LookPrograms::Deferred) {
