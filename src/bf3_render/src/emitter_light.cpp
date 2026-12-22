@@ -93,11 +93,13 @@ float emitter_fade_smoothstep(float p_distance, float p_start, float p_end, floa
 	if (!(p_end > p_start)) {
 		return 1.0f;
 	}
+	// SOURCE: notes R22-EN-fxmesh F10 checker 17: x = saturate(min(max((distance - Start)/(End - Start), 0), Clamp)) and
+	// fade = 1 - (3 - 2x) x^2 with distance = |camPos - particle position|; a non-positive span leaves the fade at 1.
 	float x = (p_distance - p_start) / (p_end - p_start);
 	if (!(x > 0.0f)) {
 		return 1.0f;
 	}
-	const float limit = std::max(0.0f, p_clamp);
+	const float limit = std::min(1.0f, std::max(0.0f, p_clamp));
 	if (x > limit) {
 		x = limit;
 	}

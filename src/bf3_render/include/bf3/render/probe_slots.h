@@ -45,6 +45,7 @@ struct ProbeSlotFrame {
 	uint32_t culled_dirty = 0;
 	uint32_t deferred = 0;
 	uint32_t first_drawn = 0;
+	uint32_t unchanged = 0;
 };
 
 class ProbeSlots {
@@ -76,6 +77,8 @@ private:
 		bool dirty = false;
 		bool cached = false;
 		bool undrawn = false;
+		bool has_sampled = false;
+		core::Vec3 sampled_position{};
 		ProbeRows rows{};
 		ProbeRows nearest{};
 		uint64_t revision = 0;

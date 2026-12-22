@@ -111,8 +111,8 @@ constexpr std::array<ProbeCullPlane, 1> kRightOfX20{ { { { -1.0f, 0.0f, 0.0f }, 
 }
 
 TEST_SUITE("render-dynprobe-unit") {
-	TEST_CASE("render.dynprobe.unit: a slot is zero until its first visible frame, is re-sampled on every position "
-			  "update and keeps its value while culled") {
+	TEST_CASE("render.dynprobe.unit: a slot is zero until its first visible frame, is re-sampled when its position "
+			  "moves, skips an unchanged dirty position and keeps its value while culled") {
 		const ProbeField field = global_01_grid_02_06_list_09();
 		ProbeSlots slots(&field, ProbeSlotSettings{});
 		const ProbeSlotHandle a =
@@ -136,8 +136,11 @@ TEST_SUITE("render-dynprobe-unit") {
 		slots.set_position(a, { 2.5f, 0.0f, 0.0f });
 		CHECK(slots.dirty(a));
 		f = slots.update({});
-		CHECK(f.sampled == 1);
+		CHECK(f.sampled == 0);
+		CHECK(f.unchanged == 1);
+		CHECK_FALSE(slots.dirty(a));
 		CHECK(slots.revision(a) == sampled);
+		CHECK(slots.rows(a)[0][3] == doctest::Approx(0.2f));
 
 		slots.set_position(a, { 7.5f, 0.0f, 0.0f });
 		f = slots.update(kRightOfX20);
@@ -152,6 +155,39 @@ TEST_SUITE("render-dynprobe-unit") {
 		f = slots.update({});
 		CHECK(slots.rows(a)[0][3] == doctest::Approx(0.6f));
 		CHECK(slots.revision(a) == sampled + 2);
+		slots.set_position(a, { 7.5f, 0.0f, 0.0f });
+		f = slots.update(kRightOfX20);
+		CHECK(f.sampled == 0);
+		CHECK(f.unchanged == 1);
+		CHECK(f.culled_dirty == 0);
+		CHECK(slots.rows(a)[0][3] == doctest::Approx(0.6f));
+	}
+
+	TEST_CASE("render.dynprobe.unit: an unmoved re-dirtied slot skips sampling with the same rows unless forced") {
+		const ProbeField field = global_01_grid_02_06_list_09();
+		ProbeSlots slots(&field, ProbeSlotSettings{});
+		const ProbeSlotHandle h = slots.allocate({ 2.5f, 0.0f, 0.0f }, kDynamicProbeRadius, ProbeSlotKind::Interpolated);
+		CHECK(slots.update({}).sampled == 1);
+		const ProbeRows first = slots.rows(h);
+		const uint64_t rev = slots.revision(h);
+		slots.set_position(h, { 2.5f, 0.0f, 0.0f });
+		ProbeSlotFrame f = slots.update({});
+		CHECK(f.sampled == 0);
+		CHECK(f.unchanged == 1);
+		CHECK(slots.rows(h) == first);
+		CHECK(slots.revision(h) == rev);
+		slots.set_position(h, { 30.0f, 0.0f, 0.0f });
+		f = slots.update({});
+		CHECK(f.sampled == 1);
+		CHECK(slots.rows(h)[0][3] == doctest::Approx(0.1f));
+		CHECK(slots.revision(h) == rev + 1);
+		ProbeSlots forced(&field, ProbeSlotSettings{ true, true });
+		const ProbeSlotHandle g = forced.allocate({ 2.5f, 0.0f, 0.0f }, kDynamicProbeRadius, ProbeSlotKind::Interpolated);
+		forced.update({});
+		forced.set_position(g, { 2.5f, 0.0f, 0.0f });
+		f = forced.update({});
+		CHECK(f.sampled == 1);
+		CHECK(f.unchanged == 0);
 	}
 
 	TEST_CASE("render.dynprobe.unit: a slot's sphere passes the frustum while within its radius of a plane") {

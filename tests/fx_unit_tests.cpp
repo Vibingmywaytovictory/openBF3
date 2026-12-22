@@ -1339,6 +1339,23 @@ TEST_CASE("sim: R22-EN-fxmesh emitter probe records: kinds, list writes, the sto
 		CHECK((r[0].pending == false && r[0].spawn_state == false && r[0].stored_position == b));
 		CHECK((r[1].active && r[1].generation == 1 && r[1].stored_position == a));
 	}
+	{
+		EmitterDef rep = fxt::emitter_def("rep", 8, 60.0f, 0.5f, 0.05f);
+		rep.tmpl.emittable = EmittableType::ScreenAlignedQuad;
+		rep.tmpl.flags |= kEmitterRepeatParticleSpawning;
+		FxWorld w;
+		EffectStart s = start_with(5);
+		s.transform.trans = a;
+		REQUIRE(w.start(fxt::effect_def("repeat", { rep }), s).ok());
+		fx_step_frame(w, 0.02f);
+		CHECK(w.emitter_probes()[0].spawn_state);
+		fx_step_frame(w, 0.02f);
+		CHECK(w.emitter_probes()[0].spawn_state);
+		fx_step_frame(w, 0.02f);
+		CHECK_FALSE(w.emitter_probes()[0].spawn_state);
+		fx_step_frame(w, 0.02f);
+		CHECK(w.emitter_probes()[0].spawn_state);
+	}
 }
 
 }

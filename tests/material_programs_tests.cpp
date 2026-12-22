@@ -960,6 +960,9 @@ TEST_SUITE("render-programs-unit") {
 		CHECK(emitter_fade_smoothstep(5000.0f, 100.0f, 5000.0f, 1.0f) == doctest::Approx(0.0f));
 		CHECK(emitter_fade_smoothstep(5000.0f, 100.0f, 5000.0f, 0.5f) == doctest::Approx(0.5f));
 		CHECK(emitter_fade_smoothstep(9000.0f, 0.0f, 0.1f, 0.0f) == doctest::Approx(1.0f));
+		CHECK(emitter_fade_smoothstep(5000.0f, 0.0f, 0.1f, 2.0f) == doctest::Approx(0.0f));
+		CHECK(emitter_fade_smoothstep(100000.0f, 100.0f, 5000.0f, 2.0f) == doctest::Approx(0.0f));
+		CHECK(emitter_fade_smoothstep(1325.0f, 100.0f, 5000.0f, 2.0f) == doctest::Approx(0.84375f));
 		CHECK(look_frame_of(fog_off).transparent_fade[1] == doctest::Approx(0.1f));
 		const std::array<float, 4> size1 = emitter_screen_size_inv(1920.0f, 1080.0f, false);
 		const std::array<float, 4> size2 = emitter_screen_size_inv(1920.0f, 1080.0f, true);

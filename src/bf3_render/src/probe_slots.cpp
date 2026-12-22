@@ -85,6 +85,13 @@ ProbeSlotFrame ProbeSlots::update(std::span<const ProbeCullPlane> p_frustum) {
 		if (!s.live || (!s.dirty && !settings_.force_update)) {
 			continue;
 		}
+		// STAND-IN: a dirty slot whose position equals its last sampled position skips re-interpolation; the probe
+		// field is fixed for the level so the rows would be identical. Settle: a BF3 profile of an unmoved dirty emitter.
+		if (!settings_.force_update && s.has_sampled && s.sampled_position == s.position) {
+			s.dirty = false;
+			++out.unchanged;
+			continue;
+		}
 		if (!visible(s, p_frustum)) {
 			++out.culled_dirty;
 			continue;
@@ -110,6 +117,8 @@ ProbeSlotFrame ProbeSlots::update(std::span<const ProbeCullPlane> p_frustum) {
 			next = sample_probe_field(*field_, s.position).rows;
 			++out.sampled;
 		}
+		s.sampled_position = s.position;
+		s.has_sampled = true;
 		if (std::memcmp(&next, &s.rows, sizeof(ProbeRows)) != 0) {
 			s.rows = next;
 			++s.revision;

@@ -390,6 +390,8 @@ struct FxWorld::Impl {
 	std::vector<uint32_t> free_emitters;
 	std::vector<uint32_t> emitter_list;
 	std::vector<Item> items;
+	std::vector<uint8_t> parent_live;
+	std::vector<uint32_t> parent_live_ids;
 	uint64_t sequence = 0;
 	uint32_t live_particles = 0;
 	FxView view;
@@ -419,6 +421,8 @@ struct FxWorld::Impl {
 		effects.assign(cfg.max_effects, EffectSlot{});
 		emitters.assign(cfg.max_emitter_instances, EmitterInstance{});
 		probe_records.assign(cfg.max_emitter_instances, EmitterProbeRecord{});
+		parent_live.assign(cfg.max_emitter_instances, 0);
+		parent_live_ids.reserve(256);
 		effect_list.reserve(cfg.max_effects);
 		emitter_list.reserve(cfg.max_emitter_instances);
 		items.reserve(cfg.max_emitter_instances);
@@ -1068,6 +1072,9 @@ struct FxWorld::Impl {
 			inst.e_age = std::fmod(inst.e_age, t.lifetime);
 			inst.acc = 1.0f;
 			inst.burst_pending = true;
+			// SOURCE: notes R22-EN-fxmesh K2 and checker 2: the repeat lifetime deadline clears the spawn-state flag.
+			inst.probe_spawn_state = false;
+			sync_probe(p_id);
 		}
 		it.te = t.lifetime > 0 ? std::fmin(inst.e_age / t.lifetime, 1.0f) : 0.0f;
 		it.window_over = inst.stopped || (t.lifetime > 0 && !repeat && inst.e_age >= t.lifetime);
@@ -1689,15 +1696,16 @@ struct FxWorld::Impl {
 
 		// SOURCE: notes R22-EN-fxmesh K2 and checker 2: the no-live-particles flag is the empty ring, and the live-child
 		// flag is any child emitter whose ring holds live particles.
-		std::vector<uint8_t> parent_live(emitters.size(), 0);
+		parent_live_ids.clear();
 		for (const uint32_t id : emitter_list) {
 			const EmitterInstance &e = emitters[id];
 			if (!e.active || e.state_count == 0 || e.parent == kNone) {
 				continue;
 			}
 			const EmitterInstance &p = emitters[e.parent];
-			if (p.active && p.generation == e.parent_generation) {
+			if (p.active && p.generation == e.parent_generation && parent_live[e.parent] == 0) {
 				parent_live[e.parent] = 1;
+				parent_live_ids.push_back(e.parent);
 			}
 		}
 		for (const uint32_t id : emitter_list) {
@@ -1708,6 +1716,9 @@ struct FxWorld::Impl {
 			e.probe_no_live = e.state_count == 0;
 			e.probe_live_children = parent_live[id] != 0;
 			sync_probe(id);
+		}
+		for (const uint32_t id : parent_live_ids) {
+			parent_live[id] = 0;
 		}
 
 		outputs.clear();
