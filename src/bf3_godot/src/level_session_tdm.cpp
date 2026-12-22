@@ -920,6 +920,9 @@ bool Bf3LevelSession::tdm_frame(uint64_t p_now_ns, [[maybe_unused]] double p_del
 		in.conquest = f.conquest;
 		in.conquest_params =
 				level != nullptr && level->logic_natives != nullptr ? level->logic_natives->conquest.get() : nullptr;
+		in.logic_messages = m.native_flow != nullptr && m.native_flow->session() != nullptr
+				? &m.native_flow->session()->message_entities()
+				: nullptr;
 		in.vehicles = std::span<const host::PresentedVehicle>(f.vehicles.data(), f.vehicle_count);
 		in.level_vehicles = level != nullptr ? level->vehicles.get() : nullptr;
 		in.vehicle_camera = r_game.vehicle_camera;
@@ -937,6 +940,7 @@ bool Bf3LevelSession::tdm_frame(uint64_t p_now_ns, [[maybe_unused]] double p_del
 			r_game.hud_model.spawn_screen.visible = false;
 		}
 		if (r_game.native_hud != nullptr) {
+			r_game.native_hud->set_logic_messages(&m.tdm_state.logic_messages);
 			r_game.native_hud->set_model(r_game.hud_model);
 		}
 	}

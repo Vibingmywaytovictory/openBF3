@@ -389,7 +389,7 @@ target_link_libraries(test_s4_contract PRIVATE bf3_sim bf3_sim_harness)
 add_test(NAME s4.contract COMMAND test_s4_contract --test-suite=s4-contract)
 set_tests_properties(s4.contract PROPERTIES TIMEOUT 120)
 openbf3_test(test_logic test_main.cpp logic_unit_tests.cpp logic_fuzz_tests.cpp logic_install_tests.cpp logic_test_support.h test_support.h)
-target_link_libraries(test_logic PRIVATE bf3_sim bf3_sim_harness)
+target_link_libraries(test_logic PRIVATE bf3_sim bf3_sim_harness bf3_host)
 add_test(NAME logic.unit COMMAND test_logic --test-suite=logic-unit)
 add_test(NAME logic.fuzz COMMAND test_logic --test-suite=logic-fuzz)
 add_test(NAME logic.metro COMMAND test_logic --test-suite=logic-metro)
@@ -739,7 +739,7 @@ foreach(_w IN ITEMS assets:*screen*assets* ticket_counter:*TicketCounter*:3 ammo
         background:*HudBackgroundWidget* minimap:*Minimap crosshair:*Crosshair hidden:*Hitindicator* kill_feed:*KillFeed
         kill_feed_team_kill:*KillFeed*team*kill* kill_log:*KillLog
         score_popup:*ScorePopup score_aggregator:*ScoreAggregator damage_indicator:*DamageIndicator hud_alert:*HudAlertMessage
-        shared_screen:*hudscreen*panels squad_list:*SquadList icon3d:*Icon3D* interaction:*interaction*tag*vehicle*enter* squad_order:*squad*order*marker* input_hooks:*input*hooks* hit_button:*hit*test* timers:*timers*enter*frames* direct_access:*DirectAccess*screen*clip*
+        shared_screen:*hudscreen*panels logic_messages:*UIMessageCompData*message*rows* squad_list:*SquadList icon3d:*Icon3D* interaction:*interaction*tag*vehicle*enter* squad_order:*squad*order*marker* input_hooks:*input*hooks* hit_button:*hit*test* timers:*timers*enter*frames* direct_access:*DirectAccess*screen*clip*
         movie_screen:*movie*screen*getData* in_menu:*game*menu*hides*soldier* kick_popup:*kick*popup*
         conquest:*Conquest*hudconquestscreen* vehicle:*VehicleHealth*PassangerList* vehicle_screens:*vehicle*screens*widgets*)
     string(REPLACE ":" ";" _p "${_w}")

@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace bf3::sim::logic {
@@ -36,6 +37,69 @@ inline bool pickable_focus_point(const FocusPointMarker &p_marker) {
 	return p_marker.present && p_marker.is_focus_point && p_marker.enabled && !p_marker.base_icon &&
 			!p_marker.flag_control_marker;
 }
+
+enum class MapMarkerKind : uint8_t { Other = 0, Flag, RushMcomPrefab, RushMcomLevel };
+
+// SOURCE: notes R22-SS-vo Q4 fields (MapMarkerEntityData's 29 fields) and Rule 4.1 wiring for flags and both Rush
+// M-COM marker sets.
+struct MapMarkerParams {
+	uint32_t node = 0;
+	MapMarkerKind kind = MapMarkerKind::Other;
+	std::string marker_type;
+	std::string visible_for_team;
+	uint8_t owner_team = 0;
+	std::string hud_icon;
+	float vertical_offset = 0.0f;
+	bool show_air_target_box = false;
+	float blink_time = 0.0f;
+	float show_radius = 0.0f;
+	float hide_radius = 0.0f;
+	bool is_visible = false;
+	int32_t nr_of_passengers = 0;
+	int32_t nr_of_entries = 0;
+	std::string sid;
+	bool snap = false;
+	bool only_show_snapped = false;
+	bool use_marker_transform = false;
+	bool show_progress = false;
+	float progress_time = 0.0f;
+	float progress = 0.0f;
+	int32_t tracked_players_in_range = 0;
+	float tracking_player_range = 0.0f;
+	float instant_flag_return_radius = 0.0f;
+	float progress_player_speed_up_percentage = 0.0f;
+	float progress_time1_player = 0.0f;
+	float progress_min_time = 0.0f;
+	FocusPointMarker focus;
+	bool owner_team_from_capture_point = false;
+	uint32_t owner_team_source = 0;
+	int32_t owner_team_source_port = 0;
+	int32_t owner_team_port = 0;
+	bool linked_capture_point = false;
+	uint32_t capture_point_node = 0;
+	int32_t capture_point_link_port = 0;
+	std::vector<uint32_t> interaction_nodes;
+	int32_t interaction_link_port = 0;
+	std::vector<uint32_t> disable_sources;
+	bool disable_networked = false;
+	bool enabled_from_bool = false;
+	uint32_t enabled_source = 0;
+	int32_t enabled_source_port = 0;
+	std::vector<uint32_t> focus_targets;
+};
+
+struct MapMarkerState {
+	bool enabled = true;
+	uint8_t owner_team = 0;
+};
+
+// SOURCE: notes R22-SS-vo Q4 test vectors (Disable clears the marker from focus picking; Enabled gates it).
+void map_marker_set_enabled(MapMarkerState &r_state, bool p_enabled);
+void map_marker_disable(MapMarkerState &r_state);
+bool map_marker_focus_pickable(const MapMarkerParams &p_marker, const MapMarkerState &p_state);
+// STAND-IN: linear progress at 1/ProgressTime s, ProgressTime1Player with the speed-up for one tracked player.
+// Settle: notes R22-SS-vo Q4 progress formula (untraced).
+float map_marker_progress_rate(const MapMarkerParams &p_marker, int32_t p_tracked_players_in_range);
 
 struct CapturePointParams {
 	uint8_t initial_owner = 0;

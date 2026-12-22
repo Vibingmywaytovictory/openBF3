@@ -1,5 +1,7 @@
 #include "hud_feed_tdm_parts.h"
 
+#include "bf3/core/ui/text_db.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -52,6 +54,7 @@ void fill_hud_tdm(const HudFeedInput &p_input, std::span<const PresentEvent> p_d
 		return;
 	}
 	tdm_feed::Frame f{ p_input, p_static, r_state, r_model };
+	f.logic_messages = p_input.logic_messages;
 	f.match = p_input.match_valid;
 	f.phase = f.match ? p_input.match.phase : net::MatchPhase::Loading;
 	if (uint8_t(f.phase) > uint8_t(net::MatchPhase::Restarting)) {
@@ -98,11 +101,29 @@ void fill_hud_tdm(const HudFeedInput &p_input, std::span<const PresentEvent> p_d
 	tdm_feed::feed_kill_card(f, p_drained);
 	tdm_feed::feed_spawn(f);
 	tdm_feed::feed_conquest(f);
+	tdm_feed::feed_logic_messages(f);
 	tdm_feed::feed_squad(f);
 	tdm_feed::feed_loadout(f);
 	tdm_feed::feed_round_end(f);
 	tdm_feed::feed_menu(f);
 	r_model.vehicle = hud_vehicle(p_input);
+}
+
+void tdm_feed::feed_logic_messages(Frame &r_frame) {
+	ui::HudLogicMessageFeed &out = r_frame.state.logic_messages;
+	if (r_frame.logic_messages == nullptr) {
+		return;
+	}
+	const uint64_t cursor = r_frame.state.logic_message_cursor;
+	for (const MessageEntityRecord &rec : r_frame.logic_messages->since(cursor)) {
+		++out.newest_serial;
+		ui::HudLogicMessage &row = out.rows[out.newest_serial % out.rows.size()];
+		row.serial = out.newest_serial;
+		row.sid_hash = ui::text_hash(rec.sid);
+		row.seconds = rec.display_s;
+		row.source = static_cast<uint8_t>(rec.source);
+	}
+	r_frame.state.logic_message_cursor = r_frame.logic_messages->end();
 }
 
 }

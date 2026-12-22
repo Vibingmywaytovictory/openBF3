@@ -42,6 +42,11 @@ enum class HudMessageSource : uint8_t {
 	Reward,
 	ServerAdminYell,
 	ScoreAggregation,
+	Subtitle,
+	OutOfBounds,
+	LogLines,
+	Tooltip,
+	FailState,
 	Count,
 };
 
@@ -86,6 +91,13 @@ inline constexpr std::array<HudMessageKey, 6> kHudMessageKeys{ {
 		{ 710724930, HudMessageSource::ServerAdminYell, "ServerAdminYellMessage" },
 		{ -29960869, HudMessageSource::ScoreAggregation, "ScoreAggregation" },
 } };
+// INFERRED: the Subtitle, LogLines and Tooltip component DataKeys are the installed screens' bindings; the key hash
+// is unknown. Settle: a note on how UIMessageComp derives its DataKeys.
+inline constexpr std::array<HudMessageKey, 3> kHudMessageDataKeys{ {
+		{ -199120560, HudMessageSource::Subtitle, "SubtitleMessage" },
+		{ -1271698547, HudMessageSource::LogLines, "LogLinesMessage" },
+		{ -112118271, HudMessageSource::Tooltip, "TooltipMessage" },
+} };
 
 HudMessageSource hud_message_source(int32_t p_data_key);
 
@@ -128,11 +140,13 @@ public:
 	explicit HudMessageComp(HudMessageCompData p_data) :
 			data_(std::move(p_data)) {}
 
-	void update(const HudModel &p_model, const HudClientState &p_client, double p_now_s);
+	void update(const HudModel &p_model, const HudClientState &p_client, double p_now_s,
+			const HudLogicMessageFeed *p_logic_messages = nullptr);
 
 	const As2Value &list(HudMessageSource p_source) const { return queues_[size_t(p_source)].list; }
 	const As2Value &score_aggregate() const { return aggregate_; }
 	uint64_t messages_added(HudMessageSource p_source) const { return queues_[size_t(p_source)].added; }
+	uint64_t logic_rows_dropped() const { return logic_rows_dropped_; }
 	const HudMessageCompData &data() const { return data_; }
 
 private:
@@ -150,7 +164,8 @@ private:
 		uint64_t added = 0;
 	};
 
-	void add(HudMessageSource p_source, As2Value p_value, double p_now_s);
+	void add(HudMessageSource p_source, As2Value p_value, double p_now_s, double p_seconds = -1.0);
+	void feed_logic(const HudLogicMessageFeed *p_messages, const HudClientState &p_client, double p_now_s);
 	void expire(HudMessageSource p_source, double p_now_s);
 	void publish(HudMessageSource p_source);
 	As2Value kill_value(const HudModel &p_model, const HudClientState &p_client, const HudKill &p_kill, bool p_local) const;
@@ -160,9 +175,11 @@ private:
 	uint64_t updates_ = 0;
 	double next_id_ = 0.0;
 	uint32_t score_serial_ = 0;
+	uint32_t logic_serial_ = 0;
 	int32_t aggregate_sum_ = 0;
 	double aggregate_until_s_ = 0.0;
 	As2Value aggregate_;
+	uint64_t logic_rows_dropped_ = 0;
 };
 
 }

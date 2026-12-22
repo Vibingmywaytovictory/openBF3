@@ -59,7 +59,128 @@ struct Reader {
 		const std::optional<std::string_view> name = v ? v->enum_name() : std::nullopt;
 		return name ? std::string(*name) : std::string();
 	}
+	std::string text(std::string_view p_field) const {
+		const std::optional<gp::PropertyValue> v = get(p_field);
+		if (!v) {
+			return std::string();
+		}
+		if (const std::optional<std::string_view> name = v->enum_name()) {
+			return std::string(*name);
+		}
+		return std::string(v->as_str().value_or(std::string_view()));
+	}
 };
+
+bool marker_base_icon(const std::string &p_hud_icon) {
+	return p_hud_icon == "UIHudIcon_FriendlyBase" || p_hud_icon == "UIHudIcon_EnemyBase";
+}
+
+// SOURCE: notes R22-SS-vo Q4 (MapMarkerEntityData's fields) and checker corrections 4 (flags and the two Rush sets).
+MapMarkerParams read_map_marker(const gp::LogicGraph &p_graph, const gp::LogicWorld &p_world, uint32_t p_node,
+		const gp::LogicObject &p_object) {
+	const Reader r{ p_world, p_object };
+	MapMarkerParams m;
+	m.node = p_node;
+	m.marker_type = r.enumeration("MarkerType");
+	m.visible_for_team = r.enumeration("VisibleForTeam");
+	m.owner_team = r.team("OwnerTeam");
+	m.hud_icon = r.enumeration("HudIcon");
+	m.vertical_offset = float(r.number("VerticalOffset", 0.0));
+	m.show_air_target_box = r.boolean("ShowAirTargetBox", false);
+	m.blink_time = float(r.number("BlinkTime", 0.0));
+	m.show_radius = float(r.number("ShowRadius", 0.0));
+	m.hide_radius = float(r.number("HideRadius", 0.0));
+	m.is_visible = r.boolean("IsVisible", false);
+	m.nr_of_passengers = int32_t(r.integer("NrOfPassengers", 0));
+	m.nr_of_entries = int32_t(r.integer("NrOfEntries", 0));
+	m.sid = r.text("Sid");
+	m.snap = r.boolean("Snap", false);
+	m.only_show_snapped = r.boolean("OnlyShowSnapped", false);
+	m.use_marker_transform = r.boolean("UseMarkerTransform", true);
+	m.show_progress = r.boolean("ShowProgress", false);
+	m.progress_time = float(r.number("ProgressTime", 0.0));
+	m.progress = float(r.number("Progress", 0.0));
+	m.tracked_players_in_range = int32_t(r.integer("TrackedPlayersInRange", 0));
+	m.tracking_player_range = float(r.number("TrackingPlayerRange", 0.0));
+	m.instant_flag_return_radius = float(r.number("InstantFlagReturnRadius", 0.0));
+	m.progress_player_speed_up_percentage = float(r.number("ProgressPlayerSpeedUpPercentage", 0.0));
+	m.progress_time1_player = float(r.number("ProgressTime1Player", 0.0));
+	m.progress_min_time = float(r.number("ProgressMinTime", 0.0));
+	FocusPointMarker &f = m.focus;
+	f.present = true;
+	f.is_focus_point = r.boolean("IsFocusPoint", false);
+	f.enabled = r.boolean("Enabled", false);
+	f.flag_control_marker = r.boolean("FlagControlMarker", false);
+	f.base_icon = marker_base_icon(m.hud_icon);
+	f.radius = float(r.number("FocusPointRadius", 0.0));
+
+	const auto type_of = [&](uint32_t p_index) {
+		return p_index < p_graph.nodes().size() ? p_graph.nodes()[p_index].type : T::Unknown;
+	};
+	constexpr int32_t kLink0 = 0;
+	constexpr int32_t kFocusEvent = static_cast<int32_t>(0x4F5CBEF5u);
+	const int32_t owner_team_port = gp::logic_port_id("OwnerTeam");
+	const int32_t enabled_port = gp::logic_port_id("Enabled");
+	const int32_t disable_port = gp::logic_port_id("Disable");
+	bool focus_event = false;
+	for (const gp::LogicEdge &e : p_graph.property_edges()) {
+		if (e.target != p_node) {
+			continue;
+		}
+		if (e.target_port == owner_team_port && type_of(e.source) == T::CapturePoint) {
+			m.owner_team_from_capture_point = true;
+			m.owner_team_source = e.source;
+			m.owner_team_source_port = e.source_port;
+			m.owner_team_port = e.target_port;
+		} else if (e.target_port == enabled_port && type_of(e.source) == T::SyncedBool) {
+			m.enabled_from_bool = true;
+			m.enabled_source = e.source;
+			m.enabled_source_port = e.source_port;
+		}
+	}
+	for (const gp::LogicEdge &e : p_graph.link_edges()) {
+		if (e.target != p_node || e.target_port != kLink0) {
+			continue;
+		}
+		const T source = type_of(e.source);
+		if (source == T::CapturePoint) {
+			m.linked_capture_point = true;
+			m.capture_point_node = e.source;
+			m.capture_point_link_port = e.target_port;
+		} else if (source == T::GameInteraction) {
+			m.interaction_nodes.push_back(e.source);
+			m.interaction_link_port = e.target_port;
+		}
+	}
+	for (const gp::LogicEdge &e : p_graph.event_edges()) {
+		if (e.target == p_node && e.target_port == disable_port && type_of(e.source) == T::DelayTrigger) {
+			m.disable_sources.push_back(e.source);
+			m.disable_networked = m.disable_networked || e.networked;
+		}
+	}
+	for (const gp::LogicEdge &e : p_graph.networked_edges()) {
+		if (e.target == p_node && e.target_port == disable_port && type_of(e.source) == T::DelayTrigger) {
+			m.disable_sources.push_back(e.source);
+			m.disable_networked = true;
+		}
+	}
+	for (const gp::LogicEdge &e : p_graph.event_edges()) {
+		if (e.source == p_node && e.source_port == kFocusEvent) {
+			m.focus_targets.push_back(e.target);
+			focus_event = true;
+		}
+	}
+	// SOURCE: notes R22-SS-vo Rule 4.1 and checker correction 4, flags take OwnerTeam and link 0 from CapturePoint,
+	// Rush prefab markers Disable and link 0 from GameInteraction, level markers Enabled from SyncedBool.
+	if (m.owner_team_from_capture_point && m.linked_capture_point) {
+		m.kind = MapMarkerKind::Flag;
+	} else if (!m.disable_sources.empty() || !m.interaction_nodes.empty()) {
+		m.kind = MapMarkerKind::RushMcomPrefab;
+	} else if (m.enabled_from_bool && !focus_event) {
+		m.kind = MapMarkerKind::RushMcomLevel;
+	}
+	return m;
+}
 
 std::vector<core::Guid> graph_chain(const gp::LogicGraph &p_graph, uint32_t p_scope) {
 	std::vector<core::Guid> out;
@@ -173,6 +294,7 @@ core::Result<std::shared_ptr<const ConquestParams>> read_conquest_params(
 		if (type == T::MapMarker) {
 			if (marker_objects.size() < kMaxConquestNodes) {
 				marker_objects.push_back({ *node, &ob });
+				out->markers.push_back(read_map_marker(p_graph, p_world, *node, ob));
 			}
 			continue;
 		}
@@ -278,20 +400,16 @@ core::Result<std::shared_ptr<const ConquestParams>> read_conquest_params(
 	constexpr int32_t kOwnerTeamPort = gp::logic_port_id("CurrentOwnerTeam");
 	for (ConquestPointData &p : out->points) {
 		for (const gp::LogicEdge &e : p_graph.properties_from(p.node)) {
-			const auto marker = std::find_if(marker_objects.begin(), marker_objects.end(),
-					[&](const std::pair<uint32_t, const gp::LogicObject *> &m) { return m.first == e.target; });
-			if (e.source_port != kOwnerTeamPort || marker == marker_objects.end()) {
+			if (e.source_port != kOwnerTeamPort || e.target >= p_graph.nodes().size() ||
+					p_graph.nodes()[e.target].type != T::MapMarker) {
 				continue;
 			}
-			const Reader r{ p_world, *marker->second };
-			FocusPointMarker &f = p.params.focus;
-			f.present = true;
-			f.is_focus_point = r.boolean("IsFocusPoint", false);
-			f.enabled = r.boolean("Enabled", false);
-			f.flag_control_marker = r.boolean("FlagControlMarker", false);
-			const std::string icon = r.enumeration("HudIcon");
-			f.base_icon = icon == "UIHudIcon_FriendlyBase" || icon == "UIHudIcon_EnemyBase";
-			f.radius = float(r.number("FocusPointRadius", 0.0));
+			const auto marker = std::find_if(out->markers.begin(), out->markers.end(),
+					[&](const MapMarkerParams &m) { return m.node == e.target && m.owner_team_from_capture_point; });
+			if (marker == out->markers.end()) {
+				continue;
+			}
+			p.params.focus = marker->focus;
 			break;
 		}
 	}
@@ -377,6 +495,8 @@ core::Result<std::shared_ptr<const ConquestParams>> read_conquest_params(
 			[](const ConquestAreaData &a, const ConquestAreaData &b) { return a.node < b.node; });
 	std::sort(out->spawners.begin(), out->spawners.end(),
 			[](const ConquestSpawnerData &a, const ConquestSpawnerData &b) { return a.node < b.node; });
+	std::sort(out->markers.begin(), out->markers.end(),
+			[](const MapMarkerParams &a, const MapMarkerParams &b) { return a.node < b.node; });
 	return std::shared_ptr<const ConquestParams>(std::move(out));
 }
 

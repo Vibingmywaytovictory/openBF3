@@ -764,6 +764,60 @@ TEST_SUITE("ui-hud-screen-unit") {
 		CHECK(score.score_aggregate().to_number() == 100.0);
 	}
 
+	TEST_CASE("hud screen unit: logic message feed rows - Game and Subtitle queues with the entity's DisplayTime, "
+			  "localized text and a dropped FailState") {
+		HudMessageCompData d;
+		d.info[size_t(HudMessageSource::Game)] = HudMessageInfo{ 1, 5.0f, 1.0f, "Game" };
+		d.info[size_t(HudMessageSource::Subtitle)] = HudMessageInfo{ 2, 5.0f, 1.0f, "Subtitle" };
+		HudMessageComp comp(d);
+		HudClientState c;
+		const std::string lost = "ID_H_MES_UI_CONQUEST_SCREENS_YOU_LOST";
+		c.localise_hash = [&](uint32_t p_hash) {
+			return p_hash == text_hash(lost) ? std::string("YOU LOST") : std::string();
+		};
+		HudModel m = kill_model();
+		HudLogicMessageFeed logic{};
+		const auto push_row = [&](uint32_t p_serial, uint32_t p_sid, float p_seconds, HudMessageSource p_source) {
+			logic.newest_serial = p_serial;
+			HudLogicMessage &r = logic.rows[p_serial % logic.rows.size()];
+			r.serial = p_serial;
+			r.sid_hash = p_sid;
+			r.seconds = p_seconds;
+			r.source = uint8_t(p_source);
+		};
+		push_row(1, text_hash(lost), 30.0f, HudMessageSource::Game);
+		comp.update(m, c, 0.0, &logic);
+		REQUIRE(comp.list(HudMessageSource::Game).size() == 1);
+		const As2Value &g = comp.list(HudMessageSource::Game).at(0);
+		CHECK(g.field("Type").to_string() == "Game");
+		CHECK(g.field("Value").field("Text").at(0).to_string() == "YOU LOST");
+		CHECK(comp.messages_added(HudMessageSource::Game) == 1);
+		comp.update(m, c, 29.9, &logic);
+		CHECK(comp.list(HudMessageSource::Game).at(0).field("RemoveFlag").to_number() == 0.0);
+		comp.update(m, c, 30.0, &logic);
+		CHECK(comp.list(HudMessageSource::Game).at(0).field("RemoveFlag").to_number() == 1.0);
+		comp.update(m, c, 30.1, &logic);
+		CHECK(comp.list(HudMessageSource::Game).size() == 0);
+		push_row(2, text_hash(lost), 30.0f, HudMessageSource::Subtitle);
+		comp.update(m, c, 31.0, &logic);
+		REQUIRE(comp.list(HudMessageSource::Subtitle).size() == 1);
+		CHECK(comp.list(HudMessageSource::Subtitle).at(0).field("Type").to_string() == "Subtitle");
+		CHECK(comp.list(HudMessageSource::Subtitle).at(0).field("Value").field("Text").at(0).to_string() == "YOU LOST");
+		comp.update(m, c, 60.9, &logic);
+		CHECK(comp.list(HudMessageSource::Subtitle).at(0).field("RemoveFlag").to_number() == 0.0);
+		comp.update(m, c, 61.0, &logic);
+		CHECK(comp.list(HudMessageSource::Subtitle).at(0).field("RemoveFlag").to_number() == 1.0);
+		push_row(3, text_hash(lost), 5.0f, HudMessageSource::Game);
+		push_row(4, text_hash(lost), 5.0f, HudMessageSource::FailState);
+		comp.update(m, c, 62.0, &logic);
+		CHECK(comp.messages_added(HudMessageSource::Game) == 2);
+		CHECK(comp.messages_added(HudMessageSource::FailState) == 0);
+		CHECK(comp.logic_rows_dropped() == 1);
+		CHECK(hud_message_source(-199120560) == HudMessageSource::Subtitle);
+		CHECK(hud_message_source(-1271698547) == HudMessageSource::LogLines);
+		CHECK(hud_message_source(-112118271) == HudMessageSource::Tooltip);
+	}
+
 	TEST_CASE("hud screen unit: damage indicator angle frames, sources, expiry and the 30 Hz update") {
 		CHECK(hud_damage_angle_frame(0.0f, 0.0f) == 1);
 		CHECK(hud_damage_angle_frame(0.0f, 270.0f) == 271);
@@ -3164,6 +3218,56 @@ TEST_SUITE("ui-hud-screen") {
 			}
 			CHECK(mp.at(feed).visible == feed_shown);
 		}
+	}
+
+	TEST_CASE("hud screen: UIMessageCompData message rows and the HUD message keys for logic messages") {
+		Retail *r = retail_or_skip();
+		if (r == nullptr) {
+			return;
+		}
+		const HudMessageCompData data = message_data(*r);
+		CHECK(data.of(HudMessageSource::Game).row_type == "Game");
+		CHECK(data.of(HudMessageSource::Game).queue_size == 1);
+		CHECK(data.of(HudMessageSource::Game).normal_seconds == doctest::Approx(5.0f));
+		CHECK(data.of(HudMessageSource::Game).short_seconds == doctest::Approx(1.0f));
+		CHECK(data.of(HudMessageSource::Subtitle).row_type == "Subtitle");
+		CHECK(data.of(HudMessageSource::Subtitle).queue_size == 2);
+		CHECK(data.of(HudMessageSource::OutOfBounds).row_type == "OOB");
+		CHECK(data.of(HudMessageSource::LogLines).row_type == "Log");
+		CHECK(data.of(HudMessageSource::Tooltip).row_type == "Tool");
+		CHECK(data.of(HudMessageSource::FailState).row_type.empty());
+		CHECK(data.of(HudMessageSource::FailState).queue_size == 0);
+		CHECK(hud_message_source(-199120560) == HudMessageSource::Subtitle);
+		CHECK(hud_message_source(-1271698547) == HudMessageSource::LogLines);
+		CHECK(hud_message_source(-112118271) == HudMessageSource::Tooltip);
+		HudMessageComp comp(data);
+		HudClientState c = text_client(ui_retail::retail_text_db(*r));
+		c.messages = &comp;
+		HudModel m = kill_model();
+		const std::string lost = "ID_H_MES_UI_CONQUEST_SCREENS_YOU_LOST";
+		HudLogicMessageFeed logic{};
+		logic.newest_serial = 1;
+		logic.rows[1].serial = 1;
+		logic.rows[1].sid_hash = text_hash(lost);
+		logic.rows[1].seconds = 30.0f;
+		logic.rows[1].source = uint8_t(HudMessageSource::Game);
+		comp.update(m, c, 0.0, &logic);
+		const As2Value &list = comp.list(HudMessageSource::Game);
+		REQUIRE(list.size() == 1);
+		CHECK(list.at(0).field("Type").to_string() == "Game");
+		CHECK(list.at(0).field("Value").field("Text").at(0).to_string() == "YOU LOST");
+		comp.update(m, c, 29.9, &logic);
+		CHECK(comp.list(HudMessageSource::Game).at(0).field("RemoveFlag").to_number() == 0.0);
+		comp.update(m, c, 30.0, &logic);
+		CHECK(comp.list(HudMessageSource::Game).at(0).field("RemoveFlag").to_number() == 1.0);
+		Screen shared = initialized(*r, kHudSharedScreenPartition, m, c);
+		const HudWidgetNode *sub = shared.asset.find("HudMessage_02");
+		REQUIRE(sub != nullptr);
+		const HudMessageApi *api = dynamic_cast<const HudMessageApi *>(shared.hud->controller("instance1.HudMessage_02"));
+		REQUIRE(api != nullptr);
+		CHECK(api->source() == HudMessageSource::Subtitle);
+		row("logic_messages", "UIMessageCompData rows Game 1/5 s, Subtitle 2/5 s, OOB, Log, Tool; FailState no row; Game row "
+						"'YOU LOST' expires at 30 s; hudscreen HudMessage_02 binds Subtitle");
 	}
 
 	TEST_CASE("hud screen: install unchanged") {

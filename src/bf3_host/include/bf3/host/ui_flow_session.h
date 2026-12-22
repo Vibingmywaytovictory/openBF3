@@ -6,6 +6,7 @@
 #include "bf3/host/logic_effect_feed.h"
 #include "bf3/host/logic_audio.h"
 #include "bf3/host/logic_screen_effects.h"
+#include "bf3/host/message_entity_feed.h"
 #include "bf3/host/sound_state_feed.h"
 #include "bf3/net/protocol.h"
 #include "bf3/sim/logic/ir_reverb_natives.h"
@@ -159,6 +160,7 @@ public:
 	const LogicAudio *logic_audio() const { return logic_audio_.get(); }
 	void set_sound_audio(SoundEntityAudioSystem *p_audio);
 	void set_voice_playback(VoiceOverPlayback *p_playback);
+	const MessageEntityFeed &message_entities() const { return *message_entity_feed_; }
 	const std::vector<std::string> &errors() const { return errors_; }
 	std::optional<std::string> data(std::string_view p_category, int32_t p_key) const;
 
@@ -226,6 +228,7 @@ private:
 	std::unique_ptr<LogicEffectFeed> light_feed_;
 	std::unique_ptr<SoundStateFeed> sound_state_feed_;
 	std::unique_ptr<LogicAudio> logic_audio_;
+	std::unique_ptr<MessageEntityFeed> message_entity_feed_;
 	std::vector<uint32_t> end_of_round_nodes_;
 	std::vector<uint32_t> pre_round_nodes_;
 	std::vector<std::pair<uint32_t, int64_t>> round_over_nodes_;

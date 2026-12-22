@@ -219,6 +219,8 @@ target_sources(bf3_host PRIVATE
     src/logic_effect_feed.cpp
     include/bf3/host/sound_state_feed.h
     src/sound_state_feed.cpp
+    include/bf3/host/message_entity_feed.h
+    src/message_entity_feed.cpp
 )
 
 target_sources(bf3_host PRIVATE

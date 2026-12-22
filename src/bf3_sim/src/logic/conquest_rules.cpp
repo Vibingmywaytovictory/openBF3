@@ -5,6 +5,32 @@
 
 namespace bf3::sim::logic {
 
+void map_marker_set_enabled(MapMarkerState &r_state, bool p_enabled) {
+	r_state.enabled = p_enabled;
+}
+
+void map_marker_disable(MapMarkerState &r_state) {
+	r_state.enabled = false;
+}
+
+bool map_marker_focus_pickable(const MapMarkerParams &p_marker, const MapMarkerState &p_state) {
+	const FocusPointMarker &f = p_marker.focus;
+	return p_state.enabled && f.present && f.is_focus_point && !f.base_icon && !f.flag_control_marker;
+}
+
+// STAND-IN: linear progress over ProgressTime s, ProgressTime1Player and the speed-up for one tracked player,
+// never shorter than ProgressMinTime. Settle: notes R22-SS-vo Q4 progress formula (untraced).
+float map_marker_progress_rate(const MapMarkerParams &p_marker, int32_t p_tracked_players_in_range) {
+	float span = p_marker.progress_time;
+	if (p_tracked_players_in_range == 1 && p_marker.progress_time1_player > 0.0f) {
+		span = p_marker.progress_time1_player / (1.0f + p_marker.progress_player_speed_up_percentage * 0.01f);
+	}
+	if (p_marker.progress_min_time > 0.0f) {
+		span = std::max(span, p_marker.progress_min_time);
+	}
+	return span > 0.0f ? 1.0f / span : 0.0f;
+}
+
 bool polygon_contains(std::span<const std::array<float, 2>> p_polygon, float p_x, float p_z) {
 	bool in = false;
 	const size_t n = p_polygon.size();

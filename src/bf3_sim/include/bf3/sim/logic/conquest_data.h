@@ -53,6 +53,7 @@ struct ConquestParams {
 	std::vector<ConquestCounterData> counters;
 	std::vector<ConquestAreaData> areas;
 	std::vector<ConquestSpawnerData> spawners;
+	std::vector<MapMarkerParams> markers;
 	std::vector<std::string> notes;
 
 	const ConquestSpawnerData *spawner(uint32_t p_node) const;

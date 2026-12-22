@@ -667,7 +667,8 @@ core::Status load_shared_tdm(const LevelDatabase &p_db, const SharedLoadOptions 
 	auto params = std::make_shared<sim::logic::RoundNativeParams>();
 	read_native_params(*world, *shared_graph, *params);
 	if (!shared_graph->nodes_of_type(gp::LogicTypeId::TicketCounter).empty() ||
-			!shared_graph->nodes_of_type(gp::LogicTypeId::CapturePoint).empty()) {
+			!shared_graph->nodes_of_type(gp::LogicTypeId::CapturePoint).empty() ||
+			!shared_graph->nodes_of_type(gp::LogicTypeId::MapMarker).empty()) {
 		core::Result<std::shared_ptr<const sim::logic::ConquestParams>> conquest =
 				sim::logic::read_conquest_params(*world, *shared_graph, p_db.world.get());
 		if (!conquest) {

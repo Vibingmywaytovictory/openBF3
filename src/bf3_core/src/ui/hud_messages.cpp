@@ -16,7 +16,7 @@ struct InfoField {
 	std::string_view field;
 };
 
-constexpr std::array<InfoField, 8> kInfoFields{ {
+constexpr std::array<InfoField, 12> kInfoFields{ {
 		{ HudMessageSource::Kill, "KillMessageInfo" },
 		{ HudMessageSource::LocalKill, "LocalKillMessageInfo" },
 		{ HudMessageSource::Score, "ScoreMessageInfo" },
@@ -25,6 +25,10 @@ constexpr std::array<InfoField, 8> kInfoFields{ {
 		{ HudMessageSource::Game, "GameMessageInfo" },
 		{ HudMessageSource::Reward, "RewardMessageInfo" },
 		{ HudMessageSource::ServerAdminYell, "ServerAdminYellMessageInfo" },
+		{ HudMessageSource::Subtitle, "SubtitleMessageInfo" },
+		{ HudMessageSource::OutOfBounds, "OutOfBoundsMessageInfo" },
+		{ HudMessageSource::LogLines, "LogLinesMessageInfo" },
+		{ HudMessageSource::Tooltip, "TooltipMessageInfo" },
 } };
 
 std::string localised(const HudClientState &p_client, uint32_t p_hash) {
@@ -68,6 +72,8 @@ Result<HudMessageCompData> read_hud_message_comp(const EbxResolver &p_db) {
 	}
 	out.info[size_t(HudMessageSource::ScoreAggregation)].row_type = "ScoreAggregation";
 	out.score_aggregate_time = detail::f32_or(root.data(), "ScoreAggregateTime", 0.0f);
+	// INFERRED: FailStateMessage is one UIMessageCompData source with no MessageInfo in the install, so it has no row.
+	// Settle: a note on the FailStateMessage row type and queue.
 	return out;
 }
 
@@ -163,6 +169,11 @@ HudMessageSource hud_message_source(int32_t p_data_key) {
 			return k.source;
 		}
 	}
+	for (const HudMessageKey &k : kHudMessageDataKeys) {
+		if (k.data_key == p_data_key) {
+			return k.source;
+		}
+	}
 	return HudMessageSource::None;
 }
 
@@ -236,7 +247,7 @@ As2Value HudMessageComp::kill_value(const HudModel &p_model, const HudClientStat
 	return v;
 }
 
-void HudMessageComp::add(HudMessageSource p_source, As2Value p_value, double p_now_s) {
+void HudMessageComp::add(HudMessageSource p_source, As2Value p_value, double p_now_s, double p_seconds) {
 	const HudMessageInfo &info = data_.of(p_source);
 	Queue &q = queues_[size_t(p_source)];
 	size_t alive = 0;
@@ -255,13 +266,48 @@ void HudMessageComp::add(HudMessageSource p_source, As2Value p_value, double p_n
 	}
 	Row row;
 	row.id = ++next_id_;
-	row.expires_s = info.normal_seconds < 0.0f ? INFINITY : p_now_s + double(info.normal_seconds);
+	// INFERRED: a caller-supplied time (a message entity's DisplayTime) replaces the component's NormalMessageTime.
+	// Settle: a note on the HUD message sink's time parameter.
+	const double seconds = p_seconds >= 0.0 ? p_seconds : double(info.normal_seconds);
+	row.expires_s = seconds < 0.0 ? INFINITY : p_now_s + seconds;
 	row.value = As2Value::object();
 	row.value.set("Id", As2Value::of(row.id));
 	row.value.set("Type", As2Value::of(info.row_type));
 	row.value.set("Value", std::move(p_value));
 	q.rows.push_back(std::move(row));
 	q.added++;
+}
+
+// INFERRED: a logic message row carries its localized text as Value.Text[0] with the entity's DisplayTime.
+// Settle: a note on the message sink's descriptor fields and the row's Text shape.
+void HudMessageComp::feed_logic(const HudLogicMessageFeed *p_messages, const HudClientState &p_client, double p_now_s) {
+	if (p_messages == nullptr) {
+		return;
+	}
+	const HudLogicMessageFeed &f = *p_messages;
+	if (f.newest_serial < logic_serial_) {
+		logic_serial_ = 0;
+	}
+	const uint32_t first = std::max(logic_serial_ + 1, f.newest_serial >= f.rows.size() ? f.newest_serial - uint32_t(f.rows.size()) + 1 : 1u);
+	for (uint32_t s = first; s <= f.newest_serial && s != 0; ++s) {
+		const HudLogicMessage &e = f.rows[s % f.rows.size()];
+		if (e.serial != s) {
+			continue;
+		}
+		if (e.source == 0 || e.source >= uint8_t(HudMessageSource::Count)) {
+			++logic_rows_dropped_;
+			continue;
+		}
+		const HudMessageSource source = static_cast<HudMessageSource>(e.source);
+		if (data_.of(source).row_type.empty() || data_.of(source).queue_size <= 0) {
+			++logic_rows_dropped_;
+			continue;
+		}
+		As2Value v = As2Value::object();
+		v.set("Text", As2Value::array({ As2Value::of(localised(p_client, e.sid_hash)) }));
+		add(source, std::move(v), p_now_s, double(e.seconds));
+	}
+	logic_serial_ = f.newest_serial;
 }
 
 // INFERRED: an expired row is published once with RemoveFlag 1 and dropped on the next update.
@@ -290,7 +336,8 @@ void HudMessageComp::publish(HudMessageSource p_source) {
 
 // STAND-IN: the queues update on every call; UIMessageCompData's UpdatesPerSecond is not applied.
 // Settle: a note on the UI component update scheduler.
-void HudMessageComp::update(const HudModel &p_model, const HudClientState &p_client, double p_now_s) {
+void HudMessageComp::update(const HudModel &p_model, const HudClientState &p_client, double p_now_s,
+		const HudLogicMessageFeed *p_logic_messages) {
 	++updates_;
 	const double now = std::isfinite(p_now_s) ? p_now_s : 0.0;
 	const auto feed = [&](HudMessageSource p_source, const HudKillFeed &p_feed, bool p_local) {
@@ -341,7 +388,9 @@ void HudMessageComp::update(const HudModel &p_model, const HudClientState &p_cli
 		aggregate_sum_ = 0;
 		aggregate_ = As2Value::of(0);
 	}
-	for (const HudMessageSource src : kQueues) {
+	feed_logic(p_logic_messages, p_client, now);
+	for (size_t i = 0; i < size_t(HudMessageSource::Count); ++i) {
+		const HudMessageSource src = static_cast<HudMessageSource>(i);
 		expire(src, now);
 		publish(src);
 	}

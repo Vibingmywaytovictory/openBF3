@@ -2,6 +2,7 @@
 
 #include "bf3/core/gameplay/logic_graph.h"
 #include "bf3/core/gameplay/logic_types.h"
+#include "bf3/host/message_entity_feed.h"
 #include "bf3/sim/logic/conquest_data.h"
 #include "bf3/sim/logic/logic_native.h"
 #include "bf3/sim/logic/logic_runtime.h"
@@ -2395,5 +2396,123 @@ TEST_SUITE("logic-conquest-unit") {
 			CHECK(us_shown == 1);
 			CHECK(ru_shown == 0);
 		}
+	}
+}
+
+TEST_SUITE("logic-unit") {
+	using namespace bf3::host;
+
+	TEST_CASE("logic: MessageEntityData feed - SendMessage records the SID, ticks down DisplayTime and raises 0xD2D7DE07 on expiry") {
+		REQUIRE(kMessageEntitySendPort == logic_port_id("SendMessage"));
+		G g;
+		const uint32_t msg = g.node(LogicTypeId::Message);
+		const uint32_t off = g.node(LogicTypeId::Message);
+		MessageEntityDef d;
+		d.node = msg;
+		d.message_sid = "ID_H_MES_UI_CONQUEST_SCREENS_YOU_LOST";
+		d.type = UiMessageEntityType::Message;
+		d.display_time = 0.5f;
+		d.enabled = true;
+		MessageEntityDef e;
+		e.node = off;
+		e.message_sid = "ID_SKIP";
+		e.type = UiMessageEntityType::Message;
+		e.display_time = 0.5f;
+		e.enabled = false;
+		MessageEntityFeed feed = MessageEntityFeed::from_entities({ e, d });
+		REQUIRE(feed.entities().size() == 2);
+		CHECK(feed.entities()[0].node == msg);
+		CHECK(feed.stats().nodes == 2);
+		CHECK(feed.stats().enabled_nodes == 1);
+		const std::vector<std::pair<uint32_t, int32_t>> ports = feed.watch_ports();
+		REQUIRE(ports.size() == 2);
+		CHECK(ports[0] == std::make_pair(msg, kMessageEntitySendPort));
+		LogicRuntime rt = make_runtime(g.finish());
+		REQUIRE(rt.watch(msg, kMessageEntitySendPort, LogicWatchKind::EventIn).ok());
+		REQUIRE(rt.watch(msg, kMessageEntityExpiredPort, LogicWatchKind::EventOut).ok());
+		REQUIRE(rt.watch(off, kMessageEntitySendPort, LogicWatchKind::EventIn).ok());
+		start(rt);
+		REQUIRE(rt.deliver_event(msg, kMessageEntitySendPort).ok());
+		REQUIRE(rt.deliver_event(off, kMessageEntitySendPort).ok());
+		const float dt = 1.0f / 60.0f;
+		std::vector<Tick> expired_ticks;
+		Tick shown_tick = 0;
+		for (int i = 0; i < 40; ++i) {
+			feed.step(dt, rt);
+			step(rt);
+			for (const LogicWatchHit &h : rt.watched()) {
+				if (h.kind == LogicWatchKind::EventIn && h.port == kMessageEntitySendPort) {
+					CHECK(feed.event(h.node, h.port, h.tick));
+					if (h.node == msg) {
+						shown_tick = h.tick;
+					}
+				}
+				if (h.kind == LogicWatchKind::EventOut && h.port == kMessageEntityExpiredPort) {
+					expired_ticks.push_back(h.tick);
+				}
+			}
+		}
+		REQUIRE(shown_tick == 1);
+		REQUIRE(expired_ticks.size() == 1);
+		CHECK(expired_ticks[0] == shown_tick + 30);
+		CHECK(feed.active().empty());
+		CHECK(feed.stats().sends == 2);
+		CHECK(feed.stats().shown == 1);
+		CHECK(feed.stats().ignored_disabled == 1);
+		CHECK(feed.stats().expired == 1);
+		CHECK(feed.stats().raise_failures == 0);
+		const std::span<const MessageEntityRecord> rows = feed.since(0);
+		REQUIRE(rows.size() == 1);
+		CHECK(rows[0].sid == "ID_H_MES_UI_CONQUEST_SCREENS_YOU_LOST");
+		CHECK(rows[0].source == bf3::core::ui::HudMessageSource::Game);
+		CHECK(rows[0].display_s == doctest::Approx(0.5f));
+		CHECK(rows[0].shown_tick == shown_tick);
+	}
+
+	TEST_CASE("logic: MessageEntityData feed - AdditionalMessages, disabled entities, type names and HUD row sources") {
+		MessageEntityDef d;
+		d.node = 5;
+		d.message_sid = "ID_MAIN";
+		d.additional_messages = { "ID_EXTRA" };
+		d.type = UiMessageEntityType::Message;
+		d.display_time = 2.0f;
+		MessageEntityDef off;
+		off.node = 6;
+		off.message_sid = "ID_OFF";
+		off.type = UiMessageEntityType::Message;
+		off.display_time = 2.0f;
+		off.enabled = false;
+		MessageEntityFeed feed = MessageEntityFeed::from_entities({ d, off });
+		CHECK(feed.entity(5) != nullptr);
+		CHECK(feed.entity(7) == nullptr);
+		CHECK_FALSE(feed.event(5, 1, 0));
+		CHECK(feed.event(6, kMessageEntitySendPort, 4));
+		CHECK(feed.active().empty());
+		CHECK(feed.stats().ignored_disabled == 1);
+		REQUIRE(feed.event(5, kMessageEntitySendPort, 7));
+		REQUIRE(feed.active().size() == 2);
+		CHECK(feed.active()[0].sid == "ID_MAIN");
+		CHECK(feed.active()[1].sid == "ID_EXTRA");
+		CHECK(feed.active()[0].remaining_s == doctest::Approx(2.0f));
+		REQUIRE(feed.since(0).size() == 2);
+		CHECK(feed.since(0)[1].serial == 2);
+		feed.reset();
+		CHECK(feed.active().empty());
+		CHECK(feed.since(0).size() == 2);
+
+		CHECK(message_entity_type_of("UIMessageEntityType_Message") == UiMessageEntityType::Message);
+		CHECK(message_entity_type_of("UIMessageEntityType_Subtitle") == UiMessageEntityType::Subtitle);
+		CHECK(message_entity_type_of("UIMessageEntityType_OutOfBounds") == UiMessageEntityType::OutOfBounds);
+		CHECK(message_entity_type_of("UIMessageEntityType_LogLines") == UiMessageEntityType::LogLines);
+		CHECK(message_entity_type_of("UIMessageEntityType_Tooltip") == UiMessageEntityType::Tooltip);
+		CHECK(message_entity_type_of("UIMessageEntityType_FailState") == UiMessageEntityType::FailState);
+		CHECK(message_entity_type_of("UIMessageEntityType_Other") == UiMessageEntityType::Unknown);
+		CHECK(message_entity_source(UiMessageEntityType::Message) == bf3::core::ui::HudMessageSource::Game);
+		CHECK(message_entity_source(UiMessageEntityType::Subtitle) == bf3::core::ui::HudMessageSource::Subtitle);
+		CHECK(message_entity_source(UiMessageEntityType::OutOfBounds) == bf3::core::ui::HudMessageSource::OutOfBounds);
+		CHECK(message_entity_source(UiMessageEntityType::LogLines) == bf3::core::ui::HudMessageSource::LogLines);
+		CHECK(message_entity_source(UiMessageEntityType::Tooltip) == bf3::core::ui::HudMessageSource::Tooltip);
+		CHECK(message_entity_source(UiMessageEntityType::FailState) == bf3::core::ui::HudMessageSource::FailState);
+		CHECK(message_entity_source(UiMessageEntityType::Unknown) == bf3::core::ui::HudMessageSource::None);
 	}
 }

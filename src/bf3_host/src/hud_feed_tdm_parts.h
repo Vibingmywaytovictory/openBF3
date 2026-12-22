@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bf3/host/hud_feed.h"
+#include "bf3/host/message_entity_feed.h"
 
 #include <array>
 #include <cstddef>
@@ -23,6 +24,7 @@ struct Frame {
 	HudTdmFeedState &state;
 	core::ui::HudModel &model;
 
+	const MessageEntityFeed *logic_messages = nullptr;
 	bool match = false;
 	net::MatchPhase phase = net::MatchPhase::Loading;
 	sim::Tick now_tick = 0;
@@ -57,5 +59,6 @@ void feed_loadout(Frame &r_frame);
 void feed_menu(Frame &r_frame);
 void feed_squad(Frame &r_frame);
 void feed_conquest(Frame &r_frame);
+void feed_logic_messages(Frame &r_frame);
 
 }

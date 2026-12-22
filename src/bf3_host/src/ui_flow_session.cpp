@@ -196,6 +196,7 @@ core::Status UiFlowSession::bind(const core::level::LoadedLevel &p_level, const 
 			errors_.push_back("ui flow session: logic audio: " + audio.error().message);
 		}
 	}
+	message_entity_feed_ = std::make_unique<MessageEntityFeed>(MessageEntityFeed::bind(db, *graph_));
 	for (const uint32_t n : graph_->nodes_of_type(gp::LogicTypeId::UIEndOfRound)) {
 		const std::optional<core::EbxInstance> inst = logic_node_instance(db, *graph_, n);
 		const std::optional<double> seconds = inst ? logic_node_float(*inst, "PreEorTime") : std::nullopt;
@@ -244,6 +245,9 @@ core::Status UiFlowSession::bind(const core::level::LoadedLevel &p_level, const 
 			ports.insert(p);
 		}
 	}
+	for (const std::pair<uint32_t, int32_t> &p : message_entity_feed_->watch_ports()) {
+		ports.insert(p);
+	}
 	watch_ports_.assign(ports.begin(), ports.end());
 	for (const gp::LogicEdge &e : graph_->networked_edges()) {
 		if (e.target == gp::kNoLogicIndex) {
@@ -270,6 +274,7 @@ core::Status UiFlowSession::start_logic() {
 	effect_feed_->reset();
 	light_feed_->reset();
 	sound_state_feed_->reset();
+	message_entity_feed_->reset();
 	graph_owner_.clear();
 	entered_.clear();
 	flow_.reset();
@@ -503,6 +508,7 @@ core::Status UiFlowSession::step() {
 	if (areas) {
 		BF3_TRY(sound_areas_->listen(*listener_, *runtime_));
 	}
+	message_entity_feed_->step(float(1.0 / double(sim::kSimHz)), *runtime_);
 	core::Result<lg::LogicTickStats> stepped = runtime_->step();
 	if (!stepped) {
 		return stepped.error();
@@ -532,6 +538,7 @@ core::Status UiFlowSession::step() {
 		if (logic_audio_ != nullptr) {
 			logic_audio_->event(h.node, h.port, h.tick, h.context);
 		}
+		message_entity_feed_->event(h.node, h.port, h.tick);
 		if (ui_graph_of_.count(h.node) != 0) {
 			ui_graph_input(h.node, h.port);
 		} else if (std::find(end_of_round_nodes_.begin(), end_of_round_nodes_.end(), h.node) !=

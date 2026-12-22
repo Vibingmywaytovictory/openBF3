@@ -630,7 +630,7 @@ void Bf3NativeHud::step(double p_seconds) {
 	ekg_clock_ += dt;
 	message_clock_ += dt;
 	if (messages_ != nullptr) {
-		messages_->update(model_, client_, message_clock_);
+		messages_->update(model_, client_, message_clock_, logic_messages_);
 	}
 	if (damage_ != nullptr) {
 		damage_->update(model_, message_clock_);

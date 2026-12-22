@@ -7,6 +7,7 @@
 #include "bf3/core/level/level.h"
 #include "bf3/core/level/spawn_points.h"
 #include "bf3/core/level/world.h"
+#include "bf3/host/message_entity_feed.h"
 #include "bf3/sim/logic/conquest_data.h"
 #include "bf3/sim/logic/conquest_natives.h"
 #include "bf3/sim/logic/logic_runtime.h"
@@ -15,6 +16,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -641,5 +643,277 @@ TEST_SUITE("logic-conquest") {
 		CHECK(double(doubled_bled) == doctest::Approx(3.4).epsilon(0.35));
 		CHECK(held_bled == 0);
 		CHECK(double(fast_bled) == doctest::Approx(25.5).epsilon(0.05));
+	}
+
+	TEST_CASE("logic.conquest: MapMarkerEntityData beyond flags - MP_007 and MP_011 ConquestLarge0 each read the 5 "
+			  "flag markers with their fields and CapturePoint wiring") {
+		test::Mounted *mount = test::shared_mount_or_skip();
+		if (mount == nullptr) {
+			return;
+		}
+		for (const char *level : { "MP_007", "MP_011" }) {
+			CAPTURE(level);
+			const std::optional<ConquestLevel> l = load_conquest(*mount, level, "ConquestLarge0");
+			const ConquestParams &p = *l->params;
+			REQUIRE(p.markers.size() == 5);
+			const auto node_type = [&](uint32_t p_n) { return l->graph->nodes()[p_n].type; };
+			for (const MapMarkerParams &m : p.markers) {
+				CHECK(m.kind == MapMarkerKind::Flag);
+				CHECK(m.marker_type == "MMTMissionObjective");
+				CHECK(m.visible_for_team == "TeamNeutral");
+				CHECK(m.owner_team == 0);
+				CHECK(m.hud_icon == "UIHudIcon_ObjectiveGeneral");
+				CHECK(m.sid.empty());
+				CHECK_FALSE(m.is_visible);
+				CHECK(m.nr_of_passengers == 0);
+				CHECK(m.nr_of_entries == 0);
+				CHECK(m.sid.empty());
+				CHECK(m.vertical_offset == doctest::Approx(0.0f));
+				CHECK(m.show_radius == doctest::Approx(0.0f));
+				CHECK(m.hide_radius == doctest::Approx(0.0f));
+				CHECK(m.blink_time == doctest::Approx(5.0f));
+				CHECK(m.show_air_target_box);
+				CHECK(m.focus.present);
+				CHECK(m.focus.is_focus_point);
+				CHECK(m.focus.enabled);
+				CHECK_FALSE(m.focus.base_icon);
+				CHECK_FALSE(m.focus.flag_control_marker);
+				CHECK(m.focus.radius == doctest::Approx(50.0f));
+				CHECK(m.snap);
+				CHECK_FALSE(m.only_show_snapped);
+				CHECK(m.use_marker_transform);
+				CHECK_FALSE(m.show_progress);
+				CHECK(m.progress_time == doctest::Approx(80.0f));
+				CHECK(m.progress == doctest::Approx(0.0f));
+				CHECK(m.tracked_players_in_range == 0);
+				CHECK(m.tracking_player_range == doctest::Approx(10.0f));
+				CHECK(m.instant_flag_return_radius == doctest::Approx(0.0f));
+				CHECK(m.progress_player_speed_up_percentage == doctest::Approx(10.0f));
+				CHECK(m.progress_time1_player == doctest::Approx(0.0f));
+				CHECK(m.progress_min_time == doctest::Approx(15.0f));
+				CHECK(m.owner_team_from_capture_point);
+				CHECK(node_type(m.owner_team_source) == LogicTypeId::CapturePoint);
+				CHECK(m.owner_team_port == logic_port_id("OwnerTeam"));
+				CHECK(m.owner_team_source_port == logic_port_id("CurrentOwnerTeam"));
+				CHECK(m.linked_capture_point);
+				CHECK(m.capture_point_node == m.owner_team_source);
+				CHECK(m.capture_point_link_port == 0);
+				CHECK(m.disable_sources.empty());
+				CHECK_FALSE(m.enabled_from_bool);
+				CHECK(m.interaction_nodes.empty());
+				REQUIRE(m.focus_targets.size() == 1);
+				CHECK(node_type(m.focus_targets[0]) == LogicTypeId::EventSplitter);
+			}
+			size_t linked = 0;
+			for (const ConquestPointData &pt : p.points) {
+				if (pt.params.type == CapturableType::UnableToChangeTeam) {
+					continue;
+				}
+				const MapMarkerParams *m = nullptr;
+				for (const MapMarkerParams &x : p.markers) {
+					if (x.capture_point_node == pt.node) {
+						m = &x;
+					}
+				}
+				REQUIRE(m != nullptr);
+				++linked;
+				CHECK(pt.params.focus.present == m->focus.present);
+				CHECK(pt.params.focus.enabled == m->focus.enabled);
+				CHECK(pt.params.focus.is_focus_point == m->focus.is_focus_point);
+				CHECK(pt.params.focus.radius == m->focus.radius);
+				CHECK(pickable_focus_point(pt.params.focus));
+			}
+			CHECK(linked == 5);
+			std::printf("logic.conquest markers %s ConquestLarge0: %zu markers, %zu flagged, 5 focus outputs -> "
+						"EventSplitter, 0 with 0x161ADF96\n",
+					level, p.markers.size(), linked);
+		}
+	}
+
+	TEST_CASE("logic.conquest: MP_011 RushLarge0 reads 20 MapMarkerEntityData - 10 prefab M-COM markers (DelayTrigger "
+			  "Disable, two GameInteraction links, focus output) and 10 level markers (SyncedBool Enabled)") {
+		test::Mounted *mount = test::shared_mount_or_skip();
+		if (mount == nullptr) {
+			return;
+		}
+		const std::optional<ConquestLevel> l = load_conquest(*mount, "MP_011", "RushLarge0");
+		const ConquestParams &p = *l->params;
+		REQUIRE(p.markers.size() == 20);
+		const auto node_type = [&](uint32_t p_n) { return l->graph->nodes()[p_n].type; };
+		size_t prefab = 0, level = 0, radius80 = 0, matching = 0;
+		std::vector<uint32_t> interactions;
+		std::map<std::pair<uint32_t, uint32_t>, size_t> synced_bools;
+		for (const MapMarkerParams &m : p.markers) {
+			CHECK(m.marker_type == "MMTMissionObjective");
+			CHECK(m.focus.present);
+			CHECK(m.focus.is_focus_point);
+			CHECK_FALSE(m.focus.flag_control_marker);
+			radius80 += m.focus.radius == doctest::Approx(80.0f) ? 1 : 0;
+			if (m.kind == MapMarkerKind::RushMcomPrefab) {
+				++prefab;
+				CHECK(m.focus.enabled);
+				CHECK_FALSE(m.focus.base_icon);
+				REQUIRE(m.disable_sources.size() == 1);
+				CHECK(node_type(m.disable_sources[0]) == LogicTypeId::DelayTrigger);
+				CHECK(m.disable_networked);
+				REQUIRE(m.interaction_nodes.size() == 2);
+				CHECK(m.interaction_link_port == 0);
+				for (const uint32_t n : m.interaction_nodes) {
+					CHECK(node_type(n) == LogicTypeId::GameInteraction);
+					interactions.push_back(n);
+				}
+				REQUIRE(m.focus_targets.size() == 1);
+				CHECK(node_type(m.focus_targets[0]) == LogicTypeId::EventSplitter);
+				CHECK_FALSE(m.owner_team_from_capture_point);
+				CHECK_FALSE(m.enabled_from_bool);
+				CHECK_FALSE(m.linked_capture_point);
+				MapMarkerState s;
+				CHECK(map_marker_focus_pickable(m, s));
+				map_marker_disable(s);
+				CHECK_FALSE(map_marker_focus_pickable(m, s));
+			} else {
+				REQUIRE(m.kind == MapMarkerKind::RushMcomLevel);
+				++level;
+				CHECK_FALSE(m.focus.enabled);
+				CHECK(m.focus.base_icon);
+				CHECK(m.enabled_from_bool);
+				CHECK(node_type(m.enabled_source) == LogicTypeId::SyncedBool);
+				CHECK(m.enabled_source_port == logic_port_id("Out"));
+				++synced_bools[{ m.enabled_source, m.enabled_source_port }];
+				CHECK(m.interaction_nodes.empty());
+				CHECK(m.disable_sources.empty());
+				CHECK(m.focus_targets.empty());
+				MapMarkerState s;
+				s.enabled = false;
+				CHECK_FALSE(map_marker_focus_pickable(m, s));
+				s.enabled = true;
+				CHECK_FALSE(map_marker_focus_pickable(m, s));
+			}
+		}
+		CHECK(prefab == 10);
+		CHECK(level == 10);
+		CHECK(radius80 == 20);
+		std::sort(interactions.begin(), interactions.end());
+		interactions.erase(std::unique(interactions.begin(), interactions.end()), interactions.end());
+		CHECK(interactions.size() == 20);
+		CHECK(synced_bools.size() == 5);
+		for (const auto &[key, count] : synced_bools) {
+			CHECK(count == 2);
+		}
+		CHECK(p.points.empty());
+			std::printf("logic.conquest markers MP_011 RushLarge0: 20 markers, 10 prefab (2 interaction links each, 20 "
+						"distinct GameInteraction, 1 DelayTrigger Disable, 1 focus EventSplitter, Enabled true), 10 level "
+						"(5 SyncedBool x 2, base icons with Enabled false), %zu FocusPointRadius 80\n",
+					radius80);
+	}
+
+	TEST_CASE("logic.conquest: MessageEntityData wiring - 37 on MP_007 and MP_011 ConquestLarge0 (36 "
+			  "OnTriggeredByMatchingTeam + 1 Delay.Out) and 80 on MP_011 RushLarge0 (56 OnTriggerOnlyForSpecifiedTeam)") {
+		test::Mounted *mount = test::shared_mount_or_skip();
+		if (mount == nullptr) {
+			return;
+		}
+		struct Case {
+			const char *level;
+			const char *mode;
+			size_t nodes;
+			size_t enabled;
+			size_t matching;
+			size_t specified;
+			size_t delay;
+		};
+		for (const Case c : { Case{ "MP_007", "ConquestLarge0", 37, 37, 36, 0, 1 },
+					 Case{ "MP_011", "ConquestLarge0", 37, 37, 36, 0, 1 },
+					 Case{ "MP_011", "RushLarge0", 80, 56, 0, 56, 0 } }) {
+			CAPTURE(c.level);
+			CAPTURE(c.mode);
+			const std::optional<ConquestLevel> l = load_conquest(*mount, c.level, c.mode);
+			const host::MessageEntityFeed feed = host::MessageEntityFeed::bind(l->level->db(), *l->graph);
+			CHECK(feed.entities().size() == c.nodes);
+			CHECK(feed.stats().nodes == c.nodes);
+			CHECK(feed.stats().enabled_nodes == c.enabled);
+			CHECK(feed.stats().unknown_types == 0);
+			std::map<int, size_t> kinds;
+			bool you_lost = false, go_go_go = false, you_lost_30 = false, go_go_go_2 = false;
+			size_t empty_sid = 0, extra = 0;
+			for (const host::MessageEntityDef &d : feed.entities()) {
+				++kinds[int(d.type)];
+				CHECK(d.entry_input_action == "EIAUndefined");
+				empty_sid += d.message_sid.empty() ? 1 : 0;
+				if (!d.enabled) {
+					continue;
+				}
+				CHECK(d.display_time > 0.0f);
+				extra += d.additional_messages.empty() ? 0 : 1;
+				if (d.message_sid == "ID_H_MES_UI_CONQUEST_SCREENS_YOU_LOST") {
+					you_lost = true;
+					you_lost_30 = d.display_time == doctest::Approx(30.0f);
+				}
+				if (d.message_sid == "ID_H_MES_GAMEMODES_GO_GO_GO") {
+					go_go_go = true;
+					go_go_go_2 = d.display_time == doctest::Approx(2.0f);
+				}
+			}
+			CHECK(empty_sid == 0);
+			CHECK(extra == 0);
+			std::map<std::pair<LogicTypeId, int32_t>, size_t> sources;
+			size_t edges = 0, delay_targets = 0, event_edges_in = 0;
+			uint32_t delay_target = core::gameplay::kNoLogicIndex;
+			const auto tally = [&](const LogicEdge &p_e, bool p_networked_list) {
+				if (p_e.target >= l->graph->nodes().size() ||
+						l->graph->nodes()[p_e.target].type != LogicTypeId::Message ||
+						p_e.target_port != host::kMessageEntitySendPort) {
+					return;
+				}
+				++edges;
+				if (p_networked_list) {
+					CHECK(p_e.networked);
+					CHECK(p_e.target_type == LogicEventTarget::NetworkedClient);
+				}
+				const std::pair<LogicTypeId, int32_t> key{ l->graph->nodes()[p_e.source].type, p_e.source_port };
+				++sources[key];
+				if (key == std::make_pair(LogicTypeId::Delay, logic_port_id("Out"))) {
+					++delay_targets;
+					delay_target = p_e.target;
+				}
+			};
+			for (const LogicEdge &e : l->graph->networked_edges()) {
+				tally(e, true);
+			}
+			for (const LogicEdge &e : l->graph->event_edges()) {
+				if (e.target < l->graph->nodes().size() && l->graph->nodes()[e.target].type == LogicTypeId::Message &&
+						e.target_port == host::kMessageEntitySendPort) {
+					++event_edges_in;
+				}
+				tally(e, false);
+			}
+			CHECK(event_edges_in == 0);
+			CHECK(edges == c.matching + c.specified + c.delay);
+			CHECK(sources[{ LogicTypeId::TeamFilter, logic_port_id("OnTriggeredByMatchingTeam") }] == c.matching);
+			CHECK(sources[{ LogicTypeId::TeamFilter, logic_port_id("OnTriggerOnlyForSpecifiedTeam") }] == c.specified);
+			CHECK(sources[{ LogicTypeId::Delay, logic_port_id("Out") }] == c.delay);
+			if (std::string_view(c.mode) == "ConquestLarge0") {
+				CHECK(kinds[int(host::UiMessageEntityType::Message)] == c.nodes);
+				CHECK(you_lost);
+				CHECK(go_go_go);
+				CHECK(you_lost_30);
+				CHECK(go_go_go_2);
+				REQUIRE(delay_targets == 1);
+				const host::MessageEntityDef *delayed = feed.entity(delay_target);
+				REQUIRE(delayed != nullptr);
+				CHECK(delayed->message_sid == "ID_H_MES_GAMEMODES_GO_GO_GO");
+			} else {
+				CHECK(kinds[int(host::UiMessageEntityType::Tooltip)] == 80);
+				std::printf("logic.conquest messages %s %s types: Message %zu, Tooltip %zu, Subtitle %zu, other %zu, "
+							"enabled %zu of %zu\n",
+						c.level, c.mode, kinds[int(host::UiMessageEntityType::Message)],
+						kinds[int(host::UiMessageEntityType::Tooltip)], kinds[int(host::UiMessageEntityType::Subtitle)],
+						kinds[int(host::UiMessageEntityType::Unknown)], feed.stats().enabled_nodes,
+						feed.entities().size());
+			}
+			std::printf("logic.conquest messages %s %s: %zu MessageEntityData, %zu SendMessage edges = %zu "
+						"OnTriggeredByMatchingTeam + %zu OnTriggerOnlyForSpecifiedTeam + %zu Delay.Out\n",
+					c.level, c.mode, feed.entities().size(), edges, c.matching, c.specified, c.delay);
+		}
 	}
 }

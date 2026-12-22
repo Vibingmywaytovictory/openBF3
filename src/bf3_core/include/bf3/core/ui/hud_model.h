@@ -121,6 +121,20 @@ struct HudTextMessage {
 	HudText text{};
 };
 
+struct HudLogicMessage {
+	uint32_t serial = 0;
+	uint32_t sid_hash = 0;
+	float seconds = 0.0f;
+	uint8_t source = 0;
+};
+
+inline constexpr size_t kHudLogicMessageFeedSize = 16;
+
+struct HudLogicMessageFeed {
+	uint32_t newest_serial = 0;
+	std::array<HudLogicMessage, kHudLogicMessageFeedSize> rows{};
+};
+
 struct HudScoreEvent {
 	uint32_t serial = 0;
 	uint32_t sid_hash = 0;

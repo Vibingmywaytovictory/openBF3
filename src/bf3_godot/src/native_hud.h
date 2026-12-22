@@ -160,6 +160,7 @@ public:
 	const bf3::core::ui::HudModel &model() const { return model_; }
 	const bf3::core::ui::HudClientState &client() const { return client_; }
 	void set_item_index(const bf3::core::ui::ItemIconIndex *p_items) { client_.items = p_items; }
+	void set_logic_messages(const bf3::core::ui::HudLogicMessageFeed *p_messages) { logic_messages_ = p_messages; }
 	bf3::core::Status open_screen(std::string_view p_partition) override;
 	bool show_screen(std::string_view p_partition) override;
 	bool hide_screen(std::string_view p_partition) override;
@@ -235,6 +236,7 @@ private:
 	bf3::core::ui::HudWorldTags world_tags_;
 	bool minimap_profile_applied_ = false;
 	std::unique_ptr<bf3::core::ui::HudMessageComp> messages_;
+	const bf3::core::ui::HudLogicMessageFeed *logic_messages_ = nullptr;
 	std::unique_ptr<bf3::core::ui::HudDamageIndicatorComp> damage_;
 	double message_clock_ = 0.0;
 	double vfov_deg_ = 0.0;

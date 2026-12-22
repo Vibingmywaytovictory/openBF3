@@ -94,6 +94,7 @@ void hud_text(core::ui::HudText &r_out, std::string_view p_text);
 
 struct KitTable;
 struct LevelVehicles;
+class MessageEntityFeed;
 
 struct HudKillCardSource {
 	bool killer_seen = false;
@@ -146,6 +147,7 @@ struct HudFeedInput {
 	const LevelVehicles *level_vehicles = nullptr;
 	uint32_t vehicle_camera = 0;
 	std::optional<net::OwnSeatWeapon> seat_weapon;
+	const MessageEntityFeed *logic_messages = nullptr;
 };
 
 struct HudFeedState {
@@ -214,6 +216,8 @@ struct HudTdmFeedState {
 
 	RoundStats stats;
 	net::MatchPhase stats_phase = net::MatchPhase::Loading;
+	uint64_t logic_message_cursor = 0;
+	core::ui::HudLogicMessageFeed logic_messages{};
 };
 static_assert(std::is_trivially_copyable_v<HudTdmFeedState>);
 

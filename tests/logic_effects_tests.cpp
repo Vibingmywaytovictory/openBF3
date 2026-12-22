@@ -5,6 +5,7 @@
 #include "bf3/core/level/level.h"
 #include "bf3/core/level/placed_effects.h"
 #include "bf3/core/level/world.h"
+#include "bf3/host/message_entity_feed.h"
 #include "bf3/host/ui_flow_session.h"
 #include "bf3/sim/logic/conquest_data.h"
 #include "bf3/sim/logic/under_fire.h"
@@ -476,5 +477,132 @@ TEST_SUITE("logic-effects") {
 		CHECK_FALSE(switches[0].first);
 		CHECK(switches[0].second == doctest::Approx(0.3).epsilon(2.0 / sim::kSimHz));
 		CHECK(o->session->errors().empty());
+	}
+
+	TEST_CASE("logic effects: MP_007 Conquest's client logic carries 37 MessageEntityData, 36 networked TeamFilter "
+			  "triggers and 1 Delay trigger; a SendMessage shows its SID on the Game row and expires after DisplayTime") {
+		std::optional<Opened> o = open("MP_007", "ConquestLarge0");
+		if (!o) {
+			return;
+		}
+		const gp::LogicGraph &graph = o->session->runtime().graph();
+		const host::MessageEntityFeed &feed = o->session->message_entities();
+		REQUIRE(feed.entities().size() == 37);
+		size_t networked_in = 0, matching = 0, delay_out = 0;
+		uint32_t chosen = gp::kNoLogicIndex;
+		uint64_t chosen_connection = 0;
+		std::string chosen_sid;
+		for (const host::MessageEntityDef &d : feed.entities()) {
+			CHECK_FALSE(d.message_sid.empty());
+			CHECK(d.type == host::UiMessageEntityType::Message);
+			CHECK(d.enabled);
+			CHECK(d.entry_input_action == "EIAUndefined");
+			CHECK(d.additional_messages.empty());
+			CHECK(d.display_time > 0.0f);
+		}
+		for (const gp::LogicEdge &e : graph.networked_edges()) {
+			if (e.target >= graph.nodes().size() || graph.nodes()[e.target].type != gp::LogicTypeId::Message ||
+					e.target_port != host::kMessageEntitySendPort) {
+				continue;
+			}
+			++networked_in;
+			CHECK(e.source == gp::kNoLogicIndex);
+			const int32_t match_port = gp::logic_port_id("OnTriggeredByMatchingTeam");
+			const int32_t out_port = gp::logic_port_id("Out");
+			if (e.source_port == match_port) {
+				++matching;
+			} else if (e.source_port == out_port) {
+				++delay_out;
+			}
+			const host::MessageEntityDef *def = feed.entity(e.target);
+			REQUIRE(def != nullptr);
+			if (chosen == gp::kNoLogicIndex && def->display_time == 30.0f && e.source_port == match_port &&
+					def->message_sid == "ID_H_MES_UI_CONQUEST_SCREENS_YOU_LOST") {
+				chosen = e.target;
+				chosen_connection = e.connection;
+				chosen_sid = def->message_sid;
+			}
+		}
+		CHECK(networked_in == 37);
+		CHECK(matching == 36);
+		CHECK(delay_out == 1);
+		REQUIRE(chosen != gp::kNoLogicIndex);
+		CHECK(chosen_sid == "ID_H_MES_UI_CONQUEST_SCREENS_YOU_LOST");
+
+		const uint64_t cursor = feed.end();
+		sim::logic::LogicNetworkedEvent ev;
+		ev.connection = chosen_connection;
+		o->session->receive_networked(std::span<const sim::logic::LogicNetworkedEvent>(&ev, 1));
+		int created_at = -1, expired_at = -1;
+		for (int t = 0; t < 2000 && expired_at < 0; ++t) {
+			REQUIRE(o->session->update(o->state).ok());
+			const host::MessageEntityFeed &f = o->session->message_entities();
+			if (created_at < 0 && !f.active().empty()) {
+				created_at = t;
+			}
+			if (created_at >= 0 && f.stats().expired > 0) {
+				expired_at = t;
+			}
+		}
+		REQUIRE(created_at >= 0);
+		REQUIRE(expired_at >= 0);
+		// WHY: 30.0f less 1800 float steps of 1/60 f still rounds above 0, so the record expires on step 1801.
+		CHECK(expired_at - created_at == 1801);
+		const std::span<const host::MessageEntityRecord> rows = o->session->message_entities().since(cursor);
+		REQUIRE(rows.size() == 1);
+		CHECK(rows[0].node == chosen);
+		CHECK(rows[0].sid == chosen_sid);
+		CHECK(rows[0].source == core::ui::HudMessageSource::Game);
+		CHECK(rows[0].display_s == doctest::Approx(30.0f));
+		CHECK(o->session->message_entities().active().empty());
+		CHECK(o->session->errors().empty());
+		std::printf("logic.messages MP_007 ConquestLarge0: %zu MessageEntityData, %zu networked SendMessage inputs (%zu "
+					"OnTriggeredByMatchingTeam, %zu Out); '%s' shown at %d, Game row, 30 s -> expired at tick delta %d\n",
+				feed.entities().size(), networked_in, matching, delay_out, chosen_sid.c_str(), created_at,
+				expired_at - created_at);
+	}
+
+	TEST_CASE("logic effects: the client logic of MP_011 RushLarge0 carries 80 MessageEntityData and 56 networked "
+			  "TeamFilter.OnTriggerOnlyForSpecifiedTeam triggers") {
+		bf3::test::Mounted *mount = bf3::test::shared_mount_or_skip();
+		if (mount == nullptr) {
+			return;
+		}
+		core::Result<std::unique_ptr<lvl::LoadedLevel>> loaded = lvl::load_level(mount->install, "MP_011", "RushLarge0");
+		REQUIRE_MESSAGE(loaded.ok(), (loaded.ok() ? std::string() : loaded.error().message));
+		core::Result<host::ClientLogicWorld> logic = host::build_client_logic(**loaded);
+		REQUIRE_MESSAGE(logic.ok(), (logic.ok() ? std::string() : logic.error().message));
+		const host::MessageEntityFeed feed = host::MessageEntityFeed::bind(loaded->get()->db(), *logic->graph);
+		CHECK(feed.entities().size() == 80);
+		CHECK(feed.stats().nodes == 80);
+		CHECK(feed.stats().enabled_nodes == 56);
+		CHECK(feed.stats().unknown_types == 0);
+		size_t networked_in = 0, specified = 0, empty_sid = 0, tooltip = 0;
+		for (const host::MessageEntityDef &d : feed.entities()) {
+			empty_sid += d.message_sid.empty() ? 1 : 0;
+			tooltip += d.type == host::UiMessageEntityType::Tooltip ? 1 : 0;
+			CHECK(d.type == host::UiMessageEntityType::Tooltip);
+			if (d.enabled) {
+				CHECK(d.display_time > 0.0f);
+			}
+		}
+		CHECK(tooltip == 80);
+		for (const gp::LogicEdge &e : logic->graph->networked_edges()) {
+			if (e.target >= logic->graph->nodes().size() ||
+					logic->graph->nodes()[e.target].type != gp::LogicTypeId::Message ||
+					e.target_port != host::kMessageEntitySendPort) {
+				continue;
+			}
+			++networked_in;
+			if (e.source_port == gp::logic_port_id("OnTriggerOnlyForSpecifiedTeam")) {
+				++specified;
+			}
+		}
+		CHECK(empty_sid == 0);
+		CHECK(networked_in == 56);
+		CHECK(specified == 56);
+		std::printf("logic.messages MP_011 RushLarge0: %zu MessageEntityData (%zu Tooltip, %zu enabled), %zu networked "
+					"SendMessage inputs, %zu OnTriggerOnlyForSpecifiedTeam\n",
+				feed.entities().size(), tooltip, feed.stats().enabled_nodes, networked_in, specified);
 	}
 }

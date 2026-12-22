@@ -462,4 +462,44 @@ TEST_SUITE("logic-conquest-unit") {
 		area.ai_allowed_outside = false;
 		CHECK(combat_area_tracks(area, bot, false));
 	}
+
+	TEST_CASE("conquest rules: map marker focus picking follows the marker's Enabled state and progress rate weights one tracked player") {
+		MapMarkerParams m;
+		m.kind = MapMarkerKind::RushMcomPrefab;
+		m.focus.present = true;
+		m.focus.is_focus_point = true;
+		m.focus.enabled = true;
+		m.focus.radius = 80.0f;
+		MapMarkerState s;
+		CHECK(map_marker_focus_pickable(m, s));
+		map_marker_disable(s);
+		CHECK_FALSE(s.enabled);
+		CHECK_FALSE(map_marker_focus_pickable(m, s));
+		map_marker_set_enabled(s, true);
+		CHECK(map_marker_focus_pickable(m, s));
+		m.focus.flag_control_marker = true;
+		CHECK_FALSE(map_marker_focus_pickable(m, s));
+		m.focus.flag_control_marker = false;
+		m.focus.base_icon = true;
+		CHECK_FALSE(map_marker_focus_pickable(m, s));
+		m.focus.base_icon = false;
+		m.focus.enabled = false;
+		CHECK(map_marker_focus_pickable(m, s));
+		m.focus.is_focus_point = false;
+		CHECK_FALSE(map_marker_focus_pickable(m, s));
+		m.focus.is_focus_point = true;
+
+		m.progress_time = 80.0f;
+		m.progress_time1_player = 40.0f;
+		m.progress_player_speed_up_percentage = 10.0f;
+		m.progress_min_time = 15.0f;
+		CHECK(map_marker_progress_rate(m, 0) == doctest::Approx(1.0f / 80.0f));
+		CHECK(map_marker_progress_rate(m, 1) == doctest::Approx(1.10f / 40.0f));
+		CHECK(map_marker_progress_rate(m, 2) == doctest::Approx(1.0f / 80.0f));
+		m.progress_time1_player = 5.0f;
+		CHECK(map_marker_progress_rate(m, 1) == doctest::Approx(1.0f / 15.0f));
+		m.progress_time1_player = 0.0f;
+		CHECK(map_marker_progress_rate(m, 1) == doctest::Approx(1.0f / 80.0f));
+		CHECK(map_marker_progress_rate(MapMarkerParams{}, 1) == 0.0f);
+	}
 }
