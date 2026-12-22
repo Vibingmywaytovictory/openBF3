@@ -60,7 +60,7 @@ bool declares_uniform(const Ref<Material> &p_material, const char *p_name) {
 	return to_std(m->get_shader()->get_code()).find(p_name) != std::string::npos;
 }
 
-} 
+}
 
 FxMeshes::~FxMeshes() {
 	clear();
@@ -90,6 +90,7 @@ bool FxMeshes::build(RID p_scenario, std::string *r_error) {
 	stats_.lit_surfaces = 0;
 	stats_.light_pass_surfaces = 0;
 	stats_.program_surfaces = 0;
+	stats_.viewmodel_program_surfaces = 0;
 	stats_.program_refused = 0;
 	stats_.probe_groups = 0;
 	stats_.probe_bound = 0;
@@ -169,12 +170,13 @@ bool FxMeshes::build(RID p_scenario, std::string *r_error) {
 			m->set_shader_parameter(to_godot(program.constants[c].uniform), Vector4(v[0], v[1], v[2], v[3]));
 		}
 		if (p_viewmodel) {
-			if (program.code.find("fov_override") != std::string::npos) {
-				m->set_shader_parameter("fov_override", fp_fov_);
+			// WHY: a first-person program without the viewmodel projection would draw at world fov and clip depth.
+			if (program.code.find("fov_override") == std::string::npos ||
+					program.code.find("z_clip_scale") == std::string::npos) {
+				return Ref<Material>();
 			}
-			if (program.code.find("z_clip_scale") != std::string::npos) {
-				m->set_shader_parameter("z_clip_scale", fp_z_clip_);
-			}
+			m->set_shader_parameter("fov_override", fp_fov_);
+			m->set_shader_parameter("z_clip_scale", fp_z_clip_);
 		}
 		return m;
 	};
@@ -194,10 +196,16 @@ bool FxMeshes::build(RID p_scenario, std::string *r_error) {
 				const render::LookMaterial *look =
 						s.material_index < m.looks.size() ? &m.looks[s.material_index] : nullptr;
 				if (look != nullptr && look->blend == render::LookBlend::Blend && look->graph != nullptr && !look->glass) {
+					const render::LookMaterial *viewmodel = look;
+					if (s.material_index < m.viewmodel_looks.size() &&
+							m.viewmodel_looks[s.material_index].graph != nullptr) {
+						viewmodel = &m.viewmodel_looks[s.material_index];
+					}
 					w = program_material(*look, false);
-					f = w.is_valid() ? program_material(*look, true) : Ref<Material>();
+					f = w.is_valid() ? program_material(*viewmodel, true) : Ref<Material>();
 					if (w.is_valid() && f.is_valid()) {
 						stats_.program_surfaces += 2;
+						stats_.viewmodel_program_surfaces += 2;
 					} else {
 						++stats_.program_refused;
 						w = Ref<Material>();
@@ -399,12 +407,13 @@ void FxMeshes::push_probe_rows(const ProbeRowsOf &p_rows_of) {
 		flat[15] = o[3];
 		if (!g.has_pushed || g.pushed != flat) {
 			for (size_t c = 0; c < render::kObjectProbeInstance.size(); ++c) {
-				const core::res::Vec4 &r = rows[c];
 				rs->instance_geometry_set_shader_parameter(g.instance,
-						to_godot(std::string(render::kObjectProbeInstance[c])), Vector4(r[0], r[1], r[2], r[3]));
+						to_godot(std::string(render::kObjectProbeInstance[c])),
+						Vector4(flat[c * 4 + 0], flat[c * 4 + 1], flat[c * 4 + 2], flat[c * 4 + 3]));
 			}
 			rs->instance_geometry_set_shader_parameter(g.instance,
-					to_godot(std::string(render::kObjectProbeVisibilityInstance)), Vector4(o[0], o[1], o[2], o[3]));
+					to_godot(std::string(render::kObjectProbeVisibilityInstance)),
+					Vector4(flat[12], flat[13], flat[14], flat[15]));
 			rs->instance_geometry_set_shader_parameter(g.instance,
 					to_godot(std::string(render::kLightMapOffsetInstance)), Vector4(0.0f, 0.0f, 0.0f, 1.0f));
 			g.pushed = flat;
@@ -418,7 +427,7 @@ void FxMeshes::push_probe_rows(const ProbeRowsOf &p_rows_of) {
 			stats_.probe_sample_instance = key.emitter_instance;
 			stats_.probe_sample_generation = key.emitter_generation;
 			stats_.probe_sample_slot = flat;
-			stats_.probe_sample_pushed = flat;
+			stats_.probe_sample_pushed = g.pushed;
 		}
 	}
 	if (stats_.probe_groups > stats_.probe_groups_max) {

@@ -20,6 +20,8 @@ struct EffectMesh {
 	std::string name;
 	MeshMaterials materials;
 	std::vector<LookMaterial> looks;
+	// WHY: the first-person pass draws with the viewmodel projection, so its translated program is a separate variant.
+	std::vector<LookMaterial> viewmodel_looks;
 	PreparedMesh prepared;
 	core::CachedItem cache;
 };

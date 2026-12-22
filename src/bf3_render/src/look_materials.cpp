@@ -329,6 +329,7 @@ struct LookResolver::ProgramInfo {
 	LookLighting lighting = LookLighting::LightProbe;
 	bool glow = false;
 	bool edge_decoration = false;
+	bool viewmodel = false;
 };
 
 namespace {
@@ -813,7 +814,7 @@ int glow_solution_rank(const ShaderSolution &p_solution) {
 }
 
 LookResolver::ProgramInfo &LookResolver::program_info(
-		const SurfaceShader &p_shader, LookLighting p_lighting, bool p_glow) {
+		const SurfaceShader &p_shader, LookLighting p_lighting, bool p_glow, bool p_viewmodel) {
 	// SOURCE: notes R19-MT-edgedec D6: the two MP_007 facade edge shaders are edgedec_shader_normal (name hash
 	// 0xd8cc688b) and edgedec_destrvolume_shader (0x7f376da4), both with an English LightMap solution.
 	constexpr uint32_t kEdgeNormalShaderHash = 0xd8cc688bu;
@@ -827,7 +828,7 @@ LookResolver::ProgramInfo &LookResolver::program_info(
 			: is_transparent(p_shader.surface_type) ? ProgramTarget::Forward : ProgramTarget::Deferred;
 	const bool forward = target == ProgramTarget::Forward;
 	const uint8_t variant_key = forward && !p_glow ? uint8_t(p_lighting) : 0;
-	const auto key = std::make_tuple(&p_shader, variant_key, p_glow);
+	const auto key = std::make_tuple(&p_shader, variant_key, p_glow, p_viewmodel);
 	const auto found = programs_.find(key);
 	if (found != programs_.end()) {
 		return *found->second;
@@ -838,6 +839,7 @@ LookResolver::ProgramInfo &LookResolver::program_info(
 	info->shader = &p_shader;
 	info->lighting = p_lighting;
 	info->glow = p_glow;
+	info->viewmodel = p_viewmodel;
 	info->edge_decoration = edge;
 	info->light_map_variant = info->target == ProgramTarget::Deferred
 			? (edge || has_light_map_variant(p_shader))
@@ -1060,7 +1062,7 @@ core::Result<TranslatedProgram> LookResolver::translate(
 	request.sky_envmap_srgb_views = kTextureGammaCorrectionEnable && (p_info.solution->flags & kSolutionSrgbViews) != 0;
 	request.double_sided = (p_info.solution->flags & kSolutionCullNone) != 0;
 	request.light_map_variant = p_info.light_map_variant;
-	request.viewmodel = viewmodel_;
+	request.viewmodel = p_info.viewmodel;
 	request.emissive = p_info.emissive;
 	request.edge_decoration = p_info.edge_decoration;
 	request.decal_surface_light = p_info.target == ProgramTarget::DeferredDecal;
@@ -1106,9 +1108,9 @@ void use_shader_param_globals(ProgramRequest &r_request, const std::shared_ptr<L
 }
 
 void LookResolver::attach_program(LookMaterial &r_out, const SurfaceShader &p_shader, const MaterialSlot &p_slot,
-		LookPrograms p_programs, LookLighting p_lighting) {
+		LookPrograms p_programs, LookLighting p_lighting, bool p_viewmodel) {
 	const bool deferred = p_programs == LookPrograms::Deferred;
-	ProgramInfo &info = program_info(p_shader, p_lighting);
+	ProgramInfo &info = program_info(p_shader, p_lighting, false, p_viewmodel);
 	r_out.light_map_variant = info.light_map_variant;
 	// SOURCE: notes R21-EN-forward32 A6: the object-lighting variant is a forward-key field; G-buffer and decal
 	// programs carry both variants in one translated program.
@@ -1255,7 +1257,8 @@ void LookResolver::attach_program(LookMaterial &r_out, const SurfaceShader &p_sh
 
 // SOURCE: notes R21-EN-forward32 B1 to B4 and checker 15 to 23: an opaque shader with a pass-5 additive type-4
 // solution draws a second, unshaded, unfogged additive pass; constants and textures come from that solution.
-void LookResolver::attach_glow(LookMaterial &r_out, const SurfaceShader &p_shader, const MaterialSlot &p_slot) {
+void LookResolver::attach_glow(
+		LookMaterial &r_out, const SurfaceShader &p_shader, const MaterialSlot &p_slot, bool p_viewmodel) {
 	if (is_transparent(p_shader.surface_type)) {
 		return;
 	}
@@ -1267,7 +1270,7 @@ void LookResolver::attach_glow(LookMaterial &r_out, const SurfaceShader &p_shade
 	if (!eligible) {
 		return;
 	}
-	ProgramInfo &info = program_info(p_shader, LookLighting::LightProbe, true);
+	ProgramInfo &info = program_info(p_shader, LookLighting::LightProbe, true, p_viewmodel);
 	if (!info.refusal.empty() || info.solution == nullptr || info.variants.empty()) {
 		r_out.glow_refusal = info.refusal.empty() ? "no pass-5 additive solution translated" : info.refusal;
 		return;
@@ -1361,9 +1364,10 @@ bool LookResolver::writes_gbuffer(const SurfaceShader &p_shader) {
 	return writes;
 }
 
-LookMaterial LookResolver::resolve(
-		const MaterialSlot &p_slot, std::string_view p_mesh, LookPrograms p_programs, LookLighting p_lighting) {
+LookMaterial LookResolver::resolve(const MaterialSlot &p_slot, std::string_view p_mesh, LookPrograms p_programs,
+		LookLighting p_lighting, bool p_viewmodel) {
 	const Clock::time_point start = Clock::now();
+	const bool viewmodel = p_viewmodel || viewmodel_;
 	LookMaterial out;
 	std::vector<std::string> shader_names;
 	for (const std::string *name : { &p_slot.variation_shader, &p_slot.shader }) {
@@ -1546,7 +1550,7 @@ LookMaterial LookResolver::resolve(
 	if (out.blend == LookBlend::Blend && !color_alpha && color && mask_texture(color->name)) {
 		if (!has_word(shader_name, kGlassWords)) {
 			if (shader != nullptr) {
-				attach_program(out, *shader, p_slot);
+				attach_program(out, *shader, p_slot, LookPrograms::Masks, LookLighting::LightProbe, viewmodel);
 			} else {
 				out.graph_refusal = "shader not in the database";
 			}
@@ -1570,10 +1574,10 @@ LookMaterial LookResolver::resolve(
 	out.color = std::move(color);
 	if (shader != nullptr && !out.graph && (out.blend != LookBlend::Blend || is_transparent(shader->surface_type)) &&
 			!contains_any(shader_name, kCharacterBackdropWords)) {
-		attach_program(out, *shader, p_slot, p_programs, p_lighting);
+		attach_program(out, *shader, p_slot, p_programs, p_lighting, viewmodel);
 	}
 	if (shader != nullptr) {
-		attach_glow(out, *shader, p_slot);
+		attach_glow(out, *shader, p_slot, viewmodel);
 	}
 	// WHY: the 1p weapons and effect meshes do not draw programs, so their glass keeps the glass look.
 	if (out.graph && p_programs == LookPrograms::Deferred) {

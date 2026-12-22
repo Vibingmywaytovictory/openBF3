@@ -1875,6 +1875,17 @@ TEST_CASE("R22-EN-fxmesh: MP_007 emitter templates, the glass shard and crossbow
 				CHECK_MESSAGE(code.find("instance uniform vec4 " + std::string(row)) != std::string::npos, m.name, " ", row);
 				CHECK_MESSAGE(code.find(std::string(row) + ".") != std::string::npos, m.name, " ", row);
 			}
+			CHECK(code.find("fov_override") == std::string::npos);
+			CHECK(code.find("bf3_focal") == std::string::npos);
+			REQUIRE(m.viewmodel_looks.size() == 1);
+			REQUIRE(m.viewmodel_looks[0].graph != nullptr);
+			CHECK(m.viewmodel_looks[0].graph.get() != l.graph.get());
+			const std::string &vm_code = m.viewmodel_looks[0].graph->translated.code;
+			CHECK(vm_code.find("uniform float fov_override = 75.0;") != std::string::npos);
+			CHECK(vm_code.find("uniform float z_clip_scale = 1.0;") != std::string::npos);
+			CHECK(vm_code.find("float bf3_focal = 1.0 / tan(radians(fov_override) * 0.5);") != std::string::npos);
+			CHECK(vm_code.find("POSITION.z = mix(POSITION.w, POSITION.z, z_clip_scale);") != std::string::npos);
+			CHECK(vm_code.find("bf3_object_probe_r.") != std::string::npos);
 		}
 	}
 	core::Result<std::unique_ptr<core::EbxLibrary>> mp1 =
@@ -1915,6 +1926,15 @@ TEST_CASE("R22-EN-fxmesh: MP_007 emitter templates, the glass shard and crossbow
 					CHECK_MESSAGE(code.find("instance uniform vec4 " + std::string(row)) != std::string::npos, row);
 					CHECK_MESSAGE(code.find(std::string(row) + ".") != std::string::npos, row);
 				}
+				CHECK(code.find("fov_override") == std::string::npos);
+				REQUIRE(set->meshes[0].viewmodel_looks.size() == 1);
+				REQUIRE(set->meshes[0].viewmodel_looks[0].graph != nullptr);
+				CHECK(set->meshes[0].viewmodel_looks[0].graph.get() != l.graph.get());
+				const std::string &vm_code = set->meshes[0].viewmodel_looks[0].graph->translated.code;
+				CHECK(vm_code.find("uniform float fov_override = 75.0;") != std::string::npos);
+				CHECK(vm_code.find("uniform float z_clip_scale = 1.0;") != std::string::npos);
+				CHECK(vm_code.find("POSITION.z = mix(POSITION.w, POSITION.z, z_clip_scale);") != std::string::npos);
+				CHECK(vm_code.find("bf3_object_probe_o.") != std::string::npos);
 			}
 		}
 		CHECK(mesh_components == 1);

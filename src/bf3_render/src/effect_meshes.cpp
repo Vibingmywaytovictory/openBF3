@@ -57,8 +57,15 @@ std::unique_ptr<EffectMeshSet> load_effect_meshes(const core::EbxResolver &p_db,
 		m.name = name;
 		m.materials = std::move(*materials);
 		m.looks.resize(m.materials.slots.size());
+		m.viewmodel_looks.resize(m.materials.slots.size());
 		for (size_t i = 0; look && i < m.looks.size(); ++i) {
 			m.looks[i] = look->resolve(m.materials.slots[i], name, LookPrograms::Deferred);
+			// WHY: the 1p pass draws with the viewmodel projection, so blended translated effect mesh programs also
+			// resolve a viewmodel variant beside the world look.
+			if (m.looks[i].blend == LookBlend::Blend && m.looks[i].graph != nullptr) {
+				m.viewmodel_looks[i] = look->resolve(
+						m.materials.slots[i], name, LookPrograms::Deferred, LookLighting::LightProbe, true);
+			}
 			MaterialSlot &slot = m.materials.slots[i];
 			for (const auto &[parameter, texture] :
 					{ std::pair{ "Diffuse", &m.looks[i].color }, std::pair{ "Normal", &m.looks[i].normal } }) {
@@ -76,6 +83,7 @@ std::unique_ptr<EffectMeshSet> load_effect_meshes(const core::EbxResolver &p_db,
 	for (const EffectMesh &m : set->meshes) {
 		wants.add(m.materials, m.prepared.surfaces);
 		wants.add_looks(m.looks, m.prepared.surfaces);
+		wants.add_looks(m.viewmodel_looks, m.prepared.surfaces);
 	}
 	set->textures = load_slot_textures(p_mount, wants, "effect mesh", set->notes);
 	set->seconds = core::seconds_since(start);

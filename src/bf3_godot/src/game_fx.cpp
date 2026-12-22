@@ -975,12 +975,13 @@ void Bf3GameFx::shutdown() {
 				const std::array<float, 16> &sl = ms->probe_sample_slot;
 				const std::array<float, 16> &pu = ms->probe_sample_pushed;
 				UtilityFunctions::print(to_godot(fmt(
-						"[game] effect mesh probes: forward %u surfaces (refused %u), max %u groups, %llu bound pushes, "
-						"%llu no-slot pushes, %llu row pushes; sample valid %u nonzero %u %u/%u slot R (%.6f, %.6f, %.6f, "
+						"[game] effect mesh probes: forward %u surfaces (refused %u, viewmodel %u), max %u groups, "
+						"%llu bound pushes, %llu no-slot pushes, %llu row pushes; sample valid %u nonzero %u %u/%u slot R "
+						"(%.6f, %.6f, %.6f, "
 						"%.6f) G (%.6f, %.6f, %.6f, %.6f) B (%.6f, %.6f, %.6f, %.6f) O (%.6f, %.6f, %.6f, %.6f); pushed "
 						"R (%.6f, %.6f, %.6f, %.6f) G (%.6f, %.6f, %.6f, %.6f) B (%.6f, %.6f, %.6f, %.6f) O (%.6f, %.6f, "
 						"%.6f, %.6f)",
-						ms->program_surfaces, ms->program_refused, ms->probe_groups_max,
+						ms->program_surfaces, ms->program_refused, ms->viewmodel_program_surfaces, ms->probe_groups_max,
 						(unsigned long long)ms->probe_bound_pushes, (unsigned long long)ms->probe_no_slot_pushes,
 						(unsigned long long)ms->probe_row_pushes, unsigned(ms->probe_sample_valid),
 						unsigned(ms->probe_sample_nonzero), ms->probe_sample_instance, ms->probe_sample_generation,

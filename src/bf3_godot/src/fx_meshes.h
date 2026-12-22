@@ -33,6 +33,7 @@ struct FxMeshStats {
 	uint32_t lit_surfaces = 0;
 	uint32_t light_pass_surfaces = 0;
 	uint32_t program_surfaces = 0;
+	uint32_t viewmodel_program_surfaces = 0;
 	uint32_t program_refused = 0;
 	uint32_t probe_groups = 0;
 	uint32_t probe_bound = 0;
