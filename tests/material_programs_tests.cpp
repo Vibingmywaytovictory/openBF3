@@ -14,6 +14,7 @@
 #include "bf3/core/ui/hud_icons.h"
 #include "bf3/core/util/text.h"
 #include "bf3/render/dxbc.h"
+#include "bf3/render/emitter_light.h"
 #include "bf3/render/level_scene.h"
 #include "bf3/render/light_pass.h"
 #include "bf3/render/light_probe.h"
@@ -85,6 +86,30 @@ std::vector<uint8_t> layer_pixel_program() {
 									ins(56, { dst(kTemp, 1, 0x7), src(kTemp, 1), cb(1, 0, swz(0, 0, 0, 0)) }),
 									ins(75, { dst(kOutput, 1, 0x7), src(kTemp, 1) }),
 									ins(54, { dst(kOutput, 0, 0xF), src(kInput, 1) }) }) } });
+}
+
+std::vector<uint32_t> null_operand() {
+	return { 2u | (13u << 12) | (0xFu << 4) };
+}
+
+std::vector<uint8_t> sincos_pixel_program(bool p_cos_dest) {
+	return container({ { "RDEF", rdef({ { "viewConstants", 0, 0 } }, "viewConstants", { { "time", 0, 4 } }) },
+			{ "ISGN", signature({ { "SV_Position", 0, 1, 0, 0xF }, { "TEXCOORD", 0, 0, 1, 0xF } }) },
+			{ "OSGN", signature({ { "SV_Target", 0, 0, 0, 0xF } }) },
+			{ "SHDR",
+					code_chunk(0, 2,
+							{ ins(54, { dst(kTemp, 0, 0x1), cb(0, 0, swz(0, 0, 0, 0)) }),
+									ins(56, { dst(kTemp, 0, 0x1), src(kTemp, 0, swz(0, 0, 0, 0)),
+														imm(60.0f, 60.0f, 60.0f, 60.0f) }),
+									ins(77, { dst(kTemp, 0, 0x1),
+														p_cos_dest ? dst(kTemp, 1, 0x1) : null_operand(),
+														src(kTemp, 0, swz(0, 0, 0, 0)) }),
+									ins(56, { dst(kTemp, 0, 0x1), src(kTemp, 0, swz(0, 0, 0, 0)),
+														imm(20.0f, 20.0f, 20.0f, 20.0f) }),
+									ins(56, { dst(kTemp, 0, 0x1), src(kTemp, 0, swz(0, 0, 0, 0)),
+														p_cos_dest ? src(kTemp, 1, swz(0, 0, 0, 0))
+																   : imm(0.5f, 0.5f, 0.5f, 0.5f) }),
+									ins(54, { dst(kOutput, 0, 0x1), src(kTemp, 0, swz(0, 0, 0, 0)) }) }) } });
 }
 
 std::vector<uint8_t> branch_pixel_program() {
@@ -763,6 +788,199 @@ TEST_SUITE("render-programs-unit") {
 		CHECK(code.find("r1.xy = ((v1.xyzw)).xy;") != std::string::npos);
 		CHECK(code.find("vec4 v1 = vec4(vso1.x, vso1.y, vso1.z, 0.0);") != std::string::npos);
 		CHECK(code.find("sampler2D") == std::string::npos);
+	}
+
+	TEST_CASE("render.programs.unit: R22-EN-fxmesh opcode 77 splits into sine and cosine over one shared source") {
+		const std::vector<uint32_t> formats = { 10 };
+		const std::vector<VertexInputLanes> lanes = { { { { 1, 0 }, { 1, 1 }, { 1, 2 }, { 9, 0 } } } };
+		const std::vector<uint8_t> vs_blob = world_vertex_program();
+		bf3::core::Result<dxbc::Program> vs = dxbc::parse(vs_blob);
+		REQUIRE(vs.ok());
+		for (const bool cos_dest : { false, true }) {
+			const std::vector<uint8_t> ps_blob = sincos_pixel_program(cos_dest);
+			bf3::core::Result<dxbc::Program> ps = dxbc::parse(ps_blob);
+			REQUIRE(ps.ok());
+			ProgramRequest request;
+			request.pixel = &*ps;
+			request.vertex = &*vs;
+			request.vertex_formats = formats;
+			request.vertex_lanes = lanes;
+			request.target = ProgramTarget::Forward;
+			bf3::core::Result<TranslatedProgram> t = translate_program(request);
+			REQUIRE_MESSAGE(t.ok(), (t.ok() ? std::string() : t.error().message));
+			const std::string &code = t->code;
+			CHECK(code.find("TIME") != std::string::npos);
+			const size_t sin_at = code.find("sin(");
+			const size_t cos_at = code.find("cos(");
+			CHECK(sin_at != std::string::npos);
+			if (cos_dest) {
+				CHECK(cos_at != std::string::npos);
+				// SOURCE: notes R22-EN-fxmesh checker 18: both results use the old source, so an aliased cosine runs
+				// before the sine overwrites the source register.
+				CHECK(cos_at < sin_at);
+			} else {
+				CHECK(cos_at == std::string::npos);
+			}
+		}
+		const float t0 = 0.0f, t1 = 3.14159265358979323846f / 120.0f, t2 = 3.14159265358979323846f / 240.0f;
+		const float color = 1.0f, color2 = 0.148f;
+		CHECK((20.0f * std::fabs(std::sin(60.0f * t0)) * color * color2) == doctest::Approx(0.0f));
+		CHECK((20.0f * std::fabs(std::sin(60.0f * t1)) * color * color2) == doctest::Approx(2.96f));
+		CHECK((20.0f * std::fabs(std::sin(60.0f * t2)) * color * color2) == doctest::Approx(2.0931f).epsilon(1e-4));
+	}
+
+	TEST_CASE("render.programs.unit: R22-EN-fxmesh C2 foreground transparent programs keep the constant default fade") {
+		const std::vector<uint8_t> ps_blob = hemisphere_pixel_program(1), vs_blob = fade_vertex_program();
+		bf3::core::Result<dxbc::Program> ps = dxbc::parse(ps_blob);
+		bf3::core::Result<dxbc::Program> vs = dxbc::parse(vs_blob);
+		REQUIRE(ps.ok());
+		REQUIRE(vs.ok());
+		const std::vector<uint32_t> formats = { 10 };
+		const std::vector<VertexInputLanes> lanes = { { { { 1, 0 }, { 1, 1 }, { 1, 2 }, { 9, 0 } } } };
+		ProgramRequest request;
+		request.pixel = &*ps;
+		request.vertex = &*vs;
+		request.vertex_formats = formats;
+		request.vertex_lanes = lanes;
+		request.target = ProgramTarget::Forward;
+		request.transparent_list = true;
+		request.viewmodel = true;
+		bf3::core::Result<TranslatedProgram> t = translate_program(request);
+		REQUIRE_MESSAGE(t.ok(), (t.ok() ? std::string() : t.error().message));
+		const std::string &code = t->code;
+		CHECK(code.find("bf3_transparent_fade") == std::string::npos);
+		CHECK(code.find("vec4 cb0_21 = vec4(0.0, 0.1, 0.0, 0.0);") != std::string::npos);
+		request.viewmodel = false;
+		bf3::core::Result<TranslatedProgram> main_list = translate_program(request);
+		REQUIRE_MESSAGE(main_list.ok(), (main_list.ok() ? std::string() : main_list.error().message));
+		CHECK(main_list->code.find("global uniform vec3 bf3_transparent_fade;") != std::string::npos);
+		CHECK(main_list->code.find("vec4 cb0_21 = vec4(bf3_transparent_fade.x, bf3_transparent_fade.y, "
+								   "bf3_transparent_fade.z, 0.0);") != std::string::npos);
+	}
+
+	TEST_CASE("render.programs.unit: R22-EN-fxmesh F10 emitter light constants, fallback rows, key factor and fade") {
+		LookEnvState state;
+		state.light = true;
+		state.sun_color = { 4.1f, 3.996f, 3.788f };
+		state.sun_rotation_x = 135.0f;
+		state.sun_rotation_y = 24.0f;
+		state.outdoor_sky = { 0.258f, 0.384f, 0.511f };
+		state.outdoor_ground = { 0.013f, 0.013f, 0.013f };
+		state.sky_light_angle_factor = 0.452f;
+		state.fog = true;
+		state.fog_enable = true;
+		state.transparency_fade = { 100.0f, 5000.0f, 1.0f };
+		const EmitterLightConstants c = emitter_light_constants(state);
+		CHECK(c.key_color.x == doctest::Approx(4.1f));
+		CHECK(c.key_color.y == doctest::Approx(3.996f));
+		CHECK(c.key_color.z == doctest::Approx(3.788f));
+		CHECK(c.top_color.x == doctest::Approx(0.258f));
+		CHECK(c.bottom_color.x == doctest::Approx(0.013f));
+		CHECK(c.ambient_light.x == doctest::Approx(0.1084f).epsilon(1e-5));
+		CHECK(c.ambient_key_light.x == doctest::Approx(1.64f));
+		CHECK(c.ambient_key_light.y == doctest::Approx(1.5984f));
+		CHECK(c.ambient_key_light.z == doctest::Approx(1.5152f));
+		CHECK(c.key_direction.x == doctest::Approx(-0.64597f).epsilon(1e-4));
+		CHECK(c.key_direction.y == doctest::Approx(-0.40674f).epsilon(1e-4));
+		CHECK(c.key_direction.z == doctest::Approx(0.64597f).epsilon(1e-4));
+		const LookVec3 l{ -c.key_direction.x, -c.key_direction.y, -c.key_direction.z };
+		CHECK(l.x == doctest::Approx(0.64597f).epsilon(1e-4));
+		CHECK(l.y == doctest::Approx(0.40674f).epsilon(1e-4));
+		CHECK(l.z == doctest::Approx(-0.64597f).epsilon(1e-4));
+		CHECK(c.hemisphere_direction.x == doctest::Approx(0.42107f).epsilon(1e-4));
+		CHECK(c.hemisphere_direction.y == doctest::Approx(0.77835f).epsilon(1e-4));
+		CHECK(c.hemisphere_direction.z == doctest::Approx(-0.42107f).epsilon(1e-4));
+		CHECK(c.fade[0] == doctest::Approx(100.0f));
+		CHECK(c.fade[1] == doctest::Approx(5000.0f));
+		CHECK(c.fade[2] == doctest::Approx(1.0f));
+		LookEnvState fog_off = state;
+		fog_off.fog_enable = false;
+		const EmitterLightConstants c_off = emitter_light_constants(fog_off);
+		CHECK(c_off.fade == std::array<float, 3>{ 0.0f, 0.0f, 0.0f });
+		LookEnvState negative = state;
+		negative.sun_color = { -1.0f, 2.0f, 4.0f };
+		const EmitterLightConstants c_neg = emitter_light_constants(negative);
+		CHECK(c_neg.key_color.x == doctest::Approx(-1.0f));
+		CHECK(c_neg.ambient_key_light.x == doctest::Approx(-0.4f));
+		CHECK(look_frame_of(negative).sun_key[0] == doctest::Approx(0.0f));
+		const ProbeRows rows = emitter_hemisphere_rows(c.top_color, c.bottom_color, c.hemisphere_direction);
+		CHECK(rows[0][0] == doctest::Approx(0.0590f).epsilon(2e-3));
+		CHECK(rows[0][1] == doctest::Approx(0.1090f).epsilon(2e-3));
+		CHECK(rows[0][2] == doctest::Approx(-0.0590f).epsilon(2e-3));
+		CHECK(rows[0][3] == doctest::Approx(0.1201f).epsilon(2e-3));
+		CHECK(rows[1][0] == doctest::Approx(0.0894f).epsilon(2e-3));
+		CHECK(rows[1][1] == doctest::Approx(0.1651f).epsilon(2e-3));
+		CHECK(rows[1][2] == doctest::Approx(-0.0894f).epsilon(2e-3));
+		CHECK(rows[1][3] == doctest::Approx(0.1759f).epsilon(2e-3));
+		CHECK(rows[2][0] == doctest::Approx(0.1199f).epsilon(2e-3));
+		CHECK(rows[2][1] == doctest::Approx(0.2216f).epsilon(2e-3));
+		CHECK(rows[2][2] == doctest::Approx(-0.1199f).epsilon(2e-3));
+		CHECK(rows[2][3] == doctest::Approx(0.2322f).epsilon(2e-3));
+		CHECK(rows[3] == bf3::core::res::Vec4{});
+		const LookVec3 up{ 0.0f, 1.0f, 0.0f };
+		const LookVec3 ambient = emitter_ambient_term(rows, up);
+		CHECK(ambient.x == doctest::Approx(0.2291f).epsilon(2e-3));
+		CHECK(ambient.y == doctest::Approx(0.3410f).epsilon(2e-3));
+		CHECK(ambient.z == doctest::Approx(0.4538f).epsilon(2e-3));
+		ProbeRows slot{};
+		slot[0] = { 0.1f, 0.2f, 0.3f, 0.4f };
+		slot[1] = { 0.5f, 0.6f, 0.7f, 0.8f };
+		slot[2] = { 0.9f, 1.0f, 1.1f, 1.2f };
+		slot[3] = { 1.0f, 1.0f, 1.0f, 1.0f };
+		const ProbeRows from_slot = emitter_rows(true, slot, c.top_color, c.bottom_color, c.hemisphere_direction);
+		CHECK(from_slot[0] == slot[0]);
+		CHECK(from_slot[2] == slot[2]);
+		CHECK(from_slot[3] == bf3::core::res::Vec4{});
+		const ProbeRows fallback = emitter_rows(false, slot, c.top_color, c.bottom_color, c.hemisphere_direction);
+		CHECK(fallback[0] == rows[0]);
+		CHECK(emitter_key_factor(l, c.key_direction) == doctest::Approx(1.0f));
+		CHECK(emitter_key_factor(c.key_direction, c.key_direction) == doctest::Approx(0.0f));
+		const LookVec3 perpendicular{ 0.70710678f, 0.0f, 0.70710678f };
+		CHECK(emitter_key_factor(perpendicular, c.key_direction) == doctest::Approx(0.25f));
+		const LookVec3 key_l = emitter_key_term(c.key_color, l, c.key_direction, 1.0f);
+		CHECK(key_l.x == doctest::Approx(4.1f));
+		CHECK(key_l.y == doctest::Approx(3.996f));
+		CHECK(key_l.z == doctest::Approx(3.788f));
+		const LookVec3 key_perp = emitter_key_term(c.key_color, perpendicular, c.key_direction, 1.0f);
+		CHECK(key_perp.x == doctest::Approx(1.025f));
+		CHECK(key_perp.y == doctest::Approx(0.999f));
+		CHECK(key_perp.z == doctest::Approx(0.947f));
+		CHECK(emitter_key_term(c.key_color, c.key_direction, c.key_direction, 1.0f).x == doctest::Approx(0.0f));
+		ProbeRows row_r{};
+		row_r[0] = { 0.2f, 0.0f, 0.0f, 0.3f };
+		EmitterLightConstants lit = c;
+		lit.key_direction = { 1.0f, 0.0f, 0.0f };
+		const LookVec3 color = emitter_lit_color(row_r, lit, up, 1.0f);
+		CHECK(color.x == doctest::Approx(0.3f + 1.025f));
+		CHECK(color.y == doctest::Approx(0.999f));
+		CHECK(color.z == doctest::Approx(0.947f));
+		CHECK(emitter_fade_smoothstep(2550.0f, 100.0f, 5000.0f, 1.0f) == doctest::Approx(0.5f));
+		CHECK(emitter_fade_smoothstep(1325.0f, 100.0f, 5000.0f, 1.0f) == doctest::Approx(0.84375f));
+		CHECK(emitter_fade_smoothstep(100.0f, 100.0f, 5000.0f, 1.0f) == doctest::Approx(1.0f));
+		CHECK(emitter_fade_smoothstep(5000.0f, 100.0f, 5000.0f, 1.0f) == doctest::Approx(0.0f));
+		CHECK(emitter_fade_smoothstep(5000.0f, 100.0f, 5000.0f, 0.5f) == doctest::Approx(0.5f));
+		CHECK(emitter_fade_smoothstep(9000.0f, 0.0f, 0.1f, 0.0f) == doctest::Approx(1.0f));
+		CHECK(look_frame_of(fog_off).transparent_fade[1] == doctest::Approx(0.1f));
+		const std::array<float, 4> size1 = emitter_screen_size_inv(1920.0f, 1080.0f, false);
+		const std::array<float, 4> size2 = emitter_screen_size_inv(1920.0f, 1080.0f, true);
+		CHECK(size1[0] == doctest::Approx(1.0f / 1920.0f));
+		CHECK(size1[1] == doctest::Approx(1.0f / 1080.0f));
+		CHECK(size2[0] == doctest::Approx(2.0f / 1920.0f));
+		CHECK(size2[1] == doctest::Approx(2.0f / 1080.0f));
+		const std::array<float, 4> near_plane =
+				emitter_near_plane({ 0.1f, 0.2f, 0.3f }, LookVec3{ 10.0f, 20.0f, 30.0f });
+		CHECK(near_plane[0] == doctest::Approx(-0.1f));
+		CHECK(near_plane[1] == doctest::Approx(-0.2f));
+		CHECK(near_plane[2] == doctest::Approx(-0.3f));
+		CHECK(near_plane[3] == doctest::Approx(0.1f * 10.0f + 0.2f * 20.0f + 0.3f * 30.0f));
+		CHECK(emitter_pixel_shader_id(0) == 0u);
+		CHECK(emitter_pixel_shader_id(1) == 4u);
+		CHECK(emitter_pixel_shader_id(2) == 2u);
+		CHECK(emitter_pixel_shader_id(4) == 1u);
+		CHECK(emitter_pixel_shader_id(8) == 8u);
+		CHECK(emitter_pixel_shader_id(5) == 5u);
+		CHECK(emitter_pixel_shader_id(10) == 10u);
+		CHECK(emitter_pixel_shader_id(15) == 15u);
 	}
 
 	TEST_CASE("render.programs.unit: the outdoor light's hemisphere globals are engine constants, and the vertex stage "
@@ -3894,6 +4112,16 @@ TEST_SUITE("render-programs") {
 					 "vec4(20.0, 20.0, 20.0, 20.0)", "abs(r0.xxxx) * cb1_0.xyzx" }) {
 			CHECK_MESSAGE(laser_code.find(needle) != std::string::npos, "laserbeam lacks ", needle);
 		}
+		// SOURCE: notes R22-EN-fxmesh F3 and checker 19: out.rgb = 20 |sin(60 t)| Color Color2, alpha 0, with t the view
+		// time at view constants offset 0 and the two external constant colours.
+		for (const char *needle : { "vec4 cb2_0 = vec4(TIME, 0.0, 0.0, 0.0);",
+					 "r0.x = ((vec4(60.0, 60.0, 60.0, 60.0) * cb2_0.xxxx)).x;", "r0.x = (sin(r0.xxxx)).x;",
+					 "r0.x = ((r0.xxxx * vec4(20.0, 20.0, 20.0, 20.0))).x;",
+					 "r0.xyz = ((abs(r0.xxxx) * cb1_0.xyzx)).xyz;", "o0.xyz = ((r0.xyzx * cb1_1.xyzx)).xyz;",
+					 "o0.w = ((vec4(0.0, 0.0, 0.0, 0.0))).w;" }) {
+			CHECK_MESSAGE(laser_code.find(needle) != std::string::npos, "laserbeam formula lacks ", needle);
+		}
+		CHECK(laser_code.find("cos(") == std::string::npos);
 		REQUIRE(laser.glow_constants.size() >= 2);
 		CHECK(laser.glow_constants[0][0] == doctest::Approx(1.0f));
 		CHECK(laser.glow_constants[0][1] == doctest::Approx(0.0f));
@@ -3930,5 +4158,51 @@ TEST_SUITE("render-programs") {
 		CHECK(post_default.glow_constants[0][0] == doctest::Approx(100.0f));
 		CHECK(post_default.glow_constants[0][1] == doctest::Approx(92.3f));
 		CHECK(post_default.glow_constants[0][2] == doctest::Approx(83.6f));
+		// SOURCE: notes R22-EN-fxmesh F1, F2, F10 and checker 9, 11, 16-17: MP_007's blended environment constants.
+		const LookEnvState &ve = plan->look_environment.base;
+		CHECK(ve.sun_color.x == doctest::Approx(4.1f));
+		CHECK(ve.sun_color.y == doctest::Approx(3.996f));
+		CHECK(ve.sun_color.z == doctest::Approx(3.788f));
+		CHECK(ve.outdoor_sky.x == doctest::Approx(0.258f));
+		CHECK(ve.outdoor_sky.y == doctest::Approx(0.384f));
+		CHECK(ve.outdoor_sky.z == doctest::Approx(0.511f));
+		CHECK(ve.outdoor_ground.x == doctest::Approx(0.013f));
+		CHECK(ve.sun_rotation_x == doctest::Approx(135.0f));
+		CHECK(ve.sun_rotation_y == doctest::Approx(24.0f));
+		CHECK(ve.sky_light_angle_factor == doctest::Approx(0.452f));
+		CHECK(ve.fog_enable);
+		CHECK(ve.transparency_fade[0] == doctest::Approx(100.0f));
+		CHECK(ve.transparency_fade[1] == doctest::Approx(5000.0f));
+		CHECK(ve.transparency_fade[2] == doctest::Approx(1.0f));
+		const EmitterLightConstants ec = emitter_light_constants(ve);
+		CHECK(ec.key_color.x == doctest::Approx(4.1f));
+		CHECK(ec.key_color.y == doctest::Approx(3.996f));
+		CHECK(ec.key_color.z == doctest::Approx(3.788f));
+		CHECK(ec.key_direction.x == doctest::Approx(-0.64597f).epsilon(1e-4));
+		CHECK(ec.key_direction.y == doctest::Approx(-0.40674f).epsilon(1e-4));
+		CHECK(ec.key_direction.z == doctest::Approx(0.64597f).epsilon(1e-4));
+		CHECK(ec.ambient_key_light.x == doctest::Approx(1.64f));
+		CHECK(ec.ambient_key_light.y == doctest::Approx(1.5984f));
+		CHECK(ec.ambient_key_light.z == doctest::Approx(1.5152f));
+		CHECK(ec.ambient_light.x == doctest::Approx(0.1084f).epsilon(1e-5));
+		CHECK(ec.fade[0] == doctest::Approx(100.0f));
+		CHECK(ec.fade[1] == doctest::Approx(5000.0f));
+		CHECK(ec.fade[2] == doctest::Approx(1.0f));
+		const ProbeRows er = emitter_hemisphere_rows(ec.top_color, ec.bottom_color, ec.hemisphere_direction);
+		CHECK(er[0][0] == doctest::Approx(0.0590f).epsilon(2e-3));
+		CHECK(er[0][1] == doctest::Approx(0.1090f).epsilon(2e-3));
+		CHECK(er[0][2] == doctest::Approx(-0.0590f).epsilon(2e-3));
+		CHECK(er[0][3] == doctest::Approx(0.1201f).epsilon(2e-3));
+		CHECK(er[1][0] == doctest::Approx(0.0894f).epsilon(2e-3));
+		CHECK(er[1][1] == doctest::Approx(0.1651f).epsilon(2e-3));
+		CHECK(er[1][2] == doctest::Approx(-0.0894f).epsilon(2e-3));
+		CHECK(er[1][3] == doctest::Approx(0.1759f).epsilon(2e-3));
+		CHECK(er[2][0] == doctest::Approx(0.1199f).epsilon(2e-3));
+		CHECK(er[2][1] == doctest::Approx(0.2216f).epsilon(2e-3));
+		CHECK(er[2][2] == doctest::Approx(-0.1199f).epsilon(2e-3));
+		CHECK(er[2][3] == doctest::Approx(0.2322f).epsilon(2e-3));
+		CHECK(emitter_fade_smoothstep(2550.0f, ec.fade[0], ec.fade[1], ec.fade[2]) == doctest::Approx(0.5f));
+		const LookVec3 perpendicular{ 0.70710678f, 0.0f, 0.70710678f };
+		CHECK(emitter_key_factor(perpendicular, ec.key_direction) == doctest::Approx(0.25f));
 	}
 }

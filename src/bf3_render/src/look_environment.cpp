@@ -2059,6 +2059,12 @@ LookFrame look_frame_of(const LookEnvState &p_s) {
 	// SOURCE: notes R17-EN-forward-params P6 and checker C10: the fade vector is the blended fog's TransparencyFade
 	// Start, End and Clamp while its Enable is set.
 	f.transparent_fade = p_s.fog && p_s.fog_enable ? p_s.transparency_fade : kTransparentFadeOff;
+	// SOURCE: notes R22-EN-fxmesh F1 and checker 9, 11: emitter constants take the raw VE colours and a zero fade when
+	// fog is disabled; the raw top and bottom are not Enlighten-zeroed here.
+	f.raw_sun_color = p_s.sun_color;
+	f.raw_sky_color = p_s.outdoor_sky;
+	f.raw_ground_color = p_s.outdoor_ground;
+	f.emitter_fade = p_s.fog && p_s.fog_enable ? p_s.transparency_fade : LookVec3{};
 	static_assert(std::tuple_size_v<decltype(f.outdoor_block)> == kOutdoorBlockGlobals.size());
 	for (size_t i = 0; i < kOutdoorBlockGlobals.size(); ++i) {
 		f.outdoor_block[i] = engine_global_of(f, p_s, kOutdoorBlockGlobals[i].first).value_or(std::array<float, 4>{});

@@ -1210,8 +1210,8 @@ core::Result<std::unique_ptr<ViewmodelSet>> load_viewmodel_set(ViewmodelSources 
 					// SOURCE: notes R17-EN-forward-programs F8, F9 and F3 with their checkers: scope lenses are
 					// glass-family forward shaders; reticles (scope_hud, scope_hud_preset) are unlit forward shaders.
 
-					// INFERRED: the first-person list binds the main list's outdoor block and fade. Settle: its copy
-					// read (notes R17-EN-forward-params checker C2).
+					// SOURCE: notes R22-EN-fxmesh C2 and checker 20-21: the 1p foreground transparent state receives the
+					// same verbatim outdoor block copy but keeps the constant default fade (0, 0.1, 0), so no fog fade.
 					if (lm.graph && lm.shader_transparent) {
 						out[i].program = std::make_shared<const LookMaterial>(lm);
 					}

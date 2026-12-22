@@ -1144,8 +1144,8 @@ void LookResolver::attach_program(LookMaterial &r_out, const SurfaceShader &p_sh
 		std::string name = b.parameter.empty() ? b.name : to_lower_ascii(p_slot.texture(b.parameter));
 		const bool cube = std::find(info.cubes.begin(), info.cubes.end(), info.used[i]) != info.cubes.end();
 		const bool array = std::find(info.arrays.begin(), info.arrays.end(), info.used[i]) != info.arrays.end();
-		// INFERRED: a texture node the shader database neither names nor lists as a parameter reads the one slot
-		// texture no other binding claims. Settle: the database's record of that node's parameter read.
+		// SOURCE: notes R22-EN-fxmesh checker 22: cenvmap's Texture7 binds the material's one unlisted slot texture
+		// EnvMapTofARGB8888 (MP_Subway levels/mp_subway/lighting/env_02_256_d) at point 4 or 8 with the cube env sample.
 		if (name.empty() && b.unlisted) {
 			std::vector<std::string> unclaimed;
 			for (const auto &[parameter, texture] : p_slot.textures) {

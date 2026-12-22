@@ -121,6 +121,8 @@ target_sources(bf3_render PRIVATE
     src/probe_slots.cpp
     include/bf3/render/character_light.h
     src/character_light.cpp
+    include/bf3/render/emitter_light.h
+    src/emitter_light.cpp
     include/bf3/render/surface_light.h
     src/surface_light.cpp
     include/bf3/render/sky_visibility.h

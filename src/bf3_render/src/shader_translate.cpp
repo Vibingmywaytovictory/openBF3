@@ -808,8 +808,8 @@ std::optional<std::string> attribute_lane(VertexInputLane p_lane) {
 
 class VertexStage {
 public:
-	VertexStage(const dxbc::Program &p_vs, std::span<const VertexInputLanes> p_lanes, bool p_edge) :
-			vs_(p_vs), source_temps_(p_vs.temps), lanes_(p_lanes), edge_(p_edge) {}
+	VertexStage(const dxbc::Program &p_vs, std::span<const VertexInputLanes> p_lanes, bool p_edge, bool p_viewmodel) :
+			vs_(p_vs), source_temps_(p_vs.temps), lanes_(p_lanes), edge_(p_edge), viewmodel_(p_viewmodel) {}
 
 	std::string lane(uint32_t p_reg, uint8_t p_lane) {
 		wanted_.insert(lane_key(uint8_t(OperandType::Output), p_reg, p_lane));
@@ -1420,8 +1420,14 @@ private:
 					component < 16) {
 				lanes[c] = clip_w_lane(component - 12);
 			} else if (cb->name == kViewConstants && var->name == kTransparentFade && component < 3) {
-				lanes[c] = std::string(kTransparentFadeGlobal) + "." + kLanes[component];
-				fade_ = true;
+				if (viewmodel_) {
+					// SOURCE: notes R22-EN-fxmesh C2 and checker 21: the 1p foreground transparent state keeps the
+					// constant default fade (0, 0.1, 0), whose clamp 0 evaluates to no camera-distance fade.
+					lanes[c] = component == 0 ? "0.0" : (component == 1 ? "0.1" : "0.0");
+				} else {
+					lanes[c] = std::string(kTransparentFadeGlobal) + "." + kLanes[component];
+					fade_ = true;
+				}
 			} else {
 				return refuse("vertex program reads " + cb->name + "." + var->name);
 			}
@@ -1444,6 +1450,7 @@ private:
 	std::map<uint64_t, uint8_t> constants_;
 	mutable bool fade_ = false;
 	bool edge_ = false;
+	bool viewmodel_ = false;
 };
 
 bool two_channel(uint32_t p_format) {
@@ -1455,8 +1462,8 @@ bool colour_channel(uint32_t p_format) {
 	return p_format == kDxgiR8G8B8A8Unorm || p_format == kDxgiB8G8R8A8Unorm;
 }
 
-// INFERRED: notes R21-EN-forward32 B3 leaves laserbeam's opcode 77 maths unconfirmed; split_sincos reads it as
-// the DXBC sincos pair. Settle: the opcode's maths read.
+// SOURCE: notes R22-EN-fxmesh F3 and its checker 18: opcode 77 is a two-destination sin/cos (destination 0 sin,
+// destination 1 cos, a null operand allowed) over one shared source, cosine before sine when destination 0 aliases it.
 dxbc::Program split_sincos(const dxbc::Program &p_program) {
 	dxbc::Program out = p_program;
 	out.code.clear();
@@ -2103,7 +2110,7 @@ private:
 
 	std::string computed_lane(uint32_t p_reg, uint8_t p_lane) {
 		if (!stage_) {
-			stage_.emplace(*request_.vertex, request_.vertex_lanes, request_.edge_decoration);
+			stage_.emplace(*request_.vertex, request_.vertex_lanes, request_.edge_decoration, request_.viewmodel);
 		}
 		return stage_->lane(p_reg, p_lane);
 	}

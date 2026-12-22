@@ -369,6 +369,12 @@ struct LookFrame {
 	LookVec3 hemisphere_top{}, hemisphere_bottom{}, hemisphere_direction{ 0.0f, 1.0f, 0.0f };
 	LookVec3 ambient_up{}, ambient_horizon{}, ambient_down{};
 	LookSkyLobe sun_lobe, back_lobe;
+	// SOURCE: notes R22-EN-fxmesh F1 and its checker 9, 11: raw visual-environment slots for emitter constants; the
+	// emitter fade is zero when the fog component is disabled, and top and bottom are not Enlighten-zeroed.
+	LookVec3 raw_sun_color{ 1.0f, 1.0f, 1.0f };
+	LookVec3 raw_sky_color{};
+	LookVec3 raw_ground_color{};
+	LookVec3 emitter_fade{};
 	float sky_brightness = 1.0f, sky_rotation = 0.0f, uv_min_x = 0.0f, uv_max_x = 1.0f, uv_min_y = 0.0f,
 			uv_max_y = 1.0f, panoramic_tile = 1.0f;
 	std::array<std::string, 3> sky_textures;
