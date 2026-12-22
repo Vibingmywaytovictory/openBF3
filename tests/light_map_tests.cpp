@@ -8,6 +8,8 @@
 #include "bf3/core/thread_pool.h"
 #include "bf3/core/util/text.h"
 #include "bf3/render/edge_light_map.h"
+#include "bf3/render/edge_models.h"
+#include "bf3/render/level_scene.h"
 #include "bf3/render/light_pass.h"
 #include "bf3/render/light_probe.h"
 #include "bf3/render/shader_translate.h"
@@ -23,6 +25,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <limits>
 #include <optional>
@@ -835,6 +838,190 @@ TEST_SUITE("render-edge-light-map-unit") {
 		failed.camera_distance = 75.0f;
 		CHECK(edge_building_draws(failed));
 	}
+
+	TEST_CASE("render.edge_light_map.unit: the destruction packfile parser locates GlobalDecorationData with the "
+			  "bounded virtual-fixup table and rejects malformed copies, and the active entries build the mask") {
+		constexpr const char *kDecorationClassName = "hkdDecorateFractureFaceActionGlobalDecorationData";
+		const auto align16 = [](uint32_t p_x) { return (p_x + 15u) & ~uint32_t(15u); };
+		const auto build = [&](uint32_t p_terminator_bytes, bool p_has_class, bool p_bad_pad, bool p_bad_map,
+								   bool p_bad_ends, uint32_t p_layout) {
+			const uint32_t kPrefix = 0x10, kData = 0x200, kClassnames = 0x100, kGroups = 2, kCount = 3;
+			const uint32_t kObject = 0x20;
+			const uint32_t kTemplates = align16(kObject + 0x5c);
+			const uint32_t kRaw = align16(kTemplates + 4 * kGroups);
+			const uint32_t kMap = kRaw + 32 * kCount;
+			const uint32_t kEnds = align16(kMap + 2 * kCount);
+			std::string classnames;
+			const uint32_t hk_offset = uint32_t(classnames.size()) + 5;
+			classnames += std::string(4, '\0');
+			classnames += char(0x09);
+			classnames += "hkClass";
+			classnames.push_back('\0');
+			const uint32_t deco_offset = uint32_t(classnames.size()) + 5;
+			classnames += std::string(4, '\0');
+			classnames += char(0x09);
+			classnames += kDecorationClassName;
+			classnames.push_back('\0');
+			const uint32_t full_end = kEnds + 2 * kGroups;
+			const uint32_t vf = align16(full_end + 0x10);
+			const uint32_t entries = p_has_class ? 2u : 1u;
+			const uint32_t bound = vf + 12 * entries + p_terminator_bytes;
+			std::vector<uint8_t> payload(kPrefix + kData + bound + 0x20, 0);
+			const auto put32 = [&](size_t p_at, uint32_t p_v) {
+				for (int i = 0; i < 4; ++i) {
+					payload[p_at + size_t(i)] = uint8_t((p_v >> (8 * i)) & 0xFFu);
+				}
+			};
+			const auto put16 = [&](size_t p_at, uint16_t p_v) {
+				payload[p_at] = uint8_t(p_v & 0xFFu);
+				payload[p_at + 1] = uint8_t((p_v >> 8) & 0xFFu);
+			};
+			const auto putf = [&](size_t p_at, float p_v) {
+				uint32_t bits = 0;
+				std::memcpy(&bits, &p_v, 4);
+				put32(p_at, bits);
+			};
+			const size_t p = kPrefix;
+			put32(p + 0x00, 0x57e0e057u);
+			put32(p + 0x04, 0x10c0c010u);
+			put32(p + 0x0c, 8);
+			put32(p + 0x10, p_layout);
+			put32(p + 0x14, 3);
+			put32(p + 0x18, 2);
+			put32(p + 0x20, 0);
+			put32(p + 0x24, 0x4b);
+			std::memcpy(payload.data() + p + 0x28, "hk_2010.2.0-r1", 14);
+			payload[p + 0x36] = 0;
+			payload[p + 0x37] = 0xff;
+			put32(p + 0x3c, 0xffffffffu);
+			const auto section = [&](uint32_t p_index, const char *p_tag, int32_t p_start, int32_t p_virtual,
+									 int32_t p_exports, int32_t p_imports, int32_t p_end) {
+				const size_t at = p + 0x40 + p_index * 0x30;
+				std::memcpy(payload.data() + at, p_tag, std::strlen(p_tag));
+				put32(at + 20, uint32_t(p_start));
+				put32(at + 24, 0);
+				put32(at + 28, 0);
+				put32(at + 32, uint32_t(p_virtual));
+				put32(at + 36, uint32_t(p_exports));
+				put32(at + 40, uint32_t(p_imports));
+				put32(at + 44, uint32_t(p_end));
+			};
+			// SOURCE: notes R21-MT-edgedraw checker: section fields are absolute data start relative to the packfile
+			// then table offsets relative to that section's data start, so classnames end at start + end.
+			const uint32_t class_end =
+					uint32_t(5 + std::strlen("hkClass") + 1 + 5 + std::strlen(kDecorationClassName) + 1);
+			section(0, "__classnames__", kClassnames, 0, 0, 0, int32_t(align16(class_end)));
+			section(1, "__types__", 0, 0, 0, 0, 0);
+			section(2, "__data__", kData, int32_t(vf), int32_t(bound), int32_t(bound), int32_t(bound));
+			std::memcpy(payload.data() + p + kClassnames, classnames.data(), classnames.size());
+			std::memset(payload.data() + p + kClassnames + classnames.size(), 0xff, 8);
+			const size_t o = p + kData + kObject;
+			put32(o + 0x08, 0);
+			put32(o + 0x0c, kGroups);
+			put32(o + 0x10, 0x80000000u | kGroups);
+			put32(o + 0x14, 0);
+			put32(o + 0x18, 0);
+			put32(o + 0x1c, 0x80000000u);
+			put32(o + 0x20, 0);
+			put32(o + 0x24, kCount);
+			put32(o + 0x28, 0x80000000u | kCount);
+			put32(o + 0x2c, 0);
+			put32(o + 0x30, 0);
+			put32(o + 0x34, 0x80000000u);
+			put32(o + 0x38, 0);
+			put32(o + 0x3c, 0);
+			put32(o + 0x40, 0x80000000u);
+			put32(o + 0x44, 0);
+			put32(o + 0x48, kCount);
+			put32(o + 0x4c, 0x80000000u | kCount);
+			put32(o + 0x50, 0);
+			put32(o + 0x54, kGroups);
+			put32(o + 0x58, 0x80000000u | kGroups);
+			const size_t raw = p + kData + kRaw;
+			for (uint32_t i = 0; i < kCount; ++i) {
+				putf(raw + i * 32 + 0, 0.0f);
+				putf(raw + i * 32 + 4, 0.0f);
+				putf(raw + i * 32 + 8, 0.0f);
+				putf(raw + i * 32 + 12, 1.0f);
+				putf(raw + i * 32 + 16, float(i + 1));
+				putf(raw + i * 32 + 20, float(i + 4));
+				putf(raw + i * 32 + 24, float(i + 7));
+				putf(raw + i * 32 + 28, 1.0f);
+			}
+			const uint16_t map[3] = { p_bad_map ? uint16_t(1) : uint16_t(2), 1, 0 };
+			for (uint32_t i = 0; i < 3; ++i) {
+				put16(p + kData + kMap + i * 2, map[i]);
+			}
+			put16(p + kData + kEnds, 2);
+			put16(p + kData + kEnds + 2, p_bad_ends ? uint16_t(2) : uint16_t(3));
+			if (p_bad_pad) {
+				payload[p + kData + kObject + 0x5c] = 1;
+			}
+			const size_t v = p + kData + vf;
+			put32(v + 0, 0x10);
+			put32(v + 4, 0);
+			put32(v + 8, hk_offset);
+			if (p_has_class) {
+				put32(v + 12, kObject);
+				put32(v + 16, 0);
+				put32(v + 20, deco_offset);
+			}
+			if (p_terminator_bytes >= 4) {
+				put32(v + 12 * entries, 0xffffffffu);
+			}
+			if (p_terminator_bytes >= 8) {
+				put32(v + 12 * entries + 4, 0xffffffffu);
+			}
+			return payload;
+		};
+		const std::vector<uint8_t> none = build(0, true, false, false, false, 0x01000104u);
+		EdgeDecorationSource source;
+		core::Result<EdgeModelTable> parsed = parse_edge_decoration(core::res::Bytes(none.data(), none.size()), &source);
+		REQUIRE(parsed.ok());
+		CHECK(source.prefix == 0x10);
+		CHECK(source.object == 0x20);
+		CHECK(parsed->transforms.size() == 3);
+		CHECK(parsed->group_ends == std::vector<uint16_t>{ 2, 3 });
+		CHECK(parsed->id_map == std::vector<uint16_t>{ 2, 1, 0 });
+		CHECK(parsed->transforms[2].translation[0] == 3.0f);
+		const std::vector<uint8_t> single = build(4, true, false, false, false, 0x01000104u);
+		CHECK(parse_edge_decoration(core::res::Bytes(single.data(), single.size())).ok());
+		const std::vector<uint8_t> twice = build(8, true, false, false, false, 0x01000104u);
+		CHECK(parse_edge_decoration(core::res::Bytes(twice.data(), twice.size())).ok());
+		const std::vector<uint8_t> no_class = build(0, false, false, false, false, 0x01000104u);
+		CHECK_FALSE(parse_edge_decoration(core::res::Bytes(no_class.data(), no_class.size())).ok());
+		const std::vector<uint8_t> bad_layout = build(0, true, false, false, false, 0x01000108u);
+		CHECK_FALSE(parse_edge_decoration(core::res::Bytes(bad_layout.data(), bad_layout.size())).ok());
+		const std::vector<uint8_t> bad_pad = build(0, true, true, false, false, 0x01000104u);
+		CHECK_FALSE(parse_edge_decoration(core::res::Bytes(bad_pad.data(), bad_pad.size())).ok());
+		const std::vector<uint8_t> bad_map = build(0, true, false, true, false, 0x01000104u);
+		CHECK_FALSE(parse_edge_decoration(core::res::Bytes(bad_map.data(), bad_map.size())).ok());
+		const std::vector<uint8_t> bad_ends = build(0, true, false, false, true, 0x01000104u);
+		CHECK_FALSE(parse_edge_decoration(core::res::Bytes(bad_ends.data(), bad_ends.size())).ok());
+		CHECK_FALSE(parse_edge_decoration(core::res::Bytes(none.data(), 64)).ok());
+		EdgeModelTable table;
+		table.id_map = { 0, 1, 7, 9, 7 };
+		table.transforms.resize(10);
+		table.group_ends = { 8, 10 };
+		EdgeActiveEntry entries[2];
+		entries[0].present = true;
+		entries[0].pairs = { EdgeActiveRange{ 2, 3 } };
+		const EdgeActiveMask mask = edge_active_mask_entries(table, entries);
+		CHECK(mask[7] == 1);
+		CHECK(mask[9] == 1);
+		CHECK(mask[0] == 0);
+		CHECK(edge_active_ranges(entries) == std::vector<EdgeActiveRange>{ EdgeActiveRange{ 2, 3 } });
+		CHECK(edge_transition_clears_entry(0));
+		CHECK_FALSE(edge_transition_clears_entry(1));
+		CHECK(edge_transition_clears_entry(2));
+		const EdgeActiveRange wrapped{ 65530, 10 };
+		const EdgeActiveMask wrapped_mask = edge_active_mask(table, { &wrapped, 1 });
+		CHECK(wrapped_mask[7] == 0);
+		CHECK(wrapped_mask[9] == 0);
+		CHECK_FALSE(edge_clear_active_entry(entries, 2, 1));
+		CHECK(edge_clear_active_entry(entries, 2, 0));
+		CHECK_FALSE(entries[0].present);
+	}
 }
 
 TEST_SUITE("render-sky-visibility-unit") {
@@ -1457,4 +1644,267 @@ TEST_SUITE("render-light-maps") {
 				mp007->edges.assets.size(), slots, floats, double(min_uv), double(max_uv),
 				mp007->edges.placed_total, mp007->edges.placed_slots);
 	}
+
+	TEST_CASE("render.light_maps.edges: MP_007's eight destruction resources parse into the R19/R21 edge tables, "
+			  "group orders, UVs and transforms") {
+		test::Mounted *m = test::shared_mount_or_skip();
+		if (m == nullptr) {
+			return;
+		}
+		core::Result<core::level::LevelInfo> info = core::level::level_info(*m->install, "MP_007");
+		REQUIRE(info.ok());
+		REQUIRE(!info->modes.empty());
+		std::shared_ptr<const core::Install> install = m->install;
+		core::Result<std::unique_ptr<core::level::LoadedLevel>> level =
+				core::level::load_level(install, "MP_007", info->modes.front());
+		REQUIRE_MESSAGE(level.ok(), (level.ok() ? std::string() : level.error().message));
+		core::Result<std::unique_ptr<core::level::World>> world = core::level::World::traverse(**level);
+		REQUIRE_MESSAGE(world.ok(), (world.ok() ? std::string() : world.error().message));
+		struct Want {
+			const char *building;
+			const char *folder;
+			uint32_t slots;
+			std::vector<uint16_t> ends;
+			std::vector<const char *> meshes;
+		};
+		const std::vector<Want> want = {
+			{ "ind_servicebuilding_01", "ind_servicebuilding_01", 31, { 21, 24, 25, 29, 31 },
+				{ "s128_01", "s256_02", "s128_02", "s512_02", "s256_01" } },
+			{ "ind_servicebuilding_02", "ind_servicebuilding_02", 86, { 33, 51, 61, 83, 86 },
+				{ "s128_01", "s256_02", "s512_02", "s256_01", "s512_01" } },
+			{ "me_house01_garage", "me_house01", 66, { 8, 36, 60, 66 },
+				{ "s512_02", "s256_01", "s256_02", "s512_01" } },
+			{ "me_house01_large", "me_house01", 147, { 48, 107, 127, 136, 142, 147 },
+				{ "s256_02", "s128_02", "s256_01", "s512_01", "s512_02", "s128_01" } },
+			{ "me_house01_medium", "me_house01", 102, { 30, 39, 66, 100, 102 },
+				{ "s256_01", "s512_01", "s256_02", "s128_01", "s512_02" } },
+			{ "officebuilding_02", "officebuilding_02", 136, { 49, 82, 89, 116, 129, 136 },
+				{ "s256_02", "s128_01", "s128_02", "s256_01", "s512_01", "s512_02" } },
+			{ "storeroom_01", "storeroom_01", 74, { 37, 66, 70, 74 },
+				{ "s256_01", "s256_02", "s512_01", "s512_02" } },
+			{ "warehouse_02", "warehouse_02", 136, { 10, 76, 122, 136 },
+				{ "s512_01", "s256_02", "s256_01", "s512_02" } },
+		};
+		const core::EbxDb &db = (*level)->db();
+		std::map<std::string, EdgeBuildingAsset> got;
+		for (size_t i = 0; i < db.size(); ++i) {
+			for (const core::EbxInstance &entity : db.partition_at(i).instances_of("BreakableModelEntityData")) {
+				bool edge = false;
+				std::vector<core::EbxInstance> pending = db.follow_all(entity.data(), "Components");
+				for (size_t seen = 0; seen < 256 && !pending.empty() && !edge; ++seen) {
+					const core::EbxInstance current = pending.back();
+					pending.pop_back();
+					if (current.is_a("EdgeModelComponentData")) {
+						edge = true;
+						break;
+					}
+					for (const core::EbxInstance &child : db.follow_all(current.data(), "Components")) {
+						pending.push_back(child);
+					}
+				}
+				if (!edge) {
+					continue;
+				}
+				core::Result<EdgeBuildingAsset> asset = read_edge_building_asset(db, (*level)->mount(), entity);
+				REQUIRE_MESSAGE(asset.ok(), (asset.ok() ? std::string() : asset.error().message));
+				got[asset->building] = std::move(*asset);
+			}
+		}
+		CHECK(got.size() == want.size());
+		size_t total_slots = 0;
+		for (const Want &row : want) {
+			CAPTURE(row.building);
+			REQUIRE(got.count(row.building) == 1);
+			const EdgeBuildingAsset &asset = got.at(row.building);
+			CHECK(asset.max_instance_count == row.slots);
+			CHECK(asset.table.transforms.size() == row.slots);
+			CHECK(asset.table.id_map.size() == row.slots);
+			CHECK(asset.table.group_ends == row.ends);
+			CHECK(asset.light_map_uvs.size() == row.slots);
+			CHECK(asset.resource.size() > 0);
+			CHECK(core::to_lower_ascii(asset.resource) ==
+					std::string("architecture/") + row.folder + "/" + row.building +
+							"_destruction_physics_0_win32");
+			REQUIRE(asset.rigid_meshes.size() == row.meshes.size());
+			for (size_t g = 0; g < row.meshes.size(); ++g) {
+				CHECK(asset.rigid_meshes[g].partition ==
+						std::string("architecture/facadedecorations/concrete_edgedecorationhighres_") + row.meshes[g] +
+								"_mesh");
+				bool normal = false, destrvolume = false;
+				for (const MaterialSlot &slot : asset.rigid_meshes[g].materials) {
+					const std::string shader = core::to_lower_ascii(slot.shader);
+					normal = normal || shader.ends_with("/edgedec_shader_normal");
+					destrvolume = destrvolume || shader.ends_with("/edgedec_destrvolume_shader");
+				}
+				CHECK(normal);
+				CHECK(destrvolume);
+			}
+			total_slots += row.slots;
+		}
+		CHECK(total_slots == 778);
+		// SOURCE: notes R21-MT-edgedraw TV2/TV6: storeroom_01's map head/tail, first and last transforms and
+		// TV1 LightMapUvs[0]; ind_servicebuilding_01's first LightMapUvs is R19 TV7.
+		const EdgeBuildingAsset &storeroom = got.at("storeroom_01");
+		CHECK(std::vector<uint16_t>(storeroom.table.id_map.begin(), storeroom.table.id_map.begin() + 12) ==
+				std::vector<uint16_t>{ 21, 72, 57, 22, 67, 23, 24, 45, 25, 26, 58, 46 });
+		CHECK(std::vector<uint16_t>(storeroom.table.id_map.end() - 8, storeroom.table.id_map.end()) ==
+				std::vector<uint16_t>{ 17, 18, 53, 19, 55, 71, 56, 20 });
+		const EdgeCompactTransform &first = storeroom.table.transforms[0];
+		for (size_t k = 0; k < 4; ++k) {
+			CHECK(first.quaternion[k] ==
+					doctest::Approx(std::array<float, 4>{ -0.49999979f, -0.49999973f, 0.49999973f, 0.50000012f }[k])
+							.epsilon(1e-5));
+			CHECK(first.translation[k] ==
+					doctest::Approx(std::array<float, 4>{ 5.7391458f, 4.2925987f, -4.369998f, 1.0f }[k]).epsilon(1e-5));
+		}
+		const EdgeCompactTransform &last = storeroom.table.transforms[73];
+		for (size_t k = 0; k < 4; ++k) {
+			CHECK(last.quaternion[k] ==
+					doctest::Approx(std::array<float, 4>{ -0.08854628f, -0.08854654f, -0.7015408f, 0.7015409f }[k])
+							.epsilon(1e-5));
+			CHECK(last.translation[k] ==
+					doctest::Approx(std::array<float, 4>{ 6.8399973f, 4.7362704f, -1.8653424f, 1.0f }[k]).epsilon(1e-5));
+		}
+		const core::res::Vec4 &storeroom_uv0 = storeroom.light_map_uvs[0];
+		for (size_t k = 0; k < 4; ++k) {
+			CHECK(storeroom_uv0[k] ==
+					doctest::Approx(std::array<float, 4>{ 0.29006487f, 0.51813227f, 0.77659655f, 0.4720397f }[k])
+							.epsilon(1e-5));
+			CHECK(got.at("ind_servicebuilding_01").light_map_uvs[0][k] ==
+					doctest::Approx(std::array<float, 4>{ 0.45187503f, 0.14608234f, 0.787127f, 0.77831244f }[k])
+							.epsilon(1e-5));
+		}
+		core::res::EnlightenMeshInstance building;
+		building.uv_transform = { 0.058594f, 0.0f, 0.0f, 0.035156f };
+		building.uv_translation = { 0.890625f, 0.0f };
+		CHECK(edge_light_map_uv_bits(building, storeroom_uv0) == std::array<uint16_t, 4>{ 0x3B43, 0x24AA, 0x3B7D, 0x2440 });
+		CHECK(kEdgeModelSelector == 1);
+		CHECK(kEdgeModelStaticEnableDefault);
+		CHECK(kEdgeModelEnableDefault);
+		CHECK_FALSE(kEdgeModelUseMainLodDefault);
+		CHECK_FALSE(kEdgeModelCastShadowsDefault);
+		CHECK(kEdgeModelLodScaleDefault == 1.0f);
+		CHECK(kEdgeModelMaxVisibleInstanceCountDefault == 2048);
+		CHECK(kEdgeModelViewDistanceDefault == 50.0f);
+		CHECK(edge_pass_draws(0, false));
+		CHECK(edge_pass_draws(4, false));
+		CHECK_FALSE(edge_pass_draws(3, false));
+		CHECK(edge_pass_draws(3, true));
+		CHECK_FALSE(edge_pass_draws(1, true));
+		CHECK_FALSE(edge_pass_draws(2, true));
+		core::Result<core::level::MeshCensus> census = core::level::mesh_census(**level, **world);
+		REQUIRE_MESSAGE(census.ok(), (census.ok() ? std::string() : census.error().message));
+		core::Result<LevelScenePlan> plan = plan_level_scene(**level, **world, *census);
+		REQUIRE_MESSAGE(plan.ok(), (plan.ok() ? std::string() : plan.error().message));
+		CHECK(plan->edges.assets.size() == 8);
+		CHECK(plan->edges.asset_slots == 778);
+		CHECK(plan->edges.placements.size() == 29);
+		CHECK(plan->edges.placed_slots == 2516);
+		size_t edge_meshes = 0, edge_mats = 0, edge_programs = 0, edge_light_mapped = 0;
+		for (const SceneMeshPlan &mesh : plan->meshes) {
+			if (!mesh.edge_model) {
+				continue;
+			}
+			++edge_meshes;
+			for (uint32_t mat : mesh.surface_materials) {
+				if (mat >= plan->materials.size()) {
+					continue;
+				}
+				++edge_mats;
+				const SceneMaterialPlan &m = plan->materials[mat];
+				edge_programs += m.program >= 0 ? 1 : 0;
+				if (mat == mesh.surface_materials.front() && m.program >= 0) {
+					const std::string &code = plan->programs[size_t(m.program)]->translated.code;
+					CHECK(code.find("bf3_edge_uv") != std::string::npos);
+					CHECK(code.find("bf3_edge_weight") != std::string::npos);
+					CHECK(code.find("bf3_edge_e") != std::string::npos);
+					for (int32_t tex : m.program_textures) {
+						CAPTURE(tex);
+						CHECK((tex == -1 || (tex >= 0 && size_t(tex) < plan->textures.size())));
+						if (tex >= 0 && size_t(tex) < plan->textures.size()) {
+							CHECK_FALSE(plan->textures[size_t(tex)].name.empty());
+						}
+					}
+				}
+			}
+		}
+		for (const EdgePlacementPlan &placement : plan->edges.placements) {
+			edge_light_mapped += placement.light_map.has_value() ? 1 : 0;
+		}
+		std::printf("render.light_maps.edges MP_007 plan: %zu edge meshes, %zu edge materials (%zu through programs), "
+					"%zu of %zu placements light-mapped, %zu plan failures\n",
+				edge_meshes, edge_mats, edge_programs, edge_light_mapped, plan->edges.placements.size(),
+				plan->failures.size());
+		for (const auto &[item, why] : plan->failures) {
+			std::printf("render.light_maps.edges failure %s: %s\n", item.c_str(), why.c_str());
+		}
+
+		size_t edge_refused = 0;
+		for (const SceneMaterialPlan &m : plan->materials) {
+			if (m.edge_model && m.program < 0) {
+				++edge_refused;
+				std::printf("render.light_maps.edges not drawn %s: %s\n", m.slot.shader.c_str(),
+						m.look ? m.look->graph_refusal.c_str() : "");
+			}
+		}
+		CHECK(edge_refused == 1);
+		CHECK(edge_meshes == 6);
+		CHECK(edge_programs > 0);
+		CHECK(edge_light_mapped == 29);
+		std::printf("render.light_maps.edges MP_007: %zu assets, %zu slots, storeroom_01 %u slots / %zu groups\n",
+				got.size(), total_slots, storeroom.max_instance_count, storeroom.table.group_ends.size());
+	}
+
+TEST_CASE("render.light_maps.edges.subway: MP_Subway facade groups with only unread shaders are skipped") {
+	test::Mounted *m = test::shared_mount_or_skip();
+	if (m == nullptr) {
+		return;
+	}
+	core::Result<core::level::LevelInfo> info = core::level::level_info(*m->install, "MP_Subway");
+	REQUIRE(info.ok());
+	REQUIRE(!info->modes.empty());
+	core::Result<std::unique_ptr<core::level::LoadedLevel>> level =
+			core::level::load_level(m->install, "MP_Subway", info->modes.front());
+	REQUIRE_MESSAGE(level.ok(), (level.ok() ? std::string() : level.error().message));
+	core::Result<std::unique_ptr<core::level::World>> world = core::level::World::traverse(**level);
+	REQUIRE_MESSAGE(world.ok(), (world.ok() ? std::string() : world.error().message));
+	core::Result<core::level::MeshCensus> census = core::level::mesh_census(**level, **world);
+	REQUIRE_MESSAGE(census.ok(), (census.ok() ? std::string() : census.error().message));
+	core::Result<LevelScenePlan> plan = plan_level_scene(**level, **world, *census);
+	REQUIRE_MESSAGE(plan.ok(), (plan.ok() ? std::string() : plan.error().message));
+	CHECK(plan->edges.placements.size() == 17);
+	CHECK(plan->failures.empty());
+	size_t edge_meshes = 0;
+	for (const SceneMeshPlan &mesh : plan->meshes) {
+		if (!mesh.edge_model) {
+			continue;
+		}
+		++edge_meshes;
+		bool drawable = false;
+		for (uint32_t mat : mesh.surface_materials) {
+			if (mat < plan->materials.size()) {
+				drawable = drawable || plan->materials[mat].program >= 0;
+			}
+		}
+		// WHY: a mesh whose surface slots are all undrawn cannot prepare a LOD and would stall the upload.
+		CHECK(drawable);
+	}
+	CHECK(edge_meshes == 6);
+	for (const EdgeBuildingPlan &asset : plan->edges.assets) {
+		for (uint32_t mesh : asset.mesh) {
+			if (mesh == UINT32_MAX) {
+				continue;
+			}
+			REQUIRE(mesh < plan->meshes.size());
+			bool drawable = false;
+			for (uint32_t mat : plan->meshes[mesh].surface_materials) {
+				if (mat < plan->materials.size()) {
+					drawable = drawable || plan->materials[mat].program >= 0;
+				}
+			}
+			CHECK(plan->meshes[mesh].edge_model);
+			CHECK(drawable);
+		}
+	}
+}
 }

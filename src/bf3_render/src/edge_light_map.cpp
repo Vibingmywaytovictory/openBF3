@@ -84,8 +84,14 @@ std::array<float, 3> edge_light_map_irradiance(
 EdgeActiveMask edge_active_mask(const EdgeModelTable &p_table, std::span<const EdgeActiveRange> p_ranges) {
 	EdgeActiveMask mask{};
 	for (const EdgeActiveRange &range : p_ranges) {
+		// SOURCE: notes R21-MT-edgedraw L2 and checker: the engine admits a pair only when start < (start+length)
+		// in 16-bit wrap arithmetic, then maps positions start+j through id_map.
+		const uint16_t end = uint16_t(range.start + range.length);
+		if (range.start >= end) {
+			continue;
+		}
 		for (uint32_t k = 0; k < range.length; ++k) {
-			const uint32_t position = uint32_t(range.start) + k;
+			const uint16_t position = uint16_t(range.start + k);
 			if (position >= p_table.id_map.size()) {
 				break;
 			}
@@ -96,6 +102,34 @@ EdgeActiveMask edge_active_mask(const EdgeModelTable &p_table, std::span<const E
 		}
 	}
 	return mask;
+}
+
+std::vector<EdgeActiveRange> edge_active_ranges(std::span<const EdgeActiveEntry> p_entries) {
+	std::vector<EdgeActiveRange> out;
+	for (const EdgeActiveEntry &entry : p_entries) {
+		if (!entry.present) {
+			continue;
+		}
+		out.insert(out.end(), entry.pairs.begin(), entry.pairs.end());
+	}
+	return out;
+}
+
+EdgeActiveMask edge_active_mask_entries(const EdgeModelTable &p_table, std::span<const EdgeActiveEntry> p_entries) {
+	const std::vector<EdgeActiveRange> ranges = edge_active_ranges(p_entries);
+	return edge_active_mask(p_table, ranges);
+}
+
+bool edge_transition_clears_entry(uint8_t p_child_byte_0b) {
+	return p_child_byte_0b != 1;
+}
+
+bool edge_clear_active_entry(std::span<EdgeActiveEntry> r_entries, uint32_t p_active_count, uint32_t p_child_index) {
+	if (p_child_index >= r_entries.size() || p_child_index >= p_active_count || !r_entries[p_child_index].present) {
+		return false;
+	}
+	r_entries[p_child_index] = EdgeActiveEntry{};
+	return true;
 }
 
 EdgeListResult edge_list_active(const EdgeModelTable &p_table, std::span<const core::res::Vec4> p_light_map_uvs,

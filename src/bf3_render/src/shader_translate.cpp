@@ -808,8 +808,8 @@ std::optional<std::string> attribute_lane(VertexInputLane p_lane) {
 
 class VertexStage {
 public:
-	VertexStage(const dxbc::Program &p_vs, std::span<const VertexInputLanes> p_lanes) :
-			vs_(p_vs), source_temps_(p_vs.temps), lanes_(p_lanes) {}
+	VertexStage(const dxbc::Program &p_vs, std::span<const VertexInputLanes> p_lanes, bool p_edge) :
+			vs_(p_vs), source_temps_(p_vs.temps), lanes_(p_lanes), edge_(p_edge) {}
 
 	std::string lane(uint32_t p_reg, uint8_t p_lane) {
 		wanted_.insert(lane_key(uint8_t(OperandType::Output), p_reg, p_lane));
@@ -1366,14 +1366,24 @@ private:
 			std::string lane = "0.0";
 			if ((p_lanes >> c) & 1u) {
 				const VertexInputLane in = lanes_[index][c];
-				const std::optional<std::string> a = attribute_lane(in);
-				if (!a) {
-					return refuse(where + "." + kLanes[c] +
-							(in.instance ? std::string(" reads per-instance data")
-										 : " reads usage " + std::to_string(in.usage) + " lane " +
-													std::to_string(in.lane)));
+				if (edge_ && in.instance) {
+					// SOURCE: notes R19 D1/D5 and checker: the edge LightMap stream has three per-instance half4
+					// columns then a UV pair; MODEL_MATRIX is combined world-times-instance, INSTANCE_CUSTOM the UVs.
+					if (in.instance_slot < 3) {
+						lane = "MODEL_MATRIX[" + std::to_string(c) + "][" + std::to_string(in.instance_slot) + "]";
+					} else {
+						lane = std::string("INSTANCE_CUSTOM.") + kLanes[c];
+					}
+				} else {
+					const std::optional<std::string> a = attribute_lane(in);
+					if (!a) {
+						return refuse(where + "." + kLanes[c] +
+								(in.instance ? std::string(" reads per-instance data")
+											 : " reads usage " + std::to_string(in.usage) + " lane " +
+														std::to_string(in.lane)));
+					}
+					lane = *a;
 				}
-				lane = *a;
 			}
 			l += (c == 0 ? "" : ", ") + lane;
 		}
@@ -1397,7 +1407,11 @@ private:
 						"vertex " + cb->name + " offset " + std::to_string(p_reg * 16 + c * 4) + " is no variable");
 			}
 			if (cb->name == kGlobals && var->name == kWorldMatrix && component < 16) {
-				lanes[c] = "MODEL_MATRIX[" + std::to_string(component % 4) + "][" + std::to_string(component / 4) + "]";
+				// WHY: an edge decoration's combined world-times-instance rows already arrive in MODEL_MATRIX, so
+				// its vertex program's worldMatrix operand is the identity and its per-instance columns pick rows.
+				lanes[c] = edge_ ? ((component == 0 || component == 5 || component == 10) ? "1.0" : "0.0")
+								 : "MODEL_MATRIX[" + std::to_string(component % 4) + "][" +
+										   std::to_string(component / 4) + "]";
 			} else if (cb->name == kViewConstants && var->name == "cameraPos" && component < 3) {
 				lanes[c] = std::string("CAMERA_POSITION_WORLD.") + kLanes[component];
 			} else if (cb->name == kViewConstants && var->name == "time" && component == 0) {
@@ -1429,6 +1443,7 @@ private:
 	std::map<uint32_t, uint8_t> inputs_;
 	std::map<uint64_t, uint8_t> constants_;
 	mutable bool fade_ = false;
+	bool edge_ = false;
 };
 
 bool two_channel(uint32_t p_format) {
@@ -2088,7 +2103,7 @@ private:
 
 	std::string computed_lane(uint32_t p_reg, uint8_t p_lane) {
 		if (!stage_) {
-			stage_.emplace(*request_.vertex, request_.vertex_lanes);
+			stage_.emplace(*request_.vertex, request_.vertex_lanes, request_.edge_decoration);
 		}
 		return stage_->lane(p_reg, p_lane);
 	}
@@ -2356,7 +2371,8 @@ private:
 		}
 		return light_pass_head() + (translucent_ ? light_pass_translucency_head() : std::string()) +
 				(probe_ ? light_pass_probe_head() : std::string()) +
-				(full_surface() || page_surface() ? surface_light_head() : std::string()) +
+				(request_.edge_decoration ? edge_light_map_head()
+										  : (full_surface() || page_surface() ? surface_light_head() : std::string())) +
 				R"(uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool has_normal = false;
 uniform int normal_uv = 0;
@@ -2373,7 +2389,9 @@ uniform float roughness_value = 0.6;
 				body += decal_surface_light_vertex();
 			}
 		}
-		if (full_surface() || page_surface() ||
+		if (request_.edge_decoration) {
+			body += "\tbf3_edge_uv = INSTANCE_CUSTOM;\n\tbf3_edge_weight = COLOR.r;\n";
+		} else if (full_surface() || page_surface() ||
 				(request_.target == ProgramTarget::DeferredDecal && request_.decal_surface_light &&
 						!placed_decal())) {
 			body += surface_light_vertex();
@@ -2416,6 +2434,13 @@ uniform float roughness_value = 0.6;
 		}
 		const std::string gloss = gloss_ ? light_pass_gloss("o0.w", "o1.w * o1.w")
 										 : light_pass_gloss("1.0 - roughness_value", std::to_string(kLookSpecular));
+		if (request_.edge_decoration) {
+			return "\tALBEDO = o1.xyz * o1.xyz;\n" + gloss +
+					R"(	if (has_normal) {
+		NORMAL_MAP = vec3(texture(normal_tex, (normal_uv == 1 ? UV2 : UV) * normal_scale).rg, 1.0);
+	}
+)" + edge_light_map_fragment();
+		}
 		if (request_.target == ProgramTarget::Deferred && page_normal_) {
 			return "\tALBEDO = o1.xyz * o1.xyz;\n" + gloss +
 					"\tNORMAL = normalize((VIEW_MATRIX * vec4(o0.xyz * 2.0 - 1.0, 0.0)).xyz);\n" +

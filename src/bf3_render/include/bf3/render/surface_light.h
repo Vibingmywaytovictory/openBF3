@@ -207,6 +207,10 @@ std::string surface_light_map_branch(std::string_view p_radiosity_uv = "bf3_radi
 std::string surface_light_fragment(std::string_view p_normal, bool p_light_map, std::string_view p_light_map_gate = {},
 		bool p_record_flag = false, bool p_decal_rows = false);
 
+std::string edge_light_map_head();
+
+std::string edge_light_map_fragment();
+
 std::string terrain_light_fragment(std::string_view p_world_normal);
 
 bool replaces_sky_ambient(std::string_view p_code);

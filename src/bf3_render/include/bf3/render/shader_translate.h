@@ -95,6 +95,7 @@ struct VertexInputLane {
 	uint8_t usage = 0;
 	uint8_t lane = 0;
 	bool instance = false;
+	uint8_t instance_slot = 0;
 };
 
 using VertexInputLanes = std::array<VertexInputLane, 4>;
@@ -132,6 +133,7 @@ struct ProgramRequest {
 	bool transparent_list = false;
 	bool sky_envmap_srgb_views = false;
 	bool viewmodel = false;
+	bool edge_decoration = false;
 	// WHY: a texture sampled through a shared engine global sampler (the water's sky envmap) has one producer, not a
 	// per-material binding; the callback returns the global's name for a texture register, empty for a material one.
 	std::function<std::string(uint32_t)> sampler_global;

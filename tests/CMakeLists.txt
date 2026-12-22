@@ -479,6 +479,7 @@ if(OPENBF3_BUILD_GODOT AND OPENBF3_BUILD_CHECKS AND CMAKE_VERSION VERSION_GREATE
     # SkyVisibilityExponent 0.2 and SkyEnvmapShadowScale 0.2.
     openbf3_godot_row(godot.look_programs godot_look_programs.cmake WINDOW TIMEOUT 400
         ARGS "-DPYTHON=${Python3_EXECUTABLE}" -DMAGENTA_LIMIT=0.0005 -DMIN_MATERIALS=7 -DMIN_INSTANCES=301 -DBLENDED=0
+        -DEDGE_MODELS=29
         "-DENVMAP=1.000|0.000|0.200|0.200"
         "-DTRANSLUCENCY=0.205|0.200|0.189"
         "-DHEMISPHERE=top 0.000 0.000 0.000 bottom 0.000 0.000 0.000 direction 0.421 0.778 -0.421 (skyVis light pass)"

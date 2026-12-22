@@ -4,6 +4,7 @@
 #include "surface_light_bridge.h"
 #include "texture_ledger.h"
 
+#include "bf3/render/edge_models.h"
 #include "bf3/render/light_pass.h"
 #include "bf3/render/look_shader.h"
 #include "bf3/render/shader_translate.h"
@@ -516,6 +517,15 @@ void LevelUpload::begin(std::shared_ptr<const render::LevelScenePlan> p_plan, co
 	for (size_t i = 0; i < plan.instances.size(); ++i) {
 		instance_visible_[i] = plan.instances[i].visible_at_start ? 1 : 0;
 	}
+	edge_buildings_.clear();
+	edges_on_ = ("," + user_arg_value("look-off") + ",").find(",edges,") == std::string::npos;
+	edges_built_ = !edges_on_ || plan.edges.placements.empty();
+	edges_logged_ = false;
+	edges_view_logged_ = false;
+	edge_visible_buildings_ = 0;
+	edge_visible_groups_ = 0;
+	edge_visible_slots_ = 0;
+	edge_lod_switches_ = 0;
 	placed_decals_on_ = ("," + user_arg_value("look-off") + ",").find(",placed_decals,") == std::string::npos;
 	if (placed_decals_on_) {
 		placed_decals_.begin(plan);
@@ -1450,6 +1460,7 @@ double LevelUpload::pump(const Callable &p_task, double p_budget_ms) {
 	}
 	apply_done(deadline);
 	create_instances(deadline);
+	build_edges();
 	const uint64_t end = now_us();
 	const double ms = double(end - start) / 1000.0;
 	if (progress_ != nullptr) {
@@ -1650,7 +1661,7 @@ ScatterDrawStats LevelUpload::scatter_stats() const {
 bool LevelUpload::finished() const {
 	if (plan_ == nullptr || !lanes_done() || !materials_ready_.load(std::memory_order_acquire) ||
 			in_flight_.load(std::memory_order_acquire) != 0 || !pending_instances_.empty() ||
-			!pending_terrains_.empty() || !task_ids_.empty() || placed_decals_.pending()) {
+			!pending_terrains_.empty() || !task_ids_.empty() || placed_decals_.pending() || !edges_built_) {
 		return false;
 	}
 	{
@@ -1712,6 +1723,24 @@ void LevelUpload::free_all() {
 			rs->free_rid(rid);
 		}
 	}
+	for (EdgeDrawBuilding &b : edge_buildings_) {
+		for (EdgeDrawGroup &g : b.groups) {
+			if (g.node.is_valid()) {
+				rs->free_rid(g.node);
+			}
+			if (g.multimesh.is_valid()) {
+				rs->free_rid(g.multimesh);
+			}
+		}
+	}
+	edge_buildings_.clear();
+	edges_built_ = !edges_on_ || plan_ == nullptr || plan_->edges.placements.empty();
+	edges_logged_ = false;
+	edges_view_logged_ = false;
+	edge_visible_buildings_ = 0;
+	edge_visible_groups_ = 0;
+	edge_visible_slots_ = 0;
+	edge_lod_switches_ = 0;
 	for (std::vector<RID> *list : { &instances_, &meshes_, &extra_lods_, &terrain_meshes_, &materials_,
 				 &glow_materials_, &terrain_materials_, &terrain_look_rids_, &textures_, &shaders_ }) {
 		for (RID &r : *list) {
@@ -1810,6 +1839,7 @@ void LevelUpload::view(const render::ViewCamera &p_camera) {
 		shadows_only += v.shadows_only ? 1 : 0;
 		cut += view_data_[at].casts && !v.casts ? 1 : 0;
 	}
+	update_edges(p_camera);
 	std::lock_guard lock(stats_mutex_);
 	stats_.lod_switches += switches;
 	stats_.tree_lod_switches += tree_switches;
@@ -1817,8 +1847,276 @@ void LevelUpload::view(const render::ViewCamera &p_camera) {
 	stats_.screen_shadows_only = shadows_only;
 	stats_.shadow_cut = cut;
 	stats_.empty_lod = empty_lod;
+	stats_.edge_visible_buildings = edge_visible_buildings_;
+	stats_.edge_visible_groups = edge_visible_groups_;
+	stats_.edge_visible_slots = edge_visible_slots_;
+	stats_.edge_lod_switches = edge_lod_switches_;
 	stats_.view_us = double(now_us() - began);
 	stats_.view_us_max = std::max(stats_.view_us_max, stats_.view_us);
+}
+
+void LevelUpload::build_edges() {
+	if (edges_built_ || plan_ == nullptr || !lanes_done() || !materials_ready_.load(std::memory_order_acquire) ||
+			in_flight_.load(std::memory_order_acquire) != 0 || !pending_instances_.empty() ||
+			!pending_terrains_.empty()) {
+		return;
+	}
+	{
+		std::lock_guard lock(done_mutex_);
+		if (!done_.empty()) {
+			return;
+		}
+	}
+	{
+		std::lock_guard lock(queue_mutex_);
+		if (!queue_.empty()) {
+			return;
+		}
+	}
+	edges_built_ = true;
+	const render::LevelScenePlan &plan = *plan_;
+	const render::EdgeModelPlan &edges = plan.edges;
+	RenderingServer *rs = RenderingServer::get_singleton();
+	edge_buildings_.resize(edges.placements.size());
+	edge_buildings_.shrink_to_fit();
+	size_t buildings = 0, groups = 0, slots = 0, light_mapped = 0;
+	std::set<uint32_t> meshes;
+	for (size_t pi = 0; pi < edges.placements.size(); ++pi) {
+		const render::EdgePlacementPlan &pl = edges.placements[pi];
+		EdgeDrawBuilding &building = edge_buildings_[pi];
+		building.placement = uint32_t(pi);
+		building.asset = pl.asset;
+		if (pl.asset >= edges.assets.size()) {
+			continue;
+		}
+		const render::EdgeBuildingPlan &asset = edges.assets[pl.asset];
+		const uint32_t count = uint32_t(asset.table.transforms.size());
+		std::vector<render::EdgeActiveRange> ranges;
+		if (pl.use_active_list) {
+			ranges = pl.active_ranges;
+		} else if (count > 0) {
+			// STAND-IN: no active-list creator was found (notes R21 checker 12), so intact buildings draw every
+			// slot; use_active_list and active_ranges plug in a source. Settle: that missing population code traced.
+			ranges.push_back(render::EdgeActiveRange{ 0, uint16_t(count) });
+		}
+		const render::EdgeListResult listed = render::edge_list_active(asset.table, asset.light_map_uvs, ranges);
+		const core::res::EnlightenMeshInstance *entry = nullptr;
+		const render::LightMapAtlasRect *rect = nullptr;
+		render::LightMapAtlasRect rect_value{};
+		if (pl.light_map) {
+			entry = render::light_map_entry(plan.light_maps, *pl.light_map);
+			if (entry != nullptr && pl.light_map->database < plan.light_maps.atlas.rects.size()) {
+				const std::optional<render::LightMapAtlasRect> &r = plan.light_maps.atlas.rects[pl.light_map->database];
+				if (r) {
+					rect_value = *r;
+					rect = &rect_value;
+				}
+			}
+		}
+		const render::LightMapAtlas &atlas = plan.light_maps.atlas;
+		const bool atlas_ok = rect != nullptr && atlas.width > 0 && atlas.height > 0;
+		const float su = atlas_ok ? float(rect->width) / float(atlas.width) : 0.0f;
+		const float sv = atlas_ok ? float(rect->height) / float(atlas.height) : 0.0f;
+		const float ox = atlas_ok ? float(rect->x) / float(atlas.width) : 0.0f;
+		const float oy = atlas_ok ? float(rect->y) / float(atlas.height) : 0.0f;
+		const std::array<float, 4> clamp = atlas_ok ? render::atlas_clamp(*rect, atlas) : std::array<float, 4>{};
+		size_t record_at = 0;
+		for (size_t g = 0; g < asset.mesh.size() && g < listed.group_counts.size(); ++g) {
+			const uint32_t group_count = listed.group_counts[g];
+			const size_t first_record = record_at;
+			record_at += group_count;
+			if (group_count == 0 || asset.mesh[g] >= plan.meshes.size() || asset.mesh[g] >= lod_meshes_.size()) {
+				continue;
+			}
+			const uint32_t mesh_plan = asset.mesh[g];
+			const std::vector<RID> &lods = lod_meshes_[mesh_plan];
+			RID lod_mesh;
+			for (size_t l = 0; l < lods.size() && !lod_mesh.is_valid(); ++l) {
+				if (lods[l].is_valid()) {
+					lod_mesh = lods[l];
+				}
+			}
+			if (!lod_mesh.is_valid()) {
+				continue;
+			}
+			const RID multimesh = rs->multimesh_create();
+			rs->multimesh_allocate_data(multimesh, int32_t(group_count), RenderingServer::MULTIMESH_TRANSFORM_3D,
+					false, true);
+			for (uint32_t k = 0; k < group_count; ++k) {
+				const render::EdgeListerRecord &record = listed.records[first_record + k];
+				const render::EdgeSlot slot = render::edge_pack_slot(record, entry);
+				std::array<float, 16> h{};
+				for (size_t i = 0; i < 16; ++i) {
+					h[i] = core::res::half_to_f32(slot[i]);
+				}
+				const Basis basis(h[0], h[4], h[8], h[1], h[5], h[9], h[2], h[6], h[10]);
+				rs->multimesh_instance_set_transform(multimesh, int32_t(k), Transform3D(basis, Vector3(h[3], h[7], h[11])));
+				Color custom(0.0f, 0.0f, 0.0f, 0.0f);
+				if (atlas_ok) {
+					const float u0 = std::clamp(h[12] * su + ox, clamp[0], clamp[2]);
+					const float v0 = std::clamp(h[13] * sv + oy, clamp[1], clamp[3]);
+					const float u1 = std::clamp(h[14] * su + ox, clamp[0], clamp[2]);
+					const float v1 = std::clamp(h[15] * sv + oy, clamp[1], clamp[3]);
+					custom = Color(u0, v0, u1, v1);
+				}
+				rs->multimesh_instance_set_custom_data(multimesh, int32_t(k), custom);
+			}
+			rs->multimesh_set_mesh(multimesh, lod_mesh);
+			rs->multimesh_set_visible_instances(multimesh, int32_t(group_count));
+			const RID node = rs->instance_create2(multimesh, scenario_);
+			rs->instance_set_transform(node, instance_transform(pl.transform));
+			rs->instance_geometry_set_cast_shadows_setting(node, RenderingServer::SHADOW_CASTING_SETTING_OFF);
+			rs->instance_set_visible(node, false);
+			if (pl.instance != render::kNoEdgeInstance && pl.instance < plan.instances.size()) {
+				const render::ObjectSurfaceLight light =
+						render::instance_surface_light(plan, plan.instances[pl.instance]);
+				if (light.probe) {
+					for (size_t c = 0; c < render::kObjectProbeInstance.size(); ++c) {
+						const core::res::Vec4 &row = light.rows[c];
+						rs->instance_geometry_set_shader_parameter(node,
+								to_godot(std::string(render::kObjectProbeInstance[c])),
+								Vector4(row[0], row[1], row[2], row[3]));
+					}
+					const core::res::Vec4 &o = light.rows[3];
+					rs->instance_geometry_set_shader_parameter(node,
+							to_godot(std::string(render::kObjectProbeVisibilityInstance)),
+							Vector4(o[0], o[1], o[2], o[3]));
+				}
+			}
+			EdgeDrawGroup draw;
+			draw.mesh = mesh_plan;
+			draw.active_count = group_count;
+			draw.multimesh = multimesh;
+			draw.node = node;
+			building.groups.push_back(draw);
+			meshes.insert(mesh_plan);
+			++groups;
+			slots += group_count;
+		}
+		if (!building.groups.empty()) {
+			++buildings;
+			if (entry != nullptr && atlas_ok) {
+				++light_mapped;
+			}
+		}
+	}
+	{
+		std::lock_guard lock(stats_mutex_);
+		stats_.edge_buildings += buildings;
+		stats_.edge_meshes += meshes.size();
+		stats_.edge_groups += groups;
+		stats_.edge_slots += slots;
+		stats_.edge_light_mapped += light_mapped;
+	}
+	char line[200];
+	std::snprintf(line, sizeof(line),
+			"[level] edge models: %zu buildings, %zu meshes, %zu groups, %zu slots, %zu light-mapped", buildings,
+			meshes.size(), groups, slots, light_mapped);
+	UtilityFunctions::print(to_godot(std::string(line)));
+	edges_logged_ = true;
+}
+
+void LevelUpload::update_edges(const render::ViewCamera &p_camera) {
+	if (!edges_built_ || edge_buildings_.empty()) {
+		edge_visible_buildings_ = 0;
+		edge_visible_groups_ = 0;
+		edge_visible_slots_ = 0;
+		return;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const render::EdgeModelPlan &edges = plan_->edges;
+	render::EdgeSlotBudget budget{};
+	uint64_t vis_buildings = 0, vis_groups = 0, vis_slots = 0;
+	for (EdgeDrawBuilding &building : edge_buildings_) {
+		if (building.placement >= edges.placements.size()) {
+			continue;
+		}
+		const render::EdgePlacementPlan &pl = edges.placements[building.placement];
+		bool visible = pl.visible_at_start;
+		if (pl.instance != render::kNoEdgeInstance && pl.instance < instance_visible_.size()) {
+			visible = instance_visible_[pl.instance] != 0;
+		}
+		// INFERRED: the 50 m camera distance gate uses the camera-to-building-origin distance; Settle: the exact
+		// engine distance operand and whether it subtracts a bounding radius read.
+		const float dx = pl.transform.trans[0] - p_camera.position.x;
+		const float dy = pl.transform.trans[1] - p_camera.position.y;
+		const float dz = pl.transform.trans[2] - p_camera.position.z;
+		const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+		render::EdgeVisibility gate;
+		gate.static_model_enable = render::kEdgeModelStaticEnableDefault;
+		gate.edge_models_enable = render::kEdgeModelEnableDefault;
+		// SOURCE: notes R19-MT-edgedec D5 and R21-MT-edgedraw Q4/checker: the view mask intersects the non-state-1
+		// job views; the main view is bit 0, and EdgeModelCastShadowsEnable off keeps pass 3 undrawn.
+		gate.building_view_mask = visible ? 1u : 0u;
+		gate.job_views = 1u;
+		gate.camera_distance = distance;
+		gate.view_distance = render::kEdgeModelViewDistanceDefault;
+		gate.render_set = pl.asset < edges.assets.size() && !building.groups.empty();
+		bool draw = render::edge_building_draws(gate);
+		uint32_t active_count = 0;
+		for (const EdgeDrawGroup &g : building.groups) {
+			active_count += g.active_count;
+		}
+		if (draw && active_count > 0 && !render::edge_slot_budget_commit(budget, active_count)) {
+			draw = false;
+		}
+		const bool building_visible = draw && active_count > 0;
+		if (building_visible) {
+			++vis_buildings;
+			vis_slots += active_count;
+		}
+		for (EdgeDrawGroup &g : building.groups) {
+			bool group_visible = building_visible && g.active_count > 0;
+			if (group_visible) {
+				// INFERRED: notes R19-MT-edgedec D5 give the LOD metric as distance x EdgeModelLodScale; the
+				// camera-to-building-origin distance gate operand stands in. Settle: the engine's exact LOD operand.
+				const render::MeshLodView &view = g.mesh < mesh_lod_views_.size() ? mesh_lod_views_[g.mesh]
+																				 : render::MeshLodView{};
+				uint32_t lod = render::lod_index(view, distance * render::kEdgeModelLodScaleDefault);
+				if (view.lods == 0) {
+					lod = 0;
+				} else if (lod >= view.lods) {
+					lod = view.lods - 1;
+				}
+				const std::vector<RID> &lods = g.mesh < lod_meshes_.size() ? lod_meshes_[g.mesh] : std::vector<RID>{};
+				RID lod_mesh;
+				uint32_t chosen = lod;
+				for (int32_t l = int32_t(lod); l >= 0; --l) {
+					if (size_t(l) < lods.size() && lods[size_t(l)].is_valid()) {
+						lod_mesh = lods[size_t(l)];
+						chosen = uint32_t(l);
+						break;
+					}
+				}
+				if (!lod_mesh.is_valid()) {
+					group_visible = false;
+				} else {
+					if (rs->multimesh_get_mesh(g.multimesh) != lod_mesh) {
+						rs->multimesh_set_mesh(g.multimesh, lod_mesh);
+						++edge_lod_switches_;
+					}
+					g.lod = chosen;
+				}
+			}
+			if (group_visible != g.visible) {
+				rs->instance_set_visible(g.node, group_visible);
+				g.visible = group_visible;
+			}
+			if (group_visible) {
+				++vis_groups;
+			}
+		}
+	}
+	edge_visible_buildings_ = vis_buildings;
+	edge_visible_groups_ = vis_groups;
+	edge_visible_slots_ = vis_slots;
+	if (!edges_view_logged_ && vis_buildings > 0) {
+		edges_view_logged_ = true;
+		char line[160];
+		std::snprintf(line, sizeof(line), "[edge] view: %llu buildings visible, %llu groups, %llu slots",
+				(unsigned long long)vis_buildings, (unsigned long long)vis_groups, (unsigned long long)vis_slots);
+		UtilityFunctions::print(to_godot(std::string(line)));
+	}
 }
 
 UploadStats LevelUpload::stats() const {

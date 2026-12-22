@@ -12,6 +12,7 @@
 #include "bf3/core/res/terrain.h"
 #include "bf3/core/util/elapsed.h"
 #include "bf3/core/util/text.h"
+#include "bf3/render/edge_models.h"
 
 #include <algorithm>
 #include <cctype>
@@ -482,7 +483,9 @@ struct PlanBuilder {
 				plan.programs.push_back(look.graph);
 			}
 			for (const std::string &name : look.graph_textures) {
-				m.program_textures.push_back(int32_t(texture(name, TextureRole::Data)));
+				// WHY: an unset deferred texture parameter has no resource name; -1 keeps Godot's default texture
+				// instead of planning an empty name that cannot load.
+				m.program_textures.push_back(name.empty() ? -1 : int32_t(texture(name, TextureRole::Data)));
 			}
 		}
 		if (look.glow) {
@@ -1059,12 +1062,16 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 		plan.meshes.push_back(std::move(mesh));
 	}
 	plan.instances.reserve(p_census.instances.size());
+	std::vector<uint32_t> instance_of_object(p_world.objects.size(), UINT32_MAX);
 	for (size_t i = 0; i < p_census.instances.size(); ++i) {
 		const core::level::SceneInstance &inst = p_census.instances[i];
 		const std::optional<uint32_t> tree =
 				add_level_tree(plan.trees, p_world.objects[inst.object], inst.transform, inst.object);
 		plan.instances.push_back(SceneInstancePlan{ plan_mesh_of[inst.mesh], inst.transform, instance_shown[i] != 0,
 				instance_drivers[i], tree.value_or(kNoSceneTree) });
+		if (inst.object < instance_of_object.size()) {
+			instance_of_object[inst.object] = uint32_t(i);
+		}
 		const PlacedObject &object = p_world.objects[inst.object];
 		plan.instances.back().casts_sun_shadow = core::level::casts_sun_shadow(p_world, object);
 		// SOURCE: notes R17-VG-screencull checker: static, dynamic and breakable models, vehicles, bangers and trees
@@ -1153,6 +1160,166 @@ core::Result<LevelScenePlan> plan_level_scene(const EbxResolver &p_resolver, con
 			if (inst.mesh < plan.meshes.size() && plan.meshes[inst.mesh].enlighten_type == EnlightenType::Static) {
 				inst.light_map = match_light_map(plan.light_maps, plan.meshes[inst.mesh].asset, inst.transform);
 			}
+		}
+		// SOURCE: notes R19 D1/D2 and R21 packfile layout: each placed BreakableModelEntityData with an
+		// EdgeModelComponentData and EdgeModelLightMapData draws its resource slots through RigidMeshes in order.
+		const auto has_edge_components = [&](const EbxInstance &entity) {
+			if (!p_resolver.follow(entity.data(), "EdgeModelLightMapData")) {
+				return false;
+			}
+			std::vector<EbxInstance> pending = p_resolver.follow_all(entity.data(), "Components");
+			for (size_t seen = 0; seen < 256 && !pending.empty(); ++seen) {
+				const EbxInstance current = pending.back();
+				pending.pop_back();
+				if (current.is_a("EdgeModelComponentData")) {
+					return true;
+				}
+				for (const EbxInstance &child : p_resolver.follow_all(current.data(), "Components")) {
+					pending.push_back(child);
+				}
+			}
+			return false;
+		};
+		struct EdgeMeshRef {
+			uint32_t plan_mesh = UINT32_MAX;
+			uint32_t request = UINT32_MAX;
+		};
+		std::map<core::Guid, EdgeMeshRef> edge_mesh_of;
+		std::unordered_map<std::string, uint32_t> asset_by_building;
+		for (uint32_t at = 0; at < p_world.objects.size(); ++at) {
+			const PlacedObject &object = p_world.objects[at];
+			if (!object.entity.is_a("BreakableModelEntityData") || !has_edge_components(object.entity)) {
+				continue;
+			}
+			core::Result<EdgeBuildingAsset> read = read_edge_building_asset(p_resolver, *p_options.mount, object.entity);
+			if (!read) {
+				plan.failures.emplace_back("edge building object " + std::to_string(at), read.error().message);
+				continue;
+			}
+			// WHY: only the two read MP_007 facade edge shaders (notes R19 D6) are planned; other edge models
+			// destruction shaders and their active-list/placement rules were not read.
+			bool known_edge_shader = false;
+			for (const EdgeRigidMesh &rm : read->rigid_meshes) {
+				for (const MaterialSlot &slot : rm.materials) {
+					const std::string shader = core::to_lower_ascii(slot.shader);
+					known_edge_shader = known_edge_shader || shader.ends_with("/edgedec_shader_normal") ||
+							shader.ends_with("/edgedec_destrvolume_shader");
+				}
+			}
+			if (!known_edge_shader) {
+				continue;
+			}
+			uint32_t asset_index = UINT32_MAX;
+			const auto known = asset_by_building.find(read->building);
+			if (known != asset_by_building.end()) {
+				asset_index = known->second;
+			} else {
+				EdgeBuildingPlan ap;
+				ap.building = read->building;
+				ap.resource = read->resource;
+				ap.max_instance_count = read->max_instance_count;
+				ap.table = std::move(read->table);
+				ap.light_map_uvs = std::move(read->light_map_uvs);
+				bool built = true;
+				for (const EdgeRigidMesh &rm : read->rigid_meshes) {
+					auto ref = edge_mesh_of.find(rm.partition_guid);
+					if (ref != edge_mesh_of.end()) {
+						ap.mesh.push_back(ref->second.plan_mesh);
+						continue;
+					}
+					std::vector<uint32_t> materials;
+					bool drawable = false;
+					for (const MaterialSlot &slot : rm.materials) {
+						uint32_t material = kSceneUndrawnMaterial;
+						if (builder.resolver != nullptr) {
+							// STAND-IN: the edge MeshMaterials leave Diffuse and Normal unset (TextureParameters
+							// empty); Godot's default sampler stands in. Settle: the engine's unset texture fallback.
+							material = builder.look_material(slot, rm.asset, LookLighting::LightMap);
+							if (material != kSceneUndrawnMaterial) {
+								plan.materials[material].edge_model = true;
+								if (plan.materials[material].program < 0) {
+									material = kSceneUndrawnMaterial;
+								}
+							}
+						} else if (scene_internal::shader_flags(slot.shader).drawn) {
+							material = builder.material(slot);
+							plan.materials[material].edge_model = true;
+						}
+						drawable = drawable || material != kSceneUndrawnMaterial;
+						materials.push_back(material);
+					}
+					// WHY: an all-undrawn edge group (facade shaders outside the read set) would fail its scene mesh as
+					// no LOD draws a triangle and stall the upload; skip the group instead.
+					if (!drawable) {
+						ap.mesh.push_back(UINT32_MAX);
+						continue;
+					}
+					core::Result<MeshHead> head = read_mesh_head(*p_options.mount, rm.asset);
+					if (!head) {
+						plan.failures.emplace_back("edge mesh " + rm.asset, head.error().message);
+						built = false;
+						break;
+					}
+					const uint32_t lods = uint32_t(std::max<size_t>(head->mesh.lods.size(), 1));
+					uint32_t request = UINT32_MAX;
+					for (uint32_t r = 0; r < plan.requests.size(); ++r) {
+						if (core::to_lower_ascii(plan.requests[r].res) == core::to_lower_ascii(rm.asset)) {
+							request = r;
+							break;
+						}
+					}
+					if (request == UINT32_MAX) {
+						SceneMeshRequest req;
+						req.res = rm.asset;
+						req.request.lods.clear();
+						for (uint32_t l = 0; l < lods; ++l) {
+							req.request.lods.push_back(l);
+						}
+						req.request.filter = core::res::SubsetFilter::Drawn;
+						request = uint32_t(plan.requests.size());
+						plan.requests.push_back(std::move(req));
+					}
+					const core::EbxPartition *mesh_part = p_resolver.partition(rm.partition_guid);
+					if (mesh_part == nullptr) {
+						plan.failures.emplace_back("edge mesh " + rm.asset, "no EBX partition");
+						built = false;
+						break;
+					}
+					SceneMeshPlan mesh;
+					mesh.request = request;
+					mesh.census_mesh = UINT32_MAX;
+					mesh.instances = 0;
+					mesh.asset = rm.partition_guid;
+					mesh.lod = read_mesh_lod(p_resolver, mesh_part->primary(), lods);
+					mesh.enlighten_type = EnlightenType::Dynamic;
+					mesh.edge_model = true;
+					mesh.surface_materials = std::move(materials);
+					const uint32_t mesh_index = uint32_t(plan.meshes.size());
+					plan.meshes.push_back(std::move(mesh));
+					edge_mesh_of.emplace(rm.partition_guid, EdgeMeshRef{ mesh_index, request });
+					ap.mesh.push_back(mesh_index);
+				}
+				if (!built) {
+					continue;
+				}
+				asset_index = uint32_t(plan.edges.assets.size());
+				plan.edges.asset_slots += ap.table.transforms.size();
+				asset_by_building.emplace(ap.building, asset_index);
+				plan.edges.assets.push_back(std::move(ap));
+			}
+			EdgePlacementPlan placement;
+			placement.asset = asset_index;
+			placement.instance = at < instance_of_object.size() ? instance_of_object[at] : kNoEdgeInstance;
+			placement.transform = object.transform;
+			if (const std::optional<EbxInstance> mesh_asset = p_resolver.follow(object.entity.data(), "Mesh")) {
+				if (plan.light_maps.on) {
+					placement.light_map = match_light_map(plan.light_maps, mesh_asset->guid(), object.transform);
+				}
+			}
+			placement.visible_at_start = placement.instance != kNoEdgeInstance &&
+					placement.instance < plan.instances.size() ? plan.instances[placement.instance].visible_at_start : true;
+			plan.edges.placed_slots += plan.edges.assets[asset_index].table.transforms.size();
+			plan.edges.placements.push_back(std::move(placement));
 		}
 	}
 	if (resolver != nullptr) {
@@ -1603,6 +1770,10 @@ std::string gloss_residue(const LookMaterial &p_look) {
 LevelGlossCensus level_gloss_census(const LevelScenePlan &p_plan) {
 	LevelGlossCensus out;
 	for (const SceneMaterialPlan &m : p_plan.materials) {
+		// WHY: edge decoration materials are separate Dynamic facade programs covered by the edge model rows.
+		if (m.edge_model) {
+			continue;
+		}
 		++out.materials;
 		if (!m.look || !m.look->gbuffer_lanes) {
 			++out.outside[!m.look						  ? "no look"

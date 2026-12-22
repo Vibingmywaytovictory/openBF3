@@ -649,6 +649,50 @@ std::string surface_light_fragment(std::string_view p_normal, bool p_light_map, 
 			sky_visibility_radiance("bf3_sl_v", "bf3_target3(bf3_sl_e) * bf3_sl_w", "bf3_sl_n", "0.0");
 }
 
+// SOURCE: notes R19-MT-edgedec D4/D6 and checker: edge materials sample the light-map atlas at UV0 and UV1,
+// I_k = 16 luma (c.g, 1 - c.g - c.r, c.r), E = I_1 + w (I_0 - I_1), target 2 = 0 and target 3 = RGBM(E).
+// INFERRED: Godot filter_linear_mipmap_anisotropic, repeat_disable maps both edge samplers' anisotropic clamp.
+// Settle: a grazing edge decoration captured against retail.
+std::string edge_light_map_head() {
+	return light_pass_probe_head() + "global uniform float " + std::string(kLightMapGlobal) +
+			";\nglobal uniform sampler2D " + std::string(kLightMapLumaGlobal) +
+			" : filter_linear_mipmap_anisotropic, repeat_disable;\nglobal uniform sampler2D " +
+			std::string(kLightMapChromaGlobal) +
+			" : filter_linear_mipmap_anisotropic, repeat_disable;\ninstance uniform vec4 " +
+			std::string(kObjectProbeInstance[0]) + ";\ninstance uniform vec4 " +
+			std::string(kObjectProbeInstance[1]) + ";\ninstance uniform vec4 " +
+			std::string(kObjectProbeInstance[2]) + ";\ninstance uniform vec4 " +
+			std::string(kObjectProbeSkyInstance) +
+			";\nvarying vec4 bf3_edge_uv;\nvarying float bf3_edge_weight;\n";
+}
+
+// SOURCE: notes R19-MT-edgedec D4/D5 and checker: the edge LightMap solution blends both sampled UVs by the
+// vertex Color0.x weight; without a light-map record the probe solution uses max(0, row . (n, 1)).
+std::string edge_light_map_fragment() {
+	return "\tvec3 bf3_edge_n = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);\n"
+		   "\tvec4 bf3_edge_n1 = vec4(bf3_edge_n, 1.0);\n\tvec3 bf3_edge_e = vec3(0.0);\n"
+		   "\tfloat bf3_edge_v = 0.0;\n\tif (" +
+		   std::string(kLightMapGlobal) +
+		   " > 0.5 && any(notEqual(bf3_edge_uv, vec4(0.0)))) {\n"
+		   "\t\tvec2 bf3_edge_uv0 = bf3_edge_uv.xy;\n\t\tvec2 bf3_edge_uv1 = bf3_edge_uv.zw;\n"
+		   "\t\tfloat bf3_edge_l0 = texture(" +
+		   std::string(kLightMapLumaGlobal) + ", bf3_edge_uv0).r;\n\t\tvec2 bf3_edge_c0 = texture(" +
+		   std::string(kLightMapChromaGlobal) + ", bf3_edge_uv0).rg;\n\t\tvec3 bf3_edge_i0 = 16.0 * bf3_edge_l0 * "
+		   "vec3(bf3_edge_c0.g, 1.0 - bf3_edge_c0.g - bf3_edge_c0.r, bf3_edge_c0.r);\n"
+		   "\t\tfloat bf3_edge_l1 = texture(" +
+		   std::string(kLightMapLumaGlobal) + ", bf3_edge_uv1).r;\n\t\tvec2 bf3_edge_c1 = texture(" +
+		   std::string(kLightMapChromaGlobal) + ", bf3_edge_uv1).rg;\n\t\tvec3 bf3_edge_i1 = 16.0 * bf3_edge_l1 * "
+		   "vec3(bf3_edge_c1.g, 1.0 - bf3_edge_c1.g - bf3_edge_c1.r, bf3_edge_c1.r);\n"
+		   "\t\tbf3_edge_e = bf3_edge_i1 + clamp(bf3_edge_weight, 0.0, 1.0) * (bf3_edge_i0 - bf3_edge_i1);\n"
+		   "\t} else {\n\t\tbf3_edge_e = max(vec3(dot(" +
+		   std::string(kObjectProbeInstance[0]) + ", bf3_edge_n1), dot(" +
+		   std::string(kObjectProbeInstance[1]) + ", bf3_edge_n1), dot(" +
+		   std::string(kObjectProbeInstance[2]) + ", bf3_edge_n1)), vec3(0.0));\n\t\tbf3_edge_v = dot(" +
+		   std::string(kObjectProbeSkyInstance) + ", bf3_edge_n1);\n\t}\n"
+		   "\tIRRADIANCE = vec4(bf3_target3(bf3_edge_e), 1.0);\n" +
+			sky_visibility_radiance("bf3_edge_v", "bf3_target3(bf3_edge_e)", "bf3_edge_n", "0.0");
+}
+
 // SOURCE: notes R17-EN-lm-decals D3 and TV3 and R17-EN-lm-multi M5, checker-confirmed: a patch takes the first tile
 // of the terrain database holding the patch AABB centre (inclusive), else none, and every patch pixel uses that tile.
 // SOURCE: notes R15-EN-surfaces S6: a patch with no tile, or a level whose database has none, writes zero target 3.

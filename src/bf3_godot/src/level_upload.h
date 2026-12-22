@@ -91,6 +91,15 @@ struct UploadStats {
 
 	uint64_t failures = 0;
 	uint64_t queued_peak = 0;
+	uint64_t edge_buildings = 0;
+	uint64_t edge_meshes = 0;
+	uint64_t edge_groups = 0;
+	uint64_t edge_slots = 0;
+	uint64_t edge_light_mapped = 0;
+	uint64_t edge_visible_buildings = 0;
+	uint64_t edge_visible_groups = 0;
+	uint64_t edge_visible_slots = 0;
+	uint64_t edge_lod_switches = 0;
 
 	uint64_t first_item_us = 0;
 	uint64_t last_c1_us = 0;
@@ -189,6 +198,8 @@ private:
 	void create_materials(double p_deadline_us);
 	void apply_done(double p_deadline_us);
 	void create_instances(double p_deadline_us);
+	void build_edges();
+	void update_edges(const bf3::render::ViewCamera &p_camera);
 	void create_terrain_look(const Done &p_done);
 	godot::RID terrain_material_rid(const bf3::render::TerrainMaterial &p_material,
 			const std::vector<godot::RID> &p_images, const std::string &p_code);
@@ -276,9 +287,31 @@ private:
 	std::vector<uint8_t> instance_cast_;
 	size_t meshes_done_ = 0;
 	size_t textures_done_ = 0;
+	struct EdgeDrawGroup {
+		uint32_t mesh = 0;
+		uint32_t active_count = 0;
+		uint32_t lod = 0;
+		godot::RID multimesh;
+		godot::RID node;
+		bool visible = false;
+	};
+	struct EdgeDrawBuilding {
+		uint32_t placement = 0;
+		uint32_t asset = 0;
+		std::vector<EdgeDrawGroup> groups;
+	};
+	std::vector<EdgeDrawBuilding> edge_buildings_;
+	bool edges_built_ = false;
+	bool edges_logged_ = false;
+	bool edges_view_logged_ = false;
+	uint64_t edge_visible_buildings_ = 0;
+	uint64_t edge_visible_groups_ = 0;
+	uint64_t edge_visible_slots_ = 0;
+	uint64_t edge_lod_switches_ = 0;
 
 	PlacedDecalDraw placed_decals_;
 	bool placed_decals_on_ = true;
+	bool edges_on_ = true;
 
 	mutable std::mutex stats_mutex_;
 	UploadStats stats_;

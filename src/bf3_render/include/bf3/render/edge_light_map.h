@@ -50,8 +50,8 @@ struct EdgeCompactTransform {
 };
 static_assert(sizeof(EdgeCompactTransform) == 32);
 
-// WHY: the caller supplies the table arrays; the loader from HavokDestructionPhysicsData and the active-list
-// update path are untraced (notes R19-MT-edgedec blockers), so no packfile parsing lives here.
+// WHY: the caller supplies the table arrays (read_edge_building_asset in edge_models.h parses the shipped
+// packfile); the active-list source at load is untraced (notes R21-MT-edgedraw), so ranges stay a caller input.
 struct EdgeModelTable {
 	std::vector<EdgeCompactTransform> transforms;
 	std::vector<uint16_t> id_map;
@@ -61,6 +61,16 @@ struct EdgeModelTable {
 struct EdgeActiveRange {
 	uint16_t start = 0;
 	uint16_t length = 0;
+
+	bool operator==(const EdgeActiveRange &) const = default;
+};
+
+// SOURCE: notes R21 L2 and checker 4-5: entries are 12-byte headers indexed by child; 48-byte records hold a
+// refcounted pointer, pair pointer, ushort count at +8 and flags at +0xc (no 4-byte prefix); pairs select id_map.
+// SOURCE: notes R21 checker 12: no entry creator was found; the constructor starts empty and clears are destroy paths.
+struct EdgeActiveEntry {
+	bool present = false;
+	std::vector<EdgeActiveRange> pairs;
 };
 
 using EdgeActiveMask = std::array<uint8_t, kEdgeMaxInstances>;
@@ -68,6 +78,16 @@ using EdgeActiveMask = std::array<uint8_t, kEdgeMaxInstances>;
 // SOURCE: notes R19-MT-edgedec D2 and checker: each (start, length) range maps positions through the ushort id map
 // to instance ids, setting one byte per id in the 1024-byte zeroed mask.
 EdgeActiveMask edge_active_mask(const EdgeModelTable &p_table, std::span<const EdgeActiveRange> p_ranges);
+
+// SOURCE: notes R21-MT-edgedraw L2 and checker correction 12: entries are indexed by child/part index 0..count-1,
+// and present entries contribute their pair ranges to the mask while absent entries contribute nothing.
+std::vector<EdgeActiveRange> edge_active_ranges(std::span<const EdgeActiveEntry> p_entries);
+EdgeActiveMask edge_active_mask_entries(const EdgeModelTable &p_table, std::span<const EdgeActiveEntry> p_entries);
+
+// SOURCE: notes R21 L2 and checker 6, 8: a transition clears only when child byte +0x0b != 1 (selected lists always),
+// display +0x20 never removes an edge entry, no path re-adds one, and part destruction frees the matching index.
+bool edge_transition_clears_entry(uint8_t p_child_byte_0b);
+bool edge_clear_active_entry(std::span<EdgeActiveEntry> r_entries, uint32_t p_active_count, uint32_t p_child_index);
 
 // SOURCE: notes R19-MT-edgedec D2 and checker: one 96-byte record per active instance with three 4-float rotation
 // rows (lane 3 ignored by the packer), translation xyz and scale 1.0, raw LightMapUvs[id] and its group index.

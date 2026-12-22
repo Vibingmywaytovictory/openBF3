@@ -170,11 +170,13 @@ struct InputElement {
 std::optional<std::vector<VertexInputLanes>> lanes_in(
 		const std::vector<InputElement> &p_inputs, const core::res::VertexDeclaration &p_declaration) {
 	std::vector<VertexInputLanes> out(p_inputs.size());
+	uint8_t instance_slot = 0;
 	for (size_t i = 0; i < p_inputs.size(); ++i) {
 		if (p_inputs[i].per_instance) {
 			for (uint8_t c = 0; c < 4; ++c) {
-				out[i][c] = VertexInputLane{ 0, c, true };
+				out[i][c] = VertexInputLane{ 0, c, true, instance_slot };
 			}
+			++instance_slot;
 			continue;
 		}
 		const LaneLayout in = dxgi_layout(p_inputs[i].format);

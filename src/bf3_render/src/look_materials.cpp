@@ -328,6 +328,7 @@ struct LookResolver::ProgramInfo {
 	bool emissive = false;
 	LookLighting lighting = LookLighting::LightProbe;
 	bool glow = false;
+	bool edge_decoration = false;
 };
 
 namespace {
@@ -815,6 +816,11 @@ int glow_solution_rank(const ShaderSolution &p_solution) {
 
 LookResolver::ProgramInfo &LookResolver::program_info(
 		const SurfaceShader &p_shader, LookLighting p_lighting, bool p_glow) {
+	// SOURCE: notes R19-MT-edgedec D6: the two MP_007 facade edge shaders are edgedec_shader_normal (name hash
+	// 0xd8cc688b) and edgedec_destrvolume_shader (0x7f376da4), both with an English LightMap solution.
+	constexpr uint32_t kEdgeNormalShaderHash = 0xd8cc688bu;
+	constexpr uint32_t kEdgeDestrvolumeShaderHash = 0x7f376da4u;
+	const bool edge = p_shader.name_hash == kEdgeNormalShaderHash || p_shader.name_hash == kEdgeDestrvolumeShaderHash;
 	const bool decal = p_shader.surface_type == SurfaceShaderType::TransparentDecal;
 	// SOURCE: notes R17-EN-lm-decals D1, D2 and TV1, checker-confirmed: a decal keeps the target 3 under it, so its
 	// translated program is a deferred decal lit by the instance's light map or probe instead of unshaded.
@@ -834,7 +840,9 @@ LookResolver::ProgramInfo &LookResolver::program_info(
 	info->shader = &p_shader;
 	info->lighting = p_lighting;
 	info->glow = p_glow;
-	info->light_map_variant = info->target == ProgramTarget::Deferred ? has_light_map_variant(p_shader)
+	info->edge_decoration = edge;
+	info->light_map_variant = info->target == ProgramTarget::Deferred
+			? (edge || has_light_map_variant(p_shader))
 			: info->target == ProgramTarget::DeferredDecal;
 	const uint32_t target_register =
 			info->target == ProgramTarget::Deferred || info->target == ProgramTarget::DeferredDecal ? 1u : 0u;
@@ -894,6 +902,18 @@ LookResolver::ProgramInfo &LookResolver::program_info(
 		if (!pixel) {
 			last = pixel.error().message;
 			continue;
+		}
+		if (edge) {
+			// SOURCE: notes R19-MT-edgedec D6 and checker: the LightMap solution binds the luma (t4) and chroma (t3)
+			// light-map textures with the four per-instance half4 vertex inputs; the other solutions are probe passes.
+			bool luma = false;
+			for (const dxbc::Binding &b : pixel->bindings) {
+				luma = luma || (b.type == uint32_t(dxbc::BindingType::Texture) &&
+									   core::iequals_ascii(b.name, "texture_lightmapIrradianceLuma"));
+			}
+			if (!luma) {
+				continue;
+			}
 		}
 		flat.note(*pixel);
 		if (!info->alpha_cut && writes_target(*pixel, target_register)) {
@@ -1044,6 +1064,7 @@ core::Result<TranslatedProgram> LookResolver::translate(
 	request.light_map_variant = p_info.light_map_variant;
 	request.viewmodel = viewmodel_;
 	request.emissive = p_info.emissive;
+	request.edge_decoration = p_info.edge_decoration;
 	request.decal_surface_light = p_info.target == ProgramTarget::DeferredDecal;
 	// SOURCE: notes R15-VG-stencil S1 and S2, checker-confirmed: the Simple geometry pass alone writes stencil 1, and
 	// the fixup lights those pixels' targets 2 and 3 (R15-VG-gbuf3 F2).

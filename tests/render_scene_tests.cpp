@@ -570,8 +570,14 @@ TEST_SUITE("render-scene") {
 
 		size_t scattered = 0;
 		check_requests_match_rule(*census, census_requests(p, scattered));
-		CHECK(scattered == 17);
-		CHECK(p.requests.size() == 640);
+		size_t edge_meshes = 0;
+		for (const SceneMeshPlan &m : p.meshes) {
+			edge_meshes += m.edge_model ? 1 : 0;
+		}
+		// WHY: MP_Subway's 17 edge buildings plan six drawn edge-decoration meshes with no census mesh.
+		CHECK(edge_meshes == 6);
+		CHECK(scattered == 23);
+		CHECK(p.requests.size() == 646);
 
 		size_t kept = 0, start_hidden = 0;
 		std::vector<size_t> shown(census->meshes.size(), 0);

@@ -5,6 +5,7 @@
 #include "bf3/core/level/level_transform.h"
 #include "bf3/core/math.h"
 #include "bf3/core/result.h"
+#include "bf3/render/edge_light_map.h"
 #include "bf3/render/level_lights.h"
 #include "bf3/render/light_probe.h"
 #include "bf3/render/look_environment.h"
@@ -103,6 +104,7 @@ struct SceneMaterialPlan {
 	float normal_scale = 1.0f;
 	bool blend = false;
 	bool glass = false;
+	bool edge_model = false;
 	std::optional<LookMaterial> look;
 	std::vector<int32_t> layers;
 	int32_t program = -1;
@@ -136,6 +138,37 @@ struct SceneMeshPlan {
 	std::optional<std::array<core::Vec3, 2>> local_box;
 	EnlightenType enlighten_type = EnlightenType::Dynamic;
 	MeshLod lod;
+	bool edge_model = false;
+};
+
+struct EdgeBuildingPlan {
+	std::string building;
+	std::string resource;
+	uint32_t max_instance_count = 0;
+	EdgeModelTable table;
+	std::vector<core::res::Vec4> light_map_uvs;
+	std::vector<uint32_t> mesh;
+};
+
+inline constexpr uint32_t kNoEdgeInstance = 0xFFFFFFFFu;
+
+struct EdgePlacementPlan {
+	uint32_t asset = 0;
+	uint32_t instance = kNoEdgeInstance;
+	core::level::LevelTransform transform;
+	std::optional<LightMapEntry> light_map;
+	bool visible_at_start = true;
+	// SOURCE: notes R21-MT-edgedraw L2 and checker 12: no active-list creator was found; empty ranges draw nothing
+	// when use_active_list is set, while the default false draws all slots as a STAND-IN until a source is traced.
+	bool use_active_list = false;
+	std::vector<EdgeActiveRange> active_ranges;
+};
+
+struct EdgeModelPlan {
+	std::vector<EdgeBuildingPlan> assets;
+	std::vector<EdgePlacementPlan> placements;
+	uint64_t asset_slots = 0;
+	uint64_t placed_slots = 0;
 };
 
 inline constexpr uint32_t kNoSceneDrivers = 0xFFFFFFFFu;
@@ -203,6 +236,7 @@ struct LevelScenePlan {
 	std::vector<ScreenEffectProgram> screen_effects;
 	PlacedDecalPlan placed_decals;
 	SceneLightPlan lights;
+	EdgeModelPlan edges;
 };
 core::Result<LevelScenePlan> plan_level_scene(const core::EbxResolver &p_resolver, const core::level::World &p_world,
 		const core::level::MeshCensus &p_census, const ScenePlanOptions &p_options = {});
