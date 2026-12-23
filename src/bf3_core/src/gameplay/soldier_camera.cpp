@@ -5,6 +5,7 @@
 #include "bf3/core/level/connections.h"
 #include "ebx_fields.h"
 
+#include <cstddef>
 #include <optional>
 
 namespace bf3::core::gameplay {
@@ -157,18 +158,38 @@ Result<PlayerCameraDef> read_player_camera(
 	}
 	const EbxStruct s = camera->data();
 	PlayerCameraDef out;
-	const std::string mode = f.enum_text(s, "SoldierTargetMode");
-	if (mode == "TargetMode_FirstPerson") {
-		out.soldier_target_mode = CameraTargetMode::FirstPerson;
-	} else if (mode == "TargetMode_ThirdPerson") {
-		out.soldier_target_mode = CameraTargetMode::ThirdPerson;
-	} else if (mode == "TargetMode_Index") {
-		out.soldier_target_mode = CameraTargetMode::Index;
-	} else {
-		f.fail(where + ": SoldierTargetMode " + mode + " is not a target mode");
-	}
+	out.priority = f.i32(s, "Priority");
+	const auto target_mode = [&](std::string_view p_field) {
+		const std::string mode = f.enum_text(s, p_field);
+		if (mode == "TargetMode_FirstPerson") {
+			return CameraTargetMode::FirstPerson;
+		}
+		if (mode == "TargetMode_ThirdPerson") {
+			return CameraTargetMode::ThirdPerson;
+		}
+		if (mode == "TargetMode_Index") {
+			return CameraTargetMode::Index;
+		}
+		f.fail(where + ": " + std::string(p_field) + " " + mode + " is not a target mode");
+		return CameraTargetMode::Index;
+	};
+	out.soldier_target_mode = target_mode("SoldierTargetMode");
 	out.soldier_camera_index = f.i32(s, "SoldierCameraIndex");
+	out.vehicle_target_mode = target_mode("VehicleTargetMode");
+	out.vehicle_camera_index = f.i32(s, "VehicleCameraIndex");
+	out.target_controllable = f.flag(s, "ShouldTargetControllable");
+	out.target_vehicle_driver_entry = f.flag(s, "ShouldTargetVehicleDriverEntry");
+	out.target_extra_player_in_double_player_event = f.flag(s, "ShouldTargetExtraPlayerInDoublePlayerEvent");
 	out.release_if_target_lost = f.flag(s, "ReleaseControlIfTargetLost");
+	const std::optional<EbxStruct> transform = f.sub(s, "Transform");
+	if (!transform) {
+		f.fail(where + ": no Transform");
+	} else {
+		out.fallback.right = f.vec3(*transform, "right");
+		out.fallback.up = f.vec3(*transform, "up");
+		out.fallback.forward = f.vec3(*transform, "forward");
+		out.fallback.trans = f.vec3(*transform, "trans");
+	}
 	if (!f.ok()) {
 		return f.error();
 	}
@@ -178,17 +199,71 @@ Result<PlayerCameraDef> read_player_camera(
 			logic_event_target(*connections, *camera, kOnTakeControl, kFadeOut, "FadeEntityData");
 	const std::optional<EbxInstance> fade_in =
 			fade_out ? logic_event_target(*connections, *fade_out, kOnDone, kFadeIn, "FadeEntityData") : std::nullopt;
-	if (!fade_out || !fade_in) {
-		return make_error(where + ": OnTakeControl starts no fade out whose end starts a fade in");
+	// SOURCE: notes R22-SS-drivers2 Rule 3a (a fade only when the new camera's data has FadeTime > 0).
+	if (fade_out || fade_in) {
+		if (!fade_out || !fade_in) {
+			return make_error(where + ": OnTakeControl starts no fade out whose end starts a fade in");
+		}
+		const std::optional<float> out_s = fade_entity_seconds(*connections, *fade_out);
+		const std::optional<float> in_s = fade_entity_seconds(*connections, *fade_in);
+		if (!out_s || !in_s || !f.flag(fade_out->data(), "FadeScreen") || !f.flag(fade_in->data(), "FadeScreen")) {
+			return make_error(where + ": the fades lack a FadeTime or do not fade the screen");
+		}
+		out.fade_out_s = *out_s;
+		out.fade_in_s = *in_s;
 	}
-	const std::optional<float> out_s = fade_entity_seconds(*connections, *fade_out);
-	const std::optional<float> in_s = fade_entity_seconds(*connections, *fade_in);
-	if (!out_s || !in_s || !f.flag(fade_out->data(), "FadeScreen") || !f.flag(fade_in->data(), "FadeScreen")) {
-		return make_error(where + ": the fades lack a FadeTime or do not fade the screen");
-	}
-	out.fade_out_s = *out_s;
-	out.fade_in_s = *in_s;
 	return out;
+}
+
+void PlayerCameraStack::activate(std::string_view p_name, const PlayerCameraDef &p_def) {
+	const uint64_t activation = ++next_activation_;
+	for (Context &c : contexts_) {
+		if (c.name == p_name) {
+			c.def = p_def;
+			c.activation = activation;
+			return;
+		}
+	}
+	contexts_.push_back(Context{ std::string(p_name), p_def, activation });
+}
+
+bool PlayerCameraStack::deactivate(std::string_view p_name) {
+	for (size_t i = 0; i < contexts_.size(); ++i) {
+		if (contexts_[i].name == p_name) {
+			contexts_.erase(contexts_.begin() + ptrdiff_t(i));
+			return true;
+		}
+	}
+	return false;
+}
+
+void PlayerCameraStack::clear() {
+	contexts_.clear();
+	next_activation_ = 0;
+}
+
+const PlayerCameraDef *PlayerCameraStack::current() const {
+	const Context *best = nullptr;
+	for (const Context &c : contexts_) {
+		if (best == nullptr || c.def.priority > best->def.priority ||
+				(c.def.priority == best->def.priority && c.activation > best->activation)) {
+			best = &c;
+		}
+	}
+	return best != nullptr ? &best->def : nullptr;
+}
+
+const PlayerCameraDef *PlayerCameraStack::find(std::string_view p_name) const {
+	for (const Context &c : contexts_) {
+		if (c.name == p_name) {
+			return &c.def;
+		}
+	}
+	return nullptr;
+}
+
+bool PlayerCameraStack::active(std::string_view p_name) const {
+	return find(p_name) != nullptr;
 }
 
 }

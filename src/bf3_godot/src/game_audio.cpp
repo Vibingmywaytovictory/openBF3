@@ -99,7 +99,7 @@ void capture_end(Impl &r_m);
 template <class Impl> void drain_mixer_events(Impl &r_m, const Bf3GameAudio &p_audio);
 template <class Impl> void print_sound_fates(Impl &r_m, bool p_always);
 template <class Impl>
-void step_sound_states(Impl &r_m, const ba::ListenerState &p_listener, float p_dt, bool p_own_alive);
+void step_sound_states(Impl &r_m, const ba::ListenerState &p_listener, const GameFrame &p_frame);
 
 namespace {
 
@@ -172,6 +172,7 @@ struct Bf3GameAudio::Impl {
 	const host::SoundStateFeed *state_feed_bound = nullptr;
 	uint64_t state_cursor = 0;
 	ba::LocalSoundStates local_states;
+	ba::LocalSuppressionState local_suppression;
 	ba::LogicSoundAudio logic_sound;
 	ba::MixerCore *state_follower = nullptr;
 	float lowest_cutoff_hz = ba::kSoundStateOpenHz;
@@ -291,6 +292,7 @@ core::Status Bf3GameAudio::load(const GameLoadInputs &p_in, std::span<const std:
 	} else {
 		m.report.push_back("sound states: NOT LOADED (" + states.error().message + ")");
 	}
+	m.local_states.configure(p_in.shared->gunplay->soldier);
 	m.a3 = load_a3(p_in.db->level->db(), m);
 	m.impulses = load_impulses(*p_in.db->level, m);
 	m.loaded.store(true, std::memory_order_release);
@@ -382,6 +384,7 @@ bool Bf3GameAudio::build(godot::Node *p_parent, std::string *r_error) {
 	}
 	m.state_feed_bound = nullptr;
 	m.local_states.reset();
+	m.local_suppression.reset();
 	m.lowest_cutoff_hz = ba::kSoundStateOpenHz;
 	m.lowest_game_gain_db = m.lowest_music_gain_db = 0.0f;
 	if (has_user_arg("audio-meter")) {
@@ -479,7 +482,7 @@ void Bf3GameAudio::step(const GameFrame &p_frame, std::span<const fx::ImpactSoun
 	}
 	m.area_feed.step(*m.mixer, m.areas);
 	m.beds.step(*m.mixer, m.areas, m.tuning, in.listener);
-	step_sound_states(m, in.listener, float(p_frame.dt), p_frame.own_alive);
+	step_sound_states(m, in.listener, p_frame);
 	m.areas = nullptr;
 	m.ir_feed.step(*m.mixer, m.reverbs, m.impulses.get());
 	m.reverbs = nullptr;
@@ -1076,10 +1079,11 @@ template <class Impl> void drain_mixer_events(Impl &r_m, const Bf3GameAudio &p_a
 }
 
 template <class Impl>
-void step_sound_states(Impl &r_m, const ba::ListenerState &p_listener, float p_dt, bool p_own_alive) {
+void step_sound_states(Impl &r_m, const ba::ListenerState &p_listener, const GameFrame &p_frame) {
 	r_m.states.set_follower(r_m.state_follower);
 	if (r_m.state_feed != r_m.state_feed_bound) {
 		r_m.states.stop_all(*r_m.mixer);
+		r_m.local_suppression.reset();
 		r_m.state_feed_bound = r_m.state_feed;
 		r_m.state_cursor = 0;
 	}
@@ -1094,8 +1098,14 @@ void step_sound_states(Impl &r_m, const ba::ListenerState &p_listener, float p_d
 		}
 		r_m.state_cursor = r_m.state_feed->end();
 	}
-	r_m.local_states.step(r_m.states, *r_m.mixer, p_own_alive, r_m.tuning, p_listener);
-	r_m.states.step(*r_m.mixer, p_dt);
+	ba::LocalSoldierInput soldier;
+	soldier.own_alive = p_frame.own_alive;
+	soldier.health = p_frame.own_health;
+	soldier.in_vehicle = p_frame.own_in_vehicle;
+	soldier.dt = float(p_frame.dt);
+	r_m.local_states.step(r_m.states, *r_m.mixer, soldier, r_m.tuning, p_listener);
+	r_m.local_suppression.step(r_m.states, *r_m.mixer, p_frame.own_suppression_level, r_m.tuning, p_listener);
+	r_m.states.step(*r_m.mixer, float(p_frame.dt));
 	r_m.lowest_cutoff_hz = std::min(r_m.lowest_cutoff_hz, r_m.states.global_cutoff_hz());
 	if (const core::audio::MixGroupSystem *groups = r_m.state_assets ? r_m.state_assets->groups.get() : nullptr) {
 		const std::optional<uint16_t> game = groups->index_named("Game"), music = groups->index_named("Music");
@@ -1205,14 +1215,15 @@ void capture_end(Impl &r_m) {
 	std::snprintf(mix_line, sizeof(mix_line),
 			"[audio] sound state mix: %llu finished, %llu mixer pushes, %llu pops, %u pushed now, %llu refused; "
 			"lowest cutoff %.0f Hz, now %.0f Hz; lowest Game group gain %.1f dB, lowest Music group gain %.1f dB; "
-			"%llu deaths, %llu respawns, Dead %s; metered %llu blocks: Music bus rms %.1f dBFS peak %.1f dBFS, "
-			"LoadingMusic bus rms %.1f dBFS",
+			"%llu deaths, %llu respawns, %llu man-downs, Dead %s, ManDown %s; metered %llu blocks: Music bus rms "
+			"%.1f dBFS peak %.1f dBFS, LoadingMusic bus rms %.1f dBFS",
 			(unsigned long long)ss.finishes, (unsigned long long)ss.mixer_pushes, (unsigned long long)ss.mixer_pops,
 			unsigned(r_m.mixer->stats().pushed_mixers.load()),
 			(unsigned long long)r_m.mixer->stats().mixer_push_refusals.load(), double(r_m.lowest_cutoff_hz),
 			double(r_m.states.global_cutoff_hz()), double(r_m.lowest_game_gain_db), double(r_m.lowest_music_gain_db),
 			(unsigned long long)r_m.local_states.stats().deaths, (unsigned long long)r_m.local_states.stats().respawns,
-			r_m.states.active(ba::kDeadSoundState) ? "on" : "off", (unsigned long long)levels.blocks,
+			(unsigned long long)r_m.local_states.stats().man_downs, r_m.states.active(ba::kDeadSoundState) ? "on" : "off",
+			r_m.states.active(ba::kManDownSoundState) ? "on" : "off", (unsigned long long)levels.blocks,
 			bus_db(core::audio::MasterBus::Music, true), bus_db(core::audio::MasterBus::Music, false),
 			bus_db(core::audio::MasterBus::LoadingMusic, true));
 	UtilityFunctions::print(mix_line);

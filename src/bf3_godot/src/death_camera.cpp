@@ -224,6 +224,25 @@ fx::Transform ChaseCamera::step(double p_dt, const ChaseTarget &p_target, const 
 	return view(c);
 }
 
+fx::Transform spawn_camera_view(const core::gameplay::PlayerCameraDef &p_def,
+		const core::gameplay::SoldierCameras *p_cameras, const ChaseTarget *p_target) {
+	if (p_target != nullptr && p_cameras != nullptr) {
+		const core::gameplay::SoldierCameraDef *c = p_cameras->target_of(p_def);
+		if (c != nullptr && c->kind == core::gameplay::SoldierCameraKind::Chase) {
+			ChaseCamera chase(c->chase);
+			chase.activate(*p_target, nullptr);
+			return chase.step(0.0, *p_target, nullptr);
+		}
+	}
+	const core::Transform &f = p_def.fallback;
+	fx::Transform t;
+	t.right = { f.right.x, f.right.y, f.right.z };
+	t.up = { f.up.x, f.up.y, f.up.z };
+	t.forward = { f.forward.x, f.forward.y, f.forward.z };
+	t.trans = { f.trans.x, f.trans.y, f.trans.z };
+	return t;
+}
+
 DeathCameraParams death_camera_params(const core::gameplay::DeathTimeline &p_death,
 		const core::gameplay::SoldierCameras *p_cameras, const core::gameplay::PlayerCameraDef *p_killer_camera) {
 	DeathCameraParams p;

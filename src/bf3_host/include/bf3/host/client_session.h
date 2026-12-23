@@ -347,6 +347,9 @@ struct PresentationFrame {
 	uint64_t tree_contact_total = 0;
 	std::array<PresentedTreeContact, kMaxPresentedTreeContacts> tree_contacts{};
 	float own_suppression = 0.0f;
+	// SOURCE: notes R22-SS-drivers2 Rule 5 and Checker (the Suppression SoundState compares the rescaled level s
+	// against SupressionThreshold, not the gunplay term T).
+	float own_suppression_level = 0.0f;
 	bool own_supported = false;
 	net::OwnLock own_lock;
 	std::optional<net::OwnSeatWeapon> own_seat_weapon;

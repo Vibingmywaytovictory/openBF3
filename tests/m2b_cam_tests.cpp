@@ -258,4 +258,81 @@ TEST_SUITE("m2b-cam-unit") {
 		CHECK(us.items[4].unlock == defib);
 		CHECK(bf3::render::viewmodel_kits_difference(kits, documented).empty());
 	}
+
+	TEST_CASE("PlayerCameraStack: Priority descending, equal priority newest activation, deactivation picks the new head; "
+			  "PlayerSpawnCamera's view is its own fallback Transform or the target's 180-degree chase camera "
+			  "(R22-SS-drivers2 Rule 3)") {
+		using namespace bf3::core::gameplay;
+		PlayerCameraDef killer;
+		killer.priority = 1;
+		killer.soldier_camera_index = 2;
+		PlayerCameraDef spawn;
+		spawn.priority = 1;
+		spawn.soldier_target_mode = CameraTargetMode::Index;
+		spawn.soldier_camera_index = 1;
+		spawn.vehicle_target_mode = CameraTargetMode::ThirdPerson;
+		spawn.vehicle_camera_index = 1;
+		spawn.target_controllable = false;
+		spawn.target_vehicle_driver_entry = true;
+		spawn.release_if_target_lost = false;
+		spawn.fallback.right = { 0.0021349054f, 0.048190605f, 0.9988359f };
+		spawn.fallback.up = { -0.15537377f, 0.986724f, -0.04727417f };
+		spawn.fallback.forward = { -0.9878535f, -0.1550919f, 0.00959412f };
+		spawn.fallback.trans = { 0.0f, 20.0f, 0.0f };
+		PlayerCameraStack stack;
+		CHECK(stack.current() == nullptr);
+		stack.activate(kPlayerKillerCamera, killer);
+		CHECK(stack.current() == stack.find(kPlayerKillerCamera));
+		stack.activate(kPlayerSpawnCamera, spawn);
+		CHECK(stack.current() == stack.find(kPlayerSpawnCamera));
+		CHECK(stack.active(kPlayerSpawnCamera));
+		CHECK(stack.deactivate(kPlayerSpawnCamera));
+		CHECK(stack.current() == stack.find(kPlayerKillerCamera));
+		CHECK_FALSE(stack.active(kPlayerSpawnCamera));
+		PlayerCameraDef high = spawn;
+		high.priority = 2;
+		stack.activate("PlayerSpectateCamera", high);
+		CHECK(stack.current() == stack.find("PlayerSpectateCamera"));
+		stack.activate(kPlayerSpawnCamera, spawn);
+		CHECK(stack.current() == stack.find("PlayerSpectateCamera"));
+		stack.deactivate("PlayerSpectateCamera");
+		CHECK(stack.current() == stack.find(kPlayerSpawnCamera));
+		stack.activate(kPlayerKillerCamera, killer);
+		CHECK(stack.current() == stack.find(kPlayerKillerCamera));
+		stack.activate(kPlayerKillerCamera, killer);
+		stack.activate(kPlayerSpawnCamera, spawn);
+		CHECK(stack.current() == stack.find(kPlayerSpawnCamera));
+		stack.deactivate(kPlayerSpawnCamera);
+		CHECK(stack.current() == stack.find(kPlayerKillerCamera));
+
+		const fx::Transform fallback = gs::spawn_camera_view(spawn, nullptr, nullptr);
+		CHECK(fallback.trans.x == doctest::Approx(0.0f));
+		CHECK(fallback.trans.y == doctest::Approx(20.0f));
+		CHECK(fallback.trans.z == doctest::Approx(0.0f));
+		CHECK(fallback.forward.x == doctest::Approx(-0.9878535f).epsilon(1e-5));
+		CHECK(fallback.forward.y == doctest::Approx(-0.1550919f).epsilon(1e-5));
+		CHECK(fallback.forward.z == doctest::Approx(0.00959412f).epsilon(1e-5));
+		CHECK(fallback.right.z == doctest::Approx(0.9988359f).epsilon(1e-5));
+		CHECK(fallback.up.y == doctest::Approx(0.986724f).epsilon(1e-5));
+
+		SoldierCameras cams;
+		cams.cameras.resize(3);
+		cams.cameras[0].kind = SoldierCameraKind::FirstPerson;
+		cams.cameras[1].kind = SoldierCameraKind::Chase;
+		cams.cameras[1].chase.target_rotation_offset_deg = 180.0f;
+		cams.cameras[1].chase.wanted_angle_deg = 0.0f;
+		cams.cameras[1].chase.wanted_distance = 3.0f;
+		cams.cameras[1].chase.pill_maximum_collision_radius = 0.0f;
+		cams.cameras[1].chase.to_wanted_position_scale = { 100.0f, 100.0f, 100.0f };
+		cams.cameras[1].chase.update_rate = 30.0f;
+		cams.cameras[2].kind = SoldierCameraKind::Chase;
+		CHECK(cams.target_of(spawn) == &cams.cameras[1]);
+		gs::ChaseTarget target;
+		target.eye = { 0.0f, 1.6f, 0.0f };
+		target.yaw_rad = 0.0f;
+		const fx::Transform chase_view = gs::spawn_camera_view(spawn, &cams, &target);
+		CHECK(chase_view.trans.z > 1.0f);
+		CHECK(chase_view.trans.y == doctest::Approx(1.6f));
+		CHECK(chase_view.forward.z < -0.9f);
+	}
 }

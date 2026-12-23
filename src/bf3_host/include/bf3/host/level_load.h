@@ -135,6 +135,8 @@ struct SharedLevel {
 	std::shared_ptr<const core::gameplay::DeathTimeline> death;
 	std::shared_ptr<const core::gameplay::SoldierCameras> cameras;
 	std::shared_ptr<const core::gameplay::PlayerCameraDef> killer_camera;
+	// SOURCE: notes R22-SS-drivers2 Rule 3c (the MP deploy-screen camera read from mp_global's PlayerSpawnCamera).
+	std::shared_ptr<const core::gameplay::PlayerCameraDef> spawn_camera;
 	std::vector<std::string> tdm_notes;
 	std::shared_ptr<const LevelVehicles> vehicles;
 	std::shared_ptr<const core::gameplay::LevelTrees> trees;

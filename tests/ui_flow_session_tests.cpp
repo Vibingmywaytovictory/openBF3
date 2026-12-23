@@ -317,10 +317,41 @@ TEST_SUITE("ui-flow-session") {
 		REQUIRE_MESSAGE(pkc.ok(), (pkc.ok() ? std::string() : pkc.error().message));
 		CHECK(pkc->soldier_target_mode == core::gameplay::CameraTargetMode::Index);
 		CHECK(pkc->soldier_camera_index == 2);
+		CHECK(pkc->priority == 1);
+		CHECK(pkc->target_controllable);
+		CHECK(pkc->target_vehicle_driver_entry);
+		CHECK(pkc->target_extra_player_in_double_player_event);
 		CHECK(pkc->release_if_target_lost);
 		CHECK(pkc->fade_out_s == 0.0f);
 		CHECK(pkc->fade_in_s == 0.25f);
 		CHECK(cams->target_of(*pkc) == &killer);
+		core::level::WorkBudget spawn_camera_budget;
+		const core::Result<core::gameplay::PlayerCameraDef> psc = core::gameplay::read_player_camera(
+				l->level->db(), spawn_camera_budget, core::gameplay::kPlayerSpawnCamera);
+		REQUIRE_MESSAGE(psc.ok(), (psc.ok() ? std::string() : psc.error().message));
+		CHECK(psc->priority == 1);
+		CHECK(psc->soldier_target_mode == core::gameplay::CameraTargetMode::Index);
+		CHECK(psc->soldier_camera_index == 1);
+		CHECK(psc->vehicle_target_mode == core::gameplay::CameraTargetMode::ThirdPerson);
+		CHECK(psc->vehicle_camera_index == 1);
+		CHECK_FALSE(psc->target_controllable);
+		CHECK(psc->target_vehicle_driver_entry);
+		CHECK_FALSE(psc->target_extra_player_in_double_player_event);
+		CHECK_FALSE(psc->release_if_target_lost);
+		CHECK(psc->fade_out_s == 0.0f);
+		// SOURCE: notes R22-SS-drivers2 Rule 3 and the mp_global connections (PlayerSpawnCamera's OnTakeControl fade
+		// chain reads a 0.25 s fade in).
+		CHECK(psc->fade_in_s == 0.25f);
+		CHECK(psc->fallback.trans.x == doctest::Approx(0.0f));
+		CHECK(psc->fallback.trans.y == doctest::Approx(20.0f));
+		CHECK(psc->fallback.trans.z == doctest::Approx(0.0f));
+		CHECK(psc->fallback.forward.x == doctest::Approx(-0.9878535f).epsilon(1.0e-5));
+		CHECK(psc->fallback.forward.y == doctest::Approx(-0.1550919f).epsilon(1.0e-5));
+		CHECK(psc->fallback.forward.z == doctest::Approx(0.00959412f).epsilon(1.0e-5));
+		REQUIRE(cams->cameras.size() == 3);
+		CHECK(cams->cameras[1].kind == core::gameplay::SoldierCameraKind::Chase);
+		CHECK(cams->cameras[1].chase.target_rotation_offset_deg == doctest::Approx(180.0f));
+		CHECK(cams->target_of(*psc) == &cams->cameras[1]);
 		CHECK(sc.at("push killscreen", 601) - died == int64_t(sim::logic::logic_delay_ticks(timeline->kill_card_s)));
 		CHECK(sc.at("close killscreen", 601) - died ==
 				int64_t(sim::logic::logic_delay_ticks(timeline->spawn_screens_s)));

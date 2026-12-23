@@ -758,6 +758,13 @@ core::Status load_shared_tdm(const LevelDatabase &p_db, const SharedLoadOptions 
 		return core::error_at("tdm", killer_camera.error());
 	}
 	r_level.killer_camera = std::make_shared<const gp::PlayerCameraDef>(*killer_camera);
+	core::level::WorkBudget spawn_camera_budget;
+	core::Result<gp::PlayerCameraDef> spawn_camera =
+			gp::read_player_camera(level.db(), spawn_camera_budget, gp::kPlayerSpawnCamera);
+	if (!spawn_camera) {
+		return core::error_at("tdm", spawn_camera.error());
+	}
+	r_level.spawn_camera = std::make_shared<const gp::PlayerCameraDef>(*spawn_camera);
 	set_immunity_abort(level, *tuning, r_level);
 	r_level.tdm_tuning = std::make_shared<const TdmTuning>(std::move(*tuning));
 	r_level.seconds_logic = seconds_since(clock);

@@ -1633,6 +1633,42 @@ bool Bf3LevelSession::tdm_frame(uint64_t p_now_ns, [[maybe_unused]] double p_del
 	if (r_game.alive) {
 		m.join_view_placed = false;
 	}
+	{
+		// SOURCE: notes R22-SS-drivers2 Rule 3a-3d (contexts by Priority then newest activation; the killer camera
+		// takes over at KillerCameraTimer and the selected spawn's PlayerSpawnCamera replaces it; release on spawn).
+		const std::shared_ptr<const host::SharedLevel> shared = shared_level();
+		const bool killer_on = m.death_camera != nullptr && m.death_camera->on_killer();
+		if (killer_on && shared != nullptr && shared->killer_camera != nullptr) {
+			if (!m.camera_stack.active(bf3::core::gameplay::kPlayerKillerCamera)) {
+				m.camera_stack.activate(bf3::core::gameplay::kPlayerKillerCamera, *shared->killer_camera);
+				++m.killer_camera_activations;
+			}
+		} else if (!killer_on) {
+			m.camera_stack.deactivate(bf3::core::gameplay::kPlayerKillerCamera);
+		}
+		const bf3::core::ui::HudModel &hud = r_game.hud_model;
+		const int32_t selected = hud.spawn_points.selected_point;
+		const bf3::core::ui::HudSpawnPointList &points = hud.spawn_points.spawn_points;
+		const bool selected_valid = m.spawn_screen && selected >= 0 &&
+				selected < int32_t(std::min<size_t>(points.count, points.points.size()));
+		if (selected_valid && shared != nullptr && shared->spawn_camera != nullptr) {
+			if (!m.camera_stack.active(bf3::core::gameplay::kPlayerSpawnCamera)) {
+				m.camera_stack.activate(bf3::core::gameplay::kPlayerSpawnCamera, *shared->spawn_camera);
+			}
+		} else {
+			m.camera_stack.deactivate(bf3::core::gameplay::kPlayerSpawnCamera);
+		}
+		const bf3::core::gameplay::PlayerCameraDef *spawn_def =
+				m.camera_stack.find(bf3::core::gameplay::kPlayerSpawnCamera);
+		if (p_camera != nullptr && !p_free_camera && spawn_def != nullptr && shared != nullptr &&
+				m.camera_stack.current() == spawn_def) {
+			// INFERRED: openBF3's spawn rows carry no world pose for the selected spawn object, so the spawn camera
+			// holds its own fallback Transform. Settle: the spawn selection handler's target transform.
+			const fx::Transform view = spawn_camera_view(*spawn_def, shared->cameras.get(), nullptr);
+			p_camera->set_global_transform(camera_transform(view));
+			++m.spawn_camera_views;
+		}
+	}
 	if (const std::shared_ptr<const host::SharedLevel> eor_level = shared_level()) {
 		if (p_camera != nullptr && !p_free_camera) {
 			if (m.eor_camera == nullptr) {
@@ -1792,6 +1828,7 @@ void Bf3LevelSession::tdm_shutdown() {
 	m.native_options.reset();
 	m.native_flow.reset();
 	m.death_camera.reset();
+	m.camera_stack.clear();
 	m.eor_flash.reset();
 }
 

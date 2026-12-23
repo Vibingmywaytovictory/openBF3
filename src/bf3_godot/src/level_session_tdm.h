@@ -69,6 +69,9 @@ struct TdmState {
 	bf3::host::HudKillCardSource kill_card_source;
 
 	std::unique_ptr<Bf3DeathCamera, void (*)(Bf3DeathCamera *)> death_camera{ nullptr, nullptr };
+	bf3::core::gameplay::PlayerCameraStack camera_stack;
+	uint64_t killer_camera_activations = 0;
+	uint64_t spawn_camera_views = 0;
 	std::unique_ptr<EorCameraView, void (*)(EorCameraView *)> eor_camera{ nullptr, nullptr };
 	std::unique_ptr<EorFlash, void (*)(EorFlash *)> eor_flash{ nullptr, nullptr };
 	std::unique_ptr<EorShowroom, void (*)(EorShowroom *)> eor_showroom{ nullptr, nullptr };

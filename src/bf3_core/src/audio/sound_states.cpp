@@ -47,6 +47,10 @@ Result<SoundStateSettings> read_sound_states(const EbxResolver &p_db) {
 	if (!std::isfinite(out.impaired_hearing_impulse_threshold)) {
 		return states_error("ImpairedHearingImpulseThreshold is not finite");
 	}
+	out.supression_threshold = float(number_or(asset, "SupressionThreshold", 0.0));
+	if (!std::isfinite(out.supression_threshold)) {
+		return states_error("SupressionThreshold is not finite");
+	}
 	const std::vector<EbxInstance> states = p_db.follow_all(asset, "SoundStates");
 	if (states.size() > kMaxSoundStates) {
 		return states_error(

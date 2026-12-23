@@ -15,6 +15,8 @@ namespace bf3::core::gameplay {
 
 inline constexpr std::string_view kMpGlobalPartition = "gameplay/level_setups/components/mp_global";
 inline constexpr std::string_view kPlayerKillerCamera = "PlayerKillerCamera";
+// SOURCE: notes R22-SS-drivers2 Rule 3c (the deploy screen's PlayerCameraEntityData in mp_global).
+inline constexpr std::string_view kPlayerSpawnCamera = "PlayerSpawnCamera";
 
 enum class SoldierCameraKind : uint8_t { FirstPerson, Chase, Other };
 enum class CameraTargetMode : uint8_t { FirstPerson, ThirdPerson, Index };
@@ -57,11 +59,40 @@ struct SoldierCameraDef {
 };
 
 struct PlayerCameraDef {
+	int32_t priority = 0;
 	CameraTargetMode soldier_target_mode = CameraTargetMode::Index;
 	int32_t soldier_camera_index = 0;
+	CameraTargetMode vehicle_target_mode = CameraTargetMode::ThirdPerson;
+	int32_t vehicle_camera_index = 0;
+	bool target_controllable = false;
+	bool target_vehicle_driver_entry = false;
+	bool target_extra_player_in_double_player_event = false;
 	bool release_if_target_lost = false;
 	float fade_out_s = 0.0f;
 	float fade_in_s = 0.0f;
+	Transform fallback;
+};
+
+// SOURCE: notes R22-SS-drivers2 Rule 3a (contexts order by Priority descending, equal priority newest activation
+// first; deactivation picks the new head).
+class PlayerCameraStack {
+public:
+	void activate(std::string_view p_name, const PlayerCameraDef &p_def);
+	bool deactivate(std::string_view p_name);
+	void clear();
+	const PlayerCameraDef *current() const;
+	const PlayerCameraDef *find(std::string_view p_name) const;
+	bool active(std::string_view p_name) const;
+	size_t size() const { return contexts_.size(); }
+
+private:
+	struct Context {
+		std::string name;
+		PlayerCameraDef def;
+		uint64_t activation = 0;
+	};
+	std::vector<Context> contexts_;
+	uint64_t next_activation_ = 0;
 };
 
 struct SoldierCameras {

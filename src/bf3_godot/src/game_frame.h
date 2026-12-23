@@ -52,6 +52,9 @@ struct GameFrame {
 	fx::Vec3 camera_velocity;
 	bool free_camera = false;
 	bool own_alive = false;
+	float own_health = 100.0f;
+	bool own_in_vehicle = false;
+	float own_suppression_level = 0.0f;
 	uint8_t own_slot = 0xFF;
 	uint8_t own_team = 0;
 	uint32_t own_vehicle_camera = core::gameplay::kNoVehicleCamera;

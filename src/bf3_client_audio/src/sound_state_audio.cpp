@@ -169,12 +169,8 @@ void SoundStateAudio::push_mixer(MixerCore &r_mixer, size_t p_state) {
 	if (st.mixer_held || !preset) {
 		return;
 	}
-	// STAND-IN: a preset that sets a group's MixGroupState other than Normal is not pushed (only COOP_Menu's in the
-	// data). Settle: notes R13-SS-states Not found (the arithmetic of MixGroupState solo / mute).
-	if (preset->group_states) {
-		++stats_.unsupported_mixers;
-		return;
-	}
+	// SOURCE: notes R22-SS-drivers2 Rule 2d (COOP_Menu's preset has Mute state bits with no downstream reader; the
+	// audible effect is its group gains, which the mixer applies).
 	MixerCommand c;
 	c.type = MixerCommandType::PushMixer;
 	c.preset = preset.get();

@@ -14,6 +14,8 @@
 #include "bf3/core/audio/sound_states.h"
 #include "bf3/core/audio/sound_stream.h"
 #include "bf3/core/audio/wave_bank.h"
+#include "bf3/core/gameplay/soldier_camera.h"
+#include "bf3/core/gameplay/soldier_def.h"
 #include "bf3/host/level_load.h"
 #include "bf3/host/sound_state_feed.h"
 #include "bf3/host/ui_flow_session.h"
@@ -171,6 +173,8 @@ struct StateRig {
 	std::vector<ba::MixerCutEvent> cuts;
 	int updates = 0;
 	bool own_alive = true;
+	float own_health = 100.0f;
+	bool own_in_vehicle = false;
 
 	static ba::MixerConfig config(const StatesFixture &p_f) {
 		const ba::GameMixerSizes sizes = ba::game_mixer_sizes(p_f.tuning);
@@ -182,9 +186,17 @@ struct StateRig {
 	explicit StateRig(const StatesFixture &p_f) : f(p_f), mixer(config(p_f)), buffer(size_t(ba::kMixRate / 30) * 2) {
 		mixer.record_cuts(true);
 		states.set_assets(p_f.states);
+		const core::Result<core::gameplay::SoldierDef> soldier = core::gameplay::read_soldier_def(f.db->level->db());
+		REQUIRE_MESSAGE(soldier.ok(), (soldier.ok() ? std::string() : soldier.error().message));
+		local.configure(*soldier);
 	}
 	void update() {
-		local.step(states, mixer, own_alive, f.tuning, listener);
+		ba::LocalSoldierInput in;
+		in.own_alive = own_alive;
+		in.health = own_health;
+		in.in_vehicle = own_in_vehicle;
+		in.dt = 1.0f / 30.0f;
+		local.step(states, mixer, in, f.tuning, listener);
 		states.step(mixer, 1.0f / 30.0f);
 		mixer.mix(buffer.data(), ba::kMixRate / 30);
 		std::array<ba::MixerCutEvent, 256> batch;
@@ -516,60 +528,397 @@ TEST_SUITE("audio-states") {
 		CHECK(rig.states.stats().push_failures == 0);
 	}
 
-	TEST_CASE("Dead from the local soldier's death to the new soldier, under the deploy screen's Menu (R13-SS-drivers "
-			  "Rule 1, R13-SS-vectors V5)") {
+	TEST_CASE("on-foot MP death: Dying (one update), ManDown (950 Hz over 1 s, bypass, ScriptedVO -100 dB), Dead after "
+			  "the 13 s ManDown window with the checked cutoff ramps, then respawn (R22-SS-drivers2 Rule 1, Checker)") {
 		StatesFixture *f = states_fixture();
 		if (f == nullptr) {
 			return;
 		}
+		const ca::SoundStateDef *man = f->states->settings.find("ManDown");
+		REQUIRE(man != nullptr);
+		CHECK(man->lp_cutoff_hz == doctest::Approx(950.0f));
+		CHECK(man->fade_in_s == doctest::Approx(1.0f));
+		CHECK(man->fade_out_s == doctest::Approx(2.0f));
+		CHECK_FALSE(man->fade_sound);
+		CHECK(man->bypass_sound == "sound/character/fx/man_down_state");
+		CHECK(man->mixer == "sound/mixers/mandown_soundstate_mixer");
 		const ca::SoundStateDef *dead = f->states->settings.find("Dead");
 		REQUIRE(dead != nullptr);
 		CHECK(dead->lp_cutoff_hz == doctest::Approx(950.0f));
+		CHECK(dead->fade_in_s == doctest::Approx(0.3f));
+		CHECK(dead->fade_out_s == doctest::Approx(1.0f));
+		CHECK_FALSE(dead->fade_sound);
+		CHECK(dead->bypass_sound.empty());
 		CHECK(dead->mixer == "sound/mixers/mandown_soundstate_mixer");
+		CHECK(f->states->settings.supression_threshold == doctest::Approx(0.1f));
+		const core::Result<core::gameplay::SoldierDef> soldier =
+				core::gameplay::read_soldier_def(f->db->level->db());
+		REQUIRE_MESSAGE(soldier.ok(), (soldier.ok() ? std::string() : soldier.error().message));
+		CHECK(soldier->low_health_threshold == doctest::Approx(30.0f));
+		CHECK(soldier->man_down_time == doctest::Approx(13.0f));
+		CHECK(soldier->man_down_health_points == doctest::Approx(9999.0f));
+		CHECK(soldier->post_revive_health == doctest::Approx(20.0f));
+		CHECK_FALSE(soldier->interactive_man_down);
+		CHECK(f->states->settings.find("Revive") == nullptr);
+
 		StateRig rig(*f);
 		rig.update();
-		CHECK_FALSE(rig.states.active("Dead"));
+		rig.update();
+		CHECK(rig.local.state() == ba::SoldierSoundState::Alive);
+		rig.own_health = 29.0f;
+		rig.update();
+		CHECK(rig.local.state() == ba::SoldierSoundState::LowHealth);
+		rig.own_health = 30.0f;
+		rig.update();
+		CHECK(rig.local.state() == ba::SoldierSoundState::Alive);
 		rig.own_alive = false;
-		for (int u = 0; u < 9; ++u) {
+		rig.own_health = 0.0f;
+		rig.update();
+		CHECK(rig.local.state() == ba::SoldierSoundState::DyingA);
+		CHECK_FALSE(rig.states.active("ManDown"));
+		CHECK_FALSE(rig.states.active("Dead"));
+		CHECK(rig.states.global_cutoff_hz() == doctest::Approx(24000.0f));
+		rig.update();
+		CHECK(rig.local.state() == ba::SoldierSoundState::ManDown);
+		CHECK(rig.states.active("ManDown"));
+		CHECK_FALSE(rig.states.active("Dead"));
+		CHECK(rig.states.bypass_of("ManDown") != ba::kNoInstance);
+		CHECK(rig.states.cutoff_hz("ManDown") == doctest::Approx(24000.0f - 23050.0f / 30.0f));
+		for (int u = 0; u < 29; ++u) {
 			rig.update();
 		}
-		// SOURCE: notes R13-SS-vectors V5 (950 Hz 0.3 s after the death, ScriptedVO -100 dB from 0.1 s; tS = 5 s,
-		// 600 Hz from tS + 0.30 s; tD = tN = 12 s, 24000 Hz at 13.0 s).
+		// SOURCE: notes R22-SS-drivers2 Rule 1 and test vectors (ManDown 950 Hz over 1.0 s at -23050 Hz/s).
+		CHECK(rig.states.cutoff_hz("ManDown") == doctest::Approx(950.0f));
+		CHECK(rig.states.global_cutoff_hz() == doctest::Approx(950.0f));
+		CHECK(rig.group("ScriptedVO") == doctest::Approx(-100.0f).epsilon(1.0e-4));
+		CHECK(rig.states.bypass_of("ManDown") != ba::kNoInstance);
+		CHECK(rig.mixer.stats().pushed_mixers.load() == 1);
+		CHECK(rig.local.stats().man_downs == 1);
+		CHECK(rig.local.stats().deaths == 0);
+		while (rig.local.state() == ba::SoldierSoundState::ManDown) {
+			rig.update();
+			REQUIRE(rig.updates < 460);
+		}
+		CHECK(rig.local.state() == ba::SoldierSoundState::Dead);
 		CHECK(rig.states.active("Dead"));
+		CHECK(rig.states.active("ManDown"));
+		CHECK(rig.local.stats().deaths == 1);
+		CHECK(rig.local.stats().dying == 1);
+		const float dead_rate = (24000.0f - 950.0f) / 0.3f;
+		const float man_rate = (24000.0f - 950.0f) / 2.0f;
+		// SOURCE: notes R22-SS-drivers2 Checker correction 2 (at 8/30 s ManDown is 4023 Hz and Dead is 3511 Hz, so
+		// the global minimum is 3511 Hz; sample peak 3639 Hz at 7/30 s; crossing 3957 Hz at 0.261 s).
+		CHECK(rig.states.cutoff_hz("ManDown") == doctest::Approx(950.0f + man_rate / 30.0f).epsilon(1.0e-3));
+		CHECK(rig.states.cutoff_hz("Dead") == doctest::Approx(24000.0f - dead_rate / 30.0f).epsilon(1.0e-3));
+		CHECK(rig.states.global_cutoff_hz() == doctest::Approx(950.0f + man_rate / 30.0f).epsilon(1.0e-3));
+		float peak = rig.states.global_cutoff_hz();
+		for (int step = 2; step <= 9; ++step) {
+			rig.update();
+			const float man_hz = std::min(24000.0f, 950.0f + man_rate * float(step) / 30.0f);
+			const float dead_hz = std::max(950.0f, 24000.0f - dead_rate * float(step) / 30.0f);
+			CAPTURE(step);
+			CHECK(rig.states.cutoff_hz("ManDown") == doctest::Approx(man_hz).epsilon(1.0e-3));
+			CHECK(rig.states.cutoff_hz("Dead") == doctest::Approx(dead_hz).epsilon(1.0e-3));
+			CHECK(rig.states.global_cutoff_hz() == doctest::Approx(std::min(man_hz, dead_hz)).epsilon(1.0e-3));
+			peak = std::max(peak, rig.states.global_cutoff_hz());
+			if (step == 2) {
+				CHECK(rig.states.global_cutoff_hz() == doctest::Approx(1718.33f).epsilon(1.0e-3));
+			}
+			if (step == 7) {
+				CHECK(rig.states.global_cutoff_hz() == doctest::Approx(3639.17f).epsilon(1.0e-3));
+			}
+			if (step == 8) {
+				CHECK(rig.states.cutoff_hz("ManDown") == doctest::Approx(4023.33f).epsilon(1.0e-3));
+				CHECK(rig.states.cutoff_hz("Dead") == doctest::Approx(3511.11f).epsilon(1.0e-3));
+				CHECK(rig.states.global_cutoff_hz() == doctest::Approx(3511.11f).epsilon(1.0e-3));
+			}
+			if (step == 9) {
+				CHECK(rig.states.global_cutoff_hz() == doctest::Approx(950.0f));
+			}
+		}
+		CHECK(peak == doctest::Approx(3639.17f).epsilon(1.0e-3));
+		const float cross_t = (24000.0f - 950.0f) / (man_rate + dead_rate);
+		CHECK(cross_t == doctest::Approx(0.26087f).epsilon(1.0e-3));
+		CHECK(950.0f + man_rate * cross_t == doctest::Approx(3956.5f).epsilon(1.0e-3));
+		for (int u = 0; u < 60; ++u) {
+			rig.update();
+		}
 		CHECK(rig.states.global_cutoff_hz() == doctest::Approx(950.0f));
-		CHECK(rig.group("ScriptedVO") == doctest::Approx(-100.0f));
-		while (rig.updates < 1 + 150) {
-			rig.update();
-		}
-		REQUIRE(rig.states.enable(rig.mixer, "Menu", f->tuning, rig.listener));
-		for (int u = 0; u < 7; ++u) {
-			rig.update();
-		}
-		CHECK(rig.states.global_cutoff_hz() == doctest::Approx(950.0f));
-		rig.update();
-		CHECK(rig.states.global_cutoff_hz() == doctest::Approx(888.9f).epsilon(1.0e-3));
-		rig.update();
-		CHECK(rig.states.global_cutoff_hz() == doctest::Approx(600.0f));
-		CHECK(rig.group("ScriptedVO") == doctest::Approx(-100.0f));
-		CHECK(rig.group("Game") == doctest::Approx(-10.0f));
-		CHECK(rig.mixer.stats().pushed_mixers.load() == 2);
-		while (rig.updates < 1 + 360) {
-			rig.update();
-		}
-		REQUIRE(rig.states.disable(rig.mixer, "Menu"));
+		CHECK_FALSE(rig.states.active("ManDown"));
+		CHECK(rig.states.stats().bypass_stops == 1);
 		rig.own_alive = true;
+		rig.own_health = 100.0f;
+		rig.update();
+		CHECK(rig.local.state() == ba::SoldierSoundState::Alive);
+		CHECK(rig.local.stats().respawns == 1);
+		CHECK_FALSE(rig.local.dead_on());
 		for (int u = 0; u < 30; ++u) {
 			rig.update();
 		}
-		CHECK_FALSE(rig.local.dead_on());
 		CHECK(rig.states.global_cutoff_hz() == doctest::Approx(24000.0f));
 		CHECK(rig.group("ScriptedVO") == doctest::Approx(0.0f));
 		rig.update();
 		CHECK_FALSE(rig.states.active("Dead"));
-		CHECK_FALSE(rig.states.active("Menu"));
-		CHECK(rig.local.stats().deaths == 1);
-		CHECK(rig.local.stats().respawns == 1);
 		CHECK(rig.mixer.stats().pushed_mixers.load() == 0);
+		CHECK(rig.states.stats().unknown_names == 0);
+	}
+
+	TEST_CASE("vehicle death or a hit at or below -ManDownStateHealthPoints skips ManDown and enters Dead one update "
+			  "after the hit (R22-SS-drivers2 Rule 1 and Checker correction 1)") {
+		StatesFixture *f = states_fixture();
+		if (f == nullptr) {
+			return;
+		}
+		StateRig rig(*f);
+		rig.update();
+		rig.update();
+		rig.own_in_vehicle = true;
+		rig.own_alive = false;
+		rig.own_health = 0.0f;
+		rig.update();
+		CHECK(rig.local.state() == ba::SoldierSoundState::DyingB);
+		CHECK_FALSE(rig.states.active("ManDown"));
+		CHECK_FALSE(rig.states.active("Dead"));
+		CHECK(rig.states.global_cutoff_hz() == doctest::Approx(24000.0f));
+		rig.update();
+		CHECK(rig.local.state() == ba::SoldierSoundState::Dead);
+		CHECK(rig.states.active("Dead"));
+		CHECK_FALSE(rig.states.active("ManDown"));
+		CHECK(rig.local.stats().man_downs == 0);
+		CHECK(rig.local.stats().deaths == 1);
+		CHECK(rig.states.cutoff_hz("Dead") == doctest::Approx(24000.0f - (23050.0f / 0.3f) / 30.0f));
+
+		StateRig lethal(*f);
+		lethal.update();
+		lethal.update();
+		lethal.own_alive = false;
+		lethal.own_health = -9999.0f;
+		lethal.update();
+		CHECK(lethal.local.state() == ba::SoldierSoundState::DyingB);
+		CHECK_FALSE(lethal.states.active("ManDown"));
+		lethal.update();
+		CHECK(lethal.local.state() == ba::SoldierSoundState::Dead);
+		CHECK_FALSE(lethal.states.active("ManDown"));
+		CHECK(lethal.local.stats().man_downs == 0);
+		CHECK(lethal.local.stats().deaths == 1);
+
+		StateRig left_seat(*f);
+		left_seat.update();
+		left_seat.own_in_vehicle = true;
+		left_seat.update();
+		left_seat.own_in_vehicle = false;
+		left_seat.own_alive = false;
+		left_seat.own_health = 0.0f;
+		left_seat.update();
+		CHECK(left_seat.local.state() == ba::SoldierSoundState::DyingB);
+		left_seat.update();
+		CHECK(left_seat.local.state() == ba::SoldierSoundState::Dead);
+		CHECK(left_seat.local.stats().man_downs == 0);
+	}
+
+	TEST_CASE("a revive while ManDown enters Revive without a sound, restores Alive only above PostReviveHealth and never "
+			  "reaches Dead (R22-SS-drivers2 Rule 1 and Checker correction 3)") {
+		StatesFixture *f = states_fixture();
+		if (f == nullptr) {
+			return;
+		}
+		StateRig rig(*f);
+		rig.update();
+		rig.update();
+		rig.own_alive = false;
+		rig.own_health = 0.0f;
+		rig.update();
+		rig.update();
+		CHECK(rig.local.state() == ba::SoldierSoundState::ManDown);
+		for (int u = 0; u < 150; ++u) {
+			rig.update();
+		}
+		CHECK(rig.states.cutoff_hz("ManDown") == doctest::Approx(950.0f));
+		rig.own_alive = true;
+		rig.own_health = 20.0f;
+		rig.update();
+		CHECK(rig.local.state() == ba::SoldierSoundState::Revive);
+		CHECK_FALSE(rig.local.man_down_on());
+		CHECK_FALSE(rig.local.dead_on());
+		CHECK(rig.local.stats().revives == 1);
+		CHECK(rig.local.stats().deaths == 0);
+		CHECK(rig.states.stats().unknown_names == 1);
+		CHECK(rig.states.cutoff_hz("ManDown") == doctest::Approx(950.0f + 11525.0f / 30.0f).epsilon(1.0e-3));
+		for (int u = 0; u < 60; ++u) {
+			rig.update();
+		}
+		CHECK(rig.states.cutoff_hz("ManDown") == doctest::Approx(24000.0f));
+		CHECK(rig.states.stats().bypass_stops == 1);
+		CHECK(rig.states.global_cutoff_hz() == doctest::Approx(24000.0f));
+		CHECK(rig.local.state() == ba::SoldierSoundState::Revive);
+		rig.own_health = 20.5f;
+		rig.update();
+		CHECK(rig.local.state() == ba::SoldierSoundState::Alive);
+		CHECK_FALSE(rig.states.active("Dead"));
+		CHECK(rig.local.stats().deaths == 0);
+
+		StateRig again(*f);
+		again.update();
+		again.update();
+		again.own_alive = false;
+		again.own_health = 0.0f;
+		again.update();
+		again.update();
+		again.own_alive = true;
+		again.own_health = 20.0f;
+		again.update();
+		CHECK(again.local.state() == ba::SoldierSoundState::Revive);
+		again.own_alive = false;
+		again.own_health = 0.0f;
+		again.update();
+		CHECK(again.local.state() == ba::SoldierSoundState::DyingB);
+		again.update();
+		CHECK(again.local.state() == ba::SoldierSoundState::Dead);
+		CHECK(again.states.active("Dead"));
+		CHECK(again.local.stats().man_downs == 1);
+		CHECK(again.local.stats().deaths == 1);
+	}
+
+	TEST_CASE("Suppression state follows the rescaled level around SupressionThreshold 0.1 with no hysteresis, and its "
+			  "cleanup disables only for a non-null local player with the owner present (R22-SS-drivers2 Rule 5)") {
+		StatesFixture *f = states_fixture();
+		if (f == nullptr) {
+			return;
+		}
+		const ca::SoundStateDef *sup = f->states->settings.find("Supression");
+		REQUIRE(sup != nullptr);
+		CHECK(sup->lp_cutoff_hz == doctest::Approx(24000.0f));
+		CHECK(sup->fade_in_s == doctest::Approx(0.0f));
+		CHECK(sup->fade_out_s == doctest::Approx(1.0f));
+		CHECK_FALSE(sup->fade_sound);
+		CHECK(sup->mixer == "sound/supression_soundstate_mixer");
+		CHECK(f->states->settings.supression_threshold == doctest::Approx(0.1f));
+		StateRig rig(*f);
+		ba::LocalSuppressionState suppression;
+		const auto feed = [&](float p_level) {
+			suppression.step(rig.states, rig.mixer, p_level, f->tuning, rig.listener);
+			rig.update();
+		};
+		feed(0.0999f);
+		CHECK_FALSE(suppression.on());
+		CHECK_FALSE(rig.states.active("Supression"));
+		feed(0.1f);
+		CHECK_FALSE(suppression.on());
+		feed(0.1001f);
+		CHECK(suppression.on());
+		CHECK(rig.states.active("Supression"));
+		CHECK(rig.states.stats().enables == 1);
+		CHECK(rig.mixer.stats().pushed_mixers.load() == 1);
+		feed(0.1f);
+		CHECK(suppression.on());
+		CHECK(suppression.stats().enables == 1);
+		CHECK(suppression.stats().disables == 0);
+		feed(0.0999f);
+		CHECK_FALSE(suppression.on());
+		CHECK(suppression.stats().disables == 1);
+		CHECK(rig.states.active("Supression"));
+		feed(0.0999f);
+		CHECK(suppression.stats().disables == 1);
+		for (int u = 0; u < 31; ++u) {
+			rig.update();
+		}
+		CHECK_FALSE(rig.states.active("Supression"));
+		CHECK(rig.mixer.stats().pushed_mixers.load() == 0);
+		feed(0.5f);
+		CHECK(suppression.on());
+		CHECK_FALSE(suppression.cleanup(rig.states, rig.mixer, ba::SuppressionPlayer::Null, true));
+		CHECK(suppression.on());
+		CHECK_FALSE(suppression.cleanup(rig.states, rig.mixer, ba::SuppressionPlayer::NonLocal, true));
+		CHECK(suppression.on());
+		CHECK_FALSE(suppression.cleanup(rig.states, rig.mixer, ba::SuppressionPlayer::Local, false));
+		CHECK(suppression.on());
+		CHECK(suppression.cleanup(rig.states, rig.mixer, ba::SuppressionPlayer::Local, true));
+		CHECK_FALSE(suppression.on());
+		CHECK_FALSE(rig.local.man_down_on());
+		CHECK(suppression.stats().cleanup_disables == 1);
+		CHECK_FALSE(suppression.cleanup(rig.states, rig.mixer, ba::SuppressionPlayer::Local, true));
+		CHECK(suppression.stats().cleanup_disables == 1);
+		for (int u = 0; u < 31; ++u) {
+			rig.update();
+		}
+		CHECK_FALSE(rig.states.active("Supression"));
+		CHECK(rig.mixer.stats().pushed_mixers.load() == 0);
+	}
+
+	TEST_CASE("COOP_Menu's read preset is pushed with its gain offsets (Music mute at -1000 dB, VO and bullet groups -24 "
+			  "dB) and its 0.27 s cutoff (R22-SS-drivers2 Rule 2d)") {
+		StatesFixture *f = states_fixture();
+		if (f == nullptr) {
+			return;
+		}
+		const ca::SoundStateDef *coop = f->states->settings.find("COOP_Menu");
+		REQUIRE(coop != nullptr);
+		CHECK(coop->lp_cutoff_hz == doctest::Approx(600.0f));
+		CHECK(coop->fade_in_s == doctest::Approx(0.27f));
+		CHECK(coop->fade_out_s == doctest::Approx(1.0f));
+		CHECK(coop->fade_sound);
+		CHECK(coop->mixer == "sound/mixers/coop_menu_mixer");
+		StateRig rig(*f);
+		REQUIRE(rig.states.enable(rig.mixer, "COOP_Menu", f->tuning, rig.listener));
+		CHECK(rig.states.active("COOP_Menu"));
+		for (int u = 0; u < 9; ++u) {
+			rig.update();
+		}
+		CHECK(rig.mixer.stats().pushed_mixers.load() == 1);
+		CHECK(rig.states.cutoff_hz("COOP_Menu") == doctest::Approx(600.0f));
+		CHECK(rig.states.global_cutoff_hz() == doctest::Approx(600.0f));
+		CHECK(rig.group("Music") == doctest::Approx(-1000.0f).epsilon(1.0e-4));
+		CHECK(rig.group("VO") == doctest::Approx(-24.0f).epsilon(1.0e-4));
+		CHECK(rig.group("Bullet_FlyBys") == doctest::Approx(-24.0f).epsilon(1.0e-4));
+		CHECK(rig.group("Bullet_Impacts") == doctest::Approx(-24.0f).epsilon(1.0e-4));
+		CHECK(rig.group("Game") == doctest::Approx(0.0f).epsilon(1.0e-4));
+		REQUIRE(rig.states.disable(rig.mixer, "COOP_Menu"));
+		for (int u = 0; u < 30; ++u) {
+			rig.update();
+		}
+		CHECK(rig.mixer.stats().pushed_mixers.load() == 0);
+		CHECK(rig.states.global_cutoff_hz() == doctest::Approx(24000.0f));
+		CHECK(rig.group("Music") == doctest::Approx(0.0f).epsilon(1.0e-4));
+		CHECK(rig.group("VO") == doctest::Approx(0.0f).epsilon(1.0e-4));
+		rig.update();
+		CHECK_FALSE(rig.states.active("COOP_Menu"));
+	}
+
+	TEST_CASE("deploy-screen listener: PlayerKillerCamera is current until the selected PlayerSpawnCamera ties its "
+			  "Priority and wins as the newer activation, and the listener takes the spawn camera's fallback Transform "
+			  "(R22-SS-drivers2 Rule 3)") {
+		StatesFixture *f = states_fixture();
+		if (f == nullptr) {
+			return;
+		}
+		core::level::WorkBudget killer_budget;
+		const core::Result<core::gameplay::PlayerCameraDef> killer = core::gameplay::read_player_camera(
+				f->db->level->db(), killer_budget, core::gameplay::kPlayerKillerCamera);
+		REQUIRE_MESSAGE(killer.ok(), (killer.ok() ? std::string() : killer.error().message));
+		core::level::WorkBudget spawn_budget;
+		const core::Result<core::gameplay::PlayerCameraDef> spawn = core::gameplay::read_player_camera(
+				f->db->level->db(), spawn_budget, core::gameplay::kPlayerSpawnCamera);
+		REQUIRE_MESSAGE(spawn.ok(), (spawn.ok() ? std::string() : spawn.error().message));
+		CHECK(killer->priority == 1);
+		CHECK(spawn->priority == 1);
+		core::gameplay::PlayerCameraStack stack;
+		stack.activate(core::gameplay::kPlayerKillerCamera, *killer);
+		CHECK(stack.current() == stack.find(core::gameplay::kPlayerKillerCamera));
+		stack.activate(core::gameplay::kPlayerSpawnCamera, *spawn);
+		CHECK(stack.current() == stack.find(core::gameplay::kPlayerSpawnCamera));
+		ba::ListenerState listener;
+		listener.position = { spawn->fallback.trans.x, spawn->fallback.trans.y, spawn->fallback.trans.z };
+		listener.forward = { spawn->fallback.forward.x, spawn->fallback.forward.y, spawn->fallback.forward.z };
+		listener.up = { spawn->fallback.up.x, spawn->fallback.up.y, spawn->fallback.up.z };
+		CHECK(listener.position.x == doctest::Approx(0.0f));
+		CHECK(listener.position.y == doctest::Approx(20.0f));
+		CHECK(listener.position.z == doctest::Approx(0.0f));
+		CHECK(listener.forward.x == doctest::Approx(-0.9878535f).epsilon(1.0e-5));
+		CHECK(listener.forward.y == doctest::Approx(-0.1550919f).epsilon(1.0e-5));
+		CHECK(listener.forward.z == doctest::Approx(0.00959412f).epsilon(1.0e-5));
+		CHECK(listener.up.y == doctest::Approx(0.986724f).epsilon(1.0e-5));
+		stack.deactivate(core::gameplay::kPlayerSpawnCamera);
+		CHECK(stack.current() == stack.find(core::gameplay::kPlayerKillerCamera));
 	}
 
 	TEST_CASE("Duration states end themselves: ImpairedHearing's 90 Hz held 1.4 s and open at 1.9 s; no Flashbang in "

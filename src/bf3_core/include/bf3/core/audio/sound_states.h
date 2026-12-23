@@ -28,6 +28,7 @@ struct SoundStateDef {
 struct SoundStateSettings {
 	std::vector<SoundStateDef> states;
 	float impaired_hearing_impulse_threshold = 0.0f;
+	float supression_threshold = 0.0f;
 
 	const SoundStateDef *find(std::string_view p_name) const;
 };

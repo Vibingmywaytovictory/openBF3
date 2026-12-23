@@ -1203,6 +1203,14 @@ void step_game_parts(Node3D &r_parent, GameState &r_game, const host::Presentati
 	mf.seated = std::span<const SeatedOther>(seated.data(), seated_count);
 	mf.free_camera = p_free_camera;
 	mf.own_alive = r_game.alive;
+	mf.own_health = p_frame.own_curr.health;
+	mf.own_suppression_level = p_frame.own_suppression_level;
+	mf.own_in_vehicle = p_frame.valid && p_frame.stats.spawned &&
+			host::vehicle_seat_of(
+					std::span<const host::PresentedVehicle>(p_frame.vehicles.data(),
+							std::min<size_t>(p_frame.vehicle_count, p_frame.vehicles.size())),
+					p_frame.stats.slot)
+					.has_value();
 	mf.own_slot = r_game.own_slot;
 	mf.own_team = r_game.own_team;
 	mf.own_vehicle_camera = r_game.vehicle_view_camera;

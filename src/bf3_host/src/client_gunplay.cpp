@@ -725,6 +725,9 @@ void ClientGunplay::publish(PresentationFrame &r_frame, std::span<const net::Oth
 	r_frame.own_suppression = on_ && inputs_ != nullptr && r_frame.valid
 			? sim::weapons::suppression_scale(inputs_->suppression, suppression_, r_frame.tick)
 			: 0.0f;
+	r_frame.own_suppression_level = on_ && inputs_ != nullptr && r_frame.valid && suppression_.counter != 0
+			? sim::weapons::suppression_level(inputs_->suppression, suppression_, r_frame.tick)
+			: 0.0f;
 	if (on_ && r_frame.valid && r_frame.tick > 0) {
 		const sim::WeaponPredictionEntry *a = lane_->find(r_frame.tick - 1u);
 		const sim::WeaponPredictionEntry *b = lane_->find(r_frame.tick);

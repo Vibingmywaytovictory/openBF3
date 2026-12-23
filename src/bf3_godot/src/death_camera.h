@@ -66,6 +66,11 @@ private:
 	double pill_accumulated_ = 0.0;
 };
 
+// SOURCE: notes R22-SS-drivers2 Rule 3c (PlayerSpawnCamera targets the selected object's soldier camera, a Chase
+// camera with TargetRotationOffset 180; with no resolvable target it stays on its own fallback Transform).
+fx::Transform spawn_camera_view(const core::gameplay::PlayerCameraDef &p_def,
+		const core::gameplay::SoldierCameras *p_cameras, const ChaseTarget *p_target);
+
 struct DeathCameraParams {
 	// SOURCE: notes R2-C5 B (MP_001 TDM KillerCameraTimer 1.0 s).
 	// STAND-IN: the TDM time for every mode when the death timeline gives none. Settle: the mode's own KillerCameraTimer.
