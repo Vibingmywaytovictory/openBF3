@@ -67,6 +67,90 @@ std::optional<std::array<float, 12>> transform_of(const core::EbxValue &p_value)
 	return std::nullopt;
 }
 
+void append_labels(std::vector<std::string> &r_out, const std::vector<std::string> &p_labels) {
+	for (const std::string &label : p_labels) {
+		if (!label.empty() && std::find(r_out.begin(), r_out.end(), label) == r_out.end()) {
+			r_out.push_back(label);
+		}
+	}
+}
+
+std::vector<std::string> intersect_labels(const std::vector<std::string> &p_a, const std::vector<std::string> &p_b) {
+	std::vector<std::string> out;
+	for (const std::string &label : p_a) {
+		if (std::find(p_b.begin(), p_b.end(), label) != p_b.end()) {
+			out.push_back(label);
+		}
+	}
+	return out;
+}
+
+std::vector<std::string> team_faction_labels(const core::EbxResolver &p_db, int p_team) {
+	if (p_team != 1 && p_team != 2) {
+		return {};
+	}
+	const std::string prefix = p_team == 1 ? "gameplay/kits/us" : "gameplay/kits/ru";
+	std::vector<std::string> common;
+	bool first = true;
+	for (const char *role : { "assault", "engineer", "support", "recon" }) {
+		const std::vector<std::string> labels = core::audio::read_partition_voice_over_labels(p_db, prefix + role);
+		if (first) {
+			common = labels;
+			first = false;
+		} else {
+			common = intersect_labels(common, labels);
+		}
+	}
+	return common;
+}
+
+std::string remap_kit_asset(std::string_view p_asset, int p_team) {
+	const size_t slash = p_asset.rfind('/');
+	const std::string_view tail = slash == std::string_view::npos ? p_asset : p_asset.substr(slash + 1);
+	if (tail.size() <= 2 || (tail.rfind("us", 0) != 0 && tail.rfind("ru", 0) != 0)) {
+		return std::string();
+	}
+	return std::string("gameplay/kits/") + (p_team == 1 ? "us" : "ru") + std::string(tail.substr(2));
+}
+
+VoActorState resolve_actor_state(const core::EbxResolver *p_db, const VoActor &p_actor, int p_team) {
+	VoActorState out;
+	out.team = p_actor.team != 0 ? p_actor.team : p_team;
+	out.faction = p_actor.faction != 0 ? p_actor.faction : out.team;
+	if (p_db != nullptr) {
+		const std::string soldier = p_actor.soldier_asset.empty() ? std::string("characters/soldiers/mpsoldier") : p_actor.soldier_asset;
+		const std::vector<std::string> kit_labels = core::audio::read_partition_voice_over_labels(*p_db, p_actor.kit_asset);
+		out.labels = core::audio::read_soldier_voice_over_labels(*p_db, soldier, p_actor.spawn_template_asset, p_actor.kit_asset);
+		if (kit_labels.empty()) {
+			append_labels(out.labels, team_faction_labels(*p_db, out.team));
+		}
+		out.weapon_labels = core::audio::read_partition_voice_over_labels(*p_db, p_actor.weapon_asset);
+		out.vehicle_labels = core::audio::read_partition_voice_over_labels(*p_db, p_actor.vehicle_asset);
+	}
+	if (out.labels.empty()) {
+		// STAND-IN: when the level data lacks the soldier and kit partitions, labels fall back to the retail MP note
+		// values. Settle: the mounted soldier/kit partitions on every level.
+		out.labels.push_back("Soldier");
+		if (out.team == 1) {
+			out.labels.push_back("US");
+		} else if (out.team == 2) {
+			out.labels.push_back("RU");
+		}
+	}
+	out.has_position = p_actor.has_position;
+	out.position = p_actor.position;
+	out.has_weapon = !p_actor.weapon_asset.empty() || p_actor.has_ammo;
+	out.has_ammo = p_actor.has_ammo;
+	out.ammo = p_actor.ammo;
+	out.has_vehicle = !p_actor.vehicle_asset.empty();
+	out.has_squad = p_actor.has_squad;
+	out.squad = p_actor.squad;
+	out.squad_leader = p_actor.squad_leader;
+	out.has_health = p_actor.has_health;
+	out.health = p_actor.health;
+	return out;
+}
+
 }
 
 struct LogicAudio::Impl {
@@ -78,6 +162,7 @@ struct LogicAudio::Impl {
 	std::vector<std::pair<uint32_t, int32_t>> ports;
 	std::unordered_map<uint32_t, bool> is_sound;
 	std::unordered_map<uint32_t, bool> is_voice;
+	std::unordered_map<uint32_t, uint32_t> voice_event_hash;
 	std::unordered_map<uint32_t, std::pair<uint32_t, int32_t>> transform_source;
 	struct QueuedEvent {
 		uint32_t node = 0;
@@ -91,15 +176,124 @@ struct LogicAudio::Impl {
 	SoundEntityAudioSystem *audio = nullptr;
 	VoiceOverPlayback *playback = nullptr;
 	bool pending_start = false;
+	const core::EbxResolver *db = nullptr;
+	VoActor local_actor;
+	VoActor speaker_actor;
+	VoActor cached_local;
+	bool has_local_actor = false;
+	bool has_speaker_actor = false;
+	bool local_state_ready = false;
+	VoActorState local_state;
+	uint8_t fallback_team = 0;
+	std::map<std::pair<int32_t, uint8_t>, int> speakers;
 
 	void init_entities() {
 		sound.init(sound_entries, audio);
 		sound.raise = [this](uint32_t p_node, int32_t p_port) { raise_current(p_node, p_port); };
 		manager.init(system, assets, playback);
+		speakers.clear();
+		voice_event_hash.clear();
+		for (const VoiceOverEntityEntry &e : voice_entries) {
+			voice_event_hash[e.node] = e.event_hash;
+		}
+		local_state_ready = false;
+		apply_local(fallback_team);
 		voice.init(voice_entries, &manager);
 		voice.raise = [this](uint32_t p_node, int32_t p_port) { raise_current(p_node, p_port); };
 		pending_start = audio != nullptr;
 	}
+
+	void apply_local(int p_event_team) {
+		if (p_event_team != 0 && local_actor.team == 0) {
+			fallback_team = static_cast<uint8_t>(p_event_team);
+		}
+		const int team = local_actor.team != 0 ? local_actor.team : int(fallback_team);
+		const bool same_labels = local_state_ready && local_state.team == team && cached_local.team == local_actor.team &&
+				cached_local.faction == local_actor.faction && cached_local.soldier_asset == local_actor.soldier_asset &&
+				cached_local.spawn_template_asset == local_actor.spawn_template_asset && cached_local.kit_asset == local_actor.kit_asset;
+		const bool same_weapons = local_state_ready && cached_local.weapon_asset == local_actor.weapon_asset;
+		const bool same_vehicles = local_state_ready && cached_local.vehicle_asset == local_actor.vehicle_asset;
+		if (!same_labels) {
+			local_state = resolve_actor_state(db, local_actor, team);
+			cached_local = local_actor;
+		} else {
+			if (!same_weapons) {
+				local_state.weapon_labels = db != nullptr ? core::audio::read_partition_voice_over_labels(*db, local_actor.weapon_asset)
+														  : std::vector<std::string>{};
+			}
+			if (!same_vehicles) {
+				local_state.vehicle_labels = db != nullptr ? core::audio::read_partition_voice_over_labels(*db, local_actor.vehicle_asset)
+														   : std::vector<std::string>{};
+			}
+			cached_local = local_actor;
+			local_state.has_position = local_actor.has_position;
+			local_state.position = local_actor.position;
+			local_state.has_weapon = !local_actor.weapon_asset.empty() || local_actor.has_ammo;
+			local_state.has_ammo = local_actor.has_ammo;
+			local_state.ammo = local_actor.ammo;
+			local_state.has_vehicle = !local_actor.vehicle_asset.empty();
+			local_state.has_squad = local_actor.has_squad;
+			local_state.squad = local_actor.squad;
+			local_state.squad_leader = local_actor.squad_leader;
+			local_state.has_health = local_actor.has_health;
+			local_state.health = local_actor.health;
+		}
+		local_state_ready = true;
+		VoiceOverContext &ctx = manager.context();
+		ctx.local_player_object = ctx.set_actor(ctx.local_player_object, local_state);
+		ctx.team_id = local_state.team;
+		ctx.faction_id = local_state.faction;
+	}
+
+	int apply_speaker(const lg::LogicContext &p_ctx) {
+		VoiceOverContext &ctx = manager.context();
+		const int local_team = local_actor.team != 0 ? local_actor.team : int(fallback_team);
+		// INFERRED: a logic event whose player slot equals the local actor's slot is the local player's own event, so
+		// its speaker is the local player object. Settle: the logic event object payload identity.
+		if (!has_speaker_actor && local_actor.slot >= 0 && p_ctx.player >= 0 && p_ctx.player == local_actor.slot) {
+			return ctx.local_player_object;
+		}
+		VoActor spec = has_speaker_actor ? speaker_actor : local_actor;
+		const int event_team = int(p_ctx.team);
+		if (has_speaker_actor) {
+			if (spec.team == 0) {
+				spec.team = event_team != 0 ? event_team : local_team;
+			}
+			if (spec.faction == 0) {
+				spec.faction = spec.team;
+			}
+		} else {
+			if (event_team != 0) {
+				if (local_actor.team != 0 && event_team != local_actor.team) {
+					const std::string remapped = remap_kit_asset(spec.kit_asset, event_team);
+					if (!remapped.empty()) {
+						spec.kit_asset = remapped;
+					}
+				}
+				spec.team = event_team;
+				spec.faction = event_team;
+			} else if (spec.team == 0) {
+				spec.team = local_team;
+				if (spec.faction == 0) {
+					spec.faction = spec.team;
+				}
+			}
+		}
+		const std::pair<int32_t, uint8_t> key{ p_ctx.player, static_cast<uint8_t>(spec.team) };
+		int id = -1;
+		const auto found = speakers.find(key);
+		if (found != speakers.end()) {
+			id = found->second;
+		}
+		const VoActorState state = resolve_actor_state(db, spec, spec.team);
+		const bool created = id < 0;
+		id = ctx.set_actor(id, state);
+		if (created) {
+			speakers[key] = id;
+		}
+		return id;
+	}
+
 	lg::LogicRuntime *current_runtime = nullptr;
 	void raise_current(uint32_t p_node, int32_t p_port) {
 		if (current_runtime != nullptr) {
@@ -116,6 +310,7 @@ LogicAudio::~LogicAudio() = default;
 core::Result<LogicAudio> LogicAudio::bind(const core::EbxResolver &p_db, const gp::LogicGraph &p_graph, const core::EbxInstance *p_level_root,
 		const gp::LogicWorld *p_world) {
 	auto impl = std::make_unique<Impl>();
+	impl->db = &p_db;
 	const int32_t kTransform = gp::logic_port_id("Transform");
 
 	std::unordered_map<uint32_t, bool> node_has_type;
@@ -230,6 +425,7 @@ void LogicAudio::restart() {
 	impl_->sound.reset();
 	impl_->queued_events.clear();
 	impl_->current_runtime = nullptr;
+	impl_->fallback_team = 0;
 	impl_->init_entities();
 	impl_->sound.raise = [this](uint32_t p_node, int32_t p_port) { impl_->raise_current(p_node, p_port); };
 	impl_->voice.raise = [this](uint32_t p_node, int32_t p_port) { impl_->raise_current(p_node, p_port); };
@@ -251,8 +447,24 @@ void LogicAudio::set_voice_playback(VoiceOverPlayback *p_playback) {
 	}
 	impl_->playback = p_playback;
 	impl_->manager.init(impl_->system, impl_->assets, p_playback);
+	impl_->speakers.clear();
+	impl_->local_state_ready = false;
+	impl_->apply_local(impl_->fallback_team);
 	impl_->voice.init(impl_->voice_entries, &impl_->manager);
 	impl_->voice.raise = [this](uint32_t p_node, int32_t p_port) { impl_->raise_current(p_node, p_port); };
+}
+
+void LogicAudio::set_local_actor(const VoActor &p_actor) {
+	impl_->local_actor = p_actor;
+	impl_->has_local_actor = true;
+	if (impl_->db != nullptr) {
+		impl_->apply_local(impl_->fallback_team);
+	}
+}
+
+void LogicAudio::set_speaker_actor(const VoActor &p_actor) {
+	impl_->speaker_actor = p_actor;
+	impl_->has_speaker_actor = true;
 }
 
 std::vector<std::pair<uint32_t, int32_t>> LogicAudio::watch_ports() const {
@@ -272,6 +484,9 @@ void LogicAudio::event(uint32_t p_node, int32_t p_port, sim::Tick p_tick, lg::Lo
 
 void LogicAudio::tick(float p_dt, lg::LogicRuntime *p_runtime) {
 	impl_->current_runtime = p_runtime;
+	if (impl_->db != nullptr) {
+		impl_->apply_local(impl_->fallback_team);
+	}
 	if (impl_->pending_start) {
 		impl_->pending_start = false;
 		impl_->sound.start();
@@ -281,35 +496,34 @@ void LogicAudio::tick(float p_dt, lg::LogicRuntime *p_runtime) {
 		if (impl_->is_sound.contains(q.node)) {
 			impl_->sound.event(q.node, static_cast<uint32_t>(q.port));
 		} else if (impl_->is_voice.contains(q.node)) {
-			// INFERRED: the incoming logic event's object payload is the local player's soldier, labelled Soldier and
-			// US/RU from LogicContext.team (1 US, 2 RU). Settle: logic event object values (notes R22-SS-vo Rule 1.2).
-			VoiceOverContext &ctx = impl_->manager.context();
-			ctx.team_id = int(q.context.team);
-			ctx.faction_id = int(q.context.team);
-			if (ctx.local_player_object < 0) {
-				VoObject o;
-				o.kind = "Person";
-				o.source = 0;
-				ctx.local_player_object = ctx.add_object(std::move(o));
+			if (impl_->local_actor.team == 0) {
+				impl_->fallback_team = q.context.team;
 			}
-			VoObject &obj = ctx.objects[size_t(ctx.local_player_object)];
-			obj.labels = { "Soldier" };
-			if (q.context.team == 1) {
-				obj.labels.push_back("US");
-			} else if (q.context.team == 2) {
-				obj.labels.push_back("RU");
-			}
-			VoValue team;
-			team.type = ca::VoValueType::Int;
-			team.i = q.context.team;
-			obj.fields["TeamId"] = team;
-			obj.fields["FactionId"] = team;
+			impl_->apply_local(impl_->fallback_team);
+			const int speaker = impl_->apply_speaker(q.context);
 			VoValue ov;
 			ov.type = ca::VoValueType::Object;
-			ov.object = ctx.local_player_object;
+			ov.object = speaker;
 			VoEventParams objects;
-			objects.values["Soldier"] = ov;
-			objects.values["EventPlayer"] = ov;
+			uint32_t event_hash = 0;
+			const auto hash_it = impl_->voice_event_hash.find(q.node);
+			if (hash_it != impl_->voice_event_hash.end()) {
+				event_hash = hash_it->second;
+			}
+			const ca::VoEventDef *def = impl_->manager.find_event(event_hash);
+			if (def != nullptr) {
+				for (const ca::VoNamedValue &param : def->parameters) {
+					if (param.type == ca::VoValueType::Object) {
+						objects.values[param.name] = ov;
+					}
+				}
+			} else {
+				// INFERRED: without the event definition, object parameters are bound by the common payload names.
+				// Settle: the VoEvent parameter table for missing event defs.
+				for (const char *name : { "Soldier", "EventPlayer", "ExtraEventPlayer", "Sender", "Inflictor", "Victim" }) {
+					objects.values[name] = ov;
+				}
+			}
 			impl_->voice.event(q.node, static_cast<uint32_t>(q.port), &objects);
 		}
 	}

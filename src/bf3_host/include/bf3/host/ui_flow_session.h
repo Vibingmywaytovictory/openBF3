@@ -61,6 +61,7 @@ struct UiGameState {
 	bool round_over_before_join = false;
 	bool end_of_round_before_join = false;
 	int32_t own_player = -1;
+	VoActor local_voice;
 };
 
 struct UiFlowSessionOptions {

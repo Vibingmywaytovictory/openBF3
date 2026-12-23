@@ -49,6 +49,8 @@ public:
 	void restart();
 	void set_sound_audio(SoundEntityAudioSystem *p_audio);
 	void set_voice_playback(VoiceOverPlayback *p_playback);
+	void set_local_actor(const VoActor &p_actor);
+	void set_speaker_actor(const VoActor &p_actor);
 	std::vector<std::pair<uint32_t, int32_t>> watch_ports() const;
 	bool owns_node(uint32_t p_node) const;
 	void event(uint32_t p_node, int32_t p_port, sim::Tick p_tick, sim::logic::LogicContext p_context = {});

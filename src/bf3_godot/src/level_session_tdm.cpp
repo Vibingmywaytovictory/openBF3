@@ -225,7 +225,7 @@ void build_tdm_ui(GameState &r_game, TdmState &r_m, bool p_headless, const bf3::
 }
 
 void tick_native_flow(GameState &r_game, TdmState &r_m, const host::PresentationFrame &p_f, const std::string &p_level,
-		const std::string &p_mode, double p_now_s) {
+		const std::string &p_mode, double p_now_s, const host::SharedLevel *p_level_data) {
 	r_m.native_delta_s = r_m.native_clock_s >= 0.0 ? std::clamp(p_now_s - r_m.native_clock_s, 0.0, 1.0) : 0.0;
 	r_m.native_clock_s = p_now_s;
 	Bf3UiScreens *screens = tdm_ui_screens(r_m);
@@ -280,6 +280,30 @@ void tick_native_flow(GameState &r_game, TdmState &r_m, const host::Presentation
 	st.round_over_before_join = st.phase == net::MatchPhase::RoundOver && before_join(p_f.match.round_end_tick);
 	st.end_of_round_before_join = st.end_of_round && before_join(p_f.match.unspawn_tick);
 	st.own_player = st.joined ? int32_t(p_f.stats.slot) : -1;
+	// INFERRED: local actor fields map the own team and kit asset, weapon blueprint, magazine plus reserve ammo, own
+	// position and health and the local squad row to the vo_system names. Settle: the runtime probes for each field.
+	st.local_voice.slot = st.own_player;
+	st.local_voice.team = r_m.own_team;
+	st.local_voice.faction = r_m.own_team;
+	if (r_m.own_team >= 1 && r_m.own_team <= host::kKitTeams && p_f.own_kit < host::kKitCount) {
+		st.local_voice.kit_asset = std::string("gameplay/kits/") + (r_m.own_team == 1 ? "us" : "ru") +
+				host::kit_role_name(host::KitRole(p_f.own_kit));
+	}
+	if (p_level_data != nullptr && p_level_data->gunplay != nullptr && r_game.weapon.valid &&
+			r_game.weapon.def < p_level_data->gunplay->defs.size()) {
+		st.local_voice.weapon_asset = p_level_data->gunplay->defs[size_t(r_game.weapon.def)].blueprint;
+		st.local_voice.has_ammo = true;
+		st.local_voice.ammo = r_game.weapon.magazine + r_game.weapon.reserve;
+	}
+	st.local_voice.has_position = true;
+	st.local_voice.position = { p_f.own_curr.position[0], p_f.own_curr.position[1], p_f.own_curr.position[2] };
+	st.local_voice.has_health = true;
+	st.local_voice.health = p_f.own_curr.health;
+	if (r_m.own_team != 0 && r_game.hud_model.local_player < r_game.hud_model.players.size()) {
+		st.local_voice.has_squad = true;
+		st.local_voice.squad = r_game.hud_model.players[r_game.hud_model.local_player].squad;
+		st.local_voice.squad_leader = r_game.hud_model.squad.local_player_is_squad_leader;
+	}
 	if (r_m.native_following) {
 		if (const std::optional<uint8_t> kit = r_m.deploy_screens.feed(
 					*flow.session(), r_game.hud_model, r_m.scoreboard_held, r_m.spawn_kit)) {
@@ -867,7 +891,8 @@ bool Bf3LevelSession::tdm_frame(uint64_t p_now_ns, [[maybe_unused]] double p_del
 	if (client_ != nullptr) {
 		client_->take_logic(m.logic_feed);
 	}
-	tick_native_flow(r_game, m, f, level_id(), mode_id(), now_s);
+	const std::shared_ptr<const host::SharedLevel> voice_level = shared_level();
+	tick_native_flow(r_game, m, f, level_id(), mode_id(), now_s, voice_level.get());
 	m.logic_feed.events.clear();
 	if (tdm_menu_frame(now_s)) {
 		return true;

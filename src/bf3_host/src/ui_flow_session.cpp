@@ -415,6 +415,9 @@ void UiFlowSession::pre_round(UiPreRoundEvent p_event) {
 }
 
 core::Status UiFlowSession::update(const UiGameState &p_state) {
+	if (logic_audio_ != nullptr) {
+		logic_audio_->set_local_actor(p_state.local_voice);
+	}
 	if ((last_.phase == net::MatchPhase::RoundOver || last_.phase == net::MatchPhase::Restarting) &&
 			(p_state.phase == net::MatchPhase::PreRound || p_state.phase == net::MatchPhase::InRound)) {
 		note("native Reload");

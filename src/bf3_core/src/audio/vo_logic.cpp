@@ -594,56 +594,6 @@ Result<VoAsset> read_vo_logic_asset(const EbxResolver &p_db, std::string_view p_
 		out.events.push_back(std::move(e));
 	}
 	std::unordered_map<Guid, int32_t, GuidHash> dialog_of;
-	{
-		const std::vector<EbxInstance> groups = part->instances_of("VoiceOverDialogGroup");
-		for (const EbxInstance &g : groups) {
-			VoDialogGroup d;
-			if (const std::optional<EbxInstance> patch = p_db.follow(g.data(), "Sound")) {
-				if (patch->is_a("SoundPatchAsset")) {
-					Result<SoundPatchInfo> info = read_sound_patch_info(p_db, *patch);
-					if (info) {
-						d.patch_info = *info;
-					}
-				}
-				d.patch = d.patch_info.name.empty() ? std::string(p_db.name_of(patch->partition().guid()).value_or("")) : d.patch_info.name;
-			}
-			for (const EbxInstance &tr : p_db.follow_all(g.data(), "Tracks")) {
-				VoDialogTrack t;
-				if (const std::optional<EbxInstance> qg = p_db.follow(tr.data(), "QueueGroup")) {
-					t.has_queue_group = true;
-					t.queue_group = string_field(qg->data(), "Name");
-				}
-				for (const EbxInstance &cl : p_db.follow_all(tr.data(), "Clips")) {
-					VoDialogClip c;
-					c.offset = cl.get("Offset") ? cl.get("Offset")->as_f32().value_or(0.0f) : 0.0f;
-					c.sequence_index = cl.get("SequenceIndex") ? static_cast<int32_t>(cl.get("SequenceIndex")->as_i64().value_or(0)) : 0;
-					const std::optional<EbxValue> takes = cl.get("Takes");
-					const OptionalEbxArray arr = takes ? takes->as_array() : OptionalEbxArray();
-					if (arr) {
-						for (const EbxValue tv : *arr) {
-							const std::optional<EbxStruct> ts = tv.as_struct();
-							if (!ts) {
-								continue;
-							}
-							const std::optional<EbxValue> wv = ts->get("Wave");
-							const std::optional<EbxRef> wr = wv ? wv->as_ref() : std::nullopt;
-							const std::optional<EbxInstance> wave = wr ? p_db.resolve(cl.partition(), *wr) : std::nullopt;
-							if (wave) {
-								VoDialogTake take;
-								take.wave = std::string(p_db.name_of(wave->partition().guid()).value_or(""));
-								take.wave_partition = wave->partition().guid();
-								c.takes.push_back(std::move(take));
-							}
-						}
-					}
-					t.clips.push_back(std::move(c));
-				}
-				d.tracks.push_back(std::move(t));
-			}
-			dialog_of.emplace(g.guid(), static_cast<int32_t>(out.dialogs.size()));
-			out.dialogs.push_back(std::move(d));
-		}
-	}
 	std::unordered_map<Guid, int32_t, GuidHash> group_of;
 	for (const EbxInstance &g : part->instances_of("VoiceOverGroup")) {
 		group_of.emplace(g.guid(), static_cast<int32_t>(out.groups.size()));
@@ -663,6 +613,77 @@ Result<VoAsset> read_vo_logic_asset(const EbxResolver &p_db, std::string_view p_
 	AssetReader reader{ p_db, root, {}, out.nodes, {}, {} };
 	reader.gather();
 	reader.parse();
+	// WHY: track Source connections resolve to node indexes, so dialog groups are read after the node table exists.
+	for (const EbxInstance &g : part->instances_of("VoiceOverDialogGroup")) {
+		VoDialogGroup d;
+		if (const std::optional<EbxInstance> patch = p_db.follow(g.data(), "Sound")) {
+			if (patch->is_a("SoundPatchAsset")) {
+				Result<SoundPatchInfo> info = read_sound_patch_info(p_db, *patch);
+				if (info) {
+					d.patch_info = *info;
+				}
+			}
+			d.patch = d.patch_info.name.empty() ? std::string(p_db.name_of(patch->partition().guid()).value_or("")) : d.patch_info.name;
+		}
+		for (const EbxInstance &tr : p_db.follow_all(g.data(), "Tracks")) {
+			VoDialogTrack t;
+			if (const std::optional<EbxInstance> qg = p_db.follow(tr.data(), "QueueGroup")) {
+				t.has_queue_group = true;
+				t.queue_group = string_field(qg->data(), "Name");
+			}
+			if (const std::optional<VoValueConn> src = reader.read_conn(tr, "Source")) {
+				t.has_source = true;
+				t.source = *src;
+			}
+			const std::optional<EbxValue> take_control = tr.get("TakeControl");
+			const std::optional<EbxRef> take_control_ref = take_control ? take_control->as_ref() : std::nullopt;
+			t.has_take_control = take_control_ref && !take_control_ref->is_null();
+			const OptionalEbxArray mapping = tr.get("TakeIndexMapping") ? tr.get("TakeIndexMapping")->as_array() : OptionalEbxArray();
+			if (mapping) {
+				for (const EbxValue mv : *mapping) {
+					t.take_index_mapping.push_back(static_cast<int32_t>(mv.as_i64().value_or(0)));
+				}
+			}
+			const std::optional<std::string_view> switching = enum_field(tr.data(), "TakeSwitching");
+			t.take_switching = switching ? std::string(*switching) : std::string();
+			t.take_switching_on_resume = tr.get("TakeSwitchingOnResume") && tr.get("TakeSwitchingOnResume")->as_bool().value_or(false);
+			t.parent_track_index = tr.get("ParentTrackIndex") ? static_cast<int32_t>(tr.get("ParentTrackIndex")->as_i64().value_or(0)) : 0;
+			const std::optional<EbxValue> sampler_value = tr.get("SamplerNode");
+			const std::optional<EbxValue> output_value = tr.get("Output");
+			const std::optional<EbxRef> sampler_ref = sampler_value ? sampler_value->as_ref() : std::nullopt;
+			const std::optional<EbxRef> output_ref = output_value ? output_value->as_ref() : std::nullopt;
+			t.has_sampler_node = sampler_ref && !sampler_ref->is_null();
+			t.has_output = output_ref && !output_ref->is_null();
+			for (const EbxInstance &cl : p_db.follow_all(tr.data(), "Clips")) {
+				VoDialogClip c;
+				c.offset = cl.get("Offset") ? cl.get("Offset")->as_f32().value_or(0.0f) : 0.0f;
+				c.sequence_index = cl.get("SequenceIndex") ? static_cast<int32_t>(cl.get("SequenceIndex")->as_i64().value_or(0)) : 0;
+				const std::optional<EbxValue> takes = cl.get("Takes");
+				const OptionalEbxArray arr = takes ? takes->as_array() : OptionalEbxArray();
+				if (arr) {
+					for (const EbxValue tv : *arr) {
+						const std::optional<EbxStruct> ts = tv.as_struct();
+						if (!ts) {
+							continue;
+						}
+						const std::optional<EbxValue> wv = ts->get("Wave");
+						const std::optional<EbxRef> wr = wv ? wv->as_ref() : std::nullopt;
+						const std::optional<EbxInstance> wave = wr ? p_db.resolve(cl.partition(), *wr) : std::nullopt;
+						if (wave) {
+							VoDialogTake take;
+							take.wave = std::string(p_db.name_of(wave->partition().guid()).value_or(""));
+							take.wave_partition = wave->partition().guid();
+							c.takes.push_back(std::move(take));
+						}
+					}
+				}
+				t.clips.push_back(std::move(c));
+			}
+			d.tracks.push_back(std::move(t));
+		}
+		dialog_of.emplace(g.guid(), static_cast<int32_t>(out.dialogs.size()));
+		out.dialogs.push_back(std::move(d));
+	}
 	for (size_t k = 0; k < reader.instances.size(); ++k) {
 		const EbxInstance &inst = reader.instances[k];
 		VoNode &n = out.nodes[k];
@@ -712,6 +733,62 @@ Result<VoAsset> read_vo_logic_asset(const EbxResolver &p_db, std::string_view p_
 		}
 		++flow_index;
 	}
+	return out;
+}
+
+namespace {
+
+void append_labels(std::vector<std::string> &r_out, const std::vector<std::string> &p_labels) {
+	for (const std::string &label : p_labels) {
+		if (!label.empty() && std::find(r_out.begin(), r_out.end(), label) == r_out.end()) {
+			r_out.push_back(label);
+		}
+	}
+}
+
+void read_label_field(const EbxResolver &p_db, const EbxInstance &p_owner, std::string_view p_field, std::vector<std::string> &r_out) {
+	for (const EbxInstance &label : p_db.follow_all(p_owner.data(), p_field)) {
+		const std::string name = string_field(label.data(), "Name");
+		if (!name.empty() && std::find(r_out.begin(), r_out.end(), name) == r_out.end()) {
+			r_out.push_back(name);
+		}
+	}
+}
+
+}
+
+std::vector<std::string> read_voice_over_labels(const EbxResolver &p_db, const EbxInstance &p_owner) {
+	std::vector<std::string> out;
+	if (const std::optional<EbxInstance> info = p_db.follow(p_owner.data(), "VoiceOverInfo")) {
+		read_label_field(p_db, *info, "Labels", out);
+	}
+	read_label_field(p_db, p_owner, "VoiceOverLabels", out);
+	return out;
+}
+
+std::vector<std::string> read_partition_voice_over_labels(const EbxResolver &p_db, std::string_view p_partition_name) {
+	if (p_partition_name.empty()) {
+		return {};
+	}
+	const EbxPartition *part = p_db.partition_by_name(p_partition_name);
+	if (part == nullptr) {
+		return {};
+	}
+	std::vector<std::string> out;
+	const EbxInstance primary = part->primary();
+	append_labels(out, read_voice_over_labels(p_db, primary));
+	if (const std::optional<EbxInstance> object = p_db.follow(primary.data(), "Object")) {
+		append_labels(out, read_voice_over_labels(p_db, *object));
+	}
+	return out;
+}
+
+std::vector<std::string> read_soldier_voice_over_labels(const EbxResolver &p_db, std::string_view p_soldier_partition,
+		std::string_view p_spawn_template_partition, std::string_view p_kit_partition) {
+	std::vector<std::string> out;
+	append_labels(out, read_partition_voice_over_labels(p_db, p_soldier_partition));
+	append_labels(out, read_partition_voice_over_labels(p_db, p_spawn_template_partition));
+	append_labels(out, read_partition_voice_over_labels(p_db, p_kit_partition));
 	return out;
 }
 

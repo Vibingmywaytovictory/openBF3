@@ -68,21 +68,31 @@ struct VoDialogClip {
 	std::vector<VoDialogTake> takes;
 };
 
+struct VoValueConn {
+	int32_t node = -1;
+	VoOutputRole role = VoOutputRole::Primary;
+};
+
 struct VoDialogTrack {
 	bool has_queue_group = false;
 	std::string queue_group;
 	std::vector<VoDialogClip> clips;
+	bool has_source = false;
+	VoValueConn source;
+	bool has_take_control = false;
+	std::string take_control;
+	std::vector<int32_t> take_index_mapping;
+	std::string take_switching;
+	bool take_switching_on_resume = false;
+	int32_t parent_track_index = 0;
+	bool has_sampler_node = false;
+	bool has_output = false;
 };
 
 struct VoDialogGroup {
 	std::string patch;
 	SoundPatchInfo patch_info;
 	std::vector<VoDialogTrack> tracks;
-};
-
-struct VoValueConn {
-	int32_t node = -1;
-	VoOutputRole role = VoOutputRole::Primary;
 };
 
 struct VoValueRedirect {
@@ -159,5 +169,11 @@ struct VoSystem {
 // SOURCE: notes R22-SS-vo Q1 Rule 1.1/1.5 and the checker-corrected dialog patch and track data.
 Result<VoSystem> read_vo_system(const EbxResolver &p_db);
 Result<VoAsset> read_vo_logic_asset(const EbxResolver &p_db, std::string_view p_partition_name);
+// SOURCE: notes R3-D7 Rule B and R22-SS-vo Q1 (EntityVoiceOverInfo.Labels on entity data, VoiceOverLabels lists).
+// INFERRED: the linked spawn-template and kit lists are identified by their unique field layout. Settle: a naming note.
+std::vector<std::string> read_voice_over_labels(const EbxResolver &p_db, const EbxInstance &p_owner);
+std::vector<std::string> read_partition_voice_over_labels(const EbxResolver &p_db, std::string_view p_partition_name);
+std::vector<std::string> read_soldier_voice_over_labels(const EbxResolver &p_db, std::string_view p_soldier_partition,
+		std::string_view p_spawn_template_partition, std::string_view p_kit_partition);
 
 }

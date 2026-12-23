@@ -123,6 +123,22 @@ std::string upper(std::string_view p_text) {
 	return out;
 }
 
+uint32_t wave_param_for(const ca::SoundPatchInfo &p_info, const std::string &p_patch) {
+	const auto has = [&](uint32_t p_hash) {
+		return std::find(p_info.public_parameters.begin(), p_info.public_parameters.end(), p_hash) !=
+				p_info.public_parameters.end();
+	};
+	if (has(kWaveParamRadio)) {
+		return kWaveParamRadio;
+	}
+	if (has(kWaveParamTalk)) {
+		return kWaveParamTalk;
+	}
+	// INFERRED: synthetic or unread patch info falls back to the patch path's radio word; retail patches carry the hash.
+	// Settle: patch info read for every synthetic test patch.
+	return p_patch.find("radio") != std::string::npos ? kWaveParamRadio : kWaveParamTalk;
+}
+
 }
 
 int VoiceOverContext::add_object(VoObject p_object) {
@@ -133,6 +149,104 @@ int VoiceOverContext::add_object(VoObject p_object) {
 void VoiceOverContext::reset_objects() {
 	objects.clear();
 	local_player_object = -1;
+}
+
+int VoiceOverContext::set_actor(int p_object, const VoActorState &p_actor) {
+	if (p_object < 0 || size_t(p_object) >= objects.size()) {
+		VoObject fresh;
+		fresh.kind = "Person";
+		objects.push_back(std::move(fresh));
+		p_object = static_cast<int>(objects.size() - 1);
+	}
+	const auto ensure = [&](int p_id, std::string_view p_kind) {
+		if (p_id >= 0 && size_t(p_id) < objects.size()) {
+			return p_id;
+		}
+		VoObject child;
+		child.kind = std::string(p_kind);
+		objects.push_back(std::move(child));
+		return static_cast<int>(objects.size() - 1);
+	};
+	const int old_weapon = objects[size_t(p_object)].weapon_object;
+	const int old_vehicle = objects[size_t(p_object)].vehicle_object;
+	const int weapon_id = p_actor.has_weapon ? ensure(old_weapon, "Weapon") : old_weapon;
+	const int vehicle_id = p_actor.has_vehicle ? ensure(old_vehicle, "Vehicle") : old_vehicle;
+	VoObject &obj = objects[size_t(p_object)];
+	obj.kind = "Person";
+	obj.labels = p_actor.labels;
+	obj.weapon_object = weapon_id;
+	obj.vehicle_object = vehicle_id;
+	obj.fields.clear();
+	VoValue value;
+	value.type = ca::VoValueType::Int;
+	value.i = p_actor.team;
+	obj.fields["TeamId"] = value;
+	value.i = p_actor.faction;
+	obj.fields["FactionId"] = value;
+	if (p_actor.has_position) {
+		VoValue pos;
+		pos.type = ca::VoValueType::Vector;
+		pos.v = std::array<float, 4>{ p_actor.position[0], p_actor.position[1], p_actor.position[2], 0.0f };
+		obj.fields["Position"] = pos;
+	}
+	if (p_actor.has_squad) {
+		value.type = ca::VoValueType::Int;
+		value.i = p_actor.squad;
+		obj.fields["Squad"] = value;
+		VoValue leader;
+		leader.type = ca::VoValueType::Bool;
+		leader.b = p_actor.squad_leader;
+		obj.fields["SquadLeader"] = leader;
+	}
+	if (p_actor.has_health) {
+		VoValue health;
+		health.type = ca::VoValueType::Float;
+		health.f = p_actor.health;
+		obj.fields["Health"] = health;
+	}
+	if (weapon_id >= 0) {
+		VoObject &weapon = objects[size_t(weapon_id)];
+		weapon.kind = "Weapon";
+		weapon.labels = p_actor.weapon_labels;
+		weapon.fields.clear();
+		if (p_actor.has_ammo) {
+			VoValue ammo;
+			ammo.type = ca::VoValueType::Int;
+			ammo.i = p_actor.ammo;
+			weapon.fields["Ammo"] = ammo;
+		}
+	}
+	if (p_actor.has_weapon && weapon_id >= 0) {
+		VoValue weapon_ref;
+		weapon_ref.type = ca::VoValueType::Object;
+		weapon_ref.object = weapon_id;
+		obj.fields["CurrentWeapon"] = weapon_ref;
+	}
+	if (vehicle_id >= 0) {
+		VoObject &vehicle = objects[size_t(vehicle_id)];
+		vehicle.kind = "Vehicle";
+		vehicle.labels = p_actor.vehicle_labels;
+		vehicle.fields.clear();
+		if (p_actor.has_position) {
+			VoValue pos;
+			pos.type = ca::VoValueType::Vector;
+			pos.v = std::array<float, 4>{ p_actor.position[0], p_actor.position[1], p_actor.position[2], 0.0f };
+			vehicle.fields["Position"] = pos;
+		}
+		if (p_actor.has_health) {
+			VoValue health;
+			health.type = ca::VoValueType::Float;
+			health.f = p_actor.health;
+			vehicle.fields["Health"] = health;
+		}
+	}
+	if (p_actor.has_vehicle && vehicle_id >= 0) {
+		VoValue vehicle_ref;
+		vehicle_ref.type = ca::VoValueType::Object;
+		vehicle_ref.object = vehicle_id;
+		obj.fields["Vehicle"] = vehicle_ref;
+	}
+	return p_object;
 }
 
 const ca::VoEventDef *VoiceOverManager::find_event(uint32_t p_event_hash) const {
@@ -641,6 +755,8 @@ void VoiceOverManager::visit(int32_t p_asset, int32_t p_flow, int32_t p_node, co
 			it.record = p_record;
 			it.sequence = next_item_sequence();
 			it.params = p_params;
+			it.track_count = std::max(0, node.track_count);
+			it.last_sequence_index = std::max(0, node.last_sequence_index);
 			if (!node.groups.empty()) {
 				it.dialog = node.groups[0];
 				const ca::VoDialogGroup &dg = asset.dialogs[size_t(it.dialog)];
@@ -649,14 +765,25 @@ void VoiceOverManager::visit(int32_t p_asset, int32_t p_flow, int32_t p_node, co
 				} else {
 					it.queue_group = default_group_for(dg.patch);
 				}
+				if (!dg.tracks.empty() && dg.tracks[0].has_source) {
+					VoValue voice;
+					if (eval_conn(p_asset, dg.tracks[0].source, p_params, voice, p_depth + 1) &&
+							voice.type == ca::VoValueType::Object && voice.object >= 0) {
+						it.source = voice.object;
+					}
+				}
 			} else {
 				it.queue_group = default_group_for(std::string());
 			}
-			for (const auto &[name, value] : p_params.values) {
-				(void)name;
-				if (value.type == ca::VoValueType::Object && value.object >= 0) {
-					it.source = value.object;
-					break;
+			if (it.source < 0) {
+				// INFERRED: a null track Source falls back to the first object event parameter as the speaking source.
+				// Settle: the source value rule.
+				for (const auto &[name, value] : p_params.values) {
+					(void)name;
+					if (value.type == ca::VoValueType::Object && value.object >= 0) {
+						it.source = value.object;
+						break;
+					}
 				}
 			}
 			items_.push_back(std::move(it));
@@ -755,17 +882,29 @@ int interrupt_against(const VoiceOverManager &, int p_new_priority, ca::VoInterr
 
 }
 
+void VoiceOverManager::release_item_lines(Item &r_item) {
+	if (playback_ != nullptr) {
+		for (Item::Line &line : r_item.lines) {
+			if (line.playback != 0) {
+				playback_->release(line.playback);
+				line.playback = 0;
+			}
+		}
+		if (r_item.playback != 0) {
+			playback_->release(r_item.playback);
+		}
+	}
+	r_item.playback = 0;
+}
+
 void VoiceOverManager::interrupt_item(std::size_t p_index) {
 	if (p_index >= items_.size() || items_[p_index].state != 2) {
 		return;
 	}
 	const Item copy = items_[p_index];
+	release_item_lines(items_[p_index]);
 	items_[p_index].state = 4;
-	items_[p_index].playback = 0;
 	++stats_.items_interrupted;
-	if (playback_ != nullptr && copy.playback != 0) {
-		playback_->release(copy.playback);
-	}
 	const ca::VoAsset &asset = assets_[size_t(copy.asset)];
 	const ca::VoNode &node = asset.nodes[size_t(copy.node)];
 	visit_rels(copy.asset, copy.flow, node.finished_rel, node.flow_mode, copy.params, copy.record, 0);
@@ -773,13 +912,11 @@ void VoiceOverManager::interrupt_item(std::size_t p_index) {
 
 void VoiceOverManager::finish_item(Item &r_item, bool p_interrupted) {
 	const Item copy = r_item;
+	release_item_lines(r_item);
 	r_item.state = 4;
-	r_item.playback = 0;
 	++stats_.items_finished;
-	if (!p_interrupted) {
-		if (playback_ != nullptr && copy.playback != 0) {
-			playback_->release(copy.playback);
-		}
+	if (p_interrupted) {
+		++stats_.items_interrupted;
 	}
 	const ca::VoAsset &asset = assets_[size_t(copy.asset)];
 	const ca::VoNode &node = asset.nodes[size_t(copy.node)];
@@ -788,12 +925,61 @@ void VoiceOverManager::finish_item(Item &r_item, bool p_interrupted) {
 
 void VoiceOverManager::drop_item(Item &r_item, bool p_expired) {
 	const Item copy = r_item;
+	release_item_lines(r_item);
 	r_item.state = 1;
 	++stats_.items_dropped;
 	(void)p_expired;
 	const ca::VoAsset &asset = assets_[size_t(copy.asset)];
 	const ca::VoNode &node = asset.nodes[size_t(copy.node)];
 	visit_rels(copy.asset, copy.flow, node.blocked_rel, node.flow_mode, copy.params, copy.record, 0);
+}
+
+bool VoiceOverManager::step_done(const Item &p_item, int p_step) const {
+	for (const Item::Line &line : p_item.lines) {
+		if (line.sequence == p_step && !line.finished) {
+			return false;
+		}
+	}
+	return true;
+}
+
+void VoiceOverManager::start_step(Item &r_item) {
+	for (Item::Line &line : r_item.lines) {
+		if (line.started || line.sequence != r_item.current_step) {
+			continue;
+		}
+		line.started = true;
+		r_item.started = true;
+		if (r_item.request.patch.empty()) {
+			r_item.request = line.request;
+		}
+		started_requests_.push_back(line.request);
+		if (r_item.record != 0) {
+			record_requests_[r_item.record] = line.request;
+		}
+		if (playback_ != nullptr) {
+			line.playback = playback_->start(line.request);
+			++stats_.lines_started;
+		}
+	}
+}
+
+void VoiceOverManager::advance_item(Item &r_item) {
+	for (int guard = 0; guard <= r_item.last_sequence_index + 1; ++guard) {
+		if (r_item.current_step > r_item.last_sequence_index) {
+			finish_item(r_item, false);
+			return;
+		}
+		if (!step_done(r_item, r_item.current_step)) {
+			return;
+		}
+		++r_item.current_step;
+		if (r_item.current_step > r_item.last_sequence_index) {
+			finish_item(r_item, false);
+			return;
+		}
+		start_step(r_item);
+	}
 }
 
 void VoiceOverManager::start_item(std::size_t p_index) {
@@ -804,58 +990,67 @@ void VoiceOverManager::start_item(std::size_t p_index) {
 	if (!node.groups.empty()) {
 		dialog = node.groups.size() > 1 ? node.groups[size_t(draw_index(static_cast<int>(node.groups.size())))] : node.groups[0];
 	}
-	VoPlaybackRequest req;
-	req.queue_priority = it.priority;
+	it.dialog = dialog;
+	it.state = 2;
+	it.current_step = 0;
+	it.started = false;
+	it.lines.clear();
+	it.request = VoPlaybackRequest{};
+	it.request.queue_priority = it.priority;
+	it.request.queue_group = it.queue_group;
+	++stats_.items_started;
 	if (dialog >= 0 && size_t(dialog) < asset.dialogs.size()) {
 		const ca::VoDialogGroup &dg = asset.dialogs[size_t(dialog)];
-		req.patch = dg.patch;
-		if (dg.patch.find("radio") != std::string::npos) {
-			req.wave_param_hash = kWaveParamRadio;
-		} else {
-			req.wave_param_hash = kWaveParamTalk;
-		}
-		if (!dg.tracks.empty()) {
-			const ca::VoDialogTrack &track = dg.tracks[0];
-			if (track.has_queue_group) {
-				req.queue_group = track.queue_group;
-			} else {
-				req.queue_group = default_group_for(dg.patch);
-			}
-			const ca::VoDialogClip *clip = nullptr;
-			for (const ca::VoDialogClip &c : track.clips) {
-				if (c.sequence_index == 0) {
-					clip = &c;
-					break;
+		it.request.patch = dg.patch;
+		it.request.wave_param_hash = wave_param_for(dg.patch_info, dg.patch);
+		const int slots = std::min(it.track_count, static_cast<int>(dg.tracks.size()));
+		for (int slot = 0; slot < slots; ++slot) {
+			const ca::VoDialogTrack &track = dg.tracks[size_t(slot)];
+			int source_object = it.source;
+			bool has_source = false;
+			if (track.has_source) {
+				VoValue voice;
+				if (eval_conn(it.asset, track.source, it.params, voice, 0) && voice.type == ca::VoValueType::Object &&
+						voice.object >= 0) {
+					source_object = voice.object;
+					has_source = true;
 				}
 			}
-			if (clip == nullptr && !track.clips.empty()) {
-				clip = &track.clips[0];
-			}
-			if (clip != nullptr) {
-				req.offset = clip->offset;
-				if (!clip->takes.empty()) {
+			for (size_t ci = 0; ci < track.clips.size(); ++ci) {
+				const ca::VoDialogClip &clip = track.clips[ci];
+				if (clip.sequence_index < 0 || clip.sequence_index > it.last_sequence_index) {
+					continue;
+				}
+				Item::Line line;
+				line.track = slot;
+				line.clip = static_cast<int>(ci);
+				line.sequence = clip.sequence_index;
+				VoPlaybackRequest &req = line.request;
+				req.patch = dg.patch;
+				req.wave_param_hash = wave_param_for(dg.patch_info, dg.patch);
+				req.queue_priority = it.priority;
+				req.queue_group = track.has_queue_group ? track.queue_group : default_group_for(dg.patch);
+				req.offset = clip.offset;
+				req.track_index = slot;
+				req.sequence_index = clip.sequence_index;
+				req.take_count = static_cast<int32_t>(clip.takes.size());
+				req.take_index = 0;
+				req.source_object = source_object;
+				req.has_source = has_source;
+				if (!clip.takes.empty()) {
 					// INFERRED: the take is the clip's first; all shipped MP clips carry one take. Settle: multi-take selection.
-					req.wave_partition = clip->takes[0].wave_partition;
-					req.wave = clip->takes[0].wave;
+					req.wave_partition = clip.takes[0].wave_partition;
+					req.wave = clip.takes[0].wave;
 				}
+				it.lines.push_back(std::move(line));
 			}
 		}
+		if (it.request.patch.empty() && !it.lines.empty()) {
+			it.request = it.lines.front().request;
+		}
 	}
-	it.dialog = dialog;
-	it.queue_group = req.queue_group;
-	it.request = req;
-	it.state = 2;
-	++stats_.items_started;
-	started_requests_.push_back(req);
-	if (it.record != 0) {
-		record_requests_[it.record] = req;
-	}
-	if (playback_ != nullptr) {
-		it.playback = playback_->start(req);
-		++stats_.lines_started;
-	} else {
-		it.playback = 0;
-	}
+	start_step(it);
+	advance_item(it);
 }
 
 void VoiceOverManager::process_queue() {
@@ -1037,10 +1232,7 @@ void VoiceOverManager::cancel_handle(uint64_t p_handle) {
 			item.state = 1;
 			++stats_.items_dropped;
 		} else if (item.state == 2) {
-			if (playback_ != nullptr && item.playback != 0) {
-				playback_->release(item.playback);
-			}
-			item.playback = 0;
+			release_item_lines(item);
 			item.state = 4;
 			++stats_.items_interrupted;
 		}
@@ -1063,10 +1255,7 @@ void VoiceOverManager::release_handle(uint64_t p_handle) {
 			item.state = 1;
 			++stats_.items_dropped;
 		} else if (item.state == 2) {
-			if (playback_ != nullptr && item.playback != 0) {
-				playback_->release(item.playback);
-			}
-			item.playback = 0;
+			release_item_lines(item);
 			item.state = 4;
 			++stats_.items_interrupted;
 		}
@@ -1115,19 +1304,33 @@ void VoiceOverManager::update(double p_dt) {
 		if (idx >= items_.size() || items_[idx].state != 2) {
 			continue;
 		}
+		const double remaining = items_[idx].relevancy - (context_.now - items_[idx].queued_at);
+		if (!items_[idx].started && remaining <= 0.0) {
+			// INFERRED: relevancy expiry marks and drops an item only before its first step line starts (notes R3-D7).
+			// Settle: the exact queue consequence of the expired flag.
+			drop_item(items_[idx], true);
+			continue;
+		}
 		if (playback_ == nullptr) {
 			continue;
 		}
-		const uint64_t handle = items_[idx].playback;
-		const VoPlaybackState st = playback_->poll(handle);
-		if (st.value_hash != 0 && items_[idx].record != 0) {
-			const auto rec = records_.find(items_[idx].record);
-			if (rec != records_.end()) {
-				rec->second.value = st.value_hash;
+		for (Item::Line &line : items_[idx].lines) {
+			if (!line.started || line.finished) {
+				continue;
+			}
+			const VoPlaybackState st = playback_->poll(line.playback);
+			if (st.value_hash != 0 && items_[idx].record != 0) {
+				const auto rec = records_.find(items_[idx].record);
+				if (rec != records_.end()) {
+					rec->second.value = st.value_hash;
+				}
+			}
+			if (!st.present || st.state == 4) {
+				line.finished = true;
 			}
 		}
-		if (!st.present || st.state == 4) {
-			finish_item(items_[idx], false);
+		if (idx < items_.size() && items_[idx].state == 2) {
+			advance_item(items_[idx]);
 		}
 	}
 	prune_items();
@@ -1222,6 +1425,10 @@ void VoiceOverEventRuntime::fire_now(Entity &r_entity) {
 				VoValue v;
 				v.type = ca::VoValueType::Object;
 				v.object = manager_->context().local_player_object;
+				const auto it = r_entity.bound.values.find(p.name);
+				if (it != r_entity.bound.values.end() && it->second.type == ca::VoValueType::Object) {
+					v = it->second;
+				}
 				params.values[p.name] = v;
 			} else {
 				VoValue v = default_for(p.type);
@@ -1251,6 +1458,9 @@ void VoiceOverEventRuntime::fire_now(Entity &r_entity) {
 }
 
 void VoiceOverEventRuntime::start_path(Entity &r_entity, const VoEventParams *p_objects) {
+	// INFERRED: object-typed event parameters take the object the logic event carried under the same name; unbound
+	// ones keep the local player fallback (notes R22-SS-vo Rules 1.2/1.3). Settle: logic event object payloads.
+	r_entity.bound = p_objects != nullptr ? *p_objects : VoEventParams{};
 	const auto bind_slot = [&](const std::string &param, std::optional<VoValue> &r_slot) {
 		r_slot.reset();
 		if (p_objects == nullptr || param.empty()) {

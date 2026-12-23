@@ -35,10 +35,53 @@ struct VoObject {
 	std::vector<std::string> labels;
 	std::map<std::string, VoValue, std::less<>> fields;
 	int source = -1;
+	int weapon_object = -1;
+	int vehicle_object = -1;
 };
 
 struct VoEventParams {
 	std::map<std::string, VoValue, std::less<>> values;
+};
+
+// SOURCE: notes R3-D7 Rule B and the R22-SS-vo Q1 vo_system fields (Person.Position, TeamId, Vehicle,
+// CurrentWeapon, Weapon.Ammo, Squad, SquadLeader, Health, plus the EBX label lists).
+struct VoActor {
+	int32_t slot = -1;
+	int32_t team = 0;
+	int32_t faction = 0;
+	std::string soldier_asset = "characters/soldiers/mpsoldier";
+	std::string spawn_template_asset;
+	std::string kit_asset;
+	std::string vehicle_asset;
+	std::string weapon_asset;
+	bool has_position = false;
+	std::array<float, 3> position{};
+	bool has_ammo = false;
+	int32_t ammo = 0;
+	bool has_squad = false;
+	int32_t squad = 0;
+	bool squad_leader = false;
+	bool has_health = false;
+	float health = 0.0f;
+};
+
+struct VoActorState {
+	int32_t team = 0;
+	int32_t faction = 0;
+	std::vector<std::string> labels;
+	std::vector<std::string> weapon_labels;
+	std::vector<std::string> vehicle_labels;
+	bool has_position = false;
+	std::array<float, 3> position{};
+	bool has_weapon = false;
+	bool has_ammo = false;
+	int32_t ammo = 0;
+	bool has_vehicle = false;
+	bool has_squad = false;
+	int32_t squad = 0;
+	bool squad_leader = false;
+	bool has_health = false;
+	float health = 0.0f;
 };
 
 struct VoiceOverContext {
@@ -50,6 +93,7 @@ struct VoiceOverContext {
 	std::vector<VoObject> objects;
 
 	int add_object(VoObject p_object);
+	int set_actor(int p_object, const VoActorState &p_actor);
 	void reset_objects();
 };
 
@@ -61,6 +105,12 @@ struct VoPlaybackRequest {
 	float offset = 0.0f;
 	std::string queue_group;
 	int32_t queue_priority = 0;
+	int32_t track_index = 0;
+	int32_t sequence_index = 0;
+	int32_t take_index = 0;
+	int32_t take_count = 0;
+	int32_t source_object = -1;
+	bool has_source = false;
 };
 
 struct VoPlaybackState {
@@ -152,6 +202,20 @@ private:
 		int source = -1;
 		int dialog = -1;
 		std::string queue_group;
+		int track_count = 1;
+		int last_sequence_index = 0;
+		int current_step = 0;
+		bool started = false;
+		struct Line {
+			int track = 0;
+			int clip = 0;
+			int sequence = 0;
+			uint64_t playback = 0;
+			bool started = false;
+			bool finished = false;
+			VoPlaybackRequest request;
+		};
+		std::vector<Line> lines;
 	};
 	// INFERRED: poll states are pending/held 1, playing 3, done 2 and missing 4; the entity releases done, clears
 	// missing, waits on pending/playing. Settle: engine VO record states (notes R22-SS-vo Rule 1.2 b).
@@ -187,6 +251,10 @@ private:
 	void stamp_interval(const std::string &p_name);
 	void process_queue();
 	void start_item(std::size_t p_index);
+	void start_step(Item &r_item);
+	bool step_done(const Item &p_item, int p_step) const;
+	void advance_item(Item &r_item);
+	void release_item_lines(Item &r_item);
 	void finish_item(Item &r_item, bool p_interrupted);
 	void drop_item(Item &r_item, bool p_expired);
 	void interrupt_item(std::size_t p_index);
@@ -264,6 +332,7 @@ private:
 		float finished_delay_left = 0.0f;
 		std::optional<VoValue> event_player;
 		std::optional<VoValue> extra_event_player;
+		VoEventParams bound;
 		bool active = false;
 		bool remove_queued = false;
 	};

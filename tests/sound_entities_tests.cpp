@@ -1370,6 +1370,330 @@ TEST_SUITE("audio-vo-unit") {
 		rig.entities.event(19, static_cast<uint32_t>(host_ns::kVoEventTrigger));
 		CHECK(rig.playback.starts.size() == 4101);
 	}
+
+	TEST_CASE("VO manager: Info Position, CurrentWeapon, Ammo, Distance and weapon Label conditions with actor fields") {
+		ca::VoSystem sys = make_system();
+		FakeVoPlayback playback;
+		host_ns::VoiceOverManager manager;
+		ca::VoAsset a;
+		a.name = "fields";
+		a.events = one_event("Fields");
+		const int d_yes = add_dialog(a, "sound/vo/vo_talk_mp", "yes");
+		ca::VoNode ev;
+		ev.kind = ca::VoNodeKind::Event;
+		ev.event = 0;
+		a.nodes.push_back(ev);
+		a.nodes.push_back(make_conversation(d_yes));
+		a.nodes[0].rel_true = { 1 };
+		const auto add_node = [&](ca::VoNode p_node) {
+			a.nodes.push_back(std::move(p_node));
+			return static_cast<int>(a.nodes.size() - 1);
+		};
+		ca::VoNode var_soldier;
+		var_soldier.kind = ca::VoNodeKind::Variable;
+		var_soldier.field = "Soldier";
+		var_soldier.value_type = ca::VoValueType::Object;
+		const int soldier = add_node(var_soldier);
+		ca::VoNode info_weapon;
+		info_weapon.kind = ca::VoNodeKind::Info;
+		info_weapon.field = "CurrentWeapon";
+		info_weapon.value_type = ca::VoValueType::Object;
+		info_weapon.a = ca::VoValueConn{ soldier, ca::VoOutputRole::Primary };
+		const int weapon = add_node(info_weapon);
+		ca::VoNode info_ammo;
+		info_ammo.kind = ca::VoNodeKind::Info;
+		info_ammo.field = "Ammo";
+		info_ammo.value_type = ca::VoValueType::Int;
+		info_ammo.a = ca::VoValueConn{ weapon, ca::VoOutputRole::Primary };
+		const int ammo = add_node(info_ammo);
+		ca::VoNode zero;
+		zero.kind = ca::VoNodeKind::Constant;
+		zero.value_type = ca::VoValueType::Int;
+		zero.int_value = 0;
+		const int c_zero = add_node(zero);
+		ca::VoNode ammo_eq;
+		ammo_eq.kind = ca::VoNodeKind::Compare;
+		ammo_eq.op = ca::VoCompareOp::Equals;
+		ammo_eq.a = ca::VoValueConn{ ammo, ca::VoOutputRole::Primary };
+		ammo_eq.b = ca::VoValueConn{ c_zero, ca::VoOutputRole::Primary };
+		const int cmp_ammo = add_node(ammo_eq);
+		ca::VoNode global_local;
+		global_local.kind = ca::VoNodeKind::Global;
+		global_local.field = "LocalPlayer";
+		global_local.object_name = "GameState";
+		global_local.value_type = ca::VoValueType::Object;
+		const int local = add_node(global_local);
+		ca::VoNode info_local_pos;
+		info_local_pos.kind = ca::VoNodeKind::Info;
+		info_local_pos.field = "Position";
+		info_local_pos.value_type = ca::VoValueType::Vector;
+		info_local_pos.a = ca::VoValueConn{ local, ca::VoOutputRole::Primary };
+		const int local_pos = add_node(info_local_pos);
+		ca::VoNode info_speaker_pos = info_local_pos;
+		info_speaker_pos.a = ca::VoValueConn{ soldier, ca::VoOutputRole::Primary };
+		const int speaker_pos = add_node(info_speaker_pos);
+		ca::VoNode ten;
+		ten.kind = ca::VoNodeKind::Constant;
+		ten.value_type = ca::VoValueType::Float;
+		ten.float_value = 10.0;
+		const int c_ten = add_node(ten);
+		ca::VoNode dist;
+		dist.kind = ca::VoNodeKind::Distance;
+		dist.op = ca::VoCompareOp::Less;
+		dist.a = ca::VoValueConn{ local_pos, ca::VoOutputRole::Primary };
+		dist.b = ca::VoValueConn{ speaker_pos, ca::VoOutputRole::Primary };
+		dist.threshold = ca::VoValueConn{ c_ten, ca::VoOutputRole::Primary };
+		const int distance = add_node(dist);
+		ca::VoNode label;
+		label.kind = ca::VoNodeKind::Label;
+		label.source_mode = ca::VoLabelSourceMode::Combined;
+		label.wanted_labels = { "AssaultRifle" };
+		label.wanted_mode = ca::VoLabelCompareMode::Any;
+		label.unwanted_mode = ca::VoLabelCompareMode::Any;
+		label.sources.push_back(ca::VoValueConn{ weapon, ca::VoOutputRole::Primary });
+		const int weapon_label = add_node(label);
+		a.nodes[1].conditions = { ca::VoValueConn{ cmp_ammo, ca::VoOutputRole::True },
+			ca::VoValueConn{ distance, ca::VoOutputRole::True }, ca::VoValueConn{ weapon_label, ca::VoOutputRole::True } };
+		ca::VoAsset::Flow f;
+		f.name = "Fields";
+		f.roots = { 0 };
+		a.flows.push_back(f);
+		manager.init(sys, { a }, &playback);
+		host_ns::VoiceOverContext &ctx = manager.context();
+		host_ns::VoActorState local_state;
+		local_state.team = 1;
+		local_state.faction = 1;
+		local_state.labels = { "Soldier", "US", "Assault" };
+		local_state.has_position = true;
+		local_state.position = { 0.0f, 0.0f, 0.0f };
+		local_state.has_weapon = true;
+		local_state.weapon_labels = { "AssaultRifle" };
+		local_state.has_ammo = true;
+		local_state.ammo = 5;
+		ctx.team_id = 1;
+		ctx.faction_id = 1;
+		ctx.local_player_object = ctx.set_actor(-1, local_state);
+		host_ns::VoActorState speaker = local_state;
+		speaker.team = 2;
+		speaker.faction = 2;
+		speaker.labels = { "Soldier", "RU", "Assault" };
+		speaker.position = { 5.0f, 0.0f, 0.0f };
+		speaker.ammo = 0;
+		const int speaker_id = ctx.set_actor(-1, speaker);
+		const host_ns::VoObject &speaker_object = ctx.objects[static_cast<size_t>(speaker_id)];
+		REQUIRE(speaker_object.fields.count("CurrentWeapon") == 1);
+		const int weapon_object = speaker_object.fields.at("CurrentWeapon").object;
+		REQUIRE(weapon_object >= 0);
+		CHECK(ctx.objects[static_cast<size_t>(weapon_object)].fields.at("Ammo").i == 0);
+		host_ns::VoEventParams params;
+		host_ns::VoValue soldier_value;
+		soldier_value.type = ca::VoValueType::Object;
+		soldier_value.object = speaker_id;
+		params.values["Soldier"] = soldier_value;
+		manager.submit_event(port_hash("Fields"), params, false);
+		REQUIRE(playback.starts.size() == 1);
+		CHECK(playback.starts[0].wave == "yes");
+		speaker.ammo = 5;
+		ctx.set_actor(speaker_id, speaker);
+		manager.submit_event(port_hash("Fields"), params, false);
+		CHECK(playback.starts.size() == 1);
+		speaker.ammo = 0;
+		speaker.position = { 50.0f, 0.0f, 0.0f };
+		ctx.set_actor(speaker_id, speaker);
+		manager.submit_event(port_hash("Fields"), params, false);
+		CHECK(playback.starts.size() == 1);
+		speaker.position = { 5.0f, 0.0f, 0.0f };
+		speaker.weapon_labels = { "MG" };
+		ctx.set_actor(speaker_id, speaker);
+		manager.submit_event(port_hash("Fields"), params, false);
+		CHECK(playback.starts.size() == 1);
+	}
+
+	TEST_CASE("VO manager: TrackCount and LastSequenceIndex advance step lines in order across tracks") {
+		ca::VoSystem sys = make_system();
+		FakeVoPlayback playback;
+		host_ns::VoiceOverManager manager;
+		ca::VoAsset a;
+		a.name = "sequence";
+		a.events = one_event("Seq");
+		ca::VoDialogGroup g;
+		g.patch = "sound/vo/vo_talk_mp";
+		g.patch_info.name = g.patch;
+		g.patch_info.public_parameters = { 0xB2CBD1BEu };
+		ca::VoDialogTrack t0;
+		ca::VoDialogClip a0;
+		a0.sequence_index = 0;
+		a0.offset = 0.5f;
+		a0.takes.push_back(ca::VoDialogTake{ "a0", core::Guid{} });
+		ca::VoDialogClip a1;
+		a1.sequence_index = 1;
+		a1.offset = 1.25f;
+		a1.takes.push_back(ca::VoDialogTake{ "a1", core::Guid{} });
+		t0.clips = { a0, a1 };
+		ca::VoDialogTrack t1;
+		ca::VoDialogClip b0;
+		b0.sequence_index = 0;
+		b0.offset = 0.25f;
+		b0.takes.push_back(ca::VoDialogTake{ "b0", core::Guid{} });
+		t1.clips = { b0 };
+		g.tracks = { t0, t1 };
+		a.dialogs.push_back(g);
+		ca::VoNode ev;
+		ev.kind = ca::VoNodeKind::Event;
+		ev.event = 0;
+		a.nodes.push_back(ev);
+		ca::VoNode conv = make_conversation(0);
+		conv.track_count = 2;
+		conv.last_sequence_index = 1;
+		a.nodes.push_back(conv);
+		a.nodes[0].rel_true = { 1 };
+		ca::VoAsset::Flow f;
+		f.name = "Seq";
+		f.roots = { 0 };
+		a.flows.push_back(f);
+		manager.init(sys, { a }, &playback);
+		manager.submit_event(port_hash("Seq"), {}, false);
+		REQUIRE(playback.starts.size() == 2);
+		CHECK(playback.starts[0].wave == "a0");
+		CHECK(playback.starts[0].offset == doctest::Approx(0.5f));
+		CHECK(playback.starts[0].track_index == 0);
+		CHECK(playback.starts[0].sequence_index == 0);
+		CHECK(playback.starts[0].take_count == 1);
+		CHECK(playback.starts[0].patch == "sound/vo/vo_talk_mp");
+		CHECK(playback.starts[0].wave_param_hash == 0xB2CBD1BEu);
+		CHECK(playback.starts[1].wave == "b0");
+		CHECK(playback.starts[1].offset == doctest::Approx(0.25f));
+		CHECK(playback.starts[1].track_index == 1);
+		CHECK(playback.starts[1].sequence_index == 0);
+		playback.finish(1);
+		manager.update(0.1);
+		CHECK(playback.starts.size() == 2);
+		CHECK(manager.playing_count() == 1);
+		playback.finish(2);
+		manager.update(0.1);
+		REQUIRE(playback.starts.size() == 3);
+		CHECK(playback.starts[2].wave == "a1");
+		CHECK(playback.starts[2].offset == doctest::Approx(1.25f));
+		CHECK(playback.starts[2].sequence_index == 1);
+		CHECK(playback.starts[2].track_index == 0);
+		CHECK(manager.playing_count() == 1);
+		playback.finish(3);
+		manager.update(0.1);
+		CHECK(manager.playing_count() == 0);
+		CHECK(manager.item_count() == 0);
+		CHECK(manager.stats().items_finished == 1);
+	}
+
+	TEST_CASE("VO manager: pending relevancy expiry drops an unstarted item while a started multi-step item plays on") {
+		ca::VoSystem sys = make_system();
+		FakeVoPlayback playback;
+		host_ns::VoiceOverManager manager;
+		ca::VoAsset a;
+		a.name = "expiry";
+		const int hold_dialog = add_dialog(a, "sound/vo/vo_talk_mp", "hold");
+		const int expire_dialog = add_dialog(a, "sound/vo/vo_talk_mp", "expire");
+		for (const int d : { hold_dialog, expire_dialog }) {
+			a.dialogs[static_cast<size_t>(d)].tracks[0].has_queue_group = true;
+			a.dialogs[static_cast<size_t>(d)].tracks[0].queue_group = "GameMode";
+		}
+		ca::VoDialogGroup long_group;
+		long_group.patch = "sound/vo/vo_talk_mp";
+		long_group.patch_info.name = long_group.patch;
+		ca::VoDialogTrack long_track;
+		long_track.has_queue_group = true;
+		long_track.queue_group = "GameMode";
+		for (const auto &[p_wave, p_seq] : std::vector<std::pair<std::string, int32_t>>{ { "long0", 0 }, { "long1", 1 } }) {
+			ca::VoDialogClip clip;
+			clip.sequence_index = p_seq;
+			clip.takes.push_back(ca::VoDialogTake{ p_wave, core::Guid{} });
+			long_track.clips.push_back(clip);
+		}
+		long_group.tracks.push_back(long_track);
+		a.dialogs.push_back(long_group);
+		const int long_dialog = static_cast<int>(a.dialogs.size() - 1);
+		const auto add_flow = [&](std::string_view p_event, int p_dialog, double p_relevancy, int p_last_seq) {
+			ca::VoEventDef e;
+			e.name = std::string(p_event);
+			e.name_hash = port_hash(p_event);
+			const int event_idx = static_cast<int>(a.events.size());
+			a.events.push_back(e);
+			const int ev_node = static_cast<int>(a.nodes.size());
+			ca::VoNode ev;
+			ev.kind = ca::VoNodeKind::Event;
+			ev.event = event_idx;
+			a.nodes.push_back(ev);
+			ca::VoNode conv = make_conversation(p_dialog, 0, p_relevancy, ca::VoInterruptMode::Disallow, ca::VoQueueMode::Always);
+			conv.last_sequence_index = p_last_seq;
+			conv.track_count = 1;
+			const int conv_node = static_cast<int>(a.nodes.size());
+			a.nodes.push_back(conv);
+			a.nodes[static_cast<size_t>(ev_node)].rel_true = { conv_node };
+			ca::VoAsset::Flow f;
+			f.name = std::string(p_event);
+			f.roots = { ev_node };
+			a.flows.push_back(f);
+		};
+		add_flow("Hold", hold_dialog, 100.0, 0);
+		add_flow("Expire", expire_dialog, 2.0, 0);
+		add_flow("Long", long_dialog, 2.0, 1);
+		manager.init(sys, { a }, &playback);
+		manager.submit_event(port_hash("Hold"), {}, false);
+		manager.submit_event(port_hash("Expire"), {}, false);
+		CHECK(manager.playing_count() == 1);
+		CHECK(manager.pending_count() == 1);
+		manager.update(2.5);
+		CHECK(manager.pending_count() == 0);
+		CHECK(manager.stats().items_dropped == 1);
+		CHECK(playback.starts.size() == 1);
+		playback.finish(1);
+		manager.update(0.1);
+		CHECK(manager.playing_count() == 0);
+		manager.submit_event(port_hash("Long"), {}, false);
+		REQUIRE(playback.starts.size() == 2);
+		CHECK(playback.starts[1].wave == "long0");
+		manager.update(5.0);
+		CHECK(manager.playing_count() == 1);
+		CHECK(manager.stats().items_dropped == 1);
+		playback.finish(2);
+		manager.update(0.1);
+		REQUIRE(playback.starts.size() == 3);
+		CHECK(playback.starts[2].wave == "long1");
+		manager.update(5.0);
+		CHECK(manager.playing_count() == 1);
+		playback.finish(3);
+		manager.update(0.1);
+		CHECK(manager.playing_count() == 0);
+		CHECK(manager.stats().items_finished == 2);
+	}
+
+	TEST_CASE("VO manager: clip takes select the first take and carry take index and count") {
+		ca::VoSystem sys = make_system();
+		FakeVoPlayback playback;
+		host_ns::VoiceOverManager manager;
+		ca::VoAsset a;
+		a.name = "takes";
+		a.events = one_event("Take");
+		const int d = add_dialog(a, "sound/vo/vo_talk_mp", "take0", 0.5f);
+		// INFERRED: multi-take selection is not in the notes; the clip's first take is used. Settle: the take choice rule.
+		a.dialogs[static_cast<size_t>(d)].tracks[0].clips[0].takes.push_back(ca::VoDialogTake{ "take1", core::Guid{} });
+		ca::VoNode ev;
+		ev.kind = ca::VoNodeKind::Event;
+		ev.event = 0;
+		a.nodes.push_back(ev);
+		a.nodes.push_back(make_conversation(d));
+		a.nodes[0].rel_true = { 1 };
+		ca::VoAsset::Flow f;
+		f.name = "Take";
+		f.roots = { 0 };
+		a.flows.push_back(f);
+		manager.init(sys, { a }, &playback);
+		manager.submit_event(port_hash("Take"), {}, false);
+		REQUIRE(playback.starts.size() == 1);
+		CHECK(playback.starts[0].wave == "take0");
+		CHECK(playback.starts[0].take_index == 0);
+		CHECK(playback.starts[0].take_count == 2);
+		CHECK(playback.starts[0].offset == doctest::Approx(0.5f));
+	}
 }
 namespace {
 
@@ -1901,8 +2225,22 @@ TEST_SUITE("audio-entities-install") {
 		CHECK(by_name["sound/vo/logic/comrose"][3] == 197);
 		std::map<std::string, size_t> patches;
 		size_t dialogs = 0, explicit_qg = 0, nonzero_offsets = 0, one_track = 0, one_clip = 0, one_take = 0;
+		size_t conversations = 0, track_count_one = 0, last_seq_zero = 0, clip_seq_zero = 0;
+		size_t source_tracks = 0, take_control_tracks = 0, switching_start = 0, switching_on_resume = 0, mapping_entries = 0,
+				parent_zero = 0, total_tracks = 0;
 		std::vector<float> offsets;
 		for (const ca::VoAsset &a : assets) {
+			for (const ca::VoNode &n : a.nodes) {
+				if (n.kind == ca::VoNodeKind::Conversation) {
+					++conversations;
+					if (n.track_count == 1) {
+						++track_count_one;
+					}
+					if (n.last_sequence_index == 0) {
+						++last_seq_zero;
+					}
+				}
+			}
 			for (const ca::VoDialogGroup &g : a.dialogs) {
 				++dialogs;
 				++patches[g.patch];
@@ -1910,13 +2248,33 @@ TEST_SUITE("audio-entities-install") {
 					++one_track;
 				}
 				for (const ca::VoDialogTrack &t : g.tracks) {
+					++total_tracks;
 					if (t.has_queue_group) {
 						++explicit_qg;
+					}
+					if (t.has_source) {
+						++source_tracks;
+					}
+					if (t.has_take_control) {
+						++take_control_tracks;
+					}
+					if (t.take_switching == "VoiceOverDialogTakeBehavior_Start") {
+						++switching_start;
+					}
+					if (t.take_switching_on_resume) {
+						++switching_on_resume;
+					}
+					mapping_entries += t.take_index_mapping.size();
+					if (t.parent_track_index == 0) {
+						++parent_zero;
 					}
 					if (t.clips.size() == 1) {
 						++one_clip;
 					}
 					for (const ca::VoDialogClip &c : t.clips) {
+						if (c.sequence_index == 0) {
+							++clip_seq_zero;
+						}
 						if (c.offset != 0.0f) {
 							++nonzero_offsets;
 							offsets.push_back(c.offset);
@@ -1935,6 +2293,21 @@ TEST_SUITE("audio-entities-install") {
 		std::printf("audio.vo.install totals: dialogs %zu patches talk_mp %zu talk_self %zu radio_mp %zu radio_mp_self %zu explicit_qg %zu offsets %zu\n",
 				dialogs, patches["sound/vo/vo_talk_mp"], patches["sound/vo/vo_talk_self"], patches["sound/vo/vo_radio_mp"],
 				patches["sound/vo/vo_radio_mp_self"], explicit_qg, nonzero_offsets);
+		std::printf("audio.vo.install sequencing: conversations %zu track1 %zu lastseq0 %zu clipseq0 %zu tracks %zu source %zu "
+					"takecontrol %zu switching %zu resume %zu mapping %zu parent0 %zu\n",
+				conversations, track_count_one, last_seq_zero, clip_seq_zero, total_tracks, source_tracks, take_control_tracks,
+				switching_start, switching_on_resume, mapping_entries, parent_zero);
+		CHECK(conversations == 395);
+		CHECK(track_count_one == 395);
+		CHECK(last_seq_zero == 395);
+		CHECK(clip_seq_zero == 395);
+		CHECK(total_tracks == 395);
+		CHECK(source_tracks == 384);
+		CHECK(take_control_tracks == 0);
+		CHECK(switching_start == 395);
+		CHECK(switching_on_resume == 0);
+		CHECK(mapping_entries == 0);
+		CHECK(parent_zero == 395);
 		CHECK(dialogs == 395);
 		CHECK(patches["sound/vo/vo_talk_mp"] == 110);
 		CHECK(patches["sound/vo/vo_talk_self"] == 70);
@@ -1985,6 +2358,271 @@ TEST_SUITE("audio-entities-install") {
 		CHECK(has_param(infos["sound/vo/vo_talk_self"], 0xB2CBD1BEu));
 		CHECK(has_param(infos["sound/vo/vo_radio_mp"], 0x40BEC982u));
 		CHECK(has_param(infos["sound/vo/vo_radio_mp_self"], 0x40BEC982u));
+	}
+
+	TEST_CASE("VO EBX labels: soldier, kit, vehicle and weapon VoiceOverInfo and label lists") {
+		LevelRun run = load_client("MP_007", "ConquestLarge0");
+		const core::EbxResolver &db = run.level->db();
+		CHECK(ca::read_partition_voice_over_labels(db, "characters/soldiers/mpsoldier") == std::vector<std::string>{ "Soldier" });
+		const std::vector<std::pair<std::string, std::vector<std::string>>> kits{
+			{ "gameplay/kits/ruassault", { "RU", "Assault" } }, { "gameplay/kits/ruengineer", { "RU", "Engineer" } },
+			{ "gameplay/kits/rurecon", { "RU", "Recon" } }, { "gameplay/kits/rusupport", { "RU", "Support" } },
+			{ "gameplay/kits/usassault", { "US", "Assault" } }, { "gameplay/kits/usengineer", { "US", "Engineer" } },
+			{ "gameplay/kits/usrecon", { "US", "Recon" } }, { "gameplay/kits/ussupport", { "US", "Support" } },
+		};
+		for (const auto &[p_asset, p_expected] : kits) {
+			CHECK(ca::read_partition_voice_over_labels(db, p_asset) == p_expected);
+			std::vector<std::string> merged = { "Soldier" };
+			merged.insert(merged.end(), p_expected.begin(), p_expected.end());
+			CHECK(ca::read_soldier_voice_over_labels(db, "characters/soldiers/mpsoldier", "", p_asset) == merged);
+			std::printf("audio.vo.install label %s: %s\n", p_asset.c_str(), ca::read_partition_voice_over_labels(db, p_asset).empty() ? "" : "read");
+		}
+		CHECK(ca::read_partition_voice_over_labels(db, "vehicles/t90/t90") == std::vector<std::string>{ "Tank" });
+		CHECK(ca::read_partition_voice_over_labels(db, "weapons/m16a4/m16a4") == std::vector<std::string>{ "AssaultRifle" });
+		CHECK(ca::read_partition_voice_over_labels(db, "no/such_partition").empty());
+	}
+
+	TEST_CASE("VO manager: EBX kit and weapon labels with actor fields drive OutOfAmmo line selection") {
+		LevelRun run = load_client("MP_007", "ConquestLarge0");
+		const core::EbxResolver &db = run.level->db();
+		core::Result<ca::VoSystem> sys = ca::read_vo_system(db);
+		REQUIRE(sys.ok());
+		core::Result<ca::VoAsset> asset = ca::read_vo_logic_asset(db, "sound/vo/logic/autotriggers_mp");
+		REQUIRE(asset.ok());
+		const std::vector<std::string> us_labels =
+				ca::read_soldier_voice_over_labels(db, "characters/soldiers/mpsoldier", "", "gameplay/kits/usassault");
+		const std::vector<std::string> ru_labels =
+				ca::read_soldier_voice_over_labels(db, "characters/soldiers/mpsoldier", "", "gameplay/kits/ruassault");
+		const std::vector<std::string> rifle_labels = ca::read_partition_voice_over_labels(db, "weapons/m16a4/m16a4");
+		struct Outcome {
+			std::vector<host_ns::VoPlaybackRequest> starts;
+			host_ns::VoiceOverContext ctx;
+			int speaker_id = -1;
+		};
+		const auto run_case = [&](const std::vector<std::string> &p_speaker_labels, std::array<float, 3> p_speaker_pos,
+				int p_ammo, int p_attempts) {
+			FakeVoPlayback playback;
+			host_ns::VoiceOverManager manager;
+			manager.init(*sys, { *asset }, &playback);
+			host_ns::VoiceOverContext &ctx = manager.context();
+			host_ns::VoActorState local;
+			local.team = 1;
+			local.faction = 1;
+			local.labels = us_labels;
+			local.has_position = true;
+			local.position = { 0.0f, 0.0f, 0.0f };
+			local.has_squad = true;
+			local.squad = 1;
+			ctx.team_id = 1;
+			ctx.faction_id = 1;
+			ctx.local_player_object = ctx.set_actor(-1, local);
+			host_ns::VoActorState speaker;
+			speaker.team = 2;
+			speaker.faction = 2;
+			speaker.labels = p_speaker_labels;
+			speaker.has_position = true;
+			speaker.position = p_speaker_pos;
+			speaker.has_weapon = true;
+			speaker.weapon_labels = rifle_labels;
+			speaker.has_ammo = true;
+			speaker.ammo = p_ammo;
+			const int speaker_id = ctx.set_actor(-1, speaker);
+			host_ns::VoEventParams params;
+			host_ns::VoValue sender;
+			sender.type = ca::VoValueType::Object;
+			sender.object = speaker_id;
+			params.values["Sender"] = sender;
+			for (int i = 0; i < p_attempts && playback.starts.empty(); ++i) {
+				manager.submit_event(port_hash("OutOfAmmo"), params, false);
+			}
+			Outcome out;
+			out.starts = playback.starts;
+			out.ctx = ctx;
+			out.speaker_id = speaker_id;
+			return out;
+		};
+		const Outcome ru = run_case(ru_labels, { 10.0f, 0.0f, 0.0f }, 0, 256);
+		REQUIRE(ru.starts.size() == 1);
+		CHECK(ru.starts[0].wave == "sound/vo/common/ru/autotriggers/inform/vo_ru_mp_inform_outofammo");
+		CHECK(ru.starts[0].patch == "sound/vo/vo_talk_mp");
+		CHECK(ru.starts[0].wave_param_hash == 0xB2CBD1BEu);
+		REQUIRE(ru.ctx.local_player_object >= 0);
+		const host_ns::VoObject &local_obj = ru.ctx.objects[static_cast<size_t>(ru.ctx.local_player_object)];
+		CHECK(local_obj.labels == us_labels);
+		REQUIRE(local_obj.fields.count("Position") == 1);
+		CHECK(local_obj.fields.at("Position").v[0] == doctest::Approx(0.0f));
+		CHECK(ru.speaker_id != ru.ctx.local_player_object);
+		const host_ns::VoObject &sp_obj = ru.ctx.objects[static_cast<size_t>(ru.speaker_id)];
+		CHECK(sp_obj.labels == ru_labels);
+		CHECK(sp_obj.fields.at("TeamId").i == 2);
+		CHECK(sp_obj.fields.at("Position").v[0] == doctest::Approx(10.0f));
+		REQUIRE(sp_obj.fields.count("CurrentWeapon") == 1);
+		const int weapon_id = sp_obj.fields.at("CurrentWeapon").object;
+		REQUIRE(weapon_id >= 0);
+		const host_ns::VoObject &weapon_obj = ru.ctx.objects[static_cast<size_t>(weapon_id)];
+		CHECK(weapon_obj.labels == rifle_labels);
+		REQUIRE(weapon_obj.fields.count("Ammo") == 1);
+		CHECK(weapon_obj.fields.at("Ammo").i == 0);
+		const Outcome us = run_case(us_labels, { 10.0f, 0.0f, 0.0f }, 0, 256);
+		REQUIRE(us.starts.size() == 1);
+		CHECK(us.starts[0].wave == "sound/vo/en/mp/autotriggers/inform/vo_us_mp_inform_outofammo");
+		const Outcome ammo = run_case(ru_labels, { 10.0f, 0.0f, 0.0f }, 5, 160);
+		CHECK(ammo.starts.empty());
+		const Outcome far = run_case(ru_labels, { 500.0f, 0.0f, 0.0f }, 0, 160);
+		CHECK(far.starts.empty());
+	}
+
+	TEST_CASE("VO logic audio: gm_conquest ObjectiveTaken uses the speaker team against the local player team and faction") {
+		LevelRun run = load_client("MP_011", "ConquestLarge0");
+		const core::EbxResolver &db = run.level->db();
+		const core::EbxInstance root = run.level->root();
+		core::Result<host_ns::LogicAudio> audio_bind = host_ns::LogicAudio::bind(db, *run.logic->graph, &root, &run.logic->world);
+		REQUIRE(audio_bind.ok());
+		uint32_t node = core::gameplay::kNoLogicIndex;
+		for (const uint32_t n : run.logic->graph->nodes_of_type(core::gameplay::LogicTypeId::VoiceOverEvent)) {
+			if (vo_event_name(db, *run.logic->graph, n) == "ObjectiveTaken") {
+				node = n;
+				break;
+			}
+		}
+		REQUIRE(node != core::gameplay::kNoLogicIndex);
+		FakeVoPlayback playback;
+		audio_bind->set_voice_playback(&playback);
+		const auto run_case = [&](int p_local_team, uint8_t p_ctx_team) {
+			playback.starts.clear();
+			playback.released.clear();
+			playback.active.clear();
+			playback.values.clear();
+			playback.next = 1;
+			audio_bind->restart();
+			host_ns::VoActor local;
+			local.slot = 5;
+			local.team = p_local_team;
+			local.faction = p_local_team;
+			local.kit_asset = p_local_team == 1 ? "gameplay/kits/usassault" : "gameplay/kits/ruassault";
+			local.has_position = true;
+			local.position = { 0.0f, 0.0f, 0.0f };
+			local.weapon_asset = "weapons/m16a4/m16a4";
+			local.has_ammo = true;
+			local.ammo = 0;
+			local.has_squad = true;
+			local.squad = 2;
+			local.squad_leader = true;
+			audio_bind->set_local_actor(local);
+			audio_bind->event(node, host_ns::kVoEventTrigger, 0, sim::logic::LogicContext{ -1, p_ctx_team });
+			audio_bind->tick(1.0f / 60.0f, nullptr);
+		};
+		run_case(1, 1);
+		REQUIRE(playback.starts.size() == 1);
+		CHECK(playback.starts[0].wave == "sound/vo/en/mp/gamemode/conquest/radio/vo_us_mp_gm_conquest_inform_objective_taken_r");
+		const host_ns::VoiceOverContext &us_ctx = audio_bind->voice_manager().context();
+		REQUIRE(us_ctx.local_player_object >= 0);
+		int us_speaker = -1;
+		for (size_t i = 0; i < us_ctx.objects.size(); ++i) {
+			if (static_cast<int>(i) != us_ctx.local_player_object && us_ctx.objects[i].kind == "Person") {
+				us_speaker = static_cast<int>(i);
+				break;
+			}
+		}
+		REQUIRE(us_speaker >= 0);
+		CHECK(us_speaker != us_ctx.local_player_object);
+		CHECK(us_ctx.objects[static_cast<size_t>(us_speaker)].fields.at("TeamId").i == 1);
+		CHECK(us_ctx.objects[static_cast<size_t>(us_ctx.local_player_object)].fields.at("TeamId").i == 1);
+		CHECK(us_ctx.objects[static_cast<size_t>(us_speaker)].labels ==
+				std::vector<std::string>{ "Soldier", "US", "Assault" });
+		run_case(2, 2);
+		REQUIRE(playback.starts.size() == 1);
+		CHECK(playback.starts[0].wave == "sound/vo/common/ru/gamemode/conquest/radio/vo_ru_mp_gm_conquest_inform_objective_taken_r");
+		run_case(1, 2);
+		CHECK(playback.starts.empty());
+		const host_ns::VoiceOverContext &cross_ctx = audio_bind->voice_manager().context();
+		int cross_speaker = -1;
+		for (size_t i = 0; i < cross_ctx.objects.size(); ++i) {
+			if (static_cast<int>(i) != cross_ctx.local_player_object && cross_ctx.objects[i].kind == "Person") {
+				cross_speaker = static_cast<int>(i);
+				break;
+			}
+		}
+		REQUIRE(cross_speaker >= 0);
+		CHECK(cross_speaker != cross_ctx.local_player_object);
+		const host_ns::VoObject &cross_sp = cross_ctx.objects[static_cast<size_t>(cross_speaker)];
+		CHECK(cross_sp.fields.at("TeamId").i == 2);
+		CHECK(cross_sp.labels == std::vector<std::string>{ "Soldier", "RU", "Assault" });
+		REQUIRE(cross_sp.fields.count("CurrentWeapon") == 1);
+		const int cross_weapon = cross_sp.fields.at("CurrentWeapon").object;
+		REQUIRE(cross_weapon >= 0);
+		const host_ns::VoObject &cross_w = cross_ctx.objects[static_cast<size_t>(cross_weapon)];
+		CHECK(cross_w.labels == std::vector<std::string>{ "AssaultRifle" });
+		REQUIRE(cross_w.fields.count("Ammo") == 1);
+		CHECK(cross_w.fields.at("Ammo").i == 0);
+		const host_ns::VoObject &cross_local = cross_ctx.objects[static_cast<size_t>(cross_ctx.local_player_object)];
+		CHECK(cross_local.fields.at("TeamId").i == 1);
+		CHECK(cross_local.labels == std::vector<std::string>{ "Soldier", "US", "Assault" });
+		CHECK(cross_local.fields.at("Squad").i == 2);
+		CHECK(cross_local.fields.at("SquadLeader").b);
+		CHECK(cross_local.fields.at("Position").v[0] == doctest::Approx(0.0f));
+	}
+
+	TEST_CASE("VO manager: comrose ReplyYes selects self, spoken and vehicle branches from EBX labels and positions") {
+		LevelRun run = load_client("MP_011", "ConquestLarge0");
+		const core::EbxResolver &db = run.level->db();
+		core::Result<ca::VoSystem> sys = ca::read_vo_system(db);
+		REQUIRE(sys.ok());
+		core::Result<ca::VoAsset> comrose = ca::read_vo_logic_asset(db, "sound/vo/logic/comrose");
+		REQUIRE(comrose.ok());
+		const std::vector<std::string> us_labels =
+				ca::read_soldier_voice_over_labels(db, "characters/soldiers/mpsoldier", "", "gameplay/kits/usassault");
+		const std::vector<std::string> ru_labels =
+				ca::read_soldier_voice_over_labels(db, "characters/soldiers/mpsoldier", "", "gameplay/kits/ruassault");
+		const std::vector<std::string> tank_labels = ca::read_partition_voice_over_labels(db, "vehicles/t90/t90");
+		const auto run_case = [&](const std::vector<std::string> &p_local_labels, std::array<float, 3> p_local_pos,
+				const std::vector<std::string> &p_speaker_labels, std::array<float, 3> p_speaker_pos,
+				const std::vector<std::string> &p_vehicle_labels, bool p_same_actor, int p_local_team, int p_speaker_team) {
+			FakeVoPlayback playback;
+			host_ns::VoiceOverManager manager;
+			manager.init(*sys, { *comrose }, &playback);
+			host_ns::VoiceOverContext &ctx = manager.context();
+			host_ns::VoActorState local;
+			local.team = p_local_team;
+			local.faction = p_local_team;
+			local.labels = p_local_labels;
+			local.has_position = true;
+			local.position = p_local_pos;
+			if (!p_vehicle_labels.empty()) {
+				local.has_vehicle = true;
+				local.vehicle_labels = p_vehicle_labels;
+			}
+			ctx.team_id = p_local_team;
+			ctx.faction_id = p_local_team;
+			ctx.local_player_object = ctx.set_actor(-1, local);
+			int speaker_id = ctx.local_player_object;
+			if (!p_same_actor) {
+				host_ns::VoActorState speaker = local;
+				speaker.team = p_speaker_team;
+				speaker.faction = p_speaker_team;
+				speaker.labels = p_speaker_labels;
+				speaker.position = p_speaker_pos;
+				speaker_id = ctx.set_actor(-1, speaker);
+			}
+			host_ns::VoEventParams params;
+			host_ns::VoValue soldier;
+			soldier.type = ca::VoValueType::Object;
+			soldier.object = speaker_id;
+			params.values["Soldier"] = soldier;
+			manager.submit_event(port_hash("Comrose_ReplyYes"), params, false);
+			return playback.starts.empty() ? std::string() : playback.starts[0].wave;
+		};
+		const std::array<float, 3> origin{ 0.0f, 0.0f, 0.0f };
+		const std::array<float, 3> near{ 50.0f, 0.0f, 0.0f };
+		const std::array<float, 3> far{ 200.0f, 0.0f, 0.0f };
+		CHECK(run_case(us_labels, origin, us_labels, near, {}, false, 1, 1) == "sound/vo/en/mp/comrose/vo_us_mp_comrose_reply_yes");
+		CHECK(run_case(us_labels, origin, ru_labels, near, {}, false, 1, 2) == "sound/vo/common/ru/comrose/vo_ru_mp_comrose_reply_yes");
+		CHECK(run_case(us_labels, origin, us_labels, far, {}, false, 1, 1).empty());
+		CHECK(run_case(ru_labels, origin, ru_labels, origin, {}, true, 2, 2) ==
+				"sound/vo/en/mp/self/comrose/ru/vo_us_mp_self_ru_comrose_reply_yes");
+		CHECK(run_case(ru_labels, origin, ru_labels, far, tank_labels, false, 2, 2) ==
+				"sound/vo/en/mp/self/comrose/ru/vo_us_mp_self_ru_comrose_reply_yes");
+		CHECK(run_case(ru_labels, origin, ru_labels, far, tank_labels, false, 2, 1).empty());
 	}
 
 	TEST_CASE("MP_007 Conquest: EndMusic SoundEntityData event creates a handle and forwards its hash") {
