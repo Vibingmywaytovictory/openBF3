@@ -143,15 +143,17 @@ void GameAudioDriver::step(WeaponAudioRouter &r_router, ImpactAudio *r_impacts, 
 	r_router.update(p_in.now_ns);
 }
 
-core::Result<std::shared_ptr<const ca::SoundProgram>> compile_patch_lenient(const core::EbxResolver &p_db, std::string_view p_patch) {
-	core::Result<std::shared_ptr<const ca::SoundProgram>> strict = compile_patch(p_db, p_patch);
+core::Result<std::shared_ptr<const ca::SoundProgram>> compile_patch_lenient(
+		const core::EbxResolver &p_db, std::string_view p_patch, bool p_include_public_inputs) {
+	ca::CompileOptions options;
+	options.include_public_inputs = p_include_public_inputs;
+	core::Result<std::shared_ptr<const ca::SoundProgram>> strict = compile_patch(p_db, p_patch, options);
 	if (strict) {
 		return strict;
 	}
 	// STAND-IN: a patch with node types that are not built plays without them. Settle: build those node types.
-	ca::CompileOptions lenient;
-	lenient.allow_unimplemented = true;
-	return compile_patch(p_db, p_patch, lenient);
+	options.allow_unimplemented = true;
+	return compile_patch(p_db, p_patch, options);
 }
 
 namespace {

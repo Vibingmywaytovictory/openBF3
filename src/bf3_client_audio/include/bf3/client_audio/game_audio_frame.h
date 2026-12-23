@@ -106,7 +106,8 @@ core::Result<GameAudioAssets> load_game_audio_assets(const std::shared_ptr<const
 std::vector<FlyBySound> load_flyby_sounds(
 		const core::EbxResolver &p_db, const host::GunplayLevel &p_gunplay, std::vector<std::string> &r_report);
 
-core::Result<std::shared_ptr<const core::audio::SoundProgram>> compile_patch_lenient(const core::EbxResolver &p_db, std::string_view p_patch);
+core::Result<std::shared_ptr<const core::audio::SoundProgram>> compile_patch_lenient(
+		const core::EbxResolver &p_db, std::string_view p_patch, bool p_include_public_inputs = true);
 
 bool start_audition(OneShotPool &r_pool, MixerCore &r_mixer, std::shared_ptr<const core::audio::SoundProgram> p_program,
 		std::shared_ptr<const core::audio::WaveBank> p_bank, const AudioTuning &p_tuning, const ListenerState &p_listener, const Vec3 &p_position,

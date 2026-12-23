@@ -592,7 +592,8 @@ Result<std::vector<std::string>> decode_deps(std::span<const uint8_t> p_blob) {
 }
 
 std::string params_of(std::string_view p_patch, const CompileOptions &p_options) {
-	return "patch=" + std::string(p_patch) + ";allow=" + (p_options.allow_unimplemented ? "1" : "0");
+	return "patch=" + std::string(p_patch) + ";allow=" + (p_options.allow_unimplemented ? "1" : "0") +
+			";public=" + (p_options.include_public_inputs ? "1" : "0");
 }
 
 std::optional<CacheKey> deps_key(const SoundProgramSources &p_sources, std::string_view p_patch, const CompileOptions &p_options) {

@@ -31,7 +31,7 @@ core::Result<VehicleAudioAssets> load_vehicle_audio(
 			if (at != names.end()) {
 				return uint16_t(at - names.begin());
 			}
-			core::Result<std::shared_ptr<const ca::SoundProgram>> p = compile_patch_lenient(p_db, p_patch);
+			core::Result<std::shared_ptr<const ca::SoundProgram>> p = compile_patch_lenient(p_db, p_patch, false);
 			if (!p) {
 				++failures;
 				r_report.push_back(std::string("vehicle ") + p_role + " " + p_patch + ": NOT COMPILED (" +

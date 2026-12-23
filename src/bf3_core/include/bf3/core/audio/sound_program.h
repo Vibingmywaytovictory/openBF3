@@ -21,7 +21,7 @@ namespace bf3::core::audio {
 
 inline constexpr uint32_t kSoundProgramFormatVersion = 5;
 
-inline constexpr uint32_t kSoundProgramConverterVersion = 4;
+inline constexpr uint32_t kSoundProgramConverterVersion = 5;
 inline constexpr const char *kSoundProgramCacheKind = "sound-patch";
 inline constexpr const char *kSoundProgramDepsCacheKind = "sound-patch-deps";
 
@@ -237,6 +237,7 @@ struct SoundProgram {
 struct CompileOptions {
 
 	bool allow_unimplemented = false;
+	bool include_public_inputs = false;
 };
 
 struct CompileStats {
