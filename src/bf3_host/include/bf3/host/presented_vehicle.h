@@ -63,6 +63,9 @@ struct PresentedVehicle {
 	bool burning = false;
 	bool exploded = false;
 	uint8_t lock_warning = 0;
+	// SOURCE: notes R22-SS-drivers2 Rule 4b (the client guided missile's Missile (type 1) warning value on its target).
+	// INFERRED: it rides beside the wire lock state since the wire carries no value. Settle: a wire field for it.
+	float missile_warning = 0.0f;
 	uint8_t window_count = 0;
 	std::array<PresentedVehicleSample, kVehicleWindow> window{};
 	float throttle = 0;

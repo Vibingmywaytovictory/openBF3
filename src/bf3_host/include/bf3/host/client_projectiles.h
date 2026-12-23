@@ -18,6 +18,7 @@
 #include <memory>
 #include <span>
 #include <type_traits>
+#include <vector>
 
 namespace bf3::host {
 
@@ -55,6 +56,19 @@ public:
 
 	virtual bool view_tick(uint16_t p_seq, uint32_t &r_tick) const = 0;
 	virtual void slots_in(const ShotView &p_view, std::array<uint64_t, 2> &r_slots) const = 0;
+};
+
+struct ObservedMissile {
+	bool remote = false;
+	uint32_t player_slot = 0;
+	uint32_t shot_index = 0;
+	uint8_t pellet = 0;
+	uint16_t def = 0;
+	uint8_t variant = 0;
+	sim::weapons::MissileGuide guide;
+	sim::weapons::DVec3 position{};
+	sim::weapons::DVec3 velocity{};
+	double flight_seconds = 0.0;
 };
 
 struct ClientProjectilesConfig {
@@ -110,6 +124,7 @@ public:
 	size_t take_samples(std::span<OwnTestSample> r_out);
 	size_t live_grenades(std::span<PresentedGrenade> r_out) const;
 	size_t present_bullets(std::span<PresentedBullet> r_out);
+	std::vector<ObservedMissile> observe_missiles() const;
 	const ClientProjectilesStats &stats() const;
 
 private:

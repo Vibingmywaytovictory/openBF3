@@ -160,6 +160,11 @@ struct Walk {
 				}
 			}
 			sound_refs(component);
+			// SOURCE: notes R22-SS-drivers2 Rule 4a (the warning system spawns its sounds at the component's transform).
+			if (component.is_a("WarningSystemComponentData")) {
+				out.warning_present = true;
+				out.warning_transform = Transform::from_axes({ here.right, here.up, here.forward }, here.trans);
+			}
 			walk(component, here, p_depth + 1);
 		}
 	}
@@ -198,6 +203,8 @@ Result<VehicleSoundDef> read_vehicle_sounds(
 	if (!def) {
 		return make_error("vehicle sounds " + name + ": " + def.error().message);
 	}
+	out.warning_player_type = def->warning_player_type;
+	out.warning_present = out.warning_present || def->warning_present;
 	for (size_t t = 0; t < def->turrets.size() && t < size_t(INT8_MAX); ++t) {
 		if (def->turrets[t].sound.empty()) {
 			continue;

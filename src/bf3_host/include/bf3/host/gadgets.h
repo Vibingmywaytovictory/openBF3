@@ -41,6 +41,10 @@ struct LockWarned {
 	uint8_t player = 0;
 };
 
+// SOURCE: notes R22-SS-drivers2 Rule 4c (the four lock-event senders select the event player from the target warning
+// component's PlayerType: WPTVictim 0 the caller-passed player, WPTInflictor 1 the owner's first-entry occupant or none).
+uint8_t select_lock_warning_player(int32_t p_player_type, uint8_t p_caller, std::span<const uint8_t> p_occupants);
+
 struct LevelVehicleKind;
 
 class LockGuidance final : public sim::weapons::GuidanceTargets {

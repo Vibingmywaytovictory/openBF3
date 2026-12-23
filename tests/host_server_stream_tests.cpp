@@ -26,10 +26,10 @@ namespace tt = bf3::test::tdm;
 
 namespace {
 
-constexpr uint64_t kTdmStreamHash = 0xb09b6337ea4b08f6ull;
-constexpr uint64_t kTdmStateHash = 0xd5a5403c9ccb28beull;
-constexpr uint64_t kDevStreamHash = 0xb9705d56d8c9e3d1ull;
-constexpr uint64_t kDevStateHash = 0xa5a6d5ebd22c1673ull;
+constexpr uint64_t kTdmStreamHash = 0x46d6a1703cf39d02ull;
+constexpr uint64_t kTdmStateHash = 0xc1e1eb69a0264416ull;
+constexpr uint64_t kDevStreamHash = 0x3931ade315870be3ull;
+constexpr uint64_t kDevStateHash = 0xd3b61d42f6cc5af3ull;
 
 struct StreamRecorder {
 	std::vector<uint8_t> hold_mask = tt::detail::echo_hold_mask();

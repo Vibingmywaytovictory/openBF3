@@ -1358,26 +1358,38 @@ net::VehicleWire ServerVehicles::wire_of(size_t p_vehicle, const sim::VehicleSta
 }
 
 // SOURCE: notes R16-GD-lock B checker (each update a locking weapon raises OnLockingWarning or OnLockedWarning on its
-// target) and R12-VS-triggers Rule 2d (state 1 requests Locking, 2 Locked, renewed while the requests keep coming).
-// INFERRED: the target vehicle carries the highest warning raised on it this tick to its clients. Settle: a note on
-// how the warning events reach the target's client.
+// target) and R22-SS-drivers2 Rule 4c (the target warning component's PlayerType selects the event's player).
+// INFERRED: the event player is held beside the target vehicle's wire state; the client warning sound gate stays the
+// local occupant of the target vehicle. Settle: how the retail event player is consumed beyond the sender.
 void ServerVehicles::set_lock_warnings(std::span<const LockWarned> p_warnings) {
 	for (ServerVehicle &v : vehicles_) {
 		v.lock_warning = 0;
+		v.lock_warning_player = net::kNoVehicleOccupant;
 	}
 	for (const LockWarned &w : p_warnings) {
 		if (w.event.target < sim::vehicles::kVehicleTargetIdBase) {
 			continue;
 		}
 		const size_t i = w.event.target - sim::vehicles::kVehicleTargetIdBase;
-		if (i >= vehicles_.size() || !vehicles_[i].live) {
+		if (i >= vehicles_.size() || !vehicles_[i].live || i >= level_->spawners.size() ||
+				level_->spawners[i].kind >= level_->kinds.size()) {
 			continue;
 		}
+		const LevelVehicleKind &kind = level_->kinds[level_->spawners[i].kind];
+		if (!kind.warning_present) {
+			continue;
+		}
+		vehicles_[i].lock_warning_player =
+				select_lock_warning_player(kind.warning_player_type, w.player, vehicles_[i].occupants);
 		const uint8_t level = w.event.kind == sim::weapons::LockWarning::Locked
 				? 2
 				: (w.event.kind == sim::weapons::LockWarning::Locking ? 1 : 0);
 		vehicles_[i].lock_warning = std::max(vehicles_[i].lock_warning, level);
 	}
+}
+
+uint8_t ServerVehicles::lock_warning_player(size_t p_vehicle) const {
+	return p_vehicle < vehicles_.size() ? vehicles_[p_vehicle].lock_warning_player : net::kNoVehicleOccupant;
 }
 
 // SOURCE: notes M-CQ1 1 and its checker (an occupant is tested at the vehicle's own x and z, y raised by the centre

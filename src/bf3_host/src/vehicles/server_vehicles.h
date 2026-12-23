@@ -118,6 +118,7 @@ struct ServerVehicle {
 	std::array<std::optional<sim::Tick>, net::kMaxVehicleSeats> player_left{};
 	sim::VehicleState wreck{};
 	uint8_t lock_warning = 0;
+	uint8_t lock_warning_player = net::kNoVehicleOccupant;
 	sim::Tick jam_start = 0;
 	core::gameplay::VehicleSmokeJammingDef jamming;
 	sim::Vec3 jam_at{};
@@ -181,6 +182,7 @@ public:
 	std::span<const sim::weapons::SweepSource> seat_sweeps() const { return seat_sweeps_; }
 	std::span<const sim::weapons::SweepSubject> sweep_subjects() const { return sweep_subjects_; }
 	void set_lock_warnings(std::span<const LockWarned> p_warnings);
+	uint8_t lock_warning_player(size_t p_vehicle) const;
 	bool jammed(size_t p_vehicle) const;
 	bool hidden_crew(size_t p_slot) const;
 	const VehicleGunnery &gunnery() const { return gunnery_; }

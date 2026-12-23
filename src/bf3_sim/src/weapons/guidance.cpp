@@ -1,5 +1,6 @@
 #include "bf3/sim/weapons/guidance.h"
 
+#include "bf3/sim/vehicles/vehicle_targets.h"
 #include "bf3/sim/weapons/weapon_rng.h"
 #include "bf3/sim/weapons/weapon_sim_def.h"
 #include "weapons_internal.h"
@@ -245,6 +246,113 @@ MissileStep step_guided_missile(const ProjectileSimDef &p_def, const MissileGuid
 		v = with_speed(v, double(p_def.max_speed));
 	}
 	out.velocity = v;
+	return out;
+}
+
+namespace {
+
+// INFERRED: the look-ahead ray tests the vehicles' chassis boxes only (no static occlusion), the first hit by
+// distance; Settle: R22-SS-drivers2 Rule 4b's ray filter and static occlusion.
+double warning_ray_distance(const MissileWarningTarget &p_target, const DVec3 &p_origin, const DVec3 &p_direction) {
+	const Vec3 origin_f = to_f(p_origin);
+	const Vec3 local_origin = vehicles::to_hull(p_target.hull, origin_f);
+	const Vec3 local_direction = vehicles::to_hull_direction(p_target.hull, to_f(p_direction));
+	double enter = 0.0;
+	double leave = double(kMissileWarnLookAheadMeters);
+	for (size_t k = 0; k < 3; ++k) {
+		const double lo = double(p_target.box.centre[k] - p_target.box.half[k]);
+		const double hi = double(p_target.box.centre[k] + p_target.box.half[k]);
+		const double o = double(local_origin[k]);
+		const double d = double(local_direction[k]);
+		if (std::fabs(d) < 1e-9) {
+			if (o < lo || o > hi) {
+				return -1.0;
+			}
+			continue;
+		}
+		double t0 = (lo - o) / d;
+		double t1 = (hi - o) / d;
+		if (t0 > t1) {
+			std::swap(t0, t1);
+		}
+		enter = std::max(enter, t0);
+		leave = std::min(leave, t1);
+		if (enter > leave) {
+			return -1.0;
+		}
+	}
+	return leave >= 0.0 && enter <= double(kMissileWarnLookAheadMeters) ? enter : -1.0;
+}
+
+}
+
+// SOURCE: notes R22-SS-drivers2 Rule 4b (the data's WarnTarget selects whether a guided missile warns vehicles).
+// INFERRED: an unlocked warning missile looks ahead; data mode 3 is the Silent guard. Settle: the retail data mode.
+MissileWarnMode missile_warn_mode(const ProjectileSimDef &p_def, const MissileGuide &p_guide) {
+	if (!p_def.guidance.present || !p_def.guidance.warn_vehicles) {
+		return MissileWarnMode::None;
+	}
+	return p_guide.target != kNoLockTarget ? MissileWarnMode::LockedTarget : MissileWarnMode::LookAhead;
+}
+
+// SOURCE: notes R22-SS-drivers2 Rule 4b (first vehicle hit by a 500 m forward ray from the missile along its velocity).
+uint32_t missile_look_ahead_target(const DVec3 &p_position, const DVec3 &p_velocity,
+		std::span<const MissileWarningTarget> p_targets) {
+	const double speed = length(p_velocity);
+	if (!(speed > kMissileDirectionFloor)) {
+		return kNoLockTarget;
+	}
+	const DVec3 direction = scale(p_velocity, 1.0 / speed);
+	double best = double(kMissileWarnLookAheadMeters) + 1.0;
+	uint32_t hit = kNoLockTarget;
+	for (const MissileWarningTarget &t : p_targets) {
+		const double reach = warning_ray_distance(t, p_position, direction);
+		if (reach < 0.0 || reach > double(kMissileWarnLookAheadMeters) || !(reach < best)) {
+			continue;
+		}
+		best = reach;
+		hit = t.id;
+	}
+	return hit;
+}
+
+// SOURCE: notes R22-SS-drivers2 Rule 4b (guard mode 3; accumulated flight += dt; from 0.25 s: locked target 0.5 and
+// never resets, look-ahead 1.5 x accumulated and resets when its second test fails; request type 1 on a warned target).
+// INFERRED: the second look-ahead test is the target having a warning component; Settle: which test resets it.
+MissileWarningRequest step_missile_warning(MissileWarnMode p_mode, uint32_t p_lock_target, const DVec3 &p_position,
+		const DVec3 &p_velocity, MissileWarningState &r_state, double p_dt,
+		std::span<const MissileWarningTarget> p_targets) {
+	MissileWarningRequest out;
+	if (p_mode == MissileWarnMode::Silent || p_mode == MissileWarnMode::None) {
+		return out;
+	}
+	if (p_dt > 0.0 && std::isfinite(p_dt)) {
+		r_state.accumulated += p_dt;
+	}
+	uint32_t target = kNoLockTarget;
+	if (p_mode == MissileWarnMode::LockedTarget) {
+		target = p_lock_target;
+	} else if (p_mode == MissileWarnMode::LookAhead) {
+		target = missile_look_ahead_target(p_position, p_velocity, p_targets);
+	}
+	bool has_warning = false;
+	for (const MissileWarningTarget &t : p_targets) {
+		if (t.id == target && t.id != kNoLockTarget) {
+			has_warning = t.has_warning;
+			break;
+		}
+	}
+	if (p_mode == MissileWarnMode::LookAhead && (target == kNoLockTarget || !has_warning)) {
+		r_state.accumulated = 0.0;
+		return out;
+	}
+	if (r_state.accumulated < kMissileWarnDelay || target == kNoLockTarget || !has_warning) {
+		return out;
+	}
+	out.requested = true;
+	out.target = target;
+	out.value = p_mode == MissileWarnMode::LockedTarget ? kMissileWarnLockedValue
+														: kMissileWarnLookAheadScale * float(r_state.accumulated);
 	return out;
 }
 

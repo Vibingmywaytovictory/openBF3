@@ -3,6 +3,7 @@
 #include "bf3/host/gunplay.h"
 #include "bf3/host/level_vehicles.h"
 #include "bf3/host/spawn_effects.h"
+#include "bf3/sim/vehicles/vehicle_armament.h"
 #include "vehicles/vehicle_gunnery.h"
 
 #include <algorithm>
@@ -247,6 +248,8 @@ std::optional<GunplayRefusal> ClientGunplay::match_info(const net::MatchInfo &p_
 	}
 	projectiles_ = std::move(*p);
 	projectiles_->set_guidance(&guidance_);
+	missile_warn_.clear();
+	warning_targets_.clear();
 	own_lock_.reset();
 	own_seat_weapon_.reset();
 	own_enter_target_.reset();
@@ -330,23 +333,85 @@ uint32_t ClientGunplay::launch_target(const sim::weapons::ShotEvent &p_shot) con
 	return net::lock_target_of(own_lock_->target);
 }
 
-void ClientGunplay::guide_vehicles(const PresentationFrame &p_frame) {
+// SOURCE: notes R22-SS-drivers2 Rule 4b (client guided missiles request Missile (type 1) on a vehicle with a warning
+// component: 0.5 on their lock target after 0.25 s, or 1.5 x accumulated on the first vehicle within a 500 m ray).
+// INFERRED: the look-ahead targets are the presented vehicles' chassis boxes; the per-missile accumulator difference
+// is the publish step's flight time. Settle: the retail client's update cadence and ray filter.
+void ClientGunplay::guide_vehicles(PresentationFrame &r_frame) {
 	lock_candidates_.clear();
+	warning_targets_.clear();
+	for (size_t i = 0; i < r_frame.vehicle_count && i < r_frame.vehicles.size(); ++i) {
+		r_frame.vehicles[i].missile_warning = 0.0f;
+	}
 	if (inputs_ != nullptr && inputs_->vehicles != nullptr) {
 		const LevelVehicles &lv = *inputs_->vehicles;
-		for (size_t i = 0; i < p_frame.vehicle_count && i < p_frame.vehicles.size(); ++i) {
-			const PresentedVehicle &v = p_frame.vehicles[i];
+		for (size_t i = 0; i < r_frame.vehicle_count && i < r_frame.vehicles.size(); ++i) {
+			const PresentedVehicle &v = r_frame.vehicles[i];
 			if (v.exploded || v.spawner >= lv.spawners.size() || lv.spawners[v.spawner].kind >= lv.kinds.size()) {
 				continue;
 			}
+			const LevelVehicleKind &kind = lv.kinds[lv.spawners[v.spawner].kind];
 			const bool occupied = std::any_of(v.occupants.begin(),
 					v.occupants.begin() + std::min<size_t>(v.seat_count, v.occupants.size()),
 					[](uint8_t p_o) { return p_o != net::kNoVehicleOccupant; });
-			lock_candidates_.push_back(lock_candidate_of(
-					lv.kinds[lv.spawners[v.spawner].kind], v.spawner, v.team, v.com_position, v.rotation, occupied));
+			lock_candidates_.push_back(lock_candidate_of(kind, v.spawner, v.team, v.com_position, v.rotation, occupied));
+			if (kind.model == nullptr) {
+				continue;
+			}
+			const sim::Vec3 com = kind.model->center_of_mass;
+			const sim::Vec3 origin = core::vec::sub(v.com_position,
+					sim::vehicles::hull_transform(v.rotation, sim::Vec3{}).transform_vector(com));
+			sim::weapons::MissileWarningTarget target;
+			target.id = sim::vehicles::kVehicleTargetIdBase + v.spawner;
+			target.has_warning = kind.warning_present;
+			target.box = kind.box;
+			target.hull = sim::vehicles::hull_transform(v.rotation, origin);
+			warning_targets_.push_back(target);
 		}
 	}
 	guidance_.set(lock_candidates_);
+	if (projectiles_ == nullptr) {
+		missile_warn_.clear();
+		return;
+	}
+	const std::vector<ObservedMissile> missiles = projectiles_->observe_missiles();
+	std::vector<MissileWarnTrack> next;
+	next.reserve(missiles.size());
+	for (const ObservedMissile &m : missiles) {
+		if (m.def >= presented_->defs.size()) {
+			continue;
+		}
+		const sim::weapons::MissileWarnMode mode =
+				sim::weapons::missile_warn_mode(presented_->def(m.def, m.variant).projectile, m.guide);
+		if (mode == sim::weapons::MissileWarnMode::None || mode == sim::weapons::MissileWarnMode::Silent) {
+			continue;
+		}
+		const uint64_t key = (uint64_t(m.remote ? 1 : 0) << 63) | (uint64_t(m.player_slot) << 32) |
+				(uint64_t(m.shot_index) << 8) | uint64_t(m.pellet);
+		MissileWarnTrack track;
+		track.key = key;
+		double dt = m.flight_seconds;
+		const auto old = std::find_if(missile_warn_.begin(), missile_warn_.end(),
+				[&](const MissileWarnTrack &t) { return t.key == key; });
+		if (old != missile_warn_.end()) {
+			track.state = old->state;
+			dt = m.flight_seconds - old->last_flight;
+		}
+		const sim::weapons::MissileWarningRequest request = sim::weapons::step_missile_warning(
+				mode, m.guide.target, m.position, m.velocity, track.state, dt, warning_targets_);
+		track.last_flight = m.flight_seconds;
+		next.push_back(track);
+		if (!request.requested || request.target < sim::vehicles::kVehicleTargetIdBase) {
+			continue;
+		}
+		const uint16_t spawner = uint16_t(request.target - sim::vehicles::kVehicleTargetIdBase);
+		for (size_t i = 0; i < r_frame.vehicle_count && i < r_frame.vehicles.size(); ++i) {
+			if (r_frame.vehicles[i].spawner == spawner) {
+				r_frame.vehicles[i].missile_warning = std::max(r_frame.vehicles[i].missile_warning, request.value);
+			}
+		}
+	}
+	missile_warn_ = std::move(next);
 }
 
 uint8_t ClientGunplay::round_flag(uint16_t p_def, uint8_t p_variant) const {

@@ -1,6 +1,8 @@
 #pragma once
 
+#include "bf3/core/math.h"
 #include "bf3/sim/sim_types.h"
+#include "bf3/sim/vehicles/vehicle_damage.h"
 #include "bf3/sim/weapons/locking.h"
 #include "bf3/sim/weapons/sim_time.h"
 
@@ -58,6 +60,41 @@ struct MissileStep {
 	bool engine = false;
 	bool detonate = false;
 };
+
+// SOURCE: notes R22-SS-drivers2 Rule 4b and constants (a client guided missile warns after 0.25 s of accumulated
+// flight: 0.5 on its lock target, else 1.5 x accumulated on the first vehicle hit by a 500 m forward ray).
+inline constexpr double kMissileWarnDelay = 0.25;
+inline constexpr float kMissileWarnLockedValue = 0.5f;
+inline constexpr float kMissileWarnLookAheadScale = 1.5f;
+inline constexpr float kMissileWarnLookAheadMeters = 500.0f;
+inline constexpr uint8_t kWarningMissileType = 1;
+
+enum class MissileWarnMode : uint8_t { None = 0, LockedTarget = 1, LookAhead = 2, Silent = 3 };
+
+struct MissileWarningState {
+	double accumulated = 0.0;
+};
+
+struct MissileWarningTarget {
+	uint32_t id = kNoLockTarget;
+	bool has_warning = false;
+	vehicles::HullBox box{};
+	core::Transform hull{};
+};
+
+struct MissileWarningRequest {
+	uint8_t type = kWarningMissileType;
+	uint32_t target = kNoLockTarget;
+	float value = 0.0f;
+	bool requested = false;
+};
+
+MissileWarnMode missile_warn_mode(const ProjectileSimDef &p_def, const MissileGuide &p_guide);
+uint32_t missile_look_ahead_target(const DVec3 &p_position, const DVec3 &p_velocity,
+		std::span<const MissileWarningTarget> p_targets);
+MissileWarningRequest step_missile_warning(MissileWarnMode p_mode, uint32_t p_lock_target, const DVec3 &p_position,
+		const DVec3 &p_velocity, MissileWarningState &r_state, double p_dt,
+		std::span<const MissileWarningTarget> p_targets);
 
 DVec3 missile_static_point(const DVec3 &p_origin, const DVec3 &p_direction, const std::array<float, 2> &p_static);
 

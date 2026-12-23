@@ -71,6 +71,7 @@ struct GuidanceSimDef {
 	std::array<float, 2> target_offset{};
 	bool use_static = false;
 	bool use_target = false;
+	bool warn_vehicles = false;
 	bool near_target = false;
 	float near_radius = 0;
 	SimTime near_min_delay = 0;

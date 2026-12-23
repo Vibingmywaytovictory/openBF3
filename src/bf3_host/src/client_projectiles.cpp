@@ -481,6 +481,34 @@ size_t ClientProjectiles::present_bullets(std::span<PresentedBullet> r_out) {
 	return n;
 }
 
+std::vector<ObservedMissile> ClientProjectiles::observe_missiles() const {
+	const Impl &m = *impl_;
+	std::vector<ObservedMissile> out;
+	for (const sw::ProjectileWorld *w : { m.own.get(), m.remote.get() }) {
+		if (w == nullptr) {
+			continue;
+		}
+		for (const sw::Projectile &p : w->live()) {
+			if (p.def >= m.table->defs.size() || m.table->def(p.def, p.variant).projectile.kind != sw::ProjectileKind::Missile) {
+				continue;
+			}
+			ObservedMissile o;
+			o.remote = w == m.remote.get();
+			o.player_slot = p.player_slot;
+			o.shot_index = p.shot_index;
+			o.pellet = p.pellet;
+			o.def = p.def;
+			o.variant = p.variant;
+			o.guide = p.guide;
+			o.position = p.position;
+			o.velocity = p.velocity;
+			o.flight_seconds = sw::units_to_seconds(p.time - p.spawn_time);
+			out.push_back(o);
+		}
+	}
+	return out;
+}
+
 const ClientProjectilesStats &ClientProjectiles::stats() const {
 	return impl_->stats;
 }

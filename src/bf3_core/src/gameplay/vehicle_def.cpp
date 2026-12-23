@@ -453,6 +453,17 @@ Result<VehicleDef> read_vehicle_def(
 		return make_error("vehicle " + name + ": non-finite or out-of-range component Transform");
 	}
 	out.components = layout.nodes.size();
+	// SOURCE: notes R22-SS-drivers2 Rule 4c and data (WarningSystemComponentData.PlayerType: WPTVictim 0,
+	// WPTInflictor 1, read by enum name from the vehicle's active warning component).
+	for (const Node &node : layout.nodes) {
+		if (node.data.is_a("WarningSystemComponentData")) {
+			out.warning_present = true;
+			const std::string_view player_type = text_view(node.data.data(), "PlayerType");
+			out.warning_player_type =
+					player_type == "WPTVictim" ? 0 : (player_type == "WPTInflictor" ? 1 : -1);
+			break;
+		}
+	}
 
 	BF3_TRY(budget.charge(kNodePasses * layout.nodes.size()));
 	layout.index_children();

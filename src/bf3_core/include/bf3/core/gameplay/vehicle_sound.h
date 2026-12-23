@@ -69,6 +69,11 @@ struct VehicleSoundDef {
 	std::vector<VehicleTurretSound> turrets;
 	std::string bullet_impact;
 	std::vector<VehicleSoundField> others;
+	// SOURCE: notes R22-SS-drivers2 Rule 4a (the warning sounds spawn at the WarningSystemComponentData's transform,
+	// whose PlayerType selects lock-event players as Rule 4c).
+	bool warning_present = false;
+	Transform warning_transform{};
+	int32_t warning_player_type = -1;
 };
 
 class UnlockGrants;

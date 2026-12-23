@@ -220,6 +220,7 @@ GuidanceSimDef make_guidance(Checker &r_c, const ProjectileDef &p_projectile) {
 	}
 	o.use_static = g.use_static_position;
 	o.use_target = g.use_target_position;
+	o.warn_vehicles = g.warn_vehicles;
 	o.near_target = g.detonate_near_target;
 	o.near_radius = r_c.range(g.detonation_radius, 0.0f, kMaxDistance, "NearTargetDetonationData.DetonationRadius");
 	o.near_min_delay = r_c.time(g.min_detonation_delay, "NearTargetDetonationData.MinDetonationDelay");
@@ -567,6 +568,7 @@ template <class G> void def_groups(const WeaponSimDef &p_d, G &&r_group) {
 		r_h.add(g.target_offset);
 		r_h.add(g.use_static);
 		r_h.add(g.use_target);
+		r_h.add(g.warn_vehicles);
 		r_h.add(g.near_target);
 		r_h.add(g.near_radius);
 		r_h.add(g.near_min_delay);

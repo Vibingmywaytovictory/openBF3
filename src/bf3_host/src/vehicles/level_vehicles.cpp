@@ -214,6 +214,8 @@ core::Result<std::shared_ptr<const LevelVehicles>> load_level_vehicles(const Lev
 			k.box = sim::vehicles::chassis_box(**model);
 			k.material = def->material;
 			k.min_speed_for_mine = def->min_speed_for_mine_activation;
+			k.warning_present = def->warning_present;
+			k.warning_player_type = def->warning_player_type;
 			k.run_over = { def->kill_soldier_collision_speed_threshold, def->ignore_soldier_collision_normal };
 			k.lock.lockable = def->lockable;
 			k.lock.radar = def->radar_signature;

@@ -61,6 +61,8 @@ struct LevelVehicleKind {
 	core::gameplay::MaterialPairRef material;
 	std::array<bool, net::kMaxVehicleSeats> exposed{};
 	float min_speed_for_mine = 0;
+	bool warning_present = false;
+	int32_t warning_player_type = -1;
 	sim::vehicles::RunOverRule run_over;
 	sim::weapons::LockCandidate lock;
 	core::gameplay::Explosion explosion;

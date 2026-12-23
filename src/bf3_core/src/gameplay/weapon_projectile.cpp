@@ -175,6 +175,8 @@ void read_projectile(Fields &r_f, const EbxInstance &p_projectile, ProjectileDef
 							r_f.follow(p, "LockingController", "LockingControllerData", false)) {
 				read_locking_controller(r_f, *c, r_projectile.guidance.controller);
 			}
+			// SOURCE: notes R22-SS-drivers2 Rule 4b and data (MissileEntityData.WarnTarget wtWarnVehicle warns vehicles).
+			r_projectile.guidance.warn_vehicles = r_f.enum_text(p, "WarnTarget") == "wtWarnVehicle";
 			if (const std::optional<EbxInstance> e = r_f.follow(p, "DudExplosion", "ExplosionEntityData", false)) {
 				read_explosion(r_f, *e, r_projectile.dud_explosion);
 			}

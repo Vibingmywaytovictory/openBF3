@@ -24,11 +24,13 @@
 #include "bf3/fx/effect_library.h"
 #include "bf3/fx/impact_table.h"
 #include "bf3/fx/triggers.h"
+#include "bf3/host/gadgets.h"
 #include "bf3/host/level_load.h"
 #include "bf3/host/level_vehicles.h"
 #include "bf3/host/presented_vehicle.h"
 #include "bf3/sim/vehicles/vehicle_armament.h"
 #include "bf3/sim/vehicles/vehicle_damage.h"
+#include "bf3/sim/weapons/guidance.h"
 
 #include <doctest/doctest.h>
 
@@ -3404,28 +3406,27 @@ TEST_SUITE("audio-vehicles-census") {
 					"on the local occupant's health drop (R12-VS-triggers Rule 1; its orientation a STAND-IN)" },
 			{ "CameraComponentSoundData.",
 					"on the alternate-view toggle (R12-VS-triggers Rule 4; the dispatch per zoom toggle INFERRED)" },
+			{ "WarningSystemComponentData.MissileWarnSoundEffect",
+					"on a client guided missile's Missile (type 1) request (R22-SS-drivers2 Rule 4b; target wiring INFERRED)" },
 			{ "WarningSystemComponentData.LockingWarnSoundEffect",
-					"while an enemy locking weapon's OnLockingWarning reaches the local occupant (R16-GD-lock B, "
-					"R12-VS-triggers Rule 2; the transport INFERRED)" },
+					"while a locking weapon's Locking (type 2) request reaches the target's local occupant (R22 Rule 4b)" },
 			{ "WarningSystemComponentData.LockedWarnSoundEffect",
-					"while an enemy locking weapon's OnLockedWarning reaches the local occupant (R16-GD-lock B, "
-					"R12-VS-triggers Rule 2; the transport INFERRED)" },
+					"while a locking weapon's Locked (type 3) request reaches the target's local occupant (R22 Rule 4b)" },
 		};
-		// SOURCE: notes R12-VS-triggers "Not found" and Checker (the open items each warning slot and the stance sound
-		// wait on).
+		// SOURCE: notes R22-SS-drivers2 Rule 4b and 4d (Aim type 0 has no request source; LowHealth is null on all 38
+		// warning components and the data feeds no other field).
 		const std::pair<const char *, const char *> field_gaps[] = {
 			{ "EntryComponentSoundData",
 					"R12-VS-triggers Rule 3: the callers of the stance-change virtual not found; no seat stances" },
-			{ "WarningSystemComponentData.AimWarnSoundEffect", "R12-VS-triggers Rule 2: the Aim source not found" },
-			{ "WarningSystemComponentData.MissileWarnSoundEffect",
-					"R12-VS-triggers Rule 2: the slot spawn helper unconfirmed; no client missile state" },
-
+			{ "WarningSystemComponentData.AimWarnSoundEffect",
+					"R22-SS-drivers2 Rule 4b: no request source for Aim (type 0); only A-10 and SU-25TM carry the field" },
 		};
 		const char *levels[] = { "MP_001", "MP_003", "MP_007", "MP_011", "MP_012", "MP_013", "MP_017", "MP_018",
 			"XP1_001", "XP1_002", "XP1_003", "XP1_004", "XP3_Desert", "XP3_Alborz", "XP3_Shield", "XP3_Valley",
 			"XP4_Quake", "XP4_FD", "XP4_Parl", "XP4_Rubble", "XP5_001", "XP5_002", "XP5_003", "XP5_004" };
 		std::vector<std::string> blueprints, engine_patches, weapon_patches;
 		size_t driven = 0, stand_in = 0, gaps = 0, silent = 0, played = 0;
+		uint16_t warning_mix_group = 0;
 		std::vector<std::pair<const char *, const char *>> level_modes;
 		for (const char *name : levels) {
 			for (const char *mode : { "ConquestLarge0", "ConquestAssaultLarge0", "RushLarge0" }) {
@@ -3533,8 +3534,17 @@ TEST_SUITE("audio-vehicles-census") {
 							return assets->bullet_impact_program[k] != ba::kNoVehicleProgram ? how : nullptr;
 						}
 						if (p_field.field.rfind("WarningSystemComponentData.", 0) == 0) {
-							const size_t slot =
-									p_field.field == "WarningSystemComponentData.LockedWarnSoundEffect" ? 1 : 0;
+							size_t slot = SIZE_MAX;
+							if (p_field.field == "WarningSystemComponentData.MissileWarnSoundEffect") {
+								slot = 1;
+							} else if (p_field.field == "WarningSystemComponentData.LockingWarnSoundEffect") {
+								slot = 2;
+							} else if (p_field.field == "WarningSystemComponentData.LockedWarnSoundEffect") {
+								slot = 3;
+							}
+							if (slot == SIZE_MAX || slot >= assets->warning_programs[k].size()) {
+								return nullptr;
+							}
 							const uint16_t p = assets->warning_programs[k][slot];
 							return p != ba::kNoVehicleProgram && assets->programs[p]->name == p_field.patch ? how
 																											: nullptr;
@@ -3562,6 +3572,62 @@ TEST_SUITE("audio-vehicles-census") {
 							why != nullptr ? why : "NONE");
 					gaps += why != nullptr ? 1 : 0;
 					CHECK_MESSAGE(why != nullptr, s.field);
+				}
+				// SOURCE: notes R22-SS-drivers2 Rules 4b, 4d and the data census (inbound/tracking/locked on all except
+				// the old humvee; A-10/SU-25TM Locking = locked and Aim = tracking; LowHealth null on all 38; WPT list).
+				const std::array<uint16_t, 5> &warn = assets->warning_programs[k];
+				const bool old_humvee = kind.blueprint.find("_old/humvee") != std::string::npos;
+				const bool attack_plane = kind.blueprint.find("a-10_thunderbolt") != std::string::npos ||
+						kind.blueprint.find("su-25tm") != std::string::npos;
+				const auto wname = [&](uint16_t p) {
+					return p == ba::kNoVehicleProgram ? std::string("-") : assets->programs[p]->name;
+				};
+				CHECK(warn[4] == ba::kNoVehicleProgram);
+				if (old_humvee) {
+					CHECK(kind.warning_present);
+					for (size_t slot = 0; slot < 4; ++slot) {
+						CHECK(warn[slot] == ba::kNoVehicleProgram);
+					}
+				} else if (attack_plane) {
+					CHECK(wname(warn[0]).find("warning_missile_tracking") != std::string::npos);
+					CHECK(wname(warn[1]).find("warning_missile_inbound") != std::string::npos);
+					CHECK(wname(warn[2]).find("warning_missile_locked") != std::string::npos);
+					CHECK(wname(warn[3]).find("warning_missile_locked") != std::string::npos);
+				} else if (kind.warning_present) {
+					CHECK(warn[0] == ba::kNoVehicleProgram);
+					CHECK(wname(warn[1]).find("warning_missile_inbound") != std::string::npos);
+					CHECK(wname(warn[2]).find("warning_missile_tracking") != std::string::npos);
+					CHECK(wname(warn[3]).find("warning_missile_locked") != std::string::npos);
+				}
+				if (kind.warning_present) {
+					CHECK(kind.warning_player_type >= 0);
+					CHECK(kind.warning_player_type <= 1);
+					CHECK(def.warning_player_type == kind.warning_player_type);
+					const bool inflictor = old_humvee || kind.blueprint.find("aav-7a1") != std::string::npos ||
+							kind.blueprint.find("gaz-3937_vodnik") != std::string::npos ||
+							kind.blueprint.find("humveearmored") != std::string::npos ||
+							kind.blueprint.find("humveemodified") != std::string::npos ||
+							kind.blueprint.find("vodnikmodified") != std::string::npos ||
+							kind.blueprint.find("humvee_asrad") != std::string::npos ||
+							kind.blueprint.find("vodnikphoenix") != std::string::npos ||
+							kind.blueprint.find("gadgets/mav/") != std::string::npos;
+					const int32_t expected_player_type = inflictor ? 1 : 0;
+					CHECK(kind.warning_player_type == expected_player_type);
+				}
+				for (size_t slot = 1; slot <= 3; ++slot) {
+					if (warn[slot] == ba::kNoVehicleProgram) {
+						continue;
+					}
+					const ca::SoundProgram &p = *assets->programs[warn[slot]];
+					CHECK(p.loudness_db == (slot == 1 ? 57.0f : 90.0f));
+					CHECK(p.is_looping);
+					CHECK_FALSE(p.is_persistent);
+					CHECK(p.mix_group != 0);
+					if (warning_mix_group == 0) {
+						warning_mix_group = p.mix_group;
+					} else {
+						CHECK(p.mix_group == warning_mix_group);
+					}
 				}
 			}
 			ba::KitAudioSources kits;
@@ -3816,11 +3882,15 @@ TEST_SUITE("audio-vehicles-triggers") {
 		const std::optional<uint16_t> spawner = spawner_of(*f->level, *kind);
 		REQUIRE(spawner.has_value());
 		REQUIRE(*kind < f->assets.warning_programs.size());
-		const std::array<uint16_t, 2> programs = f->assets.warning_programs[*kind];
-		REQUIRE(programs[0] != ba::kNoVehicleProgram);
+		const std::array<uint16_t, 5> programs = f->assets.warning_programs[*kind];
 		REQUIRE(programs[1] != ba::kNoVehicleProgram);
-		CHECK(f->assets.programs[programs[0]]->name.find("warning_missile_tracking") != std::string::npos);
-		CHECK(f->assets.programs[programs[1]]->name.find("warning_missile_locked") != std::string::npos);
+		REQUIRE(programs[2] != ba::kNoVehicleProgram);
+		REQUIRE(programs[3] != ba::kNoVehicleProgram);
+		CHECK(programs[0] == ba::kNoVehicleProgram);
+		CHECK(programs[4] == ba::kNoVehicleProgram);
+		CHECK(f->assets.programs[programs[1]]->name.find("warning_missile_inbound") != std::string::npos);
+		CHECK(f->assets.programs[programs[2]]->name.find("warning_missile_tracking") != std::string::npos);
+		CHECK(f->assets.programs[programs[3]]->name.find("warning_missile_locked") != std::string::npos);
 		TriggerRig rig(*f);
 		host::PresentedVehicle v = parked(*f->level, *spawner);
 		v.occupants[0] = 7;
@@ -3836,14 +3906,15 @@ TEST_SUITE("audio-vehicles-triggers") {
 			}
 		};
 		frames(1, 1.0f, outside);
-		CHECK(rig.triggers->stats().warnings_started[0] == 0);
+		CHECK(rig.triggers->stats().warnings_started[2] == 0);
+		CHECK(rig.triggers->stats().warnings_started[3] == 0);
 		frames(0, 1.5f, outside);
 		frames(1, 1.0f, inside);
-		CHECK(rig.triggers->stats().warnings_started[0] >= 1);
-		CHECK(rig.triggers->stats().warnings_started[1] == 0);
+		CHECK(rig.triggers->stats().warnings_started[2] >= 1);
+		CHECK(rig.triggers->stats().warnings_started[3] == 0);
 		CHECK(rig.triggers->stats().warning_playing == 2);
 		frames(2, 1.0f, inside);
-		CHECK(rig.triggers->stats().warnings_started[1] >= 1);
+		CHECK(rig.triggers->stats().warnings_started[3] >= 1);
 		CHECK(rig.triggers->stats().warning_playing == 3);
 		frames(0, 0.4f, inside);
 		CHECK(rig.triggers->stats().warning_playing == 3);
@@ -3851,11 +3922,11 @@ TEST_SUITE("audio-vehicles-triggers") {
 		CHECK(rig.triggers->stats().warning_playing == 0);
 		const std::vector<std::string> requests = rig.requests();
 		REQUIRE_FALSE(requests.empty());
-		CHECK(requests.front() == f->assets.programs[programs[0]]->name);
-		CHECK(requests.back() == f->assets.programs[programs[1]]->name);
+		CHECK(requests.front() == f->assets.programs[programs[2]]->name);
+		CHECK(requests.back() == f->assets.programs[programs[3]]->name);
 		std::printf("audio.vehicles.triggers: lock warnings: %llu tracking and %llu locked starts, %zu requests\n",
-				(unsigned long long)rig.triggers->stats().warnings_started[0],
-				(unsigned long long)rig.triggers->stats().warnings_started[1], requests.size());
+				(unsigned long long)rig.triggers->stats().warnings_started[2],
+				(unsigned long long)rig.triggers->stats().warnings_started[3], requests.size());
 		check_unchanged(*f);
 	}
 
@@ -3958,6 +4029,210 @@ TEST_SUITE("audio-vehicles-triggers") {
 		toggle(false);
 		toggle(true);
 		CHECK(rig.triggers->stats().view_switches == 2);
+		check_unchanged(*f);
+	}
+
+	TEST_CASE("R22-SS-drivers2 Rule 4b: the client guided missile warning requests Missile (type 1) after 0.25 s, "
+			  "0.5 on a lock target, 1.5 x accumulated on the first vehicle within a 500 m forward ray, resets a "
+			  "failed look-ahead and stays silent for mode 3") {
+		using namespace sim::weapons;
+		const auto target = [](uint32_t p_id, bool p_warning, float p_z, float p_x = 0.0f) {
+			MissileWarningTarget t;
+			t.id = p_id;
+			t.has_warning = p_warning;
+			t.box.centre = { p_x, 0.0f, p_z };
+			t.box.half = { 2.0f, 1.0f, 2.0f };
+			return t;
+		};
+		const DVec3 origin{ 0.0, 0.0, 0.0 };
+		const DVec3 forward{ 0.0, 0.0, 100.0 };
+		const std::array<MissileWarningTarget, 1> locked{ target(100, true, 200.0f) };
+		MissileWarningState state;
+		MissileWarningRequest r = step_missile_warning(
+				MissileWarnMode::LockedTarget, 100, origin, forward, state, 0.2, locked);
+		CHECK_FALSE(r.requested);
+		r = step_missile_warning(MissileWarnMode::LockedTarget, 100, origin, forward, state, 0.05, locked);
+		CHECK(r.requested);
+		CHECK(r.type == 1);
+		CHECK(r.target == 100u);
+		CHECK(r.value == doctest::Approx(0.5f));
+		r = step_missile_warning(MissileWarnMode::LockedTarget, 100, origin, forward, state, 0.3, locked);
+		CHECK(r.requested);
+		CHECK(r.value == doctest::Approx(0.5f));
+		CHECK(state.accumulated == doctest::Approx(0.55));
+		const std::array<MissileWarningTarget, 1> no_warning{ target(100, false, 200.0f) };
+		MissileWarningState cold;
+		r = step_missile_warning(MissileWarnMode::LockedTarget, 100, origin, forward, cold, 0.3, no_warning);
+		CHECK_FALSE(r.requested);
+		CHECK(cold.accumulated == doctest::Approx(0.3));
+		r = step_missile_warning(MissileWarnMode::LockedTarget, 100, origin, forward, cold, 0.0, locked);
+		CHECK(r.requested);
+		CHECK(r.value == doctest::Approx(0.5f));
+
+		MissileWarningState look;
+		const std::array<MissileWarningTarget, 2> two{ target(1, true, 100.0f), target(2, true, 200.0f) };
+		r = step_missile_warning(MissileWarnMode::LookAhead, kNoLockTarget, origin, forward, look, 0.2, two);
+		CHECK_FALSE(r.requested);
+		r = step_missile_warning(MissileWarnMode::LookAhead, kNoLockTarget, origin, forward, look, 0.05, two);
+		CHECK(r.requested);
+		CHECK(r.target == 1u);
+		CHECK(r.value == doctest::Approx(1.5f * 0.25f));
+		r = step_missile_warning(MissileWarnMode::LookAhead, kNoLockTarget, origin, forward, look, 0.1, two);
+		CHECK(r.value == doctest::Approx(1.5f * 0.35f));
+		const std::array<MissileWarningTarget, 1> outside{ target(9, true, 510.0f) };
+		r = step_missile_warning(MissileWarnMode::LookAhead, kNoLockTarget, origin, forward, look, 0.1, outside);
+		CHECK_FALSE(r.requested);
+		CHECK(look.accumulated == doctest::Approx(0.0));
+		const std::array<MissileWarningTarget, 1> edge{ target(10, true, 499.0f) };
+		r = step_missile_warning(MissileWarnMode::LookAhead, kNoLockTarget, origin, forward, look, 0.2, edge);
+		CHECK_FALSE(r.requested);
+		r = step_missile_warning(MissileWarnMode::LookAhead, kNoLockTarget, origin, forward, look, 0.05, edge);
+		CHECK(r.requested);
+		CHECK(r.target == 10u);
+		CHECK(r.value == doctest::Approx(1.5f * 0.25f));
+		const std::array<MissileWarningTarget, 2> blocked{ target(1, false, 100.0f), target(2, true, 200.0f) };
+		r = step_missile_warning(MissileWarnMode::LookAhead, kNoLockTarget, origin, forward, look, 0.1, blocked);
+		CHECK_FALSE(r.requested);
+		CHECK(look.accumulated == doctest::Approx(0.0));
+		const std::array<MissileWarningTarget, 1> off_axis{ target(3, true, 100.0f, 20.0f) };
+		r = step_missile_warning(MissileWarnMode::LookAhead, kNoLockTarget, origin, forward, look, 0.3, off_axis);
+		CHECK_FALSE(r.requested);
+		CHECK(look.accumulated == doctest::Approx(0.0));
+		CHECK(missile_look_ahead_target(origin, forward, two) == 1u);
+		CHECK(missile_look_ahead_target(origin, DVec3{ 0.0, 0.0, -100.0 }, two) == kNoLockTarget);
+
+		MissileWarningState silent;
+		r = step_missile_warning(MissileWarnMode::Silent, 100, origin, forward, silent, 1.0, locked);
+		CHECK_FALSE(r.requested);
+		CHECK(silent.accumulated == doctest::Approx(0.0));
+		r = step_missile_warning(MissileWarnMode::None, 100, origin, forward, silent, 1.0, locked);
+		CHECK_FALSE(r.requested);
+		ProjectileSimDef def;
+		MissileGuide guide;
+		CHECK(missile_warn_mode(def, guide) == MissileWarnMode::None);
+		def.guidance.present = true;
+		def.guidance.warn_vehicles = true;
+		guide.target = 100;
+		CHECK(missile_warn_mode(def, guide) == MissileWarnMode::LockedTarget);
+		guide.target = kNoLockTarget;
+		CHECK(missile_warn_mode(def, guide) == MissileWarnMode::LookAhead);
+		def.guidance.warn_vehicles = false;
+		CHECK(missile_warn_mode(def, guide) == MissileWarnMode::None);
+	}
+
+	TEST_CASE("R22-SS-drivers2 Rule 4a: warning requests refresh by type and key, expire after 0.5 s and choose any "
+			  "Missile first, then type 5, else the largest value with a later tie") {
+		ba::WarningRequests requests;
+		CHECK(requests.choose() == SIZE_MAX);
+		requests.request(ba::kWarningLocking, 1, 0.5f);
+		CHECK(requests.choose() == 0);
+		requests.request(ba::kWarningLocked, 2, 0.6f);
+		CHECK(requests.choose() == 1);
+		requests.request(ba::kWarningLocked, 2, 0.4f);
+		CHECK(requests.choose() == 0);
+		CHECK(requests.all().size() == 2);
+		requests.clear();
+		requests.request(ba::kWarningLocking, 1, 0.5f);
+		requests.request(ba::kWarningLocked, 2, 0.5f);
+		CHECK(requests.choose() == 1);
+		requests.request(5, 3, 0.1f);
+		CHECK(requests.choose() == 2);
+		requests.request(ba::kWarningMissile, 4, 0.01f);
+		CHECK(requests.choose() == 3);
+		requests.expire(0.3f);
+		CHECK(requests.all().size() == 4);
+		CHECK(requests.all().front().remaining == doctest::Approx(0.2f));
+		requests.request(ba::kWarningMissile, 4, 0.02f);
+		CHECK(requests.all().back().remaining == doctest::Approx(0.5f));
+		requests.expire(0.3f);
+		CHECK(requests.all().size() == 1);
+		CHECK(requests.all().front().type == ba::kWarningMissile);
+		requests.expire(0.2f);
+		CHECK(requests.all().empty());
+	}
+
+	TEST_CASE("R22-SS-drivers2 Rule 4c: the lock-event player is the caller for WPTVictim 0, the first-entry "
+			  "occupant for WPTInflictor 1 and none for any other value") {
+		const std::array<uint8_t, 4> occupied{ 3, 5, net::kNoVehicleOccupant, net::kNoVehicleOccupant };
+		CHECK(host::select_lock_warning_player(0, 7, occupied) == 7);
+		CHECK(host::select_lock_warning_player(1, 7, occupied) == 3);
+		const std::array<uint8_t, 4> empty{ net::kNoVehicleOccupant, 5, net::kNoVehicleOccupant, net::kNoVehicleOccupant };
+		CHECK(host::select_lock_warning_player(1, 7, empty) == net::kNoVehicleOccupant);
+		CHECK(host::select_lock_warning_player(1, 7, std::span<const uint8_t>{}) == net::kNoVehicleOccupant);
+		CHECK(host::select_lock_warning_player(2, 7, occupied) == net::kNoVehicleOccupant);
+		CHECK(host::select_lock_warning_player(-1, 7, occupied) == net::kNoVehicleOccupant);
+	}
+
+	TEST_CASE("R22-SS-drivers2 Rule 4a-b: a local occupant in any seat gets the missile inbound warning (Missile wins "
+			  "over Locked), Locked takes over at once and the stale Locking slot ends within 0.5 s, and an outsider "
+			  "plays nothing") {
+		VehicleFixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
+		const std::optional<uint16_t> kind = kind_of(*f->level, "vehicles/m1a2/m1abrams");
+		REQUIRE(kind.has_value());
+		const std::optional<uint16_t> spawner = spawner_of(*f->level, *kind);
+		REQUIRE(spawner.has_value());
+		REQUIRE(*kind < f->assets.warning_programs.size());
+		const std::array<uint16_t, 5> &programs = f->assets.warning_programs[*kind];
+		REQUIRE(programs[1] != ba::kNoVehicleProgram);
+		REQUIRE(programs[2] != ba::kNoVehicleProgram);
+		REQUIRE(programs[3] != ba::kNoVehicleProgram);
+		CHECK(programs[4] == ba::kNoVehicleProgram);
+		const float dt = float(kFrames) / float(ba::kMixRate);
+		host::PresentedVehicle v = parked(*f->level, *spawner);
+		REQUIRE(v.seat_count >= 2);
+		v.occupants[1] = 7;
+		ba::VehicleTriggerView seat_view = trigger_view(v, 7);
+		seat_view.dt = dt;
+		ba::VehicleTriggerView outside = trigger_view(v, 9);
+		outside.dt = dt;
+		TriggerRig rig(*f);
+		const auto frames = [&](float p_seconds, const ba::VehicleTriggerView &p_view) {
+			for (float t = 0.0f; t < p_seconds; t += dt) {
+				rig.frame(*f, v, p_view);
+			}
+		};
+		v.lock_warning = 2;
+		v.missile_warning = 0.5f;
+		rig.frame(*f, v, outside);
+		CHECK(rig.triggers->stats().warnings_started[1] == 0);
+		rig.frame(*f, v, seat_view);
+		CHECK(rig.triggers->stats().warnings_started[1] >= 1);
+		CHECK(rig.triggers->stats().warnings_started[3] == 0);
+		CHECK(rig.triggers->stats().warning_playing == 1);
+		CHECK(rig.requests().back() == f->assets.programs[programs[1]]->name);
+		v.missile_warning = 0.0f;
+		v.lock_warning = 2;
+		frames(0.6f, seat_view);
+		CHECK(rig.triggers->stats().warnings_started[3] >= 1);
+		CHECK(rig.triggers->stats().warning_playing == 3);
+		v.lock_warning = 0;
+		frames(1.1f, seat_view);
+		CHECK(rig.triggers->stats().warning_playing == 0);
+
+		v.lock_warning = 1;
+		frames(0.6f, seat_view);
+		CHECK(rig.triggers->stats().warning_playing == 2);
+		const uint64_t locked_before = rig.triggers->stats().warnings_started[3];
+		const uint64_t stopped_before = rig.triggers->stats().warnings_stopped;
+		v.lock_warning = 2;
+		rig.frame(*f, v, seat_view);
+		CHECK(rig.triggers->stats().warnings_started[3] > locked_before);
+		CHECK(rig.triggers->stats().warning_playing == 3);
+		frames(0.6f, seat_view);
+		CHECK(rig.triggers->stats().warnings_stopped > stopped_before);
+		CHECK(rig.triggers->stats().warning_playing == 3);
+		v.lock_warning = 0;
+		frames(1.1f, seat_view);
+		CHECK(rig.triggers->stats().warning_playing == 0);
+		std::printf(
+				"audio.vehicles.triggers: warnings started inbound %llu tracking %llu locked %llu, stopped %llu\n",
+				(unsigned long long)rig.triggers->stats().warnings_started[1],
+				(unsigned long long)rig.triggers->stats().warnings_started[2],
+				(unsigned long long)rig.triggers->stats().warnings_started[3],
+				(unsigned long long)rig.triggers->stats().warnings_stopped);
 		check_unchanged(*f);
 	}
 }

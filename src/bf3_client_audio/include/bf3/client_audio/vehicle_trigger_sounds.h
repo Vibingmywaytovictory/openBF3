@@ -30,16 +30,49 @@ struct VehicleTriggerView {
 	float dt = 0.0f;
 };
 
-// SOURCE: notes R12-VS-triggers Rule 2c-d (a warning request lives 0.5 s and restarts its slot for 0.5 s each update).
+// SOURCE: notes R22-SS-drivers2 Rule 4a (six warning slots: Aim 0, Missile 1, Locking 2, Locked 3, LowHealth 4, unused 5).
+// SOURCE: notes R22-SS-drivers2 Rule 4b and checker 5 (LowHealthWarnSoundEffect is null on all 38 warning components
+// and the soldier data has no WarningSystemComponentData, so no slot-4 sound starts).
+inline constexpr size_t kWarningSlots = 6;
+inline constexpr size_t kWarningAssets = 5;
+inline constexpr uint8_t kWarningMissile = 1;
+inline constexpr uint8_t kWarningLocking = 2;
+inline constexpr uint8_t kWarningLocked = 3;
+// SOURCE: notes R12-VS-triggers Rule 2c-d and R22-SS-drivers2 Rule 4a (a request lives 0.5 s; Start sets a 0.5 s timer).
 inline constexpr float kWarningRequestSeconds = 0.5f;
 inline constexpr float kWarningSlotSeconds = 0.5f;
+// INFERRED: the wire carries the lock state, not the controller amount; Locking uses the lock threshold below the
+// Locked amount 1.0, so a Locked request wins at once. Settle: carry the controller amount on the wire.
+inline constexpr float kWarningLockingValue = 0.999999f;
+inline constexpr float kWarningLockedValue = 1.0f;
+
+struct WarningRequest {
+	uint8_t type = 0;
+	uint32_t key = 0;
+	float value = 0.0f;
+	float remaining = 0.0f;
+};
+
+// SOURCE: notes R22-SS-drivers2 Rule 4a (vehicle warning requests: a new request from the same type and key refreshes
+// its value and 0.5 s life; expired requests drop; any Missile first, then type 5, else the largest value, later tie).
+class WarningRequests {
+public:
+	void request(uint8_t p_type, uint32_t p_key, float p_value);
+	void expire(float p_dt);
+	size_t choose() const;
+	const std::vector<WarningRequest> &all() const { return list_; }
+	void clear() { list_.clear(); }
+
+private:
+	std::vector<WarningRequest> list_;
+};
 
 struct VehicleTriggerStats {
 	uint64_t bullet_impacts = 0;
 	float last_impact_hp = 0.0f;
 	uint64_t view_switches = 0;
 	uint64_t view_cuts = 0;
-	std::array<uint64_t, 2> warnings_started{};
+	std::array<uint64_t, kWarningSlots> warnings_started{};
 	uint64_t warnings_stopped = 0;
 	uint8_t warning_playing = 0;
 	uint64_t releases = 0;
@@ -76,7 +109,6 @@ private:
 	struct WarningSlot {
 		InstanceHandle handle = kNoInstance;
 		float timer = 0.0f;
-		float request = 0.0f;
 	};
 	InstanceHandle play(MixerCore &r_mixer, uint16_t p_program, const EmitterState &p_emitter,
 			const ListenerState &p_listener, uint32_t p_param, float p_value, uint64_t p_frame);
@@ -93,7 +125,8 @@ private:
 	uint32_t view_camera_ = core::gameplay::kNoVehicleCamera;
 	bool view_alternate_ = false;
 	InstanceHandle view_handle_ = kNoInstance;
-	std::array<WarningSlot, 2> warnings_{};
+	std::array<WarningSlot, kWarningSlots> warnings_{};
+	WarningRequests warning_requests_;
 	uint32_t warning_vehicle_ = UINT32_MAX;
 	InstanceHandle last_handle_ = kNoInstance;
 	uint64_t seeds_ = 0;

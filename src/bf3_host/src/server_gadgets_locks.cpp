@@ -17,6 +17,18 @@ const sw::WeaponLockState kNoLock{};
 
 }
 
+// SOURCE: notes R22-SS-drivers2 Rule 4c (WPTVictim 0 keeps the caller-passed player; WPTInflictor 1 takes the owner
+// vehicle's first-entry occupant player, or null when empty; any other value is null).
+uint8_t select_lock_warning_player(int32_t p_player_type, uint8_t p_caller, std::span<const uint8_t> p_occupants) {
+	if (p_player_type == 0) {
+		return p_caller;
+	}
+	if (p_player_type == 1) {
+		return !p_occupants.empty() ? p_occupants.front() : net::kNoVehicleOccupant;
+	}
+	return net::kNoVehicleOccupant;
+}
+
 void LockGuidance::set(std::span<const sw::LockCandidate> p_candidates) {
 	candidates_.assign(p_candidates.begin(), p_candidates.end());
 }

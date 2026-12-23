@@ -189,6 +189,10 @@ struct VehicleDef {
 	float decay_rate = 0;
 	float armor_multiplier = 1;
 	float low_health_threshold = 0;
+	// SOURCE: notes R22-SS-drivers2 Rule 4c and data (WarningSystemComponentData.PlayerType: WPTVictim 0,
+	// WPTInflictor 1); -1 when there is no warning component or another value.
+	int32_t warning_player_type = -1;
+	bool warning_present = false;
 	float velocity_damage_threshold = 0;
 	float velocity_damage_magnifier = 0;
 	float water_damage = 0;

@@ -61,7 +61,7 @@ public:
 			const sim::CollisionWorld &p_world, bool p_seated);
 	uint32_t others_ack_bits(bool p_have_snapshot, uint16_t p_newest_seq) const;
 	void publish(PresentationFrame &r_frame, std::span<const net::OtherPose> p_poses, const sim::CollisionWorld &p_world);
-	void guide_vehicles(const PresentationFrame &p_frame);
+	void guide_vehicles(PresentationFrame &r_frame);
 
 	void take_predicted(std::vector<PredictedShot> &r_shots, std::vector<PredictedTimed> &r_timed);
 	void take_own_test_samples(std::vector<OwnTestSample> &r_samples);
@@ -161,6 +161,13 @@ private:
 	std::optional<uint16_t> own_enter_target_;
 	LockGuidance guidance_;
 	std::vector<sim::weapons::LockCandidate> lock_candidates_;
+	struct MissileWarnTrack {
+		uint64_t key = 0;
+		double last_flight = 0.0;
+		sim::weapons::MissileWarningState state;
+	};
+	std::vector<MissileWarnTrack> missile_warn_;
+	std::vector<sim::weapons::MissileWarningTarget> warning_targets_;
 	uint64_t lock_stripped_fire_ = 0;
 	sim::Tick newest_tick_ = 0;
 	std::array<CommandView, kCommandViews> views_{};

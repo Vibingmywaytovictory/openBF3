@@ -263,6 +263,7 @@ struct MissileGuidance {
 	float detonation_radius = 0;
 	float min_detonation_delay = 0;
 	float max_detonation_delay = 0;
+	bool warn_vehicles = false;
 	LockingController controller;
 };
 

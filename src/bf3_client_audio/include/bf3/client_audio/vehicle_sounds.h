@@ -34,7 +34,9 @@ struct VehicleAudioAssets {
 	std::vector<std::vector<std::pair<int8_t, uint16_t>>> turret_programs;
 	std::vector<uint16_t> bullet_impact_program;
 	std::vector<std::vector<VehicleViewSounds>> view_sounds;
-	std::vector<std::array<uint16_t, 2>> warning_programs;
+	// SOURCE: notes R22-SS-drivers2 Rule 4a and data (warning slots 0 Aim, 1 Missile, 2 Locking, 3 Locked, 4 LowHealth
+	// from the five WarningSystemComponentData sound fields; LowHealth is null on all install components).
+	std::vector<std::array<uint16_t, 5>> warning_programs;
 };
 
 core::Result<VehicleAudioAssets> load_vehicle_audio(

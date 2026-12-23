@@ -71,12 +71,25 @@ core::Result<VehicleAudioAssets> load_vehicle_audio(
 			(alternate ? view->alternate : view->normal) = program_of(o.patch, "view switch");
 		}
 		a.view_sounds.push_back(std::move(views));
-		std::array<uint16_t, 2> warnings{ kNoVehicleProgram, kNoVehicleProgram };
+		// SOURCE: notes R22-SS-drivers2 Rule 4a and data (the five WarningSystemComponentData sound fields map to the
+		// warning slots 0 Aim, 1 Missile, 2 Locking, 3 Locked, 4 LowHealth).
+		std::array<uint16_t, 5> warnings;
+		warnings.fill(kNoVehicleProgram);
 		for (const core::gameplay::VehicleSoundField &o : def->others) {
-			if (o.field == "WarningSystemComponentData.LockingWarnSoundEffect") {
-				warnings[0] = program_of(o.patch, "locking warning");
+			int slot = -1;
+			if (o.field == "WarningSystemComponentData.AimWarnSoundEffect") {
+				slot = 0;
+			} else if (o.field == "WarningSystemComponentData.MissileWarnSoundEffect") {
+				slot = 1;
+			} else if (o.field == "WarningSystemComponentData.LockingWarnSoundEffect") {
+				slot = 2;
 			} else if (o.field == "WarningSystemComponentData.LockedWarnSoundEffect") {
-				warnings[1] = program_of(o.patch, "locked warning");
+				slot = 3;
+			} else if (o.field == "WarningSystemComponentData.LowHealthWarnSoundEffect") {
+				slot = 4;
+			}
+			if (slot >= 0) {
+				warnings[size_t(slot)] = program_of(o.patch, "warning");
 			}
 		}
 		a.warning_programs.push_back(warnings);

@@ -336,6 +336,7 @@ void io_projectile(IO &io, ProjectileDef &p) {
 	}
 	io.v(p.guidance.use_static_position);
 	io.v(p.guidance.use_target_position);
+	io.v(p.guidance.warn_vehicles);
 	io.v(p.guidance.detonate_near_target);
 	io.v(p.guidance.detonation_radius);
 	io.v(p.guidance.min_detonation_delay);
