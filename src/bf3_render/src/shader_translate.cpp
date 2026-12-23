@@ -808,8 +808,10 @@ std::optional<std::string> attribute_lane(VertexInputLane p_lane) {
 
 class VertexStage {
 public:
-	VertexStage(const dxbc::Program &p_vs, std::span<const VertexInputLanes> p_lanes, bool p_edge, bool p_viewmodel) :
-			vs_(p_vs), source_temps_(p_vs.temps), lanes_(p_lanes), edge_(p_edge), viewmodel_(p_viewmodel) {}
+	VertexStage(const dxbc::Program &p_vs, std::span<const VertexInputLanes> p_lanes, bool p_edge, bool p_viewmodel,
+			bool p_uv_offset) :
+			vs_(p_vs), source_temps_(p_vs.temps), lanes_(p_lanes), edge_(p_edge), viewmodel_(p_viewmodel),
+			uv_offset_(p_uv_offset) {}
 
 	std::string lane(uint32_t p_reg, uint8_t p_lane) {
 		wanted_.insert(lane_key(uint8_t(OperandType::Output), p_reg, p_lane));
@@ -1382,7 +1384,9 @@ private:
 											 : " reads usage " + std::to_string(in.usage) + " lane " +
 														std::to_string(in.lane)));
 					}
-					lane = *a;
+					lane = uv_offset_ && (in.usage == kUsageTexCoord0 || in.usage == kUsageTexCoord1)
+							? "(" + *a + " + uv_offset." + kLanes[in.lane & 1u] + ")"
+							: *a;
 				}
 			}
 			l += (c == 0 ? "" : ", ") + lane;
@@ -1451,6 +1455,7 @@ private:
 	mutable bool fade_ = false;
 	bool edge_ = false;
 	bool viewmodel_ = false;
+	bool uv_offset_ = false;
 };
 
 bool two_channel(uint32_t p_format) {
@@ -1581,6 +1586,11 @@ public:
 				out_.arrays.push_back(reg);
 			}
 		}
+		if (request_.uv_offset) {
+			// INFERRED: track materials get a per-material uv_offset uniform that shifts their texture coordinates.
+			// Settle: the retail track shader's UV channel, scroll axis and uniform binding.
+			head += "uniform vec2 uv_offset = vec2(0.0);\n";
+		}
 		if (depth_) {
 			head += "uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;\n";
 		}
@@ -1655,6 +1665,13 @@ public:
 				"}\n" +
 				(lit() ? light_pass_code(request_.target != ProgramTarget::DeferredDecal || terrain_decal_target3() ||
 					request_.decal_surface_light) : std::string());
+		if (request_.uv_offset) {
+			const std::string from = "(normal_uv == 1 ? UV2 : UV) * normal_scale";
+			const std::string to = "((normal_uv == 1 ? UV2 : UV) * normal_scale + uv_offset)";
+			for (size_t at = out_.code.find(from); at != std::string::npos; at = out_.code.find(from, at + to.size())) {
+				out_.code.replace(at, from.size(), to);
+			}
+		}
 		out_.gloss = gloss_;
 		out_.emissive = emissive();
 		out_.translucent = translucent_;
@@ -2105,12 +2122,18 @@ private:
 		if (!scale || !offset) {
 			return refuse(where + " has a non-finite scale");
 		}
-		return "(" + attribute + " * " + *scale + " + " + *offset + ")";
+		std::string uv = "(" + attribute + " * " + *scale + " + " + *offset;
+		if (request_.uv_offset && (attribute.find("UV.") == 0 || attribute.find("UV2.") == 0)) {
+			uv += " + uv_offset.";
+			uv += kLanes[o.lane & 1u];
+		}
+		return uv + ")";
 	}
 
 	std::string computed_lane(uint32_t p_reg, uint8_t p_lane) {
 		if (!stage_) {
-			stage_.emplace(*request_.vertex, request_.vertex_lanes, request_.edge_decoration, request_.viewmodel);
+			stage_.emplace(*request_.vertex, request_.vertex_lanes, request_.edge_decoration, request_.viewmodel,
+					request_.uv_offset);
 		}
 		return stage_->lane(p_reg, p_lane);
 	}

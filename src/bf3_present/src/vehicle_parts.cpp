@@ -212,6 +212,8 @@ FakePhysicsOutput fake_physics_step(const core::gameplay::VehicleFakePhysicsDef 
 			: fake_hinge_step(p_def, r_state, p_parent, p_dt, p_parent_max_speed, p_max_speed_floor,
 					  p_external_torque_dt);
 	bool settled = out.settled;
+	// STAND-IN: each child fake-physics state starts fresh every step; all sampled retail ChildFakePhysics links are
+	// null. Settle: a child spring or hinge observed across steps and its retained state.
 	for (const core::gameplay::VehicleFakePhysicsDef &child : p_def.children) {
 		FakePhysicsState child_state;
 		const core::Transform child_parent = out.matrix.then_inner(p_parent);
@@ -324,6 +326,8 @@ float track_normal_average(std::span<const float> p_normal_wheel_spin) {
 	return sum / std::max(1.0f, float(p_normal_wheel_spin.size()));
 }
 
+// STAND-IN: averaging and scroll run together and dirty is set while secondary is unused; retail gates them with a
+// handshake. Settle: notes R23-VG-parts B2/C13 on the scroll pass, the averaging pass and their cadence.
 void track_scroll_step(TrackScrollState &r_state, float p_scroll_factor, float p_average, float p_dt) {
 	r_state.average = p_average;
 	r_state.phase += p_scroll_factor * p_average * p_dt;
@@ -412,6 +416,8 @@ void VehicleTrackRig::step(std::span<const float> p_wheel_spin, std::span<const 
 			if (std::fabs(average) > 1e-6f) {
 				angles_[w] += average * p_dt * 0.5f;
 			}
+			// STAND-IN: the normal wheel's bone shifts in local Y by its physics suspension length from the first
+			// step's baseline; no note describes that motion. Settle: the retail normal-wheel bone transform.
 			if (wheel.sim_wheel >= 0 && size_t(wheel.sim_wheel) < p_suspension.size()) {
 				const float susp = p_suspension[size_t(wheel.sim_wheel)];
 				if (!has_baseline_[w]) {

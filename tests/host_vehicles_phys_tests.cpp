@@ -587,6 +587,100 @@ TEST_SUITE("host-vehicles-wreck-scope") {
 		}
 		CHECK(sv.scope_stats().out_of_scope > 0u);
 	}
+
+	TEST_CASE("vehicles: MP_007 ConquestSmall0 with only one rolled Growler: after it explodes the server steps its "
+			  "wreck body every tick with no live vehicles, moves it, and removes it at its wreck lifetime") {
+		tdm::TdmLevel *level = tdm::load_conquest_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		const host::LevelVehicles &lv = *level->shared->vehicles;
+		std::optional<size_t> target;
+		for (size_t i = 0; i < lv.spawners.size() && !target; ++i) {
+			const host::LevelVehicleKind &k = lv.kinds[lv.spawners[i].kind];
+			if (k.blueprint == "vehicles/growleritv/growleritv" && k.damage.upside_down_damage > 0.0f &&
+					k.damage_visuals.wreck.has_value()) {
+				target = i;
+			}
+		}
+		REQUIRE(target.has_value());
+		if (!target) {
+			return;
+		}
+		auto vehicles = std::make_shared<host::LevelVehicles>(lv);
+		host::LevelVehicleSpawner rolled = lv.spawners[*target];
+		rolled.initial_spawn_delay = 0.0f;
+		rolled.spawn_delay = 3600.0f;
+		rolled.wreck_duration = 5.0f;
+		rolled.placement.position[1] += 2.0f;
+		rolled.placement.rotation = { 0.0f, 0.0f, 1.0f, 0.0f };
+		vehicles->spawners = { rolled };
+		host::ServerVehicles sv;
+		REQUIRE(sv.configure(vehicles, level->shared->static_world, 1.0f).ok());
+		REQUIRE(sv.wreck_world() != nullptr);
+		sim::Tick t = 1;
+		std::optional<sim::Tick> exploded;
+		bool launched = false;
+		for (; t < 3000 && !exploded; ++t) {
+			sv.spawn_due(t, nullptr);
+			REQUIRE(sv.step(t, 0, [](uint8_t) { return true; }).ok());
+			if (sv.vehicles()[0].live &&
+					sv.vehicles()[0].health.condition == sim::vehicles::VehicleCondition::Destroyed && !launched) {
+				REQUIRE(sv.world()
+								->add_impulse(sim::VehicleSlot(0),
+										sim::Vec3{ 0.0f, 6.0f * sv.world()->mass(sim::VehicleSlot(0)), 0.0f })
+								.ok());
+				launched = true;
+			}
+			const uint64_t exploded_before = sv.stats().exploded;
+			sv.step_health(t, {});
+			if (sv.stats().exploded != exploded_before) {
+				exploded = t;
+			}
+		}
+		REQUIRE(exploded.has_value());
+		if (!exploded) {
+			return;
+		}
+		REQUIRE(launched);
+		REQUIRE(sv.stats().live == 0u);
+		REQUIRE(!sv.vehicles()[0].live);
+		REQUIRE(sv.vehicles()[0].wreck_on_wire);
+		REQUIRE(sv.vehicles()[0].wreck_body);
+		REQUIRE(sv.wreck_world()->has(0));
+		const sim::Tick wreck_until = sv.vehicles()[0].wreck_until;
+		const sim::Tick start_tick = sv.wreck_world()->tick();
+		const sim::Vec3 start_com = sv.wreck_world()->state(0).body.com_position;
+		float farthest = 0.0f;
+		for (int i = 0; i < 120; ++i, ++t) {
+			REQUIRE(sv.step(t, 0, [](uint8_t) { return true; }).ok());
+			sv.step_health(t, {});
+			const sim::Vec3 at = sv.wreck_world()->state(0).body.com_position;
+			farthest = std::max(farthest, std::hypot(at[0] - start_com[0], at[1] - start_com[1], at[2] - start_com[2]));
+		}
+		const sim::VehicleState moved = sv.wreck_world()->state(0);
+		std::printf("wreck zero-live: the rolled Growler of spawner %zu exploded at tick %u, the wreck body's world "
+					"tick %u -> %u, its centre of mass (%.2f %.2f %.2f) -> (%.2f %.2f %.2f), %.2f m farthest, alive to "
+					"tick %u\n",
+				*target, unsigned(*exploded), unsigned(start_tick), unsigned(sv.wreck_world()->tick()),
+				double(start_com[0]), double(start_com[1]), double(start_com[2]), double(moved.body.com_position[0]),
+				double(moved.body.com_position[1]), double(moved.body.com_position[2]), double(farthest),
+				unsigned(wreck_until));
+		CHECK(sv.stats().live == 0u);
+		CHECK(sv.wreck_world()->tick() == start_tick + 120u);
+		CHECK(farthest > 0.25f);
+		CHECK(sv.wreck_world()->has(0));
+		CHECK(sv.vehicles()[0].wreck_on_wire);
+		for (; t <= wreck_until + 2u; ++t) {
+			REQUIRE(sv.step(t, 0, [](uint8_t) { return true; }).ok());
+			sv.step_health(t, {});
+		}
+		CHECK(sv.stats().live == 0u);
+		CHECK(!sv.vehicles()[0].wreck_on_wire);
+		CHECK(!sv.vehicles()[0].wreck_body);
+		CHECK(!sv.wreck_world()->has(0));
+		CHECK(sv.wreck_world()->tick() > start_tick + 120u);
+	}
 }
 
 namespace {

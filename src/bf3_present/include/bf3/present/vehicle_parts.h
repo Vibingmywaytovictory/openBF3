@@ -94,6 +94,8 @@ private:
 	float cached_time_ = 0;
 };
 
+// STAND-IN: dirty and secondary are state fields without the retail averaging gate; see track_scroll_step below.
+// Settle: notes R23-VG-parts B2/C13 on the dirty/secondary handshake.
 struct TrackScrollState {
 	float phase = 0;
 	float average = 0;

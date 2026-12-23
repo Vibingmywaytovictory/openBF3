@@ -10,6 +10,7 @@
 #include "bf3/core/level/vehicle_spawns.h"
 #include "bf3/host/level_load.h"
 #include "bf3/host/level_vehicles.h"
+#include "bf3/render/look_shader.h"
 #include "bf3/render/vehicle_meshes.h"
 #include "test_support.h"
 
@@ -579,6 +580,96 @@ TEST_SUITE("render-vehicle-parts") {
 		std::printf("vehicle parts: M1A2 skinned load: %zu meshes, %zu binds, prepared bones/weights on every "
 					"surface\n",
 				m1->skinned.size(), bones_total);
+		CHECK(core::diff_snapshots(before, reader.snapshot()).clean());
+	}
+
+	TEST_CASE("vehicle tracks: the M1A2 and T90 track materials carry a uv_offset scroll uniform in their drawn shader "
+			  "code, and non-track graph programs do not") {
+		core::InstallReader reader;
+		if (!reader.locate({})) {
+			test::skip_install_case(reader.describe().c_str());
+			return;
+		}
+		const core::InstallSnapshot before = reader.snapshot();
+		const std::shared_ptr<const core::Install> install = open_install(reader, before);
+		core::Result<host::LevelDatabase> db = host::open_level_database(install, "MP_007", "ConquestSmall0", 0, nullptr);
+		REQUIRE_MESSAGE(db.ok(), (db.ok() ? "" : db.error().message));
+		core::Result<std::shared_ptr<const host::LevelVehicles>> level = host::load_level_vehicles(*db, sim::VehicleTuning{});
+		REQUIRE_MESSAGE(level.ok(), (level.ok() ? "" : level.error().message));
+		std::vector<render::VehicleMeshSpec> specs;
+		for (const host::LevelVehicleKind &k : (*level)->kinds) {
+			specs.push_back(render::VehicleMeshSpec{ k.blueprint, k.mesh, k.component_meshes, k.skinned_meshes });
+		}
+		core::Result<std::unique_ptr<render::VehicleMeshSet>> set =
+				render::load_vehicle_meshes(db->level->db(), db->level->mount(), specs);
+		REQUIRE_MESSAGE(set.ok(), (set.ok() ? "" : set.error().message));
+		const auto code_of = [](const render::LookMaterial &p_look) -> std::string {
+			if (p_look.graph) {
+				return p_look.graph->translated.code;
+			}
+			const int mode = p_look.glass ? 2 : (p_look.blend == render::LookBlend::AlphaTest ? 1 : 0);
+			return render::object_probe_look_code(mode, p_look.double_sided, false);
+		};
+		size_t t90_track_surfaces = 0, t90_graph_tracks = 0, m1_track_surfaces = 0, m1_fallback_tracks = 0;
+		for (const char *blueprint : { "vehicles/t90/t90", "vehicles/m1a2/m1abrams" }) {
+			const render::VehicleMeshKind *kind = (*set)->kind(blueprint);
+			REQUIRE(kind != nullptr);
+			const bool t90 = std::string(blueprint) == "vehicles/t90/t90";
+			uint32_t scroll_surfaces = 0;
+			for (const render::VehicleSkinnedMeshKind &sk : kind->skinned) {
+				if (!sk.def.track) {
+					continue;
+				}
+				REQUIRE(sk.mesh_index < kind->looks.size());
+				const std::vector<render::LookMaterial> &looks = kind->looks[sk.mesh_index];
+				for (const render::PreparedSurface &surface : sk.prepared.surfaces) {
+					if (surface.material_index >= looks.size()) {
+						continue;
+					}
+					const render::LookMaterial &look = looks[surface.material_index];
+					if (!look.drawn) {
+						continue;
+					}
+					const std::string code = code_of(look);
+					const bool has = code.find("uv_offset") != std::string::npos;
+					CHECK(has);
+					if (has) {
+						++scroll_surfaces;
+					}
+					if (t90) {
+						++t90_track_surfaces;
+						if (look.graph) {
+							++t90_graph_tracks;
+							CHECK(code.find("uniform vec2 uv_offset = vec2(0.0);") != std::string::npos);
+							CHECK(code.find("+ uv_offset.x") != std::string::npos);
+							CHECK(code.find("+ uv_offset.y") != std::string::npos);
+						}
+					} else {
+						++m1_track_surfaces;
+						if (!look.graph) {
+							++m1_fallback_tracks;
+						}
+					}
+				}
+			}
+			std::printf("%s: %u track surfaces draw shader code with uv_offset\n", blueprint, unsigned(scroll_surfaces));
+			if (t90) {
+				CHECK(scroll_surfaces == t90_track_surfaces);
+			} else {
+				CHECK(scroll_surfaces == m1_track_surfaces);
+			}
+		}
+		CHECK(t90_track_surfaces >= 2u);
+		CHECK(t90_graph_tracks == t90_track_surfaces);
+		CHECK(m1_track_surfaces >= 2u);
+		CHECK(m1_fallback_tracks == m1_track_surfaces);
+		const render::VehicleMeshKind *t90 = (*set)->kind("vehicles/t90/t90");
+		REQUIRE(t90 != nullptr);
+		REQUIRE(t90->looks.size() > 0u);
+		REQUIRE(t90->looks[0].size() > 0u);
+		const render::LookMaterial &body_look = t90->looks[0][0];
+		REQUIRE(body_look.graph != nullptr);
+		CHECK(body_look.graph->translated.code.find("uv_offset") == std::string::npos);
 		CHECK(core::diff_snapshots(before, reader.snapshot()).clean());
 	}
 }

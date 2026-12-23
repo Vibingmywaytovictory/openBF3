@@ -158,6 +158,8 @@ struct WreckSpawn {
 
 // SOURCE: notes R23-VG-parts D1/D2 and its checker C28/C31: server wreck is a dynamic Jolt rigid body with the
 // banger's mass, friction and restitution, separate from the vehicle world's snapshot tracks.
+// STAND-IN: the body is the vehicle model's chassis hull box with the model's centre of mass, not the banger's physics
+// assets or wreck-part bounds. Settle: notes R23-VG-parts D1/D2 on the banger ScaledAssets and wreck parts read.
 class WreckWorld {
 public:
 	static core::Result<std::unique_ptr<WreckWorld>> create(std::shared_ptr<const StaticWorldShapes> p_shapes,

@@ -1229,6 +1229,13 @@ core::Status ServerVehicles::step(sim::Tick p_tick, uint64_t p_weapon_seed, cons
 		}
 	}
 	if (slots.empty()) {
+		if (wreck_world_ != nullptr) {
+			const core::Status ws = wreck_world_->step();
+			if (!ws.ok()) {
+				++stats_.step_failures;
+				return ws;
+			}
+		}
 		return core::Status::success();
 	}
 	const core::Status s = world_->step(slots, commands);

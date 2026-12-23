@@ -134,6 +134,9 @@ struct ProgramRequest {
 	bool sky_envmap_srgb_views = false;
 	bool viewmodel = false;
 	bool edge_decoration = false;
+	// INFERRED: a track material's UVs shift by a per-material uv_offset uniform, as the fallback look shader does.
+	// Settle: the retail track shader's UV channel, scroll axis and uniform name.
+	bool uv_offset = false;
 	// WHY: a texture sampled through a shared engine global sampler (the water's sky envmap) has one producer, not a
 	// per-material binding; the callback returns the global's name for a texture register, empty for a material one.
 	std::function<std::string(uint32_t)> sampler_global;

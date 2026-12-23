@@ -1433,6 +1433,8 @@ core::Status WreckWorld::add(uint32_t p_slot, const WreckSpawn &p_spawn) {
 			!finite(p_spawn.linear_velocity) || !finite(p_spawn.angular_velocity)) {
 		return core::make_error(where + " has invalid mass, extents or velocity");
 	}
+	// STAND-IN: the body is a Jolt box of the chassis hull half-extents with the vehicle model's centre of mass,
+	// not the banger's ScaledAssets shape or wreck-part bounds. Settle: notes R23-VG-parts D1/D2 read.
 	const JPH::Vec3 half = to_jolt(p_spawn.half_extents);
 	const JPH::RefConst<JPH::Shape> box =
 			new JPH::BoxShape(half, std::min(JPH::cDefaultConvexRadius, half.ReduceMin()));

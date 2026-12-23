@@ -330,6 +330,7 @@ struct LookResolver::ProgramInfo {
 	bool glow = false;
 	bool edge_decoration = false;
 	bool viewmodel = false;
+	bool uv_scroll = false;
 };
 
 namespace {
@@ -813,8 +814,8 @@ int glow_solution_rank(const ShaderSolution &p_solution) {
 
 }
 
-LookResolver::ProgramInfo &LookResolver::program_info(
-		const SurfaceShader &p_shader, LookLighting p_lighting, bool p_glow, bool p_viewmodel) {
+LookResolver::ProgramInfo &LookResolver::program_info(const SurfaceShader &p_shader, LookLighting p_lighting,
+		bool p_glow, bool p_viewmodel, bool p_uv_scroll) {
 	// SOURCE: notes R19-MT-edgedec D6: the two MP_007 facade edge shaders are edgedec_shader_normal (name hash
 	// 0xd8cc688b) and edgedec_destrvolume_shader (0x7f376da4), both with an English LightMap solution.
 	constexpr uint32_t kEdgeNormalShaderHash = 0xd8cc688bu;
@@ -828,7 +829,7 @@ LookResolver::ProgramInfo &LookResolver::program_info(
 			: is_transparent(p_shader.surface_type) ? ProgramTarget::Forward : ProgramTarget::Deferred;
 	const bool forward = target == ProgramTarget::Forward;
 	const uint8_t variant_key = forward && !p_glow ? uint8_t(p_lighting) : 0;
-	const auto key = std::make_tuple(&p_shader, variant_key, p_glow, p_viewmodel);
+	const auto key = std::make_tuple(&p_shader, variant_key, p_glow, p_viewmodel, p_uv_scroll);
 	const auto found = programs_.find(key);
 	if (found != programs_.end()) {
 		return *found->second;
@@ -840,6 +841,7 @@ LookResolver::ProgramInfo &LookResolver::program_info(
 	info->lighting = p_lighting;
 	info->glow = p_glow;
 	info->viewmodel = p_viewmodel;
+	info->uv_scroll = p_uv_scroll;
 	info->edge_decoration = edge;
 	info->light_map_variant = info->target == ProgramTarget::Deferred
 			? (edge || has_light_map_variant(p_shader))
@@ -1066,6 +1068,7 @@ core::Result<TranslatedProgram> LookResolver::translate(
 	request.emissive = p_info.emissive;
 	request.edge_decoration = p_info.edge_decoration;
 	request.decal_surface_light = p_info.target == ProgramTarget::DeferredDecal;
+	request.uv_offset = p_info.uv_scroll;
 	// SOURCE: notes R15-VG-stencil S1 and S2, checker-confirmed: the Simple geometry pass alone writes stencil 1, and
 	// the fixup lights those pixels' targets 2 and 3 (R15-VG-gbuf3 F2).
 	// INFERRED: the Simple pass draws the OpaqueAlphaTestSimple surfaces (pass mask 8, inferred-strong in S4).
@@ -1108,9 +1111,9 @@ void use_shader_param_globals(ProgramRequest &r_request, const std::shared_ptr<L
 }
 
 void LookResolver::attach_program(LookMaterial &r_out, const SurfaceShader &p_shader, const MaterialSlot &p_slot,
-		LookPrograms p_programs, LookLighting p_lighting, bool p_viewmodel) {
+		LookPrograms p_programs, LookLighting p_lighting, bool p_viewmodel, bool p_uv_scroll) {
 	const bool deferred = p_programs == LookPrograms::Deferred;
-	ProgramInfo &info = program_info(p_shader, p_lighting, false, p_viewmodel);
+	ProgramInfo &info = program_info(p_shader, p_lighting, false, p_viewmodel, p_uv_scroll);
 	r_out.light_map_variant = info.light_map_variant;
 	// SOURCE: notes R21-EN-forward32 A6: the object-lighting variant is a forward-key field; G-buffer and decal
 	// programs carry both variants in one translated program.
@@ -1365,7 +1368,7 @@ bool LookResolver::writes_gbuffer(const SurfaceShader &p_shader) {
 }
 
 LookMaterial LookResolver::resolve(const MaterialSlot &p_slot, std::string_view p_mesh, LookPrograms p_programs,
-		LookLighting p_lighting, bool p_viewmodel) {
+		LookLighting p_lighting, bool p_viewmodel, bool p_uv_scroll) {
 	const Clock::time_point start = Clock::now();
 	const bool viewmodel = p_viewmodel || viewmodel_;
 	LookMaterial out;
@@ -1550,7 +1553,7 @@ LookMaterial LookResolver::resolve(const MaterialSlot &p_slot, std::string_view 
 	if (out.blend == LookBlend::Blend && !color_alpha && color && mask_texture(color->name)) {
 		if (!has_word(shader_name, kGlassWords)) {
 			if (shader != nullptr) {
-				attach_program(out, *shader, p_slot, LookPrograms::Masks, LookLighting::LightProbe, viewmodel);
+				attach_program(out, *shader, p_slot, LookPrograms::Masks, LookLighting::LightProbe, viewmodel, p_uv_scroll);
 			} else {
 				out.graph_refusal = "shader not in the database";
 			}
@@ -1574,7 +1577,7 @@ LookMaterial LookResolver::resolve(const MaterialSlot &p_slot, std::string_view 
 	out.color = std::move(color);
 	if (shader != nullptr && !out.graph && (out.blend != LookBlend::Blend || is_transparent(shader->surface_type)) &&
 			!contains_any(shader_name, kCharacterBackdropWords)) {
-		attach_program(out, *shader, p_slot, p_programs, p_lighting, viewmodel);
+		attach_program(out, *shader, p_slot, p_programs, p_lighting, viewmodel, p_uv_scroll);
 	}
 	if (shader != nullptr) {
 		attach_glow(out, *shader, p_slot, viewmodel);

@@ -163,7 +163,7 @@ public:
 
 	LookMaterial resolve(const MaterialSlot &p_slot, std::string_view p_mesh,
 			LookPrograms p_programs = LookPrograms::Masks, LookLighting p_lighting = LookLighting::LightProbe,
-			bool p_viewmodel = false);
+			bool p_viewmodel = false, bool p_uv_scroll = false);
 
 	const ShaderLookup &shaders() const { return shaders_; }
 	const std::vector<std::pair<std::string, std::string>> &failures() const { return failures_; }
@@ -182,14 +182,14 @@ private:
 	const std::vector<std::string> &folder(const std::string &p_folder);
 	const GraphInfo &graph_info(const SurfaceShader &p_shader);
 	const FolderIndex &folder_index(const std::string &p_folder);
-	ProgramInfo &program_info(
-			const SurfaceShader &p_shader, LookLighting p_lighting, bool p_glow = false, bool p_viewmodel = false);
+	ProgramInfo &program_info(const SurfaceShader &p_shader, LookLighting p_lighting, bool p_glow = false,
+			bool p_viewmodel = false, bool p_uv_scroll = false);
 	bool writes_gbuffer(const SurfaceShader &p_shader);
 	core::Result<TranslatedProgram> translate(
 			const ProgramInfo &p_info, uint64_t p_srgb, ProgramAnalysis *r_analysis = nullptr);
 	void attach_program(LookMaterial &r_out, const SurfaceShader &p_shader, const MaterialSlot &p_slot,
 			LookPrograms p_programs = LookPrograms::Masks, LookLighting p_lighting = LookLighting::LightProbe,
-			bool p_viewmodel = false);
+			bool p_viewmodel = false, bool p_uv_scroll = false);
 	void attach_glow(
 			LookMaterial &r_out, const SurfaceShader &p_shader, const MaterialSlot &p_slot, bool p_viewmodel = false);
 
@@ -202,7 +202,7 @@ private:
 	bool folders_built_ = false;
 	std::map<const SurfaceShader *, std::unique_ptr<GraphInfo>> graphs_;
 	std::map<std::string, std::unique_ptr<FolderIndex>> folder_indices_;
-	std::map<std::tuple<const SurfaceShader *, uint8_t, bool, bool>, std::unique_ptr<ProgramInfo>> programs_;
+	std::map<std::tuple<const SurfaceShader *, uint8_t, bool, bool, bool>, std::unique_ptr<ProgramInfo>> programs_;
 	std::map<const SurfaceShader *, bool> gbuffer_writers_;
 	std::vector<std::pair<std::string, std::string>> failures_;
 	LookStats stats_;

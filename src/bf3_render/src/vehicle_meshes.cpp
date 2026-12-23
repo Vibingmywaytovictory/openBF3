@@ -283,7 +283,10 @@ core::Result<std::unique_ptr<VehicleMeshSet>> load_vehicle_meshes(const core::Eb
 			}
 			std::vector<LookMaterial> looks(materials->slots.size());
 			for (size_t i = 0; look && i < looks.size(); ++i) {
-				looks[i] = look->resolve(materials->slots[i], name, LookPrograms::Deferred);
+				// INFERRED: a TrackComponentData mesh's material scrolls its UVs through uv_offset.
+				// Settle: the retail track material's UV channel and scroll axis.
+				looks[i] = look->resolve(materials->slots[i], name, LookPrograms::Deferred, LookLighting::LightProbe, false,
+						skinned_def != nullptr && skinned_def->track);
 				for (const std::string &engine : p_look != nullptr ? bind_look_engine_constants(looks[i], *p_look)
 																   : std::vector<std::string>{}) {
 					set->notes.push_back(what + ": engine constant " + engine + " without a value");

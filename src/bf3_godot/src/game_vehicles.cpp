@@ -127,8 +127,8 @@ void GameVehicles::step_skinned(Shown &r_shown, const host::PresentedVehicle &p_
 				skel->set_bone_pose_position(int32_t(b), t.origin);
 				skel->set_bone_pose_rotation(int32_t(b), t.basis.get_rotation_quaternion());
 			}
-			// INFERRED: the untraced shader/UV binding is applied as a UV offset on the fallback look shader's
-			// texture coordinates, along V. Settle: the retail track shader's UV channel and scroll axis.
+			// INFERRED: the untraced shader/UV binding is applied as a uv_offset uniform along V on the fallback look
+			// shader and translated track graph programs. Settle: the retail track shader's UV channel and scroll axis.
 			for (const Ref<ShaderMaterial> &m : rt.scroll_materials) {
 				if (m.is_valid()) {
 					m->set_shader_parameter("uv_offset", Vector2(0.0f, rt.track_rig.scroll().phase));
@@ -681,8 +681,8 @@ void GameVehicles::present_damage(std::span<const present::VehicleFxSight> p_sig
 				}
 				break;
 			case present::VehicleFxOp::StartWreck: {
-				// STAND-IN: the wreck is a static client mesh at the vehicle's last transform, with no banger physics
-				// or spawn impulse. Settle: the BangerEntityData and BangerSpawnImpulseParams simulated.
+				// STAND-IN: the wreck is the wreck mesh carried by the wire body's transform through the wreck def
+				// transform, with no banger spawn impulse or loose-part physics. Settle: those banger behaviours simulated.
 				Husk husk{ c.spawner, c.generation, 0, body * godot_transform(def.wreck->transform), {} };
 				Node3D *node = memnew(Node3D);
 				root_->add_child(node);
