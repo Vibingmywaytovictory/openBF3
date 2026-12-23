@@ -4120,8 +4120,9 @@ TEST_SUITE("audio-vehicles-triggers") {
 		CHECK(missile_warn_mode(def, guide) == MissileWarnMode::None);
 	}
 
-	TEST_CASE("R22-SS-drivers2 Rule 4a: warning requests refresh by type and key, expire after 0.5 s and choose any "
-			  "Missile first, then type 5, else the largest value with a later tie") {
+	TEST_CASE("R22-SS-drivers2 Rule 4a: warning requests are keyed by key alone, a same-key request overwrites type, "
+			  "value and life, expire after 0.5 s and choose any Missile first, then type 5, else the largest value "
+			  "with a later tie") {
 		ba::WarningRequests requests;
 		CHECK(requests.choose() == SIZE_MAX);
 		requests.request(ba::kWarningLocking, 1, 0.5f);
@@ -4131,6 +4132,21 @@ TEST_SUITE("audio-vehicles-triggers") {
 		requests.request(ba::kWarningLocked, 2, 0.4f);
 		CHECK(requests.choose() == 0);
 		CHECK(requests.all().size() == 2);
+		requests.expire(0.3f);
+		CHECK(requests.all()[1].remaining == doctest::Approx(0.2f));
+		requests.request(ba::kWarningLocking, 2, 0.2f);
+		CHECK(requests.all().size() == 2);
+		CHECK(requests.all()[1].type == ba::kWarningLocking);
+		CHECK(requests.all()[1].value == doctest::Approx(0.2f));
+		CHECK(requests.all()[1].remaining == doctest::Approx(0.5f));
+		CHECK(requests.choose() == 0);
+		requests.request(ba::kWarningLocked, 2, 0.9f);
+		CHECK(requests.all().size() == 2);
+		CHECK(requests.all()[1].type == ba::kWarningLocked);
+		CHECK(requests.all()[1].key == 2);
+		CHECK(requests.choose() == 1);
+		CHECK(requests.all()[0].key == 1);
+		CHECK(requests.all()[0].type == ba::kWarningLocking);
 		requests.clear();
 		requests.request(ba::kWarningLocking, 1, 0.5f);
 		requests.request(ba::kWarningLocked, 2, 0.5f);
@@ -4232,6 +4248,55 @@ TEST_SUITE("audio-vehicles-triggers") {
 				(unsigned long long)rig.triggers->stats().warnings_started[1],
 				(unsigned long long)rig.triggers->stats().warnings_started[2],
 				(unsigned long long)rig.triggers->stats().warnings_started[3],
+				(unsigned long long)rig.triggers->stats().warnings_stopped);
+		check_unchanged(*f);
+	}
+
+	TEST_CASE("R22-SS-drivers2 Rule 4a: a same-key lock change from Locked to Locking within 0.5 s replaces the Locked "
+			  "request, stops its slot refresh and plays Locking") {
+		VehicleFixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
+		const std::optional<uint16_t> kind = kind_of(*f->level, "vehicles/m1a2/m1abrams");
+		REQUIRE(kind.has_value());
+		const std::optional<uint16_t> spawner = spawner_of(*f->level, *kind);
+		REQUIRE(spawner.has_value());
+		REQUIRE(*kind < f->assets.warning_programs.size());
+		const std::array<uint16_t, 5> &programs = f->assets.warning_programs[*kind];
+		REQUIRE(programs[2] != ba::kNoVehicleProgram);
+		REQUIRE(programs[3] != ba::kNoVehicleProgram);
+		const float dt = float(kFrames) / float(ba::kMixRate);
+		host::PresentedVehicle v = parked(*f->level, *spawner);
+		v.occupants[0] = 7;
+		ba::VehicleTriggerView view = trigger_view(v, 7);
+		view.dt = dt;
+		TriggerRig rig(*f);
+		const auto frames = [&](float p_seconds) {
+			for (float t = 0.0f; t < p_seconds; t += dt) {
+				rig.frame(*f, v, view);
+			}
+		};
+		v.lock_warning = 2;
+		frames(0.1f);
+		const uint64_t locked_started = rig.triggers->stats().warnings_started[3];
+		REQUIRE(locked_started > 0);
+		CHECK(rig.triggers->stats().warning_playing == 3);
+		const uint64_t stopped_before = rig.triggers->stats().warnings_stopped;
+		v.lock_warning = 1;
+		rig.frame(*f, v, view);
+		CHECK(rig.triggers->stats().warnings_started[2] > 0);
+		CHECK(rig.triggers->stats().warnings_started[3] == locked_started);
+		CHECK(rig.requests().back() == f->assets.programs[programs[2]]->name);
+		frames(0.6f);
+		CHECK(rig.triggers->stats().warnings_started[3] == locked_started);
+		CHECK(rig.triggers->stats().warnings_stopped > stopped_before);
+		CHECK(rig.triggers->stats().warning_playing == 2);
+		std::printf(
+				"audio.vehicles.triggers: same-key Locked to Locking: locked starts %llu, tracking starts %llu, "
+				"stopped %llu\n",
+				(unsigned long long)rig.triggers->stats().warnings_started[3],
+				(unsigned long long)rig.triggers->stats().warnings_started[2],
 				(unsigned long long)rig.triggers->stats().warnings_stopped);
 		check_unchanged(*f);
 	}

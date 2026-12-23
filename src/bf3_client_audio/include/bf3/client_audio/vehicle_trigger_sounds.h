@@ -53,8 +53,8 @@ struct WarningRequest {
 	float remaining = 0.0f;
 };
 
-// SOURCE: notes R22-SS-drivers2 Rule 4a (vehicle warning requests: a new request from the same type and key refreshes
-// its value and 0.5 s life; expired requests drop; any Missile first, then type 5, else the largest value, later tie).
+// SOURCE: notes R22-SS-drivers2 Rule 4a and checker (vehicle warning requests are keyed by key alone; a same-key
+// request overwrites type, value and 0.5 s life; expired requests drop; any Missile, then type 5, else largest value).
 class WarningRequests {
 public:
 	void request(uint8_t p_type, uint32_t p_key, float p_value);

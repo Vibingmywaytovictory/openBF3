@@ -12,7 +12,8 @@ namespace bf3::audio {
 
 void WarningRequests::request(uint8_t p_type, uint32_t p_key, float p_value) {
 	for (WarningRequest &r : list_) {
-		if (r.type == p_type && r.key == p_key) {
+		if (r.key == p_key) {
+			r.type = p_type;
 			r.value = p_value;
 			r.remaining = kWarningRequestSeconds;
 			return;
