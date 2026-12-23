@@ -64,13 +64,9 @@ core::Result<NavInputCheck> nav_check_input_against_world(const StaticWorldShape
 	const float b = nav_input_border(p_params);
 	const float bx0 = float(p_input.tile[0]) * kNavTileSize - b, bx1 = float(p_input.tile[0] + 1) * kNavTileSize + b;
 	const float bz0 = float(p_input.tile[1]) * kNavTileSize - b, bz1 = float(p_input.tile[1] + 1) * kNavTileSize + b;
-	const auto overlaps = [&](const Tri &p_t) {
-		const float x0 = std::min({ p_t.v[0][0], p_t.v[1][0], p_t.v[2][0] }), x1 = std::max({ p_t.v[0][0], p_t.v[1][0], p_t.v[2][0] });
-		const float z0 = std::min({ p_t.v[0][2], p_t.v[1][2], p_t.v[2][2] }), z1 = std::max({ p_t.v[0][2], p_t.v[1][2], p_t.v[2][2] });
-		return x0 < bx1 && x1 >= bx0 && z0 < bz1 && z1 >= bz0;
-	};
 
-	constexpr float kTerrainEdge = 1e-3f;
+	// WHY: a cooked shape's corners are rounded, so a triangle that ends at the border can lie on either side of it.
+	constexpr float kBorderSlack = 1e-3f;
 	const auto overlaps_by = [&](const Tri &p_t, float p_slack) {
 		const float x0 = std::min({ p_t.v[0][0], p_t.v[1][0], p_t.v[2][0] }), x1 = std::max({ p_t.v[0][0], p_t.v[1][0], p_t.v[2][0] });
 		const float z0 = std::min({ p_t.v[0][2], p_t.v[1][2], p_t.v[2][2] }), z1 = std::max({ p_t.v[0][2], p_t.v[1][2], p_t.v[2][2] });
@@ -79,7 +75,7 @@ core::Result<NavInputCheck> nav_check_input_against_world(const StaticWorldShape
 
 	std::vector<Tri> world;
 	const StaticWorldShapes::Impl &s = p_world.impl();
-	const JPH::AABox box(JPH::Vec3(bx0, -1e6f, bz0), JPH::Vec3(bx1, 1e6f, bz1));
+	const JPH::AABox box(JPH::Vec3(bx0 - kBorderSlack, -1e6f, bz0 - kBorderSlack), JPH::Vec3(bx1 + kBorderSlack, 1e6f, bz1 + kBorderSlack));
 	std::vector<JPH::Float3> buffer(size_t(JPH::Shape::cGetTrianglesMinTrianglesRequested) * 8 * 3);
 	for (const StaticWorldShapes::Impl::Tile &tile : s.tiles) {
 		const StaticTileInfo &info = tile.info;
@@ -104,7 +100,7 @@ core::Result<NavInputCheck> nav_check_input_against_world(const StaticWorldShape
 						const JPH::Float3 &f = buffer[size_t(t) * 3 + size_t(k)];
 						tri.v[size_t(k)] = { f.x, f.y, f.z };
 					}
-					if (overlaps(tri)) {
+					if (overlaps_by(tri, kBorderSlack)) {
 						world.push_back(tri);
 					}
 				}
@@ -158,7 +154,7 @@ core::Result<NavInputCheck> nav_check_input_against_world(const StaticWorldShape
 							const JPH::Float3 &f = buffer[size_t(t) * 3 + size_t(k)];
 							tri.v[size_t(k)] = { f.x, f.y, f.z };
 						}
-						if (overlaps_by(tri, kTerrainEdge)) {
+						if (overlaps_by(tri, kBorderSlack)) {
 							world_terrain.push_back(tri);
 						}
 					}
@@ -281,8 +277,8 @@ core::Result<NavInputCheck> nav_check_input_against_world(const StaticWorldShape
 			++out.nav_only_degenerate;
 		}
 	}
-	for (uint8_t u : used) {
-		out.world_only += u == 0 ? 1 : 0;
+	for (size_t i = 0; i < used.size(); ++i) {
+		out.world_only += used[i] == 0 && overlaps_by(world[i], -kBorderSlack) ? 1 : 0;
 	}
 
 	const float terrain_cell = std::max(terrain_tolerance * 4.0f, 1e-4f);
@@ -326,7 +322,7 @@ core::Result<NavInputCheck> nav_check_input_against_world(const StaticWorldShape
 	}
 
 	for (size_t i = 0; i < terrain_used.size(); ++i) {
-		out.world_only += terrain_used[i] == 0 && overlaps_by(world_terrain[i], -kTerrainEdge) ? 1 : 0;
+		out.world_only += terrain_used[i] == 0 && overlaps_by(world_terrain[i], -kBorderSlack) ? 1 : 0;
 	}
 	return out;
 }
