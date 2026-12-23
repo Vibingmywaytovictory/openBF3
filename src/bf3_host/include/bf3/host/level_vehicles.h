@@ -54,6 +54,7 @@ struct LevelVehicleKind {
 	std::vector<core::Transform> exit_points;
 	std::vector<std::pair<std::string, core::Transform>> component_meshes;
 	std::vector<int> component_mesh_turrets;
+	std::vector<core::gameplay::VehicleSkinnedMeshDef> skinned_meshes;
 	std::vector<core::gameplay::VehiclePartTurretDef> part_turrets;
 	std::vector<uint16_t> unheld_parts;
 	std::vector<core::gameplay::VehicleCameraTurretSwitch> camera_turret_switches;
@@ -99,6 +100,7 @@ struct LevelVehicleSpawner {
 	float time_until_abandoned_is_destroyed = 0;
 	float keep_alive_radius = 0;
 	float respawn_range = 0;
+	float wreck_duration = 0;
 };
 
 struct LevelVehicles {

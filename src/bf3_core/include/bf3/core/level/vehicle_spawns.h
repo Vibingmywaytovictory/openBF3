@@ -25,6 +25,7 @@ struct VehicleSpawnerDef {
 	float time_until_abandoned = 0;
 	float time_until_abandoned_is_destroyed = 0;
 	float keep_alive_radius = 0;
+	float wreck_duration = 0;
 	bool apply_damage_to_abandoned = false;
 	bool set_team_on_spawn = false;
 	int enter_restriction = 0;

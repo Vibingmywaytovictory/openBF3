@@ -47,11 +47,26 @@ struct VehicleWreckEffectDef {
 	bool on_success = true;
 };
 
+struct VehicleWreckBodyDef {
+	std::string body_type;
+	std::string motion_type;
+	float mass = 0;
+	float friction = 0;
+	float restitution = 0;
+	float linear_damping = 0;
+	float angular_damping = 0;
+	core::Vec3 inertia_modifier{ 1, 1, 1 };
+};
+
 struct VehicleWreckDef {
 	std::string blueprint;
 	std::string mesh;
 	core::Transform transform;
 	float time_to_live = 0;
+	uint32_t alive_part_index = 0xFFFFFFFFu;
+	bool copy_damage_to_banger = false;
+	float health = 0;
+	std::vector<VehicleWreckBodyDef> bodies;
 	std::vector<VehicleWreckGateDef> gates;
 	std::vector<VehicleWreckEffectDef> effects;
 };
@@ -69,5 +84,11 @@ Result<VehicleDamageVisualsDef> read_vehicle_damage_visuals(const EbxResolver &p
 		const EbxInstance &p_entity, WorkBudget &r_budget, const UnlockGrants *p_unlocks = nullptr);
 
 std::vector<bool> roll_wreck_effects(const VehicleWreckDef &p_wreck, uint64_t p_seed);
+
+// SOURCE: notes R23-VG-parts D2 and its checker C29/C31: WreckDuration > 0 overrides the banger's TimeToLive.
+float effective_wreck_lifetime(const VehicleWreckDef &p_wreck, float p_spawner_wreck_duration);
+
+// SOURCE: notes R23-VG-parts D2 and its checker C31: wreck-flagged parts break at explosion; others roll U(0,100) > 70.
+bool wreck_part_breaks(bool p_wreck_flagged, uint32_t p_roll_0_100);
 
 }

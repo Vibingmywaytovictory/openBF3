@@ -19,6 +19,7 @@
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/Vehicle/WheeledVehicleController.h>
@@ -1321,6 +1322,207 @@ core::Result<std::shared_ptr<const StaticWorldShapes>> build_synthetic_vehicle_g
 				{ sg::kSlopeX1, y + rise, sg::kSlopeZ0 });
 	}
 	return build_static_world(std::span<const StaticTriangle>(t));
+}
+
+namespace {
+inline constexpr uint32_t kMaxWreckBodies = kMaxVehicleSlots;
+}
+
+struct WreckWorld::Impl {
+	std::shared_ptr<void> runtime;
+	std::shared_ptr<const StaticWorldShapes> shapes;
+	VehicleTuning tuning;
+	std::unique_ptr<JPH::BroadPhaseLayerInterface> broadphase_layers;
+	std::unique_ptr<JPH::ObjectVsBroadPhaseLayerFilter> object_vs_broadphase;
+	std::unique_ptr<JPH::ObjectLayerPairFilter> object_pairs;
+	std::unique_ptr<JPH::TempAllocatorImpl> temp;
+	std::unique_ptr<JPH::JobSystemSingleThreaded> jobs;
+	std::unique_ptr<JPH::PhysicsSystem> system;
+	std::vector<JPH::BodyID> statics;
+	std::array<uint8_t, kMaxWreckBodies> used{};
+	Tick tick = 0;
+};
+
+core::Result<std::unique_ptr<WreckWorld>> WreckWorld::create(
+		std::shared_ptr<const StaticWorldShapes> p_shapes, const VehicleTuning &p_tuning) {
+	if (p_shapes == nullptr) {
+		return core::make_error("wreck world: no static shapes");
+	}
+	const std::vector<StaticBodySpec> specs = static_body_specs(p_shapes->impl());
+	const uint64_t max_bodies = uint64_t(specs.size()) + kMaxWreckBodies;
+	if (max_bodies > (1u << 22)) {
+		return core::make_error("wreck world: too many static bodies");
+	}
+	auto impl = std::make_unique<Impl>();
+	Impl &w = *impl;
+	w.runtime = jolt_runtime_acquire();
+	w.shapes = std::move(p_shapes);
+	w.tuning = p_tuning;
+	w.broadphase_layers = std::make_unique<VehicleBroadPhaseLayers>();
+	w.object_vs_broadphase = std::make_unique<VehicleObjectVsBroadPhase>();
+	w.object_pairs = std::make_unique<VehicleObjectPairs>();
+	w.temp = std::make_unique<JPH::TempAllocatorImpl>(16u << 20);
+	w.jobs = std::make_unique<JPH::JobSystemSingleThreaded>(JPH::cMaxPhysicsJobs);
+	w.system = std::make_unique<JPH::PhysicsSystem>();
+	w.system->Init(JPH::uint(max_bodies), 0, 4096, 1024, *w.broadphase_layers, *w.object_vs_broadphase,
+			*w.object_pairs);
+	JPH::PhysicsSettings settings = w.system->GetPhysicsSettings();
+	settings.mNumVelocitySteps = p_tuning.velocity_steps;
+	settings.mNumPositionSteps = p_tuning.position_steps;
+	w.system->SetPhysicsSettings(settings);
+	w.system->SetGravity(JPH::Vec3(0.0f, -p_tuning.gravity, 0.0f));
+	w.system->SetCombineFriction(combine_contact_friction);
+	JPH::BodyInterface &bi = w.system->GetBodyInterfaceNoLock();
+	w.statics.reserve(specs.size());
+	for (const StaticBodySpec &spec : specs) {
+		JPH::BodyCreationSettings body(spec.shape, JPH::RVec3(spec.position), spec.rotation,
+				JPH::EMotionType::Static, JPH::ObjectLayer(spec.layer));
+		body.mUserData = spec.user;
+		JPH::Body *created = bi.CreateBody(body);
+		if (created == nullptr) {
+			return core::make_error("wreck world: Jolt refused static body " + std::to_string(w.statics.size()));
+		}
+		w.statics.push_back(created->GetID());
+	}
+	if (!w.statics.empty()) {
+		const JPH::BodyInterface::AddState state = bi.AddBodiesPrepare(w.statics.data(), int(w.statics.size()));
+		bi.AddBodiesFinalize(w.statics.data(), int(w.statics.size()), state, JPH::EActivation::DontActivate);
+	}
+	w.system->OptimizeBroadPhase();
+	return std::unique_ptr<WreckWorld>(new WreckWorld(std::move(impl)));
+}
+
+WreckWorld::WreckWorld(std::unique_ptr<Impl> p_impl) :
+		impl_(std::move(p_impl)) {}
+
+WreckWorld::~WreckWorld() {
+	Impl &w = *impl_;
+	if (w.system) {
+		JPH::BodyInterface &bi = w.system->GetBodyInterfaceNoLock();
+		for (uint32_t slot = 0; slot < w.used.size(); ++slot) {
+			if (w.used[slot] == 0) {
+				continue;
+			}
+			const JPH::BodyID id(JPH::uint32(w.statics.size() + slot));
+			bi.RemoveBody(id);
+			bi.DestroyBody(id);
+			w.used[slot] = 0;
+		}
+		if (!w.statics.empty()) {
+			bi.RemoveBodies(w.statics.data(), int(w.statics.size()));
+			bi.DestroyBodies(w.statics.data(), int(w.statics.size()));
+		}
+	}
+	w.statics.clear();
+	w.system.reset();
+	w.jobs.reset();
+	w.temp.reset();
+}
+
+core::Status WreckWorld::add(uint32_t p_slot, const WreckSpawn &p_spawn) {
+	Impl &w = *impl_;
+	const std::string where = "wreck world: wreck " + std::to_string(p_slot);
+	if (p_slot >= kMaxWreckBodies) {
+		return core::make_error(where + " outside " + std::to_string(kMaxWreckBodies));
+	}
+	if (w.used[p_slot] != 0) {
+		return core::make_error(where + " exists");
+	}
+	if (!(p_spawn.mass > 0.0f) || !(p_spawn.half_extents[0] > 0.0f && p_spawn.half_extents[1] > 0.0f &&
+												 p_spawn.half_extents[2] > 0.0f) ||
+			!finite(p_spawn.linear_velocity) || !finite(p_spawn.angular_velocity)) {
+		return core::make_error(where + " has invalid mass, extents or velocity");
+	}
+	const JPH::Vec3 half = to_jolt(p_spawn.half_extents);
+	const JPH::RefConst<JPH::Shape> box =
+			new JPH::BoxShape(half, std::min(JPH::cDefaultConvexRadius, half.ReduceMin()));
+	JPH::RotatedTranslatedShapeSettings shifted(to_jolt(p_spawn.box_centre), JPH::Quat::sIdentity(), box.GetPtr());
+	JPH::ShapeSettings::ShapeResult shifted_result = shifted.Create();
+	if (shifted_result.HasError()) {
+		return core::make_error(where + ": shape: " + std::string(shifted_result.GetError().c_str()));
+	}
+	const JPH::Vec3 offset = to_jolt(p_spawn.center_of_mass) - shifted_result.Get()->GetCenterOfMass();
+	JPH::OffsetCenterOfMassShapeSettings offset_settings(offset, shifted_result.Get());
+	JPH::ShapeSettings::ShapeResult shape_result = offset_settings.Create();
+	if (shape_result.HasError()) {
+		return core::make_error(where + ": centre of mass: " + std::string(shape_result.GetError().c_str()));
+	}
+	JPH::BodyCreationSettings body(shape_result.Get(), JPH::RVec3(to_jolt(p_spawn.origin)),
+			to_jolt(p_spawn.rotation).Normalized(), JPH::EMotionType::Dynamic, kVehicleLayer);
+	body.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+	body.mMassPropertiesOverride.mMass = p_spawn.mass;
+	body.mFriction = p_spawn.friction;
+	body.mRestitution = p_spawn.restitution;
+	body.mGravityFactor = 1.0f;
+	body.mLinearDamping = 0.0f;
+	body.mAngularDamping = std::max(0.0f, p_spawn.angular_damping);
+	body.mLinearVelocity = to_jolt(p_spawn.linear_velocity);
+	body.mAngularVelocity = to_jolt(p_spawn.angular_velocity);
+	body.mAllowSleeping = true;
+	body.mUserData = uint64_t(p_slot);
+	JPH::BodyInterface &bi = w.system->GetBodyInterfaceNoLock();
+	JPH::Body *created = bi.CreateBodyWithID(JPH::BodyID(JPH::uint32(w.statics.size() + p_slot)), body);
+	if (created == nullptr) {
+		return core::make_error(where + ": Jolt refused the body");
+	}
+	bi.AddBody(created->GetID(), JPH::EActivation::Activate);
+	w.used[p_slot] = 1;
+	return core::Status::success();
+}
+
+void WreckWorld::remove(uint32_t p_slot) {
+	Impl &w = *impl_;
+	if (p_slot >= kMaxWreckBodies || w.used[p_slot] == 0) {
+		return;
+	}
+	const JPH::BodyID id(JPH::uint32(w.statics.size() + p_slot));
+	JPH::BodyInterface &bi = w.system->GetBodyInterfaceNoLock();
+	bi.RemoveBody(id);
+	bi.DestroyBody(id);
+	w.used[p_slot] = 0;
+}
+
+bool WreckWorld::has(uint32_t p_slot) const {
+	return p_slot < kMaxWreckBodies && impl_->used[p_slot] != 0;
+}
+
+core::Status WreckWorld::step() {
+	Impl &w = *impl_;
+	const JPH::EPhysicsUpdateError error =
+			w.system->Update(kTickSeconds, int(w.tuning.collision_steps), w.temp.get(), w.jobs.get());
+	++w.tick;
+	if (error != JPH::EPhysicsUpdateError::None) {
+		return core::make_error("wreck world step: Jolt update error " + std::to_string(uint32_t(error)));
+	}
+	return core::Status::success();
+}
+
+Tick WreckWorld::tick() const {
+	return impl_->tick;
+}
+
+VehicleState WreckWorld::state(uint32_t p_slot) const {
+	const Impl &w = *impl_;
+	VehicleState out;
+	out.tick = w.tick;
+	if (p_slot >= kMaxWreckBodies || w.used[p_slot] == 0) {
+		return out;
+	}
+	const JPH::BodyID id(JPH::uint32(w.statics.size() + p_slot));
+	const JPH::BodyLockRead lock(w.system->GetBodyLockInterfaceNoLock(), id);
+	if (!lock.Succeeded()) {
+		return out;
+	}
+	const JPH::Body &b = lock.GetBody();
+	out.body.active = b.IsActive() ? 1 : 0;
+	out.body.origin = from_jolt(JPH::Vec3(b.GetPosition()));
+	out.body.com_position = from_jolt(JPH::Vec3(b.GetCenterOfMassPosition()));
+	const JPH::Quat q = b.GetRotation();
+	out.body.rotation = { q.GetX(), q.GetY(), q.GetZ(), q.GetW() };
+	out.body.linear_velocity = from_jolt(JPH::Vec3(b.GetLinearVelocity()));
+	out.body.angular_velocity = from_jolt(JPH::Vec3(b.GetAngularVelocity()));
+	out.body.allow_sleeping = b.GetAllowSleeping() ? 1 : 0;
+	return out;
 }
 
 }

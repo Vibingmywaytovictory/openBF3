@@ -74,8 +74,9 @@ void VehicleDamageFx::step(
 							static_cast<uint16_t>(e) });
 				}
 			}
-			wrecks_.push_back({ s.spawner, s.generation, s.kind, p_now_s + double(def.wreck->time_to_live),
-					!(def.wreck->time_to_live > 0.0f) });
+			const float lifetime = s.wreck_lifetime > 0.0f ? s.wreck_lifetime : def.wreck->time_to_live;
+			wrecks_.push_back({ s.spawner, s.generation, s.kind, p_now_s + double(lifetime),
+					!(lifetime > 0.0f) });
 		}
 		if (s.hidden) {
 			stop_all(s.spawner, shown, r_out);

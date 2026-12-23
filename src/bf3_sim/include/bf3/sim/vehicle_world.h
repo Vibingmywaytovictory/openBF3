@@ -142,6 +142,44 @@ private:
 	std::unique_ptr<Impl> impl_;
 };
 
+struct WreckSpawn {
+	std::array<float, 4> rotation{ 0, 0, 0, 1 };
+	Vec3 origin{};
+	Vec3 box_centre{};
+	Vec3 half_extents{ 1, 1, 1 };
+	Vec3 center_of_mass{};
+	float mass = 0;
+	float friction = 0.5f;
+	float restitution = 0.4f;
+	float angular_damping = 0;
+	Vec3 linear_velocity{};
+	Vec3 angular_velocity{};
+};
+
+// SOURCE: notes R23-VG-parts D1/D2 and its checker C28/C31: server wreck is a dynamic Jolt rigid body with the
+// banger's mass, friction and restitution, separate from the vehicle world's snapshot tracks.
+class WreckWorld {
+public:
+	static core::Result<std::unique_ptr<WreckWorld>> create(std::shared_ptr<const StaticWorldShapes> p_shapes,
+			const VehicleTuning &p_tuning = {});
+	~WreckWorld();
+	WreckWorld(const WreckWorld &) = delete;
+	WreckWorld &operator=(const WreckWorld &) = delete;
+
+	core::Status add(uint32_t p_slot, const WreckSpawn &p_spawn);
+	void remove(uint32_t p_slot);
+	bool has(uint32_t p_slot) const;
+	core::Status step();
+	VehicleState state(uint32_t p_slot) const;
+	Tick tick() const;
+
+	struct Impl;
+
+private:
+	explicit WreckWorld(std::unique_ptr<Impl> p_impl);
+	std::unique_ptr<Impl> impl_;
+};
+
 struct SyntheticVehicleGround {
 	float half_size = 512.0f;
 	float y = 0.0f;

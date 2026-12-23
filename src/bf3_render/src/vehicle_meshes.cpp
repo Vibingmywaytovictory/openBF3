@@ -183,36 +183,100 @@ core::Result<std::unique_ptr<VehicleMeshSet>> load_vehicle_meshes(const core::Eb
 		meshes.insert(meshes.end(), spec.component_meshes.begin(), spec.component_meshes.end());
 		for (size_t m = 0; m < meshes.size(); ++m) {
 			const std::string &name = meshes[m].first;
+			const core::gameplay::VehicleSkinnedMeshDef *skinned_def = nullptr;
+			for (const core::gameplay::VehicleSkinnedMeshDef &s : spec.skinned_meshes) {
+				if (m > 0 && s.mesh == name && s.model_transform == meshes[m].second &&
+						std::none_of(kind.skinned.begin(), kind.skinned.end(),
+								[&](const VehicleSkinnedMeshKind &k) { return k.mesh_index == m; })) {
+					skinned_def = &s;
+					break;
+				}
+			}
 			core::Result<MeshMaterials> materials = mesh_materials(p_db, name, 0, databases);
 			if (!materials) {
 				return core::error_at(what + ": " + name, materials.error());
 			}
-			// STAND-IN: LOD 0 at every distance, split per part and drawn rigid, the skeletons unread.
-			// Settle: the vehicles' LOD distances and skinned track meshes read.
+			// STAND-IN: LOD 0 at every distance, split per part; skinned components bind their SkeletonAsset and
+			// draw through Godot's skeleton. Settle: the vehicles' LOD distances read.
 			MeshRequest request;
 			request.lods = { 0 };
 			request.filter = core::res::SubsetFilter::Drawn;
-			core::Result<CachedMesh> mesh = load_mesh_cached(p_cache, p_mount, name, request);
-			if (!mesh) {
-				return core::error_at(what + ": " + name, mesh.error());
-			}
-			if (mesh->mesh.meshes.size() != 1) {
-				return core::make_error(what + ": " + name + ": no LOD 0 prepared");
-			}
 			core::Result<MeshHead> head = read_mesh_head(p_mount, name);
 			if (!head) {
 				return core::error_at(what + ": " + name, head.error());
 			}
+			anim::Skeleton rig;
+			anim::SkinBinds binds;
+			anim::EbxSkeleton ebx_skeleton;
+			if (skinned_def != nullptr) {
+				const core::EbxPartition *skel_part = p_db.partition_by_name(skinned_def->skeleton);
+				if (skel_part == nullptr) {
+					return core::make_error(what + ": " + name + ": no skeleton partition " + skinned_def->skeleton);
+				}
+				core::Result<anim::EbxSkeleton> ebx = anim::read_ebx_skeleton(*skel_part, skinned_def->skeleton);
+				if (!ebx) {
+					return core::error_at(what + ": " + name, ebx.error());
+				}
+				ebx_skeleton = std::move(*ebx);
+				core::Result<anim::Skeleton> rig_result = anim::skeleton_from_ebx(ebx_skeleton);
+				if (!rig_result) {
+					return core::error_at(what + ": " + name, rig_result.error());
+				}
+				rig = std::move(*rig_result);
+				if (head->mesh.lods.empty()) {
+					return core::make_error(what + ": " + name + ": no skeleton LOD 0");
+				}
+				core::Result<std::vector<std::vector<int32_t>>> lanes =
+						binds.bind_lod(head->mesh.lods[0], ebx_skeleton, rig);
+				if (!lanes) {
+					return core::error_at(what + ": " + name, lanes.error());
+				}
+				request.lane_binds = &*lanes;
+				core::Result<CachedMesh> mesh = load_mesh_cached(p_cache, p_mount, *head, request);
+				if (!mesh) {
+					return core::error_at(what + ": " + name, mesh.error());
+				}
+				if (mesh->mesh.meshes.size() != 1) {
+					return core::make_error(what + ": " + name + ": no LOD 0 prepared");
+				}
+				VehicleSkinnedMeshKind sk;
+				sk.mesh_index = uint32_t(m);
+				sk.prepared = mesh->mesh.meshes[0];
+				sk.rig = rig;
+				sk.binds = std::move(binds);
+				sk.def = *skinned_def;
+				core::gameplay::WorkBudget budget;
+				sk.skeleton_def = core::gameplay::read_vehicle_skeleton(p_db, skinned_def->skeleton, budget);
+				kind.skinned.push_back(std::move(sk));
+			}
 			const std::vector<core::res::MeshPart> no_parts;
 			const std::vector<core::res::MeshPart> &lod_parts =
 					head->mesh.lods.empty() ? no_parts : head->mesh.lods[0].parts;
-			for (VehicleMeshPart &part : split_mesh_parts(mesh->mesh.meshes[0])) {
+			PreparedMesh prepared;
+			if (skinned_def != nullptr) {
+				for (const VehicleSkinnedMeshKind &sk : kind.skinned) {
+					if (sk.mesh_index == m) {
+						prepared = sk.prepared;
+					}
+				}
+			} else {
+				core::Result<CachedMesh> mesh = load_mesh_cached(p_cache, p_mount, name, request);
+				if (!mesh) {
+					return core::error_at(what + ": " + name, mesh.error());
+				}
+				prepared = mesh->mesh.meshes[0];
+				if (m == 0) {
+					kind.cache = mesh->item;
+				}
+			}
+			for (VehicleMeshPart &part : split_mesh_parts(prepared)) {
 				if (part.part < lod_parts.size()) {
 					part.part_transform = lod_parts[part.part].transform;
 					part.part_bounds_min = lod_parts[part.part].bounds_min;
 					part.part_bounds_max = lod_parts[part.part].bounds_max;
 				}
 				part.component = m > 0;
+				part.skinned = skinned_def != nullptr;
 				part.rest = meshes[m].second;
 				kind.parts.push_back(std::move(part));
 				kind.part_mesh.push_back(uint8_t(m));
@@ -227,9 +291,6 @@ core::Result<std::unique_ptr<VehicleMeshSet>> load_vehicle_meshes(const core::Eb
 			}
 			kind.looks.push_back(std::move(looks));
 			kind.materials.push_back(std::move(*materials));
-			if (m == 0) {
-				kind.cache = mesh->item;
-			}
 		}
 		set->kinds.push_back(std::move(kind));
 	}

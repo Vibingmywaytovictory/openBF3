@@ -2,6 +2,7 @@
 #include "dynamic_probes.h"
 
 #include "game_fx.h"
+#include "godot_util.h"
 #include "render_bridge.h"
 #include "vehicle_looks.h"
 #include "viewmodel_muzzle.h"
@@ -13,6 +14,10 @@
 #include "bf3/render/viewmodel_set.h"
 
 #include <godot_cpp/classes/mesh_instance3d.hpp>
+#include <godot_cpp/classes/resource.hpp>
+#include <godot_cpp/classes/shader.hpp>
+#include <godot_cpp/classes/skeleton3d.hpp>
+#include <godot_cpp/classes/skin.hpp>
 #include <godot_cpp/core/object.hpp>
 #include <godot_cpp/variant/aabb.hpp>
 #include <godot_cpp/variant/basis.hpp>
@@ -92,10 +97,64 @@ Transform3D vehicle_wheel_transform(const sim::VehicleWheelModel &p_wheel, const
 			p_pose.suspension_length[p_index], core_transform(p_rest)));
 }
 
+void GameVehicles::step_skinned(Shown &r_shown, const host::PresentedVehicle &p_vehicle,
+		const host::PresentedVehiclePose &p_pose, const Transform3D &p_body, uint64_t p_now_ns) {
+	if (r_shown.skinned.empty()) {
+		return;
+	}
+	if (r_shown.last_ns == 0) {
+		r_shown.last_ns = p_now_ns;
+	}
+	const double delta_s = p_now_ns > r_shown.last_ns ? double(p_now_ns - r_shown.last_ns) * 1e-9 : 0.0;
+	const float dt = float(std::clamp(delta_s, 0.0, 0.1));
+	r_shown.last_ns = p_now_ns;
+	for (SkinnedRuntime &rt : r_shown.skinned) {
+		Skeleton3D *skel = Object::cast_to<Skeleton3D>(ObjectDB::get_instance(rt.skeleton_id));
+		if (skel == nullptr) {
+			continue;
+		}
+		if (rt.track) {
+			const size_t count = std::min<size_t>(p_vehicle.wheel_count, p_vehicle.wheel_spin.size());
+			const std::span<const float> spin(p_vehicle.wheel_spin.data(), count);
+			const std::span<const float> susp(p_pose.suspension_length.data(),
+					std::min<size_t>(p_vehicle.wheel_count, p_pose.suspension_length.size()));
+			rt.track_rig.step(spin, susp, dt);
+			++stats_.track_scroll_steps;
+			stats_.track_phase = rt.track_rig.scroll().phase;
+			const std::vector<core::Transform> &local = rt.track_rig.local_pose();
+			for (size_t b = 0; b < local.size() && b < size_t(skel->get_bone_count()); ++b) {
+				const Transform3D t = godot_transform(local[b]);
+				skel->set_bone_pose_position(int32_t(b), t.origin);
+				skel->set_bone_pose_rotation(int32_t(b), t.basis.get_rotation_quaternion());
+			}
+			// INFERRED: the untraced shader/UV binding is applied as a UV offset on the fallback look shader's
+			// texture coordinates, along V. Settle: the retail track shader's UV channel and scroll axis.
+			for (const Ref<ShaderMaterial> &m : rt.scroll_materials) {
+				if (m.is_valid()) {
+					m->set_shader_parameter("uv_offset", Vector2(0.0f, rt.track_rig.scroll().phase));
+				}
+			}
+		} else {
+			const core::Transform mesh_world = core_transform(p_body * godot_transform(rt.def.model_transform));
+			rt.bone_rig.step(mesh_world, dt);
+			const size_t bones = std::min(rt.bone_rig.bone_count(), size_t(skel->get_bone_count()));
+			for (size_t b = 0; b < bones; ++b) {
+				const Transform3D t = godot_transform(rt.bone_rig.local(b));
+				skel->set_bone_pose_position(int32_t(b), t.origin);
+				skel->set_bone_pose_rotation(int32_t(b), t.basis.get_rotation_quaternion());
+			}
+			++stats_.skinned_steps;
+		}
+	}
+}
+
 void GameVehicles::probe_parts(render::ProbeSlotHandle p_slot, const Node3D &p_node) {
 	for (int32_t c = 0; c < p_node.get_child_count(); ++c) {
 		if (const MeshInstance3D *mi = Object::cast_to<MeshInstance3D>(p_node.get_child(c))) {
 			probes_->bind(p_slot, mi->get_instance());
+		}
+		if (const Node3D *child_node = Object::cast_to<Node3D>(p_node.get_child(c))) {
+			probe_parts(p_slot, *child_node);
 		}
 	}
 }
@@ -127,7 +186,7 @@ core::Status GameVehicles::load(const GameLoadInputs &p_in) {
 	level_ = p_in.shared->vehicles;
 	std::vector<render::VehicleMeshSpec> specs;
 	for (const host::LevelVehicleKind &k : level_->kinds) {
-		specs.push_back(render::VehicleMeshSpec{ k.blueprint, k.mesh, k.component_meshes });
+		specs.push_back(render::VehicleMeshSpec{ k.blueprint, k.mesh, k.component_meshes, k.skinned_meshes });
 	}
 	for (const host::LevelVehicleKind &k : level_->kinds) {
 		const std::optional<core::gameplay::VehicleWreckDef> &w = k.damage_visuals.wreck;
@@ -196,6 +255,18 @@ bool GameVehicles::build(Node3D *p_parent, std::string *r_error) {
 			const render::VehicleMeshPart &part = mk->parts[p];
 			const render::MeshMaterials &slots = mk->materials[mk->part_mesh[p]];
 			const std::vector<render::LookMaterial> &looks = mk->looks[mk->part_mesh[p]];
+			const int8_t wheel = p < wheel_of.size() ? wheel_of[p] : int8_t(-1);
+			const int turret = p_kind != nullptr && p_kind->armament != nullptr
+					? present::part_turret(
+							  p_kind->part_turrets, p_kind->component_mesh_turrets, mk->part_mesh[p], part.part)
+					: -1;
+			const int8_t rides =
+					turret >= 0 && size_t(turret) < p_kind->armament->turrets.size() ? int8_t(turret) : int8_t(-1);
+			if (part.skinned) {
+				r_parts.push_back(Part{ Ref<ArrayMesh>(), wheel, Transform3D(), rides, true });
+				++stats_.skinned_parts;
+				continue;
+			}
 			render::PreparedMesh drawn = part.prepared;
 			std::erase_if(drawn.surfaces, [&](const render::PreparedSurface &p_s) {
 				return p_s.material_index < looks.size() && !looks[p_s.material_index].drawn;
@@ -232,13 +303,6 @@ bool GameVehicles::build(Node3D *p_parent, std::string *r_error) {
 				}
 				materials.push_back(m);
 			}
-			const int8_t wheel = p < wheel_of.size() ? wheel_of[p] : int8_t(-1);
-			const int turret = p_kind != nullptr && p_kind->armament != nullptr
-					? present::part_turret(
-							  p_kind->part_turrets, p_kind->component_mesh_turrets, mk->part_mesh[p], part.part)
-					: -1;
-			const int8_t rides =
-					turret >= 0 && size_t(turret) < p_kind->armament->turrets.size() ? int8_t(turret) : int8_t(-1);
 			const bool unheld = p_kind != nullptr && mk->part_mesh[p] == 0 &&
 					std::find(p_kind->unheld_parts.begin(), p_kind->unheld_parts.end(), part.part) !=
 							p_kind->unheld_parts.end();
@@ -263,6 +327,71 @@ bool GameVehicles::build(Node3D *p_parent, std::string *r_error) {
 		}
 		return true;
 	};
+	const auto make_skinned = [&](const render::VehicleMeshKind *mk, Kind &r_kind) {
+		for (const render::VehicleSkinnedMeshKind &s : mk->skinned) {
+			SkinnedKind out;
+			out.mesh_index = s.mesh_index;
+			out.track = s.def.track;
+			out.def = s.def;
+			out.skeleton_def = s.skeleton_def;
+			out.rig = s.rig;
+			out.binds = s.binds;
+			render::PreparedMesh drawn = s.prepared;
+			const render::MeshMaterials &slots = mk->materials[s.mesh_index];
+			const std::vector<render::LookMaterial> &looks = mk->looks[s.mesh_index];
+			std::erase_if(drawn.surfaces, [&](const render::PreparedSurface &p_s) {
+				return p_s.material_index < looks.size() && !looks[p_s.material_index].drawn;
+			});
+			std::vector<Ref<Material>> materials;
+			uint32_t scroll = 0;
+			for (const render::PreparedSurface &surface : drawn.surfaces) {
+				Ref<Material> m;
+				if (surface.material_index < slots.slots.size()) {
+					const render::MaterialSlot &slot = slots.slots[surface.material_index];
+					const render::LookMaterial *look =
+							surface.material_index < looks.size() ? &looks[surface.material_index] : nullptr;
+					if (look != nullptr) {
+						m = vehicle_looks.material(*look, slot, !surface.tangents.empty());
+						stats_.glass_surfaces += look->glass ? 1u : 0u;
+					} else {
+						m = vehicle_looks.slot_material(slot, !surface.tangents.empty());
+					}
+					if (m.is_null()) {
+						Ref<StandardMaterial3D> standard =
+								make_standard_material(slot, !surface.tangents.empty(), find_texture, MaterialOptions{});
+						apply_blended_look(standard, *look, find_texture);
+						m = standard;
+						++stats_.blended_surfaces;
+					} else {
+						++stats_.lit_surfaces;
+						stats_.forward_surfaces += look != nullptr && look->graph && look->shader_transparent ? 1u : 0u;
+						stats_.light_pass_surfaces += carries_light_pass(m) ? 1u : 0u;
+						stats_.object_probe_surfaces += takes_object_probe(m) ? 1u : 0u;
+						if (const Ref<ShaderMaterial> sm = m; sm.is_valid() && sm->get_shader().is_valid()) {
+							scroll += out.track &&
+											to_std(sm->get_shader()->get_code()).find("uv_offset") != std::string::npos
+									? 1u
+									: 0u;
+						}
+					}
+				}
+				materials.push_back(m);
+			}
+			const render::PreparedSurface *first = drawn.surfaces.data();
+			out.mesh = make_array_mesh(drawn, [&](const render::PreparedSurface &p_s) -> Ref<Material> {
+				const size_t i = size_t(&p_s - first);
+				return i < materials.size() ? materials[i] : Ref<Material>();
+			});
+			if (out.mesh.is_null()) {
+				*r_error = "vehicles: no skinned mesh made for " + s.def.mesh;
+				return false;
+			}
+			out.scroll_surfaces = scroll;
+			stats_.skeleton_bones += uint32_t(s.skeleton_def.local_pose.size());
+			r_kind.skinned.push_back(std::move(out));
+		}
+		return true;
+	};
 	kinds_.assign(level_->kinds.size(), Kind{});
 	std::vector<core::gameplay::VehicleDamageVisualsDef> visuals;
 	for (size_t k = 0; k < level_->kinds.size(); ++k) {
@@ -281,6 +410,9 @@ bool GameVehicles::build(Node3D *p_parent, std::string *r_error) {
 			stats_.wheel_parts += w >= 0 ? 1u : 0u;
 		}
 		if (!make_parts(mk, wheel_of, &level_->kinds[k], kinds_[k].parts)) {
+			return false;
+		}
+		if (!make_skinned(mk, kinds_[k])) {
 			return false;
 		}
 		visuals.push_back(level_->kinds[k].damage_visuals);
@@ -342,6 +474,10 @@ void GameVehicles::step(
 		const host::VehicleWreckSight wreck = wrecked_.see(v);
 		sights.push_back(present::VehicleFxSight{ v.spawner, v.generation, kind, v.health, wreck.hidden,
 				wreck.explosion, host::vehicle_engine_running(v), host::vehicle_boosting(v) });
+		if (const std::optional<core::gameplay::VehicleWreckDef> &wd = level_->kinds[kind].damage_visuals.wreck) {
+			sights.back().wreck_lifetime =
+					core::gameplay::effective_wreck_lifetime(*wd, level_->spawners[v.spawner].wreck_duration);
+		}
 		placed[v.spawner] = { body, to_vector(v.linear_velocity) };
 		if (wreck.explosion) {
 			++stats_.wrecks;
@@ -398,12 +534,53 @@ void GameVehicles::step(
 			shown.node_id = node->get_instance_id();
 			shown.kind = kind;
 			shown.part_ids.clear();
+			shown.skinned.clear();
 			for (const Part &part : kinds_[kind].parts) {
+				if (part.skinned) {
+					shown.part_ids.push_back(0);
+					continue;
+				}
 				MeshInstance3D *mi = memnew(MeshInstance3D);
 				mi->set_mesh(part.mesh);
 				mi->set_transform(part.rest);
 				node->add_child(mi);
 				shown.part_ids.push_back(mi->get_instance_id());
+			}
+			// SOURCE: notes R23-VG-parts A2/C1/C3 and its checker C1/C2/C3/C5: each skinned component binds its
+			// SkeletonAsset; bones are per-vehicle nodes driven by the fake physics and track rules.
+			for (const SkinnedKind &sk : kinds_[kind].skinned) {
+				Skeleton3D *skel = make_skeleton(sk.rig);
+				skel->set_transform(godot_transform(sk.def.model_transform));
+				node->add_child(skel);
+				MeshInstance3D *mi = memnew(MeshInstance3D);
+				mi->set_mesh(sk.mesh);
+				mi->set_skin(make_skin(sk.binds.binds()));
+				mi->set_skeleton_path(NodePath(".."));
+				skel->add_child(mi);
+				SkinnedRuntime runtime;
+				runtime.def = sk.def;
+				runtime.track = sk.track;
+				runtime.skeleton_id = skel->get_instance_id();
+				runtime.mesh_id = mi->get_instance_id();
+				if (sk.track) {
+					runtime.track_rig = present::VehicleTrackRig(sk.skeleton_def, sk.def);
+					for (int32_t s = 0; s < sk.mesh->get_surface_count(); ++s) {
+						const Ref<ShaderMaterial> base = sk.mesh->surface_get_material(s);
+						if (base.is_null() || base->get_shader().is_null() ||
+								to_std(base->get_shader()->get_code()).find("uv_offset") == std::string::npos) {
+							continue;
+						}
+						const Ref<Resource> duplicated = base->duplicate();
+						const Ref<ShaderMaterial> copy = duplicated;
+						if (copy.is_valid()) {
+							mi->set_surface_override_material(s, copy);
+							runtime.scroll_materials.push_back(copy);
+						}
+					}
+				} else {
+					runtime.bone_rig = present::VehicleBoneRig(sk.skeleton_def, sk.def.bone_fake_physics);
+				}
+				shown.skinned.push_back(std::move(runtime));
 			}
 			++stats_.created;
 		}
@@ -438,6 +615,7 @@ void GameVehicles::step(
 						model.wheels[size_t(parts[p].wheel)], pose, size_t(parts[p].wheel), parts[p].rest));
 			}
 		}
+		step_skinned(shown, v, pose, body, p_now_ns);
 		show_parts(v.spawner);
 	}
 	for (auto it = shown_.begin(); it != shown_.end();) {
@@ -562,6 +740,25 @@ void GameVehicles::present_damage(std::span<const present::VehicleFxSight> p_sig
 					it = husks_.erase(it);
 				}
 				break;
+		}
+	}
+	for (Husk &husk : husks_) {
+		const auto at = p_placed.find(husk.spawner);
+		if (at == p_placed.end() || husk.spawner >= level_->spawners.size()) {
+			continue;
+		}
+		const uint16_t kind = level_->spawners[husk.spawner].kind;
+		const std::optional<core::gameplay::VehicleWreckDef> &wreck = level_->kinds[kind].damage_visuals.wreck;
+		if (wreck && (wreck->transform.trans[0] != 0.0f || wreck->transform.trans[1] != 0.0f ||
+							wreck->transform.trans[2] != 0.0f || wreck->transform.right != core::Vec3{ 1, 0, 0 } ||
+							wreck->transform.up != core::Vec3{ 0, 1, 0 } ||
+							wreck->transform.forward != core::Vec3{ 0, 0, 1 })) {
+			husk.at = at->second.first * godot_transform(wreck->transform);
+		} else {
+			husk.at = at->second.first;
+		}
+		if (Node3D *node = Object::cast_to<Node3D>(ObjectDB::get_instance(husk.node_id))) {
+			node->set_transform(husk.at);
 		}
 	}
 	for (const std::map<std::pair<uint16_t, uint16_t>, DamageEffect> *effects :

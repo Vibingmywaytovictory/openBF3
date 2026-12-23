@@ -57,6 +57,7 @@ void ServerVehicles::restart() {
 
 core::Status ServerVehicles::rebuild() {
 	world_.reset();
+	wreck_world_.reset();
 	vehicles_.clear();
 	targets_.clear();
 	strikes_.clear();
@@ -87,6 +88,12 @@ core::Status ServerVehicles::rebuild() {
 		return core::error_at("server vehicles", w.error());
 	}
 	world_ = std::move(*w);
+	// SOURCE: notes R23-VG-parts D2 and its checker C31: the server wreck banger is a dynamic body beside the vehicles.
+	core::Result<std::unique_ptr<sim::WreckWorld>> ww = sim::WreckWorld::create(shapes_, level_->tuning);
+	if (!ww) {
+		return core::error_at("server vehicles wrecks", ww.error());
+	}
+	wreck_world_ = std::move(*ww);
 	vehicles_.resize(o.max_vehicles);
 	for (ServerVehicle &v : vehicles_) {
 		v.occupants.fill(net::kNoVehicleOccupant);
@@ -177,6 +184,12 @@ void ServerVehicles::spawn_due(sim::Tick p_tick, const sim::logic::RoundNatives 
 			v.counting = false;
 			continue;
 		}
+		if (wreck_world_ && wreck_world_->has(uint32_t(i))) {
+			wreck_world_->remove(uint32_t(i));
+		}
+		v.wreck_on_wire = false;
+		v.wreck_body = false;
+		v.wreck_until = 0;
 		v.live = true;
 		v.counting = false;
 		v.team = spawned_vehicle_team(level_->kinds[s.kind], s, *team);
@@ -793,9 +806,43 @@ void ServerVehicles::explode(size_t p_vehicle, sim::Tick p_tick) {
 	if (level_->spawners[p_vehicle].logic_node != core::gameplay::kNoLogicIndex) {
 		destroyed_spawners_.push_back(level_->spawners[p_vehicle].logic_node);
 	}
-	v.wreck = world_->state(sim::VehicleSlot(p_vehicle));
+	// SOURCE: notes R23-VG-parts D2 and its checker C31: at the destroyed-event expiry the explosion spawns and the
+	// original hull is removed; the wreck is a server banger with its own banger lifetime and dynamic body.
+	const sim::VehicleState before = world_->state(sim::VehicleSlot(p_vehicle));
+	v.wreck = before;
 	v.wreck_on_wire = true;
 	v.exploded = p_tick;
+	const core::gameplay::VehicleDamageVisualsDef &visuals = level_->kinds[kind].damage_visuals;
+	const core::gameplay::VehicleWreckDef *wreck = visuals.wreck ? &*visuals.wreck : nullptr;
+	const float lifetime = wreck != nullptr
+			? core::gameplay::effective_wreck_lifetime(*wreck, level_->spawners[p_vehicle].wreck_duration)
+			: 0.0f;
+	v.wreck_until = p_tick + (wreck != nullptr && lifetime > 0.0f
+					? std::max<sim::Tick>(1, sim::seconds_to_ticks(lifetime))
+					: kWreckWireTicks);
+	v.wreck_body = false;
+	if (wreck != nullptr && wreck_world_ != nullptr) {
+		const core::gameplay::VehicleWreckBodyDef *dynamic = nullptr;
+		for (const core::gameplay::VehicleWreckBodyDef &b : wreck->bodies) {
+			if (b.body_type == "RBTypeCollision") {
+				dynamic = &b;
+			}
+		}
+		sim::WreckSpawn spawn;
+		spawn.origin = before.body.origin;
+		spawn.rotation = before.body.rotation;
+		spawn.box_centre = level_->kinds[kind].box.centre;
+		spawn.half_extents = level_->kinds[kind].box.half;
+		spawn.center_of_mass = level_->kinds[kind].model->center_of_mass;
+		spawn.linear_velocity = before.body.linear_velocity;
+		spawn.angular_velocity = before.body.angular_velocity;
+		spawn.mass = dynamic != nullptr ? dynamic->mass : level_->kinds[kind].model->mass;
+		spawn.friction = dynamic != nullptr ? dynamic->friction : level_->kinds[kind].model->friction;
+		spawn.restitution =
+				dynamic != nullptr ? dynamic->restitution : level_->kinds[kind].model->restitution;
+		spawn.angular_damping = dynamic != nullptr && dynamic->angular_damping > 0.0f ? dynamic->angular_damping : 0.0f;
+		v.wreck_body = wreck_world_->add(uint32_t(p_vehicle), spawn).ok();
+	}
 	if (!world_->remove_vehicle(sim::VehicleSlot(p_vehicle)).ok()) {
 		++stats_.remove_failures;
 	}
@@ -819,6 +866,17 @@ void ServerVehicles::step_health(sim::Tick p_tick, std::span<const sim::Vec3> p_
 	// INFERRED: it is set on every seat exit and counts down after the motor steps. Settle: a note on its trigger.
 	for (float &grace : exit_grace_) {
 		grace = std::max(grace - sim::kTickSeconds, 0.0f);
+	}
+	// SOURCE: notes R23-VG-parts D1/D2 and its checker C29/C31: a wreck stays until its banger lifetime expires.
+	for (size_t i = 0; i < vehicles_.size(); ++i) {
+		ServerVehicle &v = vehicles_[i];
+		if (!v.live && v.wreck_on_wire && p_tick >= v.wreck_until) {
+			if (wreck_world_ != nullptr) {
+				wreck_world_->remove(uint32_t(i));
+			}
+			v.wreck_on_wire = false;
+			v.wreck_body = false;
+		}
 	}
 	for (size_t i = 0; i < vehicles_.size(); ++i) {
 		ServerVehicle &v = vehicles_[i];
@@ -1178,6 +1236,13 @@ core::Status ServerVehicles::step(sim::Tick p_tick, uint64_t p_weapon_seed, cons
 		++stats_.step_failures;
 		return s;
 	}
+	if (wreck_world_ != nullptr) {
+		const core::Status ws = wreck_world_->step();
+		if (!ws.ok()) {
+			++stats_.step_failures;
+			return ws;
+		}
+	}
 	seat_painters_.clear();
 	seat_sweeps_.clear();
 	for (const sim::VehicleSlot slot : slots) {
@@ -1425,12 +1490,17 @@ std::vector<net::VehicleStates> ServerVehicles::wire_for(size_t p_slot, const Gh
 				sent_states_[i] = world_->state(sim::VehicleSlot(i));
 			} else if (vehicles_[i].wreck_on_wire) {
 				sent_states_[i] = vehicles_[i].wreck;
+				if (vehicles_[i].wreck_body && wreck_world_ != nullptr && wreck_world_->has(uint32_t(i))) {
+					const sim::VehicleState dynamic = wreck_world_->state(uint32_t(i));
+					sent_states_[i].body = dynamic.body;
+					sent_states_[i].tick = dynamic.tick;
+				}
 			}
 		}
 	}
 	for (size_t i = 0; i < vehicles_.size(); ++i) {
 		const ServerVehicle &v = vehicles_[i];
-		if (!v.live && !(v.wreck_on_wire && p_tick < v.exploded + kWreckWireTicks)) {
+		if (!v.live && !(v.wreck_on_wire && p_tick < v.wreck_until)) {
 			continue;
 		}
 		const sim::VehicleState &s = sent_states_[i];

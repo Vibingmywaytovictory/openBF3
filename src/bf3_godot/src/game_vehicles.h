@@ -5,6 +5,7 @@
 #include "bf3/host/client_session.h"
 #include "bf3/host/level_vehicles.h"
 #include "bf3/present/vehicle_damage_fx.h"
+#include "bf3/present/vehicle_parts.h"
 #include "bf3/present/vehicle_turrets.h"
 #include "bf3/present/vehicle_zoom.h"
 #include "bf3/render/probe_slots.h"
@@ -15,6 +16,7 @@
 
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/node3d.hpp>
+#include <godot_cpp/classes/shader_material.hpp>
 #include <godot_cpp/variant/transform3d.hpp>
 
 #include <array>
@@ -64,6 +66,11 @@ struct GameVehiclesStats {
 	uint32_t object_probe_surfaces = 0;
 	uint32_t blended_surfaces = 0;
 	uint32_t forward_surfaces = 0;
+	uint32_t skinned_parts = 0;
+	uint32_t skeleton_bones = 0;
+	uint64_t skinned_steps = 0;
+	uint64_t track_scroll_steps = 0;
+	float track_phase = 0;
 };
 
 struct OwnVehicleSeat {
@@ -143,9 +150,31 @@ private:
 		int8_t wheel = -1;
 		godot::Transform3D rest;
 		int8_t turret = -1;
+		bool skinned = false;
+	};
+	struct SkinnedKind {
+		uint32_t mesh_index = 0;
+		bool track = false;
+		core::gameplay::VehicleSkinnedMeshDef def;
+		core::gameplay::VehicleSkeletonDef skeleton_def;
+		anim::Skeleton rig;
+		anim::SkinBinds binds;
+		godot::Ref<godot::ArrayMesh> mesh;
+		uint32_t scroll_surfaces = 0;
+	};
+	struct SkinnedRuntime {
+		core::gameplay::VehicleSkinnedMeshDef def;
+		bool track = false;
+		uint64_t skeleton_id = 0;
+		uint64_t mesh_id = 0;
+		uint64_t last_ns = 0;
+		present::VehicleBoneRig bone_rig;
+		present::VehicleTrackRig track_rig;
+		std::vector<godot::Ref<godot::ShaderMaterial>> scroll_materials;
 	};
 	struct Kind {
 		std::vector<Part> parts;
+		std::vector<SkinnedKind> skinned;
 	};
 	struct DamageEffect {
 		fx::EffectHandle handle;
@@ -164,10 +193,14 @@ private:
 		uint16_t kind = 0;
 		uint8_t generation = 0;
 		std::vector<uint64_t> part_ids;
+		std::vector<SkinnedRuntime> skinned;
+		uint64_t last_ns = 0;
 		render::ProbeSlotHandle probe = render::kNoProbeSlot;
 		godot::Transform3D probe_at;
 	};
 	void probe_parts(render::ProbeSlotHandle p_slot, const godot::Node3D &p_node);
+	void step_skinned(Shown &r_shown, const host::PresentedVehicle &p_vehicle, const host::PresentedVehiclePose &p_pose,
+			const godot::Transform3D &p_body, uint64_t p_now_ns);
 	void release_probe(render::ProbeSlotHandle &r_slot);
 
 	std::shared_ptr<const host::LevelVehicles> level_;

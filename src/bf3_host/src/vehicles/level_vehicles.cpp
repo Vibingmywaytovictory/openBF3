@@ -204,6 +204,7 @@ core::Result<std::shared_ptr<const LevelVehicles>> load_level_vehicles(const Lev
 			k.exit_points = def->exit_points;
 			k.component_meshes = def->component_meshes;
 			k.component_mesh_turrets = def->component_mesh_turrets;
+			k.skinned_meshes = def->skinned_meshes;
 			k.part_turrets = def->part_turrets;
 			k.unheld_parts = def->unheld_parts;
 			k.camera_turret_switches = def->camera_turret_switches;
@@ -302,6 +303,7 @@ core::Result<std::shared_ptr<const LevelVehicles>> load_level_vehicles(const Lev
 		sp.time_until_abandoned_is_destroyed = std::max(s.time_until_abandoned_is_destroyed, 0.0f);
 		sp.keep_alive_radius = std::max(s.keep_alive_radius, 0.0f);
 		sp.respawn_range = std::max(s.respawn_range, 0.0f);
+		sp.wreck_duration = std::max(s.wreck_duration, 0.0f);
 		out->spawners.push_back(sp);
 	}
 	return std::shared_ptr<const LevelVehicles>(std::move(out));

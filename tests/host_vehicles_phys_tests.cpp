@@ -494,7 +494,7 @@ TEST_SUITE("host-vehicles-phys-unit") {
 
 TEST_SUITE("host-vehicles-wreck-scope") {
 	TEST_CASE("vehicles: MP_007 ConquestSmall0 with ghost scoping on: a wreck's exploded mark reaches a viewer who "
-			  "holds the vehicle out of scope, every snapshot of the kWreckWireTicks after its explosion and no "
+			  "holds the vehicle out of scope, every snapshot of the banger lifetime after its explosion and no "
 			  "other") {
 		tdm::TdmLevel *level = tdm::load_conquest_level_once();
 		if (level == nullptr) {
@@ -509,6 +509,11 @@ TEST_SUITE("host-vehicles-wreck-scope") {
 			}
 		}
 		REQUIRE(target.has_value());
+		const host::LevelVehicleKind &kind = lv.kinds[lv.spawners[*target].kind];
+		REQUIRE(kind.damage_visuals.wreck.has_value());
+		const sim::Tick lifetime_ticks = sim::seconds_to_ticks(core::gameplay::effective_wreck_lifetime(
+				*kind.damage_visuals.wreck, lv.spawners[*target].wreck_duration));
+		REQUIRE(lifetime_ticks > host::kWreckWireTicks);
 		auto vehicles = std::make_shared<host::LevelVehicles>(lv);
 		host::LevelVehicleSpawner &rolled = vehicles->spawners[*target];
 		rolled.placement.position[1] += 2.0f;
@@ -524,12 +529,20 @@ TEST_SUITE("host-vehicles-wreck-scope") {
 		far.eye = far.position;
 		uint32_t before = 0, marked = 0, after = 0;
 		std::optional<sim::Tick> exploded;
-		for (sim::Tick t = 1; t < 6000 && (!exploded || t < *exploded + 2u * host::kWreckWireTicks); ++t) {
+		std::optional<sim::Tick> respawned;
+		uint8_t wreck_generation = 0;
+		std::optional<sim::Vec3> first_wreck_position, last_wreck_position;
+		for (sim::Tick t = 1; t < 9000 && (!exploded || !respawned || t < std::min(*exploded + lifetime_ticks, *respawned) + 8u); ++t) {
+			const uint8_t generation_before = sv.vehicles()[*target].generation;
 			REQUIRE(sv.step(t, 0, [](uint8_t) { return true; }).ok());
 			sv.step_health(t, {});
-			sv.spawn_due(t, nullptr);
 			if (!exploded && sv.stats().exploded > 0) {
 				exploded = t;
+				wreck_generation = generation_before;
+			}
+			sv.spawn_due(t, nullptr);
+			if (exploded && !respawned && sv.vehicles()[*target].generation != wreck_generation) {
+				respawned = t;
 			}
 			for (const net::VehicleStates &m : sv.wire_for(0, far, t)) {
 				for (const net::VehicleWire &w : m.vehicles) {
@@ -538,24 +551,40 @@ TEST_SUITE("host-vehicles-wreck-scope") {
 					}
 					if (!exploded) {
 						++before;
-					} else if (w.exploded && t < *exploded + host::kWreckWireTicks) {
+					} else if (w.generation != wreck_generation) {
+						continue;
+					} else if (w.exploded && t < *exploded + lifetime_ticks) {
 						++marked;
-					} else {
+						first_wreck_position = first_wreck_position ? first_wreck_position : std::optional<sim::Vec3>(w.state.body.com_position);
+						last_wreck_position = w.state.body.com_position;
+					} else if (w.exploded) {
 						++after;
 					}
 				}
 			}
 		}
 		REQUIRE(exploded.has_value());
+		const sim::Tick expected_end = respawned ? std::min(*exploded + lifetime_ticks, *respawned) : *exploded + lifetime_ticks;
+		const uint32_t expected_marked = uint32_t(expected_end - *exploded);
 		std::printf(
-				"wreck scope: the rolled Growler of spawner %zu exploded at tick %u; the out-of-scope viewer got it "
-				"%u times before, %u times with the exploded mark, %u times after; scope held %llu, out of scope "
-				"%llu\n",
-				*target, unsigned(*exploded), before, marked, after, (unsigned long long)sv.scope_stats().held,
+				"wreck scope: the rolled Growler of spawner %zu exploded at tick %u, respawned at %s; the out-of-scope "
+				"viewer got it %u times before, %u times with the exploded mark (lifetime %u ticks, expected %u), %u "
+				"times after; scope held %llu, out of scope %llu\n",
+				*target, unsigned(*exploded), respawned ? std::to_string(unsigned(*respawned)).c_str() : "none", before,
+				marked, unsigned(lifetime_ticks), expected_marked, after, (unsigned long long)sv.scope_stats().held,
 				(unsigned long long)sv.scope_stats().out_of_scope);
 		CHECK(before == 0u);
-		CHECK(marked == host::kWreckWireTicks);
+		CHECK(marked == expected_marked);
+		CHECK(marked >= 2u);
 		CHECK(after == 0u);
+		CHECK(first_wreck_position.has_value());
+		REQUIRE(last_wreck_position.has_value());
+		if (first_wreck_position.has_value()) {
+			const sim::Vec3 delta = { last_wreck_position->x - first_wreck_position->x,
+				last_wreck_position->y - first_wreck_position->y,
+				last_wreck_position->z - first_wreck_position->z };
+			CHECK((delta.x * delta.x + delta.y * delta.y + delta.z * delta.z) > 0.0f);
+		}
 		CHECK(sv.scope_stats().out_of_scope > 0u);
 	}
 }

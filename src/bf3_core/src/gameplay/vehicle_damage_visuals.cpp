@@ -2,6 +2,7 @@
 
 #include "bf3/core/gameplay/logic_types.h"
 #include "bf3/core/gameplay/logic_world.h"
+#include "bf3/core/gameplay/vehicle_parts.h"
 #include "bf3/core/level/level_transform.h"
 #include "bf3/core/util/splitmix64.h"
 #include "gameplay_read.h"
@@ -322,8 +323,8 @@ std::optional<EbxInstance> wreck_state(
 	return std::nullopt;
 }
 
-Status read_wreck(const EbxResolver &p_db, const std::vector<Framed> &p_frames, WorkBudget &r_budget,
-		VehicleDamageVisualsDef &r_out) {
+Status read_wreck(const EbxResolver &p_db, const std::vector<Framed> &p_frames, const EbxInstance &p_entity,
+		WorkBudget &r_budget, VehicleDamageVisualsDef &r_out) {
 	const Framed *chassis = nullptr;
 	const std::optional<EbxInstance> state = wreck_state(r_budget, p_db, p_frames, &chassis);
 	if (!state) {
@@ -338,13 +339,22 @@ Status read_wreck(const EbxResolver &p_db, const std::vector<Framed> &p_frames, 
 	VehicleWreckDef w;
 	w.blueprint = partition_name(r_budget, p_db, *blueprint);
 	w.mesh = ref_name(r_budget, p_db, banger->data(), "Mesh");
-	// INFERRED: the husk lives for the banger's TimeToLive (notes R3-G3 found no WreckDuration reader).
-	// Settle: a note on the wreck's lifetime.
+	// SOURCE: notes R23-VG-parts D2 and its checker C29: the banger's TimeToLive is 60 s; WreckDuration > 0
+	// overrides it (read on the spawner).
 	w.time_to_live = static_cast<float>(number_or(banger->data(), "TimeToLive", 0));
+	// SOURCE: notes R23-VG-parts D1/D2 and its checker C27/C28: wreck rigid bodies, 250 health, whole-object states.
+	read_wreck_physics(p_db, *banger, r_budget, w.bodies);
+	read_whole_object_health(p_db, p_entity, r_budget, w.alive_part_index, w.copy_damage_to_banger);
 	const Result<level::LevelTransform> placed = component_transform(*banger);
 	w.transform = model_transform((placed ? *placed : level::LevelTransform::identity()).in_parent(chassis->frame));
 	std::vector<Framed> parts;
 	frames(r_budget, p_db, nullptr, *banger, level::LevelTransform::identity(), 0, parts);
+	for (const Framed &f : parts) {
+		if (f.component.is_a("HealthComponentData")) {
+			w.health = static_cast<float>(number_or(f.component.data(), "Health", 0));
+			break;
+		}
+	}
 	Result<LogicConnections> logic = LogicConnections::of(p_db, *blueprint, r_budget);
 	if (!logic) {
 		return logic.error();
@@ -420,7 +430,7 @@ Result<VehicleDamageVisualsDef> read_vehicle_damage_visuals(const EbxResolver &p
 	}
 	BF3_TRY(read_damage(p_db, *vehicle, all, r_budget, out));
 	BF3_TRY(read_engine(p_db, *vehicle, all, r_budget, out));
-	BF3_TRY(read_wreck(p_db, all, r_budget, out));
+	BF3_TRY(read_wreck(p_db, all, p_entity, r_budget, out));
 	return out;
 }
 
@@ -445,6 +455,14 @@ std::vector<bool> roll_wreck_effects(const VehicleWreckDef &p_wreck, uint64_t p_
 						(gate[size_t(d.gate)] == 1) == d.on_success);
 	}
 	return out;
+}
+
+float effective_wreck_lifetime(const VehicleWreckDef &p_wreck, float p_spawner_wreck_duration) {
+	return p_spawner_wreck_duration > 0.0f ? p_spawner_wreck_duration : p_wreck.time_to_live;
+}
+
+bool wreck_part_breaks(bool p_wreck_flagged, uint32_t p_roll_0_100) {
+	return p_wreck_flagged || p_roll_0_100 > 70u;
 }
 
 }

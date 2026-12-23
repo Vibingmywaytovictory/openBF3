@@ -142,7 +142,9 @@ Result<std::vector<VehicleSpawnerDef>> read_vehicle_spawners(const World &p_worl
 			{ "RotationPitch", &s.rotation_pitch }, { "RotationRoll", &s.rotation_roll },
 			{ "TimeUntilAbandoned", &s.time_until_abandoned },
 			{ "TimeUntilAbandonedIsDestroyed", &s.time_until_abandoned_is_destroyed },
-			{ "KeepAliveRadius", &s.keep_alive_radius } };
+			{ "KeepAliveRadius", &s.keep_alive_radius },
+			// SOURCE: notes R23-VG-parts D1 and its checker C29/C30: VehicleSpawnReferenceObjectData.WreckDuration.
+			{ "WreckDuration", &s.wreck_duration } };
 		for (const auto &[field, value] : numbers) {
 			Result<float> v = read.number(field, 0.0f);
 			BF3_TRY(v);

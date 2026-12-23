@@ -4,6 +4,7 @@
 #include "bf3/core/gameplay/soldier_camera.h"
 #include "bf3/core/gameplay/vehicle_damage_visuals.h"
 #include "bf3/core/gameplay/vehicle_hud.h"
+#include "bf3/core/gameplay/vehicle_parts.h"
 #include "bf3/core/gameplay/weapon_def.h"
 #include "bf3/core/gameplay/work_budget.h"
 #include "bf3/core/math.h"
@@ -107,6 +108,7 @@ struct VehicleWeaponDef {
 
 	int frame_turret = -1;
 	core::Transform frame;
+	std::vector<core::Transform> child_barrels;
 	core::Vec3 projectile_spawn_offset{};
 	float impulse_strength = 0;
 	float reload_time_multiplier = 1;
@@ -227,6 +229,7 @@ struct VehicleDef {
 	std::vector<core::Transform> exit_points;
 	std::vector<std::pair<std::string, core::Transform>> component_meshes;
 	std::vector<int> component_mesh_turrets;
+	std::vector<VehicleSkinnedMeshDef> skinned_meshes;
 	std::vector<VehicleTurretDef> turrets;
 	std::vector<VehiclePartTurretDef> part_turrets;
 	std::vector<VehicleCameraTurretSwitch> camera_turret_switches;

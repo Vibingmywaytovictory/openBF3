@@ -1,6 +1,7 @@
 #include "bf3/core/gameplay/vehicle_def.h"
 
 #include "bf3/core/gameplay/logic_world.h"
+#include "bf3/core/gameplay/vehicle_parts.h"
 #include "bf3/core/gameplay/weapon_resolver.h"
 #include "bf3/core/ids.h"
 #include "bf3/core/level/level_transform.h"
@@ -575,6 +576,14 @@ Result<VehicleDef> read_vehicle_def(
 	}
 
 	std::vector<EbxInstance> hud_cameras;
+	std::vector<int32_t> wheel_ordinal(layout.nodes.size(), -1);
+	int32_t next_wheel = 0;
+	for (size_t i = 0; i < layout.nodes.size(); ++i) {
+		if (layout.nodes[i].data.is_a("WheelComponentData")) {
+			wheel_ordinal[i] = next_wheel++;
+		}
+	}
+	std::vector<int> weapon_at(layout.nodes.size(), -1);
 	for (size_t i = 0; i < layout.nodes.size(); ++i) {
 		const Node &node = layout.nodes[i];
 		const int at = static_cast<int>(i);
@@ -629,6 +638,7 @@ Result<VehicleDef> read_vehicle_def(
 			if (w.seat >= 0) {
 				out.seats[static_cast<size_t>(w.seat)].weapons.push_back(static_cast<int>(out.weapons.size()));
 			}
+			weapon_at[i] = static_cast<int>(out.weapons.size());
 			out.weapons.push_back(std::move(w));
 		} else if (node.data.is_a("RadarSweepComponentData")) {
 			// SOURCE: notes R12-U-seat A1 and R16-GD-tugs DATA (the controllable sweep and the mine sweep fields; the
@@ -664,6 +674,23 @@ Result<VehicleDef> read_vehicle_def(
 				out.component_meshes.emplace_back(mesh, model_transform(node.frame));
 				out.component_mesh_turrets.push_back(turret_index(layout.enclosing(at, Role::Turret)));
 			}
+			// SOURCE: notes R23-VG-parts A2/A4/B1/C1 and its checker C5/C14: a MeshComponentData binds a skinned
+			// mesh and skeleton; TrackComponentData adds ScrollFactor and TrackWheelComponentData children.
+			if (node.data.is_a("TrackComponentData") || node.data.is_a("MeshComponentData")) {
+				VehicleSkinnedMeshDef sm = read_skinned_mesh_component(p_db, node.data, budget);
+				sm.model_transform = model_transform(node.frame);
+				size_t child_wheel = 0;
+				for (size_t j = i + 1; j < layout.nodes.size() && layout.nodes[j].parent >= at; ++j) {
+					if (layout.nodes[j].parent == at && layout.nodes[j].data.is_a("TrackWheelComponentData") &&
+							child_wheel < sm.track_wheels.size()) {
+						sm.track_wheels[child_wheel].drive_wheel = wheel_ordinal[j];
+						++child_wheel;
+					}
+				}
+				if (!sm.mesh.empty() && !sm.skeleton.empty()) {
+					out.skinned_meshes.push_back(std::move(sm));
+				}
+			}
 		} else if (node.role == Role::Camera) {
 			const int seat = seat_index(layout.camera_seat(at));
 			if (seat >= 0) {
@@ -677,6 +704,39 @@ Result<VehicleDef> read_vehicle_def(
 				hud_cameras.push_back(node.data);
 				out.seats[static_cast<size_t>(seat)].cameras.push_back(std::move(*camera));
 			}
+		}
+	}
+	// SOURCE: notes R23-VG-parts C5 and its checker C24: ChildBarrelComponentData is an inert local transform
+	// under its weapon.
+	for (size_t i = 0; i < layout.nodes.size(); ++i) {
+		if (!layout.nodes[i].data.is_a("ChildBarrelComponentData")) {
+			continue;
+		}
+		int up = layout.nodes[i].parent;
+		while (up >= 0 && layout.nodes[static_cast<size_t>(up)].role != Role::Weapon) {
+			up = layout.nodes[static_cast<size_t>(up)].parent;
+		}
+		if (up >= 0 && weapon_at[static_cast<size_t>(up)] >= 0) {
+			const Result<level::LevelTransform> local = component_transform(layout.nodes[i].data);
+			out.weapons[static_cast<size_t>(weapon_at[static_cast<size_t>(up)])]
+					.child_barrels.push_back(model_transform(local ? *local : level::LevelTransform::identity()));
+		}
+	}
+	// SOURCE: notes R23-VG-parts C6 and its checker C14: only wptNormal wheel components are physics wheels.
+	std::vector<std::pair<int32_t, std::pair<VehicleSkinnedMeshDef *, size_t>>> ordered;
+	for (VehicleSkinnedMeshDef &sm : out.skinned_meshes) {
+		for (size_t w = 0; w < sm.track_wheels.size(); ++w) {
+			ordered.emplace_back(sm.track_wheels[w].drive_wheel, std::make_pair(&sm, w));
+		}
+	}
+	std::sort(ordered.begin(), ordered.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+	int32_t next_sim = 0;
+	for (auto &[ordinal, slot] : ordered) {
+		if (ordinal < 0) {
+			continue;
+		}
+		if (slot.first->track_wheels[slot.second].physics == VehicleWheelPhysics::Normal) {
+			slot.first->track_wheels[slot.second].sim_wheel = next_sim++;
 		}
 	}
 	Result<VehicleHudDef> hud = read_vehicle_hud(p_db, blueprint, hud_cameras, budget);

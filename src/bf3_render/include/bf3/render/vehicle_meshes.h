@@ -1,8 +1,11 @@
 #pragma once
 
+#include "bf3/anim/skeleton.h"
+#include "bf3/anim/skinning.h"
 #include "bf3/core/cache/cached_convert.h"
 #include "bf3/core/cache/disk_cache.h"
 #include "bf3/core/ebx_db.h"
+#include "bf3/core/gameplay/vehicle_parts.h"
 #include "bf3/core/math.h"
 #include "bf3/core/result.h"
 #include "bf3/core/superbundle_mount.h"
@@ -26,6 +29,7 @@ struct VehicleMeshPart {
 	core::Vec3 bounds_min{};
 	core::Vec3 bounds_max{};
 	bool component = false;
+	bool skinned = false;
 	core::Transform rest;
 	core::Transform part_transform;
 	core::Vec3 part_bounds_min{};
@@ -38,6 +42,16 @@ struct VehicleMeshSpec {
 	std::string blueprint;
 	std::string mesh;
 	std::vector<std::pair<std::string, core::Transform>> component_meshes;
+	std::vector<core::gameplay::VehicleSkinnedMeshDef> skinned_meshes;
+};
+
+struct VehicleSkinnedMeshKind {
+	uint32_t mesh_index = 0;
+	render::PreparedMesh prepared;
+	anim::Skeleton rig;
+	anim::SkinBinds binds;
+	core::gameplay::VehicleSkeletonDef skeleton_def;
+	core::gameplay::VehicleSkinnedMeshDef def;
 };
 
 struct VehicleMeshKind {
@@ -47,6 +61,7 @@ struct VehicleMeshKind {
 	std::vector<std::vector<LookMaterial>> looks;
 	std::vector<VehicleMeshPart> parts;
 	std::vector<uint8_t> part_mesh;
+	std::vector<VehicleSkinnedMeshKind> skinned;
 	core::CachedItem cache;
 };
 

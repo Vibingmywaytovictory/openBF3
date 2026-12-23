@@ -122,6 +122,8 @@ struct ServerVehicle {
 	sim::Tick jam_start = 0;
 	core::gameplay::VehicleSmokeJammingDef jamming;
 	sim::Vec3 jam_at{};
+	sim::Tick wreck_until = 0;
+	bool wreck_body = false;
 };
 
 EntryVehicle entry_vehicle(const ServerVehicle &p_vehicle);
@@ -206,6 +208,7 @@ public:
 	const LevelVehicles *level() const { return level_.get(); }
 	const sim::VehicleWorld *world() const { return world_.get(); }
 	sim::VehicleWorld *world() { return world_.get(); }
+	const sim::WreckWorld *wreck_world() const { return wreck_world_.get(); }
 	const ServerVehicleStats &stats() const { return stats_; }
 
 private:
@@ -244,6 +247,7 @@ private:
 	std::vector<std::pair<uint8_t, sim::Vec3>> put_out_;
 	float modifier_ = 1.0f;
 	std::unique_ptr<sim::VehicleWorld> world_;
+	std::unique_ptr<sim::WreckWorld> wreck_world_;
 	std::vector<ServerVehicle> vehicles_;
 	std::array<uint8_t, net::kMaxSlots> use_held_{};
 	std::array<uint8_t, net::kMaxSlots> seat_held_{};

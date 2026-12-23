@@ -157,7 +157,9 @@ PresentedVehiclePose vehicle_pose_at(const PresentedVehicle &p_vehicle, double p
 		for (size_t i = 0; i < 3; ++i) {
 			out.com_position[i] += p_vehicle.linear_velocity[i] * ahead;
 		}
-		out.rotation = turned(now.rotation, p_vehicle.angular_velocity, ahead);
+		// SOURCE: notes R23-VG-parts D3 and its checker C35: a wreck's orientation is corrected toward the incoming
+		// quaternion, not integrated from an angular-velocity vector. INFERRED: the incoming rotation is the newest one.
+		out.rotation = p_vehicle.exploded ? now.rotation : turned(now.rotation, p_vehicle.angular_velocity, ahead);
 		for (size_t w = 0; w < p_vehicle.wheel_count; ++w) {
 			out.wheel_angle[w] += p_vehicle.wheel_spin[w] * ahead;
 		}

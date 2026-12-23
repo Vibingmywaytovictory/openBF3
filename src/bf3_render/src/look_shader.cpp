@@ -58,6 +58,7 @@ uniform float specular_value = )" +
 uniform vec3 emission_value = vec3(0.0);
 uniform float glass_opacity = 0.0;
 uniform float alpha_cut = 0.5;
+uniform vec2 uv_offset = vec2(0.0);
 )" + light_pass_head() +
 			(p_surface_light
 							? surface_light_head() + "uniform bool " + std::string(kLookLightMapVariant) + " = false;\n"
@@ -72,14 +73,14 @@ void vertex() {
 			R"(}
 vec2 look_uv(int p_set, float p_scale, vec2 p_uv0, vec2 p_uv1) {
 	if (p_set == 1) {
-		return p_uv1 * p_scale;
+		return p_uv1 * p_scale + uv_offset;
 	}
 	if (p_set == 3) {
 		vec3 n = abs(world_nrm);
 		vec2 p = (n.y >= n.x && n.y >= n.z) ? world_pos.xz : (n.x >= n.z ? vec2(world_pos.z, -world_pos.y) : vec2(world_pos.x, -world_pos.y));
 		return p * p_scale;
 	}
-	return p_uv0 * p_scale;
+	return p_uv0 * p_scale + uv_offset;
 }
 void fragment() {
 )" + light_pass_cloud() + R"(	vec4 c = has_albedo ? texture(albedo_tex, look_uv(albedo_uv, albedo_scale, UV, UV2)) : vec4(1.0);

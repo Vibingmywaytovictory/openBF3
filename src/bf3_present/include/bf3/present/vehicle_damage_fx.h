@@ -19,6 +19,9 @@ struct VehicleFxSight {
 	bool explosion = false;
 	bool engine = false;
 	bool boost = false;
+	// SOURCE: notes R23-VG-parts D1/D2 and its checker C29: effective wreck lifetime (WreckDuration if positive else
+	// the banger TimeToLive).
+	float wreck_lifetime = 0;
 };
 
 enum class VehicleFxOp : uint8_t {
