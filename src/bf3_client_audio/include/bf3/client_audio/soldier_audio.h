@@ -13,6 +13,7 @@
 #include "bf3/core/result.h"
 #include "bf3/host/client_session.h"
 #include "bf3/host/presentation_events.h"
+#include "bf3/present/presented.h"
 #include "bf3/sim/collision_world.h"
 #include "bf3/sim/weapons/surface_materials.h"
 
@@ -66,6 +67,43 @@ void footstep_soldiers(const host::PresentationFrame *p_frame, std::span<const h
 		std::span<const uint8_t> p_other_plants, std::vector<FootstepSoldier> &r_out);
 
 std::optional<Vec3> own_hit_forward(const host::PresentEvent &p_hit, std::span<const host::PresentedSoldier> p_others);
+
+struct RemoteVaultStats {
+	uint64_t vaults = 0;
+	uint64_t starts = 0;
+	uint64_t refused = 0;
+};
+static_assert(std::is_trivially_copyable_v<RemoteVaultStats>);
+
+// SOURCE: notes R5-AU2 Rule D4 (Vault is a Movement patch event with one sampler for every soldier, own or other).
+// INFERRED: other soldiers' vaults use one one-shot Movement patch instance at the presented vault start. Settle: the
+// retail remote movement patch lifecycle (R2-D2).
+class RemoteVaultAudio {
+public:
+	RemoteVaultAudio(MixerCore &r_mixer, std::shared_ptr<const core::audio::SoundProgram> p_program,
+			std::shared_ptr<const core::audio::WaveBank> p_bank, const AudioTuning &p_tuning, OneShotPool &r_pool);
+
+	void step(std::span<const host::PresentedSoldier> p_others, uint8_t p_own_slot, const ListenerState &p_listener,
+			uint64_t p_frame);
+	const RemoteVaultStats &stats() const { return stats_; }
+
+private:
+	struct Track {
+		uint8_t slot = 0;
+		uint8_t generation = 0;
+		uint8_t vault = present::kNoPresentedVault;
+		float seconds = 0.0f;
+	};
+	MixerCore &mixer_;
+	std::shared_ptr<const core::audio::SoundProgram> program_;
+	std::shared_ptr<const core::audio::WaveBank> bank_;
+	AudioTuning tuning_;
+	OneShotPool &pool_;
+	std::vector<Track> tracks_;
+	std::vector<Track> seen_;
+	RemoteVaultStats stats_;
+	uint64_t seed_counter_ = 0;
+};
 
 struct OwnHitStats {
 	uint64_t hits = 0;

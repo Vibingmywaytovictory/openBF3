@@ -13,6 +13,10 @@ bool ends_instance(MixerCutKind p_kind) {
 			p_kind == MixerCutKind::Kill || p_kind == MixerCutKind::Drop;
 }
 
+uint32_t vault_event_hash() {
+	return uint32_t(core::gameplay::logic_port_id("Vault"));
+}
+
 OwnSoldierPatch::OwnSoldierPatch(std::shared_ptr<const core::audio::SoundProgram> p_program,
 		std::shared_ptr<const core::audio::WaveBank> p_bank, const AudioTuning &p_tuning) :
 		program_(std::move(p_program)), bank_(std::move(p_bank)), tuning_(p_tuning) {}

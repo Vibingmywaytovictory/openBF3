@@ -1895,6 +1895,7 @@ bool Bf3LevelSession::game_frame(double p_delta, uint64_t p_now_ns) {
 			return g.crowd != nullptr && g.crowd->vault_of(p_slot, r_kind, r_seconds);
 		};
 		in.foley_vaults = [&g] { return g.audio != nullptr ? g.audio->movement_vaults() : uint64_t(0); };
+		in.other_vault_sounds = [&g] { return g.audio != nullptr ? g.audio->remote_vaults() : uint64_t(0); };
 		if (g.vault_run->step(*this, in, p_delta)) {
 			g.finished = true;
 			UtilityFunctions::print(

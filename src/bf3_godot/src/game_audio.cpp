@@ -15,6 +15,7 @@
 #include "bf3/client_audio/kit_audio.h"
 #include "bf3/client_audio/logic_sound_audio.h"
 #include "bf3/client_audio/local_sound_states.h"
+#include "bf3/client_audio/soldier_audio.h"
 #include "bf3/client_audio/sound_state_audio.h"
 #include "bf3/client_audio/vehicle_sounds.h"
 #include "bf3/client_audio/vehicle_trigger_sounds.h"
@@ -160,6 +161,7 @@ struct Bf3GameAudio::Impl {
 	std::unique_ptr<ba::FootstepDriver> footsteps;
 	std::unique_ptr<ba::OwnHitAudio> own_hit;
 	std::unique_ptr<ba::MovementFoley> movement;
+	std::unique_ptr<ba::RemoteVaultAudio> remote_vault;
 	std::unique_ptr<ba::BreathFoley> breath;
 	std::unique_ptr<ba::DeathScreamAudio> deaths;
 	std::optional<ba::VehicleAudioAssets> vehicle_assets;
@@ -371,6 +373,10 @@ bool Bf3GameAudio::build(godot::Node *p_parent, std::string *r_error) {
 	if (m.soldier) {
 		m.own_hit = std::make_unique<ba::OwnHitAudio>(*m.mixer, m.soldier->own_hit, m.bank, m.tuning, *m.pool);
 		m.movement = std::make_unique<ba::MovementFoley>(m.soldier->movement, m.bank, m.tuning);
+		if (m.soldier->movement) {
+			m.remote_vault = std::make_unique<ba::RemoteVaultAudio>(
+					*m.mixer, m.soldier->movement, m.bank, m.tuning, *m.pool);
+		}
 		m.breath = std::make_unique<ba::BreathFoley>(m.soldier->breath, m.bank, m.tuning);
 		m.deaths = std::make_unique<ba::DeathScreamAudio>(*m.mixer, m.soldier->death, m.bank, m.tuning, *m.pool);
 	}
@@ -501,6 +507,9 @@ void Bf3GameAudio::step(const GameFrame &p_frame, std::span<const fx::ImpactSoun
 			m.breath->step(*m.mixer, own != m.step_soldiers.end() ? &*own : nullptr, in.listener,
 					ba::BreathEdges{ p_frame.own_breath_started, p_frame.own_breath_stopped });
 		}
+	}
+	if (m.remote_vault) {
+		m.remote_vault->step(p_frame.others, p_frame.own_slot, in.listener, m.clock->earliest_frame());
 	}
 	if (m.vehicles && p_frame.frame != nullptr) {
 		ba::VehicleListenerView view;
@@ -684,6 +693,10 @@ uint64_t Bf3GameAudio::one_shot_join_requests() const {
 
 uint64_t Bf3GameAudio::movement_vaults() const {
 	return impl_->movement != nullptr ? impl_->movement->stats().vaults : 0;
+}
+
+uint64_t Bf3GameAudio::remote_vaults() const {
+	return impl_->remote_vault != nullptr ? impl_->remote_vault->stats().starts : 0;
 }
 
 std::vector<std::string> Bf3GameAudio::weapon_patches(bool p_explosive, uint32_t p_one_shot_event) const {
@@ -911,6 +924,7 @@ void Bf3GameAudio::shutdown() {
 	m.footsteps.reset();
 	m.own_hit.reset();
 	m.movement.reset();
+	m.remote_vault.reset();
 	m.breath.reset();
 	m.deaths.reset();
 	m.vehicles.reset();
@@ -1279,6 +1293,12 @@ void capture_end(Impl &r_m) {
 		UtilityFunctions::print(String::utf8(("[audio] movement foley: " + std::to_string(foley.starts) + " starts, " +
 				std::to_string(foley.stops) + " stops, " + std::to_string(foley.ended) + " ended, " +
 				std::to_string(foley.jumps) + " jumps, peak " + std::to_string(foley.peak_speed) + " m/s")
+						.c_str()));
+	}
+	if (r_m.remote_vault) {
+		const ba::RemoteVaultStats &rv = r_m.remote_vault->stats();
+		UtilityFunctions::print(String::utf8(("[audio] remote vaults: " + std::to_string(rv.vaults) + " vaults, " +
+				std::to_string(rv.starts) + " started, " + std::to_string(rv.refused) + " refused")
 						.c_str()));
 	}
 	if (r_m.vehicles) {

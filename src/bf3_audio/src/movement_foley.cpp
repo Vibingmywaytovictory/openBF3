@@ -18,7 +18,6 @@ namespace ssp = core::gameplay::soldier_sound_port;
 namespace {
 
 constexpr uint32_t kJump = uint32_t(core::gameplay::logic_port_id("Jump"));
-constexpr uint32_t kVault = uint32_t(core::gameplay::logic_port_id("Vault"));
 
 float speed_of(const Vec3 &p_v) {
 	return std::sqrt(p_v.x * p_v.x + p_v.y * p_v.y + p_v.z * p_v.z);
@@ -91,7 +90,7 @@ void MovementFoley::step(MixerCore &r_mixer, const FootstepSoldier *p_own, const
 	// INFERRED: Vault is posted on entering the animation-controlled mode (notes R5-AU2 D4 post it once per vault flag).
 	// Settle: a note on when the vault flag is raised.
 	if (p_own->mode == sim::MoveMode::AnimationControlled && mode_ != sim::MoveMode::AnimationControlled &&
-			patch_.push(r_mixer, MixerCommandType::PostEvent, kVault, 0.0f)) {
+			patch_.push(r_mixer, MixerCommandType::PostEvent, vault_event_hash(), 0.0f)) {
 		++stats_.vaults;
 	}
 	mode_ = p_own->mode;

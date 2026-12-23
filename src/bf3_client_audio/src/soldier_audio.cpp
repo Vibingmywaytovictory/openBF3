@@ -1,6 +1,7 @@
 #include "bf3/client_audio/soldier_audio.h"
 
 #include "bf3/audio/audio_load.h"
+#include "bf3/audio/movement_foley.h"
 #include "bf3/core/util/finite.h"
 #include "bf3/core/util/splitmix64.h"
 
@@ -173,6 +174,52 @@ std::optional<Vec3> own_hit_forward(const host::PresentEvent &p_hit, std::span<c
 		return Vec3{ d.x / len, d.y / len, d.z / len };
 	}
 	return std::nullopt;
+}
+
+RemoteVaultAudio::RemoteVaultAudio(MixerCore &r_mixer, std::shared_ptr<const core::audio::SoundProgram> p_program,
+		std::shared_ptr<const core::audio::WaveBank> p_bank, const AudioTuning &p_tuning, OneShotPool &r_pool) :
+		mixer_(r_mixer), program_(std::move(p_program)), bank_(std::move(p_bank)), tuning_(p_tuning), pool_(r_pool) {}
+
+void RemoteVaultAudio::step(std::span<const host::PresentedSoldier> p_others, uint8_t p_own_slot,
+		const ListenerState &p_listener, uint64_t p_frame) {
+	seen_.clear();
+	for (const host::PresentedSoldier &p : p_others) {
+		if (p.slot == p_own_slot || !core::finite(p.position)) {
+			continue;
+		}
+		const bool active = p.vault != present::kNoPresentedVault;
+		const auto it = std::find_if(tracks_.begin(), tracks_.end(), [&](const Track &t) { return t.slot == p.slot; });
+		if (it == tracks_.end()) {
+			seen_.push_back(Track{ p.slot, p.generation, p.vault, p.vault_seconds });
+			continue;
+		}
+		Track &t = *it;
+		const bool trigger = t.generation == p.generation && active &&
+				(t.vault == present::kNoPresentedVault || p.vault_seconds + 1e-3f < t.seconds);
+		t.generation = p.generation;
+		t.vault = p.vault;
+		t.seconds = p.vault_seconds;
+		seen_.push_back(t);
+		if (!trigger) {
+			continue;
+		}
+		++stats_.vaults;
+		OneShotOptions o;
+		o.event = vault_event_hash();
+		o.set_first_person = true;
+		o.first_person = false;
+		EmitterState em;
+		em.position = Vec3{ p.position[0], p.position[1], p.position[2] };
+		em.velocity = Vec3{ p.velocity[0], p.velocity[1], p.velocity[2] };
+		const uint64_t seed = core::splitmix64((uint64_t(p.slot) << 56) ^ (uint64_t(p.generation) << 48) ^
+				(uint64_t(stats_.vaults) << 16) ^ ++seed_counter_);
+		if (pool_.start(mixer_, program_, bank_, tuning_, seed, em, p_listener, p_frame, o)) {
+			++stats_.starts;
+		} else {
+			++stats_.refused;
+		}
+	}
+	tracks_.swap(seen_);
 }
 
 OwnHitAudio::OwnHitAudio(MixerCore &r_mixer, std::shared_ptr<const ca::SoundProgram> p_program,

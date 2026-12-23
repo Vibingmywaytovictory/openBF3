@@ -363,14 +363,19 @@ bool VaultRunCheck::step(Bf3LevelSession &r_session, const VaultRunInputs &p_in,
 			if (!other_.pressed && spot_->face - sim::vault_spot_along(*spot_, state.position) <= kPressAt) {
 				++other_jumps_;
 				other_.pressed = true;
+				other_.remote_vaults_before = p_in.other_vault_sounds ? p_in.other_vault_sounds() : 0;
 			}
 			drive_other(true);
 			follow(other_, state, p_in, "other", p_delta);
 			watch_other_clip(state, p_in);
 			if (other_.since_press >= kAfterSeconds || t_ > kRunTimeout) {
 				drive_other(false);
+				other_.remote_vaults_after = p_in.other_vault_sounds ? p_in.other_vault_sounds() : 0;
 				runner_rows(other_, state, "other");
 				clip_rows(other_, "other", "3p (the first client's crowd)");
+				row("other.vault_sound", other_.remote_vaults_after > other_.remote_vaults_before,
+						fmt("the first client's audio got %u remote Vault starts during the run",
+								unsigned(other_.remote_vaults_after - other_.remote_vaults_before)));
 				phase_ = Phase::OtherAfter;
 			}
 			return false;

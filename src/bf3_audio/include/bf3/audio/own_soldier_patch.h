@@ -16,6 +16,8 @@ namespace bf3::audio {
 
 bool ends_instance(MixerCutKind p_kind);
 
+uint32_t vault_event_hash();
+
 struct OwnPatchCounters {
 	uint64_t starts = 0;
 	uint64_t stops = 0;

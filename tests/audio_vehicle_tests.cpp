@@ -25,12 +25,16 @@
 #include "bf3/fx/impact_table.h"
 #include "bf3/fx/triggers.h"
 #include "bf3/host/gadgets.h"
+#include "bf3/host/client_session.h"
 #include "bf3/host/level_load.h"
 #include "bf3/host/level_vehicles.h"
 #include "bf3/host/presented_vehicle.h"
 #include "bf3/sim/vehicles/vehicle_armament.h"
 #include "bf3/sim/vehicles/vehicle_damage.h"
 #include "bf3/sim/weapons/guidance.h"
+#include "client_events.h"
+#include "client_gunplay.h"
+#include "sim_world_support.h"
 
 #include <doctest/doctest.h>
 
@@ -4298,6 +4302,268 @@ TEST_SUITE("audio-vehicles-triggers") {
 				(unsigned long long)rig.triggers->stats().warnings_started[3],
 				(unsigned long long)rig.triggers->stats().warnings_started[2],
 				(unsigned long long)rig.triggers->stats().warnings_stopped);
+		check_unchanged(*f);
+	}
+
+	TEST_CASE("a client guided missile through ClientProjectiles and ClientGunplay sets "
+			  "PresentedVehicle.missile_warning (locked 0.5 after 0.25 s, look-ahead 1.5 x accumulated on the first "
+			  "chassis-box hit within 500 m), VehicleTriggerSounds starts MissileWarnSoundEffect slot 1 for a local "
+			  "occupant in any seat, gates outsiders and expires, and the wire Locking/Locked state overwrites "
+			  "same-key requests") {
+		namespace sw = sim::weapons;
+		VehicleFixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
+		const std::optional<uint16_t> kind = kind_of(*f->level, "vehicles/m1a2/m1abrams");
+		REQUIRE(kind.has_value());
+		const std::optional<uint16_t> spawner = spawner_of(*f->level, *kind);
+		REQUIRE(spawner.has_value());
+		const host::LevelVehicleKind &tank_kind = f->level->kinds[*kind];
+		REQUIRE(tank_kind.model != nullptr);
+		REQUIRE(tank_kind.warning_present);
+		REQUIRE(*kind < f->assets.warning_programs.size());
+		const std::array<uint16_t, 5> &programs = f->assets.warning_programs[*kind];
+		REQUIRE(programs[1] != ba::kNoVehicleProgram);
+		REQUIRE(programs[2] != ba::kNoVehicleProgram);
+		REQUIRE(programs[3] != ba::kNoVehicleProgram);
+		REQUIRE(f->assets.programs[programs[1]]->name.find("warning_missile_inbound") != std::string::npos);
+
+		core::Result<std::shared_ptr<const host::GunplayLevel>> gunplay_level = host::load_gunplay_level(
+				f->mount.install, "MP_007", "ConquestSmall0", host::GunplayLoadOptions{ true, true });
+		REQUIRE_MESSAGE(gunplay_level.ok(), (gunplay_level.ok() ? std::string() : gunplay_level.error().message));
+		std::vector<sim::StaticTriangle> tris;
+		sim_world_test::add_floor(tris, -2000.0f, -2000.0f, 2000.0f, 2000.0f, 0.0f);
+		core::Result<std::shared_ptr<const sim::StaticWorldShapes>> shapes =
+				sim::build_static_world(std::span<const sim::StaticTriangle>(tris));
+		REQUIRE_MESSAGE(shapes.ok(), (shapes.ok() ? std::string() : shapes.error().message));
+		host::SharedLevel shared;
+		shared.level = "MP_007";
+		shared.mode = "ConquestSmall0";
+		shared.static_world = *shapes;
+		shared.gunplay = *gunplay_level;
+		shared.vehicles = f->level;
+		core::Result<std::shared_ptr<const host::ClientGunplayInputs>> plain = host::client_gunplay_inputs(shared);
+		REQUIRE_MESSAGE(plain.ok(), (plain.ok() ? std::string() : plain.error().message));
+		auto inputs = std::make_shared<host::ClientGunplayInputs>(**plain);
+		auto table = std::make_shared<sw::WeaponTable>(*inputs->table);
+		uint16_t javelin = sw::kNoWeapon;
+		for (size_t i = 0; i < table->defs.size(); ++i) {
+			if (table->defs[i].variant == "weapons/fgm148/u_fgm148") {
+				javelin = uint16_t(i);
+			}
+		}
+		REQUIRE(javelin != sw::kNoWeapon);
+		REQUIRE(javelin < net::kMaxWireDefs);
+		REQUIRE(table->defs[javelin].projectile.guidance.present);
+		REQUIRE(table->defs[javelin].projectile.guidance.warn_vehicles);
+		sw::WeaponSimDef missile = table->defs[javelin];
+		missile.projectile.guidance.use_static = false;
+		missile.projectile.guidance.use_target = false;
+		missile.projectile.gravity_when_guided = false;
+		missile.projectile.gravity = 0.0f;
+		missile.projectile.drag = 0.0f;
+		missile.projectile.launch_velocity = { 0.0f, 0.0f, 50.0f };
+		table->defs[javelin] = missile;
+		table->hash = sw::weapon_table_hash(*table);
+		inputs->table = table;
+		core::Result<std::shared_ptr<const sw::WeaponTable>> built =
+				host::build_client_weapon_table(*inputs, OPENBF3_MECHANICS_CFG, 0);
+		REQUIRE_MESSAGE(built.ok(), (built.ok() ? std::string() : built.error().message));
+
+		const uint8_t own_slot = 3;
+		host::ClientSessionConfig config;
+		config.gunplay = inputs;
+		config.mechanics_cfg = OPENBF3_MECHANICS_CFG;
+		host::ClientEvents events(own_slot);
+		const host::MonotonicClock clock = [] { return uint64_t(0); };
+		const std::array<net::SoldierGear, net::kMaxSlots> gear{};
+		host::ClientGunplay client(config, events, own_slot, clock, gear);
+		net::MatchInfo match;
+		match.level = shared.level;
+		match.mode = shared.mode;
+		match.slot = own_slot;
+		match.match_seed = 131;
+		match.weapon_hash = host::client_weapon_hash(**built, *inputs->capsules);
+		match.kit_hash = 0;
+		match.weapon_flags = 0;
+		match.max_rewind_ticks = 64;
+		const std::optional<host::GunplayRefusal> refused = client.match_info(match, shared);
+		if (refused.has_value()) {
+			FAIL(refused->detail);
+		}
+
+		auto frame = std::make_unique<host::PresentationFrame>();
+		frame->valid = true;
+		frame->serial = 1;
+		frame->tick = 1;
+		host::PresentedVehicle tank = parked(*f->level, *spawner);
+		tank.occupants[0] = own_slot;
+		tank.rotation = { 0.0f, 0.0f, 0.0f, 1.0f };
+		tank.com_position = { 0.0f, 100.0f, 0.0f };
+		frame->vehicle_count = 1;
+		frame->vehicles[0] = tank;
+		sim::Vec3 hull_origin = tank.com_position;
+		for (size_t k = 0; k < 3; ++k) {
+			hull_origin[k] -= tank_kind.model->center_of_mass[k];
+		}
+		const sim::Vec3 box_centre{ hull_origin[0] + tank_kind.box.centre[0], hull_origin[1] + tank_kind.box.centre[1],
+			hull_origin[2] + tank_kind.box.centre[2] };
+
+		net::ShotEvents shots;
+		shots.server_tick = 2;
+		net::RemoteShot locked;
+		locked.slot = 9;
+		locked.shot_index = 1;
+		locked.def = javelin;
+		locked.time = sw::tick_start(2);
+		locked.origin = { 0.0f, 100.0f, 0.0f };
+		locked.direction = { 0.0f, 0.0f, 1.0f };
+		locked.lock_target = sim::vehicles::kVehicleTargetIdBase + uint32_t(*spawner);
+		shots.shots.push_back(locked);
+		net::RemoteShot looking = locked;
+		looking.slot = 10;
+		looking.shot_index = 2;
+		looking.lock_target = sw::kNoLockTarget;
+		looking.origin = { box_centre[0], box_centre[1], box_centre[2] - 100.0f };
+		shots.shots.push_back(looking);
+		const std::vector<uint8_t> bytes =
+				net::encode_shot_events(shots, inputs->shot_frame, sim::Vec3{ 0.0f, 101.6f, 0.0f });
+		REQUIRE_FALSE(bytes.empty());
+		net::NetSim::Datagram datagram;
+		datagram.bytes = bytes;
+		client.shot_events(datagram);
+
+		core::Result<std::unique_ptr<sim::CollisionWorld>> world = sim::CollisionWorld::create(shared.static_world);
+		REQUIRE_MESSAGE(world.ok(), (world.ok() ? std::string() : world.error().message));
+		constexpr int kTicks = 60;
+		std::array<float, kTicks + 1> warn{};
+		for (int t = 1; t <= kTicks; ++t) {
+			frame->tick = sim::Tick(t);
+			frame->render_ticks_at_publish = double(t);
+			client.publish(*frame, {}, **world);
+			client.guide_vehicles(*frame);
+			warn[size_t(t)] = frame->vehicles[0].missile_warning;
+		}
+		int first = -1;
+		for (int t = 1; t <= kTicks; ++t) {
+			if (warn[size_t(t)] > 0.0f) {
+				first = t;
+				break;
+			}
+		}
+		MESSAGE("missile warning values: ", warn[first > 0 ? size_t(first) : 0], " ", warn[20], " ", warn[25], " ",
+				warn[30], " ", warn[40], " first tick ", first);
+		REQUIRE(first > 0);
+		CHECK(first >= 15);
+		CHECK(first <= 18);
+		for (int t = 1; t < first; ++t) {
+			CHECK(warn[size_t(t)] == 0.0f);
+		}
+		CHECK(warn[size_t(first + 4)] == doctest::Approx(0.5f));
+		CHECK(warn[size_t(first + 8)] > 0.5f);
+		const double gain = double(warn[size_t(first + 24)]) - double(warn[size_t(first + 14)]);
+		CHECK(gain == doctest::Approx(1.5 * 10.0 / 60.0).epsilon(0.02));
+		CHECK(warn[size_t(first + 24)] > warn[size_t(first + 14)]);
+
+		TriggerRig rig(*f);
+		const float dt = float(kFrames) / float(ba::kMixRate);
+		ba::VehicleTriggerView inside = trigger_view(tank, own_slot);
+		inside.dt = dt;
+		ba::VehicleTriggerView outside = trigger_view(tank, 9);
+		outside.dt = dt;
+		host::PresentedVehicle v = frame->vehicles[0];
+		v.missile_warning = 0.0f;
+		rig.frame(*f, v, inside);
+		CHECK(rig.triggers->stats().warnings_started[1] == 0);
+		v.missile_warning = warn[size_t(first)];
+		rig.frame(*f, v, outside);
+		CHECK(rig.triggers->stats().warnings_started[1] == 0);
+		CHECK(rig.requests().empty());
+		rig.frame(*f, v, inside);
+		CHECK(rig.triggers->stats().warnings_started[1] == 1);
+		CHECK(rig.triggers->stats().warning_playing == 1);
+		CHECK(rig.triggers->last_handle() != ba::kNoInstance);
+		CHECK(rig.pool.contains(rig.triggers->last_handle()));
+		REQUIRE_FALSE(rig.requests().empty());
+		CHECK(rig.requests().back() == f->assets.programs[programs[1]]->name);
+		CHECK(rig.mixer->stats().active_instances.load() > 0);
+		for (int t = first + 1; t <= first + 10 && t <= kTicks; ++t) {
+			v.missile_warning = warn[size_t(t)];
+			rig.frame(*f, v, inside);
+		}
+		CHECK(rig.triggers->stats().warnings_started[1] == 1);
+		CHECK(rig.triggers->stats().warning_playing == 1);
+		const uint64_t stopped_before = rig.triggers->stats().warnings_stopped;
+		v.missile_warning = 0.0f;
+		int expired = -1;
+		for (int i = 1; i <= 120; ++i) {
+			rig.frame(*f, v, inside);
+			if (rig.triggers->stats().warning_playing == 0) {
+				expired = i;
+				break;
+			}
+		}
+		REQUIRE(expired > 0);
+		const double expired_s = double(expired) * double(dt);
+		CHECK(expired_s > 0.9);
+		CHECK(expired_s <= 1.1);
+		CHECK(rig.triggers->stats().warnings_stopped > stopped_before);
+
+		net::VehicleWire wire;
+		wire.spawner = *spawner;
+		wire.generation = 1;
+		wire.team = tank.team;
+		wire.seat_count = tank.seat_count;
+		wire.occupants = tank.occupants;
+		wire.state.body.com_position = tank.com_position;
+		wire.state.body.rotation = tank.rotation;
+		wire.health = net::kVehicleHealthFull;
+		wire.lock_warning = 1;
+		TriggerRig lock_rig(*f);
+		ba::VehicleTriggerView lock_inside = trigger_view(tank, own_slot);
+		lock_inside.dt = dt;
+		host::PresentedVehicle wire_presented = host::present_vehicle(wire, 1);
+		CHECK(wire_presented.lock_warning == 1);
+		lock_rig.frame(*f, wire_presented, lock_inside);
+		CHECK(lock_rig.triggers->stats().warnings_started[2] == 1);
+		CHECK(lock_rig.triggers->stats().warning_playing == 2);
+		REQUIRE_FALSE(lock_rig.requests().empty());
+		CHECK(lock_rig.requests().back() == f->assets.programs[programs[2]]->name);
+		for (int i = 0; i < 10; ++i) {
+			lock_rig.frame(*f, wire_presented, lock_inside);
+		}
+		const uint64_t tracking_starts = lock_rig.triggers->stats().warnings_started[2];
+		CHECK(tracking_starts == 1);
+		wire.lock_warning = 2;
+		wire_presented = host::present_vehicle(wire, 2);
+		CHECK(wire_presented.lock_warning == 2);
+		const uint64_t lock_stopped = lock_rig.triggers->stats().warnings_stopped;
+		lock_rig.frame(*f, wire_presented, lock_inside);
+		CHECK(lock_rig.triggers->stats().warnings_started[3] == 1);
+		CHECK(lock_rig.triggers->stats().warning_playing == 3);
+		CHECK(lock_rig.requests().back() == f->assets.programs[programs[3]]->name);
+		for (int i = 0; i < 70; ++i) {
+			lock_rig.frame(*f, wire_presented, lock_inside);
+		}
+		CHECK(lock_rig.triggers->stats().warnings_started[2] == tracking_starts);
+		CHECK(lock_rig.triggers->stats().warnings_started[3] == 1);
+		CHECK(lock_rig.triggers->stats().warnings_stopped > lock_stopped);
+		CHECK(lock_rig.triggers->stats().warning_playing == 3);
+		wire.lock_warning = 0;
+		wire_presented = host::present_vehicle(wire, 3);
+		for (int i = 0; i < 70; ++i) {
+			lock_rig.frame(*f, wire_presented, lock_inside);
+		}
+		CHECK(lock_rig.triggers->stats().warning_playing == 0);
+		std::printf(
+				"audio.vehicles.triggers: end-to-end missile warning first at tick %d (%.3f), values %.3f -> %.3f; "
+				"missing sound stopped %llu; wire Locking starts %llu, Locked starts %llu, stopped %llu\n", first,
+				double(first) / 60.0, double(warn[size_t(first + 4)]), double(warn[size_t(first + 8)]),
+				(unsigned long long)rig.triggers->stats().warnings_stopped,
+				(unsigned long long)lock_rig.triggers->stats().warnings_started[2],
+				(unsigned long long)lock_rig.triggers->stats().warnings_started[3],
+				(unsigned long long)lock_rig.triggers->stats().warnings_stopped);
 		check_unchanged(*f);
 	}
 }

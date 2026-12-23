@@ -34,7 +34,9 @@
 #include "bf3/core/install_snapshot.h"
 #include "bf3/core/level/level.h"
 #include "bf3/core/util/elapsed.h"
+#include "bf3/host/client_session.h"
 #include "bf3/host/ui_flow_session.h"
+#include "bf3/present/presented.h"
 #include "bf3/sim/logic/ir_reverb_natives.h"
 #include "bf3/sim/logic/sound_area_natives.h"
 #include "bf3/sim/weapons/weapon_install.h"
@@ -2345,6 +2347,98 @@ TEST_SUITE("audio-footsteps") {
 		CHECK(st.push_failures == 0);
 		CHECK(before == 0.0);
 		CHECK(after > 0.0);
+		check_unchanged(*f);
+	}
+
+	TEST_CASE("RemoteVaultAudio: another soldier's vault starts the movement patch's Vault event once, at its position, "
+			  "from the presented vault state; the own slot, a first-seen mid-vault soldier and the frames inside "
+			  "one vault start nothing, and the patch ends") {
+		Fixture *f = need_install();
+		Result<gp::SoldierSoundDef> d = gp::read_soldier_sounds(f->metro->db());
+		REQUIRE(d.ok());
+		const StepPatch moves = step_patch(*f->install, *f->metro, d->movement);
+		ba::MixerConfig mc;
+		mc.max_instances = 16;
+		ba::MixerCore mixer(mc);
+		mixer.record_cuts(true);
+		ba::OneShotPool pool(16);
+		ba::RemoteVaultAudio audio(mixer, moves.program, moves.bank, ba::AudioTuning{}, pool);
+		std::vector<float> out(2 * 800);
+		std::vector<ba::MixerCutEvent> cuts(256);
+		std::array<ba::MixerFeedback, 64> fb;
+		const ba::ListenerState listener{};
+		std::vector<bf3::host::PresentedSoldier> others;
+		double before = 0.0, after = 0.0;
+		for (int frame = 0; frame < 420; ++frame) {
+			others.clear();
+			bf3::host::PresentedSoldier own;
+			own.slot = 3;
+			own.position = { 1.0f, 0.0f, 0.0f };
+			own.vault = 1;
+			own.vault_seconds = float(frame) / 60.0f;
+			others.push_back(own);
+			bf3::host::PresentedSoldier other;
+			other.slot = 9;
+			other.generation = 2;
+			other.position = { 0.0f, 0.0f, -5.0f };
+			if (frame >= 100 && frame < 160) {
+				other.vault = 1;
+				other.vault_seconds = float(frame - 100) / 60.0f;
+			} else if (frame >= 200 && frame < 260) {
+				other.vault = 2;
+				other.vault_seconds = float(frame - 200) / 60.0f;
+			} else if (frame >= 300 && frame < 360) {
+				other.vault = 1;
+				other.vault_seconds = float(frame - 300) / 60.0f;
+			}
+			others.push_back(other);
+			if (frame >= 150) {
+				bf3::host::PresentedSoldier late;
+				late.slot = 11;
+				late.position = { 2.0f, 0.0f, -6.0f };
+				late.vault = frame == 150 ? 1 : bf3::present::kNoPresentedVault;
+				late.vault_seconds = 0.4f;
+				others.push_back(late);
+			}
+			audio.step(others, 3, listener, mixer.earliest_frame());
+			REQUIRE(mixer.mix(out.data(), 800) == 800);
+			for (size_t n = mixer.poll_feedback(fb); n > 0; n = mixer.poll_feedback(fb)) {
+				for (size_t i = 0; i < n; ++i) {
+					if (fb[i].finished) {
+						pool.on_finished(fb[i].handle);
+					}
+				}
+			}
+			pool.update(mixer);
+			while (mixer.poll_cuts(cuts) > 0) {
+			}
+			double e = 0.0;
+			for (const float v : out) {
+				e += double(v) * double(v);
+			}
+			(frame < 100 ? before : after) += e;
+		}
+		for (int tail = 0; tail < 900 && pool.live() > 0; ++tail) {
+			REQUIRE(mixer.mix(out.data(), 800) == 800);
+			for (size_t n = mixer.poll_feedback(fb); n > 0; n = mixer.poll_feedback(fb)) {
+				for (size_t i = 0; i < n; ++i) {
+					if (fb[i].finished) {
+						pool.on_finished(fb[i].handle);
+					}
+				}
+			}
+			pool.update(mixer);
+		}
+		const ba::RemoteVaultStats &st = audio.stats();
+		MESSAGE("remote vaults: ", st.vaults, " vaults, ", st.starts, " starts, ", st.refused, " refused; energy before ",
+				before, ", after ", after);
+		CHECK(st.vaults == 3);
+		CHECK(st.starts == 3);
+		CHECK(st.refused == 0);
+		CHECK(before == 0.0);
+		CHECK(after > 0.0);
+		CHECK(pool.live() == 0);
+		CHECK(mixer.stats().active_instances.load() == 0);
 		check_unchanged(*f);
 	}
 

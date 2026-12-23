@@ -2113,7 +2113,9 @@ set_tests_properties(ai.pattern.unit PROPERTIES TIMEOUT 60 LABELS "unit")
 
 openbf3_test(test_audio_vehicle test_main.cpp audio_vehicle_tests.cpp test_support.h)
 target_link_libraries(test_audio_vehicle PRIVATE bf3_client_audio bf3_audio bf3_host bf3_fx bf3_core)
-target_compile_definitions(test_audio_vehicle PRIVATE OPENBF3_AUDIO_TUNING_CFG="${PROJECT_SOURCE_DIR}/bf3-opensource/config/audio_tuning.cfg")
+target_include_directories(test_audio_vehicle PRIVATE ${PROJECT_SOURCE_DIR}/src/bf3_host/src)
+target_compile_definitions(test_audio_vehicle PRIVATE OPENBF3_AUDIO_TUNING_CFG="${PROJECT_SOURCE_DIR}/bf3-opensource/config/audio_tuning.cfg"
+    "OPENBF3_MECHANICS_CFG=\"${CMAKE_SOURCE_DIR}/bf3-opensource/config/weapon_mechanics.cfg\"")
 add_test(NAME core.audio.vehicles COMMAND test_audio_vehicle --test-suite=audio-vehicles-install)
 add_test(NAME audio.vehicles.drive COMMAND test_audio_vehicle --test-suite=audio-vehicles-drive)
 add_test(NAME audio.vehicles.weapons COMMAND test_audio_vehicle --test-suite=audio-vehicles-weapons)

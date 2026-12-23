@@ -34,6 +34,7 @@ struct VaultRunInputs {
 	std::function<VaultRunViewmodel()> own_viewmodel;
 	std::function<bool(uint8_t, uint8_t &, float &)> crowd_vault;
 	std::function<uint64_t()> foley_vaults;
+	std::function<uint64_t()> other_vault_sounds;
 };
 
 VaultRunViewmodel vault_run_viewmodel(const Bf3Viewmodel *p_viewmodel);
@@ -80,6 +81,8 @@ private:
 		float camera_degrees = 0.0f;
 		uint64_t vaults_before = 0;
 		uint64_t vaults_after = 0;
+		uint64_t remote_vaults_before = 0;
+		uint64_t remote_vaults_after = 0;
 	};
 
 	void row(const std::string &p_name, bool p_pass, const std::string &p_detail);
