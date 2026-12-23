@@ -43,20 +43,13 @@ godot_run(SKIP_WITHOUT_INSTALL TIMEOUT 420
 godot_require_pass("AUDIO INGAME: PASS")
 godot_require_pass("\\[level\\] install unchanged: yes")
 if(PHASE STREQUAL "breath")
-    # SOURCE: notes R22-SS-drivers2 Rule 1 and its Checker (an on-foot MP death enables ManDown, 950 Hz, for the 13 s
-    # ManDownStateTime before Dead; a vehicle death skips ManDown and enters Dead one update later).
+    # SOURCE: notes R22-SS-drivers2 Rule 1 and its Checker (the breath scenario's own on-foot suicide enables ManDown,
+    # 950 Hz over 1.0 s, for the 13 s ManDownStateTime; the <=10 s drain ends before Dead can enter, so Dead stays off).
     if(NOT out MATCHES "\\[audio\\] sound state mix: [^\r\n]*, now ([0-9]+) Hz;[^\r\n]* ([0-9]+) deaths, ([0-9]+) respawns, ([0-9]+) man-downs, Dead (on|off), ManDown (on|off);")
         message(FATAL_ERROR "${ROW}: no sound state mix line")
     endif()
-    set(state_ok FALSE)
-    if(CMAKE_MATCH_6 STREQUAL "on" AND CMAKE_MATCH_4 GREATER 0 AND NOT CMAKE_MATCH_1 GREATER 23500)
-        set(state_ok TRUE)
-    endif()
-    if(CMAKE_MATCH_5 STREQUAL "on" AND CMAKE_MATCH_2 GREATER 0 AND NOT CMAKE_MATCH_1 GREATER 23500)
-        set(state_ok TRUE)
-    endif()
-    message("${ROW}: ${CMAKE_MATCH_2} Dead, ${CMAKE_MATCH_4} man-downs, Dead ${CMAKE_MATCH_5}, ManDown ${CMAKE_MATCH_6}, cutoff ${CMAKE_MATCH_1} Hz at the quit")
-    if(NOT state_ok)
-        message(FATAL_ERROR "${ROW}: the own death did not leave ManDown or Dead on below the open cutoff")
+    message("${ROW}: ${CMAKE_MATCH_2} Dead entries, ${CMAKE_MATCH_4} man-downs, Dead ${CMAKE_MATCH_5}, ManDown ${CMAKE_MATCH_6}, cutoff ${CMAKE_MATCH_1} Hz at the quit")
+    if(NOT CMAKE_MATCH_6 STREQUAL "on" OR NOT CMAKE_MATCH_5 STREQUAL "off" OR CMAKE_MATCH_4 LESS 1 OR CMAKE_MATCH_1 GREATER 950)
+        message(FATAL_ERROR "${ROW}: the own suicide did not leave ManDown on, Dead off and the cutoff at 950 Hz or below")
     endif()
 endif()
