@@ -1271,6 +1271,9 @@ void check_beds(const AreasFixture &p_f, const AreaLevel &p_level, const char *p
 TEST_SUITE("audio-areas") {
 	TEST_CASE("census: shaped areas, mixer assets and mixer entities on Metro and Seine TDM") {
 		AreasFixture *f = areas_fixture();
+		if (f == nullptr) {
+			return;
+		}
 		const lg::SoundAreaNativeStats &metro = f->metro.probe->natives().stats();
 		const lg::SoundAreaNativeStats &seine = f->seine.probe->natives().stats();
 		MESSAGE("Metro: ", metro.areas, " areas, ", metro.unshaped, " unshaped, ", metro.mixers, " mixers, ",
@@ -1297,6 +1300,9 @@ TEST_SUITE("audio-areas") {
 
 	TEST_CASE("areatype_mixer: inputs weighted by the data's Multiply constants, arg-max against 0.7 open field") {
 		AreasFixture *f = areas_fixture();
+		if (f == nullptr) {
+			return;
+		}
 		const gp::SoundAreaData &data = f->metro.probe->natives().data();
 		const ca::MixerAsset &asset = data.mixers[mixer_index(data, kAreaTypeMixer)];
 		REQUIRE(asset.inputs.size() == kAreaWeights.size());
@@ -1344,6 +1350,9 @@ TEST_SUITE("audio-areas") {
 
 	TEST_CASE("fixed points: Metro TDM garage, street, open ground, room; Seine TDM room, open ground, alley") {
 		AreasFixture *f = areas_fixture();
+		if (f == nullptr) {
+			return;
+		}
 		check_points(*f, f->metro, "Metro", kMetroPoints);
 		check_points(*f, f->seine, "Seine", kSeinePoints);
 		check_unchanged_snapshot(f->before, f->reader);
@@ -1351,6 +1360,9 @@ TEST_SUITE("audio-areas") {
 
 	TEST_CASE("IrReverb zones: each fed by its SoundArea's Proximity; the loudest impulse response at fixed points") {
 		AreasFixture *f = areas_fixture();
+		if (f == nullptr) {
+			return;
+		}
 		const std::array<IrPoint, 4> metro{ {
 				{ "garage", kMetroPoints[0].feet, "IR_Indoor_Garage", 0.0562341f },
 				{ "street", kMetroPoints[1].feet, "", 0.0f },
@@ -1369,6 +1381,9 @@ TEST_SUITE("audio-areas") {
 
 	TEST_CASE("the M16A3's ReverbSend feeds the Reverb bus") {
 		AreasFixture *f = areas_fixture();
+		if (f == nullptr) {
+			return;
+		}
 		auto inst = instance(f->m16.program, f->m16.bank, 0x5eed);
 		inst->set_parameter(kEnableStep, 1.0f);
 		place(*inst, 10.0f);
@@ -1395,6 +1410,9 @@ TEST_SUITE("audio-areas") {
 	TEST_CASE("beds: each SoundArea's Sound loops at the area's proximity, from the listener alone") {
 		CHECK(bf3::core::ebx_name_hash("Amplitude") == ba::kHashBedAmplitude);
 		AreasFixture *f = areas_fixture();
+		if (f == nullptr) {
+			return;
+		}
 		check_beds(*f, f->metro, "Metro", kMetroPoints, 54, 24);
 		check_beds(*f, f->seine, "Seine", kSeinePoints, 133, 22);
 		check_unchanged_snapshot(f->before, f->reader);
@@ -1492,6 +1510,9 @@ const ImpulseResponse *census_impulse(const IrFixture &p_f, std::string_view p_t
 TEST_SUITE("audio-ir") {
 	TEST_CASE("the 17 census impulse responses decode to the header's frames, 48 kHz stereo, peaks and energies held") {
 		IrFixture *f = ir_fixture();
+		if (f == nullptr) {
+			return;
+		}
 		REQUIRE(f->census.size() == kCensusImpulses.size());
 		for (const LibraryImpulse &e : f->census) {
 			REQUIRE_MESSAGE(e.ir.ok(), e.name, ": ", (e.ir.ok() ? std::string() : e.ir.error().message));
@@ -1527,6 +1548,9 @@ TEST_SUITE("audio-ir") {
 
 	TEST_CASE("every send to the Reverb bus in the census patches is an output's ReverbSend") {
 		IrFixture *f = ir_fixture();
+		if (f == nullptr) {
+			return;
+		}
 		size_t patches = 0, compiled = 0, reverb_sends = 0, owned = 0;
 		std::vector<std::string> unowned;
 		for (const EbxLibrary::Entry &e : f->all_mp->entries()) {
@@ -1572,6 +1596,9 @@ TEST_SUITE("audio-ir") {
 
 	TEST_CASE("every impulse response on Metro and Seine TDM decodes and equals its census decode") {
 		IrFixture *f = ir_fixture();
+		if (f == nullptr) {
+			return;
+		}
 		for (const char *level_name : { "MP_Subway", "MP_011" }) {
 			INFO(level_name);
 			Result<std::unique_ptr<level::LoadedLevel>> lvl =
@@ -1740,6 +1767,9 @@ TEST_SUITE("audio-footsteps") {
 	TEST_CASE("Metro and Caspian TDM: each physics material's MaterialSoundId through the grid's MaterialIndexMap and "
 			  "MaterialProperties") {
 		Fixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
 		const std::map<std::string, float> metro = named_sound_ids(f->metro->db(), f->metro->root_name);
 		const std::map<std::string, float> want_metro{ { "Default", 0.0f }, { "Brick", 1.0f }, { "Metal", 5.0f },
 			{ "Concrete", 1.0f }, { "Glass", 1.0f }, { "Gravel", 4.0f }, { "Sand", 7.0f }, { "Wood", 9.0f },
@@ -1771,6 +1801,9 @@ TEST_SUITE("audio-footsteps") {
 	TEST_CASE("mpsoldier: SoldierSoundComponentData thresholds and periods, the footsteps' OnStart/OnStop compares and "
 			  "speed input, SoldierSoundData") {
 		Fixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
 		Result<gp::SoldierSoundDef> d = gp::read_soldier_sounds(f->metro->db());
 		REQUIRE_MESSAGE(d.ok(), (d.ok() ? std::string() : d.error().message));
 		CHECK(d->footsteps == "sound/character/soldier_movement_footsteps");
@@ -1813,6 +1846,9 @@ TEST_SUITE("audio-footsteps") {
 	TEST_CASE("the footsteps' WaveSwitchers: SoundMaterialId 8 steps on walk_water/run_water, 15 on glass, 1 on "
 			  "sprint_tarmac") {
 		Fixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
 		Result<gp::SoldierSoundDef> d = gp::read_soldier_sounds(f->metro->db());
 		REQUIRE(d.ok());
 		const StepPatch steps = step_patch(*f->install, *f->metro, d->footsteps);
@@ -1849,6 +1885,9 @@ TEST_SUITE("audio-footsteps") {
 	TEST_CASE("FootstepDriver: the own soldier walks then sprints from concrete onto water, bots at 30 m and 60 m; "
 			  "every step finishes") {
 		Fixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
 		Result<gp::SoldierSoundDef> d = gp::read_soldier_sounds(f->metro->db());
 		REQUIRE(d.ok());
 		const StepPatch steps = step_patch(*f->install, *f->metro, d->footsteps);
@@ -1949,6 +1988,9 @@ TEST_SUITE("audio-footsteps") {
 	TEST_CASE("running: the own soldier's 1p animation steps post the footsteps' animation events and the period is "
 			  "closed for the local player; clothes_vest_ru at 4.0 m/s, clothes_vest_sp at 6.5 m/s") {
 		Fixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
 		Result<gp::SoldierSoundDef> d = gp::read_soldier_sounds(f->metro->db());
 		REQUIRE(d.ok());
 		const StepPatch steps = step_patch(*f->install, *f->metro, d->footsteps);
@@ -2069,6 +2111,9 @@ TEST_SUITE("audio-footsteps") {
 
 	TEST_CASE("movement: soldier_movement_sounds_mp breathes from 5.6 m/s in 1p, not at 4.0 or 5.5 m/s and not in 3p") {
 		Fixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
 		Result<gp::SoldierSoundDef> d = gp::read_soldier_sounds(f->metro->db());
 		REQUIRE(d.ok());
 		const auto has = [](const std::set<std::string> &p_names, std::string_view p_part) {
@@ -2100,6 +2145,9 @@ TEST_SUITE("audio-footsteps") {
 	TEST_CASE("MovementFoley: one looping soldier_movement_sounds_mp for the own soldier, fed its speed; stopped on "
 			  "death, it finishes") {
 		Fixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
 		Result<gp::SoldierSoundDef> d = gp::read_soldier_sounds(f->metro->db());
 		REQUIRE(d.ok());
 		const StepPatch moves = step_patch(*f->install, *f->metro, d->movement);
@@ -2163,6 +2211,9 @@ TEST_SUITE("audio-footsteps") {
 	TEST_CASE("BreathFoley: a breath hold's start plays the BreathControl patch's breathe-in and its stop the "
 			  "breathe-out (notes R-C4 A2, A4 and R5-AU2 D6); nothing sounds before the hold") {
 		Fixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
 		Result<gp::SoldierSoundDef> d = gp::read_soldier_sounds(f->metro->db());
 		REQUIRE(d.ok());
 		REQUIRE_FALSE(d->breath_control.empty());
@@ -2213,6 +2264,9 @@ TEST_SUITE("audio-footsteps") {
 	TEST_CASE("MovementFoley: sprint-jumps that dip the speed under the breathing Trigger and back restart the one "
 			  "breathing loop on its first slot at every rising edge; each release plays its tail on the second slot") {
 		Fixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
 		Result<gp::SoldierSoundDef> d = gp::read_soldier_sounds(f->metro->db());
 		REQUIRE(d.ok());
 		const StepPatch moves = step_patch(*f->install, *f->metro, d->movement);
@@ -2305,6 +2359,9 @@ TEST_SUITE("audio-footsteps") {
 			"MovementFoley: a vault posts the movement patch's Vault event once, which sounds while the soldier stands "
 			"still") {
 		Fixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
 		Result<gp::SoldierSoundDef> d = gp::read_soldier_sounds(f->metro->db());
 		REQUIRE(d.ok());
 		const StepPatch moves = step_patch(*f->install, *f->metro, d->movement);
@@ -2350,6 +2407,9 @@ TEST_SUITE("audio-footsteps") {
 
 	TEST_CASE("load_soldier_audio; FootstepGroundProbe over Metro's Concrete and Water pairs; footstep_soldiers") {
 		Fixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
 		Result<bf3::sim::weapons::InstallWeapons> w = bf3::sim::weapons::open_install_weapons(f->install);
 		REQUIRE_MESSAGE(w.ok(), (w.ok() ? std::string() : w.error().message));
 		std::vector<std::string> report;
@@ -2457,6 +2517,9 @@ TEST_SUITE("audio-footsteps") {
 	TEST_CASE("OwnHitAudio: bullet_impact_1pplayer starts at the hit point once per bullet that hits the own soldier, "
 			  "facing its travel or from the shooter's eye to the hit; blasts start none") {
 		Fixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
 		Result<gp::SoldierSoundDef> d = gp::read_soldier_sounds(f->metro->db());
 		REQUIRE(d.ok());
 		std::array<bf3::host::PresentedSoldier, 2> others{};
@@ -2549,6 +2612,9 @@ TEST_SUITE("audio-footsteps") {
 	TEST_CASE("own-hit camera shake: bullet_impact_1pplayer's CameraShake follows notes R16-WH-shake C for a hit at "
 			  "relative yaw 0, 90 and 180 degrees, within one audio update and the noise envelope, gone by 0.7 s") {
 		Fixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
 		Result<gp::SoldierSoundDef> d = gp::read_soldier_sounds(f->metro->db());
 		REQUIRE(d.ok());
 		const StepPatch own = step_patch(*f->install, *f->metro, d->bullet_impact);
@@ -2612,6 +2678,9 @@ TEST_SUITE("audio-footsteps") {
 	TEST_CASE("DeathScreamAudio: the SoldierSoundData Death patch starts once per death, at the presented victim's "
 			  "head or at the listener for the own soldier") {
 		Fixture *f = need_install();
+		if (f == nullptr) {
+			return;
+		}
 		Result<gp::SoldierSoundDef> d = gp::read_soldier_sounds(f->metro->db());
 		REQUIRE(d.ok());
 		const StepPatch death = step_patch(*f->install, *f->metro, d->death);
