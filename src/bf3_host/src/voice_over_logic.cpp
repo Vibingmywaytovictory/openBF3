@@ -598,10 +598,22 @@ void VoiceOverManager::visit(int32_t p_asset, int32_t p_flow, int32_t p_node, co
 	}
 	const ca::VoNode &node = asset.nodes[size_t(p_node)];
 	switch (node.kind) {
-		case ca::VoNodeKind::Event:
+		case ca::VoNodeKind::Event: {
 			stamp_interval(node.interval);
-			visit_rels(p_asset, p_flow, node.rel_true, node.flow_mode, p_params, p_record, p_depth + 1);
+			if (node.redirects.empty()) {
+				visit_rels(p_asset, p_flow, node.rel_true, node.flow_mode, p_params, p_record, p_depth + 1);
+				return;
+			}
+			VoEventParams locals = p_params;
+			for (const ca::VoValueRedirect &redirect : node.redirects) {
+				const auto it = p_params.values.find(redirect.source);
+				if (it != p_params.values.end()) {
+					locals.values[redirect.target] = it->second;
+				}
+			}
+			visit_rels(p_asset, p_flow, node.rel_true, node.flow_mode, locals, p_record, p_depth + 1);
 			return;
+		}
 		case ca::VoNodeKind::Container: {
 			const bool c = cond(p_asset, node, p_params, p_depth);
 			if (c) {
@@ -611,6 +623,7 @@ void VoiceOverManager::visit(int32_t p_asset, int32_t p_flow, int32_t p_node, co
 			return;
 		}
 		case ca::VoNodeKind::Conversation: {
+			// WHY: caps live pending and playing items only; finished and dropped items are erased each pass.
 			if (items_.size() >= 4096 || !cond(p_asset, node, p_params, p_depth)) {
 				return;
 			}
@@ -683,39 +696,39 @@ bool VoiceOverManager::held_record(uint64_t p_record) const {
 	return it != records_.end() && it->second.active && it->second.held;
 }
 
-bool VoiceOverManager::record_has_live_items(uint64_t p_record) const {
-	for (const Item &it : items_) {
-		if (it.record == p_record && (it.state == 0 || it.state == 2)) {
-			return true;
-		}
-	}
-	return false;
-}
-
-bool VoiceOverManager::record_has_playing(uint64_t p_record) const {
-	for (const Item &it : items_) {
-		if (it.record == p_record && it.state == 2) {
-			return true;
-		}
-	}
-	return false;
+void VoiceOverManager::prune_items() {
+	items_.erase(std::remove_if(items_.begin(), items_.end(), [](const Item &p_item) { return p_item.state == 1 || p_item.state == 4; }),
+			items_.end());
 }
 
 void VoiceOverManager::update_records() {
+	std::unordered_map<uint64_t, uint8_t> masks;
+	for (const Item &it : items_) {
+		if (it.record == 0) {
+			continue;
+		}
+		if (it.state == 0) {
+			masks[it.record] |= 1u;
+		} else if (it.state == 2) {
+			masks[it.record] |= 3u;
+		}
+	}
 	for (auto &[id, rec] : records_) {
 		if (!rec.active) {
 			continue;
 		}
+		const auto mask_it = masks.find(id);
+		const uint8_t mask = mask_it == masks.end() ? 0u : mask_it->second;
 		if (rec.cancelled) {
-			rec.state = 4;
+			rec.state = kVoRecordDone;
 		} else if (rec.held) {
-			rec.state = 2;
-		} else if (!record_has_live_items(id)) {
-			rec.state = 4;
-		} else if (record_has_playing(id)) {
-			rec.state = 3;
+			rec.state = kVoRecordPending;
+		} else if ((mask & 1u) == 0) {
+			rec.state = kVoRecordDone;
+		} else if ((mask & 2u) != 0) {
+			rec.state = kVoRecordPlaying;
 		} else {
-			rec.state = 2;
+			rec.state = kVoRecordPending;
 		}
 	}
 }
@@ -971,9 +984,11 @@ void VoiceOverManager::process_queue() {
 			drop_item(items_[idx], false);
 		}
 	}
+	prune_items();
 }
 
 uint64_t VoiceOverManager::submit_event(uint32_t p_event_hash, const VoEventParams &p_params, bool p_buffered) {
+	prune_items();
 	++stats_.events_fired;
 	uint64_t record = 0;
 	if (p_buffered) {
@@ -981,7 +996,7 @@ uint64_t VoiceOverManager::submit_event(uint32_t p_event_hash, const VoEventPara
 		Record r;
 		r.active = true;
 		r.held = true;
-		r.state = 2;
+		r.state = kVoRecordPending;
 		records_[record] = r;
 		++stats_.handles_created;
 	}
@@ -1030,8 +1045,9 @@ void VoiceOverManager::cancel_handle(uint64_t p_handle) {
 			++stats_.items_interrupted;
 		}
 	}
-	it->second.state = 4;
+	it->second.state = kVoRecordDone;
 	it->second.value = 0;
+	prune_items();
 }
 
 void VoiceOverManager::release_handle(uint64_t p_handle) {
@@ -1045,23 +1061,26 @@ void VoiceOverManager::release_handle(uint64_t p_handle) {
 		}
 		if (item.state == 0) {
 			item.state = 1;
+			++stats_.items_dropped;
 		} else if (item.state == 2) {
 			if (playback_ != nullptr && item.playback != 0) {
 				playback_->release(item.playback);
 			}
 			item.playback = 0;
 			item.state = 4;
+			++stats_.items_interrupted;
 		}
 	}
 	it->second.active = false;
 	records_.erase(it);
 	record_requests_.erase(p_handle);
+	prune_items();
 }
 
 VoPoll VoiceOverManager::poll_handle(uint64_t p_handle) {
 	const auto it = records_.find(p_handle);
 	if (it == records_.end() || !it->second.active) {
-		return VoPoll{ false, 4, 0 };
+		return VoPoll{ false, kVoRecordMissing, 0 };
 	}
 	Record &rec = it->second;
 	VoPoll out;
@@ -1111,6 +1130,7 @@ void VoiceOverManager::update(double p_dt) {
 			finish_item(items_[idx], false);
 		}
 	}
+	prune_items();
 	process_queue();
 	update_records();
 }
@@ -1328,18 +1348,23 @@ void VoiceOverEventRuntime::tick(float p_dt) {
 		}
 		if (e->handle != 0 && manager_ != nullptr) {
 			const VoPoll p = manager_->poll_handle(e->handle);
-			if (!p.present || p.state == 4) {
+			if (!p.present || p.state == kVoRecordMissing) {
 				e->handle = 0;
 			} else {
 				if (p.value != 0) {
 					++stats_.value_events;
 					emit(node, static_cast<int32_t>(p.value));
 				}
-				if (p.state != 2) {
+				if (p.state == kVoRecordPlaying) {
 					continue;
 				}
-				manager_->release_handle(e->handle);
-				e->handle = 0;
+				if (p.state == kVoRecordPending && (e->bits & kBufferedBit) == 0) {
+					continue;
+				}
+				if (p.state == kVoRecordDone) {
+					manager_->release_handle(e->handle);
+					e->handle = 0;
+				}
 			}
 		}
 		if (e->finished_delay_left < 0.0f) {
@@ -1355,6 +1380,10 @@ void VoiceOverEventRuntime::tick(float p_dt) {
 		} else if ((e->bits & kBufferedBit) == 0) {
 			++stats_.finished;
 			emit(node, kVoEventFinished);
+		}
+		if (e->handle != 0 && manager_ != nullptr) {
+			manager_->release_handle(e->handle);
+			e->handle = 0;
 		}
 		e->bits &= ~(kBufferedBit | kCancelledBit);
 		if (e->trigger_delay_left <= 0.0f) {

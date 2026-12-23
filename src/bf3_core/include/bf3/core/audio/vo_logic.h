@@ -85,6 +85,11 @@ struct VoValueConn {
 	VoOutputRole role = VoOutputRole::Primary;
 };
 
+struct VoValueRedirect {
+	std::string source;
+	std::string target;
+};
+
 struct VoNode {
 	VoNodeKind kind = VoNodeKind::Constant;
 	VoFlowMode flow_mode = VoFlowMode::All;
@@ -94,6 +99,7 @@ struct VoNode {
 	std::string interval;
 	std::vector<int32_t> rel_true;
 	std::vector<int32_t> rel_false;
+	std::vector<VoValueRedirect> redirects;
 	std::vector<int32_t> groups;
 	int32_t priority = 0;
 	double relevancy = 0.0;

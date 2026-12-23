@@ -83,6 +83,11 @@ struct VoPoll {
 	uint32_t value = 0;
 };
 
+inline constexpr int kVoRecordPending = 1;
+inline constexpr int kVoRecordDone = 2;
+inline constexpr int kVoRecordPlaying = 3;
+inline constexpr int kVoRecordMissing = 4;
+
 struct VoiceOverManagerStats {
 	size_t assets = 0;
 	size_t events_indexed = 0;
@@ -118,6 +123,8 @@ public:
 	const core::audio::VoSystem &system() const { return system_; }
 	size_t pending_count() const;
 	size_t playing_count() const;
+	size_t item_count() const { return items_.size(); }
+	size_t record_count() const { return records_.size(); }
 	bool interval_stamped(const std::string &p_name) const;
 	double interval_time(const std::string &p_name) const;
 
@@ -146,13 +153,13 @@ private:
 		int dialog = -1;
 		std::string queue_group;
 	};
-	// INFERRED: record states 2 pending/held, 3 playing and 4 finished follow the entity poll branches (4 clears the
-	// handle; 2 releases it). Settle: the engine VO record states (notes R22-SS-vo Rule 1.2 b).
+	// INFERRED: poll states are pending/held 1, playing 3, done 2 and missing 4; the entity releases done, clears
+	// missing, waits on pending/playing. Settle: engine VO record states (notes R22-SS-vo Rule 1.2 b).
 	struct Record {
 		bool active = true;
 		bool held = false;
 		bool cancelled = false;
-		int state = 2;
+		int state = kVoRecordPending;
 		uint32_t value = 0;
 	};
 	struct PendingTrigger {
@@ -184,9 +191,8 @@ private:
 	void drop_item(Item &r_item, bool p_expired);
 	void interrupt_item(std::size_t p_index);
 	bool held_record(uint64_t p_record) const;
+	void prune_items();
 	void update_records();
-	bool record_has_live_items(uint64_t p_record) const;
-	bool record_has_playing(uint64_t p_record) const;
 	const core::audio::VoQueueGroup *queue_group_of(const std::string &p_name) const;
 	std::string default_group_for(const std::string &p_patch) const;
 

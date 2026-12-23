@@ -202,6 +202,8 @@ LogicSoundAudio::~LogicSoundAudio() = default;
 void LogicSoundAudio::prepare(const core::Install &p_install, const core::level::LoadedLevel &p_level, MixerCore &r_mixer,
 		const AudioTuning &p_tuning, unsigned p_threads, std::vector<std::string> &r_report) {
 	shutdown();
+	stats_ = LogicSoundStats{};
+	errors_.clear();
 	install_ = &p_install;
 	level_ = &p_level;
 	mixer_ = &r_mixer;

@@ -739,6 +739,8 @@ TEST_SUITE("audio-vo-unit") {
 		CHECK_FALSE(rig.entities.active(14));
 		CHECK((rig.entities.state_bits(14) & 12u) == 0u);
 		CHECK(rig.playback.starts.empty());
+		CHECK(rig.manager.item_count() == 0);
+		CHECK(rig.manager.record_count() == 0);
 	}
 
 	TEST_CASE("VoiceOverEventEntityData: Buffer then Trigger with TriggerDelay 0 goes at once") {
@@ -1210,6 +1212,164 @@ TEST_SUITE("audio-vo-unit") {
 		REQUIRE(playback.starts.size() == 4);
 		CHECK(playback.starts[3].wave == "p3two");
 	}
+
+	TEST_CASE("VO manager: Event node Redirects map event parameters to flow locals for Label conditions") {
+		ca::VoSystem sys = make_system();
+		FakeVoPlayback playback;
+		host_ns::VoiceOverManager manager;
+		ca::VoAsset a;
+		a.name = "redirect";
+		a.events = one_event("Redirect");
+		a.events[0].parameters.push_back(ca::VoNamedValue{ "Sender", ca::VoValueType::Object });
+		const int dialog = add_dialog(a, "sound/vo/vo_talk_mp", "wave_redirect");
+		ca::VoNode ev;
+		ev.kind = ca::VoNodeKind::Event;
+		ev.event = 0;
+		ev.rel_true = { 1 };
+		ev.redirects.push_back(ca::VoValueRedirect{ "Sender", "Soldier" });
+		a.nodes.push_back(ev);
+		a.nodes.push_back(make_conversation(dialog));
+		ca::VoNode var;
+		var.kind = ca::VoNodeKind::Variable;
+		var.field = "Soldier";
+		var.value_type = ca::VoValueType::Object;
+		const int vi = static_cast<int>(a.nodes.size());
+		a.nodes.push_back(var);
+		ca::VoNode label;
+		label.kind = ca::VoNodeKind::Label;
+		label.wanted_labels = { "RU" };
+		label.wanted_mode = ca::VoLabelCompareMode::One;
+		label.source_mode = ca::VoLabelSourceMode::Combined;
+		label.sources.push_back(ca::VoValueConn{ vi, ca::VoOutputRole::Primary });
+		const int li = static_cast<int>(a.nodes.size());
+		a.nodes.push_back(label);
+		a.nodes[1].conditions.push_back(ca::VoValueConn{ li, ca::VoOutputRole::True });
+		ca::VoAsset::Flow f;
+		f.name = "Redirect";
+		f.roots = { 0 };
+		a.flows.push_back(f);
+		manager.init(sys, { a }, &playback);
+		host_ns::VoiceOverContext &ctx = manager.context();
+		host_ns::VoObject obj;
+		obj.labels = { "Soldier", "RU" };
+		host_ns::VoValue ov;
+		ov.type = ca::VoValueType::Object;
+		ov.object = ctx.add_object(obj);
+		host_ns::VoEventParams params;
+		params.values["Sender"] = ov;
+		manager.submit_event(port_hash("Redirect"), params, false);
+		REQUIRE(playback.starts.size() == 1);
+		if (!playback.starts.empty()) {
+			CHECK(playback.starts[0].wave == "wave_redirect");
+		}
+	}
+
+	TEST_CASE("VoiceOverEventEntityData: buffered event survives ticks before Trigger and then plays and finishes") {
+		VoRig rig;
+		rig.assets.push_back(line_asset("Line"));
+		rig.entries.push_back(vo_entry(17, port_hash("Line"), 0.0f, 5.0f, false));
+		rig.build();
+		rig.entities.event(17, static_cast<uint32_t>(host_ns::kVoEventBuffer));
+		CHECK(rig.entities.active(17));
+		CHECK(rig.playback.starts.empty());
+		CHECK(rig.manager.record_count() == 1);
+		CHECK(rig.manager.item_count() == 1);
+		for (int i = 0; i < 3; ++i) {
+			rig.step(0.1f);
+			CHECK(rig.playback.starts.empty());
+			CHECK(rig.manager.record_count() == 1);
+			CHECK(rig.manager.item_count() == 1);
+			CHECK(rig.entities.active(17));
+		}
+		rig.entities.event(17, static_cast<uint32_t>(host_ns::kVoEventTrigger));
+		REQUIRE(rig.playback.starts.size() == 1);
+		if (!rig.playback.starts.empty()) {
+			CHECK(rig.playback.starts[0].patch == "sound/vo/vo_talk_mp");
+		}
+		CHECK(rig.manager.record_count() == 1);
+		CHECK(rig.manager.item_count() == 1);
+		rig.playback.finish_all();
+		rig.step(0.1f);
+		CHECK(rig.manager.record_count() == 0);
+		CHECK(rig.manager.item_count() == 0);
+		for (int i = 0; i < 60 && rig.entities.active(17); ++i) {
+			rig.step(0.1f);
+		}
+		CHECK_FALSE(rig.entities.active(17));
+		CHECK(rig.count_output(17, host_ns::kVoEventFinished) == 1);
+		CHECK(rig.count_output(17, host_ns::kVoEventCancelled) == 0);
+		CHECK(rig.manager.item_count() == 0);
+		CHECK(rig.manager.record_count() == 0);
+	}
+
+	TEST_CASE("VoiceOverEventEntityData: Cancelling a held event frees its record and item and raises Cancelled once") {
+		VoRig rig;
+		rig.assets.push_back(line_asset("Line"));
+		rig.entries.push_back(vo_entry(18, port_hash("Line")));
+		rig.build();
+		rig.entities.event(18, static_cast<uint32_t>(host_ns::kVoEventBuffer));
+		CHECK(rig.manager.record_count() == 1);
+		CHECK(rig.manager.item_count() == 1);
+		rig.entities.event(18, static_cast<uint32_t>(host_ns::kVoEventCancel));
+		rig.step(0.1f);
+		CHECK(rig.manager.record_count() == 0);
+		CHECK(rig.manager.item_count() == 0);
+		CHECK(rig.count_output(18, host_ns::kVoEventCancelled) == 1);
+		CHECK(rig.count_output(18, host_ns::kVoEventFinished) == 0);
+		CHECK_FALSE(rig.entities.active(18));
+		CHECK(rig.playback.starts.empty());
+	}
+
+	TEST_CASE("VO manager: more than 4096 finished unbuffered events keep playing and leave no items or records") {
+		ca::VoSystem sys = make_system();
+		FakeVoPlayback playback;
+		host_ns::VoiceOverManager manager;
+		ca::VoAsset a = line_asset("Cycle");
+		manager.init(sys, { a }, &playback);
+		const uint32_t hash = port_hash("Cycle");
+		for (int i = 0; i < 4100; ++i) {
+			manager.submit_event(hash, {}, false);
+			playback.finish_all();
+			manager.update(0.01);
+		}
+		REQUIRE(playback.starts.size() == 4100);
+		CHECK(manager.pending_count() == 0);
+		CHECK(manager.playing_count() == 0);
+		CHECK(manager.item_count() == 0);
+		CHECK(manager.record_count() == 0);
+		CHECK(manager.stats().items_queued == 4100);
+		CHECK(manager.stats().items_started == 4100);
+		CHECK(manager.stats().items_finished == 4100);
+		manager.submit_event(hash, {}, false);
+		CHECK(playback.starts.size() == 4101);
+		CHECK(manager.item_count() == 1);
+		playback.finish_all();
+		manager.update(0.01);
+		CHECK(manager.item_count() == 0);
+	}
+
+	TEST_CASE("VoiceOverEventEntityData: more than 4096 buffered finished cycles keep playing and prune records") {
+		VoRig rig;
+		rig.assets.push_back(line_asset("Line"));
+		rig.entries.push_back(vo_entry(19, port_hash("Line")));
+		rig.build();
+		for (int i = 0; i < 4100; ++i) {
+			rig.entities.event(19, static_cast<uint32_t>(host_ns::kVoEventBuffer));
+			rig.entities.event(19, static_cast<uint32_t>(host_ns::kVoEventTrigger));
+			if (rig.playback.starts.size() != static_cast<size_t>(i + 1)) {
+				break;
+			}
+			rig.playback.finish_all();
+			rig.step(0.01f);
+		}
+		REQUIRE(rig.playback.starts.size() == 4100);
+		CHECK(rig.manager.item_count() == 0);
+		CHECK(rig.manager.record_count() == 0);
+		CHECK(rig.count_output(19, host_ns::kVoEventFinished) == 4100);
+		rig.entities.event(19, static_cast<uint32_t>(host_ns::kVoEventBuffer));
+		rig.entities.event(19, static_cast<uint32_t>(host_ns::kVoEventTrigger));
+		CHECK(rig.playback.starts.size() == 4101);
+	}
 }
 namespace {
 
@@ -1333,6 +1493,139 @@ TEST_SUITE("audio-entities-install") {
 		CHECK(five == 2);
 		CHECK(run.logic->graph->nodes_of_type(core::gameplay::LogicTypeId::Sound).size() == 38);
 		CHECK(run.logic->graph->nodes_of_type(core::gameplay::LogicTypeId::VoiceOverEvent).size() == 27);
+	}
+
+	TEST_CASE("autotriggers_mp: 20 redirect nodes (26 redirects, 10 renames), OutOfAmmo Soldier Label picks RU and US waves") {
+		LevelRun run = load_client("MP_007", "ConquestLarge0");
+		const core::EbxResolver &db = run.level->db();
+		const core::EbxInstance root = run.level->root();
+		core::Result<host_ns::LogicAudio> audio_bind = host_ns::LogicAudio::bind(db, *run.logic->graph, &root, &run.logic->world);
+		if (!audio_bind.ok()) {
+			std::printf("logic audio bind failed: %s\n", audio_bind.error().message.c_str());
+		}
+		REQUIRE(audio_bind.ok());
+		const ca::VoAsset &asset = audio_bind->voice_manager().assets()[0];
+		std::map<std::string, std::vector<std::pair<std::string, std::string>>> by_flow;
+		size_t redirect_nodes = 0, total_redirects = 0, renamed = 0;
+		for (const ca::VoAsset::Flow &flow : asset.flows) {
+			for (const int32_t r : flow.roots) {
+				REQUIRE(r >= 0);
+				const ca::VoNode &n = asset.nodes[static_cast<size_t>(r)];
+				if (n.redirects.empty()) {
+					continue;
+				}
+				++redirect_nodes;
+				for (const ca::VoValueRedirect &redir : n.redirects) {
+					CHECK_FALSE(redir.source.empty());
+					CHECK_FALSE(redir.target.empty());
+					by_flow[flow.name].emplace_back(redir.source, redir.target);
+					++total_redirects;
+					if (redir.source != redir.target) {
+						++renamed;
+					}
+				}
+			}
+		}
+		std::printf("audio.entities.install autotriggers_mp redirects: nodes %zu total %zu renamed %zu flows %zu\n", redirect_nodes,
+				total_redirects, renamed, by_flow.size());
+		CHECK(redirect_nodes == 20);
+		CHECK(total_redirects == 26);
+		CHECK(renamed == 10);
+		CHECK(by_flow.size() == 16);
+		CHECK(by_flow["OutOfAmmo"] == std::vector<std::pair<std::string, std::string>>{ { "Sender", "Soldier" } });
+		CHECK(by_flow["SoldierReloading"] == std::vector<std::pair<std::string, std::string>>{ { "Sender", "Soldier" } });
+		CHECK(by_flow["SoldierSuppressed"] == std::vector<std::pair<std::string, std::string>>{ { "Sender", "Soldier" } });
+		CHECK(by_flow["ManDown"] == std::vector<std::pair<std::string, std::string>>{ { "Victim", "Soldier" } });
+		CHECK(by_flow["IncomingGrenade"] == std::vector<std::pair<std::string, std::string>>{ { "Victim", "Soldier" } });
+		CHECK(by_flow["LeavingArea"] == std::vector<std::pair<std::string, std::string>>{ { "Soldier", "Soldier" } });
+		CHECK(by_flow["ExplosionClose"] == std::vector<std::pair<std::string, std::string>>{ { "Soldier", "Soldier" } });
+		const std::vector<std::pair<std::string, std::string>> fire_redirects{ { "Inflictor", "Soldier" }, { "Inflictor", "Soldier" },
+			{ "Inflictor", "Soldier" } };
+		CHECK(by_flow["SoldierFire"] == fire_redirects);
+		const std::vector<std::pair<std::string, std::string>> self_ru = by_flow["SoldierFireSelfRU"];
+		REQUIRE(self_ru.size() == 3);
+		CHECK(std::find(self_ru.begin(), self_ru.end(), std::make_pair(std::string("Inflictor"), std::string("C4PlacingInflictor"))) !=
+				self_ru.end());
+		CHECK(std::find(self_ru.begin(), self_ru.end(), std::make_pair(std::string("Inflictor"), std::string("C4DetonatingInflictor"))) !=
+				self_ru.end());
+		CHECK(std::find(self_ru.begin(), self_ru.end(), std::make_pair(std::string("Inflictor"), std::string("Inflictor"))) != self_ru.end());
+		CHECK(by_flow["SoldierHit"] == std::vector<std::pair<std::string, std::string>>{ { "Victim", "Victim" } });
+		for (const char *name : { "AlertFriendlyFire", "AlertHMG", "AlertRPG", "AlertSniper" }) {
+			REQUIRE(by_flow.count(name) == 1);
+			CHECK(by_flow[name] == std::vector<std::pair<std::string, std::string>>{ { "Inflictor", "Inflictor" }, { "Victim", "Victim" } });
+		}
+		for (const char *name : { "DefibrillatorInitiated", "DefibrillatorAccepted" }) {
+			REQUIRE(by_flow.count(name) == 1);
+			CHECK(by_flow[name] == std::vector<std::pair<std::string, std::string>>{ { "Inflictor", "Inflictor" }, { "Victim", "Victim" } });
+		}
+
+		FakeVoPlayback playback;
+		host_ns::VoiceOverManager &mgr = audio_bind->voice_manager();
+		const uint32_t out_of_ammo = port_hash("OutOfAmmo");
+		for (const int team : { 2, 1 }) {
+			const std::string faction = team == 2 ? "RU" : "US";
+			const std::string expected = team == 2 ? "sound/vo/common/ru/autotriggers/inform/vo_ru_mp_inform_outofammo"
+												   : "sound/vo/en/mp/autotriggers/inform/vo_us_mp_inform_outofammo";
+			playback = FakeVoPlayback{};
+			mgr.init(mgr.system(), mgr.assets(), &playback);
+			host_ns::VoiceOverContext &ctx = mgr.context();
+			ctx.team_id = team;
+			ctx.faction_id = team;
+			host_ns::VoObject local;
+			local.kind = "Person";
+			local.labels = { "Soldier", faction };
+			ctx.local_player_object = ctx.add_object(local);
+			host_ns::VoObject sender;
+			sender.kind = "Person";
+			sender.labels = { "Soldier", faction };
+			const int sender_id = ctx.add_object(sender);
+			host_ns::VoEventParams params;
+			host_ns::VoValue sender_value;
+			sender_value.type = ca::VoValueType::Object;
+			sender_value.object = sender_id;
+			params.values["Sender"] = sender_value;
+			for (int attempt = 0; attempt < 512 && playback.starts.empty(); ++attempt) {
+				mgr.submit_event(out_of_ammo, params, false);
+			}
+			std::printf("audio.entities.install OutOfAmmo team %d (%s): starts %zu wave %s\n", team, faction.c_str(), playback.starts.size(),
+					playback.starts.empty() ? "" : playback.starts[0].wave.c_str());
+			REQUIRE(playback.starts.size() == 1);
+			if (!playback.starts.empty()) {
+				CHECK(playback.starts[0].wave == expected);
+				CHECK(playback.starts[0].patch == "sound/vo/vo_talk_mp");
+				CHECK(playback.starts[0].wave_param_hash == 0xB2CBD1BEu);
+			}
+		}
+		const std::span<const uint32_t> out_of_ammo_nodes =
+				run.logic->graph->nodes_of_type(core::gameplay::LogicTypeId::VoiceOverEvent);
+		REQUIRE(!out_of_ammo_nodes.empty());
+		const uint32_t vo_node = out_of_ammo_nodes.empty() ? 0u : out_of_ammo_nodes.front();
+		FakeVoPlayback logic_playback;
+		audio_bind->set_voice_playback(&logic_playback);
+		for (const int team : { 2, 1, 0 }) {
+			audio_bind->restart();
+			audio_bind->event(vo_node, host_ns::kVoEventTrigger, 0, sim::logic::LogicContext{ 0, static_cast<uint8_t>(team) });
+			audio_bind->tick(1.0f / 60.0f, nullptr);
+			const host_ns::VoiceOverContext &logic_ctx = audio_bind->voice_manager().context();
+			CHECK(logic_ctx.team_id == team);
+			REQUIRE(logic_ctx.local_player_object >= 0);
+			if (logic_ctx.local_player_object >= 0 && static_cast<size_t>(logic_ctx.local_player_object) < logic_ctx.objects.size()) {
+				const host_ns::VoObject &lo = logic_ctx.objects[static_cast<size_t>(logic_ctx.local_player_object)];
+				CHECK(std::find(lo.labels.begin(), lo.labels.end(), "Soldier") != lo.labels.end());
+				CHECK((std::find(lo.labels.begin(), lo.labels.end(), "RU") != lo.labels.end()) == (team == 2));
+				CHECK((std::find(lo.labels.begin(), lo.labels.end(), "US") != lo.labels.end()) == (team == 1));
+				const auto tid = lo.fields.find("TeamId");
+				REQUIRE(tid != lo.fields.end());
+				if (tid != lo.fields.end()) {
+					CHECK(tid->second.i == team);
+				}
+				const auto fid = lo.fields.find("FactionId");
+				REQUIRE(fid != lo.fields.end());
+				if (fid != lo.fields.end()) {
+					CHECK(fid->second.i == team);
+				}
+			}
+		}
 	}
 
 	TEST_CASE("MP_011 Rush: 104 SoundEntityData with 49 Start inputs; 56 VoiceOverEventEntityData; Start plays through the backend") {
@@ -1462,6 +1755,7 @@ TEST_SUITE("audio-entities-install") {
 		std::printf("audio.entities.install MP_011 CQ: sound %zu assets %zu, voice %zu assets %zu events %zu failures %zu\n", st.sound_entities,
 				st.sound_assets, st.voice_entities, st.voice_assets, st.voice_events, st.voice_asset_failures);
 		CHECK(st.sound_entities == 65);
+		CHECK(st.voice_entities == 25);
 		CHECK(st.voice_assets == 6);
 		CHECK(audio_bind->voice_manager().assets().size() == 6);
 		CHECK(audio_bind->voice_manager().assets()[0].name == "sound/vo/logic/autotriggers_mp");
@@ -1512,6 +1806,14 @@ TEST_SUITE("audio-entities-install") {
 			audio_bind->tick(1.0f / 60.0f, &*rt);
 		}
 		REQUIRE(playback.starts.size() >= 1);
+		const host_ns::VoiceOverContext &vo_ctx = audio_bind->voice_manager().context();
+		CHECK(vo_ctx.team_id == 1);
+		REQUIRE(vo_ctx.local_player_object >= 0);
+		if (vo_ctx.local_player_object >= 0 && static_cast<size_t>(vo_ctx.local_player_object) < vo_ctx.objects.size()) {
+			const std::vector<std::string> &labels = vo_ctx.objects[static_cast<size_t>(vo_ctx.local_player_object)].labels;
+			CHECK(std::find(labels.begin(), labels.end(), "Soldier") != labels.end());
+			CHECK(std::find(labels.begin(), labels.end(), "US") != labels.end());
+		}
 		const host_ns::VoPlaybackRequest &req = playback.starts[0];
 		std::printf("audio.entities.install MP_011 CQ: line patch %s wave %s offset %.2f queue %s\n", req.patch.c_str(), req.wave.c_str(),
 				req.offset, req.queue_group.c_str());

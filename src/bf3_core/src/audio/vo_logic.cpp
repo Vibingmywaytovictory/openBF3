@@ -362,6 +362,19 @@ struct AssetReader {
 					}
 					n.interval = interval_of(inst, "Interval");
 					n.rel_true = read_rels(inst, "Relationship");
+					for (const EbxInstance &redirect : db.follow_all(d, "Redirects")) {
+						const std::optional<EbxInstance> src = follow_ref(db, redirect, "Source");
+						const std::optional<EbxInstance> dst = follow_ref(db, redirect, "Target");
+						if (!src || !dst) {
+							continue;
+						}
+						VoValueRedirect r;
+						r.source = string_field(src->data(), "Name");
+						r.target = string_field(dst->data(), "Name");
+						if (!r.source.empty() && !r.target.empty()) {
+							n.redirects.push_back(std::move(r));
+						}
+					}
 					break;
 				}
 				case VoNodeKind::Trigger:

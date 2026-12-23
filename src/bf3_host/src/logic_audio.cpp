@@ -281,32 +281,35 @@ void LogicAudio::tick(float p_dt, lg::LogicRuntime *p_runtime) {
 		if (impl_->is_sound.contains(q.node)) {
 			impl_->sound.event(q.node, static_cast<uint32_t>(q.port));
 		} else if (impl_->is_voice.contains(q.node)) {
-			VoEventParams objects;
-			if (q.context.team != 0) {
-				// INFERRED: the incoming logic event's object payload is the local player's soldier when the context has
-				// a team. Settle: logic event object values in LogicValue (notes R22-SS-vo Rule 1.2).
-				VoiceOverContext &ctx = impl_->manager.context();
-				ctx.team_id = int(q.context.team);
-				ctx.faction_id = int(q.context.team);
-				if (ctx.local_player_object < 0) {
-					VoObject o;
-					o.kind = "Person";
-					o.source = 0;
-					ctx.local_player_object = ctx.add_object(std::move(o));
-				}
-				VoObject &obj = ctx.objects[size_t(ctx.local_player_object)];
-				obj.labels = { "Soldier", q.context.team == 2 ? "RU" : "US" };
-				VoValue team;
-				team.type = ca::VoValueType::Int;
-				team.i = q.context.team;
-				obj.fields["TeamId"] = team;
-				obj.fields["FactionId"] = team;
-				VoValue ov;
-				ov.type = ca::VoValueType::Object;
-				ov.object = ctx.local_player_object;
-				objects.values["Soldier"] = ov;
-				objects.values["EventPlayer"] = ov;
+			// INFERRED: the incoming logic event's object payload is the local player's soldier, labelled Soldier and
+			// US/RU from LogicContext.team (1 US, 2 RU). Settle: logic event object values (notes R22-SS-vo Rule 1.2).
+			VoiceOverContext &ctx = impl_->manager.context();
+			ctx.team_id = int(q.context.team);
+			ctx.faction_id = int(q.context.team);
+			if (ctx.local_player_object < 0) {
+				VoObject o;
+				o.kind = "Person";
+				o.source = 0;
+				ctx.local_player_object = ctx.add_object(std::move(o));
 			}
+			VoObject &obj = ctx.objects[size_t(ctx.local_player_object)];
+			obj.labels = { "Soldier" };
+			if (q.context.team == 1) {
+				obj.labels.push_back("US");
+			} else if (q.context.team == 2) {
+				obj.labels.push_back("RU");
+			}
+			VoValue team;
+			team.type = ca::VoValueType::Int;
+			team.i = q.context.team;
+			obj.fields["TeamId"] = team;
+			obj.fields["FactionId"] = team;
+			VoValue ov;
+			ov.type = ca::VoValueType::Object;
+			ov.object = ctx.local_player_object;
+			VoEventParams objects;
+			objects.values["Soldier"] = ov;
+			objects.values["EventPlayer"] = ov;
 			impl_->voice.event(q.node, static_cast<uint32_t>(q.port), &objects);
 		}
 	}
