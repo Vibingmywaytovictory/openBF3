@@ -1254,6 +1254,7 @@ Status SwfScene::set_text(std::string_view p_path, std::string_view p_text, bool
 	}
 	(*n)->text = std::string(p_text);
 	(*n)->html = p_html;
+	(*n)->text_color_ranges.clear();
 	(*n)->text_revision++;
 	return Status::success();
 }
@@ -1285,6 +1286,28 @@ Status SwfScene::set_text_color(std::string_view p_path, SwfColor p_color) {
 		(*n)->text_color = p_color;
 		(*n)->text_revision++;
 	}
+	return Status::success();
+}
+
+Status SwfScene::set_text_color_range(std::string_view p_path, uint32_t p_begin, uint32_t p_end, SwfColor p_color) {
+	Result<SwfSceneNode *> n = impl_->at(p_path);
+	if (!n) {
+		return n.error();
+	}
+	if ((*n)->kind != SwfNodeKind::EditText) {
+		return make_error("swf scene " + impl_->movie_name + ": " + std::string(p_path) + " is not a text field");
+	}
+	if (p_begin >= p_end) {
+		return Status::success();
+	}
+	for (const SwfTextColorRange &r : (*n)->text_color_ranges) {
+		if (r.begin == p_begin && r.end == p_end && r.color.r == p_color.r && r.color.g == p_color.g &&
+				r.color.b == p_color.b && r.color.a == p_color.a) {
+			return Status::success();
+		}
+	}
+	(*n)->text_color_ranges.push_back(SwfTextColorRange{ p_begin, p_end, p_color });
+	(*n)->text_revision++;
 	return Status::success();
 }
 
@@ -1514,6 +1537,9 @@ Result<SwfRichText> swf_node_rich_text(const SwfSceneNode &p_node, WorkBudget &r
 	}
 	if (p_node.html) {
 		return swf_parse_html(p_node.text, base, r_budget);
+	}
+	if (!p_node.text_color_ranges.empty()) {
+		return swf_plain_text_ranges(p_node.text, base, p_node.text_color_ranges);
 	}
 	return swf_plain_text(p_node.text, base);
 }

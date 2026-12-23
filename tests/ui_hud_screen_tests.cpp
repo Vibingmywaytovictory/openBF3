@@ -316,7 +316,8 @@ TEST_SUITE("ui-hud-screen-unit") {
 			"Widget.Icon3D.TeamSupport.SupportIconTag", "Widget.Image.ImageManager", "Widget.Message.HudAlertMessage",
 			"Widget.Message.HudMessage", "Widget.Message.LogMessage", "Widget.Message.MessageTypes.GameMessage",
 			"Widget.Message.MessageTypes.KillLogMessage", "Widget.Message.MessageTypes.LocalKillLogMessage",
-			"Widget.Message.MessageTypes.ScoreMessage", "Widget.Message.ObjectiveMessage",
+			"Widget.Message.MessageTypes.ScoreMessage", "Widget.Message.MessageTypes.SubtitlesMessage",
+			"Widget.Message.ObjectiveMessage",
 			"Widget.Message.ScoreAggregator", "Widget.Message.TooltipMessage", "Widget.Misc.LatencyIndicator",
 			"Widget.ScreenSpecific.KillCam", "Widget.TicketCounter.TicketCounter", "fb.Base.UIScreen",
 			"Util.ScrollText", "Util.SimpleScrollText", "Util.SimpleTextBlockScroll", "Shared.KitIcons",
@@ -816,6 +817,28 @@ TEST_SUITE("ui-hud-screen-unit") {
 		CHECK(hud_message_source(-199120560) == HudMessageSource::Subtitle);
 		CHECK(hud_message_source(-1271698547) == HudMessageSource::LogLines);
 		CHECK(hud_message_source(-112118271) == HudMessageSource::Tooltip);
+	}
+
+	TEST_CASE("hud screen unit: SWF plain text color ranges follow UTF-16 indices and keep the base format") {
+		SwfTextFormat base;
+		base.size = 20.0f;
+		base.color = SwfColor{ 200, 210, 220, 255 };
+		const SwfTextColorRange range{ 0, 4, SwfColor{ 0xff, 0x32, 0x28, 255 } };
+		Result<SwfRichText> rich = swf_plain_text_ranges("Sgt: hi", base, std::span<const SwfTextColorRange>(&range, 1));
+		REQUIRE(rich.ok());
+		CHECK(rich->text == U"Sgt: hi");
+		CHECK(rich->format_at(0, base).color == range.color);
+		CHECK(rich->format_at(3, base).color == range.color);
+		CHECK(rich->format_at(4, base).color == base.color);
+		CHECK(rich->format_at(7, base).color == base.color);
+		CHECK(rich->format_at(0, base).size == doctest::Approx(20.0f));
+		const SwfTextColorRange wide{ 0, 3, SwfColor{ 0x1e, 0x91, 0xff, 255 } };
+		Result<SwfRichText> astral = swf_plain_text_ranges("\xF0\x9F\x98\x80" "ab", base, std::span<const SwfTextColorRange>(&wide, 1));
+		REQUIRE(astral.ok());
+		CHECK(astral->text == U"\U0001F600ab");
+		CHECK(astral->format_at(0, base).color == wide.color);
+		CHECK(astral->format_at(1, base).color == wide.color);
+		CHECK(astral->format_at(2, base).color == base.color);
 	}
 
 	TEST_CASE("hud screen unit: damage indicator angle frames, sources, expiry and the 30 Hz update") {
@@ -3285,8 +3308,91 @@ TEST_SUITE("ui-hud-screen") {
 		const HudMessageApi *api = dynamic_cast<const HudMessageApi *>(shared.hud->controller("instance1.HudMessage_02"));
 		REQUIRE(api != nullptr);
 		CHECK(api->source() == HudMessageSource::Subtitle);
+		const std::optional<std::string_view> lost_text = ui_retail::retail_text_db(*r).find(text_hash(lost));
+		REQUIRE(lost_text.has_value());
+		HudMessageComp subtitle_comp(data);
+		HudClientState sc = c;
+		sc.messages = &subtitle_comp;
+		HudLogicMessageFeed subtitle_logic{};
+		subtitle_logic.newest_serial = 1;
+		subtitle_logic.rows[1].serial = 1;
+		subtitle_logic.rows[1].sid_hash = text_hash(lost);
+		subtitle_logic.rows[1].seconds = 30.0f;
+		subtitle_logic.rows[1].source = uint8_t(HudMessageSource::Subtitle);
+		subtitle_comp.update(m, sc, 0.0, &subtitle_logic);
+		Screen subs = initialized(*r, kHudSharedScreenPartition, m, sc);
+		CHECK(subs.hud->stats().widgets_missing == 0);
+		CHECK(subs.hud->stats().unknown_classes == 0);
+		CHECK(subs.hud->stats().as2.missing_paths == 0);
+		CHECK_MESSAGE(subs.hud->stats().as2.failed_ops == 0, subs.hud->stats().as2.last_failure);
+		const std::string sub_feed = "instance1.HudMessage_02";
+		const auto *sub_api = dynamic_cast<const HudMessageApi *>(subs.hud->controller(sub_feed));
+		REQUIRE(sub_api != nullptr);
+		CHECK(sub_api->source() == HudMessageSource::Subtitle);
+		CHECK(sub_api->rows() == 1);
+		const std::string sub_row = sub_feed + ".messageHolder.message_1";
+		REQUIRE(subs.hud->widget(sub_row) != nullptr);
+		CHECK(subs.hud->widget(sub_row)->class_name == "Widget.Message.MessageTypes.SubtitlesMessage");
+		CHECK(subs.at(sub_row).symbol == "Subtitle");
+		CHECK(subs.at(sub_row).playing);
+		CHECK(subs.at(sub_row).frame == subs.label(sub_row, "startAnim"));
+		CHECK(subs.at(sub_row).color.mul[3] == doctest::Approx(1.0f));
+		const std::string sub_disp = sub_row + ".container.txtDisplay";
+		CHECK(subs.at(sub_disp).text == std::string(*lost_text));
+		CHECK(subs.at(sub_disp).text_color_ranges.empty());
+		CHECK(frames_until(subs, [&] { return !subs.at(sub_row).playing; }, 30) > 0);
+		CHECK(subs.at(sub_row).frame == subs.label(sub_row, "startAnim") + 3);
+		const auto drive_row = [&](double p_id, std::string_view p_text, std::string_view p_name, double p_color) {
+			As2Value row_value = As2Value::object();
+			row_value.set("Id", As2Value::of(p_id));
+			row_value.set("Type", As2Value::of(std::string("Subtitle")));
+			row_value.set("RemoveFlag", As2Value::of(0));
+			As2Value v = As2Value::object();
+			v.set("Text", As2Value::of(std::string(p_text)));
+			v.set("Name", As2Value::of(std::string(p_name)));
+			v.set("ColorIndex", As2Value::of(p_color));
+			row_value.set("Value", std::move(v));
+			drive(subs, sub_feed, "Message", As2Value::array({ row_value }));
+		};
+		drive_row(2.0, "Hold the line", "Sgt. Cole", 1.0);
+		const std::string row2 = sub_feed + ".messageHolder.message_2";
+		const std::string disp2 = row2 + ".container.txtDisplay";
+		CHECK(subs.at(disp2).text == "Sgt. Cole: Hold the line");
+		REQUIRE(subs.at(disp2).text_color_ranges.size() == 1);
+		CHECK(subs.at(disp2).text_color_ranges.at(0).begin == 0);
+		CHECK(subs.at(disp2).text_color_ranges.at(0).end == 10);
+		CHECK(subs.at(disp2).text_color_ranges.at(0).color == SwfColor{ 0xff, 0x32, 0x28, 255 });
+		{
+			WorkBudget layout_budget(1u << 20);
+			Result<SwfTextLayout> layout = swf_layout_node_text(*r->fonts, subs.at(disp2), layout_budget);
+			REQUIRE(layout.ok());
+			REQUIRE(layout->glyphs.size() == std::string("Sgt. Cole: Hold the line").size());
+			for (size_t i = 0; i < 10; ++i) {
+				CHECK(layout->glyphs[i].color == SwfColor{ 0xff, 0x32, 0x28, 255 });
+			}
+			const SwfTextFormat base_format = swf_edit_text_format(*subs.at(disp2).movie, *subs.at(disp2).edit_text);
+			CHECK(layout->glyphs[10].color == base_format.color);
+		}
+		drive_row(3.0, "Move up", "Lt. Reyes", 0.0);
+		const std::string disp3 = sub_feed + ".messageHolder.message_3.container.txtDisplay";
+		CHECK(subs.at(disp3).text == "Lt. Reyes: Move up");
+		REQUIRE(subs.at(disp3).text_color_ranges.size() == 1);
+		CHECK(subs.at(disp3).text_color_ranges.at(0).begin == 0);
+		CHECK(subs.at(disp3).text_color_ranges.at(0).end == 10);
+		CHECK(subs.at(disp3).text_color_ranges.at(0).color == SwfColor{ 0x1e, 0x91, 0xff, 255 });
+		subtitle_comp.update(m, sc, 29.9, &subtitle_logic);
+		subs.hud->refresh(m);
+		CHECK(subs.at(sub_row).frame != subs.label(sub_row, "outAnim"));
+		subtitle_comp.update(m, sc, 30.0, &subtitle_logic);
+		subs.hud->refresh(m);
+		CHECK(subs.at(sub_row).frame == subs.label(sub_row, "outAnim"));
+		CHECK(subs.at(sub_row).playing);
+		CHECK(frames_until(subs, [&] { return subs.scene->find_node(sub_row) == nullptr; }, 30) > 0);
+		CHECK(sub_api->rows() == 2);
 		row("logic_messages", "UIMessageCompData rows Game 1/5 s, Subtitle 2/5 s, OOB, Log, Tool; FailState no row; Game row "
-						"'YOU LOST' expires at 30 s; hudscreen HudMessage_02 binds Subtitle");
+						"'YOU LOST' expires at 30 s; hudscreen HudMessage_02 binds Subtitle; SubtitlesMessage draws the Subtitle feed "
+						"row 'YOU LOST', names 'Sgt. Cole: Hold the line' enemy and 'Lt. Reyes: Move up' friendly colored to "
+						"name.length+1, and outAnim removes the expired row");
 	}
 
 	TEST_CASE("hud screen: install unchanged") {

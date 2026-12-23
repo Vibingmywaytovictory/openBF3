@@ -4,6 +4,7 @@
 
 #include "bf3/core/ui/hud_screen.h"
 #include "bf3/core/ui/hud_widgets.h"
+#include "bf3/core/ui/text_db.h"
 #include "bf3/core/util/format.h"
 
 #include <algorithm>
@@ -85,6 +86,17 @@ void ConquestHudCheck::verify(Bf3NativeHud &r_hud, const ConquestHudIo &p_io) {
 	row("stand_in", p_io.minimap_drawn && !p_io.world_icon_stand_in,
 			std::string("minimap ") + (p_io.minimap_drawn ? "drawn" : "not drawn") +
 					", the Bf3WorldIcons objective stand-in " + (p_io.world_icon_stand_in ? "present" : "absent"));
+	const std::string sub_text = "instance1.HudMessage_02.messageHolder.message_1.container.txtDisplay";
+	const std::optional<NativeHudClipState> sub_state = r_hud.clip_state(kNativeHudSharedView, sub_text);
+	const UiScreenSlot shared = r_hud.screen_slot(kNativeHudSharedView);
+	const auto *sub_api = shared.screen != nullptr
+			? dynamic_cast<const ui::HudMessageApi *>(shared.screen->controller("instance1.HudMessage_02"))
+			: nullptr;
+	const bool subtitle_ok = sub_state && sub_state->visible && sub_state->text == "YOU LOST" && sub_api != nullptr &&
+			sub_api->source() == ui::HudMessageSource::Subtitle && sub_api->rows() >= 1;
+	row("subtitle", subtitle_ok,
+			"HudMessage_02 Subtitle row text '" + (sub_state ? sub_state->text : std::string("missing")) + "', rows " +
+					std::to_string(sub_api != nullptr ? sub_api->rows() : size_t(0)));
 	if (!shot_.empty() && p_io.screenshot) {
 		row("shot", p_io.screenshot(shot_), shot_);
 	}
@@ -116,6 +128,23 @@ bool ConquestHudCheck::step(Bf3NativeHud &r_hud, const ConquestHudIo &p_io, doub
 	}
 	phase_ = Phase::Settle;
 	if (!p_io.minimap_drawn || ++frames_ < kConquestHudSettleFrames) {
+		return false;
+	}
+	if (!subtitle_added_) {
+		subtitle_added_ = true;
+		subtitle_feed_.newest_serial = 1000000;
+		subtitle_feed_.rows[0] = {};
+		subtitle_feed_.rows[0].serial = 1000000;
+		subtitle_feed_.rows[0].sid_hash = ui::text_hash("ID_H_MES_UI_CONQUEST_SCREENS_YOU_LOST");
+		subtitle_feed_.rows[0].seconds = 30.0f;
+		subtitle_feed_.rows[0].source = uint8_t(ui::HudMessageSource::Subtitle);
+		r_hud.set_logic_messages(&subtitle_feed_);
+		r_hud.step(1.0 / 60.0);
+		subtitle_frames_ = 1;
+		return false;
+	}
+	if (subtitle_frames_ < kConquestHudSubtitleFrames) {
+		++subtitle_frames_;
 		return false;
 	}
 	verify(r_hud, p_io);

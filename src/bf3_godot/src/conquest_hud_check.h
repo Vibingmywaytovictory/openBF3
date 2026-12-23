@@ -1,5 +1,7 @@
 #pragma once
 
+#include "bf3/core/ui/hud_model.h"
+
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -12,6 +14,7 @@ class Bf3NativeHud;
 inline constexpr double kConquestHudWaitSeconds = 150.0;
 inline constexpr double kConquestHudRedeploySeconds = 2.0;
 inline constexpr uint32_t kConquestHudSettleFrames = 30;
+inline constexpr uint32_t kConquestHudSubtitleFrames = 4;
 
 struct ConquestHudIo {
 	bool alive = false;
@@ -41,6 +44,9 @@ private:
 	double deploy_clock_ = -1.0e9;
 	uint32_t frames_ = 0;
 	uint32_t deploys_ = 0;
+	uint32_t subtitle_frames_ = 0;
+	bool subtitle_added_ = false;
+	bf3::core::ui::HudLogicMessageFeed subtitle_feed_{};
 	bool saw_spawn_counter_ = false;
 	bool done_ = false;
 	uint32_t rows_ = 0;

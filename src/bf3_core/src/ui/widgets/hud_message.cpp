@@ -1,7 +1,7 @@
 #include "hud_widget_support.h"
 
 // SOURCE: the AS2 classes Widget.Message.HudMessage, MessageTypes.MessageBase, KillLogMessage, LocalKillLogMessage,
-// ScoreMessage, GameMessage and Util.ColorTinting (bf3dump swf as2 actionscriptlibrary), which this file ports.
+// ScoreMessage, GameMessage, SubtitlesMessage and Util.ColorTinting (bf3dump swf as2 actionscriptlibrary).
 namespace bf3::core::ui {
 
 namespace {
@@ -485,6 +485,50 @@ private:
 	}
 };
 
+// SOURCE: the AS2 class Data.Types.UIColors (bf3dump swf as2 actionscriptlibrary): FRIENDLY_COLOR 0x1e91ff,
+// ENEMY_COLOR 0xff3228.
+inline constexpr uint32_t kHudSubtitleFriendlyColor = 0x1e91ffu;
+inline constexpr uint32_t kHudSubtitleEnemyColor = 0xff3228u;
+
+int32_t utf16_length(std::string_view p_text) {
+	const std::u32string decoded = swf_utf8_decode(p_text);
+	int32_t units = 0;
+	for (const char32_t c : decoded) {
+		units += c > 0xFFFF ? 2 : 1;
+	}
+	return units;
+}
+
+class SubtitlesMessageClass final : public MessageBaseClass {
+public:
+	void construct(HudWidgetHost &r_host) override {
+		MessageBaseClass::construct(r_host);
+		r_host.self().set_x(-r_host.self().width() * 0.5f);
+		r_host.clip("container.txtDisplay").set_auto_size(SwfTextAutoSize::Center);
+	}
+
+	void set_data(const As2Value &p_e) override {
+		MessageBaseClass::set_data(p_e);
+		const As2Value &v = p_e.field("Value");
+		set_text(v.field("Text"), v.field("Name"), v.field("ColorIndex"));
+		start_anim();
+	}
+
+private:
+	void set_text(const As2Value &p_message, const As2Value &p_person, const As2Value &p_col) const {
+		const As2Clip text = host_->clip("container.txtDisplay");
+		const std::string message = p_message.to_string();
+		const std::string person = p_person.to_string();
+		if (!p_person.defined() || person.empty()) {
+			text.set_text(message);
+			return;
+		}
+		text.set_text(person + ": " + message);
+		const uint32_t color = p_col.to_number() == 1.0 ? kHudSubtitleEnemyColor : kHudSubtitleFriendlyColor;
+		text.set_text_color_range(0, utf16_length(person) + 1, color);
+	}
+};
+
 class HudMessageClass final : public HudWidgetController, public HudMessageApi, public HudMessageOwner {
 public:
 	void attach_node(HudWidgetHost &, const HudWidgetNode &p_node) override {
@@ -701,6 +745,7 @@ void register_hud_widgets_hud_message(HudWidgetRegistry &r_registry) {
 	r_registry.add("Widget.Message.MessageTypes.LocalKillLogMessage", [] { return std::make_unique<LocalKillLogMessageClass>(); });
 	r_registry.add("Widget.Message.MessageTypes.ScoreMessage", [] { return std::make_unique<ScoreMessageClass>(); });
 	r_registry.add("Widget.Message.MessageTypes.GameMessage", [] { return std::make_unique<GameMessageClass>(); });
+	r_registry.add("Widget.Message.MessageTypes.SubtitlesMessage", [] { return std::make_unique<SubtitlesMessageClass>(); });
 }
 
 }

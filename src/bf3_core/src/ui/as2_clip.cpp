@@ -506,6 +506,15 @@ void As2Clip::set_text_color(uint32_t p_rgb) const {
 	note(scene_->set_text_color(path_, SwfColor{ uint8_t((p_rgb >> 16) & 0xFFu), uint8_t((p_rgb >> 8) & 0xFFu), uint8_t(p_rgb & 0xFFu), 255 }));
 }
 
+void As2Clip::set_text_color_range(int32_t p_begin, int32_t p_end, uint32_t p_rgb) const {
+	const SwfSceneNode *n = mut();
+	if (n == nullptr || n->kind != SwfNodeKind::EditText || p_begin < 0 || p_end <= p_begin) {
+		return;
+	}
+	note(scene_->set_text_color_range(path_, uint32_t(p_begin), uint32_t(p_end),
+			SwfColor{ uint8_t((p_rgb >> 16) & 0xFFu), uint8_t((p_rgb >> 8) & 0xFFu), uint8_t(p_rgb & 0xFFu), 255 }));
+}
+
 std::optional<float> As2Clip::text_size() const {
 	const SwfSceneNode *n = node();
 	if (n == nullptr || n->kind != SwfNodeKind::EditText || n->edit_text == nullptr || !n->movie) {

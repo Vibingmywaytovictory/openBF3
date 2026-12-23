@@ -777,16 +777,32 @@ std::u32string swf_utf8_decode(std::string_view p_utf8) {
 }
 
 Result<SwfRichText> swf_plain_text(std::string_view p_text, const SwfTextFormat &p_format) {
+	return swf_plain_text_ranges(p_text, p_format, {});
+}
+
+Result<SwfRichText> swf_plain_text_ranges(std::string_view p_text, const SwfTextFormat &p_format,
+		std::span<const SwfTextColorRange> p_ranges) {
 	SwfRichText out;
 	const std::u32string decoded = swf_utf8_decode(p_text);
-	if (decoded.size() > kSwfTextMaxChars) {
+	if (decoded.size() > size_t(kSwfTextMaxChars)) {
 		return make_error("swf text: more than " + std::to_string(kSwfTextMaxChars) + " characters");
 	}
+	uint32_t at = 0;
 	for (size_t i = 0; i < decoded.size(); ++i) {
-		if (decoded[i] == U'\r' && i + 1 < decoded.size() && decoded[i + 1] == U'\n') {
+		const char32_t c = decoded[i];
+		const uint32_t units = c > 0xFFFF ? 2u : 1u;
+		if (c == U'\r' && i + 1 < decoded.size() && decoded[i + 1] == U'\n') {
+			at += units;
 			continue;
 		}
-		append_char(out, decoded[i] == U'\n' ? U'\r' : decoded[i], p_format);
+		SwfTextFormat format = p_format;
+		for (const SwfTextColorRange &r : p_ranges) {
+			if (at >= r.begin && at < r.end) {
+				format.color = r.color;
+			}
+		}
+		append_char(out, c == U'\n' ? U'\r' : c, format);
+		at += units;
 	}
 	return out;
 }

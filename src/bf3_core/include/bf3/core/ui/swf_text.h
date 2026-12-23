@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -81,6 +82,12 @@ struct SwfTextRun {
 	SwfTextFormat format;
 };
 
+struct SwfTextColorRange {
+	uint32_t begin = 0;
+	uint32_t end = 0;
+	SwfColor color;
+};
+
 struct SwfRichText {
 	std::u32string text;
 	std::vector<SwfTextRun> runs;
@@ -93,6 +100,9 @@ struct SwfRichText {
 std::u32string swf_utf8_decode(std::string_view p_utf8);
 
 Result<SwfRichText> swf_plain_text(std::string_view p_text, const SwfTextFormat &p_format);
+
+Result<SwfRichText> swf_plain_text_ranges(std::string_view p_text, const SwfTextFormat &p_format,
+		std::span<const SwfTextColorRange> p_ranges);
 
 Result<SwfRichText> swf_parse_html(std::string_view p_html, const SwfTextFormat &p_base, WorkBudget &r_budget);
 

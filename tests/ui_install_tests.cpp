@@ -529,6 +529,115 @@ TEST_SUITE("ui-hud-sources") {
 		CHECK(rows_ok);
 	}
 
+	TEST_CASE("G9 hud.messages: installed screen UIMessageComp bindings and the unbound GameMessage row") {
+		const std::shared_ptr<Install> install = install_or_skip();
+		if (!install) {
+			return;
+		}
+		Result<std::unique_ptr<EbxLibrary>> lib = EbxLibrary::open(install, expand_superbundles(*install, "@all-mp"));
+		REQUIRE(lib.ok());
+		const EbxResolver &db = **lib;
+		size_t screens = 0, widgets = 0, bindings = 0, bound = 0;
+		std::map<std::string, size_t> per_screen;
+		std::map<int32_t, size_t> binding_keys;
+		bool sp_key_used = false, mp_key_used = false;
+		size_t named_game = 0, mp_widgets = 0;
+		const auto text_field = [](const EbxInstance &p_inst, std::string_view p_field) {
+			const std::optional<EbxValue> v = p_inst.get(p_field);
+			return v ? std::string(v->as_str().value_or(std::string_view())) : std::string();
+		};
+		const auto key_of = [](const EbxInstance &p_binding) {
+			const std::optional<EbxValue> q = p_binding.get("MessageQuery");
+			const std::optional<EbxStruct> s = q ? q->as_struct() : std::nullopt;
+			const std::optional<EbxValue> k = s ? s->get("DataKey") : std::nullopt;
+			return k ? k->as_i32().value_or(0) : 0;
+		};
+		for (size_t pi = 0; pi < db.partition_count(); ++pi) {
+			const EbxPartition *p = db.partition_at_index(pi);
+			if (p == nullptr || p->primary().type_name() != "UIScreenAsset") {
+				continue;
+			}
+			++screens;
+			const std::string name(db.partition_name_at_index(pi));
+			const size_t slash = name.rfind('/');
+			const std::string leaf = slash == std::string::npos ? name : name.substr(slash + 1);
+			for (size_t ii = 0; ii < p->instance_count(); ++ii) {
+				const std::optional<EbxInstance> inst = p->instance(ii);
+				if (!inst) {
+					continue;
+				}
+				if (inst->type_name() == "UIHUDMessageBinding") {
+					++bindings;
+					binding_keys[key_of(*inst)]++;
+					continue;
+				}
+				if (inst->type_name() != "WidgetNode") {
+					continue;
+				}
+				++widgets;
+				const std::optional<EbxInstance> b = db.follow(inst->data(), "DataBinding");
+				if (!b || !b->is_a("UIHUDMessageBinding")) {
+					continue;
+				}
+				++bound;
+				per_screen[leaf]++;
+				const std::string instance = text_field(*inst, "InstanceName");
+				const std::string display = text_field(*inst, "Name");
+				const int32_t key = key_of(*b);
+				const bool mp = leaf == "hudmpscreen" || leaf == "hudtdmscreen" || leaf == "hudconquestscreen" || leaf == "hudscreen";
+				named_game += display == "GameMessage" ? 1u : 0u;
+				mp_widgets += mp ? 1u : 0u;
+				mp_key_used = mp_key_used || (mp && key == 743460890);
+				sp_key_used = sp_key_used || (leaf == "hudspscreen" && instance == "HudMessage_01" && display == "HudMessage" && key == 743460890);
+			}
+		}
+		const std::map<std::string, size_t> expected{ { "chatlogscreen", 1 }, { "hudconquestscreen", 1 },
+			{ "hudctfscreen", 1 }, { "hudgmscreen", 2 }, { "hudmpscreen", 4 }, { "hudpreroundscreen", 1 },
+			{ "hudrushscreen", 1 }, { "hudscreen", 3 }, { "hudsdmscreen", 1 }, { "hudspscreen", 1 },
+			{ "hudtdmscreen", 1 }, { "killscreen", 2 } };
+		const EbxPartition *comp = db.partition_by_name("ui/uicomponents/uimessagecomp");
+		REQUIRE(comp != nullptr);
+		const EbxStruct root = comp->primary().data();
+		size_t data_sources = 0;
+		bool has_game_source = false;
+		if (const std::optional<EbxValue> ds = root.get("DataSources")) {
+			const OptionalEbxArray arr = ds->as_array();
+			if (arr) {
+				data_sources = arr->size();
+				for (const EbxValue &v : *arr) {
+					has_game_source = has_game_source || v.as_str().value_or(std::string_view()) == "GameMessage";
+				}
+			}
+		}
+		const auto game_row = [&](std::string_view p_field) {
+			const std::optional<EbxValue> info = root.get(p_field);
+			const std::optional<EbxStruct> s = info ? info->as_struct() : std::nullopt;
+			if (!s) {
+				return false;
+			}
+			const std::optional<EbxValue> type = s->get("RowTypeName");
+			const std::optional<EbxValue> queue = s->get("MessageQueueSize");
+			const std::optional<EbxValue> time = s->get("NormalMessageTime");
+			return type && type->as_str().value_or(std::string_view()) == "Game" && queue && queue->as_i32().value_or(0) == 1 &&
+					time && time->as_f32().value_or(0.0f) == 5.0f;
+		};
+		const bool ok = screens == 130 && widgets == 800 && bindings == 29 && bound == 19 && per_screen == expected &&
+				named_game == 0 && mp_widgets == 9 && !mp_key_used && sp_key_used && data_sources == 22 && has_game_source &&
+				game_row("GameMessageInfo") && game_row("GunMasterMessageInfo") && game_row("ServerAdminYellMessageInfo");
+		t2::row("hud.messages", ok,
+				std::to_string(screens) + " screens, " + std::to_string(widgets) + " WidgetNodes, " + std::to_string(bindings) +
+						" UIHUDMessageBinding (" + std::to_string(bound) + " on widgets, " + std::to_string(bindings - bound) +
+						" unreferenced), " + std::to_string(binding_keys.size()) + " binding keys; MP-drawn screens bind " +
+						std::to_string(mp_widgets) + " message widgets, none named GameMessage or key 743460890; UIMessageCompData 22 "
+						"sources, GameMessage/GunMasterMessage/ServerAdminYellMessage all row Game 1/5 s; hudspscreen HudMessage_01 "
+						"key 743460890 is the sole single-player Game-row candidate, so the GameMessage DataKey stays unbound and "
+						"Game rows are undrawn");
+		CHECK(ok);
+		CHECK(per_screen == expected);
+		const bool sp_bindings = binding_keys.contains(743460890) && binding_keys[743460890] == 2;
+		CHECK(sp_bindings);
+	}
+
 	TEST_CASE("G13 install.unchanged") {
 		t2::check_install_unchanged();
 	}

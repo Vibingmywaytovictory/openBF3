@@ -91,6 +91,7 @@ public:
 	void set_text(std::string_view p_text) const;
 	std::optional<uint32_t> text_color() const;
 	void set_text_color(uint32_t p_rgb) const;
+	void set_text_color_range(int32_t p_begin, int32_t p_end, uint32_t p_rgb) const;
 	std::optional<float> text_size() const;
 	void set_text_size(float p_size) const;
 	void set_text_align(std::string_view p_align) const;
