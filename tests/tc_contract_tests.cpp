@@ -77,7 +77,7 @@ TEST_CASE("tc contract: the additive fields default to the behaviour before TC")
 	CHECK(prep.terrain_radius > 0.0f);
 	CHECK(prep.max_terrain_triangles > 0);
 
-	CHECK(core::level::kCollisionSoupVersion == 2);
+	CHECK(core::level::kCollisionSoupVersion == 3);
 	CHECK(input.terrain_triangles == 0);
 	CHECK(check.terrain_tolerance == 0.0f);
 	CHECK(std::string_view(sim::kStaticTerrainCacheKind) == "jolt-terrain");

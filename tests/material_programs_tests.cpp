@@ -568,31 +568,6 @@ TEST_SUITE("render-programs-unit") {
 		CHECK(forward.graph_refusal.find("is a 2D array texture, not a 2D texture") != std::string::npos);
 	}
 
-	TEST_CASE("render.programs: a 2D array texture prepares its layers as an array and stays refused as a 2D one") {
-		bf3::core::InstallReader reader;
-		if (!reader.locate({})) {
-			bf3::test::skip_install_case(reader.describe().c_str());
-			return;
-		}
-		bf3::core::Result<std::shared_ptr<bf3::core::Install>> install = bf3::core::Install::open(reader);
-		REQUIRE(install.ok());
-		bf3::core::Result<std::unique_ptr<bf3::core::level::LoadedLevel>> level =
-				bf3::core::level::load_level(*install, "XP2_Office", "TeamDeathMatchC0");
-		REQUIRE_MESSAGE(level.ok(), (level.ok() ? std::string() : level.error().message));
-		bf3::core::Result<bf3::core::res::LoadedTexture> texture = bf3::core::res::load_texture(
-				(*level)->mount(), "leveltestranges/oldvenice/level_02/ground/textures/lvl02_ground_01");
-		REQUIRE_MESSAGE(texture.ok(), (texture.ok() ? std::string() : texture.error().message));
-		CHECK(texture->texture.kind == bf3::core::res::TextureKind::Array2D);
-		CHECK(texture->texture.faces() == 9);
-		bf3::core::Result<PreparedTexture> array = prepare_array_texture(*texture, TextureRole::Data);
-		REQUIRE_MESSAGE(array.ok(), (array.ok() ? std::string() : array.error().message));
-		CHECK(array->array);
-		CHECK(array->faces == 9);
-		CHECK(array->width == texture->texture.width);
-		CHECK(array->height == texture->texture.height);
-		CHECK(!prepare_texture(*texture, TextureRole::Data).ok());
-	}
-
 	TEST_CASE("render.programs.unit: a G-buffer program's if / else / endif keeps both arms of a value it writes "
 			  "and drops a branch that writes nothing read") {
 		const std::vector<uint8_t> ps_blob = branch_pixel_program(), vs_blob = layer_vertex_program();
@@ -1787,6 +1762,31 @@ LevelCensus level_census(const std::shared_ptr<bf3::core::Install> &p_install, c
 }
 
 TEST_SUITE("render-programs") {
+	TEST_CASE("render.programs: a 2D array texture prepares its layers as an array and stays refused as a 2D one") {
+		bf3::core::InstallReader reader;
+		if (!reader.locate({})) {
+			bf3::test::skip_install_case(reader.describe().c_str());
+			return;
+		}
+		bf3::core::Result<std::shared_ptr<bf3::core::Install>> install = bf3::core::Install::open(reader);
+		REQUIRE(install.ok());
+		bf3::core::Result<std::unique_ptr<bf3::core::level::LoadedLevel>> level =
+				bf3::core::level::load_level(*install, "XP2_Office", "TeamDeathMatchC0");
+		REQUIRE_MESSAGE(level.ok(), (level.ok() ? std::string() : level.error().message));
+		bf3::core::Result<bf3::core::res::LoadedTexture> texture = bf3::core::res::load_texture(
+				(*level)->mount(), "leveltestranges/oldvenice/level_02/ground/textures/lvl02_ground_01");
+		REQUIRE_MESSAGE(texture.ok(), (texture.ok() ? std::string() : texture.error().message));
+		CHECK(texture->texture.kind == bf3::core::res::TextureKind::Array2D);
+		CHECK(texture->texture.faces() == 9);
+		bf3::core::Result<PreparedTexture> array = prepare_array_texture(*texture, TextureRole::Data);
+		REQUIRE_MESSAGE(array.ok(), (array.ok() ? std::string() : array.error().message));
+		CHECK(array->array);
+		CHECK(array->faces == 9);
+		CHECK(array->width == texture->texture.width);
+		CHECK(array->height == texture->texture.height);
+		CHECK(!prepare_texture(*texture, TextureRole::Data).ok());
+	}
+
 	TEST_CASE(
 			"render.programs: XP2_Palace's static envmap uploads as a six-face cube whose +Y face is the sky and whose "
 			"brightest texels lie along the light's azimuth") {

@@ -1418,7 +1418,9 @@ struct LevelRun {
 LevelRun load_client(const char *p_level, const char *p_mode) {
 	LevelRun r;
 	r.mount = test::shared_mount_or_skip();
-	REQUIRE(r.mount != nullptr);
+	if (r.mount == nullptr) {
+		return r;
+	}
 	core::Result<std::unique_ptr<core::level::LoadedLevel>> loaded = core::level::load_level(r.mount->install, p_level, p_mode);
 	REQUIRE_MESSAGE(loaded.ok(), (loaded.ok() ? std::string() : loaded.error().message));
 	r.level = std::move(*loaded);
@@ -1432,6 +1434,9 @@ LevelRun load_client(const char *p_level, const char *p_mode) {
 TEST_SUITE("audio-entities-install") {
 	TEST_CASE("MP_007 Conquest client: 38 SoundEntityData, 27 VoiceOverEventEntityData, autotriggers_mp only") {
 		LevelRun run = load_client("MP_007", "ConquestLarge0");
+		if (run.mount == nullptr) {
+			return;
+		}
 		const core::EbxResolver &db = run.level->db();
 		const core::EbxInstance root = run.level->root();
 		core::Result<host_ns::LogicAudio> audio_bind = host_ns::LogicAudio::bind(db, *run.logic->graph, &root, &run.logic->world);
@@ -1497,6 +1502,9 @@ TEST_SUITE("audio-entities-install") {
 
 	TEST_CASE("autotriggers_mp: 20 redirect nodes (26 redirects, 10 renames), OutOfAmmo Soldier Label picks RU and US waves") {
 		LevelRun run = load_client("MP_007", "ConquestLarge0");
+		if (run.mount == nullptr) {
+			return;
+		}
 		const core::EbxResolver &db = run.level->db();
 		const core::EbxInstance root = run.level->root();
 		core::Result<host_ns::LogicAudio> audio_bind = host_ns::LogicAudio::bind(db, *run.logic->graph, &root, &run.logic->world);
@@ -1630,6 +1638,9 @@ TEST_SUITE("audio-entities-install") {
 
 	TEST_CASE("MP_011 Rush: 104 SoundEntityData with 49 Start inputs; 56 VoiceOverEventEntityData; Start plays through the backend") {
 		LevelRun run = load_client("MP_011", "RushLarge0");
+		if (run.mount == nullptr) {
+			return;
+		}
 		const core::EbxResolver &db = run.level->db();
 		const core::EbxInstance root = run.level->root();
 		core::Result<host_ns::LogicAudio> audio_bind = host_ns::LogicAudio::bind(db, *run.logic->graph, &root, &run.logic->world);
@@ -1744,6 +1755,9 @@ TEST_SUITE("audio-entities-install") {
 
 	TEST_CASE("MP_011 Conquest: capture point trigger drives ObjectiveTaken VoiceOverEventEntityData into a radio line") {
 		LevelRun run = load_client("MP_011", "ConquestLarge0");
+		if (run.mount == nullptr) {
+			return;
+		}
 		const core::EbxResolver &db = run.level->db();
 		const core::EbxInstance root = run.level->root();
 		core::Result<host_ns::LogicAudio> audio_bind = host_ns::LogicAudio::bind(db, *run.logic->graph, &root, &run.logic->world);
@@ -1827,6 +1841,9 @@ TEST_SUITE("audio-entities-install") {
 
 	TEST_CASE("MP_011 Rush: VoiceOverEventEntityData triggers a GM_Rush radio line") {
 		LevelRun run = load_client("MP_011", "RushLarge0");
+		if (run.mount == nullptr) {
+			return;
+		}
 		const core::EbxResolver &db = run.level->db();
 		const core::EbxInstance root = run.level->root();
 		core::Result<host_ns::LogicAudio> audio_bind = host_ns::LogicAudio::bind(db, *run.logic->graph, &root, &run.logic->world);
@@ -1875,6 +1892,9 @@ TEST_SUITE("audio-entities-install") {
 
 	TEST_CASE("VO logic assets: inventories, dialog groups, patches, queue groups and offsets from MP_011 Conquest") {
 		LevelRun run = load_client("MP_011", "ConquestLarge0");
+		if (run.mount == nullptr) {
+			return;
+		}
 		const core::EbxResolver &db = run.level->db();
 		const core::EbxInstance root = run.level->root();
 		core::Result<host_ns::LogicAudio> audio_bind = host_ns::LogicAudio::bind(db, *run.logic->graph, &root, &run.logic->world);
@@ -1989,6 +2009,9 @@ TEST_SUITE("audio-entities-install") {
 
 	TEST_CASE("MP_007 Conquest: EndMusic SoundEntityData event creates a handle and forwards its hash") {
 		LevelRun run = load_client("MP_007", "ConquestLarge0");
+		if (run.mount == nullptr) {
+			return;
+		}
 		const core::EbxResolver &db = run.level->db();
 		const core::EbxInstance root = run.level->root();
 		core::Result<host_ns::LogicAudio> audio_bind = host_ns::LogicAudio::bind(db, *run.logic->graph, &root, &run.logic->world);
@@ -2046,6 +2069,9 @@ TEST_SUITE("audio-entities-install") {
 
 	TEST_CASE("LogicSoundAudio prepares entity patches and plays a take wave through the mixer") {
 		LevelRun run = load_client("MP_007", "ConquestLarge0");
+		if (run.mount == nullptr) {
+			return;
+		}
 		ba::MixerCore mixer(ba::MixerConfig{});
 		ba::LogicSoundAudio audio;
 		std::vector<std::string> report;
@@ -2108,6 +2134,9 @@ TEST_SUITE("audio-entities-install") {
 
 	TEST_CASE("compiled patches expose their PublicEvents and PublicParameters as sound program inputs") {
 		LevelRun run = load_client("MP_011", "ConquestLarge0");
+		if (run.mount == nullptr) {
+			return;
+		}
 		const core::EbxResolver &db = run.level->db();
 		for (const char *name : { "sound/vo/vo_talk_mp", "sound/vo/vo_radio_mp", "sound/ui/gameplay/hud_capping_flag" }) {
 			const core::EbxPartition *part = db.partition_by_name(name);
