@@ -258,6 +258,9 @@ public:
 		SteerLeft,
 		SteerRight,
 		Countermeasure,
+		Boost,
+		Crawl,
+		SwitchPrimary,
 		Count
 	};
 	static constexpr size_t kVehicleActionCount = size_t(VehicleAction::Count);

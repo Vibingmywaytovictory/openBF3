@@ -98,6 +98,7 @@ struct LandDriveModel {
 	uint8_t curve_points = 0;
 	float power_multiplier = 1;
 	vehicles::BoostRule boost;
+	bool boost_toggle = false;
 	float track_forward_speed_limit = 0, track_turn_speed_limit = 0;
 	std::array<std::array<float, 2>, kMaxModelCurvePoints> transmission_loss{};
 	uint8_t transmission_loss_points = 0;

@@ -174,12 +174,13 @@ core::Status build_land_drive(const core::gameplay::VehicleDriveDef &p_def, Land
 	}
 	r_land.boost = { engine->boost_dissipation_time, engine->boost_recovery_time, engine->boost_forward_strength,
 		engine->boost_reverse_strength, engine->boost_crawl_strength, engine->boost_acceleration_scale };
+	r_land.boost_toggle = p_def.boost_is_toggle;
 	return core::Status::success();
 }
 
 bool land_tyres_valid(const VehicleDriverState &p_driver) {
 	if (p_driver.substep_clock >= 3 || !std::isfinite(p_driver.stuck_seconds) || p_driver.stuck_seconds < 0.0f ||
-			p_driver.boost_input > 1 || p_driver.boosting > 1) {
+			p_driver.boost_input > 1 || p_driver.boosting > 1 || p_driver.boost_latch > 1) {
 		return false;
 	}
 	for (const VehicleTyreState &t : p_driver.tyres) {

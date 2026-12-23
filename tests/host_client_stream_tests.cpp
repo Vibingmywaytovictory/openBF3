@@ -1399,7 +1399,7 @@ uint32_t drive_predicted(tt::TdmLevel &r_level, const char *p_blueprint, const c
 		}
 		driver.input.move_forward = past_clear ? 0.0f : 1.0f;
 		driver.input.move_right = p_steer(t);
-		driver.input.held_buttons = r_boost != nullptr && !past_clear ? sim::buttons::kSprint : 0u;
+		driver.input.held_buttons = r_boost != nullptr && !past_clear ? sim::vehicles::seat_buttons::kBoost : 0u;
 		tick();
 		const host::PresentedVehicle *v = own_vehicle(df);
 		REQUIRE(v != nullptr);
@@ -2028,6 +2028,73 @@ TEST_SUITE("host-gadgets-guided-client") {
 }
 
 TEST_SUITE("host-vehicles-gunnery") {
+	TEST_CASE("vehicles: the M1A2 driver's switch-primary bit moves his seat weapon to a stance-1 coax and the fire "
+			  "key fires it (R3-G2 D2, D4, D5; R12-U-unlocks D)") {
+		tt::TdmLevel *level = tt::load_conquest_enabled_level_once();
+		if (level == nullptr) {
+			return;
+		}
+		const host::LevelVehicles &lv = *level->shared->vehicles;
+		const host::LevelVehicleKind *tank = nullptr;
+		for (const host::LevelVehicleKind &k : lv.kinds) {
+			if (k.blueprint != "vehicles/m1a2/m1abrams" || k.armament == nullptr) {
+				continue;
+			}
+			for (const sim::vehicles::ArmamentWeapon &a : k.armament->weapons) {
+				tank = a.seat == 0 && a.on_fire && sim::vehicles::weapon_in_stance(a, 1) ? &k : tank;
+			}
+		}
+		REQUIRE_MESSAGE(tank != nullptr, "EnableAllUnlocks loads the M1A2's stance-1 coax weapon");
+		VehicleMatch m(*level, 72);
+		StreamClient &driver = m.add("driver", 1u, "lat=20,seed=6");
+		m.ticks(sim::seconds_to_ticks(tt::latest_initial_delay(lv)) + 300u);
+		REQUIRE(VehicleMatch::alive(driver));
+		const host::PresentedVehicle *parked = m.parked(*driver.frame, "vehicles/m1a2/m1abrams");
+		REQUIRE(parked != nullptr);
+		const uint16_t spawner = parked->spawner;
+		const host::LevelVehicleKind &kind = lv.kinds[lv.spawners[spawner].kind];
+		const std::optional<sim::Vec3> beside = m.beside(parked->com_position, kind.entry_radius);
+		REQUIRE(beside.has_value());
+		net::DebugRequest teleport;
+		teleport.kind = net::DebugKind::Teleport;
+		teleport.id = 1;
+		teleport.position = *beside;
+		driver.loop.send_debug(teleport);
+		const uint8_t slot = driver.frame->stats.slot;
+		m.ticks(30);
+		REQUIRE(m.board(driver, spawner, slot));
+		m.ticks(30);
+		const std::optional<net::OwnSeatWeapon> before = m.server.own_seat_weapon(slot);
+		REQUIRE(before.has_value());
+		REQUIRE(before->weapon < kind.armament->weapons.size());
+		CHECK(sim::vehicles::weapon_in_stance(kind.armament->weapons[before->weapon], 0));
+		for (uint32_t t = 0; t < 30; ++t) {
+			driver.input.held_buttons = t < 15 ? sim::vehicles::seat_buttons::kSwitchWeapon : 0u;
+			m.tick();
+		}
+		m.ticks(20);
+		const std::optional<net::OwnSeatWeapon> after = m.server.own_seat_weapon(slot);
+		REQUIRE(after.has_value());
+		REQUIRE(after->weapon < kind.armament->weapons.size());
+		CHECK(after->weapon != before->weapon);
+		CHECK(sim::vehicles::weapon_in_stance(kind.armament->weapons[after->weapon], 1));
+		const uint64_t shots_before = m.server.stats().vehicle_shots;
+		for (uint32_t t = 0; t < 40; ++t) {
+			driver.input.held_buttons = sim::buttons::kFire;
+			m.tick();
+		}
+		driver.input.held_buttons = 0;
+		m.ticks(10);
+		const uint64_t fired = m.server.stats().vehicle_shots - shots_before;
+		std::printf("host.vehicles.gunnery: M1A2 seat weapon %u (%s) -> %u (%s) on the switch key; fire fired %llu "
+					"shots\n",
+				unsigned(before->weapon), kind.armament->weapons[before->weapon].firing.c_str(),
+				unsigned(after->weapon), kind.armament->weapons[after->weapon].firing.c_str(),
+				(unsigned long long)fired);
+		CHECK(fired >= 1u);
+		m.close();
+	}
+
 	TEST_CASE("vehicles: a client fires an M1A2's cannon on MP_007 ConquestSmall0; a second client presents the shot, "
 			  "the shell in flight and where it ends, and the gunner's own client presents the shot too") {
 		tt::TdmLevel *level = tt::load_conquest_level_once();

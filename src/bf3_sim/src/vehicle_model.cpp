@@ -127,6 +127,7 @@ uint64_t digest_of(const VehicleModel &p_m) {
 					l.boost.reverse_strength, l.boost.crawl_strength, l.boost.acceleration_scale }) {
 		d.add(f);
 	}
+	d.add(l.boost_toggle);
 	d.add(l.rpm_points);
 	d.add(l.torque_points);
 	d.add(l.track_forward_speed_limit);

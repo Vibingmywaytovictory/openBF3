@@ -130,9 +130,10 @@ EllipseForces friction_ellipse(float p_longitudinal, float p_lateral, float p_lo
 
 float clamp_slip(float p_slip);
 
-// SOURCE: notes R9-G1-boost C 1 and D (strength threshold 1.0; both times floored at 0.01 s).
+// SOURCE: notes R9-G1-boost C 1 and D (strength threshold 1.0; both times floored at 0.01 s); C 3 (toggle threshold).
 inline constexpr float kBoostStrengthThreshold = 1.0f;
 inline constexpr double kBoostTimeFloor = 0.01;
+inline constexpr float kBoostToggleThreshold = 0.95f;
 
 struct BoostRule {
 	float dissipation_time = 0;
@@ -154,6 +155,16 @@ struct BoostStep {
 BoostStep boost_engine_step(
 		const BoostRule &p_rule, float p_tank, bool p_bit, float p_throttle, bool p_reverse_pedals, float p_dt);
 
-float boost_loss_strength(const BoostRule &p_rule, bool p_bit, float p_forward_speed);
+struct BoostDecision {
+	bool boost_bit = false;
+	bool crawl_bit = false;
+	bool latch = false;
+};
+
+BoostDecision boost_decision(const BoostRule &p_rule, bool p_toggle, bool p_latch, bool p_sprint_active,
+		bool p_crawl_active, bool p_sprint_pressed, bool p_crawl_pressed, float p_throttle, float p_brake,
+		bool p_tank_empty);
+
+float boost_loss_strength(const BoostRule &p_rule, bool p_boost_bit, bool p_crawl_bit, float p_forward_speed);
 
 }

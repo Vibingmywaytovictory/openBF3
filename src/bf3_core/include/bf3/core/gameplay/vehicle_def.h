@@ -139,6 +139,9 @@ struct VehicleRadarSweepDef {
 	float radius = 0;
 	float interval = 0;
 	float speed_threshold = 0;
+	bool sweep_for_mines = false;
+	float mine_radius = 0;
+	float mine_interval = 0;
 };
 
 struct VehicleCameraTurretSwitch {

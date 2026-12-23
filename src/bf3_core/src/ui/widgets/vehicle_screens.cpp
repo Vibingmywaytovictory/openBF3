@@ -27,6 +27,10 @@ constexpr std::string_view kWeaponCompCategory = "ui/uicomponents/uiweaponcomp";
 constexpr int32_t kActiveWeaponIsReloadingKey = int32_t(0x8a21ce13u);
 constexpr int32_t kHeatKey = int32_t(0xf35e738eu);
 constexpr int32_t kAmmoKey = int32_t(0x8d4b17b6u);
+// SOURCE: notes R12-U-hud A4 (the SOFLAM screen's AZIMUTH, RANGE and ELEVATION texts from UIWeaponComp).
+constexpr int32_t kAzimuthKey = int32_t(0x8f212c67u);
+constexpr int32_t kRangeKey = int32_t(0xb971d782u);
+constexpr int32_t kElevationKey = int32_t(0xafb97093u);
 // SOURCE: notes R5-UI2 B3 (elevation = weapon pitch - hull pitch + 90; primary at precision 0, secondary truncated).
 constexpr float kWeaponPitchOffset = 90.0f;
 
@@ -41,7 +45,7 @@ public:
 	void attach(const HudWidgetNode &p_node) {
 		sources_.clear();
 		for (const HudDataSource &s : p_node.sources) {
-			if (!s.category.empty()) {
+			if (!s.category.empty() || !s.static_text.empty()) {
 				sources_.push_back(s);
 			}
 		}
@@ -49,7 +53,11 @@ public:
 
 	void bind(const HudModel &p_model, const HudClientState &p_client, HudData &r_out) const {
 		for (const HudDataSource &s : sources_) {
-			if (std::optional<As2Value> v = hud_vehicle_source(p_model, p_client, s)) {
+			if (!s.static_text.empty()) {
+				const std::string text = p_client.translate ? p_client.translate(s.static_text).value_or(s.static_text)
+															: s.static_text;
+				r_out.push_back({ s.name, As2Value::of(text), s.on_initialize });
+			} else if (std::optional<As2Value> v = hud_vehicle_source(p_model, p_client, s)) {
 				r_out.push_back({ s.name, std::move(*v), s.on_initialize });
 			} else if (p_client.flow_data) {
 				if (std::optional<std::string> f = p_client.flow_data(s.category, s.key)) {
@@ -1020,7 +1028,20 @@ namespace {
 // weapon of his entry; tank and IFV screens bind Reloading and Heat, helicopter and MFD screens Ammo too, A).
 // STAND-IN: the list is the stance-0 weapons, where the note presumes the active stance's. Settle: the list filter.
 std::optional<As2Value> hud_seat_weapon_source(const HudVehicle &p_vehicle, int32_t p_key) {
-	if (!p_vehicle.in_vehicle || !p_vehicle.seat_weapon) {
+	if (!p_vehicle.in_vehicle) {
+		return std::nullopt;
+	}
+	switch (p_key) {
+		case kAzimuthKey:
+			return As2Value::of(fixed(double(std::trunc(double(p_vehicle.seat_weapon_azimuth_deg))), 0));
+		case kRangeKey:
+			return As2Value::of(fixed(double(std::trunc(double(p_vehicle.seat_weapon_range_m))), 0));
+		case kElevationKey:
+			return As2Value::of(fixed(double(std::trunc(double(p_vehicle.seat_weapon_elevation_deg))), 0));
+		default:
+			break;
+	}
+	if (!p_vehicle.seat_weapon) {
 		return std::nullopt;
 	}
 	switch (p_key) {

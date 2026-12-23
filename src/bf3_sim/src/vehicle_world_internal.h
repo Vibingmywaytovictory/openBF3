@@ -131,6 +131,7 @@ struct VehicleWorld::Impl {
 		bool hold = true;
 		bool started = false;
 		bool boost_bit = false;
+		bool crawl_bit = false;
 		bool reversed = false;
 		float physics_throttle = 0;
 	};
@@ -145,6 +146,8 @@ struct VehicleWorld::Impl {
 		std::vector<JPH::WheelSettingsWV *> wheel_settings;
 		float jolt_grip = 1;
 		LandTick tick;
+		bool boost_was_held = false;
+		bool crawl_was_held = false;
 	};
 	std::vector<Vehicle> vehicles;
 	std::vector<VehicleContacts> contacts;

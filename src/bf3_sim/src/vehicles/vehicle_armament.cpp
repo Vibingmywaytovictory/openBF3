@@ -257,4 +257,20 @@ bool weapon_in_stance(const ArmamentWeapon &p_weapon, uint8_t p_stance) {
 	return p_stance < 8 && (p_weapon.stance_mask & (1u << p_stance)) != 0;
 }
 
+uint8_t next_vehicle_stance(const VehicleArmament &p_armament, uint8_t p_seat, uint8_t p_current, uint8_t p_count) {
+	if (p_count <= 1) {
+		return 0;
+	}
+	const uint8_t current = p_current < p_count ? p_current : 0;
+	for (uint8_t step = 1; step < p_count; ++step) {
+		const uint8_t candidate = uint8_t((uint32_t(current) + step) % p_count);
+		for (const ArmamentWeapon &w : p_armament.weapons) {
+			if (w.seat == int8_t(p_seat) && weapon_in_stance(w, candidate)) {
+				return candidate;
+			}
+		}
+	}
+	return current;
+}
+
 }

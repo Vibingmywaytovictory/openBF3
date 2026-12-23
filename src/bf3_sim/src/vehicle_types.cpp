@@ -56,7 +56,8 @@ bool visit_fields(State &p_state, const Visit &p_visit) {
 			!p_visit(std::string("driver.stuck_seconds"), &d.stuck_seconds, sizeof(d.stuck_seconds)) ||
 			!p_visit(std::string("driver.boost_tank"), &d.boost_tank, sizeof(d.boost_tank)) ||
 			!p_visit(std::string("driver.boost_input"), &d.boost_input, sizeof(d.boost_input)) ||
-			!p_visit(std::string("driver.boosting"), &d.boosting, sizeof(d.boosting))) {
+			!p_visit(std::string("driver.boosting"), &d.boosting, sizeof(d.boosting)) ||
+			!p_visit(std::string("driver.boost_latch"), &d.boost_latch, sizeof(d.boost_latch))) {
 		return false;
 	}
 	const size_t wheels = p_state.wheel_count < kMaxVehicleWheels ? p_state.wheel_count : kMaxVehicleWheels;

@@ -120,7 +120,7 @@ const core::gameplay::VehicleCameraDef *first_person_camera(const host::LevelVeh
 
 float first_person_fov(const host::LevelVehicleKind &p_kind, uint8_t p_seat) {
 	const core::gameplay::VehicleCameraDef *c = first_person_camera(p_kind, p_seat);
-	return c != nullptr ? c->regular_field_of_view : 0.0f;
+	return c != nullptr ? c->field_of_view : 0.0f;
 }
 
 bool fades(const host::LevelVehicleKind &p_kind, uint8_t p_seat) {
@@ -458,8 +458,25 @@ bool VehicleDriveRun::guns(Bf3LevelSession &r_session, const VehicleDriveInputs 
 			row("ifv_enter", seat->seat == 0,
 					fmt("seat %u of spawner %u", unsigned(seat->seat), unsigned(seat->spawner)));
 			gun_seat_ = 0;
+			if (boost_) {
+				mapper.script_hold(InputMapper::VehicleAction::Throttle, true);
+				hold_boost(mapper, true);
+				enter(Phase::GunBoost);
+				return false;
+			}
 			enter(Phase::GunFire);
 			return false;
+		case Phase::GunBoost: {
+			sample_boost(f);
+			if (t_ < kThrottle) {
+				return false;
+			}
+			mapper.script_hold(InputMapper::VehicleAction::Throttle, false);
+			boost_row(p_in, f, std::string(name) + "_boost");
+			hold_boost(mapper, false);
+			enter(Phase::GunFire);
+			return false;
+		}
 		case Phase::GunFire:
 			if (!seat || seat->spawner != spawner_ || seat->seat != gun_seat_) {
 				return t_ > kSeatTimeout
@@ -666,15 +683,15 @@ bool VehicleDriveRun::commander(Bf3LevelSession &r_session, const VehicleDriveIn
 			}
 			row("commander_seat",
 					camera != nullptr && camera->first_person && off_turret >= 0.0f &&
-							off_turret < kCameraRideTolerance && std::fabs(fov - camera->regular_field_of_view) < 0.01f,
+							off_turret < kCameraRideTolerance && std::fabs(fov - camera->field_of_view) < 0.01f,
 					fmt("seat %u of spawner %u; its camera %d first person %s on turret %d, the view %.3f m from its "
-						"place on the drawn turret, FOV %.2f deg, the camera's RegularView %.1f deg (FieldOfView "
+						"place on the drawn turret, FOV %.2f deg, the camera's FieldOfView %.1f deg (RegularView "
 						"%.1f)",
 							unsigned(seat->seat + 1u), unsigned(spawner_), camera != nullptr ? camera->hud_camera : -1,
 							camera != nullptr && camera->first_person ? "yes" : "no",
 							camera != nullptr ? camera->turret : -1, double(off_turret), double(fov),
-							camera != nullptr ? double(camera->regular_field_of_view) : 0.0,
-							camera != nullptr ? double(camera->field_of_view) : 0.0));
+							camera != nullptr ? double(camera->field_of_view) : 0.0,
+							camera != nullptr ? double(camera->regular_field_of_view) : 0.0));
 			vehicle_screen_row(p_in, "commander", "/soflamscreen");
 			const std::vector<bool> shown = citv_parts_shown(p_in);
 			row("commander_citv_shown", !shown.empty() && count(shown, false) == 0,
@@ -760,7 +777,7 @@ const char *VehicleDriveRun::jeep() const {
 
 void VehicleDriveRun::hold_boost(InputMapper &r_mapper, bool p_held) {
 	if (boost_) {
-		r_mapper.script_hold(InputAction::Sprint, p_held);
+		r_mapper.script_hold(InputMapper::VehicleAction::Boost, p_held);
 		boost_frames_ = boost_seen_ = 0;
 	}
 }
@@ -1407,6 +1424,7 @@ bool VehicleDriveRun::step(Bf3LevelSession &r_session, const VehicleDriveInputs 
 		case Phase::GunPick:
 		case Phase::GunWalk:
 		case Phase::GunEnter:
+		case Phase::GunBoost:
 		case Phase::GunFire:
 		case Phase::GunFired:
 		case Phase::GunSeat:

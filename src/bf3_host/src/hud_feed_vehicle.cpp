@@ -90,12 +90,34 @@ void fill_vehicle_views(const HudFeedInput &p_input, const PresentedVehicle &p_v
 		r_out.weapon_item =
 				weapon >= 0 && size_t(weapon) < p_kind.weapons.size() ? p_kind.weapons[size_t(weapon)].item_hash : 0u;
 	}
-	if (!r_out.weapon_orientations || p_kind.armament == nullptr) {
+	if (p_kind.armament == nullptr) {
 		return;
 	}
 	sim::vehicles::ArmamentState state{};
 	for (size_t k = 0; k < angles && k < state.bodies.size(); ++k) {
 		state.bodies[k].angle = std::isfinite(turret_angles[k]) ? turret_angles[k] : 0.0f;
+	}
+	// INFERRED: the SOFLAM screen's azimuth / range / elevation keys (notes R12-U-hud A4; their formulae are NOT FOUND,
+	// R16-GD-soflam) as the seat weapon's world yaw, pitch and locking RayLength. Settle: a note on those key values.
+	for (size_t w = 0; w < p_kind.armament->weapons.size(); ++w) {
+		const sim::vehicles::ArmamentWeapon &aw = p_kind.armament->weapons[w];
+		if (aw.seat != int(p_seat)) {
+			continue;
+		}
+		const core::Transform world = sim::vehicles::weapon_world(*p_kind.armament, state, hull, w);
+		float azimuth = forward_yaw_deg(world.forward);
+		if (azimuth < 0.0f) {
+			azimuth += 360.0f;
+		}
+		r_out.seat_weapon_azimuth_deg = azimuth;
+		r_out.seat_weapon_elevation_deg = pitch_deg(world.forward);
+		if (aw.source < p_kind.weapons.size() && p_kind.weapons[aw.source].painter.present) {
+			r_out.seat_weapon_range_m = p_kind.weapons[aw.source].painter.primary.ray_length;
+		}
+		break;
+	}
+	if (!r_out.weapon_orientations) {
+		return;
 	}
 	// INFERRED: the pitch angles take the first WCPrimary and WCSecondary of all the vehicle's weapons.
 	// Settle: a note on which weapons UIVehicleComp's weapon pitch angles read.

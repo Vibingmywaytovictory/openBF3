@@ -1854,12 +1854,31 @@ TEST_SUITE("ui-hud-screen") {
 		CHECK(shown(third, cross) == Names{ "Vehicle_3p" });
 		Screen soflam = open("ui/flow/screen/vehicle/soflamscreen");
 		CHECK_MESSAGE(shown(soflam, cross) == Names{ "SOFLAM" }, "R12-U-hud A4: the M1A2 commander's SOFLAM screen");
+		CHECK(soflam.at("instance1.TextField_01.VehicleTankHudText.txtDisplay").text ==
+				sid("ID_H_VEHICLE_AZIMUTH_SHORT"));
+		CHECK(soflam.at("instance1.TextField_02.VehicleTankHudText.txtDisplay").text ==
+				sid("ID_H_VEHICLE_RANGE_SHORT"));
+		CHECK(soflam.at("instance1.TextField_03.VehicleTankHudText.txtDisplay").text ==
+				sid("ID_H_VEHICLE_ELEVEVATION_SHORT"));
+		v.seat_weapon_azimuth_deg = 123.4f;
+		v.seat_weapon_range_m = 456.7f;
+		v.seat_weapon_elevation_deg = -12.3f;
+		soflam.hud->refresh(m);
+		CHECK(soflam.at("instance1.TextField_04.VehicleTankHudNumbers.txtDisplay").text == "123");
+		CHECK(soflam.at("instance1.TextField_05.VehicleTankHudNumbers.txtDisplay").text == "456");
+		CHECK(soflam.at("instance1.TextField_06.VehicleTankHudNumbers.txtDisplay").text == "-12");
+		CHECK(seat_source(int32_t(0x8f212c67u)) == As2Value::of(std::string("123")));
+		CHECK(seat_source(int32_t(0xb971d782u)) == As2Value::of(std::string("456")));
+		CHECK(seat_source(int32_t(0xafb97093u)) == As2Value::of(std::string("-12")));
+		v.seat_weapon_azimuth_deg = 0.0f;
+		v.seat_weapon_range_m = 0.0f;
+		v.seat_weapon_elevation_deg = 0.0f;
 		Screen dot = open("ui/flow/screen/weapon/crosshairdot");
 		Screen hits = open("ui/flow/screen/vehicle/vehiclesimplehitindicator");
 		row("vehicle_screens",
 				"defaulttankscreen hull 10 deg, gunner -35 deg, 36 km/h, 95 deg, WARN blinking at 60 %, " +
 						sid("ID_P_VWNAME_M1A2CANNON") + " on AFPSDS_T, 3X zoomed; gunner arrow at 80 deg from " +
-						std::to_string(start_y));
+						std::to_string(start_y) + "; SOFLAM labels and values 123 / 456 / -12");
 	}
 
 	TEST_CASE("hud screen: SquadList") {

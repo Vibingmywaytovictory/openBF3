@@ -82,6 +82,7 @@ core::Status VehicleGunnery::configure(const LevelVehicles &p_level,
 
 void VehicleGunnery::reset(size_t p_vehicles) {
 	mounts_.assign(p_vehicles, {});
+	seat_states_.assign(p_vehicles, {});
 	interval_shots_.clear();
 	if (table_ != nullptr) {
 		projectiles_ = std::make_unique<sw::ProjectileWorld>(table_);
@@ -92,6 +93,9 @@ void VehicleGunnery::spawned(size_t p_vehicle) {
 	if (p_vehicle < mounts_.size()) {
 		mounts_[p_vehicle] = {};
 	}
+	if (p_vehicle < seat_states_.size()) {
+		seat_states_[p_vehicle] = {};
+	}
 }
 
 void VehicleGunnery::fire(sim::Tick p_tick, size_t p_vehicle, const LevelVehicleKind &p_kind,
@@ -101,6 +105,20 @@ void VehicleGunnery::fire(sim::Tick p_tick, size_t p_vehicle, const LevelVehicle
 		return;
 	}
 	const sim::vehicles::VehicleArmament &a = *p_kind.armament;
+	for (size_t seat = 0; seat < p_kind.seat_defs.size() && seat < sim::vehicles::kMaxArmamentSeats; ++seat) {
+		SeatState &st = seat_states_[p_vehicle][seat];
+		const uint8_t occupant = seat < p_occupants.size() ? p_occupants[seat] : uint8_t(0xFF);
+		if (occupant != st.occupant) {
+			st = SeatState{ occupant, 0, false };
+		}
+		const bool sw = occupant != 0xFF && seat < p_commands.size() &&
+				(p_commands[seat].buttons & sim::vehicles::seat_buttons::kSwitchWeapon) != 0;
+		if (sw && !st.switch_was) {
+			const uint8_t count = seat < a.seat_stances.size() ? a.seat_stances[seat] : uint8_t(1);
+			st.stance = sim::vehicles::next_vehicle_stance(a, uint8_t(seat), st.stance, count);
+		}
+		st.switch_was = sw;
+	}
 	for (size_t w = 0; w < a.weapons.size() && w < sim::vehicles::kMaxArmamentWeapons && w < p_kind.weapon_defs.size();
 			++w) {
 		const sim::vehicles::ArmamentWeapon &weapon = a.weapons[w];
@@ -113,11 +131,12 @@ void VehicleGunnery::fire(sim::Tick p_tick, size_t p_vehicle, const LevelVehicle
 		if (def < heat_rules_.size()) {
 			sim::vehicles::overheat_tick(mount.heat, heat_rules_[def], sim::kTickSeconds);
 		}
-		// STAND-IN: only a seat's stance-0 weapons fire, EIAFire ones on the fire button, EIAFireCountermeasure ones on
-		// the countermeasure button. Settle: the seat's weapon switching data and each FireInputAction's key.
+		// INFERRED: only the seat's current stance fires; the switch key is taken as EIASwitchPrimaryInventory.
+		// Settle: notes R3-G2 D5 (the stance-change trigger was not traced).
 		// SOURCE: notes R12-U-seat B3, R3-G2 D2 (a weapon whose FireInputAction is not EIAFire does not fire on it).
+		const uint8_t stance = seat < sim::vehicles::kMaxArmamentSeats ? seat_states_[p_vehicle][seat].stance : 0;
 		if (def == kNoVehicleWeapon || occupant == 0xFF || seat >= p_commands.size() ||
-				!(weapon.on_fire || weapon.on_countermeasure) || !sim::vehicles::weapon_in_stance(weapon, 0)) {
+				!(weapon.on_fire || weapon.on_countermeasure) || !sim::vehicles::weapon_in_stance(weapon, stance)) {
 			mount.occupant = 0xFF;
 			continue;
 		}
@@ -251,12 +270,15 @@ std::optional<net::OwnSeatWeapon> VehicleGunnery::seat_weapon(
 		return std::nullopt;
 	}
 	const sim::vehicles::VehicleArmament &a = *p_kind.armament;
+	const uint8_t stance = p_vehicle < seat_states_.size() && p_seat < sim::vehicles::kMaxArmamentSeats
+			? seat_states_[p_vehicle][p_seat].stance
+			: 0;
 	const size_t weapons = std::min({ a.weapons.size(), p_kind.weapon_defs.size(), sim::vehicles::kMaxArmamentWeapons,
 			size_t(net::kMaxSeatWeaponWire) + 1u });
 	for (size_t w = 0; w < weapons; ++w) {
 		const sim::vehicles::ArmamentWeapon &weapon = a.weapons[w];
 		if (weapon.seat != int8_t(p_seat) || p_kind.weapon_defs[w] == kNoVehicleWeapon ||
-				!sim::vehicles::weapon_in_stance(weapon, 0)) {
+				!sim::vehicles::weapon_in_stance(weapon, stance)) {
 			continue;
 		}
 		const Mount &mount = mounts_[p_vehicle][w];

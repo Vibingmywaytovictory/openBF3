@@ -630,14 +630,24 @@ Result<VehicleDef> read_vehicle_def(
 				out.seats[static_cast<size_t>(w.seat)].weapons.push_back(static_cast<int>(out.weapons.size()));
 			}
 			out.weapons.push_back(std::move(w));
-		} else if (node.data.is_a("RadarSweepComponentData") &&
-				boolean(node.data.data(), "SweepForControllables").value_or(false)) {
+		} else if (node.data.is_a("RadarSweepComponentData")) {
+			// SOURCE: notes R12-U-seat A1 and R16-GD-tugs DATA (the controllable sweep and the mine sweep fields; the
+			// mine sweep has no reader found, R16-GD-tugs E).
 			VehicleRadarSweepDef sweep;
 			sweep.seat = seat_index(layout.enclosing(at, Role::Seat));
-			sweep.radius = static_cast<float>(number_or(node.data.data(), "ControllableSweepRadius", 0));
-			sweep.interval = static_cast<float>(number_or(node.data.data(), "ControllableSweepInterval", 0));
-			sweep.speed_threshold = static_cast<float>(number_or(node.data.data(), "ControllableSpeedThreshold", 0));
-			out.radar_sweeps.push_back(sweep);
+			if (boolean(node.data.data(), "SweepForControllables").value_or(false)) {
+				sweep.radius = static_cast<float>(number_or(node.data.data(), "ControllableSweepRadius", 0));
+				sweep.interval = static_cast<float>(number_or(node.data.data(), "ControllableSweepInterval", 0));
+				sweep.speed_threshold = static_cast<float>(number_or(node.data.data(), "ControllableSpeedThreshold", 0));
+			}
+			if (boolean(node.data.data(), "SweepForMines").value_or(false)) {
+				sweep.sweep_for_mines = true;
+				sweep.mine_radius = static_cast<float>(number_or(node.data.data(), "MineSweepRadius", 0));
+				sweep.mine_interval = static_cast<float>(number_or(node.data.data(), "MineSweepInterval", 0));
+			}
+			if (sweep.radius > 0.0f || sweep.sweep_for_mines) {
+				out.radar_sweeps.push_back(sweep);
+			}
 		} else if (node.data.is_a("SpottingTargetComponentData")) {
 			if (out.spotting_target.empty()) {
 				out.spotting_target = scalars(budget, node.data);

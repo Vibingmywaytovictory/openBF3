@@ -36,6 +36,9 @@ struct LevelDatabase;
 struct LevelRadarSweep {
 	int8_t seat = -1;
 	sim::weapons::RadarSweepDef sweep;
+	bool sweep_for_mines = false;
+	float mine_radius = 0;
+	float mine_interval = 0;
 };
 
 struct LevelVehicleKind {

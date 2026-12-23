@@ -174,6 +174,7 @@ struct VehicleDriveDef {
 	std::string physics_asset;
 	float physics_asset_scale = 1;
 	size_t components = 0;
+	bool boost_is_toggle = false;
 };
 
 class UnlockGrants;

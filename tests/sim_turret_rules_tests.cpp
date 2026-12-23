@@ -354,6 +354,14 @@ TEST_SUITE("sim-turret-rules-unit") {
 		CHECK(weapon_in_stance(a.weapons[0], 0));
 		CHECK_FALSE(weapon_in_stance(a.weapons[0], 1));
 		CHECK(a.seat_stances == std::vector<uint8_t>{ 2 });
+		CHECK(next_vehicle_stance(a, 0, 0, 2) == 0);
+		VehicleArmament two = a;
+		two.weapons.push_back(a.weapons[0]);
+		two.weapons.back().stance_mask = uint8_t(1u << 1);
+		CHECK(next_vehicle_stance(two, 0, 0, 2) == 1);
+		CHECK(next_vehicle_stance(two, 0, 1, 2) == 0);
+		CHECK(next_vehicle_stance(two, 0, 0, 1) == 0);
+		CHECK(next_vehicle_stance(two, 1, 0, 2) == 0);
 
 		const bf3::core::Transform hull = hull_transform({ 0.0f, 0.0f, 0.0f, 1.0f }, { 10.0f, 0.0f, 20.0f });
 		ArmamentState s;

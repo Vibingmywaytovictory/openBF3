@@ -236,12 +236,19 @@ core::Result<std::shared_ptr<const LevelVehicles>> load_level_vehicles(const Lev
 			k.interaction_offset = def->interaction_offset;
 			k.item_hash = def->item_hash;
 			for (const core::gameplay::VehicleRadarSweepDef &r : def->radar_sweeps) {
-				if (r.seat < int(k.seats) && std::isfinite(r.radius) && r.radius > 0.0f && std::isfinite(r.interval) &&
-						r.interval > 0.0f && std::isfinite(r.speed_threshold)) {
-					k.radar_sweeps.push_back(LevelRadarSweep{ int8_t(r.seat),
-							sim::weapons::RadarSweepDef{ r.radius, sim::weapons::seconds_to_units(double(r.interval)),
-									r.speed_threshold } });
+				if (r.seat >= int(k.seats) || !std::isfinite(r.radius) || r.radius < 0.0f ||
+						!std::isfinite(r.interval) || r.interval < 0.0f || !std::isfinite(r.speed_threshold) ||
+						!std::isfinite(r.mine_radius) || r.mine_radius < 0.0f ||
+						!std::isfinite(r.mine_interval) || r.mine_interval < 0.0f) {
+					continue;
 				}
+				if (r.radius <= 0.0f && !r.sweep_for_mines) {
+					continue;
+				}
+				k.radar_sweeps.push_back(LevelRadarSweep{ int8_t(r.seat),
+						sim::weapons::RadarSweepDef{ r.radius, sim::weapons::seconds_to_units(double(r.interval)),
+								r.speed_threshold },
+						r.sweep_for_mines, r.mine_radius, r.mine_interval });
 			}
 			if (core::Result<std::optional<sim::spotting::TargetDef>> t =
 							sim::spotting::make_target_def(def->spotting_target)) {

@@ -101,4 +101,8 @@ void step_armament(const VehicleArmament &p_armament, ArmamentState &r_state, co
 
 bool weapon_in_stance(const ArmamentWeapon &p_weapon, uint8_t p_stance);
 
+// SOURCE: notes R3-G2 D5 (the entry's stance index cycles forward with wrap-around, skipping stances not allowed).
+uint8_t next_vehicle_stance(
+		const VehicleArmament &p_armament, uint8_t p_seat, uint8_t p_current, uint8_t p_count);
+
 }

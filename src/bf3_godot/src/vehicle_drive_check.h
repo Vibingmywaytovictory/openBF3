@@ -96,6 +96,7 @@ private:
 		GunPick,
 		GunWalk,
 		GunEnter,
+		GunBoost,
 		GunFire,
 		GunFired,
 		GunSeat,

@@ -86,11 +86,17 @@ private:
 		uint8_t occupant = 0xFF;
 		sim::vehicles::OverheatState heat;
 	};
+	struct SeatState {
+		uint8_t occupant = 0xFF;
+		uint8_t stance = 0;
+		bool switch_was = false;
+	};
 
 	std::shared_ptr<const sim::weapons::WeaponTable> table_;
 	std::unique_ptr<sim::weapons::ProjectileWorld> projectiles_;
 	std::vector<sim::vehicles::OverheatRule> heat_rules_;
 	std::vector<std::array<Mount, sim::vehicles::kMaxArmamentWeapons>> mounts_;
+	std::vector<std::array<SeatState, sim::vehicles::kMaxArmamentSeats>> seat_states_;
 	sim::weapons::ProjectileStepOutput out_;
 	std::vector<sim::weapons::DamageEvent> vehicle_damage_;
 	sim::weapons::WeaponTickOutput tick_out_;

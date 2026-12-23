@@ -2,6 +2,7 @@
 
 #include "bf3/core/ids.h"
 #include "bf3/core/level/level_transform.h"
+#include "bf3/core/ui/key_bindings.h"
 #include "gameplay_read.h"
 
 #include <cmath>
@@ -506,6 +507,13 @@ Result<VehicleDriveDef> read_vehicle_drive_def(
 	reader.walk(*entity, level::LevelTransform::identity(), 0);
 	reader.read_physics(entity->data());
 	reader.out.components = reader.components();
+	// SOURCE: notes R9-G1-boost A and C (InputConfigurationAsset.VehicleBoostIsToggle, false in the Win32 asset).
+	if (const EbxPartition *input = p_db.partition_by_name(core::ui::kInputConfigurationPartition)) {
+		const EbxInstance root = input->primary();
+		if (root.is_a("InputConfigurationAsset")) {
+			reader.out.boost_is_toggle = boolean(root.data(), "VehicleBoostIsToggle").value_or(false);
+		}
+	}
 	if (const Status spent = budget.status(); !spent) {
 		return error_at("vehicle drive " + name, spent.error());
 	}

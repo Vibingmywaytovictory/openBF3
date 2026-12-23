@@ -166,11 +166,14 @@ inline void setup_refresh_data(HudWidgetController &r_ctl, HudWidgetHost &r_host
 }
 
 inline void hud_flow_sources(std::span<const HudDataSource> p_sources, const HudClientState &p_client, HudData &r_out) {
-	if (!p_client.flow_data) {
-		return;
-	}
 	for (const HudDataSource &src : p_sources) {
-		if (src.category.empty()) {
+		if (!src.static_text.empty()) {
+			const std::string text = p_client.translate ? p_client.translate(src.static_text).value_or(src.static_text)
+														: src.static_text;
+			r_out.push_back({ src.name, As2Value::of(text), src.on_initialize });
+			continue;
+		}
+		if (src.category.empty() || !p_client.flow_data) {
 			continue;
 		}
 		if (std::optional<std::string> v = p_client.flow_data(src.category, src.key)) {

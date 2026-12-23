@@ -23,7 +23,8 @@ namespace vehicle_buttons {
 inline constexpr uint8_t kHandbrake = 1u << 0;
 inline constexpr uint8_t kBoost = 1u << 1;
 inline constexpr uint8_t kHorn = 1u << 2;
-inline constexpr uint8_t kWireMask = 0x07u;
+inline constexpr uint8_t kCrawl = 1u << 3;
+inline constexpr uint8_t kWireMask = 0x0Fu;
 }
 
 namespace vehicle_flags {
@@ -129,7 +130,8 @@ struct VehicleDriverState {
 	float boost_tank = 0;
 	uint8_t boost_input = 0;
 	uint8_t boosting = 0;
-	uint8_t boost_reserved[2] = {};
+	uint8_t boost_latch = 0;
+	uint8_t boost_reserved = 0;
 	std::array<VehicleTyreState, kMaxVehicleWheels> tyres{};
 
 	bool operator==(const VehicleDriverState &) const = default;

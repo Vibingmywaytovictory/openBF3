@@ -88,7 +88,7 @@ public:
 	void attach_node(HudWidgetHost &, const HudWidgetNode &p_node) override {
 		sources_.clear();
 		for (const HudDataSource &s : p_node.sources) {
-			if (!s.category.empty()) {
+			if (!s.category.empty() || !s.static_text.empty()) {
 				sources_.push_back(s);
 			}
 		}
@@ -96,7 +96,11 @@ public:
 
 	void bind(const HudModel &p_model, const HudClientState &p_client, HudData &r_out) const override {
 		for (const HudDataSource &s : sources_) {
-			if (std::optional<As2Value> v = text_field_source(p_model, p_client, s)) {
+			if (!s.static_text.empty()) {
+				const std::string text = p_client.translate ? p_client.translate(s.static_text).value_or(s.static_text)
+															: s.static_text;
+				r_out.push_back({ s.name, As2Value::of(text), s.on_initialize });
+			} else if (std::optional<As2Value> v = text_field_source(p_model, p_client, s)) {
 				r_out.push_back({ s.name, std::move(*v), s.on_initialize });
 			}
 		}

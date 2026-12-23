@@ -710,9 +710,9 @@ VehicleSeatView GameVehicles::seat_view(const OwnVehicleSeat &p_seat, uint32_t p
 		alternate = present::VehicleZoomDef{ *c.zoom_field_of_view, c.zoom_fov_transition_time, c.zoom_fade_to_black,
 			c.zoom_fade_out, c.zoom_black, c.zoom_fade_in };
 	}
-	// INFERRED: RegularView is AlternateView's counterpart and both have AllowFieldOfViewScaling off, so the FieldOfView
-	// option is used only where the camera has none. Settle: a note on the vehicle camera's field of view.
-	const float regular = c.regular_field_of_view > 0.0f ? c.regular_field_of_view : p_fov_deg;
+	// SOURCE: notes R12-U-seat A3 (CameraComponentData.FieldOfView 45 is the unzoomed view; AlternateView 20 zooms) and
+	// R16-GD-soflam B (SOFLAM FieldOfView 45, RegularView 50).
+	const float regular = c.field_of_view > 0.0f ? c.field_of_view : p_fov_deg;
 	const present::VehicleZoomView zoomed = zoom_.step(alternate, p_zoom, regular, p_dt);
 	out.fov_deg = zoomed.fov;
 	out.zoomed = zoomed.zoomed;

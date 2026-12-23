@@ -14,7 +14,13 @@ inline constexpr uint32_t kSeatShift = 12;
 inline constexpr uint32_t kSeatMask = 7u << kSeatShift;
 inline constexpr uint32_t kHandbrake = 1u << 15;
 inline constexpr uint32_t kCountermeasure = 1u << 19;
-inline constexpr uint32_t kAll = kSeatMask | kHandbrake | kCountermeasure;
+// SOURCE: notes R9-G1-boost A and B 4 (vehicle map ConceptSprint -> EIASprint, ConceptCrawl -> EIACrawlSpeed).
+inline constexpr uint32_t kBoost = 1u << 20;
+inline constexpr uint32_t kCrawl = 1u << 21;
+// INFERRED: the vehicle map's ConceptSwitchInventoryItem (F, ID_M_LAYOUT_SWITCH_WEAPON) -> EIASwitchPrimaryInventory
+// switches the entry stance; notes R3-G2 D5 did not trace the trigger. Settle: a note on the stance-change input.
+inline constexpr uint32_t kSwitchWeapon = 1u << 22;
+inline constexpr uint32_t kAll = kSeatMask | kHandbrake | kCountermeasure | kBoost | kCrawl | kSwitchWeapon;
 }
 
 inline constexpr uint8_t kSeatKeys = 6;
@@ -54,9 +60,13 @@ constexpr VehicleCommand driver_command(const Command &p_command) {
 	c.brake = 0;
 	c.steer = p_command.move_right;
 	c.buttons = handbrake_held(p_command.buttons) ? vehicle_buttons::kHandbrake : uint8_t(0);
-	// SOURCE: notes R9-G1-boost A (the driver's ConceptSprint key reaches the chassis as EIASprint).
-	if ((p_command.buttons & buttons::kSprint) != 0) {
+	// SOURCE: notes R9-G1-boost A, B 4 and C 2 (the driver's vehicle sprint and crawl keys reach the chassis as
+	// EIASprint and EIACrawlSpeed).
+	if ((p_command.buttons & seat_buttons::kBoost) != 0) {
 		c.buttons |= vehicle_buttons::kBoost;
+	}
+	if ((p_command.buttons & seat_buttons::kCrawl) != 0) {
+		c.buttons |= vehicle_buttons::kCrawl;
 	}
 	c.flags = vehicle_flags::kDriven;
 	return c;

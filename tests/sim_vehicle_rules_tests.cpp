@@ -381,9 +381,32 @@ TEST_SUITE("sim-vehicle-rules-unit") {
 		CHECK(braking.active);
 		CHECK(braking.strength == 1.3f);
 		CHECK(boost_drive_factor(m1a2.acceleration_scale, m1a2.forward_strength) == doctest::Approx(1.18f));
-		CHECK(boost_loss_strength(m1a2, true, 5.0f) == 1.12f);
-		CHECK(boost_loss_strength(BoostRule{ 9999.0f, 1.0f, 1.12f, 1.3f, 0.68f, 1.5f }, true, -0.5f) == 1.3f);
-		CHECK(boost_loss_strength(m1a2, false, 5.0f) == 1.0f);
+		CHECK(boost_loss_strength(m1a2, true, false, 5.0f) == 1.12f);
+		CHECK(boost_loss_strength(BoostRule{ 9999.0f, 1.0f, 1.12f, 1.3f, 0.68f, 1.5f }, true, false, -0.5f) == 1.3f);
+		CHECK(boost_loss_strength(m1a2, false, false, 5.0f) == 1.0f);
+		CHECK(boost_loss_strength(m1a2, false, true, 5.0f) == 0.68f);
+		CHECK(boost_loss_strength(m1a2, true, true, 5.0f) == 1.12f);
+		const BoostDecision crawl = boost_decision(m1a2, false, false, false, true, false, true, 1.0f, 0.0f, false);
+		CHECK(!crawl.boost_bit);
+		CHECK(crawl.crawl_bit);
+		const BoostDecision both = boost_decision(m1a2, false, false, true, true, true, false, 1.0f, 0.0f, false);
+		CHECK(both.boost_bit);
+		CHECK(!both.crawl_bit);
+		const BoostDecision unavailable = boost_decision(BoostRule{ 1.0f, 1.0f, 1.0f, 1.0f, 0.68f, 1.0f }, true, true,
+				true, true, true, false, 1.0f, 0.0f, false);
+		CHECK(!unavailable.boost_bit);
+		CHECK(unavailable.crawl_bit);
+		const BoostRule toggle_rule{ 9999.0f, 1.0f, 1.12f, 1.12f, 0.68f, 1.5f };
+		const BoostDecision latched = boost_decision(toggle_rule, true, false, true, false, true, false, 1.0f, 0.0f, false);
+		CHECK(latched.boost_bit);
+		CHECK(latched.latch);
+		CHECK(boost_decision(toggle_rule, true, true, true, false, false, false, 1.0f, 0.0f, false).boost_bit);
+		CHECK(!boost_decision(toggle_rule, true, true, true, false, false, false, 0.9f, 0.0f, false).latch);
+		CHECK(!boost_decision(toggle_rule, true, true, false, true, false, true, 1.0f, 0.0f, false).latch);
+		CHECK(!boost_decision(toggle_rule, true, true, true, false, false, false, 1.0f, 0.0f, true).latch);
+		CHECK(!boost_decision(toggle_rule, true, false, false, false, false, false, 1.0f, 0.0f, false).latch);
+		CHECK(!boost_decision(toggle_rule, true, false, true, false, true, false, 1.0f, 0.1f, false).latch);
+		CHECK(boost_decision(toggle_rule, true, false, true, false, true, false, 1.0f, 0.0f, true).latch == false);
 	}
 
 	TEST_CASE("sim.vehicles.land_rules: vehicle spawn delay (M-CQ4: initial 15 s then 40 s; modifier 0.5 gives 7.5 s "

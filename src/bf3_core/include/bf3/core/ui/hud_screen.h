@@ -59,6 +59,7 @@ struct HudDataSource {
 	int32_t key = 0;
 	std::string category;
 	std::string category_short_name;
+	std::string static_text;
 	bool on_initialize = true;
 	bool use_direct_access = false;
 };

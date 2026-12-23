@@ -173,11 +173,20 @@ void read_binding(const EbxResolver &p_db, const EbxPartition &p_part, const Ebx
 		return;
 	}
 	if (b->is_a("UITextDataBinding")) {
+		const std::string static_text = text_of(b->get("StaticText"));
 		if (const std::optional<EbxStruct> q = detail::sub(b->data(), "TextData")) {
 			HudDataSource text = source_of(p_db, p_part, *q);
 			if (text.name.empty()) {
 				text.name = "Text";
 			}
+			if (text.category.empty()) {
+				text.static_text = static_text;
+			}
+			r_widget.sources.push_back(std::move(text));
+		} else if (!static_text.empty()) {
+			HudDataSource text;
+			text.name = "Text";
+			text.static_text = static_text;
 			r_widget.sources.push_back(std::move(text));
 		}
 		return;

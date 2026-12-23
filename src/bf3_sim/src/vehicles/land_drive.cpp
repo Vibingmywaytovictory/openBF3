@@ -198,14 +198,20 @@ void land_drive(VehicleWorld::Impl &r_world, VehicleSlot p_slot, const VehicleCo
 	// Settle: a note on the brake key.
 	v.tick = { engine_torque, land_gear_ratio(land, gear), d.throttle_filter, -d.steer_filter,
 		std::max(d.brake_filter, brake_axis), hand_brake ? 1.0f : 0.0f, hold, started };
-	// SOURCE: notes R9-G1-boost A, B and C 2 (EIASprint held, in hold mode, on a vehicle whose engine can boost).
-	// INFERRED: a PC game reads the Win32 input asset, whose VehicleBoostIsToggle is false (C). Settle: a note on which
-	// input asset the game mode picks.
-	v.tick.boost_bit = (p_command.buttons & vehicle_buttons::kBoost) != 0 && vehicles::boost_available(land.boost);
 	v.tick.reversed = swapped;
 	// SOURCE: notes R9-G1-boost B 6 (with AllowNegativeThrottle the throttle is clamp(throttle - brake, -1, 1)).
 	v.tick.physics_throttle = land.allow_negative_throttle ? std::clamp(d.throttle_filter - d.brake_filter, -1.0f, 1.0f)
 														   : d.throttle_filter;
+	const bool sprint_held = (p_command.buttons & vehicle_buttons::kBoost) != 0;
+	const bool crawl_held = (p_command.buttons & vehicle_buttons::kCrawl) != 0;
+	const vehicles::BoostDecision decision = vehicles::boost_decision(land.boost, land.boost_toggle,
+			d.boost_latch != 0, sprint_held, crawl_held, sprint_held && !v.boost_was_held, crawl_held && !v.crawl_was_held,
+			d.throttle_filter, v.tick.brake, d.boost_tank == 0.0f);
+	v.boost_was_held = sprint_held;
+	v.crawl_was_held = crawl_held;
+	v.tick.boost_bit = decision.boost_bit;
+	v.tick.crawl_bit = decision.crawl_bit;
+	d.boost_latch = decision.latch ? 1 : 0;
 	d.boost_input = v.tick.boost_bit ? 1 : 0;
 	// WHY: a sleeping or driverless hull skips the wheel pass, where rule D would find no drain and clear the flag.
 	if (!started || !v.tick.boost_bit || v.tick.physics_throttle == 0.0f) {
@@ -316,7 +322,8 @@ void land_wheel_pass(VehicleWorld::Impl &r_world, VehicleSlot p_slot) {
 			d.boosting = boost.active ? 1 : 0;
 			step.boost_drive = vehicles::boost_drive_factor(m.land.boost.acceleration_scale, boost.strength);
 		}
-		step.loss_strength = vehicles::boost_loss_strength(m.land.boost, v.tick.boost_bit, velocity.Dot(forward_axis));
+		step.loss_strength =
+				vehicles::boost_loss_strength(m.land.boost, v.tick.boost_bit, v.tick.crawl_bit, velocity.Dot(forward_axis));
 		step.dt = dt;
 		step.engine_torque = v.tick.engine_torque;
 		step.gear_ratio = v.tick.gear_ratio;

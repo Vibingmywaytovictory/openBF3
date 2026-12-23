@@ -351,13 +351,45 @@ BoostStep boost_engine_step(
 	return out;
 }
 
-// SOURCE: notes R9-G1-boost E 2 (the bit alone, no tank test; ForwardStrength at a forward speed >= 0).
-// STAND-IN: no crawl key exists, so CrawlStrength never applies (E 2). Settle: build EIACrawlSpeed's key.
-float boost_loss_strength(const BoostRule &p_rule, bool p_bit, float p_forward_speed) {
-	if (!p_bit) {
-		return 1.0f;
+// SOURCE: notes R9-G1-boost C 2, C 3 and B 4 (hold reads EIASprint; the toggle latch unlatches on x < 0.95, a sprint or
+// crawl press or an empty tank, and latches on tank > 0, x >= 0.95 and a sprint press; crawl when boost is not).
+BoostDecision boost_decision(const BoostRule &p_rule, bool p_toggle, bool p_latch, bool p_sprint_active,
+		bool p_crawl_active, bool p_sprint_pressed, bool p_crawl_pressed, float p_throttle, float p_brake,
+		bool p_tank_empty) {
+	BoostDecision out;
+	out.latch = p_latch;
+	if (boost_available(p_rule)) {
+		if (!p_toggle) {
+			out.boost_bit = p_sprint_active;
+		} else {
+			float x = (p_rule.forward_strength > kBoostStrengthThreshold ? p_throttle : 0.0f) - p_brake;
+			if (p_rule.reverse_strength > kBoostStrengthThreshold) {
+				x = std::fabs(x);
+			}
+			if (out.latch) {
+				if (x < kBoostToggleThreshold || p_sprint_pressed || p_crawl_pressed || p_tank_empty) {
+					out.latch = false;
+				}
+			} else if (!p_tank_empty && x >= kBoostToggleThreshold && p_sprint_pressed) {
+				out.latch = true;
+			}
+			out.boost_bit = out.latch;
+		}
 	}
-	return p_forward_speed >= 0.0f ? p_rule.forward_strength : p_rule.reverse_strength;
+	out.crawl_bit = !out.boost_bit && p_crawl_active;
+	return out;
+}
+
+// SOURCE: notes R9-G1-boost E 2 (the bit alone, no tank test; ForwardStrength at a forward speed >= 0; CrawlStrength
+// when the crawl bit is set; boost wins over crawl).
+float boost_loss_strength(const BoostRule &p_rule, bool p_boost_bit, bool p_crawl_bit, float p_forward_speed) {
+	if (p_boost_bit) {
+		return p_forward_speed >= 0.0f ? p_rule.forward_strength : p_rule.reverse_strength;
+	}
+	if (p_crawl_bit) {
+		return p_rule.crawl_strength;
+	}
+	return 1.0f;
 }
 
 }

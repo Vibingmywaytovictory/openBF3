@@ -2948,6 +2948,14 @@ TEST_SUITE("tables-unlocks") {
 			CHECK(scalar_field(spotting, "SpottingFov") == std::optional<double>(5.0));
 			CHECK(scalar_field(spotting, "TimeRequiredToPassiveSpot") == std::optional<double>(2.0));
 			CHECK(scalar_field(spotting, "PassiveSpottingTimeInterval") == std::optional<double>(1.0));
+			REQUIRE(d.radar_sweeps.size() == 1u);
+			CHECK(d.radar_sweeps[0].seat == 2);
+			CHECK(d.radar_sweeps[0].radius == doctest::Approx(25.0f));
+			CHECK(d.radar_sweeps[0].interval == doctest::Approx(1.5f));
+			CHECK(d.radar_sweeps[0].speed_threshold == doctest::Approx(0.1f));
+			CHECK_MESSAGE(d.radar_sweeps[0].sweep_for_mines, "R12-U-seat A1: the proximity scanner's mine sweep data");
+			CHECK(d.radar_sweeps[0].mine_radius == doctest::Approx(25.0f));
+			CHECK(d.radar_sweeps[0].mine_interval == doctest::Approx(0.1f));
 			for (const VehicleCameraDef &camera : d.seats[2].cameras) {
 				std::printf(
 						"unlocks: %s: seat 3 camera %d on turret %d, FieldOfView %.1f, RegularView %.1f, yaw limits "

@@ -6483,16 +6483,22 @@ TEST_SUITE("host-vehicles-unit") {
 		CHECK(host::disabled_command(c, {}) == c);
 	}
 
-	TEST_CASE("vehicles: the driver's sprint key is the boost (R9-G1-boost A), and a disabled tank's EIASprint Scale 0 "
-			  "clears it (F) while the handbrake stays") {
+	TEST_CASE("vehicles: the vehicle sprint and crawl keys are boost and crawl (R9-G1-boost A, B4), the infantry "
+			  "sprint is not; a disabled tank's EIASprint Scale 0 clears boost (F) while the handbrake stays") {
 		sim::Command soldier;
 		soldier.move_forward = 127;
 		soldier.buttons = sim::buttons::kSprint;
-		const sim::VehicleCommand held = sim::vehicles::driver_command(soldier);
-		CHECK(held.buttons == sim::vehicle_buttons::kBoost);
+		CHECK(sim::vehicles::driver_command(soldier).buttons == 0);
+		soldier.buttons = sim::vehicles::seat_buttons::kBoost | sim::vehicles::seat_buttons::kCrawl;
+		const sim::VehicleCommand boosted = sim::vehicles::driver_command(soldier);
+		CHECK(boosted.buttons == (sim::vehicle_buttons::kBoost | sim::vehicle_buttons::kCrawl));
+		soldier.buttons = sim::vehicles::seat_buttons::kCrawl;
+		CHECK(sim::vehicles::driver_command(soldier).buttons == sim::vehicle_buttons::kCrawl);
+		soldier.buttons = sim::vehicles::seat_buttons::kHandbrake;
+		CHECK(sim::vehicles::driver_command(soldier).buttons == sim::vehicle_buttons::kHandbrake);
 		soldier.buttons = 0;
 		CHECK(sim::vehicles::driver_command(soldier).buttons == 0);
-		soldier.buttons = sim::buttons::kSprint | sim::vehicles::seat_buttons::kHandbrake;
+		soldier.buttons = sim::vehicles::seat_buttons::kBoost | sim::vehicles::seat_buttons::kHandbrake;
 		const sim::VehicleCommand both = sim::vehicles::driver_command(soldier);
 		CHECK(both.buttons == (sim::vehicle_buttons::kBoost | sim::vehicle_buttons::kHandbrake));
 		const std::vector<core::gameplay::VehicleInputModifierDef> tank{ { "EIASprint", 0.0f, 0.0f } };
@@ -10978,6 +10984,10 @@ TEST_SUITE("host-vehicles-commander") {
 		REQUIRE_MESSAGE(m1a2->radar_sweeps.size() == 1u, "R12-U-seat A1: the commander entry's proximity scanner");
 		CHECK(m1a2->radar_sweeps[0].seat == 2);
 		CHECK(m1a2->radar_sweeps[0].sweep.radius == doctest::Approx(25.0f));
+		CHECK(m1a2->radar_sweeps[0].sweep.speed_threshold == doctest::Approx(0.1f));
+		CHECK(m1a2->radar_sweeps[0].sweep_for_mines);
+		CHECK(m1a2->radar_sweeps[0].mine_radius == doctest::Approx(25.0f));
+		CHECK(m1a2->radar_sweeps[0].mine_interval == doctest::Approx(0.1f));
 
 		std::unique_ptr<Match> m = start_match(*level, false, 151u, 0, 1);
 		for (const char *name : { "a", "b", "c", "d", "e", "f" }) {

@@ -315,6 +315,11 @@ struct HudVehicle {
 	int32_t seat_weapon_ammo = 0;
 	float seat_weapon_heat = 0.0f;
 	bool seat_weapon_reloading = false;
+	// INFERRED: the SOFLAM screen's UIWeaponComp azimuth, range and elevation keys taken as the seat weapon's aim
+	// (vehicle_screens.cpp); formulae moved here so the HUD feed stays POD. Settle: a note on those key values.
+	float seat_weapon_azimuth_deg = 0.0f;
+	float seat_weapon_elevation_deg = 0.0f;
+	float seat_weapon_range_m = 0.0f;
 };
 
 struct HudTickets {

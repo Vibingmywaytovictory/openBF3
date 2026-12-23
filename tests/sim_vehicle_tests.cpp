@@ -543,7 +543,7 @@ TEST_SUITE("sim-vehicle-unit") {
 		REQUIRE(back->commands.size() == log.commands.size());
 		CHECK(back->commands == log.commands);
 		const char *bad[] = { "", "OBF3VLOG 2\n1 0 0 0 0\n", "OBF3VLOG 1\n1 128 0 0 0\n", "OBF3VLOG 1\n1 0 256 0 0\n", "OBF3VLOG 1\n1 0 0 -128 0\n",
-			"OBF3VLOG 1\n1 0 0 0 8\n", "OBF3VLOG 1\n1 0 0 0 0\n3 0 0 0 0\n", "OBF3VLOG 1\n1 0 0 0\n", "OBF3VLOG 1\n1 0 0 0 0 0\n", "OBF3VLOG 1\nx 0 0 0 0\n" };
+			"OBF3VLOG 1\n1 0 0 0 16\n", "OBF3VLOG 1\n1 0 0 0 0\n3 0 0 0 0\n", "OBF3VLOG 1\n1 0 0 0\n", "OBF3VLOG 1\n1 0 0 0 0 0\n", "OBF3VLOG 1\nx 0 0 0 0\n" };
 		for (const char *b : bad) {
 			CHECK_MESSAGE(!parse_vehicle_command_log(b).ok(), b);
 		}
@@ -2806,6 +2806,87 @@ TEST_SUITE("sim-vehicle-handling") {
 		CHECK(same == plain.size());
 		CHECK(flagged + 1u >= jeep.size());
 		CHECK(vehicles::boost_available(h->growler->land.boost));
+		CHECK_FALSE(h->m1a2->land.boost_toggle);
+	}
+
+	TEST_CASE("sim.vehicle.handling: R9-G1-boost B 4 and E 2: the crawl key slows the M1A2 through CrawlStrength, "
+			  "never boosts, and the boost key wins over the crawl key") {
+		HandlingModels *h = handling_models();
+		if (h == nullptr) {
+			return;
+		}
+		const std::shared_ptr<const StaticWorldShapes> flat = ground_shapes(false);
+		const auto run = [&](uint8_t p_buttons) {
+			std::unique_ptr<VehicleWorld> w = world_at(flat, h->m1a2, placed(0, 0, -300));
+			settle(*w);
+			std::vector<VehicleState> states;
+			for (uint32_t tick = 1; tick <= 15 * kSimHz; ++tick) {
+				VehicleCommand c = command(127, 0, 0, p_buttons);
+				c.flags = vehicle_flags::kDriven;
+				step1(*w, c);
+				states.push_back(w->state(0));
+			}
+			return states;
+		};
+		const auto kmh = [](const VehicleState &p_s) {
+			return std::hypot(p_s.body.linear_velocity[0], p_s.body.linear_velocity[2]) * vehicles::kKmhPerMs;
+		};
+		const std::vector<VehicleState> none = run(0);
+		const std::vector<VehicleState> crawl = run(vehicle_buttons::kCrawl);
+		const std::vector<VehicleState> both = run(vehicle_buttons::kBoost | vehicle_buttons::kCrawl);
+		uint32_t boosted_ticks = 0;
+		for (const VehicleState &s : crawl) {
+			boosted_ticks += s.driver.boosting != 0 ? 1u : 0u;
+		}
+		std::printf("sim.vehicle.handling: M1A2 15 s throttle 1: %.2f km/h plain, %.2f km/h crawl, %.2f km/h "
+					"boost+crawl; crawl boosting on %u ticks\n",
+				double(kmh(none.back())), double(kmh(crawl.back())), double(kmh(both.back())), unsigned(boosted_ticks));
+		CHECK(kmh(crawl.back()) < kmh(none.back()) - 2.0f);
+		CHECK(kmh(none.back()) - kmh(crawl.back()) > 28.0f);
+		CHECK(kmh(crawl.back()) > 8.0f);
+		CHECK(boosted_ticks == 0);
+		CHECK(kmh(both.back()) == doctest::Approx(52.93f).epsilon(0.005f));
+	}
+
+	TEST_CASE("sim.vehicle.handling: the console boost toggle (VehicleBoostIsToggle) latches on a tap, stays "
+			  "latched while the throttle holds and unlatches on a crawl tap") {
+		HandlingModels *h = handling_models();
+		if (h == nullptr) {
+			return;
+		}
+		std::shared_ptr<VehicleModel> model = std::make_shared<VehicleModel>(*h->m1a2);
+		model->land.boost_toggle = true;
+		std::unique_ptr<VehicleWorld> w = world_at(ground_shapes(false), model, placed(0, 0, -300));
+		settle(*w);
+		VehicleCommand throttle = command(127, 0, 0);
+		throttle.flags = vehicle_flags::kDriven;
+		for (uint32_t t = 0; t < kSimHz; ++t) {
+			step1(*w, throttle);
+		}
+		VehicleCommand tap = throttle;
+		tap.buttons = vehicle_buttons::kBoost;
+		step1(*w, tap);
+		const VehicleState latched = w->state(0);
+		for (uint32_t t = 0; t < 30; ++t) {
+			step1(*w, throttle);
+		}
+		const VehicleState held = w->state(0);
+		VehicleCommand crawl = throttle;
+		crawl.buttons = vehicle_buttons::kCrawl;
+		step1(*w, crawl);
+		const VehicleState unlatched = w->state(0);
+		std::printf("sim.vehicle.handling: M1A2 toggle tap: latch %u boost %u; 0.5 s later latch %u boost %u; "
+					"crawl tap: latch %u boost %u crawl input %u\n",
+				unsigned(latched.driver.boost_latch), unsigned(latched.driver.boosting),
+				unsigned(held.driver.boost_latch), unsigned(held.driver.boosting),
+				unsigned(unlatched.driver.boost_latch), unsigned(unlatched.driver.boosting),
+				unsigned(unlatched.driver.boost_input));
+		CHECK(latched.driver.boost_latch == 1);
+		CHECK(latched.driver.boosting == 1);
+		CHECK(held.driver.boost_latch == 1);
+		CHECK(held.driver.boosting == 1);
+		CHECK(unlatched.driver.boost_latch == 0);
+		CHECK(unlatched.driver.boosting == 0);
 	}
 
 	TEST_CASE("sim.vehicle.handling: an M1A2 left boosting by a driver who bails out does not boost when the next "
