@@ -514,6 +514,8 @@ public:
 		start_anim();
 	}
 
+	double get_height() const override { return double(host_->clip("container.txtDisplay").height()) - 2.0; }
+
 private:
 	void set_text(const As2Value &p_message, const As2Value &p_person, const As2Value &p_col) const {
 		const As2Clip text = host_->clip("container.txtDisplay");

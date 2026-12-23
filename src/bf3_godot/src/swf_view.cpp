@@ -318,6 +318,12 @@ uint64_t content_fingerprint(const ui::SwfSceneNode &p_n) {
 	}
 	bf3::core::fnv1a_value(h, p_n.text_size.value_or(-1.0f));
 	bf3::core::fnv1a_value(h, int32_t(p_n.text_align.value_or(0xFF)));
+	bf3::core::fnv1a_value(h, p_n.text_color_ranges.size());
+	for (const ui::SwfTextColorRange &r : p_n.text_color_ranges) {
+		bf3::core::fnv1a_value(h, r.begin);
+		bf3::core::fnv1a_value(h, r.end);
+		bf3::core::fnv1a_value(h, r.color);
+	}
 	return h;
 }
 

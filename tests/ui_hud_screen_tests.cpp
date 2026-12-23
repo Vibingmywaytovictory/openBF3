@@ -814,6 +814,25 @@ TEST_SUITE("ui-hud-screen-unit") {
 		CHECK(comp.messages_added(HudMessageSource::Game) == 2);
 		CHECK(comp.messages_added(HudMessageSource::FailState) == 0);
 		CHECK(comp.logic_rows_dropped() == 1);
+		HudMessageComp queue_comp(d);
+		HudLogicMessageFeed queue_logic{};
+		queue_logic.newest_serial = 3;
+		for (uint32_t serial = 1; serial <= 3; ++serial) {
+			HudLogicMessage &r = queue_logic.rows[serial];
+			r.serial = serial;
+			r.sid_hash = text_hash(lost);
+			r.seconds = 30.0f;
+			r.source = uint8_t(HudMessageSource::Subtitle);
+		}
+		queue_comp.update(m, c, 0.0, &queue_logic);
+		REQUIRE(queue_comp.list(HudMessageSource::Subtitle).size() == 3);
+		CHECK(queue_comp.list(HudMessageSource::Subtitle).at(0).field("RemoveFlag").to_number() == 0.0);
+		queue_comp.update(m, c, 1.0, &queue_logic);
+		CHECK(queue_comp.list(HudMessageSource::Subtitle).at(0).field("RemoveFlag").to_number() == 1.0);
+		CHECK(queue_comp.list(HudMessageSource::Subtitle).at(1).field("RemoveFlag").to_number() == 0.0);
+		CHECK(queue_comp.list(HudMessageSource::Subtitle).at(2).field("RemoveFlag").to_number() == 0.0);
+		queue_comp.update(m, c, 1.1, &queue_logic);
+		CHECK(queue_comp.list(HudMessageSource::Subtitle).size() == 2);
 		CHECK(hud_message_source(-199120560) == HudMessageSource::Subtitle);
 		CHECK(hud_message_source(-1271698547) == HudMessageSource::LogLines);
 		CHECK(hud_message_source(-112118271) == HudMessageSource::Tooltip);
@@ -3340,6 +3359,15 @@ TEST_SUITE("ui-hud-screen") {
 		const std::string sub_disp = sub_row + ".container.txtDisplay";
 		CHECK(subs.at(sub_disp).text == std::string(*lost_text));
 		CHECK(subs.at(sub_disp).text_color_ranges.empty());
+		const auto field_box_height = [&](const std::string &p_path) {
+			WorkBudget field_budget(1u << 20);
+			Result<SwfTextLayout> field_layout = swf_layout_node_text(*r->fonts, subs.at(p_path), field_budget);
+			REQUIRE(field_layout.ok());
+			return double(field_layout->bounds.height());
+		};
+		const double single_height = 27.9375;
+		CHECK(field_box_height(sub_disp) - 2.0 == doctest::Approx(single_height));
+		CHECK(subs.clip(sub_row).y() == doctest::Approx(-single_height));
 		CHECK(frames_until(subs, [&] { return !subs.at(sub_row).playing; }, 30) > 0);
 		CHECK(subs.at(sub_row).frame == subs.label(sub_row, "startAnim") + 3);
 		const auto drive_row = [&](double p_id, std::string_view p_text, std::string_view p_name, double p_color) {
@@ -3358,6 +3386,11 @@ TEST_SUITE("ui-hud-screen") {
 		const std::string row2 = sub_feed + ".messageHolder.message_2";
 		const std::string disp2 = row2 + ".container.txtDisplay";
 		CHECK(subs.at(disp2).text == "Sgt. Cole: Hold the line");
+		CHECK(field_box_height(disp2) - 2.0 == doctest::Approx(single_height));
+		subs.hud->advance(0.4);
+		CHECK(subs.clip(sub_row).y() == doctest::Approx(-2.0 * single_height));
+		CHECK(subs.clip(row2).y() == doctest::Approx(-single_height));
+		CHECK(subs.clip(row2).y() - subs.clip(sub_row).y() == doctest::Approx(single_height));
 		REQUIRE(subs.at(disp2).text_color_ranges.size() == 1);
 		CHECK(subs.at(disp2).text_color_ranges.at(0).begin == 0);
 		CHECK(subs.at(disp2).text_color_ranges.at(0).end == 10);
@@ -3374,12 +3407,41 @@ TEST_SUITE("ui-hud-screen") {
 			CHECK(layout->glyphs[10].color == base_format.color);
 		}
 		drive_row(3.0, "Move up", "Lt. Reyes", 0.0);
-		const std::string disp3 = sub_feed + ".messageHolder.message_3.container.txtDisplay";
+		const std::string row3 = sub_feed + ".messageHolder.message_3";
+		const std::string disp3 = row3 + ".container.txtDisplay";
 		CHECK(subs.at(disp3).text == "Lt. Reyes: Move up");
 		REQUIRE(subs.at(disp3).text_color_ranges.size() == 1);
 		CHECK(subs.at(disp3).text_color_ranges.at(0).begin == 0);
 		CHECK(subs.at(disp3).text_color_ranges.at(0).end == 10);
 		CHECK(subs.at(disp3).text_color_ranges.at(0).color == SwfColor{ 0x1e, 0x91, 0xff, 255 });
+		CHECK(field_box_height(disp3) - 2.0 == doctest::Approx(single_height));
+		subs.hud->advance(0.4);
+		CHECK(subs.clip(sub_row).y() == doctest::Approx(-3.0 * single_height));
+		CHECK(subs.clip(row2).y() == doctest::Approx(-2.0 * single_height));
+		CHECK(subs.clip(row3).y() == doctest::Approx(-single_height));
+		CHECK(subs.clip(row3).y() - subs.clip(row2).y() == doctest::Approx(single_height));
+		drive_row(4.0, "First line\nSecond line", "", 0.0);
+		const std::string row4 = sub_feed + ".messageHolder.message_4";
+		const std::string disp4 = row4 + ".container.txtDisplay";
+		CHECK(subs.at(disp4).text == "First line\nSecond line");
+		const double two_line_height = 50.875;
+		CHECK(field_box_height(disp4) - 2.0 == doctest::Approx(two_line_height));
+		{
+			WorkBudget layout_budget(1u << 20);
+			Result<SwfTextLayout> layout = swf_layout_node_text(*r->fonts, subs.at(disp4), layout_budget);
+			REQUIRE(layout.ok());
+			CHECK(layout->lines.size() == 2);
+		}
+		subs.hud->advance(0.4);
+		CHECK(subs.clip(row4).y() == doctest::Approx(-two_line_height));
+		CHECK(subs.clip(row4).y() - subs.clip(row3).y() == doctest::Approx(single_height));
+		drive_row(5.0, "After the break", "", 0.0);
+		const std::string row5 = sub_feed + ".messageHolder.message_5";
+		const std::string disp5 = row5 + ".container.txtDisplay";
+		CHECK(field_box_height(disp5) - 2.0 == doctest::Approx(single_height));
+		subs.hud->advance(0.4);
+		CHECK(subs.clip(row5).y() == doctest::Approx(-single_height));
+		CHECK(subs.clip(row5).y() - subs.clip(row4).y() == doctest::Approx(two_line_height));
 		subtitle_comp.update(m, sc, 29.9, &subtitle_logic);
 		subs.hud->refresh(m);
 		CHECK(subs.at(sub_row).frame != subs.label(sub_row, "outAnim"));
@@ -3388,11 +3450,12 @@ TEST_SUITE("ui-hud-screen") {
 		CHECK(subs.at(sub_row).frame == subs.label(sub_row, "outAnim"));
 		CHECK(subs.at(sub_row).playing);
 		CHECK(frames_until(subs, [&] { return subs.scene->find_node(sub_row) == nullptr; }, 30) > 0);
-		CHECK(sub_api->rows() == 2);
+		CHECK(sub_api->rows() == 4);
 		row("logic_messages", "UIMessageCompData rows Game 1/5 s, Subtitle 2/5 s, OOB, Log, Tool; FailState no row; Game row "
 						"'YOU LOST' expires at 30 s; hudscreen HudMessage_02 binds Subtitle; SubtitlesMessage draws the Subtitle feed "
-						"row 'YOU LOST', names 'Sgt. Cole: Hold the line' enemy and 'Lt. Reyes: Move up' friendly colored to "
-						"name.length+1, and outAnim removes the expired row");
+						"row 'YOU LOST' at y -27.9375, heights 27.9375 px single-line and 50.875 px two-line, names 'Sgt. Cole: Hold the line' "
+						"enemy and 'Lt. Reyes: Move up' friendly colored to name.length+1, rows stack by height and outAnim removes "
+						"the expired row");
 	}
 
 	TEST_CASE("hud screen: install unchanged") {
