@@ -857,6 +857,64 @@ TEST_SUITE("ai-vehicle") {
 		CHECK(memory.slow_down_target == 7u);
 	}
 
+	TEST_CASE("a car touching a vehicle inside the space radius flips pass statuses 4 and 13 and keeps ignoring a "
+			  "bot-driven collided hull but not a human-driven one") {
+		ai::VehicleObstacle obstacle;
+		obstacle.handle = 1;
+		obstacle.position = { 0.0f, 0.0f, 4.0f };
+		obstacle.radius = 2.5f;
+		obstacle.smallest_radius = 1.5f;
+		const std::array<ai::VehicleObstacle, 1> obstacles{ obstacle };
+		ai::CarSituation s;
+		s.self = 9;
+		s.radius = 2.5f;
+		s.smallest_radius = 1.5f;
+		s.max_speed = 15.0f;
+		s.forward = { 0.0f, 1.0f };
+		s.normal = { 1.0f, 0.0f };
+		s.desired = { 0.0f, 1.0f };
+		s.desired_speed = 20.0f;
+		s.goal = { 0.0f, 100.0f };
+		s.goal_distance = 100.0f;
+		s.space = { 2.9f, 2.8f, 12.0f, 12.0f };
+		s.obstacles = std::span<const ai::VehicleObstacle>(obstacles);
+		ai::VehicleMoveMemory memory;
+		memory.status = 4;
+		ai::CarCommand c = ai::car_action_status(memory, s);
+		CHECK(memory.status == 13);
+		CHECK(c.mode == 1.0f);
+		c = ai::car_action_status(memory, s);
+		CHECK(memory.status == 4);
+		CHECK(c.mode == -1.0f);
+		c = ai::car_action_status(memory, s);
+		CHECK(memory.status == 13);
+		CHECK(c.mode == 1.0f);
+
+		s.space = { 12.0f, 12.0f, 12.0f, 12.0f };
+		obstacle.human_driver = false;
+		s.obstacles = std::span<const ai::VehicleObstacle>(&obstacle, 1);
+		memory = {};
+		memory.status = 0;
+		memory.ignore_obstacles = true;
+		memory.collided = 1;
+		memory.collided_at = obstacle.position;
+		memory.avoid_side = 1;
+		c = ai::car_action_status(memory, s);
+		CHECK(memory.status == 0);
+		CHECK(c.mode == 1.0f);
+		obstacle.human_driver = true;
+		s.obstacles = std::span<const ai::VehicleObstacle>(&obstacle, 1);
+		memory = {};
+		memory.status = 0;
+		memory.ignore_obstacles = true;
+		memory.collided = 1;
+		memory.collided_at = obstacle.position;
+		memory.avoid_side = 1;
+		c = ai::car_action_status(memory, s);
+		CHECK(memory.status == 6);
+		CHECK(c.mode == 1.0f);
+	}
+
 	TEST_CASE("TankControl::turnTowardsDirection: full turn against the angle's sign, the yaw rate it strives for, and "
 			  "low throttle above angle squared x 0.3 m/s, high below") {
 		ai::TankTurn t = ai::tank_turn_towards_direction(0.25f, true, { 0.0f, 0.5f });
