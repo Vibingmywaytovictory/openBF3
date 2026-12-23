@@ -551,6 +551,54 @@ TEST_SUITE("sim-nav-unit") {
 		}
 	}
 
+	TEST_CASE("sim.nav.unit: the input check at the border: a triangle ending within the cooked shape's rounding of it is no difference, "
+			  "one missing 2 mm inside it is") {
+		// SOURCE: MP_007 ConquestLarge0 tile (-1, 2) of version.json build 1776553: two mesh triangles end at this x.
+		constexpr float kOutside = -66.0500031f;
+		const float inside = std::nextafter(kOutside, 0.0f);
+		const std::vector<NavTileKey> tile = { { -1, 0 } };
+		const auto rows = [](float p_x) {
+			std::vector<StaticTriangle> t;
+			add_floor(t, -120, 0, -70, 64, -3.0f);
+			for (int i = 0; i < 200; ++i) {
+				const float y = 0.037f * float(i), z = 1.0f + 0.3f * float(i);
+				StaticTriangle s;
+				s.v = { Vec3{ p_x - 0.11f, y, z }, Vec3{ p_x, y + 0.01f, z + 0.05f }, Vec3{ p_x - 0.09f, y, z + 0.13f } };
+				t.push_back(s);
+			}
+			return t;
+		};
+		const auto input_of = [&](const std::vector<StaticTriangle> &p_t) {
+			core::Result<std::vector<NavTileInput>> in = nav_tile_inputs_triangles(p_t, tile, NavParams(), query_mask::kMovement, 1);
+			REQUIRE(in.ok());
+			return (*in)[0];
+		};
+		const auto check = [](const std::vector<StaticTriangle> &p_t, const NavTileInput &p_in) {
+			core::Result<std::shared_ptr<const StaticWorldShapes>> shapes = build_static_world(std::span<const StaticTriangle>(p_t));
+			REQUIRE(shapes.ok());
+			core::Result<NavInputCheck> chk = nav_check_input_against_world(**shapes, p_in, NavParams());
+			REQUIRE(chk.ok());
+			return *chk;
+		};
+		const std::vector<StaticTriangle> out = rows(kOutside), in = rows(inside), deep = rows(kOutside + 0.002f);
+		const NavTileInput out_input = input_of(out), in_input = input_of(in);
+		CHECK(out_input.layers.empty());
+		CHECK(in_input.layers.size() == 200);
+		const NavInputCheck out_check = check(out, out_input), in_check = check(in, in_input);
+		CHECK(out_check.world_only == 0);
+		CHECK(in_check.matched == 200);
+		CHECK(in_check.nav_only == 0);
+		CHECK(in_check.world_only == 0);
+
+		NavTileInput short_input = input_of(deep);
+		REQUIRE(short_input.layers.size() == 200);
+		short_input.layers.pop_back();
+		short_input.vertices.resize(short_input.layers.size() * 9);
+		const NavInputCheck short_check = check(deep, short_input);
+		CHECK(short_check.matched == 199);
+		CHECK(short_check.world_only == 1);
+	}
+
 	TEST_CASE("sim.nav.unit: the input border: a wall 2.0 m past the tile edge is in the tile's input digest, one 2.2 m past is not") {
 		std::vector<StaticTriangle> base;
 		add_floor(base, 0, 0, 64, 64, 0.0f);
