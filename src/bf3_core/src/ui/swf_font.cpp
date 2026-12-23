@@ -4,6 +4,7 @@
 #include "swf_font_detail.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
 
@@ -12,6 +13,11 @@ namespace bf3::core::ui {
 namespace {
 
 using detail::SwfReader;
+
+// SOURCE: the fontlib movies of version.json build 1776553: 170 glyphs with no outline carry this record in 63 fonts,
+// and only with it read as 18 bytes does every kerning table end on its tag's last byte.
+// INFERRED: a RECT of 33-bit fields whose 5-bit size wrapped to 1. Settle: the exporter that wrote these movies.
+constexpr std::array<uint8_t, 18> kWrappedEmptyBounds = { 0x08, 0, 0, 0, 0xff, 0, 0, 0, 0xff, 0x80, 0, 0, 0, 0xc0, 0, 0, 0, 0 };
 
 Error font_error(const std::string &p_what, size_t p_at) {
 	return make_error("font: " + p_what + " at " + std::to_string(p_at));
@@ -345,6 +351,12 @@ Status read_font_tag(std::span<const uint8_t> p_tag, uint16_t p_tag_code, bool p
 		}
 		for (size_t i = 0; i < count && !r.failed(); ++i) {
 			r.align();
+			const std::span<const uint8_t> rest = p_tag.subspan(r.pos());
+			if (rest.size() >= kWrappedEmptyBounds.size() &&
+					std::equal(kWrappedEmptyBounds.begin(), kWrappedEmptyBounds.end(), rest.begin())) {
+				r.skip(kWrappedEmptyBounds.size());
+				continue;
+			}
 			const unsigned n = r.ub(5);
 			GlyphBounds b;
 			b.x_min = r.sb(n);

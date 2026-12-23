@@ -164,6 +164,24 @@ TEST_SUITE("ui-font-unit") {
 		CHECK(o.trailing_bytes == 0);
 	}
 
+	TEST_CASE("font: the wrapped 33-bit bounds of a glyph with no outline keep the tables after them in place") {
+		Font3 f = synth_font();
+		f.glyphs.insert(f.glyphs.begin() + 1, Glyph{});
+		f.codes.insert(f.codes.begin() + 1, 0x20);
+		f.advances.insert(f.advances.begin() + 1, 6145);
+		f.wrapped_empty_bounds = true;
+		const SwfFontOutlines o = outlines_of(f);
+		REQUIRE(o.bounds.size() == 5);
+		CHECK(o.glyphs[1].contour_ends.empty());
+		CHECK(o.bounds[1].x_max == 0);
+		CHECK(o.bounds[2].x_max == o.bounds[0].x_max);
+		CHECK(o.bounds[2].x_max > 0);
+		REQUIRE(o.kerning.size() == 2);
+		CHECK(o.kerning[0].left == 0x41);
+		CHECK(o.kerning[1].adjust == 300);
+		CHECK(o.trailing_bytes == 0);
+	}
+
 	TEST_CASE("font: TrueType round trip (points, flags, advances, cmap, kern, name, checksums)") {
 		const SwfFontOutlines o = outlines_of(synth_font());
 		TrueTypeStats stats;
