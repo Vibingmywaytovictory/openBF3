@@ -112,18 +112,31 @@ struct RayHit {
 	bool spottable = false;
 	uint8_t slot = 0;
 	uint8_t team = 0;
+	bool vehicle = false;
+	uint16_t vehicle_id = 0;
 };
 
+struct SpotRef {
+	bool vehicle = false;
+	uint16_t id = 0;
+
+	bool operator==(const SpotRef &) const = default;
+};
+
+std::optional<SpotRef> first_enemy_target(std::span<const RayHit> p_hits, uint8_t p_own_team);
 std::optional<uint8_t> first_enemy_hit(std::span<const RayHit> p_hits, uint8_t p_own_team);
 
 struct Candidate {
 	uint8_t slot = 0;
 	float cosine = 0;
+	bool vehicle = false;
+	uint16_t vehicle_id = 0;
 };
 
 class PotentialList {
 public:
 	bool add(uint8_t p_slot, float p_cosine);
+	bool add_vehicle(uint16_t p_vehicle, float p_cosine);
 	void trim_to_nearest_crosshair();
 	std::span<const Candidate> entries() const { return { entries_.data(), count_ }; }
 	bool empty() const { return count_ == 0; }

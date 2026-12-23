@@ -97,6 +97,7 @@ struct NativeHudPaintStats {
 	uint32_t tag_icons = 0;
 	uint32_t tag_leaders = 0;
 	uint32_t tag_names = 0;
+	uint32_t tag_markers = 0;
 	uint32_t paints = 0;
 };
 

@@ -3771,6 +3771,11 @@ void send_spot(Match &r_match, const tdm::ScriptedPeer &p_from, uint8_t p_type, 
 			p_from.peer(), net::kChannelReliable, net::encode_spot_request({ p_type, std::move(p_targets) }));
 }
 
+void send_spot_vehicles(Match &r_match, const tdm::ScriptedPeer &p_from, uint8_t p_type, std::vector<uint16_t> p_vehicles) {
+	r_match.server.on_receive(
+			p_from.peer(), net::kChannelReliable, net::encode_spot_request({ p_type, {}, std::move(p_vehicles) }));
+}
+
 void send_order(Match &r_match, const tdm::ScriptedPeer &p_from, sim::commo::OrderType p_type, uint8_t p_target) {
 	r_match.server.on_receive(p_from.peer(), net::kChannelReliable, net::encode_order_request({ p_type, p_target }));
 }
@@ -9081,7 +9086,7 @@ TEST_SUITE("host-gadgets-sweep-vehicle") {
 			auto frame = std::make_unique<host::PresentationFrame>();
 			recon_client.publish(*frame, true, 0);
 			std::array<host::MinimapVehicle, host::kMaxPresentedVehicles> marks{};
-			const size_t n = host::minimap_enemy_vehicles(*frame, p_viewer_team, double(m->now()), marks);
+			const size_t n = host::minimap_vehicles(*frame, p_viewer_team, double(m->now()), false, false, marks);
 			for (size_t i = 0; i < n; ++i) {
 				if (marks[i].spawner == spawner) {
 					return marks[i];
@@ -9167,16 +9172,44 @@ TEST_SUITE("host-gadgets-sweep-vehicle") {
 		REQUIRE(now.has_value());
 		const std::optional<host::MinimapVehicle> mark = on_minimap(team);
 		REQUIRE_MESSAGE(mark.has_value(), "the recon's minimap draws the Radar-spotted enemy vehicle");
+		CHECK(mark->side == host::MinimapVehicleSide::Enemy);
+		CHECK(mark->minimap);
 		const std::array<float, 2> hull = heading_of(now->body.rotation);
 		const float yaw_error = std::fabs(std::remainder(mark->yaw - std::atan2(hull[0], hull[1]), sim::kTwoPi));
 		std::printf("t-ugs: spawner %u on the recon's minimap %.2f m from the server hull, yaw off by %.3f rad\n",
 				unsigned(spawner), double(horizontal(mark->position, now->body.com_position)), double(yaw_error));
 		CHECK(horizontal(mark->position, now->body.com_position) < 1.0f);
 		CHECK(yaw_error < 0.05f);
-		CHECK_FALSE_MESSAGE(on_minimap(enemy).has_value(), "the driver's own team sees no enemy vehicle");
+		const std::optional<host::MinimapVehicle> own_view = on_minimap(enemy);
+		REQUIRE_MESSAGE(own_view.has_value(), "the driver's own team draws the friendly hull");
+		CHECK(own_view->side == host::MinimapVehicleSide::Friendly);
+		CHECK(own_view->minimap);
+		CHECK(own_view->spotted_kind == 0);
 		forward = 0;
 		REQUIRE(m->until(
 				[&] { return m->server.vehicle_spot_row(spawner).state == sim::spotting::SpotState::None; }, 600));
+		m->ticks(2);
+		CHECK_FALSE(on_minimap(team).has_value());
+		send_spot_vehicles(*m, recon, uint8_t(sim::spotting::SpotType::Active), { spawner });
+		m->ticks(2);
+		REQUIRE(m->server.vehicle_spot_row(spawner).state == sim::spotting::SpotState::Active);
+		CHECK(m->server.vehicle_spot_row(spawner).spotter == rs);
+		const std::optional<host::MinimapVehicle> player_spot = on_minimap(team);
+		REQUIRE_MESSAGE(player_spot.has_value(), "the recon's Active vehicle spot draws the hull on his minimap");
+		CHECK(player_spot->side == host::MinimapVehicleSide::Enemy);
+		CHECK(player_spot->minimap);
+		CHECK(player_spot->spotted_kind >= 1);
+		CHECK(player_spot->spotted_kind <= 3);
+		bool client_row = false;
+		for (const net::SpotStates &s : recon.spot_states) {
+			for (const net::VehicleSpotRow &r : s.vehicles) {
+				client_row = client_row || (r.vehicle == spawner && r.state == sim::spotting::SpotState::Active &&
+												   r.spotter == rs);
+			}
+		}
+		CHECK_MESSAGE(client_row, "the recon's client received the Growler's Active row");
+		REQUIRE(m->until(
+				[&] { return m->server.vehicle_spot_row(spawner).state == sim::spotting::SpotState::None; }, 1800));
 		m->ticks(2);
 		CHECK_FALSE(on_minimap(team).has_value());
 		m->on_out = {};

@@ -140,6 +140,8 @@ struct SharedLevel {
 	std::vector<std::string> tdm_notes;
 	std::shared_ptr<const LevelVehicles> vehicles;
 	std::shared_ptr<const core::gameplay::LevelTrees> trees;
+	bool no_minimap_spotting = false;
+	bool no_3d_spotting = false;
 };
 
 struct SharedLoadOptions {

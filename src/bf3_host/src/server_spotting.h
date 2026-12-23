@@ -49,7 +49,8 @@ public:
 	const sim::spotting::SpottingDef &def() const { return def_; }
 	void reset(size_t p_slot);
 
-	void spot(uint8_t p_spotter, const net::SpotRequest &p_request, std::span<const uint8_t> p_alive);
+	void spot(uint8_t p_spotter, const net::SpotRequest &p_request, std::span<const uint8_t> p_alive,
+			std::span<const uint8_t> p_live = {});
 	void radar(uint8_t p_target, uint8_t p_spotter, std::span<const uint8_t> p_alive);
 	void blast(const SpotBlast &p_blast, std::span<const SpotReached> p_reached, std::span<const uint8_t> p_alive);
 	void radar_vehicle(uint16_t p_vehicle, uint8_t p_spotter, std::span<const uint8_t> p_live);

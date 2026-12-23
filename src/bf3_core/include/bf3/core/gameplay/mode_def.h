@@ -5,6 +5,8 @@
 #include "bf3/core/gameplay/work_budget.h"
 #include "bf3/core/result.h"
 
+class Install;
+
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -108,6 +110,14 @@ struct InterfaceConstantDef {
 	std::string name;
 	std::string value;
 };
+
+struct SyncedBFSettings {
+	bool no_minimap_spotting = false;
+	bool no_3d_spotting = false;
+	bool from_data = false;
+};
+
+Result<SyncedBFSettings> read_synced_bf_settings(const std::shared_ptr<const Install> &p_install, WorkBudget *p_budget = nullptr);
 
 struct ModeDef {
 	std::string level_id;

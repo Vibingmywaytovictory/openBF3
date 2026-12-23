@@ -750,7 +750,8 @@ std::vector<Sample> samples() {
 		dp.added = { { 4, 90, 3, 1, { 12.0f, 60.5f, -8.0f } } };
 		dp.removed = { 2 };
 		out.push_back({ net::MessageType::Deployables, "Deployables", net::encode_deployables(dp) });
-		out.push_back({ net::MessageType::SpotRequest, "SpotRequest", net::encode_spot_request({ 1, { 3, 9, 127 } }) });
+		out.push_back({ net::MessageType::SpotRequest, "SpotRequest", net::encode_spot_request({ 1, { 3, 9, 127 }, { 4, 1023 } }) });
+	out.push_back({ net::MessageType::SpotRequest, "SpotRequest (vehicles)", net::encode_spot_request({ 2, {}, { 700 } }) });
 		out.push_back({ net::MessageType::OrderRequest, "OrderRequest",
 				net::encode_order_request({ bf3::sim::commo::OrderType::RequestHeal, 6 }) });
 		net::SpotStates ss;

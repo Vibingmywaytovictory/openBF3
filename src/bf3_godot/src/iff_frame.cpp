@@ -99,7 +99,7 @@ void IffReveal::reset() {
 }
 
 size_t iff_minimap(std::span<const IffSoldier> p_soldiers, const core::ui::NametagViewer &p_viewer, const IffReveal &p_reveal, double p_now_s,
-		std::span<IffMinimapEntry> r_out, IffMinimapCounts *r_counts) {
+		std::span<IffMinimapEntry> r_out, IffMinimapCounts *r_counts, bool p_no_minimap_spotting) {
 	IffMinimapCounts c;
 	size_t out = 0;
 	for (const IffSoldier &s : p_soldiers) {
@@ -107,7 +107,7 @@ size_t iff_minimap(std::span<const IffSoldier> p_soldiers, const core::ui::Namet
 				p_viewer, s.team, s.squad, s.alive, p_now_s, p_reveal.revealed_until(s.slot));
 		// SOURCE: notes R2-E1 C (a spotted enemy soldier is drawn on foot; a seated one through his vehicle).
 		if (r == core::ui::TagRelation::None && s.alive && !s.seated &&
-				sim::commo::minimap_shows_enemy(s.spot.state, false) &&
+				sim::commo::minimap_shows_enemy(s.spot.state, p_no_minimap_spotting) &&
 				core::ui::tag_relation(p_viewer, s.team, s.squad) == core::ui::TagRelation::Enemy) {
 			r = core::ui::TagRelation::Enemy;
 			++c.spotted_enemies;

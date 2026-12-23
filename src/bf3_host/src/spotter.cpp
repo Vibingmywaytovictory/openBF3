@@ -1,5 +1,9 @@
 #include "bf3/host/spotter.h"
 
+#include "bf3/host/client_session.h"
+#include "bf3/host/level_vehicles.h"
+#include "bf3/sim/vehicles/vehicle_armament.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -43,7 +47,8 @@ sim::commo::Supplies supplies_of(std::span<const uint16_t> p_defs, std::span<con
 
 // SOURCE: notes R-E1 5 (a ray's hits walked in order, at most 5).
 std::vector<sp::RayHit> spot_ray_hits(const sim::Vec3 &p_from, const sim::Vec3 &p_to,
-		std::span<const SpotSubject> p_subjects, uint8_t p_own_slot, const sim::CollisionWorld *p_world) {
+		std::span<const SpotSubject> p_subjects, std::span<const SpotVehicle> p_vehicles, uint8_t p_own_slot,
+		const sim::CollisionWorld *p_world) {
 	float wall = 1.0f;
 	if (p_world != nullptr) {
 		sim::StaticHit hit;
@@ -62,10 +67,88 @@ std::vector<sp::RayHit> spot_ray_hits(const sim::Vec3 &p_from, const sim::Vec3 &
 			hits.push_back({ f, sp::RayHit{ true, s.slot, s.team } });
 		}
 	}
+	for (const SpotVehicle &v : p_vehicles) {
+		if (!v.occupied) {
+			continue;
+		}
+		const sim::Vec3 a = v.hull.inverse().transform_point(p_from);
+		const sim::Vec3 b = v.hull.inverse().transform_point(p_to);
+		const sim::Vec3 d = core::vec::sub(b, a);
+		const sim::Vec3 lo = core::vec::sub(v.box_centre, v.box_half);
+		const sim::Vec3 hi = core::vec::add(v.box_centre, v.box_half);
+		float t0 = 0.0f;
+		float t1 = 1.0f;
+		bool inside = true;
+		for (size_t axis = 0; axis < 3 && inside; ++axis) {
+			if (std::fabs(d[axis]) < 1e-7f) {
+				inside = a[axis] >= lo[axis] && a[axis] <= hi[axis];
+				continue;
+			}
+			float ta = (lo[axis] - a[axis]) / d[axis];
+			float tb = (hi[axis] - a[axis]) / d[axis];
+			if (ta > tb) {
+				std::swap(ta, tb);
+			}
+			t0 = std::max(t0, ta);
+			t1 = std::min(t1, tb);
+			inside = t0 <= t1;
+		}
+		if (inside && t0 <= wall) {
+			hits.push_back({ t0, sp::RayHit{ true, 0, v.team, true, v.spawner } });
+		}
+	}
 	std::sort(hits.begin(), hits.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
 	std::vector<sp::RayHit> out;
 	for (size_t i = 0; i < hits.size() && i < sp::kRayHits; ++i) {
 		out.push_back(hits[i].second);
+	}
+	return out;
+}
+
+std::vector<sp::RayHit> spot_ray_hits(const sim::Vec3 &p_from, const sim::Vec3 &p_to,
+		std::span<const SpotSubject> p_subjects, uint8_t p_own_slot, const sim::CollisionWorld *p_world) {
+	return spot_ray_hits(p_from, p_to, p_subjects, std::span<const SpotVehicle>(), p_own_slot, p_world);
+}
+
+// INFERRED: the vehicle spot centre is VehicleDamageRule's hull box centre in world space; the target component's
+// TargetBoundingBoxCenter is a vec3 the scalar reader drops. Settle: read and compare TargetBoundingBoxCenter.
+size_t client_spot_vehicles(const PresentationFrame &p_frame, uint64_t p_now_ns, const LevelVehicles *p_level,
+		std::span<SpotVehicle> r_out) {
+	if (p_level == nullptr) {
+		return 0;
+	}
+	const double render = present_render_ticks(p_frame, p_now_ns);
+	const size_t n = std::min<size_t>(p_frame.vehicle_count, p_frame.vehicles.size());
+	size_t out = 0;
+	for (size_t i = 0; i < n && out < r_out.size(); ++i) {
+		const PresentedVehicle &v = p_frame.vehicles[i];
+		if (v.spawner >= p_level->spawners.size() || p_level->spawners[v.spawner].kind >= p_level->kinds.size() ||
+				v.team == 0) {
+			continue;
+		}
+		const LevelVehicleKind &kind = p_level->kinds[p_level->spawners[v.spawner].kind];
+		if (!kind.spot_target.has_value()) {
+			continue;
+		}
+		bool occupied = false;
+		const size_t seats = std::min<size_t>(v.seat_count, v.occupants.size());
+		for (size_t s = 0; s < seats; ++s) {
+			occupied = occupied || v.occupants[s] != net::kNoVehicleOccupant;
+		}
+		if (!occupied) {
+			continue;
+		}
+		const PresentedVehiclePose pose = vehicle_pose_at(v, render);
+		const core::Transform hull = sim::vehicles::hull_transform(pose.rotation, pose.com_position);
+		SpotVehicle subject;
+		subject.spawner = v.spawner;
+		subject.team = v.team;
+		subject.occupied = occupied;
+		subject.centre = hull.transform_point(kind.box.centre);
+		subject.box_centre = kind.box.centre;
+		subject.box_half = kind.box.half;
+		subject.hull = hull;
+		r_out[out++] = subject;
 	}
 	return out;
 }
@@ -92,8 +175,14 @@ bool Spotter::blocked(const SpotterInput &p_in) const {
 	if (!def_.one_spotted) {
 		return false;
 	}
-	return std::any_of(p_in.states.begin(), p_in.states.end(),
-			[&](const net::SpotRow &r) { return r.state == sp::SpotState::Active && r.spotter == p_in.own_slot; });
+	const bool soldier = std::any_of(p_in.states.begin(), p_in.states.end(), [&](const net::SpotRow &r) {
+		return r.state == sp::SpotState::Active && r.spotter == p_in.own_slot;
+	});
+	const bool vehicle = std::any_of(p_in.vehicle_states.begin(), p_in.vehicle_states.end(),
+			[&](const net::VehicleSpotRow &r) {
+				return r.state == sp::SpotState::Active && r.spotter == p_in.own_slot;
+			});
+	return soldier || vehicle;
 }
 
 bool Spotter::ready(const SpotterInput &p_in) const {
@@ -134,29 +223,55 @@ void Spotter::collect(const SpotterInput &p_in, bool p_crosshair_ray) {
 		if (cone.size() == sp::kMaxSpotTargets) {
 			break;
 		}
-		// INFERRED: the 1.5 x cone widening is for seated soldiers (notes R-E1 3 leave its class unresolved). Settle: a
-		// note naming the widened class.
+		// SOURCE: notes R2-E1 E and its checker (the 1.5 x cone covers occupied vehicles and seated soldiers).
+		// STAND-IN: the base type and physics property are untraced. Settle: read both vehicle checks.
 		const float fov = def_.fov_deg * (s.seated ? sp::kSeatedConeWidening : 1.0f);
 		if (s.slot != p_in.own_slot && sp::in_spot_cone(p_in.eye, p_in.view, s.centre, fov, def_.distance)) {
 			cone.push_back(&s);
 		}
 	}
+	std::vector<const SpotVehicle *> vehicle_cone;
+	for (const SpotVehicle &v : p_in.vehicles) {
+		if (vehicle_cone.size() == sp::kMaxSpotTargets) {
+			break;
+		}
+		// SOURCE: notes R2-E1 E checker (an unoccupied vehicle is not a spot candidate; occupied vehicles widen).
+		// STAND-IN: the vehicle physics property is untraced and treated as non-empty. Settle: read that property.
+		if (v.occupied && sp::in_spot_cone(p_in.eye, p_in.view, v.centre, def_.fov_deg * sp::kSeatedConeWidening, def_.distance)) {
+			vehicle_cone.push_back(&v);
+		}
+	}
 	const auto take = [&](const std::vector<sp::RayHit> &p_hits) {
-		if (const std::optional<uint8_t> e = sp::first_enemy_hit(p_hits, p_in.own_team)) {
-			for (const SpotSubject &s : p_in.subjects) {
-				if (s.slot == *e) {
-					potential_.add(s.slot, sp::crosshair_cosine(p_in.eye, p_in.view, s.centre));
+		const std::optional<sp::SpotRef> e = sp::first_enemy_target(p_hits, p_in.own_team);
+		if (!e) {
+			return;
+		}
+		if (e->vehicle) {
+			for (const SpotVehicle &v : p_in.vehicles) {
+				if (v.spawner == e->id) {
+					potential_.add_vehicle(v.spawner, sp::crosshair_cosine(p_in.eye, p_in.view, v.centre));
 				}
+			}
+			return;
+		}
+		for (const SpotSubject &s : p_in.subjects) {
+			if (s.slot == e->id) {
+				potential_.add(s.slot, sp::crosshair_cosine(p_in.eye, p_in.view, s.centre));
 			}
 		}
 	};
 	if (p_crosshair_ray) {
 		take(spot_ray_hits(p_in.eye, core::vec::add(p_in.eye, core::vec::scale(p_in.view, def_.distance)),
-				p_in.subjects, p_in.own_slot, p_in.world));
+				p_in.subjects, p_in.vehicles, p_in.own_slot, p_in.world));
 	}
 	for (const SpotSubject *s : cone) {
 		if (s->team != p_in.own_team) {
-			take(spot_ray_hits(p_in.eye, s->centre, p_in.subjects, p_in.own_slot, p_in.world));
+			take(spot_ray_hits(p_in.eye, s->centre, p_in.subjects, p_in.vehicles, p_in.own_slot, p_in.world));
+		}
+	}
+	for (const SpotVehicle *v : vehicle_cone) {
+		if (v->team != p_in.own_team && v->team != 0) {
+			take(spot_ray_hits(p_in.eye, v->centre, p_in.subjects, p_in.vehicles, p_in.own_slot, p_in.world));
 		}
 	}
 }
@@ -197,7 +312,11 @@ SpotterOutput Spotter::update(const SpotterInput &p_in) {
 			net::SpotRequest r;
 			r.type = uint8_t(sp::SpotType::Active);
 			for (const sp::Candidate &c : potential_.entries()) {
-				r.targets.push_back(c.slot);
+				if (c.vehicle) {
+					r.vehicles.push_back(c.vehicle_id);
+				} else {
+					r.targets.push_back(c.slot);
+				}
 			}
 			out.spot = std::move(r);
 		}
@@ -214,7 +333,11 @@ SpotterOutput Spotter::update(const SpotterInput &p_in) {
 			net::SpotRequest r;
 			r.type = uint8_t(sp::SpotType::Passive);
 			for (const sp::Candidate &c : potential_.entries()) {
-				r.targets.push_back(c.slot);
+				if (c.vehicle) {
+					r.vehicles.push_back(c.vehicle_id);
+				} else {
+					r.targets.push_back(c.slot);
+				}
 			}
 			out.spot = std::move(r);
 		}

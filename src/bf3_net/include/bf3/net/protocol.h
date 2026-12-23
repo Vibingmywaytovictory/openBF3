@@ -27,7 +27,7 @@
 
 namespace bf3::net {
 
-inline constexpr uint16_t kProtocolVersion = 28;
+inline constexpr uint16_t kProtocolVersion = 29;
 inline constexpr uint8_t kChannelUnreliable = 0;
 inline constexpr uint8_t kChannelReliable = 1;
 inline constexpr uint8_t kChannelBulk = 2;
@@ -885,6 +885,7 @@ inline constexpr uint8_t kNoOrderTarget = 0xFF;
 struct SpotRequest {
 	uint8_t type = uint8_t(sim::spotting::SpotType::Active);
 	std::vector<uint8_t> targets;
+	std::vector<uint16_t> vehicles;
 };
 
 struct OrderRequest {

@@ -59,6 +59,15 @@ struct NativeMinimapVehicle {
 	std::string_view icon;
 };
 
+struct NativeVehicleMarker {
+	uint16_t spawner = 0;
+	uint8_t spotted_kind = 0;
+	godot::Vector2 anchor;
+	float scale = 1.0f;
+	float alpha = 1.0f;
+	float distance_m = 0.0f;
+};
+
 struct NativeAlert {
 	uint32_t id = 0;
 	uint8_t slot = 0;
@@ -124,6 +133,7 @@ struct NativeTagStats {
 	uint64_t order_tags = 0;
 	uint64_t capture_tags = 0;
 	uint64_t spotted_icons = 0;
+	uint64_t vehicle_markers = 0;
 	uint64_t need_icons = 0;
 	uint64_t orders_received = 0;
 };
@@ -160,6 +170,7 @@ public:
 	const std::vector<NativeTag> &tags() const { return tags_; }
 	const std::vector<IffMinimapEntry> &minimap() const { return minimap_; }
 	const std::vector<NativeMinimapVehicle> &minimap_vehicles() const { return minimap_vehicles_; }
+	const std::vector<NativeVehicleMarker> &vehicle_markers() const { return vehicle_markers_; }
 	float canvas_scale() const { return canvas_scale_; }
 	const NativeTagStats &stats() const { return stats_; }
 
@@ -198,6 +209,7 @@ private:
 	std::vector<NativeTag> tags_;
 	std::vector<IffMinimapEntry> minimap_;
 	std::vector<NativeMinimapVehicle> minimap_vehicles_;
+	std::vector<NativeVehicleMarker> vehicle_markers_;
 	float canvas_scale_ = 1.0f;
 	double summary_at_s_ = -1.0;
 };

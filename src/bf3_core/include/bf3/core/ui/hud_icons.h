@@ -89,6 +89,10 @@ inline size_t hud_icon_frame(const HudIconStateFrames &p_state, double p_seconds
 	return size_t(std::floor(p_seconds * double(p_state.frame_rate))) % p_state.frames.size();
 }
 
+inline float minimap_icon_angle(const HudIconStateFrames *p_state, float p_view_heading, float p_yaw) {
+	return p_state != nullptr && p_state->should_rotate ? p_view_heading - p_yaw : 0.0f;
+}
+
 // SOURCE: the AS2 class fb.Defines (bf3dump swf as2 actionscriptlibrary): UIHudIcon_NeutralFlag 31 .. EnemyBase 35 and
 // UITeamState_FriendlyPicked 3 .. EnemyDropped 6 (the 9 constants below).
 inline constexpr int32_t kUiHudIconNeutralFlag = 31;

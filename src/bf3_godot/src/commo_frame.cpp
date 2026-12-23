@@ -134,6 +134,8 @@ CommoFrameOutput CommoFrame::update(const CommoFrameInput &p_in) {
 	stats_.spotter_fov_deg = spotter.def().fov_deg;
 	std::array<host::SpotSubject, net::kMaxSlots> subjects{};
 	const size_t n = spot_subjects(*f, p_in.now_ns, p_in.gunplay, subjects);
+	std::array<host::SpotVehicle, host::kMaxPresentedVehicles> vehicles{};
+	const size_t nv = host::client_spot_vehicles(*f, p_in.now_ns, p_in.level, vehicles);
 	host::SpotterInput in;
 	in.clock = p_in.now_s;
 	in.dt = p_in.dt;
@@ -147,7 +149,10 @@ CommoFrameOutput CommoFrame::update(const CommoFrameInput &p_in) {
 	in.me.low_ammo = f->spots[p_in.own_slot].low_ammo;
 	in.me.supplies = own_supplies(*f, p_in.gunplay);
 	in.subjects = std::span<const host::SpotSubject>(subjects.data(), n);
+	in.vehicles = std::span<const host::SpotVehicle>(vehicles.data(), nv);
 	in.states = f->spots;
+	in.vehicle_states =
+			std::span<const net::VehicleSpotRow>(f->vehicle_spots.data(), std::min<size_t>(f->vehicle_count, f->vehicle_spots.size()));
 	in.world = p_in.world;
 
 	const bool pressed = p_in.held && !was_held_;

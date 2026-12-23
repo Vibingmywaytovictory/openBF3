@@ -297,3 +297,36 @@ TEST_SUITE("spotting-unit") {
 		CHECK(mate.state == sp::SpotState::Unspottable);
 	}
 }
+
+TEST_SUITE("spotting-vehicles-unit") {
+	TEST_CASE("spotting R2-E1: a vehicle ray hit is a SpotRef target and the first enemy hit decides across soldiers and vehicles") {
+		const std::vector<sp::RayHit> hits{ { true, 0, 2, true, 77 }, { true, 3, 2 } };
+		const std::optional<sp::SpotRef> first = sp::first_enemy_target(hits, 1);
+		REQUIRE(first.has_value());
+		CHECK(first->vehicle);
+		CHECK(first->id == 77);
+		CHECK_FALSE(sp::first_enemy_hit(hits, 1).has_value());
+		const std::vector<sp::RayHit> mate_first{ { true, 0, 1, true, 77 }, { true, 4, 2 } };
+		CHECK(sp::first_enemy_hit(mate_first, 1) == std::optional<uint8_t>(4));
+		const std::optional<sp::SpotRef> second = sp::first_enemy_target(mate_first, 1);
+		REQUIRE(second.has_value());
+		CHECK_FALSE(second->vehicle);
+		CHECK(second->id == 4);
+	}
+
+	TEST_CASE("spotting R2-E1: the potential list holds soldier and vehicle targets, four each, and the one-spotted trim keeps the nearest") {
+		sp::PotentialList list;
+		for (uint8_t i = 0; i < 4; ++i) {
+			CHECK(list.add(i, 0.1f * float(i)));
+			CHECK(list.add_vehicle(uint16_t(100 + i), 0.2f + 0.1f * float(i)));
+		}
+		CHECK_FALSE(list.add(20, 1.0f));
+		CHECK_FALSE(list.add_vehicle(200, 1.0f));
+		CHECK(list.add_vehicle(102, 0.4f));
+		CHECK(list.entries().size() == sp::kMaxSpotTargets);
+		list.trim_to_nearest_crosshair();
+		REQUIRE(list.entries().size() == 1);
+		CHECK(list.entries()[0].vehicle);
+		CHECK(list.entries()[0].vehicle_id == 103);
+	}
+}

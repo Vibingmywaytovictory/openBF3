@@ -223,25 +223,46 @@ bool SpotCooldown::ready(double p_clock, const SpotterDef &p_def) const {
 }
 
 // SOURCE: notes R-E1 5 and its checker (the first spottable hit with a team set and another team, of 5 hits).
-std::optional<uint8_t> first_enemy_hit(std::span<const RayHit> p_hits, uint8_t p_own_team) {
+std::optional<SpotRef> first_enemy_target(std::span<const RayHit> p_hits, uint8_t p_own_team) {
 	for (const RayHit &h : p_hits.first(std::min(p_hits.size(), kRayHits))) {
 		if (h.spottable && h.team != 0 && h.team != p_own_team) {
-			return h.slot;
+			return SpotRef{ h.vehicle, h.vehicle ? h.vehicle_id : uint16_t(h.slot) };
 		}
 	}
 	return std::nullopt;
 }
 
+std::optional<uint8_t> first_enemy_hit(std::span<const RayHit> p_hits, uint8_t p_own_team) {
+	const std::optional<SpotRef> ref = first_enemy_target(p_hits, p_own_team);
+	if (!ref || ref->vehicle) {
+		return std::nullopt;
+	}
+	return uint8_t(ref->id);
+}
+
 bool PotentialList::add(uint8_t p_slot, float p_cosine) {
 	for (size_t i = 0; i < count_; ++i) {
-		if (entries_[i].slot == p_slot) {
+		if (!entries_[i].vehicle && entries_[i].slot == p_slot) {
 			return true;
 		}
 	}
 	if (count_ == entries_.size()) {
 		return false;
 	}
-	entries_[count_++] = Candidate{ p_slot, p_cosine };
+	entries_[count_++] = Candidate{ p_slot, p_cosine, false, 0 };
+	return true;
+}
+
+bool PotentialList::add_vehicle(uint16_t p_vehicle, float p_cosine) {
+	for (size_t i = 0; i < count_; ++i) {
+		if (entries_[i].vehicle && entries_[i].vehicle_id == p_vehicle) {
+			return true;
+		}
+	}
+	if (count_ == entries_.size()) {
+		return false;
+	}
+	entries_[count_++] = Candidate{ 0, p_cosine, true, p_vehicle };
 	return true;
 }
 

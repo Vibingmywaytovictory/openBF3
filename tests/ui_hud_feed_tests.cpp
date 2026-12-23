@@ -5,6 +5,7 @@
 #include "weapons_support.h"
 
 #include "bf3/core/ebx_db.h"
+#include "bf3/core/gameplay/mode_def.h"
 #include "bf3/core/install.h"
 #include "bf3/core/install_reader.h"
 #include "bf3/core/install_snapshot.h"
@@ -337,9 +338,9 @@ TEST_SUITE("ui-hud-feed-unit") {
 		d.on_phase(net::MatchPhase::RoundOver);
 		CHECK_FALSE(d.last_position(2, x, z));
 	}
-	TEST_CASE("minimap vehicles: an enemy hull is drawn when it or its seat-0 driver is Active, Passive or Radar "
-			  "(notes R2-E1 C); never a friendly, team-0, exploded or Unspottable hull, nor for a viewer without a "
-			  "team") {
+	TEST_CASE("minimap vehicles: an enemy hull is drawn when it or its seat-0 driver is Active, Passive or Radar (notes "
+			  "R2-E1 C), and a friendly hull always (INFERRED), never a neutral, exploded, Unspottable or mislabelled "
+			  "enemy hull, nor for a viewer without a team") {
 		namespace spot = bf3::sim::spotting;
 		auto f = std::make_unique<host::PresentationFrame>();
 		const auto hull = [&](uint16_t p_spawner, uint8_t p_team, uint8_t p_driver) {
@@ -372,14 +373,23 @@ TEST_SUITE("ui-hud-feed-unit") {
 		f->vehicle_spots[hidden].state = spot::SpotState::Unspottable;
 		f->vehicle_spots[mislabelled] = net::VehicleSpotRow{ 99, spot::SpotState::Radar };
 		std::array<host::MinimapVehicle, host::kMaxPresentedVehicles> out{};
-		const size_t n = host::minimap_enemy_vehicles(*f, 1, 0.0, out);
-		REQUIRE(n == 2);
+		const size_t n = host::minimap_vehicles(*f, 1, 0.0, false, false, out);
+		REQUIRE(n == 3);
 		CHECK(out[0].spawner == 70);
+		CHECK(out[0].side == host::MinimapVehicleSide::Enemy);
+		CHECK(out[0].minimap);
 		CHECK(out[1].spawner == 71);
 		CHECK(out[1].position[0] == 71.0f);
-		REQUIRE(host::minimap_enemy_vehicles(*f, 2, 0.0, out) == 1);
-		CHECK(out[0].spawner == 72);
-		CHECK(host::minimap_enemy_vehicles(*f, 0, 0.0, out) == 0);
+		CHECK(out[2].spawner == 72);
+		CHECK(out[2].side == host::MinimapVehicleSide::Friendly);
+		CHECK(out[2].minimap);
+		CHECK(out[2].spotted_kind == 0);
+		REQUIRE(host::minimap_vehicles(*f, 2, 0.0, false, false, out) == 5);
+		CHECK(out[0].spawner == 70);
+		CHECK(out[0].side == host::MinimapVehicleSide::Friendly);
+		CHECK(out[1].spawner == 71);
+		CHECK(out[1].side == host::MinimapVehicleSide::Friendly);
+		REQUIRE(host::minimap_vehicles(*f, 0, 0.0, false, false, out) == 0);
 	}
 
 TEST_CASE("static rows from the table and its defs") {
@@ -1038,6 +1048,18 @@ TEST_CASE("crosshair footage: the M16A3 builds of the 18.57 recording through th
 			peak_arm(burst), burst.back().shots - burst.front().shots, kFootageHeavyBurstPeak);
 }
 
+TEST_CASE("SyncedBFSettings: NoMinimapSpotting and No3dSpotting are read from default/settings_win32 and are off") {
+	HudInstall *hi = hud_install();
+	if (hi == nullptr) {
+		return;
+	}
+	bf3::core::Result<gp::SyncedBFSettings> s = gp::read_synced_bf_settings(hi->install);
+	REQUIRE_MESSAGE(s.ok(), (s.ok() ? std::string() : s.error().message));
+	CHECK(s->from_data);
+	CHECK_FALSE(s->no_minimap_spotting);
+	CHECK_FALSE(s->no_3d_spotting);
+}
+
 TEST_CASE("install.unchanged") {
 	HudInstall *hi = hud_install();
 	if (hi == nullptr) {
@@ -1049,4 +1071,84 @@ TEST_CASE("install.unchanged") {
 	CHECK(d.clean());
 }
 
+}
+
+TEST_SUITE("ui-hud-vehicles-unit") {
+	TEST_CASE("minimap vehicles: NoMinimapSpotting hides spotted enemies, No3dSpotting clears the spot kind, the kind "
+			  "is nonzero only for an Active target spotted by the viewer's team (leader 1, else 2, notes R2-E1 D), "
+			  "and friendly hulls ignore spotting (INFERRED)") {
+		namespace spot = bf3::sim::spotting;
+		auto f = std::make_unique<host::PresentationFrame>();
+		f->player_count = 3;
+		f->players[0] = net::PlayerRow{};
+		f->players[0].slot = 5;
+		f->players[0].team = 1;
+		f->players[1] = net::PlayerRow{};
+		f->players[1].slot = 6;
+		f->players[1].team = 1;
+		f->players[1].leader = true;
+		f->players[2] = net::PlayerRow{};
+		f->players[2].slot = 7;
+		f->players[2].team = 2;
+		const auto hull = [&](uint16_t p_spawner, uint8_t p_team, spot::SpotState p_state, uint8_t p_spotter) {
+			host::PresentedVehicle v;
+			v.spawner = p_spawner;
+			v.team = p_team;
+			v.seat_count = 1;
+			v.occupants.fill(net::kNoVehicleOccupant);
+			v.com_position = { float(p_spawner), 0.0f, 0.0f };
+			v.window_count = 1;
+			v.window[0].pose.com_position = v.com_position;
+			f->vehicles[f->vehicle_count] = v;
+			f->vehicle_spots[f->vehicle_count] = net::VehicleSpotRow{ p_spawner, p_state, p_spotter };
+			return f->vehicle_count++;
+		};
+		const uint8_t active = hull(80, 2, spot::SpotState::Active, 5);
+		const uint8_t leader = hull(81, 2, spot::SpotState::Active, 6);
+		const uint8_t other_team = hull(82, 2, spot::SpotState::Active, 7);
+		const uint8_t passive = hull(83, 2, spot::SpotState::Passive, 5);
+		const uint8_t radar = hull(84, 2, spot::SpotState::Radar, 5);
+		hull(85, 1, spot::SpotState::Active, 5);
+		std::array<host::MinimapVehicle, host::kMaxPresentedVehicles> out{};
+		const auto find = [&](size_t p_n, uint16_t p_spawner) -> const host::MinimapVehicle * {
+			for (size_t i = 0; i < p_n; ++i) {
+				if (out[i].spawner == p_spawner) {
+					return &out[i];
+				}
+			}
+			return nullptr;
+		};
+		const size_t n = host::minimap_vehicles(*f, 1, 0.0, false, false, out);
+		REQUIRE(n == 6);
+		REQUIRE(find(n, 80) != nullptr);
+		CHECK(find(n, 80)->side == host::MinimapVehicleSide::Enemy);
+		CHECK(find(n, 80)->minimap);
+		CHECK(find(n, 80)->spotted_kind == 2);
+		REQUIRE(find(n, 81) != nullptr);
+		CHECK(find(n, 81)->spotted_kind == 1);
+		REQUIRE(find(n, 82) != nullptr);
+		CHECK(find(n, 82)->minimap);
+		CHECK(find(n, 82)->spotted_kind == 0);
+		REQUIRE(find(n, 83) != nullptr);
+		CHECK(find(n, 83)->minimap);
+		CHECK(find(n, 83)->spotted_kind == 0);
+		REQUIRE(find(n, 84) != nullptr);
+		CHECK(find(n, 84)->spotted_kind == 0);
+		REQUIRE(find(n, 85) != nullptr);
+		CHECK(find(n, 85)->side == host::MinimapVehicleSide::Friendly);
+		CHECK(find(n, 85)->spotted_kind == 0);
+		const size_t no_3d = host::minimap_vehicles(*f, 1, 0.0, false, true, out);
+		REQUIRE(find(no_3d, 80) != nullptr);
+		CHECK(find(no_3d, 80)->spotted_kind == 0);
+		CHECK(find(no_3d, 81)->spotted_kind == 0);
+		const size_t no_minimap = host::minimap_vehicles(*f, 1, 0.0, true, false, out);
+		CHECK(find(no_minimap, 83) == nullptr);
+		CHECK(find(no_minimap, 84) == nullptr);
+		REQUIRE(find(no_minimap, 80) != nullptr);
+		CHECK_FALSE(find(no_minimap, 80)->minimap);
+		CHECK(find(no_minimap, 80)->spotted_kind == 2);
+		REQUIRE(find(no_minimap, 85) != nullptr);
+		CHECK(find(no_minimap, 85)->minimap);
+		CHECK(host::minimap_vehicles(*f, 2, 0.0, false, false, out) == 6);
+	}
 }

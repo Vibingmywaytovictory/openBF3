@@ -80,14 +80,15 @@ void ServerSpotting::reset(size_t p_slot) {
 	}
 }
 
-void ServerSpotting::spot(uint8_t p_spotter, const net::SpotRequest &p_request, std::span<const uint8_t> p_alive) {
+void ServerSpotting::spot(uint8_t p_spotter, const net::SpotRequest &p_request, std::span<const uint8_t> p_alive,
+		std::span<const uint8_t> p_live) {
 	++stats_.spot_requests;
 	if (p_request.type != uint8_t(sp::SpotType::Active) && p_request.type != uint8_t(sp::SpotType::Passive)) {
 		++stats_.unhandled_spot_types;
 		return;
 	}
 	if (!def_.target_present || !alive_at(p_alive, p_spotter)) {
-		stats_.spot_targets_refused += p_request.targets.size();
+		stats_.spot_targets_refused += p_request.targets.size() + p_request.vehicles.size();
 		return;
 	}
 	for (const uint8_t t : p_request.targets) {
@@ -98,6 +99,17 @@ void ServerSpotting::spot(uint8_t p_spotter, const net::SpotRequest &p_request, 
 		const bool applied = p_request.type == uint8_t(sp::SpotType::Active)
 				? sp::apply_active(targets_[t], def_.target, p_spotter)
 				: sp::apply_passive(targets_[t], def_.target, p_spotter, false);
+		stats_.spots_applied += applied ? 1u : 0u;
+	}
+	// SOURCE: notes Q11 A and R2-E1 E (a listed vehicle target applies Active or Passive like a soldier target).
+	for (const uint16_t v : p_request.vehicles) {
+		if (v >= vehicle_targets_.size() || !vehicle_defs_[v] || v >= p_live.size() || p_live[v] == 0) {
+			++stats_.spot_targets_refused;
+			continue;
+		}
+		const bool applied = p_request.type == uint8_t(sp::SpotType::Active)
+				? sp::apply_active(vehicle_targets_[v], *vehicle_defs_[v], p_spotter)
+				: sp::apply_passive(vehicle_targets_[v], *vehicle_defs_[v], p_spotter, false);
 		stats_.spots_applied += applied ? 1u : 0u;
 	}
 }
@@ -349,6 +361,9 @@ net::SpotStates ServerSpotting::full(sim::Tick p_tick) const {
 }
 
 net::VehicleSpotRow ServerSpotting::vehicle_row(uint16_t p_vehicle) const {
+	if (p_vehicle >= vehicle_targets_.size()) {
+		return net::VehicleSpotRow{ p_vehicle };
+	}
 	const sp::SpotTarget &t = vehicle_targets_[p_vehicle];
 	return net::VehicleSpotRow{ p_vehicle, t.state, t.state == sp::SpotState::None ? sp::kNoSpotter : t.spotter };
 }

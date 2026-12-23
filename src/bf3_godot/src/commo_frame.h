@@ -34,6 +34,7 @@ struct CommoFrameInput {
 	sim::Vec3 eye{};
 	sim::Vec3 view{};
 	const host::GunplayLevel *gunplay = nullptr;
+	const host::LevelVehicles *level = nullptr;
 	const sim::CollisionWorld *world = nullptr;
 	std::span<const host::FocusCandidate> focus_points;
 	std::span<const std::pair<std::string, double>> seat_spotting;

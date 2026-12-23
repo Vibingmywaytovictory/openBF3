@@ -442,6 +442,7 @@ void NativeTags::update(const Camera3D *p_camera, bool p_show, Vector2 p_viewpor
 	tags_.clear();
 	minimap_.clear();
 	minimap_vehicles_.clear();
+	vehicle_markers_.clear();
 	if (session_ == nullptr) {
 		return;
 	}
@@ -492,14 +493,17 @@ void NativeTags::update(const Camera3D *p_camera, bool p_show, Vector2 p_viewpor
 
 	std::array<IffMinimapEntry, net::kMaxSlots> entries{};
 	IffMinimapCounts counts;
-	const size_t m = iff_minimap(all, viewer, reveal_, now_s, entries, &counts);
+	const bool no_minimap = shared != nullptr && shared->no_minimap_spotting;
+	const bool no_3d = shared != nullptr && shared->no_3d_spotting;
+	const size_t m = iff_minimap(all, viewer, reveal_, now_s, entries, &counts, no_minimap);
 	minimap_.assign(entries.begin(), entries.begin() + std::ptrdiff_t(m));
 	stats_.minimap_friendly += counts.friendly + counts.squad;
 	stats_.minimap_enemy += counts.enemy;
 	stats_.minimap_hidden_enemies += counts.hidden_enemies;
 	if (const host::LevelVehicles *lv = shared != nullptr ? shared->vehicles.get() : nullptr) {
 		std::array<host::MinimapVehicle, host::kMaxPresentedVehicles> hulls{};
-		const size_t nh = host::minimap_enemy_vehicles(f, viewer.team, host::present_render_ticks(f, now_ns), hulls);
+		const size_t nh = host::minimap_vehicles(
+				f, viewer.team, host::present_render_ticks(f, now_ns), no_minimap, no_3d, hulls);
 		for (size_t i = 0; i < nh; ++i) {
 			if (hulls[i].spawner < lv->spawners.size()) {
 				minimap_vehicles_.push_back(
@@ -534,7 +538,7 @@ void NativeTags::update(const Camera3D *p_camera, bool p_show, Vector2 p_viewpor
 			if (s.spot.spotter == f.stats.slot) {
 				kind.spotter_team = viewer.team;
 			}
-			sub.spotted_kind = sim::commo::spotted_kind(kind, viewer.team, false);
+			sub.spotted_kind = sim::commo::spotted_kind(kind, viewer.team, no_3d);
 			const Vector3 anchor = vec(s.feet) + Vector3(0.0f, s.eye_height + style_.vertical_offset, 0.0f);
 			if (!anchor.is_finite()) {
 				continue;
@@ -601,6 +605,41 @@ void NativeTags::update(const Camera3D *p_camera, bool p_show, Vector2 p_viewpor
 			stats_.friendly_names += t.name && t.relation != ui::TagRelation::Enemy ? 1u : 0u;
 			stats_.enemy_names += t.name && t.relation == ui::TagRelation::Enemy ? 1u : 0u;
 			tags_.push_back(std::move(t));
+		}
+		// SOURCE: notes R2-E1 D (a spotted vehicle's kind 1..3 is shown to the spotter's team, Active only).
+		// STAND-IN: the marker is placed on the hull at the nametag offset. Settle: how the movie draws kinds 1..3.
+		for (const NativeMinimapVehicle &mv : minimap_vehicles_) {
+			if (mv.hull.spotted_kind == 0 || mv.hull.side != host::MinimapVehicleSide::Enemy) {
+				continue;
+			}
+			const Vector3 at = vec(mv.hull.position) + Vector3(0.0f, style_.vertical_offset, 0.0f);
+			if (!at.is_finite()) {
+				continue;
+			}
+			ui::NametagSubject sub;
+			sub.team = viewer.team == 1 ? 2 : 1;
+			sub.alive = true;
+			sub.spotted_kind = mv.hull.spotted_kind;
+			sub.in_front = !p_camera->is_position_behind(at);
+			sub.distance_m = eye.distance_to(at);
+			Vector2 screen;
+			if (sub.in_front) {
+				screen = p_camera->unproject_position(at);
+				sub.crosshair_stage = (screen - centre).length() / std::max(1e-3f, canvas_scale_);
+			}
+			const ui::NametagDecision dec = ui::decide_nametag(style_, viewer, sub);
+			if (!dec.icon) {
+				continue;
+			}
+			NativeVehicleMarker marker;
+			marker.spawner = mv.hull.spawner;
+			marker.spotted_kind = mv.hull.spotted_kind;
+			marker.anchor = screen + Vector2(style_.pixel_offset[0], style_.pixel_offset[1]) * canvas_scale_;
+			marker.scale = dec.scale;
+			marker.alpha = dec.alpha;
+			marker.distance_m = sub.distance_m;
+			vehicle_markers_.push_back(marker);
+			++stats_.vehicle_markers;
 		}
 	}
 	const uint64_t spent_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t_frame).count());

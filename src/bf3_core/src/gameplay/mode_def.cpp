@@ -2,12 +2,14 @@
 
 #include "bf3/core/gameplay/logic_world.h"
 #include "bf3/core/ids.h"
+#include "bf3/core/install.h"
 #include "bf3/core/level/level.h"
 #include "gameplay_read.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <memory>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -329,6 +331,48 @@ std::optional<double> ModeDef::flag_area_value() const {
 		}
 		out = p.area_value;
 	}
+	return out;
+}
+
+// SOURCE: notes R2-E1 C and R4-E1 (SyncedBFSettings.NoMinimapSpotting and No3dSpotting, retail default false).
+Result<SyncedBFSettings> read_synced_bf_settings(const std::shared_ptr<const Install> &p_install, WorkBudget *p_budget) {
+	if (!p_install) {
+		return make_error("synced settings: no install");
+	}
+	WorkBudget own;
+	WorkBudget &budget = p_budget != nullptr ? *p_budget : own;
+	BF3_TRY(budget.status());
+	Result<std::unique_ptr<EbxLibrary>> lib = EbxLibrary::open(p_install, { "Win32/default_settings_win32" });
+	if (!lib) {
+		return lib.error();
+	}
+	const EbxLibrary::LoadReport report = (*lib)->load_all();
+	if (!report.errors.empty()) {
+		return make_error("synced settings: " + report.errors.front());
+	}
+	const EbxPartition *partition = (*lib)->partition_by_name("default/settings_win32");
+	if (partition == nullptr) {
+		return make_error("synced settings: default/settings_win32 not found");
+	}
+	const std::vector<EbxInstance> rows = partition->instances_of("SyncedBFSettings");
+	if (rows.size() != 1) {
+		return make_error("synced settings: " + std::to_string(rows.size()) + " SyncedBFSettings instances");
+	}
+	const EbxInstance &row = rows.front();
+	BF3_TRY(budget.charge_type(row.data()));
+	SyncedBFSettings out;
+	const auto read_flag = [&](std::string_view p_name, bool &r_out) -> Status {
+		const std::optional<EbxValue> v = row.get(p_name);
+		const std::optional<bool> b = v && v->kind() == EbxValue::Kind::Bool ? v->as_bool() : std::nullopt;
+		if (!b) {
+			return make_error("SyncedBFSettings." + std::string(p_name) + " is not a bool");
+		}
+		r_out = *b;
+		return Status::success();
+	};
+	BF3_TRY(read_flag("NoMinimapSpotting", out.no_minimap_spotting));
+	BF3_TRY(read_flag("No3dSpotting", out.no_3d_spotting));
+	out.from_data = true;
 	return out;
 }
 

@@ -63,6 +63,6 @@ struct IffMinimapCounts {
 };
 
 size_t iff_minimap(std::span<const IffSoldier> p_soldiers, const core::ui::NametagViewer &p_viewer, const IffReveal &p_reveal, double p_now_s,
-		std::span<IffMinimapEntry> r_out, IffMinimapCounts *r_counts = nullptr);
+		std::span<IffMinimapEntry> r_out, IffMinimapCounts *r_counts = nullptr, bool p_no_minimap_spotting = false);
 
 }

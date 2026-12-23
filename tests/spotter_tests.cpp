@@ -1,3 +1,5 @@
+#include "bf3/host/client_session.h"
+#include "bf3/host/level_vehicles.h"
 #include "bf3/host/spotter.h"
 #include "bf3/sim/collision_world.h"
 #include "bf3/sim/commo.h"
@@ -420,6 +422,201 @@ TEST_SUITE("spotting-unit") {
 		CHECK_FALSE(c.ready(1.5, def));
 		CHECK_FALSE(c.ready(3.0, def));
 		CHECK(c.ready(3.01, def));
+	}
+}
+
+TEST_SUITE("spotting-vehicles-unit") {
+	TEST_CASE("spotter: a press sends an occupied enemy vehicle as a vehicle target, and skips an unoccupied or friendly "
+			  "one (notes R2-E1 E)") {
+		sp::SpotterDef def = retail();
+		def.fov_deg = 10.0f;
+		def.distance = 100.0f;
+		const auto press = [&](const std::vector<host::SpotVehicle> &p_vehicles, const sp::SpotterDef &p_def) {
+			host::Spotter spotter(p_def);
+			host::SpotterInput in;
+			in.clock = 0.0;
+			in.dt = 1.0f / 60.0f;
+			in.pressed = true;
+			in.own_slot = 0;
+			in.own_team = 1;
+			in.eye = { 0.0f, 1.0f, 0.0f };
+			in.view = { 0.0f, 0.0f, 1.0f };
+			in.vehicles = p_vehicles;
+			return spotter.update(in);
+		};
+		const host::SpotVehicle target = [] {
+			host::SpotVehicle v;
+			v.spawner = 4;
+			v.team = 2;
+			v.occupied = true;
+			v.centre = { 0.0f, 1.0f, 40.0f };
+			v.box_centre = v.centre;
+			v.box_half = { 1.0f, 1.0f, 2.0f };
+			return v;
+		}();
+		const host::SpotterOutput hit = press({ target }, def);
+		REQUIRE(hit.spot.has_value());
+		CHECK(hit.spot->type == uint8_t(sp::SpotType::Active));
+		CHECK(hit.spot->vehicles == std::vector<uint16_t>{ 4 });
+		CHECK(hit.spot->targets.empty());
+		host::SpotVehicle empty = target;
+		empty.occupied = false;
+		CHECK_FALSE(press({ empty }, def).spot.has_value());
+		host::SpotVehicle mate = target;
+		mate.team = 1;
+		CHECK_FALSE(press({ mate }, def).spot.has_value());
+	}
+
+	TEST_CASE("spotter: the 1.5 x cone takes an occupied vehicle at 14 degrees off the crosshair but not a soldier or "
+			  "an unoccupied vehicle, and a wall blocks the ray (notes R2-E1 E and R-E1 3)") {
+		sp::SpotterDef def = retail();
+		def.fov_deg = 10.0f;
+		def.distance = 100.0f;
+		const float rad = 14.0f * 3.1415927f / 180.0f;
+		const sim::Vec3 at{ 40.0f * std::sin(rad), 1.0f, 40.0f * std::cos(rad) };
+		host::SpotVehicle vehicle;
+		vehicle.spawner = 9;
+		vehicle.team = 2;
+		vehicle.occupied = true;
+		vehicle.centre = at;
+		vehicle.box_centre = at;
+		vehicle.box_half = { 1.0f, 1.0f, 2.0f };
+		const auto press = [&](const std::vector<host::SpotSubject> &p_subjects,
+								   const std::vector<host::SpotVehicle> &p_vehicles, const sim::CollisionWorld *p_world) {
+			host::Spotter spotter(def);
+			host::SpotterInput in;
+			in.clock = 0.0;
+			in.dt = 1.0f / 60.0f;
+			in.pressed = true;
+			in.own_slot = 0;
+			in.own_team = 1;
+			in.eye = { 0.0f, 1.0f, 0.0f };
+			in.view = { 0.0f, 0.0f, 1.0f };
+			in.subjects = p_subjects;
+			in.vehicles = p_vehicles;
+			in.world = p_world;
+			return spotter.update(in);
+		};
+		const host::SpotterOutput wide = press({}, { vehicle }, nullptr);
+		REQUIRE(wide.spot.has_value());
+		CHECK(wide.spot->vehicles == std::vector<uint16_t>{ 9 });
+		const host::SpotSubject soldier = subject(3, 2, at[0], at[2]);
+		CHECK_FALSE(press({ soldier }, {}, nullptr).spot.has_value());
+		host::SpotVehicle empty = vehicle;
+		empty.occupied = false;
+		CHECK_FALSE(press({}, { empty }, nullptr).spot.has_value());
+		host::SpotVehicle front = vehicle;
+		front.centre = { 0.0f, 1.0f, 40.0f };
+		front.box_centre = front.centre;
+		REQUIRE(press({}, { front }, nullptr).spot.has_value());
+		const std::unique_ptr<sim::CollisionWorld> world = wall_world();
+		CHECK_FALSE(press({}, { front }, world.get()).spot.has_value());
+	}
+
+	TEST_CASE("spotter: an Active vehicle spot of the local player blocks a one-spotted press (notes R-E1 4b)") {
+		sp::SpotterDef def = retail();
+		def.one_spotted = true;
+		host::Spotter spotter(def);
+		host::SpotterInput in;
+		in.clock = 0.0;
+		in.dt = 1.0f / 60.0f;
+		in.own_slot = 0;
+		in.own_team = 1;
+		const std::vector<net::VehicleSpotRow> mine{ { 4, sp::SpotState::Active, 0 } };
+		in.vehicle_states = mine;
+		CHECK(spotter.blocked(in));
+		const std::vector<net::VehicleSpotRow> theirs{ { 4, sp::SpotState::Active, 1 } };
+		in.vehicle_states = theirs;
+		CHECK_FALSE(spotter.blocked(in));
+		const std::vector<net::VehicleSpotRow> passive{ { 4, sp::SpotState::Passive, 0 } };
+		in.vehicle_states = passive;
+		CHECK_FALSE(spotter.blocked(in));
+	}
+
+	TEST_CASE("spotter: client_spot_vehicles presents only an occupied, team-owned spottable vehicle with the hull box "
+			  "centre") {
+		auto frame = std::make_unique<host::PresentationFrame>();
+		host::LevelVehicles level;
+		host::LevelVehicleKind kind;
+		kind.box.centre = { 0.0f, 1.0f, 0.0f };
+		kind.box.half = { 1.0f, 1.0f, 2.0f };
+		kind.spot_target = sp::TargetDef{ 5.0f, 2.0f };
+		level.kinds.push_back(kind);
+		host::LevelVehicleSpawner spawner;
+		spawner.kind = 0;
+		level.spawners.push_back(spawner);
+		host::PresentedVehicle v;
+		v.spawner = 0;
+		v.team = 2;
+		v.seat_count = 2;
+		v.occupants.fill(net::kNoVehicleOccupant);
+		v.occupants[1] = 5;
+		v.com_position = { 0.0f, 0.0f, 40.0f };
+		v.window_count = 1;
+		v.window[0].pose.com_position = v.com_position;
+		frame->vehicles[0] = v;
+		frame->vehicle_count = 1;
+		std::array<host::SpotVehicle, 4> out{};
+		REQUIRE(host::client_spot_vehicles(*frame, 0, &level, out) == 1);
+		CHECK(out[0].spawner == 0);
+		CHECK(out[0].team == 2);
+		CHECK(out[0].occupied);
+		CHECK(out[0].centre[1] == doctest::Approx(1.0f));
+		CHECK(out[0].centre[2] == doctest::Approx(40.0f));
+		frame->vehicles[0].occupants.fill(net::kNoVehicleOccupant);
+		CHECK(host::client_spot_vehicles(*frame, 0, &level, out) == 0);
+		frame->vehicles[0].occupants[0] = 5;
+		level.kinds[0].spot_target.reset();
+		CHECK(host::client_spot_vehicles(*frame, 0, &level, out) == 0);
+	}
+
+	TEST_CASE("spotter: a player's vehicle spot request sets the vehicle's Active state and spotter, does not refresh "
+			  "an Active one, resets on Passive, expires, and refuses a dead or untargetable vehicle (notes Q11 A-C)") {
+		host::ServerSpotting server;
+		server.configure(8, server_def());
+		sp::TargetDef vd;
+		vd.active_time = 1.0f;
+		vd.passive_time = 0.5f;
+		std::vector<std::optional<sp::TargetDef>> defs{ vd, vd, std::nullopt, vd };
+		server.configure_vehicles(defs);
+		const std::vector<uint8_t> alive{ 1, 1, 1, 1, 1, 1, 0, 0 };
+		const std::vector<uint8_t> live{ 1, 1, 1, 0 };
+		net::SpotRequest active;
+		active.type = uint8_t(sp::SpotType::Active);
+		active.vehicles = { 0 };
+		server.spot(5, active, alive, live);
+		REQUIRE(server.vehicle_row(0).state == sp::SpotState::Active);
+		CHECK(server.vehicle_row(0).spotter == 5);
+		CHECK(server.vehicle_row(0).vehicle == 0);
+		CHECK(server.stats().spots_applied == 1u);
+		server.step_vehicles(1.0f / 30.0f, live);
+		active.vehicles = { 0, 2, 3, 9 };
+		const uint32_t applied_before = server.stats().spots_applied;
+		server.spot(5, active, alive, live);
+		CHECK(server.stats().spots_applied == applied_before);
+		CHECK(server.stats().spot_targets_refused == 3u);
+		CHECK(server.vehicle_row(2).state == sp::SpotState::None);
+		CHECK(server.vehicle_row(3).state == sp::SpotState::None);
+		net::SpotRequest passive;
+		passive.type = uint8_t(sp::SpotType::Passive);
+		passive.vehicles = { 1 };
+		server.spot(5, passive, alive, live);
+		REQUIRE(server.vehicle_row(1).state == sp::SpotState::Passive);
+		CHECK(server.vehicle_row(1).spotter == 5);
+		passive.vehicles = { 0 };
+		server.spot(5, passive, alive, live);
+		CHECK(server.vehicle_row(0).state == sp::SpotState::Active);
+		uint32_t updates = 0;
+		while (server.vehicle_row(0).state != sp::SpotState::None && updates < 100) {
+			server.step_vehicles(1.0f / 30.0f, live);
+			++updates;
+		}
+		CHECK(updates == 31u);
+		net::SpotRequest dead;
+		dead.type = uint8_t(sp::SpotType::Active);
+		dead.vehicles = { 3, 9, 2 };
+		server.spot(6, dead, alive, live);
+		CHECK(server.vehicle_row(3).state == sp::SpotState::None);
 	}
 }
 

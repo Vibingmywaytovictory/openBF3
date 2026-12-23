@@ -2031,15 +2031,27 @@ template <class A, MaybeConst<Deployables> M> void serialize(A &r_a, M &r_m) {
 }
 
 template <class A, MaybeConst<SpotRequest> M> void serialize(A &r_a, M &r_m) {
+	// SOURCE: notes Q11 A and R2-E1 E (up to 8 soldier or vehicle targets in one spotting message).
 	r_a.bits(r_m.type, 2);
-	uint64_t count = r_m.targets.size();
-	r_a.bits(count, 4);
-	r_a.check("spot target count out of range", [&] { return count >= 1 && count <= sim::spotting::kMaxSpotTargets; });
-	const size_t n = r_a.resize(r_m.targets, size_t(count));
+	uint64_t soldiers = r_m.targets.size();
+	r_a.bits(soldiers, 4);
+	r_a.check("spot target count out of range", [&] { return soldiers <= sim::spotting::kMaxSpotTargets; });
+	const size_t n = r_a.resize(r_m.targets, size_t(soldiers));
 	for (size_t i = 0; i < n && r_a.ok(); ++i) {
 		r_a.bits(r_m.targets[i], kWireSlotBits);
 		r_a.check("spot target out of range", [&] { return r_m.targets[i] < kMaxSlots; });
 	}
+	uint64_t vehicles = r_m.vehicles.size();
+	r_a.bits(vehicles, 4);
+	r_a.check("spot vehicle count out of range", [&] { return vehicles <= sim::spotting::kMaxSpotTargets; });
+	const size_t v = r_a.resize(r_m.vehicles, size_t(vehicles));
+	for (size_t i = 0; i < v && r_a.ok(); ++i) {
+		r_a.bits(r_m.vehicles[i], 16);
+		r_a.check("spot vehicle out of range", [&] { return r_m.vehicles[i] < kMaxVehicleSpotRows; });
+	}
+	r_a.check("spot target total out of range", [&] {
+		return soldiers + vehicles >= 1 && soldiers + vehicles <= sim::spotting::kMaxSpotTargets;
+	});
 }
 
 template <class A, MaybeConst<OrderRequest> M> void serialize(A &r_a, M &r_m) {

@@ -865,7 +865,7 @@ struct GameServer::Impl {
 
 	void spot(size_t p_slot, const net::SpotRequest &p_request) {
 		if (combat.on()) {
-			spotting.spot(uint8_t(p_slot), p_request, alive());
+			spotting.spot(uint8_t(p_slot), p_request, alive(), vehicles_live());
 		}
 	}
 

@@ -390,6 +390,19 @@ TEST_SUITE("ui-hud-icons") {
 		const bool pass = atlas->icons.size() == 161 && types.size() == 159 && atlas->with_states() == 93 && bad == 0 && flipped == 8 && atlas->unknown_states == 0 &&
 				img->width == 256 && img->height == 1024 && img->rgba.size() == size_t(256) * 1024 * 4 && lr.x == 35 && lr.y == 633 && lr.width == 17 &&
 				lr.height == 19 && drawn;
+		const HudIcon *car = atlas->find("UIHudIcon_Car");
+		const HudIcon *ugs = atlas->find("UIHudIcon_Ugs");
+		const HudIcon *static_at = atlas->find("UIHudIcon_StaticAT");
+		const HudIconStateFrames *car_enemy = car != nullptr ? car->state(HudIconState::Enemy) : nullptr;
+		const HudIconStateFrames *car_friend = car != nullptr ? car->state(HudIconState::Friendly) : nullptr;
+		const HudIconStateFrames *ugs_enemy = ugs != nullptr ? ugs->state(HudIconState::Enemy) : nullptr;
+		const HudIconStateFrames *static_enemy = static_at != nullptr ? static_at->state(HudIconState::Enemy) : nullptr;
+		const bool rotate_ok = car_enemy != nullptr && car_friend != nullptr && car_enemy->should_rotate && car_friend->should_rotate &&
+				ugs_enemy != nullptr && !ugs_enemy->should_rotate && static_enemy != nullptr && !static_enemy->should_rotate;
+		CHECK(rotate_ok);
+		CHECK(minimap_icon_angle(car_enemy, 0.5f, 0.2f) == doctest::Approx(0.3f));
+		CHECK(minimap_icon_angle(ugs_enemy, 0.5f, 0.2f) == 0.0f);
+		CHECK(minimap_icon_angle(nullptr, 0.5f, 0.2f) == 0.0f);
 		std::string detail = std::to_string(atlas->icons.size()) + " entries, " + std::to_string(types.size()) + " distinct types, " +
 				std::to_string(atlas->with_states()) + " with states, " + std::to_string(frames) + " frames (" + std::to_string(bad) + " bad rects, " + std::to_string(flipped) + " mirrored), states";
 		for (const auto &[s, n] : states) {

@@ -1053,8 +1053,7 @@ void Bf3NativeHud::paint_minimap(const SwfEngineTarget &p_target, const ui::SwfS
 		return std::isfinite(p.x) && std::isfinite(p.y) && p.x >= sq0.x && p.y >= sq0.y && p.x <= sq1.x && p.y <= sq1.y;
 	};
 	const auto icon_angle = [&](const ui::HudIcon *p_icon, ui::HudIconState p_state, float p_yaw) {
-		const ui::HudIconStateFrames *st = state_of(p_icon, p_state);
-		return st != nullptr && st->should_rotate ? view.heading - p_yaw : 0.0f;
+		return ui::minimap_icon_angle(state_of(p_icon, p_state), view.heading, p_yaw);
 	};
 	const std::vector<ui::HudFlagIcon> flags =
 			ui::hud_minimap_flags(model_.capture_points.minimap_capturepoints_status_data);
@@ -1130,15 +1129,20 @@ void Bf3NativeHud::paint_minimap(const SwfEngineTarget &p_target, const ui::SwfS
 			draw(player, state, Vector2(p.x, p.y), icon_angle(player, state, e.yaw), kind, e.feet[0], e.feet[2]);
 		}
 		// SOURCE: notes R2-E1 C (a spotted enemy vehicle is drawn on the minimap).
-		// INFERRED: drawn as its HudData.MinimapIcon in the Enemy state. Settle: footage of a spotted enemy hull.
+		// INFERRED: friendly hulls take the Friendly icon state, enemies Enemy. Settle: footage of both states.
 		for (const NativeMinimapVehicle &v : tags_->minimap_vehicles()) {
+			if (!v.hull.minimap) {
+				continue;
+			}
 			const ui::HudIcon *icon = a->atlas.find(v.icon);
 			const ui::ScreenPoint p = ui::minimap_project(view, v.hull.position[0], v.hull.position[2]);
 			if (icon == nullptr || !on_map(p)) {
 				continue;
 			}
-			draw(icon, ui::HudIconState::Enemy, Vector2(p.x, p.y),
-					icon_angle(icon, ui::HudIconState::Enemy, v.hull.yaw), MinimapDebugKind::Enemy, v.hull.position[0],
+			const bool enemy = v.hull.side == bf3::host::MinimapVehicleSide::Enemy;
+			const ui::HudIconState state = enemy ? ui::HudIconState::Enemy : ui::HudIconState::Friendly;
+			const MinimapDebugKind kind = enemy ? MinimapDebugKind::Enemy : MinimapDebugKind::Friendly;
+			draw(icon, state, Vector2(p.x, p.y), icon_angle(icon, state, v.hull.yaw), kind, v.hull.position[0],
 					v.hull.position[2]);
 			paint_.minimap_vehicles++;
 		}
@@ -1162,7 +1166,7 @@ void Bf3NativeHud::paint_tags() {
 		rs->canvas_item_set_draw_index(tags_item_, -1);
 	}
 	rs->canvas_item_clear(tags_item_);
-	if (tags_ == nullptr || tags_->tags().empty() || !minimap_ready()) {
+	if (tags_ == nullptr || (tags_->tags().empty() && tags_->vehicle_markers().empty()) || !minimap_ready()) {
 		return;
 	}
 	std::shared_ptr<const MinimapAssets> a = minimap_source_->assets();
@@ -1249,6 +1253,12 @@ void Bf3NativeHud::paint_tags() {
 		tag_font_->draw_string_outline(tags_item_, Vector2(x0 + kit_w, baseline), t.text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, glow, Color(0, 0, 0, 0.55f * t.alpha));
 		tag_font_->draw_string(tags_item_, Vector2(x0 + kit_w, baseline), t.text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, tint);
 		paint_.tag_names++;
+	}
+	// SOURCE: notes R2-E1 D (the spotted vehicle marker is shown to the spotter's team while its state is Active).
+	// STAND-IN: every kind draws the player Enemy icon at the hull. Settle: how the movie draws kinds 1..3.
+	for (const NativeVehicleMarker &m : tags_->vehicle_markers()) {
+		frame(player, ui::HudIconState::Enemy, m.anchor, style.icon_size * m.scale, Color(1, 1, 1, m.alpha));
+		paint_.tag_markers++;
 	}
 	paint_.paints++;
 }

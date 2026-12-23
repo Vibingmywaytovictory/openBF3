@@ -259,6 +259,12 @@ core::Result<std::shared_ptr<const SharedLevel>> load_shared_level(const LevelDa
 	shared->level = level.info.id.empty() ? level.root_name : level.info.id;
 	shared->mode = level.mode;
 	shared->level_name_sid = level.info.name_sid;
+	core::Result<core::gameplay::SyncedBFSettings> synced = core::gameplay::read_synced_bf_settings(p_db.install);
+	if (!synced) {
+		return core::error_at("load_shared_level: SyncedBFSettings", synced.error());
+	}
+	shared->no_minimap_spotting = synced->no_minimap_spotting;
+	shared->no_3d_spotting = synced->no_3d_spotting;
 
 	auto clock = std::chrono::steady_clock::now();
 

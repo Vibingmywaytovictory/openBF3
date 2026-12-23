@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bf3/core/gameplay/soldier_def.h"
+#include "bf3/core/math.h"
 #include "bf3/net/protocol.h"
 #include "bf3/sim/collision_world.h"
 #include "bf3/sim/commo.h"
@@ -24,6 +25,19 @@ struct SpotSubject {
 	sim::commo::OrderParty party;
 };
 
+struct SpotVehicle {
+	uint16_t spawner = 0;
+	uint8_t team = 0;
+	bool occupied = false;
+	sim::Vec3 centre{};
+	core::Vec3 box_centre{};
+	core::Vec3 box_half{ 1.0f, 1.0f, 1.0f };
+	core::Transform hull{};
+};
+
+struct PresentationFrame;
+struct LevelVehicles;
+
 struct SpotterInput {
 	double clock = 0;
 	float dt = 0;
@@ -34,7 +48,9 @@ struct SpotterInput {
 	sim::Vec3 view{};
 	sim::commo::OrderParty me;
 	std::span<const SpotSubject> subjects;
+	std::span<const SpotVehicle> vehicles;
 	std::span<const net::SpotRow> states;
+	std::span<const net::VehicleSpotRow> vehicle_states;
 	const sim::CollisionWorld *world = nullptr;
 };
 
@@ -52,6 +68,12 @@ sim::commo::Supplies supplies_of(std::span<const uint16_t> p_defs, std::span<con
 
 std::vector<sim::spotting::RayHit> spot_ray_hits(const sim::Vec3 &p_from, const sim::Vec3 &p_to,
 		std::span<const SpotSubject> p_subjects, uint8_t p_own_slot, const sim::CollisionWorld *p_world);
+std::vector<sim::spotting::RayHit> spot_ray_hits(const sim::Vec3 &p_from, const sim::Vec3 &p_to,
+		std::span<const SpotSubject> p_subjects, std::span<const SpotVehicle> p_vehicles, uint8_t p_own_slot,
+		const sim::CollisionWorld *p_world);
+
+size_t client_spot_vehicles(const PresentationFrame &p_frame, uint64_t p_now_ns, const LevelVehicles *p_level,
+		std::span<SpotVehicle> r_out);
 
 std::optional<uint8_t> order_teammate(const sim::spotting::SpotterDef &p_def, const SpotterInput &p_in);
 
