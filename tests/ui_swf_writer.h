@@ -832,6 +832,7 @@ struct Font3 {
 	};
 	std::vector<Kern> kerning;
 	bool layout = true;
+	bool wrapped_empty_bounds = false;
 	bool bold = false;
 	int16_t ascent = 22240;
 	int16_t descent = 4320;
@@ -870,6 +871,10 @@ inline Bytes define_font3(const Font3 &p) {
 			w.s16(i < p.advances.size() ? p.advances[i] : 0);
 		}
 		for (size_t i = 0; i < n; ++i) {
+			if (p.wrapped_empty_bounds && p.glyphs[i].empty()) {
+				w.raw(Bytes{ 0x08, 0, 0, 0, 0xff, 0, 0, 0, 0xff, 0x80, 0, 0, 0, 0xc0, 0, 0, 0, 0 });
+				continue;
+			}
 			w.raw(rect(0, 1, 0, 1));
 		}
 		w.u16(uint32_t(p.kerning.size()));
