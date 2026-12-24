@@ -66,6 +66,8 @@ target_sources(bf3_render PRIVATE
 
 target_sources(bf3_render PRIVATE
     src/viewmodel_set.cpp
+    src/detail_mesh.cpp
+    src/weapon_detail.cpp
 )
 
 target_sources(bf3_render PRIVATE

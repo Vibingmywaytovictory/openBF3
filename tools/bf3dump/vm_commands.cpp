@@ -1,5 +1,7 @@
 #include "vm_commands.h"
 
+#include "vm_export.h"
+
 #include "bf3/anim/viewmodel_anim.h"
 #include "bf3/core/install_snapshot.h"
 #include "bf3/render/viewmodel_set.h"
@@ -238,22 +240,32 @@ uint32_t skin_item(const ViewmodelSet &p_set, const ViewmodelItem &p_item, const
 
 const char *vm_usage() {
 	return "  vm clips [<unlock>...] [--team us|ru|all] [--level <sb>]   1p viewmodel clip roles, E5 reload rows, E11 coverage\n"
-		   "  vm skin [<unlock>...] [--team us|ru|all] [--level <sb>]    skinned surfaces through a scripted run (stretched geometry)\n";
+		   "  vm skin [<unlock>...] [--team us|ru|all] [--level <sb>]    skinned surfaces through a scripted run (stretched geometry)\n"
+		   "  vm export <unlock>... --out <dir> [--plain] [--accessory <unlock>]... [--level <sb>]   1p meshes (JSON) and textures (DDS)\n";
 }
 
 int cmd_vm(const EbxContext &p_ctx, const std::vector<std::string> &p_args) {
-	if (p_args.empty() || (p_args[0] != "clips" && p_args[0] != "skin")) {
+	if (p_args.empty() || (p_args[0] != "clips" && p_args[0] != "skin" && p_args[0] != "export")) {
 		std::fprintf(stderr, "%s", vm_usage());
 		return 2;
 	}
 	std::string level = "Win32/Levels/MP_Subway/MP_Subway";
 	std::string team = "all";
+	std::string out_dir;
+	bool detail = true;
+	bf3::render::WeaponAccessories accessories;
 	std::vector<std::string> unlocks;
 	for (size_t i = 1; i < p_args.size(); ++i) {
 		if (p_args[i] == "--team" && i + 1 < p_args.size()) {
 			team = p_args[++i];
 		} else if (p_args[i] == "--level" && i + 1 < p_args.size()) {
 			level = p_args[++i];
+		} else if (p_args[i] == "--out" && i + 1 < p_args.size()) {
+			out_dir = p_args[++i];
+		} else if (p_args[i] == "--plain") {
+			detail = false;
+		} else if (p_args[i] == "--accessory" && i + 1 < p_args.size()) {
+			accessories.active.push_back(p_args[++i]);
 		} else if (p_args[i].rfind("--", 0) == 0) {
 			std::fprintf(stderr, "vm clips: unknown option %s\n%s", p_args[i].c_str(), vm_usage());
 			return 2;
@@ -263,6 +275,11 @@ int cmd_vm(const EbxContext &p_ctx, const std::vector<std::string> &p_args) {
 	}
 	if (team != "us" && team != "ru" && team != "all") {
 		std::fprintf(stderr, "vm clips: --team us|ru|all\n");
+		return 2;
+	}
+	const bool exporting = p_args[0] == "export";
+	if (exporting && (out_dir.empty() || unlocks.empty())) {
+		std::fprintf(stderr, "%s", vm_usage());
 		return 2;
 	}
 	if (p_ctx.reader == nullptr) {
@@ -277,6 +294,7 @@ int cmd_vm(const EbxContext &p_ctx, const std::vector<std::string> &p_args) {
 		install_unchanged(p_ctx, before);
 		return 1;
 	}
+	(*sources)->weapon_detail = detail;
 	std::fprintf(stderr, "vm clips: Ant library in %.2f s, %s in %.2f s\n", (*sources)->seconds_ant, level.c_str(), (*sources)->seconds_ebx);
 
 	bf3::core::Result<std::vector<bf3::render::ViewmodelKit>> read_kits =
@@ -305,6 +323,7 @@ int cmd_vm(const EbxContext &p_ctx, const std::vector<std::string> &p_args) {
 		for (const std::string &u : unlocks) {
 			bf3::render::ViewmodelItemSpec item;
 			item.unlock = u;
+			item.accessories = accessories;
 			spec.items.push_back(item);
 		}
 		specs.push_back(spec);
@@ -323,7 +342,7 @@ int cmd_vm(const EbxContext &p_ctx, const std::vector<std::string> &p_args) {
 	uint32_t stretched = 0, skinned_items = 0;
 	for (ViewmodelSetSpec &spec : specs) {
 		spec.superbundle = level;
-		spec.clips_only = !skin;
+		spec.clips_only = !skin && !exporting;
 		bf3::core::Result<std::unique_ptr<ViewmodelSet>> set = bf3::render::load_viewmodel_set(**sources, spec, nullptr);
 		if (!set) {
 			std::printf("vm clips: FAIL %s\n", set.error().message.c_str());
@@ -332,6 +351,10 @@ int cmd_vm(const EbxContext &p_ctx, const std::vector<std::string> &p_args) {
 		}
 		for (const std::string &n : (*set)->notes) {
 			std::printf("note\t%s\n", n.c_str());
+		}
+		if (exporting) {
+			ok = export_viewmodel(*p_ctx.reader, **set, out_dir) && ok;
+			continue;
 		}
 		for (const ViewmodelItem &item : (*set)->items) {
 			if (skin) {
@@ -345,6 +368,9 @@ int cmd_vm(const EbxContext &p_ctx, const std::vector<std::string> &p_args) {
 		sets.push_back(std::move(*set));
 	}
 
+	if (exporting) {
+		return install_unchanged(p_ctx, before) && ok ? 0 : 1;
+	}
 	if (skin) {
 		std::printf("VM SKIN: %s (%u items, %u stretched surfaces)\n", stretched == 0 && ok ? "PASS" : "FAIL", skinned_items, stretched);
 		const bool clean = install_unchanged(p_ctx, before);

@@ -16,6 +16,7 @@
 #include "bf3/render/material_lookup.h"
 #include "bf3/render/mesh_cache.h"
 #include "bf3/render/weapon_camo.h"
+#include "bf3/render/weapon_detail.h"
 
 #include <algorithm>
 #include <chrono>
@@ -529,6 +530,16 @@ void read_attachments(const core::EbxLibrary &p_lib, const core::EbxInstance &p_
 			}
 		}
 	}
+}
+
+void detail_part(ViewmodelPart &r_part, std::span<const anim::SkinBind> p_binds, std::vector<std::string> &r_notes) {
+	if (!has_weapon_detail(r_part.mesh)) {
+		return;
+	}
+	const WeaponDetailResult d = apply_weapon_detail(r_part.prepared, p_binds);
+	r_notes.push_back("detail " + r_part.mesh + ": " +
+			(d.applied ? std::to_string(d.triangles_before) + " -> " + std::to_string(d.triangles_after) + " triangles"
+					   : "skipped, " + d.error));
 }
 
 core::Status prepare_rigid_part(const core::LevelMount &p_mount, ViewmodelPart &r_part, core::Cache *p_cache, std::vector<std::string> &r_notes) {
@@ -1170,12 +1181,18 @@ core::Result<std::unique_ptr<ViewmodelSet>> load_viewmodel_set(ViewmodelSources 
 				++item.hidden_surfaces;
 			}
 		}
+		if (p_sources.weapon_detail) {
+			detail_part(item.weapon, item.binds.binds(), set->notes);
+		}
 		for (ViewmodelAttachment &a : item.attachments) {
 			const core::Status st = a.skinned
 					? prepare_part(mount, a.part, set->weapon_skeleton, set->rig, item.binds, p_cache, set->notes)
 					: prepare_rigid_part(mount, a.part, p_cache, set->notes);
 			if (!st.ok()) {
 				return core::error_at(item.unlock, st.error());
+			}
+			if (p_sources.weapon_detail) {
+				detail_part(a.part, item.binds.binds(), set->notes);
 			}
 		}
 	}

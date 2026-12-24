@@ -524,6 +524,7 @@ void Bf3LevelSession::game_load_options(host::SharedLoadOptions &r_options) {
 			fail("viewmodel sources: " + sources.error().message);
 			return;
 		}
+		(*sources)->weapon_detail = user_arg_value("weapon-detail") != "0";
 		if (stop_.load(std::memory_order_acquire)) {
 			fail("stopped");
 			return;

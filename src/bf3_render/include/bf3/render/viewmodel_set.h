@@ -254,6 +254,7 @@ struct ViewmodelSources {
 	std::unique_ptr<core::EbxLibrary> ebx;
 	std::string superbundle;
 	double seconds_ant = 0, seconds_ebx = 0;
+	bool weapon_detail = true;
 };
 core::Result<std::unique_ptr<ViewmodelSources>> open_viewmodel_sources(const core::InstallReader &p_install, const std::string &p_superbundle,
 		LoadProgress *r_progress);
