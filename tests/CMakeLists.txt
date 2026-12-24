@@ -1201,7 +1201,7 @@ set_tests_properties(render.viewmodel_vault PROPERTIES SKIP_RETURN_CODE 77 TIMEO
 openbf3_cost(render.viewmodel_vault 2 7)
 add_test(NAME render.weapon_detail COMMAND test_render_catalog_weapons --test-suite=render-weapon-detail)
 set_tests_properties(render.weapon_detail PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
-openbf3_cost(render.weapon_detail 2 7)
+openbf3_cost(render.weapon_detail 2 14)
 openbf3_test(test_render_vehicle_materials test_main.cpp render_vehicle_materials_tests.cpp render_vehicle_parts_tests.cpp
     test_support.h)
 target_link_libraries(test_render_vehicle_materials PRIVATE bf3_render bf3_host)

@@ -5,7 +5,7 @@
 
 #include <span>
 #include <string>
-#include <string_view>
+#include <vector>
 
 namespace bf3::render {
 
@@ -16,10 +16,9 @@ struct WeaponDetailResult {
 	std::string error;
 };
 
-bool has_weapon_detail(std::string_view p_mesh);
-
 // WHY: the detail is cut from the mesh the install holds at load, so no decoded vertex is stored or shipped, and it
 // runs after the cache so the cached blob stays the retail mesh.
-WeaponDetailResult apply_weapon_detail(PreparedMesh &r_mesh, std::span<const anim::SkinBind> p_binds);
+WeaponDetailResult apply_weapon_detail(
+		PreparedMesh &r_mesh, std::span<const anim::SkinBind> p_binds, const std::vector<bool> &p_solid);
 
 }
