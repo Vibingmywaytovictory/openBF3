@@ -1,12 +1,14 @@
 #include "bf3/render/weapon_detail.h"
 
 #include "detail_mesh.h"
+#include "weapon_holes.h"
 #include "weapon_rails.h"
 
 #include "bf3/core/ids.h"
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <optional>
 #include <ranges>
 
@@ -21,8 +23,8 @@ using namespace detail;
 constexpr std::string_view kM416 = "weapons/m416/m416_1p_mesh";
 constexpr std::string_view kM416Sight = "weapons/m416/m416_sight_1p_mesh";
 // SOURCE: bf3dump vm export: four scopes' zoom meshes hold a plate 0.42 m wide and high that blacks out the view around
-// the tube, not a part of the gun; the largest part is 0.34 m.
-constexpr float kMask = 0.38f;
+// the tube, 0.15 m deep; a launcher is as wide but over 0.8 m long.
+constexpr float kMask = 0.38f, kMaskDepth = 0.2f;
 constexpr size_t kM416Triangles = 4256;
 constexpr size_t kM416SightTriangles = 857;
 
@@ -90,13 +92,104 @@ void finish(DetailMesh &r_mesh) {
 	r_mesh.bevel([](const Face &) { return true; }, kBevel);
 }
 
+constexpr double kMm = 0.001;
+
+std::vector<Interval> grooves_at(std::span<const double> p_centres_mm, double p_width_mm) {
+	std::vector<Interval> out;
+	for (const double centre : p_centres_mm) {
+		out.push_back({ (centre - 0.5 * p_width_mm) * kMm, (centre + 0.5 * p_width_mm) * kMm });
+	}
+	return out;
+}
+
+std::string build_plain_rails(DetailMesh &r_mesh, std::string_view p_mesh, std::span<const anim::SkinBind> p_binds) {
+	for (const PlainRail &rail : plain_rails()) {
+		if (rail.mesh != p_mesh) {
+			continue;
+		}
+		const bool upright = rail.side == RailSide::Up || rail.side == RailSide::Down;
+		RailBuild build;
+		build.bone = bind_of(p_binds, rail.bone);
+		build.across = upright ? 0 : 1;
+		build.up = upright ? 1 : 0;
+		build.sign = rail.side == RailSide::Up || rail.side == RailSide::Left ? 1.0 : -1.0;
+		build.centre = rail.centre_mm * kMm;
+		build.face = rail.face_mm * kMm;
+		build.plain_flat = rail.flat_mm * kMm;
+		build.plain_half = rail.half_mm * kMm;
+		build.plain_brow = rail.brow_mm * kMm;
+		build.clear = rail.clear_mm * kMm;
+		for (const std::array<double, 2> &p : rail.foot_mm) {
+			build.foot.push_back({ p[0] * kMm, p[1] * kMm });
+		}
+		// WHY: a rebuilt rail runs on past the painted face, whose ends hold no whole tooth.
+		const std::vector<Interval> painted = grooves_at(rail.painted_mm, rail.painted_groove_mm);
+		build.cells = repaint(grooves_at(rail.centres_mm, rail.groove_mm), painted, { rail.reach_mm[0] * kMm, rail.reach_mm[1] * kMm },
+				{ painted.front()[0], painted.back()[1] });
+		if (r_mesh.build_rail(build) == 0) {
+			return "a plain rail is not where the table has it (" + std::to_string(rail.face_mm) + " mm)";
+		}
+	}
+	return {};
+}
+
+std::vector<V2> outline_of(const PaintedHole &p_hole) {
+	constexpr double kTurn = 2.0 * std::numbers::pi;
+	const double a = 0.5 * p_hole.length_mm * kMm, b = 0.5 * p_hole.width_mm * kMm;
+	std::vector<V2> out;
+	const auto ring = [&](int p_sides, double p_a, double p_b) {
+		for (int i = 0; i < p_sides; ++i) {
+			const double t = kTurn * i / p_sides;
+			out.push_back({ p_a * std::cos(t), p_b * std::sin(t) });
+		}
+	};
+	switch (p_hole.shape) {
+		case HoleShape::Ellipse:
+			ring(32, a, b);
+			break;
+		case HoleShape::Hexagon:
+			ring(6, 0.5 * (a + b), 0.5 * (a + b));
+			break;
+		case HoleShape::Rounded: {
+			constexpr int kSteps = 8;
+			const double r = std::min({ p_hole.corner_mm * kMm, a, b });
+			for (int corner = 0; corner < 4; ++corner) {
+				const double x = corner == 0 || corner == 3 ? a - r : r - a, y = corner < 2 ? b - r : r - b;
+				for (int i = 0; i <= kSteps; ++i) {
+					const double t = kTurn * (corner + double(i) / kSteps) / 4.0;
+					const V2 p{ x + r * std::cos(t), y + r * std::sin(t) };
+					if (out.empty() || (std::hypot(p[0] - out.back()[0], p[1] - out.back()[1]) > 5e-5 &&
+											   std::hypot(p[0] - out.front()[0], p[1] - out.front()[1]) > 5e-5)) {
+						out.push_back(p);
+					}
+				}
+			}
+			break;
+		}
+	}
+	return out;
+}
+
+std::string sink_painted_holes(DetailMesh &r_mesh, std::string_view p_mesh, std::span<const anim::SkinBind> p_binds) {
+	for (const PaintedHole &hole : painted_holes()) {
+		if (hole.mesh != p_mesh) {
+			continue;
+		}
+		const HoleCut cut{ bind_of(p_binds, hole.bone), scale(hole.centre_mm, kMm), hole.outward, hole.along, outline_of(hole),
+			hole.depth_mm * kMm };
+		if (r_mesh.sink_hole(cut) == 0) {
+			return "a painted hole is not where the table has it (z " + std::to_string(hole.centre_mm[2]) + " mm)";
+		}
+	}
+	return {};
+}
+
 std::string cut_painted_rails(DetailMesh &r_mesh, std::string_view p_mesh, std::span<const anim::SkinBind> p_binds) {
 	for (const WeaponRail &rail : weapon_rails()) {
 		if (rail.mesh != p_mesh) {
 			continue;
 		}
 		const bool upright = rail.side == RailSide::Up || rail.side == RailSide::Down;
-		constexpr double kMm = 0.001;
 		GrooveCut cut;
 		cut.bone = bind_of(p_binds, rail.bone);
 		cut.across = upright ? 0 : 1;
@@ -108,9 +201,12 @@ std::string cut_painted_rails(DetailMesh &r_mesh, std::string_view p_mesh, std::
 		cut.floor_high = rail.floor_high_mm * kMm;
 		cut.face = rail.face_mm * kMm;
 		cut.depth = rail.depth_mm * kMm;
-		cut.chamfer = kToothChamfer;
-		for (const double centre : rail.centres_mm) {
-			cut.grooves.push_back({ (centre - 0.5 * rail.groove_mm) * kMm, (centre + 0.5 * rail.groove_mm) * kMm });
+		cut.chamfer = std::min(kToothChamfer, 0.2 * cut.depth);
+		cut.lean = rail.lean;
+		cut.grooves = grooves_at(rail.centres_mm, rail.groove_mm);
+		if (!rail.painted_mm.empty()) {
+			const Interval reach{ rail.reach_mm[0] * kMm, rail.reach_mm[1] * kMm };
+			cut.cells = repaint(cut.grooves, grooves_at(rail.painted_mm, rail.painted_groove_mm), reach, reach);
 		}
 		if (r_mesh.cut_grooves(cut) == 0) {
 			return "a painted rail is not where the table has it (" + std::to_string(rail.face_mm) + " mm)";
@@ -451,7 +547,7 @@ std::string detail_m416_sight(DetailMesh &r_mesh) {
 }
 
 WeaponDetailResult apply_weapon_detail(
-		PreparedMesh &r_mesh, std::span<const anim::SkinBind> p_binds, const std::vector<bool> &p_solid) {
+		PreparedMesh &r_mesh, std::span<const anim::SkinBind> p_binds, std::span<const DetailSurface> p_surfaces) {
 	WeaponDetailResult out;
 	out.triangles_before = out.triangles_after = r_mesh.triangles;
 	const std::string name = core::to_lower_ascii(r_mesh.name);
@@ -462,20 +558,17 @@ WeaponDetailResult apply_weapon_detail(
 	for (size_t i = 0; i < r_mesh.surfaces.size(); ++i) {
 		const PreparedSurface &s = r_mesh.surfaces[i];
 		const size_t n = s.vertex_count();
-		const bool rigid = std::ranges::all_of(std::views::iota(size_t(0), s.weights.size() / 4), [&](size_t p_v) {
-			return std::max({ s.weights[p_v * 4], s.weights[p_v * 4 + 1], s.weights[p_v * 4 + 2], s.weights[p_v * 4 + 3] }) > 0.99f;
-		});
-		// WHY: the tool carries normals, tangents, three UV sets, colours and one bone; a surface with more keeps retail's.
-		const bool mask = std::min(s.aabb_max[0] - s.aabb_min[0], s.aabb_max[1] - s.aabb_min[1]) > kMask;
-		if (i >= p_solid.size() || !p_solid[i] || s.indices.empty() || !rigid || mask || s.normals.size() != n * 3 ||
+		// WHY: the tool carries normals, tangents, three UV sets, colours and eight bent bones; one with more keeps retail's.
+		const bool mask = std::min(s.aabb_max[0] - s.aabb_min[0], s.aabb_max[1] - s.aabb_min[1]) > kMask &&
+				s.aabb_max[2] - s.aabb_min[2] < kMaskDepth;
+		if (i >= p_surfaces.size() || p_surfaces[i] == DetailSurface::Retail || s.indices.empty() || mask || s.normals.size() != n * 3 ||
 				s.uv0.size() != n * 2 || (!s.colors.empty() && s.colors.size() != n * 4) || !s.uv_radiosity.empty() || !s.receiver_uv2.empty() ||
-				!s.receiver_tangent.empty() || !s.decal_light.empty() || !s.parts.empty()) {
+				!s.receiver_tangent.empty() || !s.decal_light.empty() || !s.parts.empty() || !mesh.take(s, int32_t(i))) {
 			continue;
 		}
 		if (taken.empty() || s.indices.size() > r_mesh.surfaces[largest].indices.size()) {
 			largest = i;
 		}
-		mesh.take(s, int32_t(i));
 		taken.push_back(i);
 	}
 	if (taken.empty()) {
@@ -493,8 +586,19 @@ WeaponDetailResult apply_weapon_detail(
 	} else if (name == kM416Sight) {
 		out.error = detail_m416_sight(mesh);
 	} else {
+		const auto wrap = [&](const Face &p_f) { return p_surfaces[size_t(p_f.surface)] == DetailSurface::Wrap; };
+		const std::vector<Face> retail = std::ranges::any_of(mesh.faces(), wrap) ? mesh.faces() : std::vector<Face>();
+		out.error = build_plain_rails(mesh, name, p_binds);
 		finish(mesh);
-		out.error = cut_painted_rails(mesh, name, p_binds);
+		if (!retail.empty()) {
+			mesh.keep_on_top(retail, wrap);
+		}
+		if (out.error.empty()) {
+			out.error = cut_painted_rails(mesh, name, p_binds);
+		}
+		if (out.error.empty()) {
+			out.error = sink_painted_holes(mesh, name, p_binds);
+		}
 	}
 	if (out.error.empty() && !mesh.finite()) {
 		out.error = "the detail is not finite";

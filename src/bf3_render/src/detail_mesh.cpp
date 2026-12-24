@@ -8,6 +8,7 @@
 #include <numbers>
 #include <numeric>
 #include <optional>
+#include <ranges>
 #include <set>
 
 namespace bf3::render::detail {
@@ -42,6 +43,9 @@ Corner mix(const Corner &p_a, const Corner &p_b, double p_t) {
 	out.normal = unit(add(scale(p_a.normal, 1 - p_t), scale(p_b.normal, p_t)));
 	for (size_t k = 0; k < out.uv.size(); ++k) {
 		out.uv[k] = p_a.uv[k] + (p_b.uv[k] - p_a.uv[k]) * p_t;
+	}
+	for (size_t k = 0; k < out.skin.size(); ++k) {
+		out.skin[k] = p_a.skin[k] + (p_b.skin[k] - p_a.skin[k]) * float(p_t);
 	}
 	return out;
 }
@@ -127,6 +131,76 @@ void divide(const Face &p_face, const std::array<std::optional<Corner>, 3> &p_mi
 	}
 }
 
+class Paint {
+public:
+	Paint(std::vector<Face> p_faces, std::vector<PaintCell> p_cells) : faces_(std::move(p_faces)), cells_(std::move(p_cells)) {}
+
+	const PaintCell *cell(double p_z) const {
+		const auto it = std::ranges::find_if(cells_, [&](const PaintCell &p_c) { return p_z >= p_c.now[0] && p_z <= p_c.now[1]; });
+		return it == cells_.end() ? nullptr : &*it;
+	}
+	static double from(const PaintCell &p_c, double p_z) {
+		return p_c.painted[0] + (p_z - p_c.now[0]) / (p_c.now[1] - p_c.now[0]) * (p_c.painted[1] - p_c.painted[0]);
+	}
+	// WHY: the paint runs over several UV charts, so a whole piece reads through the one face under its middle.
+	void take(std::span<Corner> r_corners, std::span<const V3> p_from, const V3 &p_normal) const {
+		V3 middle{};
+		for (const V3 &p : p_from) {
+			middle = add(middle, scale(p, 1.0 / double(p_from.size())));
+		}
+		const Face *best = nullptr;
+		double least = 1e18;
+		for (const Face &f : faces_) {
+			const double away = 1.0 - dot(f.plane_normal(), p_normal);
+			const double cost = distance(f, middle) + (away > 0.1 ? away : 0.0);
+			if (doubled_area(f) > 1e-9 && cost < least) {
+				least = cost;
+				best = &f;
+			}
+		}
+		if (best == nullptr) {
+			return;
+		}
+		const Texels texels(*best);
+		for (size_t i = 0; i < r_corners.size(); ++i) {
+			r_corners[i].uv = texels(p_from[i]);
+		}
+	}
+	void follow(std::vector<Corner> &r_polygon, const V3 &p_normal) const {
+		if (cells_.empty() || r_polygon.size() < 3) {
+			return;
+		}
+		double z = 0;
+		for (const Corner &c : r_polygon) {
+			z += c.at[2] / double(r_polygon.size());
+		}
+		const PaintCell *at = cell(z);
+		if (at == nullptr) {
+			return;
+		}
+		std::vector<V3> source;
+		for (const Corner &c : r_polygon) {
+			source.push_back({ c.at[0], c.at[1], from(*at, c.at[2]) });
+		}
+		take(r_polygon, source, p_normal);
+	}
+
+private:
+	static double distance(const Face &p_f, const V3 &p_at) {
+		const V3 n = p_f.plane_normal();
+		double out = std::abs(dot(n, sub(p_at, p_f.corners[0].at)));
+		for (size_t k = 0; k < 3; ++k) {
+			const V3 &a = p_f.corners[k].at, &b = p_f.corners[(k + 1) % 3].at;
+			const V3 inward = unit(cross(sub(b, a), n));
+			out += std::max(0.0, -dot(inward, sub(p_at, a)));
+		}
+		return out;
+	}
+
+	std::vector<Face> faces_;
+	std::vector<PaintCell> cells_;
+};
+
 void basis(const V3 &p_axis, V3 &r_u, V3 &r_v) {
 	r_u = unit(cross(std::abs(p_axis[1]) < 0.9 ? V3{ 0, 1, 0 } : V3{ 1, 0, 0 }, p_axis));
 	r_v = cross(p_axis, r_u);
@@ -163,7 +237,37 @@ bool Box::holds(const Face &p_face) const {
 	return lo[0] >= low[0] && lo[1] >= low[1] && lo[2] >= low[2] && hi[0] <= high[0] && hi[1] <= high[1] && hi[2] <= high[2];
 }
 
-void DetailMesh::take(const PreparedSurface &p_surface, int32_t p_index) {
+namespace {
+
+void face_outward(Face &r_face) {
+	const V3 plane = r_face.plane_normal();
+	for (Corner &c : r_face.corners) {
+		c.normal = dot(c.normal, plane) < 0 ? plane : c.normal;
+	}
+}
+
+}
+
+bool DetailMesh::take(const PreparedSurface &p_surface, int32_t p_index) {
+	constexpr float kRigid = 0.99f;
+	const std::vector<float> &weights = p_surface.weights;
+	bool bent = false;
+	for (size_t v = 0; v + 3 < weights.size() && !bent; v += 4) {
+		bent = std::max({ weights[v], weights[v + 1], weights[v + 2], weights[v + 3] }) <= kRigid;
+	}
+	if (bent) {
+		std::vector<int32_t> known = bent_;
+		for (size_t l = 0; l < weights.size(); ++l) {
+			const int32_t bone = p_surface.bones[l];
+			if (weights[l] > 0 && std::ranges::find(known, bone) == known.end()) {
+				known.push_back(bone);
+			}
+		}
+		if (known.size() > kBentBones) {
+			return false;
+		}
+		bent_ = std::move(known);
+	}
 	const auto corner = [&](int32_t p_i) {
 		const size_t i = size_t(p_i);
 		Corner c;
@@ -178,6 +282,11 @@ void DetailMesh::take(const PreparedSurface &p_surface, int32_t p_index) {
 		for (size_t a = 0; a < 4 && !p_surface.colors.empty(); ++a, ++k) {
 			c.uv[k] = p_surface.colors[i * 4 + a];
 		}
+		for (size_t l = i * 4; l < i * 4 + 4 && bent; ++l) {
+			if (weights[l] > 0) {
+				c.skin[size_t(std::ranges::find(bent_, p_surface.bones[l]) - bent_.begin())] += weights[l];
+			}
+		}
 		return c;
 	};
 	for (size_t t = 0; t + 2 < p_surface.indices.size(); t += 3) {
@@ -187,9 +296,8 @@ void DetailMesh::take(const PreparedSurface &p_surface, int32_t p_index) {
 			f.corners[k] = corner(p_surface.indices[t + k]);
 		}
 		// WHY: a few retail faces (the M416's muzzle ring) carry normals that point into the gun, which lights them wrongly.
-		const V3 plane = f.plane_normal();
-		for (Corner &c : f.corners) {
-			c.normal = dot(c.normal, plane) < 0 ? plane : c.normal;
+		if (!bent) {
+			face_outward(f);
 		}
 		if (!p_surface.bones.empty()) {
 			const size_t v = size_t(p_surface.indices[t]) * 4;
@@ -197,10 +305,11 @@ void DetailMesh::take(const PreparedSurface &p_surface, int32_t p_index) {
 			for (size_t l = 1; l < 4; ++l) {
 				best = p_surface.weights[v + l] > p_surface.weights[v + best] ? l : best;
 			}
-			f.bone = p_surface.bones[v + best];
+			f.bone = bent ? kBent : p_surface.bones[v + best];
 		}
 		faces_.push_back(f);
 	}
+	return true;
 }
 
 void DetailMesh::weld() {
@@ -231,6 +340,52 @@ void DetailMesh::weld() {
 	}
 	for (size_t i = 0; i < faces_.size(); ++i) {
 		faces_[i].component = root(first[i]);
+	}
+	// WHY: a telescoped part (the radio beacon's antenna) is folded into itself until its bones pull it out, so it has no
+	// shape to detail here; its shading then disagrees with its faces, and it stays as retail has it.
+	constexpr double kFolded = 0.05;
+	constexpr float kWhole = 0.99f;
+	using Areas = std::map<int32_t, std::array<double, 2>>;
+	const auto measure = [&](const std::function<bool(const Face &)> &p_which) {
+		Areas out;
+		for (const Face &f : faces_) {
+			if (f.bone == kBent && p_which(f)) {
+				out[f.component][turned_over(f) ? 1 : 0] += doubled_area(f);
+			}
+		}
+		return out;
+	};
+	// WHY: a face that moves with one bone keeps its shape, so it tells whether retail shades the whole part inside out, as
+	// it does one leg of the shared bipod.
+	const Areas stiff = measure([&](const Face &p_f) {
+		return std::ranges::any_of(std::views::iota(size_t(0), kBentBones), [&](size_t p_l) {
+			return std::ranges::all_of(p_f.corners, [&](const Corner &p_c) { return p_c.skin[p_l] > kWhole; });
+		});
+	});
+	for (Face &f : faces_) {
+		const auto it = f.bone == kBent ? stiff.find(f.component) : stiff.end();
+		if (it != stiff.end() && it->second[1] > it->second[0]) {
+			for (Corner &c : f.corners) {
+				c.normal = scale(c.normal, -1.0);
+			}
+		}
+	}
+	const Areas bends = measure([](const Face &) { return true; });
+	drop([&](const Face &p_f) {
+		if (p_f.bone != kBent) {
+			return false;
+		}
+		const std::array<double, 2> &area = bends.at(p_f.component);
+		const bool folded = area[1] > kFolded * (area[0] + area[1]);
+		if (folded) {
+			folded_.push_back(p_f);
+		}
+		return folded;
+	});
+	for (Face &f : faces_) {
+		if (f.bone == kBent) {
+			face_outward(f);
+		}
 	}
 }
 
@@ -391,6 +546,448 @@ size_t DetailMesh::cut_rail(const RailCut &p_cut) {
 	return taken.size();
 }
 
+std::vector<PaintCell> repaint(std::span<const Interval> p_grooves, std::span<const Interval> p_painted, const Interval &p_reach,
+		const Interval &p_paint) {
+	constexpr double kInside = 0.00025;
+	const auto middle = [](const Interval &p_i) { return 0.5 * (p_i[0] + p_i[1]); };
+	// WHY: a painted screw or scratch sits on one tooth, so a tooth read once is read again only where none is as near.
+	const double again = 0.6 * (p_painted.back()[0] - p_painted.front()[0]) / double(p_painted.size() - 1);
+	const auto nearest = [&](const Interval &p_now, std::span<const Interval> p_of, std::set<double> &r_read) {
+		const Interval &best = *std::ranges::min_element(p_of, {}, [&](const Interval &p_i) {
+			return std::abs(middle(p_i) - middle(p_now)) + (r_read.contains(p_i[0]) ? again : 0.0);
+		});
+		r_read.insert(best[0]);
+		return Interval{ best[0] + kInside, best[1] - kInside };
+	};
+	std::vector<Interval> teeth;
+	for (size_t i = 1; i < p_painted.size(); ++i) {
+		teeth.push_back({ p_painted[i - 1][1], p_painted[i][0] });
+	}
+	const double tooth_width = teeth.front()[1] - teeth.front()[0], first = p_painted.front()[0], last = p_painted.back()[1];
+	for (const Interval &end : { Interval{ std::max(p_paint[0], first - tooth_width), first }, Interval{ last, std::min(p_paint[1], last + tooth_width) } }) {
+		if (end[1] - end[0] > 0.5 * tooth_width) {
+			teeth.push_back(end);
+		}
+	}
+	std::vector<PaintCell> out;
+	std::set<double> read_teeth, read_grooves;
+	double cursor = p_reach[0];
+	const auto tooth = [&](double p_to) {
+		const Interval now{ cursor, p_to };
+		out.push_back({ now, nearest(now, teeth, read_teeth), false });
+	};
+	for (const Interval &g : p_grooves) {
+		tooth(g[0]);
+		out.push_back({ g, nearest(g, p_painted, read_grooves), true });
+		cursor = g[1];
+	}
+	tooth(p_reach[1]);
+	return out;
+}
+
+size_t DetailMesh::build_rail(const RailBuild &p_rail) {
+	// SOURCE: bf3dump vm export: the HK417's rails, which BF3 models whole, are 20.2 mm wide with a 15 mm flat and 3 mm deep
+	// grooves; the M16A4's and M4A1's are plain boxes.
+	constexpr double kFlat = 0.0073, kWidest = 0.0101, kDepth = 0.003, kSlack = 0.0004;
+	const double height = p_rail.face * p_rail.sign;
+	const Interval reach{ p_rail.cells.front().now[0], p_rail.cells.back().now[1] };
+	std::vector<Face> plain;
+	drop([&](const Face &p_f) {
+		const bool hit = p_f.bone == p_rail.bone && std::ranges::all_of(p_f.corners, [&](const Corner &p_c) {
+			const double depth = height - p_c.at[p_rail.up] * p_rail.sign;
+			return std::abs(p_c.at[p_rail.across] - p_rail.centre) < p_rail.plain_half + kSlack && depth > -kSlack &&
+					depth < p_rail.clear && p_c.at[2] > reach[0] - 0.001 && p_c.at[2] < reach[1] + 0.001;
+		});
+		if (hit) {
+			plain.push_back(p_f);
+		}
+		return hit;
+	});
+	if (plain.empty()) {
+		return 0;
+	}
+	const size_t taken = plain.size();
+	const int32_t surface = plain.front().surface;
+	surface_ = surface;
+	const Paint paint(std::move(plain), p_rail.cells);
+	const auto place = [&](double p_across, double p_depth, double p_z) {
+		V3 out{};
+		out[p_rail.across] = p_rail.centre + p_across;
+		out[p_rail.up] = (height - p_depth) * p_rail.sign;
+		out[2] = p_z;
+		return out;
+	};
+	const auto direction = [&](double p_across, double p_up) {
+		V3 out{};
+		out[p_rail.across] = p_across;
+		out[p_rail.up] = p_up * p_rail.sign;
+		return unit(out);
+	};
+	struct Side {
+		V2 a{}, b{}, from_a{}, from_b{};
+		bool tooth = false;
+		bool groove = false;
+	};
+	std::vector<Side> sides{ { { -kFlat, 0 }, { kFlat, 0 }, { -p_rail.plain_flat, 0 }, { p_rail.plain_flat, 0 }, true, false },
+		{ { -kWidest, kDepth }, { kWidest, kDepth }, { -p_rail.plain_flat, 0 }, { p_rail.plain_flat, 0 }, false, true } };
+	const double brow = std::max(p_rail.plain_brow, 0.0015), deepest = p_rail.clear - 0.0005;
+	for (const double s : { -1.0, 1.0 }) {
+		const double half = s * p_rail.plain_half;
+		sides.push_back({ { s * kFlat, 0 }, { s * kWidest, kDepth }, { p_rail.plain_brow > 0 ? s * p_rail.plain_flat : half, 0 },
+				{ half, brow }, true, false });
+		V2 last{ kWidest, kDepth };
+		double from = brow;
+		for (size_t i = 0; i < p_rail.foot.size(); ++i) {
+			const double to = brow + (deepest - brow) * double(i + 1) / double(p_rail.foot.size());
+			sides.push_back({ { s * last[0], last[1] }, { s * p_rail.foot[i][0], p_rail.foot[i][1] }, { half, from }, { half, to },
+					true, true });
+			last = p_rail.foot[i];
+			from = to;
+		}
+	}
+	const auto outward_of = [&](const V2 &p_a, const V2 &p_b) {
+		const double across = p_b[0] - p_a[0], down = p_b[1] - p_a[1];
+		const V2 mid{ 0.5 * (p_a[0] + p_b[0]), 0.5 * (p_a[1] + p_b[1]) };
+		const double turn = std::abs(down) < 1e-9 ? 1.0 : (mid[0] * down > 0 ? 1.0 : -1.0);
+		return std::abs(down) < 1e-9 ? direction(0, 1) : direction(turn * down, turn * across);
+	};
+	for (const PaintCell &cell : p_rail.cells) {
+		for (const Side &side : sides) {
+			if (!(cell.groove ? side.groove : side.tooth)) {
+				continue;
+			}
+			std::array<Corner, 4> q;
+			const V3 out = outward_of(side.a, side.b);
+			const std::array<V3, 4> from{ place(side.from_a[0], side.from_a[1], cell.painted[0]),
+				place(side.from_b[0], side.from_b[1], cell.painted[0]), place(side.from_b[0], side.from_b[1], cell.painted[1]),
+				place(side.from_a[0], side.from_a[1], cell.painted[1]) };
+			q[0].at = place(side.a[0], side.a[1], cell.now[0]);
+			q[1].at = place(side.b[0], side.b[1], cell.now[0]);
+			q[2].at = place(side.b[0], side.b[1], cell.now[1]);
+			q[3].at = place(side.a[0], side.a[1], cell.now[1]);
+			for (Corner &c : q) {
+				c.normal = out;
+			}
+			paint.take(q, from, outward_of(side.from_a, side.from_b));
+			quad(p_rail.bone, q, out);
+		}
+		if (!cell.groove) {
+			continue;
+		}
+		for (const bool end : { false, true }) {
+			const V3 out{ 0, 0, end ? -1.0 : 1.0 };
+			std::array<Corner, 4> q;
+			std::array<V3, 4> from;
+			const std::array<V2, 4> shape{ { { -kWidest, kDepth }, { -kFlat, 0 }, { kFlat, 0 }, { kWidest, kDepth } } };
+			for (size_t i = 0; i < 4; ++i) {
+				// STAND-IN: a tooth's side reads the 1.2 mm of painted shadow beside it. Settle: owner's eye.
+				const double into = shape[i][1] > 0 ? 0.0012 : 0.0;
+				q[i].at = place(shape[i][0], shape[i][1], cell.now[end ? 1 : 0]);
+				q[i].normal = out;
+				from[i] = place(shape[i][0] / kWidest * p_rail.plain_flat, 0, end ? cell.painted[1] - into : cell.painted[0] + into);
+			}
+			paint.take(q, from, direction(0, 1));
+			quad(p_rail.bone, q, out);
+		}
+	}
+	for (const bool end : { false, true }) {
+		const V3 out{ 0, 0, end ? 1.0 : -1.0 };
+		const double z = reach[end ? 1 : 0];
+		V2 last{ kFlat, 0 };
+		std::vector<V2> rows{ { kWidest, kDepth } };
+		rows.insert(rows.end(), p_rail.foot.begin(), p_rail.foot.end());
+		for (const V2 &row : rows) {
+			if (row[1] > last[1]) {
+				std::array<Corner, 4> q;
+				std::array<V3, 4> from;
+				const std::array<V2, 4> shape{ { { -last[0], last[1] }, last, row, { -row[0], row[1] } } };
+				for (size_t i = 0; i < 4; ++i) {
+					q[i].at = place(shape[i][0], shape[i][1], z);
+					q[i].normal = out;
+					from[i] = place(shape[i][0] / kWidest * p_rail.plain_half, std::min(shape[i][1], deepest), z);
+				}
+				paint.take(q, from, out);
+				quad(p_rail.bone, q, out);
+			}
+			last = row;
+		}
+	}
+	return taken;
+}
+
+namespace {
+
+class FaceGrid {
+public:
+	void add(const Face &p_face, bool p_mark) {
+		walk(p_face.low(), p_face.high(), [&](const Cell &p_cell) {
+			if (p_mark) {
+				cells_[p_cell].push_back(&p_face);
+			} else if (const auto it = cells_.find(p_cell); it != cells_.end()) {
+				it->second.push_back(&p_face);
+			}
+		});
+	}
+
+	void open_around(const Face &p_face) {
+		walk(p_face.low(), p_face.high(), [&](const Cell &p_cell) { cells_[p_cell]; });
+	}
+
+	std::optional<std::pair<double, const Face *>> first(const V3 &p_from, const V3 &p_along, double p_reach, int32_t p_bone) const {
+		std::optional<std::pair<double, const Face *>> best;
+		const V3 to = bf3::render::detail::add(p_from, scale(p_along, p_reach));
+		V3 low, high;
+		for (size_t k = 0; k < 3; ++k) {
+			low[k] = std::min(p_from[k], to[k]);
+			high[k] = std::max(p_from[k], to[k]);
+		}
+		walk(low, high, [&](const Cell &p_cell) {
+			const auto it = cells_.find(p_cell);
+			if (it == cells_.end()) {
+				return;
+			}
+			for (const Face *f : it->second) {
+				const V3 a = f->corners[0].at, ab = sub(f->corners[1].at, a), ac = sub(f->corners[2].at, a), q = cross(p_along, ac);
+				const double turn = dot(ab, q);
+				if (f->bone != p_bone || std::abs(turn) < 1e-15) {
+					continue;
+				}
+				const V3 s = sub(p_from, a), r = cross(s, ab);
+				const double u = dot(s, q) / turn, v = dot(p_along, r) / turn, t = dot(ac, r) / turn;
+				if (u >= 0 && v >= 0 && u + v <= 1 && t >= 0 && t <= p_reach && (!best || t < best->first)) {
+					best = { t, f };
+				}
+			}
+		});
+		return best;
+	}
+
+private:
+	using Cell = std::array<int32_t, 3>;
+	static constexpr double kCell = 0.005;
+
+	template <typename Do>
+	static void walk(const V3 &p_low, const V3 &p_high, const Do &p_do) {
+		Cell from, to;
+		for (size_t k = 0; k < 3; ++k) {
+			from[k] = int32_t(std::floor(p_low[k] / kCell));
+			to[k] = int32_t(std::floor(p_high[k] / kCell));
+		}
+		for (int32_t x = from[0]; x <= to[0]; ++x) {
+			for (int32_t y = from[1]; y <= to[1]; ++y) {
+				for (int32_t z = from[2]; z <= to[2]; ++z) {
+					p_do({ x, y, z });
+				}
+			}
+		}
+	}
+
+	std::map<Cell, std::vector<const Face *>> cells_;
+};
+
+}
+
+size_t DetailMesh::keep_on_top(std::span<const Face> p_retail, const std::function<bool(const Face &)> &p_wrap) {
+	constexpr double kOver = 0.0015, kClear = 0.00015, kFacing = 0.5;
+	FaceGrid retail;
+	for (const Face &f : p_retail) {
+		if (p_wrap(f)) {
+			retail.open_around(f);
+		}
+	}
+	for (const Face &f : p_retail) {
+		retail.add(f, false);
+	}
+	const auto wrap_was_on_top = [&](const V3 &p_at, const V3 &p_normal, int32_t p_bone) {
+		const auto hit = retail.first(add(p_at, scale(p_normal, kOver)), scale(p_normal, -1), 2 * kOver, p_bone);
+		return hit && p_wrap(*hit->second);
+	};
+	size_t moved = 0;
+	// WHY: the solid is pressed under the wrap first and the wrap lifted over what is left, so points of either that fall
+	// inside a face of the other are both met.
+	for (const bool lift : { false, true }) {
+		FaceGrid others;
+		for (const Face &f : faces_) {
+			if (p_wrap(f) != lift) {
+				others.add(f, true);
+			}
+		}
+		std::map<std::array<int64_t, 3>, double> to;
+		const auto key = [](const V3 &p_at) {
+			return std::array<int64_t, 3>{ std::llround(p_at[0] * 1e7), std::llround(p_at[1] * 1e7), std::llround(p_at[2] * 1e7) };
+		};
+		for (const Face &f : faces_) {
+			if (p_wrap(f) != lift || f.bone == kBent) {
+				continue;
+			}
+			// WHY: a wrap's faces are small, so what pierces one between its corners lifts all three; a solid face may run the
+			// length of the gun and only its own corners are pressed.
+			const int steps = lift ? 4 : 1;
+			for (int i = 0; i <= steps; ++i) {
+				for (int k = 0; i + k <= steps; ++k) {
+					const std::array<double, 3> part{ double(i) / steps, double(k) / steps, double(steps - i - k) / steps };
+					V3 at{}, normal{};
+					for (size_t c = 0; c < 3; ++c) {
+						at = add(at, scale(f.corners[c].at, part[c]));
+						normal = add(normal, scale(f.corners[c].normal, part[c]));
+					}
+					normal = unit(normal);
+					const auto hit = others.first(at, scale(normal, lift ? 1 : -1), kOver, f.bone);
+					if (!hit || dot(hit->second->plane_normal(), normal) < kFacing || !wrap_was_on_top(at, normal, f.bone)) {
+						continue;
+					}
+					for (size_t c = 0; c < 3; ++c) {
+						if (part[c] > 0) {
+							double &by = to[key(f.corners[c].at)];
+							by = std::max(by, hit->first + kClear);
+						}
+					}
+				}
+			}
+		}
+		std::map<std::array<int64_t, 3>, V3> along;
+		for (const Face &f : faces_) {
+			for (const Corner &c : f.corners) {
+				if (p_wrap(f) == lift && to.contains(key(c.at))) {
+					V3 &sum = along[key(c.at)];
+					sum = add(sum, c.normal);
+				}
+			}
+		}
+		for (Face &f : faces_) {
+			for (Corner &c : f.corners) {
+				if (const auto it = to.find(key(c.at)); it != to.end() && p_wrap(f) == lift) {
+					c.at = add(c.at, scale(unit(along.at(it->first)), lift ? it->second : -it->second));
+				}
+			}
+		}
+		moved += to.size();
+	}
+	return moved;
+}
+
+size_t DetailMesh::sink_hole(const HoleCut &p_cut) {
+	constexpr double kReach = 0.0017, kFacing = 0.8, kSame = 1e-7;
+	const V3 n = unit(p_cut.outward), d = unit(sub(p_cut.along, scale(n, dot(p_cut.along, n)))), e = cross(n, d);
+	const auto flat = [&](const V3 &p_at) {
+		const V3 r = sub(p_at, p_cut.centre);
+		return V2{ dot(r, d), dot(r, e) };
+	};
+	V2 low{ 1e9, 1e9 }, high{ -1e9, -1e9 };
+	for (const V2 &p : p_cut.outline) {
+		low = { std::min(low[0], p[0]), std::min(low[1], p[1]) };
+		high = { std::max(high[0], p[0]), std::max(high[1], p[1]) };
+	}
+	std::vector<Face> taken;
+	drop([&](const Face &p_f) {
+		if (p_f.bone != p_cut.bone || dot(p_f.plane_normal(), n) < kFacing) {
+			return false;
+		}
+		V2 least{ 1e9, 1e9 }, most{ -1e9, -1e9 };
+		double away = 1e9;
+		for (const Corner &c : p_f.corners) {
+			const V2 q = flat(c.at);
+			least = { std::min(least[0], q[0]), std::min(least[1], q[1]) };
+			most = { std::max(most[0], q[0]), std::max(most[1], q[1]) };
+			away = std::min(away, std::abs(dot(sub(c.at, p_cut.centre), n)));
+		}
+		const bool hit = away < kReach && least[0] < high[0] && most[0] > low[0] && least[1] < high[1] && most[1] > low[1];
+		if (hit) {
+			taken.push_back(p_f);
+		}
+		return hit;
+	});
+	const size_t count = p_cut.outline.size();
+	const auto side = [&](size_t p_edge, const V2 &p_at) {
+		const V2 &a = p_cut.outline[p_edge], &b = p_cut.outline[(p_edge + 1) % count];
+		const double x = b[0] - a[0], y = b[1] - a[1];
+		return (x * (p_at[1] - a[1]) - y * (p_at[0] - a[0])) / std::hypot(x, y);
+	};
+	const auto inward_of = [&](size_t p_edge) {
+		const V2 &a = p_cut.outline[p_edge % count], &b = p_cut.outline[(p_edge + 1) % count];
+		return unit(add(scale(d, -(b[1] - a[1])), scale(e, b[0] - a[0])));
+	};
+	size_t cut = 0;
+	for (const Face &f : taken) {
+		surface_ = f.surface;
+		const V3 plane = f.plane_normal();
+		std::vector<std::vector<Corner>> outside;
+		std::vector<Corner> rest(f.corners.begin(), f.corners.end());
+		for (size_t i = 0; i < count && rest.size() > 2; ++i) {
+			std::vector<Corner> in, out;
+			for (size_t k = 0; k < rest.size(); ++k) {
+				const Corner &a = rest[k], &b = rest[(k + 1) % rest.size()];
+				const double da = side(i, flat(a.at)), db = side(i, flat(b.at));
+				if (da >= -kSame) {
+					in.push_back(a);
+				}
+				if (da <= kSame) {
+					out.push_back(a);
+				}
+				if ((da > kSame && db < -kSame) || (da < -kSame && db > kSame)) {
+					const Corner m = mix(a, b, da / (da - db));
+					in.push_back(m);
+					out.push_back(m);
+				}
+			}
+			if (out.size() > 2) {
+				outside.push_back(std::move(out));
+			}
+			rest = std::move(in);
+		}
+		if (rest.size() < 3) {
+			faces_.push_back(f);
+			continue;
+		}
+		++cut;
+		const auto fan = [&](const std::vector<Corner> &p_polygon) {
+			for (size_t k = 2; k < p_polygon.size(); ++k) {
+				triangle(f.bone, p_polygon[0], p_polygon[k - 1], p_polygon[k], plane);
+			}
+		};
+		for (const std::vector<Corner> &piece : outside) {
+			fan(piece);
+		}
+		const Texels texels(f);
+		const V3 down = scale(n, -p_cut.depth);
+		for (size_t k = 0; k < rest.size(); ++k) {
+			const Corner &a = rest[k], &b = rest[(k + 1) % rest.size()];
+			for (size_t i = 0; i < count; ++i) {
+				if (std::abs(side(i, flat(a.at))) > 2 * kSame || std::abs(side(i, flat(b.at))) > 2 * kSame) {
+					continue;
+				}
+				const V3 inward = inward_of(i);
+				const V2 &p = p_cut.outline[i], &q = p_cut.outline[(i + 1) % count];
+				const auto shaded = [&](const V3 &p_at) {
+					// WHY: a round outline is made of short sides; its wall is shaded as the curve they stand for.
+					constexpr double kCurve = 0.75;
+					const V2 r = flat(p_at);
+					const double t = std::clamp(std::hypot(r[0] - p[0], r[1] - p[1]) / std::hypot(q[0] - p[0], q[1] - p[1]), 0.0, 1.0);
+					const V3 before = inward_of(i + count - 1), after = inward_of(i + 1);
+					const V3 start = dot(before, inward) > kCurve ? unit(add(before, inward)) : inward;
+					const V3 end = dot(after, inward) > kCurve ? unit(add(after, inward)) : inward;
+					return unit(add(scale(start, 1 - t), scale(end, t)));
+				};
+				std::array<Corner, 4> wall{ a, b, b, a };
+				for (size_t m = 0; m < 4; ++m) {
+					// STAND-IN: the wall reads the first 0.2 to 0.6 mm of paint inside the outline. Settle: owner's eye.
+					wall[m].uv = texels(add(wall[m].at, scale(inward, m < 2 ? 0.0002 : 0.0006)));
+					wall[m].normal = shaded(wall[m].at);
+				}
+				wall[2].at = add(wall[2].at, down);
+				wall[3].at = add(wall[3].at, down);
+				quad(f.bone, wall, inward);
+				break;
+			}
+		}
+		for (Corner &c : rest) {
+			c.at = add(c.at, down);
+		}
+		fan(rest);
+	}
+	return cut;
+}
+
 size_t DetailMesh::cut_grooves(const GrooveCut &p_cut) {
 	constexpr double kSlack = 0.0004, kFacing = 0.25;
 	const double top = p_cut.face * p_cut.sign, floor = top - p_cut.depth;
@@ -407,12 +1004,26 @@ size_t DetailMesh::cut_grooves(const GrooveCut &p_cut) {
 		}
 		const bool hit = p_f.bone == p_cut.bone && lo[p_cut.across] > p_cut.low - kSlack && hi[p_cut.across] < p_cut.high + kSlack &&
 				most < top + kSlack && most > floor && hi[2] - lo[2] > 1e-6 &&
-				std::ranges::any_of(p_cut.grooves, [&](const Interval &p_g) { return p_g[0] < hi[2] && p_g[1] > lo[2]; });
+				std::ranges::any_of(p_cut.grooves, [&](const Interval &p_g) {
+					const double a = p_cut.lean * lo[p_cut.across], b = p_cut.lean * hi[p_cut.across];
+					return p_g[0] + std::min(a, b) < hi[2] && p_g[1] + std::max(a, b) > lo[2];
+				});
 		if (hit) {
 			taken.push_back(p_f);
 		}
 		return hit;
 	});
+	// WHY: leaning grooves are cut upright in a space sheared along the gun, and the pieces are sheared back.
+	const auto shear = [&](Face &r_face, double p_way) {
+		for (Corner &c : r_face.corners) {
+			c.at[2] += p_way * p_cut.lean * c.at[p_cut.across];
+		}
+	};
+	for (Face &f : taken) {
+		shear(f, -1.0);
+	}
+	const size_t kept_before = faces_.size();
+	const Paint paint(p_cut.cells.empty() ? std::vector<Face>{} : taken, p_cut.cells);
 	const auto lowered = [&](Corner p_c, double p_height) {
 		p_c.at[p_cut.up] = p_height * p_cut.sign;
 		return p_c;
@@ -433,7 +1044,7 @@ size_t DetailMesh::cut_grooves(const GrooveCut &p_cut) {
 		const Uvs here = texels(f.corners[0].at), there = texels(add(f.corners[0].at, scale(along, 0.001)));
 		const V2 run{ there[0] - here[0], there[1] - here[1] };
 		const double pace = std::max(std::hypot(run[0], run[1]), 1e-9);
-		const auto wall = [&](double p_z, double p_facing) {
+		const auto wall = [&](double p_z, double p_facing, double p_width) {
 			std::vector<Corner> line;
 			for (size_t i = 0; i < 3; ++i) {
 				const Corner &p = whole[i], &q = whole[(i + 1) % 3];
@@ -457,12 +1068,24 @@ size_t DetailMesh::cut_grooves(const GrooveCut &p_cut) {
 			std::array<Corner, 4> q{ lowered(line[0], h0), lowered(line[1], std::max(h1, floor)), lowered(line[1], floor),
 				lowered(line[0], floor) };
 			const V3 out{ 0, 0, p_facing };
+			V3 shaded = out;
+			shaded[p_cut.across] = -p_cut.lean * p_facing;
+			shaded = unit(shaded);
 			for (size_t i = 0; i < 4; ++i) {
-				q[i].normal = out;
+				q[i].normal = shaded;
 				// STAND-IN: a tooth's side takes the 2 to 5 texels of painted shadow beside it. Settle: owner's eye.
-				const double texel = p_facing * (i < 2 ? 2.0 : 5.0) / 2048.0;
+				const double texel = p_facing * std::min((i < 2 ? 2.0 : 5.0) / 2048.0, 0.4 * p_width * 1000.0 * pace);
 				q[i].uv[0] += run[0] / pace * texel;
 				q[i].uv[1] += run[1] / pace * texel;
+			}
+			if (const PaintCell *cell = paint.cell(p_z + p_facing * 1e-5); cell != nullptr) {
+				std::array<V3, 4> from;
+				for (size_t i = 0; i < 4; ++i) {
+					// STAND-IN: a tooth's side reads the 1.2 mm of painted shadow beside it. Settle: owner's eye.
+					const Corner &c = line[i == 0 || i == 3 ? 0 : 1];
+					from[i] = { c.at[0], c.at[1], Paint::from(*cell, p_z) + p_facing * (i < 2 ? 0.0 : 0.0012) };
+				}
+				paint.take(q, from, n);
 			}
 			// WHY: the side of a tooth on an undercut rail ends at the undercut, not straight below the face's edge.
 			std::vector<Corner> side(q.begin(), q.end());
@@ -500,19 +1123,31 @@ size_t DetailMesh::cut_grooves(const GrooveCut &p_cut) {
 			const bool ease = dot(n, outward) > 0.4;
 			const double c = std::min(p_cut.chamfer, 0.45 * (p_to - cursor));
 			const double in0 = ease && cut_before ? cursor + c : cursor, in1 = ease && p_cut_after ? p_to - c : p_to;
-			fan(clip(clip(whole, 2, in0, true), 2, in1, false), n);
+			std::vector<Corner> body = clip(clip(whole, 2, in0, true), 2, in1, false);
+			paint.follow(body, n);
+			fan(body, n);
 			for (const bool end : { false, true }) {
 				if (!ease || !(end ? p_cut_after : cut_before)) {
 					continue;
 				}
 				const double edge = end ? p_to : cursor, inner = end ? in1 : in0;
 				std::vector<Corner> piece = clip(clip(whole, 2, std::min(edge, inner), true), 2, std::max(edge, inner), false);
+				paint.follow(piece, n);
 				const V3 tilted = unit(add(n, V3{ 0, 0, end ? 1.0 : -1.0 }));
-				for (Corner &v : piece) {
-					v = lowered(v, height(v.at) - p_cut.chamfer * std::clamp(std::abs(v.at[2] - inner) / c, 0.0, 1.0));
-					v.normal = tilted;
+				// WHY: where the face sinks below the groove's floor there is no groove, so its edge must not be eased.
+				const auto between = [&](double p_least, double p_most) {
+					const bool up = p_cut.sign > 0;
+					return clip(clip(piece, int(p_cut.up), p_least * p_cut.sign, up), int(p_cut.up), p_most * p_cut.sign, !up);
+				};
+				fan(between(-1e3, floor), n);
+				for (std::vector<Corner> eased : { between(floor, floor + p_cut.chamfer), between(floor + p_cut.chamfer, 1e3) }) {
+					for (Corner &v : eased) {
+						const double h = height(v.at);
+						v = lowered(v, h + (std::max(h - p_cut.chamfer, floor) - h) * std::clamp(std::abs(v.at[2] - inner) / c, 0.0, 1.0));
+						v.normal = tilted;
+					}
+					fan(eased, tilted);
 				}
-				fan(piece, tilted);
 			}
 		};
 		for (const Interval &g : p_cut.grooves) {
@@ -521,7 +1156,8 @@ size_t DetailMesh::cut_grooves(const GrooveCut &p_cut) {
 				continue;
 			}
 			solid(from, g[0] > lo);
-			const std::vector<Corner> piece = clip(clip(whole, 2, from, true), 2, to, false);
+			std::vector<Corner> piece = clip(clip(whole, 2, from, true), 2, to, false);
+			paint.follow(piece, n);
 			fan(clip(piece, int(p_cut.up), floor * p_cut.sign, p_cut.sign < 0), n);
 			if (facing) {
 				// WHY: a rail undercut below its face is narrower at the groove's floor than at the face the floor drops from.
@@ -534,16 +1170,19 @@ size_t DetailMesh::cut_grooves(const GrooveCut &p_cut) {
 				}
 				fan(sunk, outward);
 				if (g[0] > lo) {
-					wall(g[0], 1.0);
+					wall(g[0], 1.0, g[1] - g[0]);
 				}
 				if (g[1] < hi) {
-					wall(g[1], -1.0);
+					wall(g[1], -1.0, g[1] - g[0]);
 				}
 			}
 			cursor = to;
 			cut_before = g[1] < hi;
 		}
 		solid(hi, false);
+	}
+	for (size_t f = kept_before; f < faces_.size(); ++f) {
+		shear(faces_[f], 1.0);
 	}
 	return taken.size();
 }
@@ -967,6 +1606,7 @@ size_t DetailMesh::tidy_caps() {
 			hub.at = centre;
 			hub.normal = plane[start];
 			hub.uv = texels(centre);
+			hub.skin = faces_[start].corners[0].skin;
 			for (size_t i = 0; i + 1 < walked[0].size(); ++i) {
 				triangle(bone, hub, walked[0][i].corner, walked[0][i + 1].corner, plane[start]);
 			}
@@ -1206,15 +1846,26 @@ size_t DetailMesh::bevel(const std::function<bool(const Face &)> &p_which, doubl
 	while (unfold(12)) {
 	}
 	const std::vector<Face> before = faces_;
+	// WHY: a millimetre face can span the whole texture, and a corner moved off such a face would run far past its paint.
+	constexpr double kStray = 0.008;
 	for (size_t f = 0; f < count; ++f) {
 		for (size_t k = 0; k < 3; ++k) {
 			if (width[size_t(corner[f][k])] > 0 && !fans[size_t(corner[f][k])].empty()) {
-				faces_[f].corners[k].uv = Texels(before[f])(moved[f][k]);
+				Uvs uv = Texels(before[f])(moved[f][k]);
+				for (size_t c = 0; c < uv.size(); ++c) {
+					const auto [low, high] = std::minmax({ before[f].corners[0].uv[c], before[f].corners[1].uv[c], before[f].corners[2].uv[c] });
+					uv[c] = std::clamp(uv[c], low - kStray, high + kStray);
+				}
+				faces_[f].corners[k].uv = uv;
 			}
 			faces_[f].corners[k].at = moved[f][k];
 		}
 	}
 	size_t bevels = 0;
+	// WHY: a strip twists where the bevel narrows along it, so each half is wound by its own shading, never by its plane.
+	const auto shaded = [](const Corner &p_a, const Corner &p_b, const Corner &p_c) {
+		return unit(add(add(p_a.normal, p_b.normal), p_c.normal));
+	};
 	for (const auto &[e, yes] : hard) {
 		if (width[size_t(e.first)] <= 0 && width[size_t(e.second)] <= 0) {
 			continue;
@@ -1226,7 +1877,8 @@ size_t DetailMesh::bevel(const std::function<bool(const Face &)> &p_which, doubl
 		q[2].uv = before[f].corners[fb].uv;
 		q[3].uv = before[f].corners[fa].uv;
 		surface_ = before[f].surface;
-		quad(before[f].bone, q, unit(add(plane[f], plane[g])));
+		triangle(before[f].bone, q[0], q[1], q[2], shaded(q[0], q[1], q[2]));
+		triangle(before[f].bone, q[0], q[2], q[3], shaded(q[0], q[2], q[3]));
 		++bevels;
 	}
 	for (size_t v = 0; v < at.size(); ++v) {
@@ -1234,17 +1886,15 @@ size_t DetailMesh::bevel(const std::function<bool(const Face &)> &p_which, doubl
 			continue;
 		}
 		std::vector<Corner> cap;
-		V3 out{};
 		for (const Fan &fan : fans[v]) {
 			const size_t f = size_t(fan.faces.front());
 			Corner c = faces_[f].corners[slot(fan.faces.front(), int32_t(v))];
 			c.uv = cap.empty() ? c.uv : cap.front().uv;
 			cap.push_back(c);
-			out = add(out, plane[f]);
 		}
 		surface_ = before[size_t(around[v].front())].surface;
 		for (size_t i = 2; i < cap.size(); ++i) {
-			triangle(before[size_t(around[v].front())].bone, cap[0], cap[i - 1], cap[i], unit(out));
+			triangle(before[size_t(around[v].front())].bone, cap[0], cap[i - 1], cap[i], shaded(cap[0], cap[i - 1], cap[i]));
 		}
 	}
 	return bevels;
@@ -1430,15 +2080,17 @@ void DetailMesh::write(PreparedSurface &r_surface, int32_t p_index) const {
 	out.aabb_min = { 1e9f, 1e9f, 1e9f };
 	out.aabb_max = { -1e9f, -1e9f, -1e9f };
 	const bool coloured = !r_surface.colors.empty();
-	std::map<std::array<float, 21>, int32_t> seen;
+	std::map<std::array<float, 21 + kBentBones>, int32_t> seen;
 	constexpr double kNeedle = 0.00005;
-	for (Face f : faces_) {
+	for (size_t i = 0; i < faces_.size() + folded_.size(); ++i) {
+		const bool folded = i >= faces_.size();
+		Face f = folded ? folded_[i - faces_.size()] : faces_[i];
 		if (f.surface != p_index) {
 			continue;
 		}
 		// WHY: a needle's plane is rounding noise, so it is wound to face where its shading does.
 		const V3 extent = sub(f.high(), f.low());
-		if (turned_over(f) && doubled_area(f) < kNeedle * std::max({ extent[0], extent[1], extent[2] })) {
+		if (!folded && turned_over(f) && doubled_area(f) < kNeedle * std::max({ extent[0], extent[1], extent[2] })) {
 			std::swap(f.corners[1], f.corners[2]);
 		}
 		const V3 e1 = sub(f.corners[1].at, f.corners[0].at), e2 = sub(f.corners[2].at, f.corners[0].at);
@@ -1455,11 +2107,12 @@ void DetailMesh::write(PreparedSurface &r_surface, int32_t p_index) const {
 			const V3 flat = sub(along, scale(n, dot(along, n)));
 			const V3 t = dot(flat, flat) > 1e-24 ? unit(flat) : side;
 			const float sign = dot(cross(n, t), across) < 0 ? -1.0f : 1.0f;
-			const std::array<float, 21> key{ float(c.at[0]), float(c.at[1]), float(c.at[2]), float(n[0]), float(n[1]), float(n[2]),
+			std::array<float, 21 + kBentBones> key{ float(c.at[0]), float(c.at[1]), float(c.at[2]), float(n[0]), float(n[1]), float(n[2]),
 				float(c.uv[0]), float(c.uv[1]), float(f.bone), std::round(float(t[0]) * 16), std::round(float(t[1]) * 16),
 				std::round(float(t[2]) * 16), sign,
 				float(c.uv[2]), float(c.uv[3]), float(c.uv[4]), float(c.uv[5]),
 				std::round(float(c.uv[6])), std::round(float(c.uv[7])), std::round(float(c.uv[8])), std::round(float(c.uv[9])) };
+			std::ranges::copy(c.skin, key.begin() + 21);
 			const auto [it, added] = seen.try_emplace(key, int32_t(out.vertex_count()));
 			out.indices.push_back(it->second);
 			if (!added) {
@@ -1485,8 +2138,18 @@ void DetailMesh::write(PreparedSurface &r_surface, int32_t p_index) const {
 				out.colors.push_back(uint8_t(std::clamp(std::lround(c.uv[a]), 0L, 255L)));
 			}
 			if (skinned) {
-				out.bones.insert(out.bones.end(), { f.bone, 0, 0, 0 });
-				out.weights.insert(out.weights.end(), { 1.0f, 0.0f, 0.0f, 0.0f });
+				std::array<std::pair<float, int32_t>, kBentBones> share{ { { 1.0f, f.bone } } };
+				if (f.bone == kBent) {
+					for (size_t l = 0; l < kBentBones; ++l) {
+						share[l] = { c.skin[l], c.skin[l] > 0 ? bent_[l] : 0 };
+					}
+					std::ranges::sort(share, std::greater{});
+				}
+				const float whole = share[0].first + share[1].first + share[2].first + share[3].first;
+				for (size_t l = 0; l < 4; ++l) {
+					out.bones.push_back(share[l].second);
+					out.weights.push_back(share[l].first / whole);
+				}
 			}
 		}
 		const int32_t *drawn = &out.indices[out.indices.size() - 3];

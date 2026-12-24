@@ -533,16 +533,20 @@ void read_attachments(const core::EbxLibrary &p_lib, const core::EbxInstance &p_
 }
 
 void detail_part(ViewmodelPart &r_part, std::span<const anim::SkinBind> p_binds, std::vector<std::string> &r_notes) {
-	std::vector<bool> solid;
+	constexpr std::array kSolid{ "weaponpreset", "proppreset", "preset_metal", "projectile", "rocket", "bag_main", "bullets_base" };
+	constexpr std::array kWrap{ "tape", "stockcloth" };
+	std::vector<DetailSurface> kinds;
 	for (const PreparedSurface &s : r_part.prepared.surfaces) {
 		const std::string shader = s.material_index < r_part.materials.slots.size()
 				? core::to_lower_ascii(r_part.materials.slots[s.material_index].shader)
 				: std::string();
-		solid.push_back(std::ranges::any_of(std::array{ "weaponpreset", "proppreset", "bullets_base" },
-				[&](const char *p_kind) { return shader.find(p_kind) != std::string::npos; }));
+		const auto named = [&](const char *p_kind) { return shader.find(p_kind) != std::string::npos; };
+		kinds.push_back(std::ranges::any_of(kWrap, named) ? DetailSurface::Wrap
+						: std::ranges::any_of(kSolid, named) ? DetailSurface::Solid
+															 : DetailSurface::Retail);
 	}
 	const Clock::time_point begun = Clock::now();
-	const WeaponDetailResult d = apply_weapon_detail(r_part.prepared, p_binds, solid);
+	const WeaponDetailResult d = apply_weapon_detail(r_part.prepared, p_binds, kinds);
 	const double ms = std::chrono::duration<double, std::milli>(Clock::now() - begun).count();
 	r_notes.push_back("detail " + r_part.mesh + ": " +
 			(d.applied ? std::to_string(d.triangles_before) + " -> " + std::to_string(d.triangles_after) + " triangles in " + std::to_string(std::lround(ms)) + " ms"
@@ -1188,7 +1192,7 @@ core::Result<std::unique_ptr<ViewmodelSet>> load_viewmodel_set(ViewmodelSources 
 				++item.hidden_surfaces;
 			}
 		}
-		const bool detail = p_sources.weapon_detail && item.kind == ViewmodelItemKind::Gun;
+		const bool detail = p_sources.weapon_detail;
 		if (detail) {
 			detail_part(item.weapon, item.binds.binds(), set->notes);
 		}
